@@ -1448,6 +1448,10 @@ namespace LuminPack
     {
         internal static partial class FormatterDispatch
         {
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            internal static void ThrowUnknownUnionHash(uint tag)
+                => LuminPackExceptionHelper.ThrowFormatException($""Unknown Union hash: 0x{tag:X8}."");
+
             [@Preserve]
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static void Serialize<T>(scoped ref LuminPackWriter writer, scoped in T value)

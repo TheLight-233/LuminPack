@@ -478,7 +478,7 @@ internal static class UnionEmitter
             w.Close();
             w.Blank();
         }
-        w.Line(w.A("LuminPackExceptionHelper") + ".ThrowFormatException($\"Unknown Union hash: 0x{tag:X8}.\");");
+        w.Line(w.A("LuminPackSerializer") + ".FormatterDispatch.ThrowUnknownUnionHash(tag);");
         w.Line(exit);
         w.Close();
     }
@@ -784,7 +784,7 @@ internal static class UnionEmitter
             w.Close();
             w.Blank();
         }
-        w.Line(w.A("LuminPackExceptionHelper") + ".ThrowFormatException($\"Unknown Union hash: 0x{tag:X8}.\");");
+        w.Line(w.A("LuminPackSerializer") + ".FormatterDispatch.ThrowUnknownUnionHash(tag);");
         w.Line("break;");
         w.Close();
         w.Close();
