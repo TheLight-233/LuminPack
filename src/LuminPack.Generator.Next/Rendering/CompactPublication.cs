@@ -460,12 +460,17 @@ internal static partial class CompactPublication
         GeneratedText.Method method = operation.Method;
         if (arity == call.Generics.Length && operation.Forward is { } forward)
         {
-            var values = new Dictionary<string, string>(operation.Document.Imports, StringComparer.Ordinal);
+            var values = new Dictionary<string, string>(method.Parameters.Length + method.Generics.Length, StringComparer.Ordinal);
             for (int i = 0; i < Math.Min(method.Parameters.Length, call.Arguments.Length); i++)
                 values[GeneratedText.ParameterName(method.Parameters[i])] = Regex.Replace(call.Arguments[i], @"^(?:scoped\s+)?(?:ref|in|out)\s+", string.Empty);
             for (int i = 0; i < Math.Min(method.Generics.Length, call.Generics.Length); i++)
                 values[method.Generics[i]] = call.Generics[i];
-            string Substitute(string value) => GeneratedText.Words.Replace(value, match => values.TryGetValue(match.Value, out string? replacement) ? replacement : match.Value);
+            string Substitute(string value) => GeneratedText.Words.Replace(value, match =>
+            {
+                string word = match.Value;
+                return values.TryGetValue(word, out string? replacement) || operation.Document.Imports.TryGetValue(word, out replacement)
+                    ? replacement : word;
+            });
             var generics = new string[forward.Generics.Length];
             var arguments = new string[forward.Arguments.Length];
             for (int index = 0; index < generics.Length; index++)
@@ -811,20 +816,21 @@ internal static partial class CompactPublication
             foreach (Match match in MethodGroups.Matches(Text))
             {
                 int position = match.Index + match.Length;
-                int arity = 0;
+                int genericStart = position + 1;
+                int genericLength = 0;
                 if (position < Text.Length && Text[position] == '<')
                 {
                     int end = GeneratedText.Close(Text, position, '<', '>');
                     if (end < 0)
                         continue;
-                    arity = GeneratedText.Split(Text.Substring(position + 1, end - position - 1)).Length;
+                    genericLength = end - genericStart;
                     position = end + 1;
                 }
                 while (position < Text.Length && char.IsWhiteSpace(Text[position]))
                     position++;
                 bool invoked = position < Text.Length && Text[position] == '(';
                 // An invocation that leaves its type arguments to inference cannot inline a generic forwarder, which then stays.
-                if (invoked && arity != 0)
+                if (invoked && genericLength > 0 && !Text.AsSpan(genericStart, genericLength).Trim().IsEmpty)
                     continue;
                 string target = match.Groups["target"].Value;
                 int dot = target.LastIndexOf('.');
@@ -836,6 +842,7 @@ internal static partial class CompactPublication
                     Inferred.Add(Key(owner, name, 0, true));
                     continue;
                 }
+                int arity = genericLength == 0 ? 0 : GeneratedText.Split(Text.Substring(genericStart, genericLength)).Length;
                 References.Add(Key(owner, name, arity, false));
                 References.Add(Key(owner, name, arity, true));
             }

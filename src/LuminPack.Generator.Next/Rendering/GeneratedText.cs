@@ -62,6 +62,8 @@ internal static class GeneratedText
     {
         if (string.IsNullOrWhiteSpace(text))
             return Array.Empty<string>();
+        if (text.IndexOf(',') < 0)
+            return new[] { Trimmed(text, 0, text.Length) };
         var parts = new List<string>();
         int start = 0;
         for (int i = 0; i < text.Length; i++)
