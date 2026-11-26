@@ -354,7 +354,7 @@ internal static class SerializerCallAnalysis
             return null;
         object version = LocationVersion!.GetValue(location);
         string data = (string)LocationData!.GetValue(location);
-        return "[global::System.Runtime.CompilerServices.InterceptsLocation(" + version + ", " + SymbolDisplay.FormatLiteral(data, true) + ")]";
+        return "[CompilerServices::InterceptsLocation(" + version + ", " + SymbolDisplay.FormatLiteral(data, true) + ")]";
     }
 
     /// <summary>Finds the compiler host's versioned interception location API.</summary>

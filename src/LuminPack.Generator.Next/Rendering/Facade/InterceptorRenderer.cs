@@ -136,7 +136,9 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
 ";
 
     /// <summary>The compiler interception attribute, declared file-local as the compiler requires.</summary>
-    private const string InterceptsLocation = @"namespace System.Runtime.CompilerServices
+    private const string InterceptsLocation = @"using CompilerServices = global::System.Runtime.CompilerServices;
+
+namespace System.Runtime.CompilerServices
 {
     [global::System.AttributeUsage(global::System.AttributeTargets.Method, AllowMultiple = true)]
     file sealed class InterceptsLocationAttribute : global::System.Attribute
@@ -174,9 +176,14 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
     {
         // A stream read stages at most the frozen cap; a trusted payload keeps the assembly selector there, as the original
         // concrete facade only replaced that argument under an input policy.
-        text = text.Replace("%STREAMLIMIT%", root.Owner == null && root.Limit is { } streamLimit
-            ? streamLimit.ToString(System.Globalization.CultureInfo.InvariantCulture)
-            : "LuminPackSerializer.FormatterDispatch.LuminPackInputLimit<" + type + ">()");
+        if (text.IndexOf("%STREAMLIMIT%", StringComparison.Ordinal) >= 0)
+        {
+            text = text.Replace("%STREAMLIMIT%", root.Owner == null && root.Limit is { } streamLimit
+                ? streamLimit.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                : "LuminPackSerializer.FormatterDispatch.LuminPackInputLimit<" + type + ">()");
+        }
+        if (text.IndexOf("%LIMIT%", StringComparison.Ordinal) < 0)
+            return text;
         if (root.Owner != null)
             return text.Replace("%LIMIT%", "LuminPackSerializer.FormatterDispatch.LuminPackInputLimit<" + type + ">()");
         if (root.Limit is not { } limit)
