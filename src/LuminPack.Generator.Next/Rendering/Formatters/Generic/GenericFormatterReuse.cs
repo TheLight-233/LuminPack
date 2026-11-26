@@ -368,7 +368,8 @@ internal static class GenericFormatterReuse
 
         /// <summary>Renders the shared owners, the closed bindings and the strategy implementations.</summary>
         /// <returns>Hint and source pairs; a plan whose placeholder render fails keeps its closed owner.</returns>
-        internal IEnumerable<KeyValuePair<string, string>> Render()
+        /// <param name="documents">Receives the direct state operations reusable by document entries.</param>
+        internal IEnumerable<KeyValuePair<string, string>> Render(DocumentStrategies? documents)
         {
             if (_plans.Count == 0)
                 yield break;
@@ -421,13 +422,15 @@ internal static class GenericFormatterReuse
                 string text = count == 0 ? first.Text : first.Text.Replace("LuminRoots_" + first.BaseName + "<", "LuminRoots_" + name + "<");
                 var bound = new List<(Plan Plan, string Binding, SortedDictionary<string, (string Type, GeneratedOperations Operations, GeneratedOperations Blocks)> Required)>();
                 var compressedOwners = new List<Dictionary<string, (string Type, GeneratedOperations Operations)>>();
+                string root = "LuminRoots_" + name;
+                var methods = GeneratedText.ReadMethods(text).Where(method => method.Owner == root &&
+                    method.Name.StartsWith("Root", StringComparison.Ordinal) && method.Signature.TrimStart().StartsWith("internal ", StringComparison.Ordinal)).ToArray();
                 foreach (Plan plan in group)
                 {
                     plan.Name = name;
-                    plan.Text = text;
                     _pendingCompressed.Clear();
                     var required = new SortedDictionary<string, (string Type, GeneratedOperations Operations, GeneratedOperations Blocks)>(StringComparer.Ordinal);
-                    if (RenderBinding(plan, Instantiation(plan, required)) is { } binding)
+                    if (RenderBinding(plan, Instantiation(plan, required), methods) is { } binding)
                     {
                         bound.Add((plan, binding, required));
                         compressedOwners.Add(new Dictionary<string, (string Type, GeneratedOperations Operations)>(_pendingCompressed, StringComparer.Ordinal));
@@ -462,7 +465,7 @@ internal static class GenericFormatterReuse
                 yield return source;
             if (strategies.Count != 0 || _compressed.Count != 0)
             {
-                string binary = RenderStrategies(strategies, json: false), json = RenderStrategies(strategies, json: true);
+                string binary = RenderStrategies(strategies, documents, json: false), json = RenderStrategies(strategies, documents, json: true);
                 if (binary.Length != 0)
                     yield return new KeyValuePair<string, string>(HintPrefix + "LuminPackGen.FormatterStrategies.g.cs/Binary.g.cs", binary);
                 if (json.Length != 0)
@@ -669,9 +672,10 @@ internal static class GenericFormatterReuse
 
         /// <summary>Renders the closed owner's state extensions with roots that forward to the generic instantiation.</summary>
         /// <param name="plan">The plan supplied to <c>RenderBinding</c>.</param>
+        /// <param name="methods">The shared root signatures parsed once for this group.</param>
         /// <param name="instantiation">The instantiation supplied to <c>RenderBinding</c>.</param>
         /// <returns>The binding, or null when unavailable.</returns>
-        private string? RenderBinding(Plan plan, string instantiation)
+        private string? RenderBinding(Plan plan, string instantiation, GeneratedText.Method[] methods)
         {
             var substitutions = new Dictionary<string, string>(StringComparer.Ordinal);
             for (int index = 0; index < plan.Categories.Length; index++)
@@ -682,13 +686,9 @@ internal static class GenericFormatterReuse
             var availableRoots = new HashSet<string>(StringComparer.Ordinal);
             if ((plan.ClosedOperations & GeneratedOperations.BinaryWrite) != 0)
                 availableRoots.Add("RootWrite");
-            string root = "LuminRoots_" + plan.Name;
             string? array = plan.Family.Rank == 0 ? null : plan.Family.Spell(plan.Family.Parameters);
-            foreach (GeneratedText.Method method in GeneratedText.ReadMethods(plan.Text))
+            foreach (GeneratedText.Method method in methods)
             {
-                if (method.Owner != root || !method.Name.StartsWith("Root", StringComparison.Ordinal) ||
-                    !method.Signature.TrimStart().StartsWith("internal ", StringComparison.Ordinal))
-                    continue;
                 string signature = Words.Replace(method.Signature, match =>
                 {
                     aliases.Add(match.Value);
@@ -744,10 +744,11 @@ internal static class GenericFormatterReuse
         /// <remarks>Each member makes the element call the closed collection owner makes, which publication resolves to the
         /// element's final operation exactly as for the closed owner. JSON members are published in a JSON document so their
         /// state calls resolve to the JSON operations.</remarks>
+        /// <param name="documents">Receives direct state operations with the same document semantics.</param>
         /// <param name="strategies">The strategies supplied to <c>RenderStrategies</c>.</param>
         /// <param name="json">Whether to use the JSON operation.</param>
         /// <returns>The generated C# source.</returns>
-        private string RenderStrategies(SortedDictionary<string, (string Type, GeneratedOperations Operations, GeneratedOperations Blocks)> strategies, bool json)
+        private string RenderStrategies(SortedDictionary<string, (string Type, GeneratedOperations Operations, GeneratedOperations Blocks)> strategies, DocumentStrategies? documents, bool json)
         {
             var text = new StringBuilder(4096);
             text.Append("namespace LuminPack\n{\n    public static partial class LuminPackSerializer\n    {\n");
@@ -777,8 +778,11 @@ internal static class GenericFormatterReuse
                     text.Append("            ").Append(inline).Append('\n');
                     text.Append("            ").Append(modifier).Append("global::LuminPack.Code.").Append(contract).Append('<').Append(type).Append(">.")
                         .Append(method).Append("<TOptions>(").Append(scoped).Append("ref ").Append(stateType).Append(parameters).Append(')');
+                    documents?.Add(state + "." + method + "<TOptions>", json, strategy.Key + "Formatter", method == "Write", prefix == null);
                     if (prefix == null)
+                    {
                         text.Append("\n                => ").Append(state).Append('.').Append(method).Append("<TOptions>(").Append(arguments).Append(");\n");
+                    }
                     else
                     {
                         text.Append("\n            {\n                ").Append(prefix).Append("\n                ");

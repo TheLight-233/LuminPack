@@ -173,7 +173,7 @@ internal static partial class NextPipeline
                 if (intercept)
                 {
                     string interceptors = InterceptorRenderer.Render(_calls, Catalog(_payloads, formatters, sharedRoots!,
-                        snapshot.SharedSources, _policy, checkedFrameworkReads), _options.IlRewrite, _options.RequireCompleteBinaryInput);
+                        snapshot.SharedSources, _policy, checkedFrameworkReads), _options.IlRewrite, _options.RequireCompleteBinaryInput, snapshot.DocumentStrategies, sources);
                     if (interceptors.Length != 0)
                         sources.Add(new GeneratedSource("LuminPackGen.Interceptors.g.cs", interceptors, GenerationKind.Binary));
                 }
@@ -264,6 +264,7 @@ internal static partial class NextPipeline
         internal SharedFormatterInputs? SharedInputs;
         internal SharedFormatterSet? SharedSet;
         internal OwnerOperations? SharedOperations;
+        internal DocumentStrategies? DocumentStrategies;
         internal KeyValuePair<string, string>[] SharedSources;
 
         /// <summary>Copies the preceding driver snapshot for an independent publication.</summary>
@@ -275,6 +276,7 @@ internal static partial class NextPipeline
             SharedInputs = prior?.SharedInputs;
             SharedSet = prior?.SharedSet;
             SharedOperations = prior?.SharedOperations;
+            DocumentStrategies = prior?.DocumentStrategies;
             SharedSources = prior?.SharedSources ?? Array.Empty<KeyValuePair<string, string>>();
         }
     }
@@ -342,7 +344,8 @@ internal static partial class NextPipeline
         }
         if (!snapshot.SharedSet.HasValue || !plan.Owners.Equals(snapshot.SharedOperations) || !snapshot.SharedSet.Value.Equals(set))
         {
-            snapshot.SharedSources = SharedFormatterPublisher.Render(set, plan.Owners).ToArray();
+            snapshot.DocumentStrategies = options.FormatterInterfaces != 0 && options.Interceptors ? new DocumentStrategies() : null;
+            snapshot.SharedSources = SharedFormatterPublisher.Render(set, plan.Owners, snapshot.DocumentStrategies).ToArray();
             snapshot.SharedSet = set;
             snapshot.SharedOperations = plan.Owners;
         }

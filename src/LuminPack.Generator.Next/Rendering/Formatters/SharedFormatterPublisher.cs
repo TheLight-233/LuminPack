@@ -37,15 +37,16 @@ internal static class SharedFormatterPublisher
 
     /// <summary>Renders every shared owner file with the operations of its owner type.</summary>
     /// <param name="set">The collected owner requirements.</param>
+    /// <param name="strategies">Receives existing formatter operations for document binding.</param>
     /// <param name="operations">The operations of each owner type key; an owner without operations publishes nothing.</param>
     /// <returns>The owner files in publication order.</returns>
-    internal static IEnumerable<KeyValuePair<string, string>> Render(SharedFormatterSet set, OwnerOperations? operations)
+    internal static IEnumerable<KeyValuePair<string, string>> Render(SharedFormatterSet set, OwnerOperations? operations, DocumentStrategies? strategies = null)
     {
         if (set.IsEmpty || operations == null)
             yield break;
         // Two requirements that differ only in annotations name the same owner class; it is published once.
         var hints = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var source in RenderAll(set, operations))
+        foreach (var source in RenderAll(set, operations, strategies))
             if (hints.Add(source.Key))
                 yield return source;
     }
@@ -53,8 +54,9 @@ internal static class SharedFormatterPublisher
     /// <summary>Renders all.</summary>
     /// <param name="set">The shared formatter owners and publication options.</param>
     /// <param name="operations">The serialization operations selected for emission.</param>
-    /// <returns>The all.</returns>
-    private static IEnumerable<KeyValuePair<string, string>> RenderAll(SharedFormatterSet set, OwnerOperations operations)
+    /// <param name="strategies">Receives existing formatter operations for document binding.</param>
+    /// <returns>The generated sources.</returns>
+    private static IEnumerable<KeyValuePair<string, string>> RenderAll(SharedFormatterSet set, OwnerOperations operations, DocumentStrategies? strategies)
     {
         var general = new HashSet<string>(StringComparer.Ordinal);
         foreach (FormatterModel model in set.GeneralOwners ?? Array.Empty<FormatterModel>())
@@ -147,7 +149,7 @@ internal static class SharedFormatterPublisher
             yield return new KeyValuePair<string, string>("LuminPack.SharedFormatters/CompoundStringRead.g.cs", ClosedGenericOwnerFile.RenderStringReader(set));
         if (initializeMemoryStorage)
             yield return new KeyValuePair<string, string>("LuminPack.SharedFormatters/MemoryStorageInitializer.g.cs", MemoryStorageInitializer);
-        foreach (var source in shared.Render())
+        foreach (var source in shared.Render(strategies))
             yield return source;
     }
 

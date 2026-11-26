@@ -4,6 +4,8 @@ using System.Linq;
 using System.Text;
 using LuminPack.SourceGenerator.Next.Diagnostics;
 using LuminPack.SourceGenerator.Next.Model;
+using LuminPack.SourceGenerator.Next.Rendering.Formatters;
+using LuminPack.SourceGenerator.Next.Pipeline;
 
 namespace LuminPack.SourceGenerator.Next.Rendering.Facade;
 
@@ -85,18 +87,22 @@ internal sealed class RootEntry
 }
 
 /// <summary>Binds each observed facade signature directly to its published static root.</summary>
-internal static class InterceptorRenderer
+internal static partial class InterceptorRenderer
 {
     /// <summary>Renders only the intercepted signatures and their required document boundaries.</summary>
     /// <param name="calls">The bound facade calls.</param>
     /// <param name="roots">The published roots keyed by payload spelling.</param>
     /// <param name="il">Whether the installed IL postprocessor binds the calls.</param>
     /// <param name="requireCompleteBinaryInput">Whether binary document reads returning a value must consume all input.</param>
+    /// <param name="strategies">Existing formatter operations, or null when the runtime lacks the contracts.</param>
+    /// <param name="sources">Receives shared document operations and their concrete formatter bindings.</param>
     /// <returns>The interceptor source, or an empty string when no root binds.</returns>
-    internal static string Render(IReadOnlyList<SerializerCallModel> calls, RootCatalog roots, bool il, bool requireCompleteBinaryInput = false)
+    internal static string Render(IReadOnlyList<SerializerCallModel> calls, RootCatalog roots, bool il, bool requireCompleteBinaryInput,
+        DocumentStrategies? strategies, List<GeneratedSource> sources)
     {
         var writer = new StringBuilder();
         var documentBodies = new Dictionary<(SerializerApi Api, EntryShape Shape, bool Measured), string>();
+        var documents = strategies == null ? null : new DocumentFormatters(strategies);
         int index = 0;
         foreach (var group in calls.Where(call => call.Location.Length != 0).GroupBy(call => (call.Api, call.Payload, call.OpenProfile))
             .OrderBy(group => group.Key.Payload, StringComparer.Ordinal).ThenBy(group => group.Key.Api).ThenBy(group => group.Key.OpenProfile))
@@ -111,8 +117,9 @@ internal static class InterceptorRenderer
             string profile = call.OpenProfile ? "TLuminProfile" :
                 call.Json && !call.Writes ? root.JsonReadProfile ?? root.DeclaredProfile : root.DeclaredProfile;
             Interceptor(writer, call, root, profile, index++, root.Owner == null ? root.Measured : roots.Measured.Contains(root.RootName),
-                documentBodies, requireCompleteBinaryInput);
+                documentBodies, documents, requireCompleteBinaryInput);
         }
+        documents?.Publish(sources);
         return index == 0 ? string.Empty : writer.Append("    }\n}\n").ToString();
     }
 
@@ -198,15 +205,89 @@ namespace System.Runtime.CompilerServices
     /// <param name="profile">The concrete or forwarded profile.</param>
     /// <param name="index">The unique interceptor index.</param>
     /// <param name="measured">Whether the root has an exact record measurement.</param>
+    /// <param name="documents">The shared binary and JSON document entry points.</param>
     /// <param name="documentBodies">The document templates already assembled for this publication.</param>
     /// <param name="requireCompleteBinaryInput">Whether binary document reads returning a value must consume all input.</param>
     private static void Interceptor(StringBuilder w, SerializerCallModel bound, RootEntry root, string profile, int index, bool measured,
-        Dictionary<(SerializerApi Api, EntryShape Shape, bool Measured), string> documentBodies, bool requireCompleteBinaryInput)
+        Dictionary<(SerializerApi Api, EntryShape Shape, bool Measured), string> documentBodies, DocumentFormatters? documents, bool requireCompleteBinaryInput)
     {
         SerializerApi api = bound.Api;
         string type = bound.Payload;
         string name = (bound.Json ? "LuminInterceptJson_" : "LuminIntercept_") + root.Readable + "_" + index.ToString(System.Globalization.CultureInfo.InvariantCulture) +
             (bound.OpenProfile ? "<T, TLuminProfile>" : string.Empty);
+        string signature = Signature(api, type, name);
+        bool stream = api is SerializerApi.SerializeStream or SerializerApi.DeserializeStream or SerializerApi.DeserializeStreamValue;
+        if (!stream)
+            w.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
+        w.Append("        internal static ");
+        if (stream)
+            w.Append("async ");
+        w.Append(signature).Append('\n');
+        if (bound.OpenProfile)
+            w.Append("            where TLuminProfile : struct, ILuminPackOptions\n");
+
+        string target = Target(bound, root, profile);
+        if (api is SerializerApi.SerializeWriter or SerializerApi.DeserializeReader or SerializerApi.SerializeJsonWriter or SerializerApi.DeserializeJsonReader)
+        {
+            w.Append("            => ").Append(target).Append(bound.Writes ? "(ref state, in value);\n\n" : "(ref state, ref value);\n\n");
+            return;
+        }
+
+        bool binaryShape = api is SerializerApi.SerializeArray or SerializerApi.SerializeBuffer or SerializerApi.DeserializeSpan or SerializerApi.DeserializeSpanRef or
+            SerializerApi.DeserializeStream or SerializerApi.DeserializeStreamValue;
+        var bodyKey = (Api: api, Shape: binaryShape ? bound.Shape : EntryShape.Pooled, Measured: binaryShape && measured);
+        // The compound's exact writer encodes strings under its fixed profile. Read state follows the formatter graph.
+        if (api == SerializerApi.SerializeArray && bodyKey.Shape.Kind == EntryKind.CompoundDirect && profile != RootEntry.DefaultProfile)
+            bodyKey = (api, EntryShape.Pooled, false);
+        if (api == SerializerApi.SerializeBuffer && profile != RootEntry.DefaultProfile &&
+            bodyKey.Shape.Kind is EntryKind.RootString or EntryKind.RootUri or EntryKind.RootCulture or EntryKind.LazyString)
+            bodyKey = (api, EntryShape.Pooled, false);
+        if (!documentBodies.TryGetValue(bodyKey, out string? body))
+        {
+            body = DocumentBody(bodyKey.Api, bodyKey.Shape, bodyKey.Measured, requireCompleteBinaryInput);
+            documentBodies.Add(bodyKey, body);
+        }
+        if (documents?.TryWrite(w, bound, root, profile, bodyKey.Shape, body) == true)
+            return;
+        string measure = "LuminPackSerializer.MeasureRecord_" + root.RootName + "<" + root.RootArguments + profile + ">";
+        string? checkedScalar = root.CheckedFrameworkRead ? type switch
+        {
+            "bool" => "ReadBoolean",
+            "global::System.DateOnly" => "ReadDateOnly",
+            "global::System.TimeOnly" => "ReadTimeOnly",
+            _ => null,
+        } : null;
+        AppendBody(w, Limits(body, type, root), type, profile, measure, target, root.RootName, checkedScalar);
+        w.Append('\n');
+    }
+
+    /// <summary>Resolves the exact operation, including the document-owned JSON token boundary.</summary>
+    /// <param name="bound">The bound facade overload.</param>
+    /// <param name="root">The published root.</param>
+    /// <param name="profile">The effective options type.</param>
+    /// <returns>The exact static root invocation target.</returns>
+    private static string Target(SerializerCallModel bound, RootEntry root, string profile)
+    {
+        string operation = bound.Writes ? "Serialize" : "Deserialize";
+        if (bound.Json)
+            operation += "Json";
+        string target = root.Owner != null
+            ? root.Owner + (bound.Writes ? ".Write" : ".Read") + "<" + profile + ">"
+            : "LuminPackSerializer." + operation + "_" + root.RootName + "<" + root.RootArguments + profile + ">";
+        if (root.CheckedFrameworkRead && !bound.Writes && !bound.Json)
+            target = "LuminPackSerializer." + Emitters.InputRedirect.FrameworkHelper + ".Read_" + root.Readable + "<" + profile + ">";
+        if (root.Owner != null && bound.Json && !bound.Writes && bound.Api != SerializerApi.DeserializeJsonReader)
+            return "LuminPackSerializer.DeserializeJson_" + root.RootName + "<" + profile + ">";
+        return target;
+    }
+
+    /// <summary>Spells a concrete interceptor or its corresponding generic document entry.</summary>
+    /// <param name="api">The facade overload.</param>
+    /// <param name="type">The payload type.</param>
+    /// <param name="name">The generated method name and type parameters.</param>
+    /// <returns>The return type, method name and parameters.</returns>
+    private static string Signature(SerializerApi api, string type, string name)
+    {
         string signature;
         switch (api)
         {
@@ -297,61 +378,9 @@ namespace System.Runtime.CompilerServices
                 break;
             default:
                 LuminPackExceptionHelper.ThrowArgumentOutOfRange(nameof(api));
-                return;
+                return string.Empty;
         }
-        bool stream = api is SerializerApi.SerializeStream or SerializerApi.DeserializeStream or SerializerApi.DeserializeStreamValue;
-        if (!stream)
-            w.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
-        w.Append("        internal static ");
-        if (stream)
-            w.Append("async ");
-        w.Append(signature).Append('\n');
-        if (bound.OpenProfile)
-            w.Append("            where TLuminProfile : struct, ILuminPackOptions\n");
-
-        string operation = bound.Writes ? "Serialize" : "Deserialize";
-        if (bound.Json)
-            operation += "Json";
-        string target = root.Owner != null
-            ? root.Owner + (bound.Writes ? ".Write" : ".Read") + "<" + profile + ">"
-            : "LuminPackSerializer." + operation + "_" + root.RootName + "<" + root.RootArguments + profile + ">";
-        if (root.CheckedFrameworkRead && !bound.Writes && !bound.Json)
-            target = "LuminPackSerializer." + Emitters.InputRedirect.FrameworkHelper + ".Read_" + root.Readable + "<" + profile + ">";
-        if (api is SerializerApi.SerializeWriter or SerializerApi.DeserializeReader or SerializerApi.SerializeJsonWriter or SerializerApi.DeserializeJsonReader)
-        {
-            w.Append("            => ").Append(target).Append(bound.Writes ? "(ref state, in value);\n\n" : "(ref state, ref value);\n\n");
-            return;
-        }
-
-        // A document read selects the first token itself and discards the reader after the end check.
-        // The shared state extension's token selection and completion are for caller-owned readers.
-        if (root.Owner != null && bound.Json && !bound.Writes)
-            target = "LuminPackSerializer.DeserializeJson_" + root.RootName + "<" + profile + ">";
-
-        bool binaryShape = api is SerializerApi.SerializeArray or SerializerApi.SerializeBuffer or SerializerApi.DeserializeSpan or SerializerApi.DeserializeSpanRef or
-            SerializerApi.DeserializeStream or SerializerApi.DeserializeStreamValue;
-        var bodyKey = (Api: api, Shape: binaryShape ? bound.Shape : EntryShape.Pooled, Measured: binaryShape && measured);
-        // The compound's exact writer encodes strings under its fixed profile. Read state follows the formatter graph.
-        if (api == SerializerApi.SerializeArray && bodyKey.Shape.Kind == EntryKind.CompoundDirect && profile != RootEntry.DefaultProfile)
-            bodyKey = (api, EntryShape.Pooled, false);
-        if (api == SerializerApi.SerializeBuffer && profile != RootEntry.DefaultProfile &&
-            bodyKey.Shape.Kind is EntryKind.RootString or EntryKind.RootUri or EntryKind.RootCulture or EntryKind.LazyString)
-            bodyKey = (api, EntryShape.Pooled, false);
-        if (!documentBodies.TryGetValue(bodyKey, out string? body))
-        {
-            body = DocumentBody(bodyKey.Api, bodyKey.Shape, bodyKey.Measured, requireCompleteBinaryInput);
-            documentBodies.Add(bodyKey, body);
-        }
-        string measure = "LuminPackSerializer.MeasureRecord_" + root.RootName + "<" + root.RootArguments + profile + ">";
-        string? checkedScalar = root.CheckedFrameworkRead ? type switch
-        {
-            "bool" => "ReadBoolean",
-            "global::System.DateOnly" => "ReadDateOnly",
-            "global::System.TimeOnly" => "ReadTimeOnly",
-            _ => null,
-        } : null;
-        AppendBody(w, Limits(body, type, root), type, profile, measure, target, root.RootName, checkedScalar);
-        w.Append('\n');
+        return signature;
     }
 
     /// <summary>Writes the selected document body without materializing each substitution as a new body string.</summary>
