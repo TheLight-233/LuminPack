@@ -198,6 +198,26 @@ internal static partial class CompactPublication
                         if (catalog.TryGetValue(call.WithArity(arity), out Operation? generic))
                             generic.Forward = null;
         }
+        // Several operations of a closed collection can bind different generic owners. A common alias is safe
+        // only when every generic forward from that owner names the same constructed type.
+        var genericOwners = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (Operation operation in catalog.Values)
+        {
+            if (operation.Forward is not { } forward || forward.Target.IndexOf('<') < 0)
+                continue;
+            string owner = operation.Method.Owner;
+            int member = forward.Target.LastIndexOf('.');
+            if (member < 0)
+                continue;
+            string target = forward.Target.Substring(0, member);
+            if (!genericOwners.TryGetValue(owner, out string? prior))
+                genericOwners.Add(owner, target);
+            else if (prior != target)
+                genericOwners[owner] = null;
+        }
+        foreach (Operation operation in catalog.Values)
+            operation.SharedAlias = genericOwners.TryGetValue(operation.Method.Owner, out string? target) && target != null;
+
         var groups = new SortedDictionary<string, (GenerationKind Kind, List<string> Texts)>(StringComparer.Ordinal);
         foreach (Document document in documents)
         {
@@ -483,10 +503,13 @@ internal static partial class CompactPublication
             {
                 int member = forward.Target.LastIndexOf('.');
                 string operationName = forward.Target.Substring(member + 1);
-                string alias = closedOwner.Replace("Formatter", string.Empty) + (operationName.Contains("Read") ? "Reader" : "Writer");
-                // Shared JSON roots may name different owners than the corresponding binary roots.
-                if (operationName.EndsWith("Json", StringComparison.Ordinal))
-                    alias += "Json";
+                string alias = closedOwner + "Binding";
+                if (!operation.SharedAlias)
+                {
+                    alias = closedOwner.Replace("Formatter", string.Empty) + (operationName.Contains("Read") ? "Reader" : "Writer");
+                    if (operationName.EndsWith("Json", StringComparison.Ordinal))
+                        alias += "Json";
+                }
                 aliases[alias] = forward.Target.Substring(0, member);
                 return new CallEdit(alias + "." + operationName, generics, arguments);
             }
@@ -858,6 +881,7 @@ internal static partial class CompactPublication
         internal readonly Document Document;
         internal readonly GeneratedText.Method Method;
         internal GeneratedText.Call? Forward;
+        internal bool SharedAlias;
 
         /// <summary>Captures one operation's source contract.</summary>
         /// <param name="document">The indexed source contribution.</param>
@@ -888,7 +912,7 @@ internal static partial class CompactPublication
         /// <summary>Compares only the signature and adapter target that can affect another generated file.</summary>
         /// <param name="prior">The preceding publication or operation contract.</param>
         /// <returns>Whether the referenced operation contract is unchanged.</returns>
-        internal bool SameBinding(Operation prior) => Method.Signature == prior.Method.Signature &&
+        internal bool SameBinding(Operation prior) => SharedAlias == prior.SharedAlias && Method.Signature == prior.Method.Signature &&
             (ReferenceEquals(Forward, prior.Forward) || Forward != null && prior.Forward != null &&
                 Forward.Target == prior.Forward.Target && Forward.Generics.SequenceEqual(prior.Forward.Generics) &&
                 Forward.Arguments.SequenceEqual(prior.Forward.Arguments));
