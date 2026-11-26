@@ -24,8 +24,8 @@ final class BinaryDocument {
     private final Schema schema;
     private final LuminPack.Bindings bindings;
     private final ArrayList<long[]> versions = new ArrayList<>();
-    private final HashMap<Long, Reference> references = new HashMap<>();
-    private final IdentityHashMap<Object, Reference> written = new IdentityHashMap<>();
+    private HashMap<Long, Reference> references;
+    private IdentityHashMap<Object, Reference> written;
     private final int depthLimit;
 
     private record Reference(Schema.Contract type, Object value, long id) {}
@@ -76,6 +76,7 @@ final class BinaryDocument {
             if (marker == NULL) return null;
             if (marker != REFERENCE && marker > 249) throw fail("Invalid LuminPack reference marker");
             long id = readReferenceId(input);
+            if (references == null) references = new HashMap<>();
             if (marker == REFERENCE) {
                 Reference entry = references.get(id);
                 if (entry == null || entry.type != type) throw fail("Invalid LuminPack reference ID or type");
@@ -125,6 +126,7 @@ final class BinaryDocument {
         }
         if (type.profile.track()) {
             if (value == null) { output.writeU8(NULL); return; }
+            if (written == null) written = new IdentityHashMap<>();
             Reference known = written.get(value);
             if (known != null) {
                 if (known.type != type) throw fail("A LuminPack reference has more than one type");
