@@ -10,6 +10,8 @@ Small tables use a length switch and exact comparisons. Larger tables also use t
 
 Dense length buckets use a seed-zero XXH3 64-bit switch. Equal hash constants share one case, and every candidate still requires an exact name comparison. A hash collision cannot select a different property. XXH3 is a noncryptographic grouping function, not an equality test or a security boundary.
 
+For names up to 16 UTF-8 bytes or 8 UTF-16 code units, Next shares exact comparison methods by byte width. Each little-endian method checks the span length before its first load and compares constant words of at most four bytes. Big-endian and longer-name comparisons use the encoding-specific name table.
+
 Core and both generators compile the same `XxHash3Algorithm.cs`. The algorithm matches standard XXH3 with seed zero. UTF-8 hashes cover the encoded bytes; UTF-16 hashes cover the code units' in-memory bytes, with no transcoding or Unicode normalization. Hashes for different encodings are not expected to agree. Compile-time constants and runtime hashes for the same encoding must agree.
 
 Generated hash lookups call `XxHash3.Hash64(ref byte source, uint byteLength)`. The caller provides a validated readable range; a null reference is accepted only for zero bytes. Scalar and vector kernels use tracked references and `Unsafe`, with no pointers or pinning. The span convenience entries `Hash64Utf8` and `Hash64Utf16` forward to the same entry. These are internal dispatch utilities, not persisted identifiers or a replacement for serializer APIs.

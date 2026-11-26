@@ -59,10 +59,11 @@ internal static class JsonNameHashRegression
         MetadataReference[] references = CompatibilityCompilationReferences.Create();
         string runtime = references.OfType<PortableExecutableReference>().Single(r => Path.GetFileName(r.FilePath) == "LuminPack.Core.dll").FilePath!;
         var parse = new CSharpParseOptions(LanguageVersion.CSharp10).WithPreprocessorSymbols("LUMINPACK_IL_REWRITE");
-        foreach (string shape in new[] { "Sparse", "FourPerLength", "FivePerLength", "Encoding", "Dense", "Circle", "Aliases" })
+        foreach (string shape in new[] { "Sparse", "Widths", "FourPerLength", "FivePerLength", "Encoding", "Dense", "Circle", "Aliases" })
         {
             string[] names = Enumerable.Range(0, 16).Select(i => shape switch
             {
+                "Widths" => "A" + new string('x', i),
                 "Sparse" => "Name" + new string('x', i),
                 "FourPerLength" => "Property" + i.ToString("D3") + new string('x', i / 4),
                 "FivePerLength" => "Property" + i.ToString("D3") + new string('x', i / 5),
@@ -110,8 +111,8 @@ internal static class JsonNameHashRegression
                 .Where(m => m.Identifier.ValueText.StartsWith("GetJsonPropertyIndex", StringComparison.Ordinal)).ToArray();
             bool hash8 = UsesReferenceHash(lookups.Single(m => m.Identifier.ValueText == "GetJsonPropertyIndexUtf8"));
             bool hash16 = UsesReferenceHash(lookups.Single(m => m.Identifier.ValueText == "GetJsonPropertyIndexUtf16"));
-            Require(hash8 == (shape is not ("Sparse" or "FourPerLength" or "Encoding")), "UTF-8 dispatch " + assemblyName, names.Length, 0);
-            Require(hash16 == (shape is not ("Sparse" or "FourPerLength")), "UTF-16 dispatch " + assemblyName, names.Length, 0);
+            Require(hash8 == (shape is not ("Sparse" or "Widths" or "FourPerLength" or "Encoding")), "UTF-8 dispatch " + assemblyName, names.Length, 0);
+            Require(hash16 == (shape is not ("Sparse" or "Widths" or "FourPerLength")), "UTF-16 dispatch " + assemblyName, names.Length, 0);
             using var pe = new MemoryStream();
             using var pdb = new MemoryStream();
             var result = output.Emit(pe, pdb, options: new EmitOptions(debugInformationFormat: DebugInformationFormat.PortablePdb));
@@ -135,6 +136,16 @@ internal static class JsonNameHashRegression
                     Require(bytes(Encoding.UTF8.GetBytes(names[i])) == i, assemblyName, i, 0);
                     Require(chars(names[i]) == i, assemblyName, i, 1);
                     Require(bytes(Encoding.UTF8.GetBytes(names[i] + "!")) == -1, "unknown " + assemblyName, i, 0);
+                    if (shape == "Widths")
+                    {
+                        for (int offset = 0; offset < names[i].Length; offset++)
+                        {
+                            var mismatch = names[i].ToCharArray();
+                            mismatch[offset] = 'Z';
+                            Require(bytes(Encoding.UTF8.GetBytes(mismatch)) == -1 && chars(mismatch) == -1,
+                                "short name word or tail mismatch " + assemblyName, i, offset);
+                        }
+                    }
                     Require(chars(names[i].ToLowerInvariant()) == -1, "case " + assemblyName, i, 1);
                 }
                 if (shape == "Aliases")

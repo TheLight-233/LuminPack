@@ -526,41 +526,8 @@ internal static class CircleJsonEmitter
             body.Add("case " + group.Key.ToString(CultureInfo.InvariantCulture) + (small ? ":" : "UL:"));
             foreach (var item in group)
             {
-                string fallback = "global::System.MemoryExtensions.SequenceEqual<" + element + ">(name, " + item.Table + ")";
-                int length = utf8 ? item.Bytes.Length : item.Name.Length;
+                string condition = JsonNameComparison.Condition(utf8, item.Name, item.Bytes, item.Table);
                 string index = item.Index.ToString(CultureInfo.InvariantCulture);
-                if (length > (utf8 ? 16 : 8))
-                {
-                    body.Add("\tif (" + fallback + ")");
-                    body.Add("\t\treturn " + index + ";");
-                    continue;
-                }
-                var condition = new StringBuilder("global::System.BitConverter.IsLittleEndian ? name.Length == ").Append(length);
-                int byteLength = utf8 ? length : length * 2;
-                for (int offset = 0; offset < byteLength;)
-                {
-                    int width = byteLength - offset >= 4 ? 4 : byteLength - offset >= 2 ? 2 : 1;
-                    uint word = 0;
-                    for (int i = 0; i < width; i++)
-                    {
-                        int position = offset + i;
-                        int cell = utf8 ? item.Bytes[position] : (byte)(item.Name[position / 2] >> (8 * (position & 1)));
-                        word |= (uint)cell << (8 * i);
-                    }
-                    condition.Append(" && ");
-                    if (width > 1)
-                        condition.Append(w.A("Unsafe")).Append(".ReadUnaligned<").Append(width == 4 ? "uint" : "ushort").Append(">(ref ");
-                    if (offset != 0)
-                        condition.Append(w.A("Unsafe")).Append(".Add(ref ");
-                    condition.Append(w.A("Unsafe")).Append(".As<").Append(element).Append(", byte>(ref ").Append(w.A("MemoryMarshal")).Append(".GetReference(name))");
-                    if (offset != 0)
-                        condition.Append(", ").Append(offset).Append(')');
-                    if (width > 1)
-                        condition.Append(')');
-                    condition.Append(" == ").Append(word).Append('u');
-                    offset += width;
-                }
-                condition.Append(" : ").Append(fallback);
                 body.Add("\tif (" + condition + ")");
                 body.Add("\t\treturn " + index + ";");
             }

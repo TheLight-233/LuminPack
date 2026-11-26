@@ -198,6 +198,12 @@ internal static partial class NextPipeline
                     _sources[firstReader + 1] = new GeneratedSource(readers,
                         CompatibleCursorProjection.FacadeReaders(FixedSources.Json.Readers, _options.PointerCursor), GenerationKind.Json);
                 }
+                if (_sources.Any(static source => source.Text.IndexOf(JsonNameComparison.QualifiedMethod, StringComparison.Ordinal) >= 0))
+                {
+                    int index = _sources.Length;
+                    Array.Resize(ref _sources, index + 1);
+                    _sources[index] = new GeneratedSource("LuminPackGen.JsonNameComparison.g.cs", JsonNameComparison.Source, GenerationKind.Json);
+                }
                 _snapshot = snapshot;
                 cache.Snapshot = snapshot;
                 return report ? WithReport(_sources, snapshot, plan) : _sources;
