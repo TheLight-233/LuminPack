@@ -1017,9 +1017,9 @@ internal static class GenericFormatterReuse
     private static Category ClassifySequence(FormatterModel model)
     {
         // The closed sequence routes copy any raw-collection element as one block, whatever its own formatter.
-        if (model.RawCollection && Classify(model) != Category.None)
-            return Category.Unmanaged;
         Category category = Classify(model);
+        if (model.RawCollection && category != Category.None)
+            return Category.Unmanaged;
         if (category == Category.None || category == Category.Text)
             return category;
         if (model.Layout != null)
@@ -1037,10 +1037,12 @@ internal static class GenericFormatterReuse
     {
         if (model.Type == "string")
             return Category.Text;
+        if (model.Payload is UnionModel ||
+            model.Definition is FormatterDefinitions.Registered or FormatterDefinitions.GenericUnion or FormatterDefinitions.Object or GenericIdentity.Nullable ||
+            model.Type.EndsWith("?", StringComparison.Ordinal))
+            return Category.None;
         string key = GeneratedNames.PayloadKey(model.Type);
-        if (Boolean.IsMatch(key) || key == "object" || model.Payload is UnionModel ||
-            model.Definition is FormatterDefinitions.Registered or FormatterDefinitions.GenericUnion or FormatterDefinitions.Object ||
-            model.Definition == GenericIdentity.Nullable || key.IndexOf('*') >= 0 || model.Type.EndsWith("?", StringComparison.Ordinal))
+        if (key == "object" || key.IndexOf('*') >= 0 || Boolean.IsMatch(key))
             return Category.None;
         if (model.Raw && (model.Payload == null || model.RawStorage))
             return model.Layout == null ? Category.Unmanaged : Category.None;
