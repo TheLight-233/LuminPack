@@ -1448,6 +1448,21 @@ namespace LuminPack
     {
         internal static partial class FormatterDispatch
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static byte[] CopyWrittenBytes(ref LuminPackWriter writer)
+            {
+                var buffer = global::LuminPack.Code.LuminPackMarshal.AllocateUninitializedArray<byte>(writer.CurrentIndex);
+                writer.GetSpan().CopyTo(buffer.AsSpan());
+                return buffer;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static string DecodeWrittenJson<TLuminProfile>(ref LuminPackJsonWriter writer)
+                where TLuminProfile : struct, ILuminPackOptions
+                => default(TLuminProfile).JsonByteCount(1) == 1
+                    ? global::System.Text.Encoding.UTF8.GetString(writer.GetSpan())
+                    : global::System.Text.Encoding.Unicode.GetString(writer.GetSpan());
+
             [MethodImpl(MethodImplOptions.NoInlining)]
             internal static void ThrowUnknownUnionHash(uint tag)
                 => LuminPackExceptionHelper.ThrowFormatException($""Unknown Union hash: 0x{tag:X8}."");

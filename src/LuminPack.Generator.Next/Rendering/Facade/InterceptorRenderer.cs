@@ -861,9 +861,7 @@ namespace System.Runtime.CompilerServices
                         {
                             var writer = new LuminPackWriter(writerBuffer);
                             %WRITE%
-                            var buffer = global::LuminPack.Code.LuminPackMarshal.AllocateUninitializedArray<byte>(writer.CurrentIndex);
-                            writer.GetSpan().CopyTo(buffer.AsSpan());
-                            return buffer;
+                            return FormatterDispatch.CopyWrittenBytes(ref writer);
                         }
                         finally
                         {
@@ -1000,9 +998,7 @@ namespace System.Runtime.CompilerServices
                         {
                             var writer = new LuminPackJsonWriter(writerBuffer);
                             %WRITE%
-                            return default(%PROFILE%).JsonByteCount(1) == 1
-                                ? Encoding.UTF8.GetString(writer.GetSpan())
-                                : Encoding.Unicode.GetString(writer.GetSpan());
+                            return FormatterDispatch.DecodeWrittenJson<%PROFILE%>(ref writer);
                         }
                         finally
                         {
@@ -1172,9 +1168,7 @@ namespace System.Runtime.CompilerServices
                         {
                             var fallbackWriter = new LuminPackWriter(writerBuffer);
                             %FALLBACKWRITE%
-                            var buffer = global::LuminPack.Code.LuminPackMarshal.AllocateUninitializedArray<byte>(fallbackWriter.CurrentIndex);
-                            fallbackWriter.GetSpan().CopyTo(buffer.AsSpan());
-                            return buffer;
+                            return FormatterDispatch.CopyWrittenBytes(ref fallbackWriter);
                         }
                         finally
                         {
