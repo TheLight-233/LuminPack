@@ -122,6 +122,39 @@ LuminPackSerializer.Deserialize(valid, ref map);
         Assert.Equal(22, map[2].Id);
     }
 
+    /// <summary>A short key, discriminator or fixed payload leaves the failing slot intact after a complete prefix.</summary>
+    /// <param name="dictionary">Whether to read dictionary entries or list elements.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TruncatedFixedUnionSlotPreservesTheCompletedPrefix(bool dictionary)
+    {
+        var prefix = new SlotUnionPoint { Id = 10, X = 2 };
+        var next = new SlotUnionVector { Id = 11, X = 3, Y = 4 };
+        byte[] full = dictionary
+            ? LuminPackSerializer.Serialize(new Dictionary<int, SlotUnion> { [1] = prefix, [2] = next })
+            : LuminPackSerializer.Serialize(new List<SlotUnion> { prefix, next });
+        int firstLength = sizeof(int) + (dictionary ? sizeof(int) : 0) + LuminPackSerializer.Serialize<SlotUnion>(prefix).Length;
+        for (int length = firstLength; length < full.Length; length++)
+        {
+            var first = new SlotUnionPoint();
+            var second = new SlotUnionVector { Id = -1, X = -2, Y = -3 };
+            var map = new Dictionary<int, SlotUnion> { [1] = first, [2] = second };
+            var list = new List<SlotUnion> { first, second };
+            Assert.ThrowsAny<Exception>(() =>
+            {
+                if (dictionary)
+                    LuminPackSerializer.Deserialize(full.AsSpan(0, length), ref map);
+                else
+                    LuminPackSerializer.Deserialize(full.AsSpan(0, length), ref list);
+            });
+            Assert.Same(first, dictionary ? map[1] : list[0]);
+            Assert.Same(second, dictionary ? map[2] : list[1]);
+            Assert.Equal((prefix.Id, prefix.X), (first.Id, first.X));
+            Assert.Equal((-1, -2f, -3f), (second.Id, second.X, second.Y));
+        }
+    }
+
     /// <summary>Checks a custom int comparer keeps the original public Clear/Add reconstruction for Union values.</summary>
     [Fact]
     public void UnionSlotsCustomComparerRetainsStagedOrdering()

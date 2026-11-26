@@ -264,7 +264,16 @@ internal static class FormatterCapabilities
                 // slot emitter selects those cases and every other value takes the staged continuation.
                 var cases = root.GetAttributes().Where(attribute => attribute.AttributeClass?.ToDisplayString() == "LuminPack.Attribute.LuminPackUnionAttribute").ToArray();
                 if (cases.Any(attribute => attribute.ConstructorArguments.Length >= 2 && attribute.ConstructorArguments[0].Value is ushort id && id < 250 && attribute.ConstructorArguments[1].Value is INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false, IsGenericType: false }))
+                {
                     result.Add("DictionaryUnionSlots");
+                    if (FormatterConcurrentTraits.HasDictionaryView(compilation, named.OriginalDefinition, "TryGetDenseDictionaryView") &&
+                        compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader")?.GetMembers("PeekInput").OfType<IMethodSymbol>().Any(method =>
+                            method is { ReturnsByRef: true, IsStatic: false, DeclaredAccessibility: Accessibility.Public, Arity: 0 } &&
+                            method.ReturnType.SpecialType == SpecialType.System_Byte &&
+                            method.Parameters.Length == 2 && method.Parameters[0] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32 } &&
+                            method.Parameters[1] is { RefKind: RefKind.Out, Type.SpecialType: SpecialType.System_Boolean }) == true)
+                        result.Add("DenseUnionPrefix");
+                }
             }
         }
 

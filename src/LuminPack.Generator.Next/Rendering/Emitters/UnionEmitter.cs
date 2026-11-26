@@ -95,7 +95,7 @@ internal static class UnionEmitter
         else if (constraints.Length != 0)
             w.Indented(() => w.Line(model.TypeConstraintText));
         w.Open();
-        ReadSwitch(model, w, fixedReads);
+        ReusedElementRead(model, w, fixedReads, "value", "return;");
         w.Close();
         w.Suppressed = false;
         w.Close();
@@ -368,13 +368,15 @@ internal static class UnionEmitter
     /// <summary>Reads the Union marker and dispatches the same case switch in either input scope.</summary>
     /// <param name="model">The normalized model for this contract.</param>
     /// <param name="w">The generated source writer.</param>
-    internal static void ReadSwitch(PayloadRenderModel model, CodeWriter w) => ReadSwitch(model, w, PlanFixedReads(model, w));
+    internal static void ReadSwitch(PayloadRenderModel model, CodeWriter w) => ReusedElementRead(model, w, PlanFixedReads(model, w), "value", "return;");
 
-    /// <summary>Emits a reusable read switch with its expanded case bodies already captured.</summary>
-    /// <param name="model">The normalized model for this contract.</param>
-    /// <param name="w">The generated source writer.</param>
-    /// <param name="fixedReads">The planned fixed reads in case order.</param>
-    private static void ReadSwitch(PayloadRenderModel model, CodeWriter w, BinaryEmitter.UnionCaseRead[] fixedReads)
+    /// <summary>Emits the root's complete checked case dispatch inside a loop that reads existing slots.</summary>
+    /// <param name="model">The Union root whose read operation the loop calls.</param>
+    /// <param name="w">The collection source writer.</param>
+    /// <param name="fixedReads">The fixed case read plans.</param>
+    /// <param name="target">The writable element reference.</param>
+    /// <param name="exit">The statement that completes a decoded element.</param>
+    private static void ReusedElementRead(PayloadRenderModel model, CodeWriter w, BinaryEmitter.UnionCaseRead[] fixedReads, string target, string exit)
     {
         Reject(model, w);
         w.Line("uint tag = reader.Read<uint>();");
@@ -383,9 +385,9 @@ internal static class UnionEmitter
         blocks.Declare(model, w, reuse: true);
         w.Line("switch (tag)");
         w.Open();
-        ReadArms(model, w, fixedReads, blocks, true, "reader", "value", "return;");
+        ReadArms(model, w, fixedReads, blocks, true, "reader", target, exit);
         w.Close();
-        blocks.Emit(w, "reader", reuse: true, "value", "return;");
+        blocks.Emit(w, "reader", reuse: true, target, exit);
     }
 
     /// <summary>Emits the marked case switch of a read root, fresh or seeded from an existing instance.</summary>
@@ -489,14 +491,16 @@ internal static class UnionEmitter
     /// <param name="target">The local that receives the element.</param>
     /// <param name="label">The label every arm jumps to after assigning the element.</param>
     /// <param name="reader">The reader local.</param>
+    /// <param name="fixedReads">The fixed read plans when another traversal of this owner also needs them.</param>
     /// <remarks>This is the original fresh Union loop: a collection reading into a new storage array expands the dispatch per
     /// element instead of calling the root's read entry.</remarks>
-    internal static void FreshElementRead(PayloadRenderModel model, CodeWriter w, string target, string label, string reader = "reader")
+    internal static void FreshElementRead(PayloadRenderModel model, CodeWriter w, string target, string label, string reader = "reader",
+        BinaryEmitter.UnionCaseRead[] fixedReads = null)
     {
         Reject(model, w);
         w.Line("uint tag = " + reader + ".Read<uint>();");
         w.Blank();
-        var fixedReads = PlanFixedReads(model, w);
+        fixedReads ??= PlanFixedReads(model, w);
         var blocks = SharedBlocks.Plan(fixedReads, label + "Block");
         blocks.Declare(model, w, reuse: false);
         w.Line("// Union cases");
@@ -505,6 +509,27 @@ internal static class UnionEmitter
         ReadArms(model, w, fixedReads, blocks, false, reader, target, "goto " + label + ";");
         w.Close();
         blocks.Emit(w, reader, reuse: false, target, "goto " + label + ";");
+    }
+
+    /// <summary>Emits one traversal of existing list slots with the exact Union reader inside its loop.</summary>
+    /// <param name="model">The element Union.</param>
+    /// <param name="w">The collection writer.</param>
+    /// <param name="fixedReads">The same case plans used by the fresh loop.</param>
+    internal static void ReadListSlots(PayloadRenderModel model, CodeWriter w, BinaryEmitter.UnionCaseRead[] fixedReads)
+    {
+        w.Line("if (length != 0) ReadExistingItems(ref reader, items);");
+        w.Line(w.MethodImpl("NoInlining"));
+        w.Line("static void ReadExistingItems(ref " + w.A("LuminPackReader") + " state, global::System.Span<" + model.GlobalName + "> slots)");
+        w.Open();
+        w.Line("foreach (ref var slot in slots)");
+        w.Open();
+        w.Line(w.A("LuminPackReader") + " reader = default;");
+        w.Line("state.CopyTo(ref reader);");
+        ReusedElementRead(model, w, fixedReads, "slot", "goto elementComplete;");
+        w.Line("elementComplete:");
+        w.Line("reader.CopyTo(ref state);");
+        w.Close();
+        w.Close();
     }
 
     /// <summary>The checked block reads of one case switch that two or more fixed cases of the same payload width share.</summary>
@@ -723,7 +748,7 @@ internal static class UnionEmitter
     /// <param name="root">The Union root.</param>
     /// <param name="w">The source writer.</param>
     /// <returns>The checked read plans in case order. Cases with their own read entry leave their slot empty.</returns>
-    private static BinaryEmitter.UnionCaseRead[] PlanFixedReads(PayloadRenderModel root, CodeWriter w)
+    internal static BinaryEmitter.UnionCaseRead[] PlanFixedReads(PayloadRenderModel root, CodeWriter w)
     {
         var reads = new BinaryEmitter.UnionCaseRead[root.UnionCases.Length];
         for (int index = 0; index < reads.Length; index++)

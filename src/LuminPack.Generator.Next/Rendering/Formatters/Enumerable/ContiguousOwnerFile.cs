@@ -368,8 +368,10 @@ internal static class ContiguousOwnerFile
             string minimum = raw || scalarElements && element.NativeNullableElement
                 ? Unsafe + ".SizeOf<" + element.Type + ">()"
                 : layout != null || nullableBlock != null ? "0" : FormatterElementEmitter.Minimum(element);
+            BinaryEmitter.UnionCaseRead[]? fixedUnionReads = null;
             if (shape == ContiguousShape.List && freshUnion != null)
             {
+                fixedUnionReads = UnionEmitter.PlanFixedReads(freshUnion, w);
                 // The original fresh Union loop: a new list reads into its fresh storage array and expands the dispatch per element.
                 w.Line("if (value is null)");
                 w.Open();
@@ -384,7 +386,7 @@ internal static class ContiguousOwnerFile
                 w.Line("do");
                 w.Open();
                 w.Line(element.Type + " item = default!;");
-                UnionEmitter.FreshElementRead(freshUnion, w, "item", "freshEnd");
+                UnionEmitter.FreshElementRead(freshUnion, w, "item", "freshEnd", fixedReads: fixedUnionReads);
                 w.Line("freshEnd:");
                 w.Line(Unsafe + ".Add(ref first, (nint)(uint)i) = item;");
                 w.Close();
@@ -429,6 +431,9 @@ internal static class ContiguousOwnerFile
                     ReadReadOnlyStringPrefix(w);
                 w.Line("reader.ReadStrings<TLuminProfile>(items);");
             }
+            else if (checkedUnion == null && freshUnion is { UnionReferenced: false } && fixedUnionReads != null &&
+                Array.Exists(fixedUnionReads, static read => read.SharedBlock.HasValue))
+                UnionEmitter.ReadListSlots(freshUnion, w, fixedUnionReads);
             else
             {
                 ReadSlots(w, json: false);

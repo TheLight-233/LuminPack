@@ -127,13 +127,14 @@ internal static class FormatterConcurrentTraits
     /// <param name="compilation">The compilation that supplies source symbols and references.</param>
     /// <param name="dictionary">The dictionary supplied to <c>HasDictionaryView</c>.</param>
     /// <returns>Whether the input has dictionary view.</returns>
-    internal static bool HasDictionaryView(Compilation compilation, INamedTypeSymbol dictionary)
+    /// <param name="operation">The layout probe the generated traversal calls.</param>
+    internal static bool HasDictionaryView(Compilation compilation, INamedTypeSymbol dictionary, string operation = "TryGetDictionaryView")
     {
         var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
         var view = owner?.GetTypeMembers("DictionaryView", 2).SingleOrDefault();
         return owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } &&
             view is { IsValueType: true, DeclaredAccessibility: Accessibility.Public } &&
-            owner.GetMembers("TryGetDictionaryView").OfType<IMethodSymbol>().Any(method =>
+            owner.GetMembers(operation).OfType<IMethodSymbol>().Any(method =>
                 method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 2,
                     ReturnsByRef: false, ReturnsByRefReadonly: false } &&
                 method.ReturnType.SpecialType == SpecialType.System_Boolean && method.Parameters.Length == 2 &&

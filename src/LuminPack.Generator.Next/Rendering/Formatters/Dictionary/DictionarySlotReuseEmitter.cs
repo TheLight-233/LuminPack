@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using LuminPack.SourceGenerator.Next.Model;
 using LuminPack.SourceGenerator.Next.Rendering.Emitters;
@@ -113,6 +115,8 @@ internal static class DictionarySlotReuseEmitter
             DensePrefix();
         else if (textValuePrefix)
             DenseTextValuePrefix();
+        else if (model.Supports("DenseUnionPrefix") && cases.Length != 0 && key.Raw && keyStorage != "bool" && GenericIdentity.IsRaw(keyStorage))
+            DenseUnionPrefix();
         else
             w.Line("int matched = 0;");
         w.Line("var order = destination.GetEnumerator();");
@@ -226,6 +230,68 @@ internal static class DictionarySlotReuseEmitter
             w.Close();
             w.Line("while (++matched < count);");
             w.Close();
+            FinishPrefix();
+        }
+
+        void DenseUnionPrefix()
+        {
+            w.Line("int matched = 0;");
+            var blocks = new List<(UnionCaseModel Case, PayloadRenderModel Record, BinaryEmitter.CheckedUnionBlock Block)>();
+            foreach (UnionCaseModel item in cases)
+                if (RenderModelFactory.Create(item.Model!, set.Options) is { ManagedFixedUnionCase: true } record &&
+                    BinaryEmitter.UnionReadBody(record, w).SharedBlock is { } block)
+                    blocks.Add((item, record, block));
+            if (blocks.Count == 0)
+                return;
+            w.Line("if (seen is null && global::LuminPack.Code.LuminPackMarshal.TryGetDenseDictionaryView(destination, out var view) &&");
+            w.Line("    view._freeCount == 0 && view._count == count)");
+            w.Open();
+            w.Line("int keyWidth = global::System.Runtime.CompilerServices.Unsafe.SizeOf<" + key.Type + ">();");
+            w.Line("ref var first = ref " + arrayReference + "(view._entries!);");
+            w.Line("do");
+            w.Open();
+            // A miss must leave the reader at the key for the existing slot refill.
+            w.Line("ref byte cursor = ref reader.PeekInput(keyWidth + sizeof(uint), out bool available);");
+            w.Line("if (!available) break;");
+            w.Line("ref var entry = ref " + add + "(ref first, (nint)(uint)matched);");
+            w.Line("var incoming = global::LuminPack.Core.LuminPackReader.Read<" + key.Type + ">(ref cursor);");
+            w.Line("if (!global::System.Collections.Generic.EqualityComparer<" + key.Type + ">.Default.Equals(incoming, entry.Key)) break;");
+            w.Line("var item = entry.Value;");
+            w.Line("if (item is null) break;");
+            w.Line("ref byte target = ref global::System.Runtime.CompilerServices.Unsafe.NullRef<byte>();");
+            w.Line("switch (global::LuminPack.Core.LuminPackReader.Read<uint>(ref " + add + "(ref cursor, keyWidth)))");
+            w.Open();
+            var widths = new List<string>();
+            foreach (var (item, record, block) in blocks)
+            {
+                int width = widths.IndexOf(block.Width);
+                if (width < 0)
+                {
+                    width = widths.Count;
+                    widths.Add(block.Width);
+                }
+                w.Line("case " + item.NameHash.ToString(CultureInfo.InvariantCulture) + "u:");
+                w.Open();
+                w.Line("if (item.GetType() != typeof(" + item.Type.GlobalName + ")) goto endPrefix;");
+                w.Line("var member = global::System.Runtime.CompilerServices.Unsafe.As<" + item.Type.GlobalName + ">(item);");
+                w.Line("if (!(" + BinaryEmitter.Proof(w, record.Members, 0, record.Members.Length - 1, "member", readOnly: false, coreLayout: true) + ")) goto endPrefix;");
+                w.Line("target = ref " + BinaryEmitter.Bytes(w, block.First, "member", readOnly: false, plain: true) + ";");
+                w.Line("goto readBlock" + width.ToString(CultureInfo.InvariantCulture) + ";");
+                w.Close();
+            }
+            w.Line("default: goto endPrefix;");
+            w.Close();
+            for (int index = 0; index < widths.Count; index++)
+            {
+                w.Line("readBlock" + index.ToString(CultureInfo.InvariantCulture) + ":");
+                w.Line("reader.Cursor = ref " + add + "(ref cursor, keyWidth + sizeof(uint));");
+                w.Line("reader.Read(ref target, " + widths[index] + ");");
+                w.Line("continue;");
+            }
+            w.Close();
+            w.Line("while (++matched < count);");
+            w.Close();
+            w.Line("endPrefix:");
             FinishPrefix();
         }
 

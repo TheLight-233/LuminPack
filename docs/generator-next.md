@@ -58,6 +58,8 @@ The generic owner is rendered by the family's own template with placeholder type
 
 Every root of a shared owner is `NoInlining`. One call into a collection keeps the caller's inline budget for the element calls inside its loop; an inlined collection root would copy the loop into each parent and leave the element calls uninlined. Strategy forwarders and payload record writes remain inlining candidates.
 
+For local binary Unions with checked fixed-case blocks, a reused list reads its slots in one outlined loop. Each element uses the Union root's case switch and publishes the reader cursor after the element succeeds. A dense dictionary with the default comparer can traverse matching keys and exact fixed-case objects in storage order. It checks the key and discriminator without consuming either, proves the destination field layout, and checks the full payload before copying it. The first mismatch resumes the existing slot refill at the same key.
+
 ## Importing referenced payloads
 
 Use `[assembly: LuminPackable(typeof(Box<>))]` in the consuming assembly to generate owners for closed `Box<T>` constructions reached by serializer calls or members. Use `typeof(Box<int>)` to select one construction. Marked records inherit the consuming assembly's options and apply their own type and member options. Reference metadata that omits required automatic-property storage reports `LuminPack112`. Reference the implementation assembly when the generated owner needs that storage.
