@@ -170,6 +170,34 @@ public class JsonXjbFormatterTest
         }
     }
 
+    /// <summary>Verifies quad-group transitions with exact and full-width output windows.</summary>
+    [Fact]
+    public void WideUInt64WritesOnlyTheFormattedDigits()
+    {
+        ulong[] values =
+        {
+            10_000, uint.MaxValue, (ulong)uint.MaxValue + 1,
+            9_999_999_999_999_999, 10_000_000_000_000_000, 10_000_000_000_000_001,
+            10_000_000_000_000_000_000, ulong.MaxValue
+        };
+        Span<byte> expected = stackalloc byte[20];
+        Span<byte> storage = stackalloc byte[24];
+        foreach (ulong value in values)
+        {
+            Assert.True(Utf8Formatter.TryFormat(value, expected, out int length));
+            for (int capacity = length; capacity <= 21; capacity++)
+            {
+                storage.Fill(0xCC);
+                int written = LuminPackJsonNumberFormatter.WriteULong(storage.Slice(1, capacity), value);
+                Assert.Equal(length, written);
+                Assert.True(storage.Slice(1, written).SequenceEqual(expected[..written]));
+                Assert.Equal((byte)0xCC, storage[0]);
+                foreach (byte trailing in storage[(written + 1)..])
+                    Assert.Equal((byte)0xCC, trailing);
+            }
+        }
+    }
+
     /// <summary>Verifies h7 formula.</summary>
     /// <returns>The result of the operation.</returns>
     private static byte[] H7Formula()

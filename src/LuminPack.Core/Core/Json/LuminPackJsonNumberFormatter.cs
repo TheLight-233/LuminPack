@@ -373,6 +373,51 @@ namespace LuminPack.Core
 #endif
         }
 
+        /// <summary>Writes an integer magnitude of at least five digits using a packed head and padded groups.</summary>
+        /// <param name="dest">A little-endian output window with room for all twenty digits.</param>
+        /// <param name="value">The unsigned magnitude.</param>
+        /// <returns>The number of digits written.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int WriteWideUInt64(Span<byte> dest, ulong value)
+        {
+            const uint group = 100_000_000;
+            if (value < group)
+                return WriteLeadingDigits(dest, (uint)value);
+
+            ulong high = value / group;
+            int written;
+            if (high >= group)
+            {
+                uint top = (uint)(high / group);
+                written = WritePacked4(dest, s_lut10K, (int)top);
+                WriteEightDigits(dest[written..], (uint)(high - (ulong)top * group));
+                written += 8;
+            }
+            else
+            {
+                written = WriteLeadingDigits(dest, (uint)high);
+            }
+
+            WriteEightDigits(dest[written..], (uint)(value - high * group));
+            return written + 8;
+        }
+
+        /// <summary>Writes the leading one to eight digits into a complete little-endian output window.</summary>
+        /// <param name="dest">The output with room for a packed head and a quad.</param>
+        /// <param name="value">The leading group below one hundred million.</param>
+        /// <returns>The number of digits written.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int WriteLeadingDigits(Span<byte> dest, uint value)
+        {
+            if (value < 10_000u)
+                return WritePacked4(dest, s_lut10K, (int)value);
+
+            uint high = value / 10_000u;
+            int written = WritePacked4(dest, s_lut10K, (int)high);
+            Write4Digits(dest.Slice(written, 4), value - high * 10_000u);
+            return written + 4;
+        }
+
         /// <summary>Writes u int64 quad to the current output.</summary>
         /// <param name="dest">The destination receiving the result.</param>
         /// <param name="value">The value consumed or produced by this operation.</param>
@@ -385,6 +430,9 @@ namespace LuminPack.Core
                 dest[0] = (byte)('0' + value);
                 return 1;
             }
+
+            if (value >= 10_000UL && dest.Length >= 20 && BitConverter.IsLittleEndian)
+                return WriteWideUInt64(dest, value);
 
             int digits = CountDigits(value);
             int pos = digits;
@@ -436,6 +484,17 @@ namespace LuminPack.Core
             }
 
             return digits;
+        }
+
+        /// <summary>Writes a group below one hundred million with leading zeroes.</summary>
+        /// <param name="dest">The destination with room for eight digits.</param>
+        /// <param name="value">The eight-digit group.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void WriteEightDigits(Span<byte> dest, uint value)
+        {
+            uint high = value / 10_000u;
+            Write4Digits(dest[..4], high);
+            Write4Digits(dest.Slice(4, 4), value - high * 10_000u);
         }
 
         /// <summary>Writes 4 digits to the current output.</summary>
