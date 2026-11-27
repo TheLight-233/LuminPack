@@ -215,6 +215,39 @@ public class ReaderFixedBoundsPolicyTest
         writer.WriteVersionRecord<LuminPackDefaultOptions>(schema, ReadOnlySpan<byte>.Empty, EmptyVersionCache);
     }
 
+    /// <summary>Checks the tag, payload and cursor on both sides of each signed writer width transition.</summary>
+    [Fact]
+    public void TaggedInt32WidthBoundariesKeepTheirWireBytes()
+    {
+        (int Value, string Hex)[] cases =
+        {
+            (int.MinValue, "8200000080"), (-32769, "82FF7FFFFF"), (-32768, "840080"),
+            (-129, "847FFF"), (-128, "8680"), (-121, "8687"), (-120, "88"),
+            (-1, "FF"), (0, "00"), (127, "7F"), (128, "848000"), (255, "84FF00"),
+            (32767, "84FF7F"), (32768, "8200800000"), (int.MaxValue, "82FFFFFF7F")
+        };
+
+        Span<byte> buffer = stackalloc byte[6];
+        foreach (var (value, hex) in cases)
+        {
+            byte[] expected = Convert.FromHexString(hex);
+            if (!BitConverter.IsLittleEndian)
+                expected.AsSpan(1).Reverse();
+
+            buffer.Fill(0xCC);
+            var writer = new LuminPackWriter(ref buffer);
+            writer.WriteVarInt(value);
+            Assert.Equal(expected.Length, writer.Position);
+            Assert.True(buffer[..writer.Position].SequenceEqual(expected));
+            Assert.Equal((byte)0xCC, buffer[writer.Position]);
+
+            ReadOnlySpan<byte> input = buffer[..writer.Position];
+            var reader = new LuminPackReader(ref input);
+            Assert.Equal(value, reader.ReadVarIntInt32());
+            Assert.Equal(input.Length, reader.Position);
+        }
+    }
+
     /// <summary>Retains every tagged integer representation, checked conversion and truncated-payload failure.</summary>
     [Fact]
     public void TaggedReferenceIntegersKeepCheckedReads()
