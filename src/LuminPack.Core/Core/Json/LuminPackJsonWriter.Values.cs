@@ -51,31 +51,39 @@ namespace LuminPack.Core
             Advance(byteCount);
         }
 
-        // Keep segmented-output loops out of each inlined generated JSON prefix.
-        /// <summary>Writes raw to output to the current output.</summary>
-        /// <param name = "value">The value consumed or produced by this operation.</param>
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        /// <summary>Copies a raw fragment into the current output chunk when it fits.</summary>
+        /// <param name="value">The fragment bytes.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private void WriteRawToOutput(scoped ReadOnlySpan<byte> value)
         {
-            while (!value.IsEmpty)
+            if (value.IsEmpty)
+                return;
+            Span<byte> destination = Buffer.Slice(Position);
+            if (!value.TryCopyTo(destination))
             {
-                int position = Position;
-                if (position == Buffer.Length)
-                {
-                    EnsureCapacity(Math.Min(4096, value.Length));
-                    position = Position;
-                }
-                Span<byte> destination = Buffer.Slice(position);
-                if (value.TryCopyTo(destination))
-                {
-                    Advance(value.Length);
-                    return;
-                }
-                int count = destination.Length;
-                value.Slice(0, count).CopyTo(destination);
-                Advance(count);
-                value = value.Slice(count);
+                WriteRawAcrossChunks(value, destination);
+                return;
             }
+            Advance(value.Length);
+        }
+
+        /// <summary>Copies a raw fragment across output chunks at its original commit boundaries.</summary>
+        /// <param name="value">The fragment that did not fit in the current chunk.</param>
+        /// <param name="destination">The remaining space in the current chunk.</param>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void WriteRawAcrossChunks(scoped ReadOnlySpan<byte> value, scoped Span<byte> destination)
+        {
+            do
+            {
+                int count = destination.Length;
+                value[..count].CopyTo(destination);
+                Advance(count);
+                value = value[count..];
+                EnsureCapacity(Math.Min(4096, value.Length));
+                destination = Buffer.Slice(Position);
+            } while (!value.TryCopyTo(destination));
+
+            Advance(value.Length);
         }
 
         /// <summary>Generator-only copy of an 8..16-byte literal packed into two overlapping native words.</summary>

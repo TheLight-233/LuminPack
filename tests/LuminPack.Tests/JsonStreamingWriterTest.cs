@@ -223,6 +223,29 @@ public class JsonStreamingWriterTest
         Assert.InRange(output.MaxSizeHint, 1, 4096);
     }
 
+    /// <summary>Checks overlapping in-chunk copies, empty fragments and raw UTF-16 across chunk boundaries.</summary>
+    [Fact]
+    public void RawFragmentsPreserveOverlapAndCommitBoundaries()
+    {
+        var output = new ChunkWriter();
+        var writer = new LuminPackJsonWriter(output, new LuminPackWriterOptionalState(), initialSizeHint: 8);
+        writer.WriteRaw("abcd"u8);
+        writer.Position = 2;
+        writer.WriteRaw(writer.Buffer[..4]);
+        writer.WriteRaw("gh"u8);
+        writer.WriteRaw(ReadOnlySpan<byte>.Empty);
+        writer.WriteRaw(ReadOnlySpan<char>.Empty);
+        Assert.Equal(0, output.CommitCount);
+
+        string tail = new string('\u6C34', 4100) + "\U0001F687";
+        writer.WriteRaw(tail.AsSpan());
+        writer.FlushToBufferWriter();
+        byte[] expected = "ababcdgh"u8.ToArray().Concat(System.Runtime.InteropServices.MemoryMarshal.AsBytes(tail.AsSpan()).ToArray()).ToArray();
+        Assert.Equal(expected, output.ToArray());
+        Assert.True(output.CommitCount > 1);
+        Assert.InRange(output.MaxSizeHint, 1, 4096);
+    }
+
     /// <summary>Verifies raw fragments and escaped property names cross chunks.</summary>
     /// <param name="encoding">The encoding used by this operation.</param>
     [Theory]
