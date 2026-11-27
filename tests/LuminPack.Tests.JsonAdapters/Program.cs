@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using LuminPack.Attribute;
 using Newtonsoft.Json.Serialization;
@@ -7,12 +9,14 @@ using JsonNetException = Newtonsoft.Json.JsonSerializationException;
 using JsonNetSettings = Newtonsoft.Json.JsonSerializerSettings;
 using StjAdapter = LuminPack.SystemTextJson.LuminPackJsonConverter<LuminPack.Tests.JsonAdapters.Message, LuminPack.Tests.JsonAdapters.MessageContract>;
 using JsonNetAdapter = LuminPack.NewtonsoftJson.LuminPackJsonConverter<LuminPack.Tests.JsonAdapters.Message, LuminPack.Tests.JsonAdapters.MessageContract>;
+using LitAdapter = LuminPack.LitJson.LuminPackJsonAdapter<LuminPack.Tests.JsonAdapters.Envelope, LuminPack.Tests.JsonAdapters.PublicEnvelope>;
+using ServiceStackAdapter = LuminPack.ServiceStackText.LuminPackJsonAdapter<LuminPack.Tests.JsonAdapters.Envelope, LuminPack.Tests.JsonAdapters.PublicEnvelope>;
 
 namespace LuminPack.Tests.JsonAdapters;
 
 internal static class Program
 {
-    /// <summary>Checks both adapters against the native format and ordinary JSON clients.</summary>
+    /// <summary>Checks the adapters against the native format and ordinary JSON clients.</summary>
     private static void Main()
     {
         var stjOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
@@ -27,7 +31,7 @@ internal static class Program
             value => value.Value, value => new Quantity(value)));
         var plainJsonNet = new JsonNetSettings { ContractResolver = new CamelCasePropertyNamesContractResolver() };
 
-        const string expected = """{"items":[{"kind":"score","scores":{"42":7}},null],"tail":9}""";
+        string expected = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "public-envelope.json")).TrimEnd();
         var model = new Envelope { Items = [new ScoreMessage { Scores = new() { [42] = 7 } }, null], Tail = 9 };
         string native = LuminPackSerializer.SerializeJson(model);
         Check(native.Contains("\"$value\":", StringComparison.Ordinal) && native.Contains("[[42,7]]", StringComparison.Ordinal),
@@ -64,8 +68,78 @@ internal static class Program
         Expect<ArgumentException>(() => new LuminPack.NewtonsoftJson.LuminPackJsonConverter<Message, Message>(
             static value => value, static value => value));
 
-        Console.WriteLine("Both JSON adapters passed native model, external contract, null, scalar and invalid case checks.");
+        CheckDocumentAdapters(fromNative, native, expected);
+        Console.WriteLine("All .NET JSON adapters passed the public contract checks.");
     }
+
+    /// <summary>Checks the standalone JSON document adapters with the shared client fixture.</summary>
+    /// <param name="model">The model decoded by LuminPack.</param>
+    /// <param name="native">The native LuminPack JSON document.</param>
+    /// <param name="expected">The public JSON document.</param>
+    private static void CheckDocumentAdapters(Envelope model, string native, string expected)
+    {
+        var lit = new LitAdapter(ToPublicEnvelope, FromPublicEnvelope);
+        var serviceStack = new ServiceStackAdapter(ToPublicEnvelope, FromPublicEnvelope);
+        CheckContract(JsonSerializer.Deserialize(lit.Serialize(model), AdapterContext.Default.EnvelopeContract));
+        Check(LuminPackSerializer.SerializeJson(lit.Deserialize(expected + "\r\n\t ")!) == native,
+            "LitJSON maps the client document to the native model.");
+
+        // ServiceStack.Text writes a null POCO array element as an empty object.
+        var serviceStackModel = new Envelope { Items = [model.Items[0]], Tail = model.Tail };
+        string serviceStackExpected = expected.Replace(",null]", "]");
+        string serviceStackJson = serviceStack.Serialize(serviceStackModel);
+        Check(JsonNode.DeepEquals(JsonNode.Parse(serviceStackJson), JsonNode.Parse(serviceStackExpected)),
+            $"ServiceStack.Text wrote {serviceStackJson}.");
+        Check(LuminPackSerializer.SerializeJson(serviceStack.Deserialize(serviceStackExpected)!) ==
+              LuminPackSerializer.SerializeJson(serviceStackModel), "ServiceStack.Text maps the client document to the native model.");
+        Check(lit.Serialize(null) == "null" && lit.Deserialize(" null ") is null &&
+              serviceStack.Serialize(null) == "null" && serviceStack.Deserialize(" null ") is null,
+              "The standalone adapters preserve a null model.");
+
+        var litArray = new LuminPack.LitJson.LuminPackJsonAdapter<Quantity, int[]>(static value => [value.Value], static value => new(value[0]));
+        var serviceStackScalar = new LuminPack.ServiceStackText.LuminPackJsonAdapter<Quantity, int>(static value => value.Value, static value => new(value));
+        Check(litArray.Serialize(new(5)) == "[5]" && litArray.Deserialize("[5]").Value == 5,
+            "LitJSON projects a value model through an array contract.");
+        Check(serviceStackScalar.Serialize(new(5)) == "5" && serviceStackScalar.Deserialize("5").Value == 5,
+            "ServiceStack.Text projects a value model through a scalar contract.");
+        Expect<InvalidDataException>(() => litArray.Deserialize("null"));
+        Expect<InvalidDataException>(() => serviceStackScalar.Deserialize("null"));
+        Expect<InvalidDataException>(() => lit.Deserialize(expected.Replace("\"score\"", "\"unknown\"")));
+        Expect<InvalidDataException>(() => serviceStack.Deserialize(serviceStackExpected.Replace("\"score\"", "\"unknown\"")));
+        Expect<global::LitJson.JsonException>(() => lit.Deserialize("{"));
+        Expect<InvalidDataException>(() => lit.Deserialize(expected + " {}"));
+        Expect<ArgumentNullException>(() => new ServiceStackAdapter(null!, FromPublicEnvelope));
+        var broken = new LitAdapter(static _ => null!, FromPublicEnvelope);
+        Expect<InvalidDataException>(() => broken.Serialize(model));
+    }
+
+    /// <summary>Projects native messages to the document adapters' public DTO.</summary>
+    /// <param name="model">The native envelope.</param>
+    /// <returns>The public envelope.</returns>
+    private static PublicEnvelope ToPublicEnvelope(Envelope model) => new()
+    {
+        items = model.Items.Select(item => item is null ? null : ToPublicMessage(ToContract(item))).ToArray(),
+        tail = model.Tail,
+    };
+
+    /// <summary>Projects the score case using only string dictionary keys.</summary>
+    /// <param name="contract">The public score case.</param>
+    /// <returns>The public message DTO.</returns>
+    private static PublicMessage ToPublicMessage(MessageContract contract) => new()
+    {
+        kind = contract.Kind,
+        scores = contract.Scores.ToDictionary(pair => pair.Key.ToString(CultureInfo.InvariantCulture), pair => pair.Value),
+    };
+
+    /// <summary>Decodes known cases from the document adapters' public DTO.</summary>
+    /// <param name="contract">The public envelope.</param>
+    /// <returns>The native envelope.</returns>
+    private static Envelope FromPublicEnvelope(PublicEnvelope contract) => new()
+    {
+        Items = contract.items.Select(item => item is null ? null : FromContract(new MessageContract(item.kind,
+            item.scores.ToDictionary(pair => int.Parse(pair.Key, CultureInfo.InvariantCulture), pair => pair.Value)))).ToArray(),
+        Tail = contract.tail,
+    };
 
     /// <summary>Maps a native Union case to the public DTO.</summary>
     /// <param name="model">The application message.</param>
@@ -138,6 +212,18 @@ public sealed class NoticeMessage : Message
 public readonly record struct Quantity(int Value);
 public sealed record MessageContract(string Kind, Dictionary<int, int> Scores);
 public sealed record EnvelopeContract(MessageContract?[] Items, int Tail);
+
+public sealed class PublicEnvelope
+{
+    public PublicMessage?[] items { get; set; } = [];
+    public int tail { get; set; }
+}
+
+public sealed class PublicMessage
+{
+    public string kind { get; set; } = "";
+    public Dictionary<string, int> scores { get; set; } = new();
+}
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(Envelope))]

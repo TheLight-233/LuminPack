@@ -56,6 +56,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 11.0.x
+      - name: Execute public JSON contract adapters
+        run: dotnet run --project tests/LuminPack.Tests.JsonAdapters -c Release
       - name: Build Core and its generator before adapter execution
         run: dotnet build src/LuminPack.Core/LuminPack.Core.csproj -c Release
       - name: Execute platform codec and registration contracts

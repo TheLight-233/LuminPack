@@ -165,6 +165,9 @@ jobs:
         run: |
           npm ci
           npm test
+      - name: Verify Python primitive and public JSON contracts
+        working-directory: src/LuminPack.Python
+        run: python3 -B -m unittest discover -s tests
       - name: Exchange managed benchmark and string boundary fixtures
         run: |
           python3 tests/LuminPack.Tests.Portable/verify.py --suite benchmarks

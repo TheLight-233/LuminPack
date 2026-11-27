@@ -4,6 +4,8 @@
 
 LuminPack uses one contract for Binary and JSON across its runtimes. Define the model in C#, export its compiler-generated contract, and generate the bindings needed by each application. The export records member order, profiles, JSON names, Union cases, Version descriptors, input limits, and physical layouts. Regenerate the bindings when the model changes.
 
+When an API needs its own JSON shape, use the [JSON compatibility guide](json-compatibility.md) to map the model to a public DTO.
+
 | Runtime | Guide |
 | --- | --- |
 | .NET | [Getting started](getting-started.md) |

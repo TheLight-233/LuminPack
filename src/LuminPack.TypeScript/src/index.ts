@@ -13,6 +13,7 @@ import { VersionState, nameKey, readLegacyMetadata, readReferenceNumber, schemaH
 
 export { BinaryReader, BinaryWriter, WireError, type Limits } from "./binary.ts";
 export { JsonNumber, type JsonValue } from "./json.ts";
+export { createJsonContractAdapter, type JsonContractAdapter } from "./json-contract.ts";
 
 export type { OrderedJsonCursor as DocumentCursor } from "./json.ts";
 export type { JsonByteOutput as DocumentOutput } from "./json-output.ts";

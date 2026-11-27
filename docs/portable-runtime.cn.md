@@ -4,6 +4,8 @@
 
 LuminPack 的各个运行时共用一份二进制和 JSON 契约。在 C# 中定义模型，导出编译器生成的契约，再为各个应用生成所需的绑定。导出文件记录成员顺序、配置、JSON 名称、Union 分支、Version 描述符、输入限制和物理布局。模型发生变化后重新生成绑定。
 
+如果 API 需要自定义 JSON 结构，见 [JSON 兼容指南](json-compatibility.cn.md)，把业务模型映射为对外 DTO。
+
 | 运行时 | 指南 |
 | --- | --- |
 | .NET | [快速开始](getting-started.cn.md) |

@@ -16,6 +16,36 @@ class Format(IntEnum):
     UTF16 = 2
 
 
+def _dump_json_contract(value):
+    return json.dumps(value, allow_nan=False, separators=(",", ":"))
+
+
+def _reject_json_constant(value):
+    raise ValueError(f"Invalid JSON number: {value}")
+
+
+def _load_json_contract(data):
+    return json.loads(data, parse_constant=_reject_json_constant)
+
+
+class JsonContractAdapter:
+    """Project models through a public DTO with json or a compatible backend."""
+
+    def __init__(self, to_contract, from_contract, *, encode=_dump_json_contract, decode=_load_json_contract):
+        self._to_contract = to_contract
+        self._from_contract = from_contract
+        self._encode = encode
+        self._decode = decode
+
+    def dumps(self, model):
+        """Map the model and return the backend's JSON text or UTF-8 bytes."""
+        return self._encode(self._to_contract(model))
+
+    def loads(self, data):
+        """Decode a public JSON document and pass the decoded value to the mapping."""
+        return self._from_contract(self._decode(data))
+
+
 def encode_list(values):
     """Encode a nullable array.array of four-byte signed integers or floats."""
     if values is None:
