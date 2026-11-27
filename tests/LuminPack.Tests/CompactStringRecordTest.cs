@@ -13,6 +13,40 @@ namespace LuminPackUnitTest;
 public sealed class CompactStringRecordTest
 {
 #if NET8_0_OR_GREATER
+    /// <summary>Checks UTF-8 prefix expansion and the exact-size fallback against independent canonical headers.</summary>
+    [Fact]
+    public void Utf8VarIntWritesKeepExactBytesAcrossHeaderWidths()
+    {
+        foreach (int length in new[] { 3, 16, 42, 43, 63, 126, 127, 128, 5460, 5461 })
+        foreach (char unit in new[] { 'x', '\u00E9', '\u6C34' })
+        {
+            string value = new string(unit, length);
+            byte[] payload = System.Text.Encoding.UTF8.GetBytes(value);
+            using var stream = new MemoryStream();
+            using var reference = new BinaryWriter(stream);
+            reference.Write7BitEncodedInt(payload.Length + 1);
+            reference.Write7BitEncodedInt(length + 1);
+            reference.Write(payload);
+            byte[] expected = stream.ToArray();
+
+            foreach (int room in new[] { expected.Length - 1, expected.Length, length * 3 + 6 })
+            {
+                byte[] storage = Enumerable.Repeat((byte)0xCC, room + 5).ToArray();
+                Span<byte> window = storage.AsSpan(2, room);
+                var writer = new LuminPackWriter(ref window);
+                Exception? error = null;
+                try { writer.Write<LuminPackUtf8VarIntOptions>(value); }
+                catch (Exception failure) { error = failure; }
+                int written = room < expected.Length ? 0 : expected.Length;
+                Assert.Equal(room < expected.Length, error is not null);
+                Assert.Equal(written, writer.Position);
+                Assert.True(window[..written].SequenceEqual(expected.AsSpan(0, written)));
+                Assert.True(storage.AsSpan(0, 2).IndexOfAnyExcept((byte)0xCC) < 0);
+                Assert.True(storage.AsSpan(2 + written).IndexOfAnyExcept((byte)0xCC) < 0);
+            }
+        }
+    }
+
     /// <summary>Protects all scalar/vector paths and the three-character terminator case.</summary>
     [Fact]
     public void ShortLatin1PayloadKeepsEveryLengthValueAndBoundary()

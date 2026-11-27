@@ -1675,12 +1675,140 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private int WriteVarIntStringBytes<TUnit>(string? value, bool capacityReserved) where TUnit : unmanaged
         {
+#if NET8_0_OR_GREATER
+            if (typeof(TUnit) == typeof(byte))
+            {
+                if (string.IsNullOrEmpty(value))
+                {
+                    if (!capacityReserved && !FitsRecord(2))
+                        EnsureAdditionalCapacity(2);
+                    Span<byte> markers = _buffer.Slice(Position, 2);
+                    byte marker = value is null ? (byte)0 : (byte)1;
+                    markers[0] = marker;
+                    markers[1] = marker;
+                    return 2;
+                }
+                int written = TryWriteUtf8VarIntWindow(value, capacityReserved);
+                if (written != 0)
+                    return written;
+                return WriteExactUtf8VarIntStringBytes(value, capacityReserved);
+            }
+#endif
+            return WriteExactVarIntStringBytes<TUnit>(value, capacityReserved);
+        }
+
+        /// <summary>Measures the exact size and writes into the checked record range.</summary>
+        /// <typeparam name="TUnit">The codec's byte or character unit.</typeparam>
+        /// <param name="value">The nullable string.</param>
+        /// <param name="capacityReserved">Whether the enclosing writer already reserved capacity.</param>
+        /// <returns>The exact record width.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private int WriteExactVarIntStringBytes<TUnit>(string? value, bool capacityReserved) where TUnit : unmanaged
+        {
             int length = VarIntRecordLength<TUnit>(value, out int payload);
             if (!capacityReserved && !FitsRecord(length))
                 EnsureAdditionalCapacity(length);
             WriteVarIntRecord<TUnit>(_buffer.Slice(Position, length), value, payload);
             return length;
         }
+
+#if NET8_0_OR_GREATER
+        /// <summary>Keeps exact sizing and the strict encoding failure path outside UTF-8 callers.</summary>
+        /// <param name="value">The nonempty string.</param>
+        /// <param name="capacityReserved">Whether the enclosing writer already reserved capacity.</param>
+        /// <returns>The exact record width.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private int WriteExactUtf8VarIntStringBytes(string value, bool capacityReserved) =>
+            WriteExactVarIntStringBytes<byte>(value, capacityReserved);
+
+        /// <summary>Writes a UTF-8 length pair and its payload in the current window when the header widths are bounded.</summary>
+        /// <param name="value">The nonempty source string.</param>
+        /// <param name="capacityReserved">Whether the caller already checked its growth threshold.</param>
+        /// <returns>The record width, or zero to use the exact-size writer.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private int TryWriteUtf8VarIntWindow(string value, bool capacityReserved)
+        {
+            int characters = value.Length;
+            // At three bytes per UTF-16 code unit, the byte count plus one must still fit in 14 bits.
+            if (characters > (16383 - 1) / 3)
+                return 0;
+            int index = Position;
+            if ((uint)index > (uint)_buffer.Length)
+                return 0;
+            Span<byte> record = _buffer.Slice(index);
+            int prefix = characters < 127 ? 2 : 4;
+            int maxPayload = characters * 3;
+            int maximum = maxPayload + prefix + (prefix == 2 && maxPayload >= 127 ? 1 : 0);
+            int bytes;
+            if (record.Length >= maximum && (capacityReserved || FitsRecord(maximum)))
+            {
+                var status = StringSerializer.Serialize<LuminPackUtf8LengthOptions>(value, record.Slice(prefix, maxPayload),
+                    out _, out bytes, replaceInvalidSequences: false);
+                // The exact-size writer publishes the original header and valid prefix on an encoding failure.
+                if (status != OperationStatus.Done)
+                    return 0;
+            }
+            else
+            {
+                // An exact ASCII window may be smaller than the UTF-8 upper bound. Confirm the input
+                // before writing so a failed reservation retains its original bytes and cursor.
+                int minimum = characters + prefix;
+                if (record.Length < minimum || (!capacityReserved && !FitsRecord(minimum)) || value[0] > 0x7F)
+                    return 0;
+                var output = record.Slice(prefix, characters);
+                if (!ShortAsciiTranscoder.TryEncode(value, output, escapeJson: false))
+                {
+                    if (!Ascii.IsValid(value))
+                        return 0;
+                    Ascii.FromUtf16(value, output, out _);
+                }
+                bytes = characters;
+            }
+
+            if (bytes < 127)
+            {
+                record[0] = (byte)(bytes + 1);
+                record[1] = (byte)(characters + 1);
+                return bytes + 2;
+            }
+            return FinishTwoByteUtf8Record(record, bytes, characters, prefix);
+        }
+
+        /// <summary>Completes a UTF-8 record whose payload length requires two header bytes.</summary>
+        /// <param name="record">The current output window.</param>
+        /// <param name="bytes">The validated payload byte count.</param>
+        /// <param name="characters">The original UTF-16 length.</param>
+        /// <param name="prefix">The initially reserved pair of header widths.</param>
+        /// <returns>The total written width.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int FinishTwoByteUtf8Record(Span<byte> record, int bytes, int characters, int prefix)
+        {
+            if (prefix == 2)
+            {
+                // Only the byte count needs another header byte. The payload ranges overlap.
+                record.Slice(2, bytes).CopyTo(record.Slice(3));
+                record[2] = (byte)(characters + 1);
+                prefix = 3;
+            }
+            else
+            {
+                WriteTwoByteStringHeader(record.Slice(2), characters);
+            }
+            WriteTwoByteStringHeader(record, bytes);
+            return prefix + bytes;
+        }
+
+        /// <summary>Writes a payload or character count proven to require exactly two VarInt bytes.</summary>
+        /// <param name="destination">The validated two-byte header window.</param>
+        /// <param name="count">A count between 127 and 16382.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void WriteTwoByteStringHeader(Span<byte> destination, int count)
+        {
+            int encoded = count + 1;
+            destination[0] = (byte)((encoded & 0x7F) | 0x80);
+            destination[1] = (byte)(encoded >> 7);
+        }
+#endif
 
         /// <summary>Returns the binary profile tag without changing the four established tags.</summary>
         /// <typeparam name="TOptions">The stateless string profile.</typeparam>
