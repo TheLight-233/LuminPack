@@ -12,9 +12,18 @@ namespace LuminPack.Utility;
 internal sealed class LuminIdentityMap
 {
     private const int MinCapacity = 16;
-    private ReferenceSlot[] _keys = new ReferenceSlot[MinCapacity];
-    private uint[] _values = new uint[MinCapacity];
+    private ReferenceSlot[] _keys;
+    private uint[] _values;
     private int _count;
+
+    /// <summary>Allocates a power-of-two table with room for the known first identities at half load.</summary>
+    /// <param name="initialCount">The number of identities known when the map is first needed.</param>
+    internal LuminIdentityMap(int initialCount = 0)
+    {
+        int capacity = (int)LuminPackMarshal.RoundUpToPowerOf2((uint)Math.Max(MinCapacity / 2, initialCount) * 2);
+        _keys = new ReferenceSlot[capacity];
+        _values = new uint[capacity];
+    }
 
     /// <summary>Gets the number of registered identities.</summary>
     internal int Count => _count;

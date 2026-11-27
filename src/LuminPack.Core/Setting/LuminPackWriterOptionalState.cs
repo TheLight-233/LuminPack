@@ -164,7 +164,7 @@ namespace LuminPack.Option
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void HashSmallReferences()
         {
-            var map = _objectToRef ??= new LuminIdentityMap();
+            var map = _objectToRef ??= new LuminIdentityMap(SmallReferences + 1);
             var small = _small;
             for (int i = 0; i < small.Length; i++)
                 map.TryAdd(small[i].Value!, (uint)i);
