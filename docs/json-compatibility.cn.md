@@ -11,8 +11,8 @@
 | .NET | ServiceStack.Text | [`LuminPack.ServiceStackText`](modules/LuminPack.ServiceStackText.cn.md) 文档适配器 |
 | .NET | LitJSON | [`LuminPack.LitJson`](modules/LuminPack.LitJson.cn.md) 文档适配器 |
 | Java | Jackson 2、Jackson 3、Gson、fastjson2 | [Java 文档适配器](#java) |
-| C++ | nlohmann/json 和 RapidJSON | [仅头文件的文档适配器](#c) |
-| Go | `encoding/json` | [`MarshalJSONContract` 和 `UnmarshalJSONContract`](#go) |
+| C++ | nlohmann/json、RapidJSON、Boost.JSON、jsoncons | [C++ 文档适配器](#c) |
+| Go | `encoding/json` 和 `goccy/go-json` | [`MarshalJSONContract` 和 `UnmarshalJSONContract`](#go) |
 | JavaScript 和 TypeScript | `JSON.parse` 和 `JSON.stringify` | [`createJsonContractAdapter`](#javascript-和-typescript) |
 | Rust | `serde_json` | [`luminpack::json_contract`](#rust) |
 | Python | `json` 和 `orjson` | [`JsonContractAdapter`](#python) |
@@ -94,7 +94,16 @@ Score copy3 = fastjson.deserialize(jackson3.serialize(copy));
 
 ## C++
 
-将 `src/LuminPack.Cpp/include` 和选定 JSON 库的头文件加入 include 路径。两个适配器都用 UTF-8，在各自的命名空间下提供 `serialize` 和 `deserialize`。nlohmann/json 接收 `nlohmann::json` 值，或能由该库转换为 JSON 的 DTO。RapidJSON 把文档分配器传给写入映射，映射按值返回 `rapidjson::Value`。读入映射返回的模型需要自行持有从 JSON 文档取出的数据。
+将 `src/LuminPack.Cpp/include` 和选定 JSON 库的头文件加入 include 路径。各适配器都用 UTF-8，在 `luminpack::json_adapters` 下各自的命名空间中提供 `serialize` 和 `deserialize`。读入映射返回的模型需要自行持有从 JSON 文档取出的数据。
+
+| 库 | `luminpack/json_adapters` 下的头文件 | 命名空间后缀 | 写入映射的返回值 |
+| --- | --- | --- | --- |
+| nlohmann/json | `nlohmann_json.h` | `nlohmann_json` | `nlohmann::json` 或可转换的 DTO |
+| RapidJSON | `rapidjson.h` | `rapidjson` | 使用传入的文档分配器构造的 `rapidjson::Value` |
+| Boost.JSON | `boost_json.h` | `boost_json` | `boost::json::value`，或 `boost::json::value_from` 支持的 DTO |
+| jsoncons | `jsoncons.h` | `jsoncons` | `jsoncons::json`，或 `jsoncons::encode_json` 支持的 DTO |
+
+应用可以链接 `Boost::json`，也可以在一个编译单元中编译 `<boost/json/src.hpp>`。使用 MSVC 和 Boost 1.83 自行编译该源码时，为目标定义 `BOOST_JSON_NO_LIB` 和 `BOOST_CONTAINER_NO_LIB`。nlohmann/json、RapidJSON 和 jsoncons 适配器只需要头文件。
 
 ```cpp
 #include <luminpack/json_adapters/nlohmann_json.h>
@@ -117,9 +126,27 @@ const auto copy = rapidjson_adapter::deserialize(json, [](const rapidjson::Value
 
 使用 RapidJSON 写入时，构造 `rapidjson::Value(rapidjson::kObjectType)`，用传入的分配器和 `AddMember` 添加字段，再返回该值。使用 nlohmann/json 读取时，可以检查传入的 `const nlohmann::json&`，也可以对已定义转换规则的 DTO 调用 `get<TContract>()`。
 
+```cpp
+#include <luminpack/json_adapters/boost_json.h>
+#include <luminpack/json_adapters/jsoncons.h>
+
+namespace boost_adapter = luminpack::json_adapters::boost_json;
+namespace jsoncons_adapter = luminpack::json_adapters::jsoncons;
+
+const auto boost_text = boost_adapter::serialize(Score{7}, [](const Score& model) {
+    return boost::json::object{{"points", model.points}};
+});
+const auto jsoncons_copy = jsoncons_adapter::deserialize(boost_text, [](const jsoncons::json& dto) {
+    const auto& points = dto.at("points");
+    if (!points.is<int>())
+        throw std::invalid_argument("Expected an integer points field.");
+    return Score{points.as<int>()};
+});
+```
+
 ## Go
 
-适配函数随 [Go 模块](modules/LuminPack.Go.cn.md)提供。用结构体和 JSON 标签声明契约。映射函数可以返回错误来拒绝不支持的值。需要在映射中识别根级 `null` 时，使用指针 DTO。
+[Go 模块](modules/luminpack.go.cn.md)自带使用 `encoding/json` 的适配函数。用结构体和 JSON 标签声明契约。映射函数可以返回错误来拒绝不支持的值。需要在映射中识别根级 `null` 时，使用指针 DTO。
 
 ```go
 import "github.com/TheLight-233/LuminPack/src/LuminPack.Go"
@@ -143,9 +170,19 @@ func decodeScore(data []byte) (Score, error) {
 }
 ```
 
+使用 `goccy/go-json` 时，在应用的 `go.mod` 中引用可选模块，并将 `replace` 指向本地仓库目录。
+
+```go
+require github.com/TheLight-233/LuminPack/src/LuminPack.Go/adapters/gojson v0.0.0
+
+replace github.com/TheLight-233/LuminPack/src/LuminPack.Go/adapters/gojson => ../LuminPack/src/LuminPack.Go/adapters/gojson
+```
+
+导入 `github.com/TheLight-233/LuminPack/src/LuminPack.Go/adapters/gojson`，把同一套模型和 DTO 映射传给 `gojson.MarshalJSONContract` 或 `gojson.UnmarshalJSONContract`。
+
 ## JavaScript 和 TypeScript
 
-从 [TypeScript 包](modules/LuminPack.TypeScript.cn.md)导入 `createJsonContractAdapter`。读入映射接收 `unknown`，在构造模型前检查值的结构。
+从 [TypeScript 包](modules/luminpack.typescript.cn.md)导入 `createJsonContractAdapter`。读入映射接收 `unknown`，在构造模型前检查值的结构。
 
 ```ts
 import { createJsonContractAdapter } from "@luminpack/typescript";
@@ -189,7 +226,7 @@ fn exchange() -> serde_json::Result<Score> {
 
 ## Python
 
-从 [Python 包](modules/LuminPack.Python.cn.md)导入 `JsonContractAdapter`。默认使用标准库 `json`，也可以传入 `orjson` 的编码和解码函数。`dumps` 返回后端原有的结果类型，`json` 返回 `str`，`orjson` 返回 UTF-8 `bytes`。
+从 [Python 包](modules/luminpack.python.cn.md)导入 `JsonContractAdapter`。默认使用标准库 `json`，也可以传入 `orjson` 的编码和解码函数。`dumps` 返回后端原有的结果类型，`json` 返回 `str`，`orjson` 返回 UTF-8 `bytes`。
 
 ```python
 from luminpack import JsonContractAdapter

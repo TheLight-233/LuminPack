@@ -17,7 +17,7 @@ auto copy = luminpack::deserialize<message::root_value>(bytes);
 
 C++20 运行时使用调用方提供的连续缓冲区读写 LuminPack 二进制，以及 UTF-8 或 UTF-16LE JSON。生成的 codec 包含公开头文件 `<luminpack/luminpack.h>`，链接 `LuminPack::Cpp` 静态库。运行时按硬件能力选择 SIMD 内核。[跨语言契约](../portable-runtime.cn.md)
 
-需要通过其他 JSON 库交换对外 DTO 时，见 [nlohmann/json 和 RapidJSON 适配器](../json-compatibility.cn.md#c)。
+需要通过其他 JSON 库交换对外 DTO 时，见 [C++ JSON 适配器](../json-compatibility.cn.md#c)，支持 nlohmann/json、RapidJSON、Boost.JSON 和 jsoncons。
 
 ## 支持范围
 

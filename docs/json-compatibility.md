@@ -11,8 +11,8 @@ Use a public DTO when an API or client expects its own JSON shape. Map the appli
 | .NET | ServiceStack.Text | [`LuminPack.ServiceStackText`](../src/LuminPack.ServiceStackText/README.md) document adapter |
 | .NET | LitJSON | [`LuminPack.LitJson`](../src/LuminPack.LitJson/README.md) document adapter |
 | Java | Jackson 2, Jackson 3, Gson, fastjson2 | [Java document adapters](#java) |
-| C++ | nlohmann/json and RapidJSON | [Header-only document adapters](#c) |
-| Go | `encoding/json` | [`MarshalJSONContract` and `UnmarshalJSONContract`](#go) |
+| C++ | nlohmann/json, RapidJSON, Boost.JSON, jsoncons | [C++ document adapters](#c) |
+| Go | `encoding/json` and `goccy/go-json` | [`MarshalJSONContract` and `UnmarshalJSONContract`](#go) |
 | JavaScript and TypeScript | `JSON.parse` and `JSON.stringify` | [`createJsonContractAdapter`](#javascript-and-typescript) |
 | Rust | `serde_json` | [`luminpack::json_contract`](#rust) |
 | Python | `json` and `orjson` | [`JsonContractAdapter`](#python) |
@@ -94,7 +94,16 @@ The adapters read one document per call. The mapping decides how to handle a JSO
 
 ## C++
 
-Add `src/LuminPack.Cpp/include` and the selected JSON library to your include paths. Both adapters use UTF-8 and expose `serialize` and `deserialize` in their own namespace. nlohmann/json takes a `nlohmann::json` value or a DTO that the library can convert to one. RapidJSON passes a document allocator to the write mapping, which returns a `rapidjson::Value` by value. Read mappings return model values that own any data copied from the parsed document.
+Add `src/LuminPack.Cpp/include` and the selected JSON library to your include paths. Each adapter uses UTF-8 and exposes `serialize` and `deserialize` under `luminpack::json_adapters`. Read mappings return model values that own any data taken from the parsed document.
+
+| Library | Header under `luminpack/json_adapters` | Namespace suffix | Write mapping result |
+| --- | --- | --- | --- |
+| nlohmann/json | `nlohmann_json.h` | `nlohmann_json` | `nlohmann::json` or a convertible DTO |
+| RapidJSON | `rapidjson.h` | `rapidjson` | `rapidjson::Value` built using the supplied document allocator |
+| Boost.JSON | `boost_json.h` | `boost_json` | `boost::json::value` or a DTO supported by `boost::json::value_from` |
+| jsoncons | `jsoncons.h` | `jsoncons` | `jsoncons::json` or a DTO supported by `jsoncons::encode_json` |
+
+For Boost.JSON, link with `Boost::json` or compile `<boost/json/src.hpp>` in one translation unit. With MSVC and Boost 1.83, define `BOOST_JSON_NO_LIB` and `BOOST_CONTAINER_NO_LIB` when compiling that source in your own target. The adapters for nlohmann/json, RapidJSON and jsoncons only require headers.
 
 ```cpp
 #include <luminpack/json_adapters/nlohmann_json.h>
@@ -117,9 +126,27 @@ const auto copy = rapidjson_adapter::deserialize(json, [](const rapidjson::Value
 
 For a RapidJSON writer, construct a `rapidjson::Value(rapidjson::kObjectType)`, add each member with `AddMember` and the supplied allocator, and return the value. For a nlohmann/json reader, inspect the supplied `const nlohmann::json&` or call `get<TContract>()` for a registered DTO conversion.
 
+```cpp
+#include <luminpack/json_adapters/boost_json.h>
+#include <luminpack/json_adapters/jsoncons.h>
+
+namespace boost_adapter = luminpack::json_adapters::boost_json;
+namespace jsoncons_adapter = luminpack::json_adapters::jsoncons;
+
+const auto boost_text = boost_adapter::serialize(Score{7}, [](const Score& model) {
+    return boost::json::object{{"points", model.points}};
+});
+const auto jsoncons_copy = jsoncons_adapter::deserialize(boost_text, [](const jsoncons::json& dto) {
+    const auto& points = dto.at("points");
+    if (!points.is<int>())
+        throw std::invalid_argument("Expected an integer points field.");
+    return Score{points.as<int>()};
+});
+```
+
 ## Go
 
-The adapter functions are part of the [Go module](../src/LuminPack.Go/README.md). Use a typed struct and JSON tags to declare the contract. Return errors from the mapping to reject unsupported values. Use a pointer DTO when the mapping needs to observe a JSON `null` root.
+The [Go module](../src/LuminPack.Go/README.md) uses `encoding/json` for its adapters. Use a typed struct and JSON tags to declare the contract. Return errors from the mapping to reject unsupported values. Use a pointer DTO when the mapping needs to observe a JSON `null` root.
 
 ```go
 import "github.com/TheLight-233/LuminPack/src/LuminPack.Go"
@@ -142,6 +169,16 @@ func decodeScore(data []byte) (Score, error) {
     })
 }
 ```
+
+To use `goccy/go-json`, require the optional module in your application's `go.mod`. Adjust the replacement path to point to your source checkout.
+
+```go
+require github.com/TheLight-233/LuminPack/src/LuminPack.Go/adapters/gojson v0.0.0
+
+replace github.com/TheLight-233/LuminPack/src/LuminPack.Go/adapters/gojson => ../LuminPack/src/LuminPack.Go/adapters/gojson
+```
+
+Import `github.com/TheLight-233/LuminPack/src/LuminPack.Go/adapters/gojson` and call `gojson.MarshalJSONContract` or `gojson.UnmarshalJSONContract` with the same model and DTO mappings.
 
 ## JavaScript and TypeScript
 
