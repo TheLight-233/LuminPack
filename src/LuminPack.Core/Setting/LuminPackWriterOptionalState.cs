@@ -13,7 +13,7 @@ namespace LuminPack.Option
         private const int SmallReferences = 8;
         private uint _nextId;
         // The first objects of an operation are found by a reference scan, without hashing; their ids are their indices.
-        private readonly ReferenceSlot[] _small = new ReferenceSlot[SmallReferences];
+        private ReferenceSlot[]? _small;
         // Whether the operation outgrew the scan and every identity, including the first ones, is in the identity table.
         private bool _hashed;
         private LuminIdentityMap? _objectToRef;
@@ -114,7 +114,7 @@ namespace LuminPack.Option
                 _objectToRef!.Clear();
                 _hashed = false;
             }
-            var small = _small;
+            var small = _small!;
             for (int i = 0; i < small.Length && i < (int)_nextId; i++)
                 small[i].Value = null;
             _nextId = 0;
@@ -138,7 +138,7 @@ namespace LuminPack.Option
         {
             if (!_hashed)
             {
-                var small = _small;
+                var small = _small ??= new ReferenceSlot[SmallReferences];
                 int count = (int)_nextId;
                 for (int i = 0; i < small.Length && i < count; i++)
                     if (ReferenceEquals(small[i].Value, value))
@@ -165,7 +165,7 @@ namespace LuminPack.Option
         private void HashSmallReferences()
         {
             var map = _objectToRef ??= new LuminIdentityMap(SmallReferences + 1);
-            var small = _small;
+            var small = _small!;
             for (int i = 0; i < small.Length; i++)
                 map.TryAdd(small[i].Value!, (uint)i);
             _hashed = true;
