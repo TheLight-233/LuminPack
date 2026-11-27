@@ -80,47 +80,8 @@ namespace LuminPack.Core
 
         /// <summary>Writes a value using the smallest tagged variable-width integer record.</summary>
         /// <param name = "x">The value to encode.</param>
-        public void WriteVarInt(short x)
-        {
-            if (0 <= x)
-            {
-                if (x <= VarIntCodes.MaxSingleValue) // same as sbyte.MaxValue
-                {
-                    Advance(LuminPackWriter.Write(ref Current, (sbyte)x));
-                }
-                else
-                {
-                    ref byte destination = ref Current;
-                    int length = 0;
-                    length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), VarIntCodes.Int16);
-                    length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), (short)x);
-                    Advance(length);
-                }
-            }
-            else
-            {
-                if (VarIntCodes.MinSingleValue <= x)
-                {
-                    Advance(LuminPackWriter.Write(ref Current, (sbyte)x));
-                }
-                else if (sbyte.MinValue <= x)
-                {
-                    ref byte destination = ref Current;
-                    int length = 0;
-                    length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), VarIntCodes.SByte);
-                    length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), (sbyte)x);
-                    Advance(length);
-                }
-                else
-                {
-                    ref byte destination = ref Current;
-                    int length = 0;
-                    length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), VarIntCodes.Int16);
-                    length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), (short)x);
-                    Advance(length);
-                }
-            }
-        }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void WriteVarInt(short x) => WriteVarInt((int)x);
 
         /// <summary>Writes a value using the smallest tagged variable-width integer record.</summary>
         /// <param name = "x">The value to encode.</param>
@@ -214,78 +175,18 @@ namespace LuminPack.Core
 
         /// <summary>Writes a value using the smallest tagged variable-width integer record.</summary>
         /// <param name = "x">The value to encode.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteVarInt(long x)
         {
-            if (0 <= x)
+            if (x == unchecked((int)x))
             {
-                if (x <= VarIntCodes.MaxSingleValue) // same as sbyte.MaxValue
-                {
-                    Advance(LuminPackWriter.Write(ref Current, (sbyte)x));
-                }
-                else if (x <= short.MaxValue)
-                {
-                    ref byte destination = ref Current;
-                    int length = 0;
-                    length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), VarIntCodes.Int16);
-                    length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), (short)x);
-                    Advance(length);
-                }
-                else if (x <= int.MaxValue)
-                {
-                    ref byte destination = ref Current;
-                    int length = 0;
-                    length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), VarIntCodes.Int32);
-                    length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), (int)x);
-                    Advance(length);
-                }
-                else
-                {
-                    ref byte destination = ref Current;
-                    int length = 0;
-                    length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), VarIntCodes.Int64);
-                    length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), (long)x);
-                    Advance(length);
-                }
+                WriteVarInt((int)x);
+                return;
             }
-            else
-            {
-                if (VarIntCodes.MinSingleValue <= x)
-                {
-                    Advance(LuminPackWriter.Write(ref Current, (sbyte)x));
-                }
-                else if (sbyte.MinValue <= x)
-                {
-                    ref byte destination = ref Current;
-                    int length = 0;
-                    length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), VarIntCodes.SByte);
-                    length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), (sbyte)x);
-                    Advance(length);
-                }
-                else if (short.MinValue <= x)
-                {
-                    ref byte destination = ref Current;
-                    int length = 0;
-                    length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), VarIntCodes.Int16);
-                    length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), (short)x);
-                    Advance(length);
-                }
-                else if (int.MinValue <= x)
-                {
-                    ref byte destination = ref Current;
-                    int length = 0;
-                    length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), VarIntCodes.Int32);
-                    length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), (int)x);
-                    Advance(length);
-                }
-                else
-                {
-                    ref byte destination = ref Current;
-                    int length = 0;
-                    length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), VarIntCodes.Int64);
-                    length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), (long)x);
-                    Advance(length);
-                }
-            }
+
+            ref byte destination = ref Current;
+            LuminPackWriter.Write(ref destination, VarIntCodes.Int64);
+            Advance(1 + LuminPackWriter.Write(ref Unsafe.Add(ref destination, 1), x));
         }
 
         /// <summary>Reserves the bytes of a generated constant prefix and returns their first byte.</summary>

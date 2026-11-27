@@ -248,6 +248,49 @@ public class ReaderFixedBoundsPolicyTest
         }
     }
 
+    /// <summary>Checks the signed overloads against the Int32 wire and full-width native Int64 payloads.</summary>
+    [Fact]
+    public void TaggedSignedOverloadsKeepTheirPayloadWidths()
+    {
+        Span<byte> expected = stackalloc byte[9];
+        Span<byte> actual = stackalloc byte[10];
+        long[] values = { long.MinValue, (long)int.MinValue - 1, int.MinValue, -32769, short.MinValue,
+            -129, -128, -121, -120, 0, 127, 128, short.MaxValue, 32768, int.MaxValue, (long)int.MaxValue + 1, long.MaxValue };
+        foreach (long value in values)
+        {
+            int width;
+            if (value >= int.MinValue && value <= int.MaxValue)
+            {
+                var reference = new LuminPackWriter(ref expected);
+                reference.WriteVarInt((int)value);
+                width = reference.Position;
+            }
+            else
+            {
+                expected[0] = unchecked((byte)VarIntCodes.Int64);
+                BitConverter.TryWriteBytes(expected[1..], value);
+                width = 9;
+            }
+
+            actual.Fill(0xCC);
+            var writer = new LuminPackWriter(ref actual);
+            writer.WriteVarInt(value);
+            Assert.Equal(width, writer.Position);
+            Assert.True(actual[..width].SequenceEqual(expected[..width]));
+            Assert.Equal((byte)0xCC, actual[width]);
+
+            if (value >= short.MinValue && value <= short.MaxValue)
+            {
+                actual.Fill(0xCC);
+                writer = new LuminPackWriter(ref actual);
+                writer.WriteVarInt((short)value);
+                Assert.Equal(width, writer.Position);
+                Assert.True(actual[..width].SequenceEqual(expected[..width]));
+                Assert.Equal((byte)0xCC, actual[width]);
+            }
+        }
+    }
+
     /// <summary>Retains every tagged integer representation, checked conversion and truncated-payload failure.</summary>
     [Fact]
     public void TaggedReferenceIntegersKeepCheckedReads()
