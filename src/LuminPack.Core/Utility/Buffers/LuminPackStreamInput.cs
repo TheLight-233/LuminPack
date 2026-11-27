@@ -37,6 +37,7 @@ public struct LuminPackStreamInput : IDisposable
         long ceiling = (long)maximum + 1;
         long capacity = InitialCapacity;
         long capacityHint = 0;
+        bool useSynchronousMemoryRead = false;
         if (stream.CanSeek)
         {
             capacity = Math.Max(1, stream.Length - stream.Position);
@@ -45,7 +46,12 @@ public struct LuminPackStreamInput : IDisposable
                 capacity++;
             // Other implementations can report a length unrelated to what their ReadAsync supplies.
             Type streamType = stream.GetType();
-            if (streamType != typeof(MemoryStream) && streamType != typeof(FileStream))
+            if (streamType == typeof(MemoryStream))
+            {
+                // The exact framework stream reads inline. Keep virtual async reads for subclasses and cancellable tokens.
+                useSynchronousMemoryRead = !cancellationToken.CanBeCanceled;
+            }
+            else if (streamType != typeof(FileStream))
             {
                 capacityHint = capacity;
                 capacity = Math.Min(capacity, MaximumInitialCapacityHint);
@@ -69,7 +75,9 @@ public struct LuminPackStreamInput : IDisposable
                     array = grown;
                 }
                 int request = (int)Math.Min(array.Length - length, ceiling - length);
-                int read = await stream.ReadAsync(array.AsMemory(length, request), cancellationToken).ConfigureAwait(false);
+                int read = useSynchronousMemoryRead
+                    ? stream.Read(array.AsSpan(length, request))
+                    : await stream.ReadAsync(array.AsMemory(length, request), cancellationToken).ConfigureAwait(false);
                 if (read == 0)
                     break;
                 length += read;

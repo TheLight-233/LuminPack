@@ -120,6 +120,32 @@ public class RuntimeStagingAllocationTest
         Assert.Equal(source.Text, chunked!.Text);
     }
 
+    /// <summary>Exact memory streams retain their origin, position and cancellation behavior during staged reads.</summary>
+    /// <returns>The asynchronous stream verification.</returns>
+    [Fact]
+    public async Task ExactMemoryStreamPreservesPositionAndCancellation()
+    {
+        byte[] bytes = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+        using var stream = new MemoryStream(bytes, 2, 6, writable: false) { Position = 1 };
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAsync<TaskCanceledException>(async () =>
+        {
+            using var input = await global::LuminPack.Utility.LuminPackStreamInput.ReadAsync(stream, 5, cancellation.Token);
+        });
+        Assert.Equal(1, stream.Position);
+
+        using var result = await global::LuminPack.Utility.LuminPackStreamInput.ReadAsync(stream, 5, default);
+        Assert.Equal(new byte[] { 3, 4, 5, 6, 7 }, result.Span.ToArray());
+        Assert.Equal(stream.Length, stream.Position);
+
+        stream.Position = 10;
+        using var beyondEnd = await global::LuminPack.Utility.LuminPackStreamInput.ReadAsync(stream, 0, default);
+        Assert.Equal(0, beyondEnd.Length);
+        Assert.Equal(10, stream.Position);
+    }
+
     /// <summary>Known-length input retains its first lease through the required EOF read at pool boundaries.</summary>
     /// <returns>The asynchronous boundary and limit verification.</returns>
     [Fact]
