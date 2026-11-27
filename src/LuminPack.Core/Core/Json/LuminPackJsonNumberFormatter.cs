@@ -24,17 +24,19 @@ namespace LuminPack.Core
             {
                 Packed = new uint[count];
                 Lengths = new byte[count];
-                Span<byte> tmp = stackalloc byte[16];
-
-                for (int i = 0; i < count; i++)
+                for (int i = 0; i < 10 && i < count; i++)
                 {
-                    Utf8Formatter.TryFormat(i, tmp, out int n);
-                    uint packed = 0;
-                    for (int j = 0; j < n; j++)
-                        packed |= (uint)tmp[j] << (j << 3);
+                    Packed[i] = (uint)('0' + i);
+                    Lengths[i] = 1;
+                }
 
-                    Packed[i] = packed;
-                    Lengths[i] = (byte)n;
+                for (int i = 10; i < count; i++)
+                {
+                    int prefix = i / 10;
+                    int length = Lengths[prefix];
+                    uint lastDigit = (uint)('0' + (i - prefix * 10));
+                    Packed[i] = Packed[prefix] | (lastDigit << (length * 8));
+                    Lengths[i] = (byte)(length + 1);
                 }
             }
         }
