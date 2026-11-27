@@ -1012,6 +1012,27 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void WriteBigIntegerSmall<TOptions>(int value) where TOptions : struct, ILuminPackOptions
         {
+#if NET8_0_OR_GREATER
+            if (HasConstantGeneratedPropertyEncoding<TOptions>() && default(TOptions).JsonByteCount(1) == 1)
+            {
+                // The sign and all ten digits fit before the closing quote. Short windows keep exact reservations.
+                int separator = IsFirstElement ? 0 : 1;
+                int capacity = separator + 13;
+                nuint offset = (nuint)Unsafe.ByteOffset(ref MemoryMarshal.GetReference(Buffer), ref Current);
+                if (Buffer.Length >= capacity && offset <= (uint)(Buffer.Length - capacity))
+                {
+                    Span<byte> destination = Buffer.Slice((int)offset, capacity);
+                    if (separator != 0)
+                        destination[0] = Comma;
+                    destination[separator] = Quote;
+                    global::System.Buffers.Text.Utf8Formatter.TryFormat(value, destination.Slice(separator + 1, 11), out int length);
+                    destination[separator + 1 + length] = Quote;
+                    Advance(separator + 2 + length);
+                    IsFirstElement = false;
+                    return;
+                }
+            }
+#endif
             Span<char> text = stackalloc char[11];
             if (value.TryFormat(text, out int written, provider: System.Globalization.CultureInfo.InvariantCulture))
                 WriteFormattedValue<TOptions>(text.Slice(0, written));

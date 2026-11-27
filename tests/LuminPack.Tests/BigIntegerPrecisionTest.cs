@@ -29,6 +29,31 @@ public class BigIntegerPrecisionTest
         }
     }
 
+    /// <summary>Checks UTF-8 quoted Int32 digits and the committed prefix at every short window.</summary>
+    [Fact]
+    public void SmallSignedJsonWritesKeepExactReservationBoundaries()
+    {
+        foreach (int number in new[] { int.MinValue, -10000, -1, 1, 9999, int.MaxValue })
+        {
+            byte[] expected = Encoding.UTF8.GetBytes("\"" + number.ToString(CultureInfo.InvariantCulture) + "\"");
+            for (int length = 0; length <= expected.Length; length++)
+            {
+                byte[] storage = Enumerable.Repeat((byte)0xCC, expected.Length + 2).ToArray();
+                Span<byte> window = storage.AsSpan(1, length);
+                var writer = new LuminPackJsonWriter(ref window, new LuminPackWriterOptionalState());
+                Exception? error = null;
+                try { writer.WriteBigInteger<LuminPackUtf8LengthOptions>(number); }
+                catch (Exception failure) { error = failure; }
+                int written = length >= expected.Length - 1 ? length : Math.Min(1, length);
+                Assert.Equal(length < expected.Length, error is not null);
+                Assert.Equal(written, writer.Position);
+                Assert.True(window[..written].SequenceEqual(expected.AsSpan(0, written)));
+                Assert.Equal((byte)0xCC, storage[0]);
+                foreach (byte tail in storage.AsSpan(1 + written)) Assert.Equal((byte)0xCC, tail);
+            }
+        }
+    }
+
     /// <summary>Exercises arbitrary limb carries and stack/pool transitions with deterministic magnitudes.</summary>
     [Fact]
     public void RandomizedMagnitudesKeepExactDecimalDigits()
