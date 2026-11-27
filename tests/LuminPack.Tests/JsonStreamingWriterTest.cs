@@ -124,7 +124,11 @@ public class JsonStreamingWriterTest
     [Fact]
     public void FixedRoundTripUtf8KeepsPartialWrites()
     {
-        string[] payloads = { "2000-02-29", "00:00:00.0000000", "2024-02-29T01:02:03.0000000-03:30" };
+        string[] payloads =
+        {
+            "2000-02-29", "00:00:00.0000000", "2024-02-29T01:02:03.0000000-03:30",
+            "9999-12-31T23:59:59.9999999Z", "0001-01-01T00:00:00.0000000"
+        };
         var offset = new DateTimeOffset(2024, 2, 29, 1, 2, 3, TimeSpan.FromMinutes(-210));
         foreach (bool first in new[] { true, false })
         for (int kind = 0; kind < payloads.Length; kind++)
@@ -145,7 +149,9 @@ public class JsonStreamingWriterTest
                     {
                         case 0: writer.Write<LuminPackUtf8LengthOptions>(new DateOnly(2000, 2, 29)); break;
                         case 1: writer.Write<LuminPackUtf8LengthOptions>(TimeOnly.MinValue); break;
-                        default: writer.Write<LuminPackUtf8LengthOptions>(offset); break;
+                        case 2: writer.Write<LuminPackUtf8LengthOptions>(offset); break;
+                        case 3: writer.Write<LuminPackUtf8LengthOptions>(DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc)); break;
+                        default: writer.Write<LuminPackUtf8LengthOptions>(DateTime.MinValue); break;
                     }
                 }
                 catch (Exception failure) { error = failure; }

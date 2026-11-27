@@ -727,8 +727,21 @@ namespace LuminPack.Core
         {
             /// <inheritdoc/>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Write<TCodeUnit>(scoped ref LuminPackJsonWriter writer, DateTime value) where TCodeUnit : unmanaged =>
+            public void Write<TCodeUnit>(scoped ref LuminPackJsonWriter writer, DateTime value) where TCodeUnit : unmanaged
+            {
+#if NET8_0_OR_GREATER
+                if (Unsafe.SizeOf<TCodeUnit>() == 1)
+                {
+                    DateTimeKind kind = value.Kind;
+                    if (kind != DateTimeKind.Local)
+                    {
+                        writer.WriteFixedRoundTripUtf8<TOptions, DateTime>(value, kind == DateTimeKind.Utc ? 28 : 27);
+                        return;
+                    }
+                }
+#endif
                 writer.WriteEncoded<TOptions, TCodeUnit>(value);
+            }
         }
 
         /// <summary>Writes the value in the selected document representation.</summary>
