@@ -110,9 +110,12 @@ namespace LuminPack.Core
 
         /// <summary>Reads var int int16 from the current input.</summary>
         /// <returns>The result of the operation.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public short ReadVarIntInt16()
         {
             sbyte typeCode = this.Read<sbyte>();
+            if (typeCode >= VarIntCodes.MinSingleValue)
+                return typeCode;
             switch (typeCode)
             {
                 case VarIntCodes.Byte:
@@ -182,8 +185,8 @@ namespace LuminPack.Core
         public int ReadVarIntInt32()
         {
             sbyte typeCode = this.Read<sbyte>();
-            if (typeCode >= 0)
-                return (int)typeCode;
+            if (typeCode >= VarIntCodes.MinSingleValue)
+                return typeCode;
             return ReadExtendedVarIntInt32(typeCode);
         }
 
@@ -246,9 +249,12 @@ namespace LuminPack.Core
 
         /// <summary>Reads var int int64 from the current input.</summary>
         /// <returns>The result of the operation.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long ReadVarIntInt64()
         {
             sbyte typeCode = this.Read<sbyte>();
+            if (typeCode >= VarIntCodes.MinSingleValue)
+                return typeCode;
             switch (typeCode)
             {
                 case VarIntCodes.Byte:

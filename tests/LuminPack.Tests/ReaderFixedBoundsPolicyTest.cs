@@ -314,6 +314,12 @@ public class ReaderFixedBoundsPolicyTest
             }
             ReadOnlySpan<byte> input = buffer[..writer.Position];
             var reader = new LuminPackReader(ref input);
+            Assert.Equal((short)42, reader.ReadVarIntInt16());
+            Assert.Equal(input.Length, reader.Position);
+            reader = new LuminPackReader(ref input);
+            Assert.Equal(42L, reader.ReadVarIntInt64());
+            Assert.Equal(input.Length, reader.Position);
+            reader = new LuminPackReader(ref input);
             Assert.Equal(42, reader.ReadVarIntInt32());
             Assert.Equal(input.Length, reader.Position);
             reader = new LuminPackReader(ref input);
@@ -334,11 +340,18 @@ public class ReaderFixedBoundsPolicyTest
                 Assert.InRange(shortReader.Position, 0, length);
             }
         }
-        foreach (sbyte value in new sbyte[] { -120, -1, 0, 127 })
+        for (int value = VarIntCodes.MinSingleValue; value <= VarIntCodes.MaxSingleValue; value++)
         {
             ReadOnlySpan<byte> input = new[] { unchecked((byte)value) };
             var reader = new LuminPackReader(ref input);
+            Assert.Equal((short)value, reader.ReadVarIntInt16());
+            Assert.Equal(1, reader.Position);
+            reader = new LuminPackReader(ref input);
+            Assert.Equal((long)value, reader.ReadVarIntInt64());
+            Assert.Equal(1, reader.Position);
+            reader = new LuminPackReader(ref input);
             Assert.Equal(value, reader.ReadVarIntInt32());
+            Assert.Equal(1, reader.Position);
             reader = new LuminPackReader(ref input);
             if (value >= 0) Assert.Equal((uint)value, reader.ReadVarIntUInt32());
             else
