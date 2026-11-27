@@ -193,6 +193,7 @@ internal static class GeneratorOptionsFactory
         var paths = new Dictionary<string, string>(StringComparer.Ordinal);
         var ambiguous = new SortedSet<string>(StringComparer.Ordinal);
         var pending = new Stack<INamespaceOrTypeSymbol>();
+        INamespaceSymbol?[]? frameworkScopes = null;
         pending.Push(compilation.Assembly.GlobalNamespace);
         while (pending.Count != 0)
         {
@@ -217,13 +218,24 @@ internal static class GeneratorOptionsFactory
                 else
                 {
                     paths.Add(type.Name, path);
-                    foreach (string framework in FrameworkNamespaces)
-                        if (!string.Equals(framework, path, StringComparison.Ordinal) &&
-                            compilation.GetTypeByMetadataName(framework + "." + type.MetadataName) != null)
+                    string metadataName = type.MetadataName;
+                    // Unusual metadata names can require the compiler's full-name parser.
+                    var scopes = metadataName.StartsWith(type.Name, StringComparison.Ordinal) &&
+                        metadataName.IndexOf('.') < 0 && metadataName.IndexOf('+') < 0 && type.Name.IndexOf('`') < 0
+                        ? frameworkScopes ??= FrameworkScopes(compilation) : Array.Empty<INamespaceSymbol?>();
+                    for (int index = 0; index < FrameworkNamespaces.Length; index++)
+                    {
+                        string framework = FrameworkNamespaces[index];
+                        if (string.Equals(framework, path, StringComparison.Ordinal))
+                            continue;
+                        if (scopes.Length != 0 && !HasTypeMember(scopes[index], type.Name, metadataName))
+                            continue;
+                        if (compilation.GetTypeByMetadataName(framework + "." + metadataName) != null)
                         {
                             ambiguous.Add(type.Name);
                             break;
                         }
+                    }
                 }
             }
         }
@@ -231,4 +243,52 @@ internal static class GeneratorOptionsFactory
         ambiguous.CopyTo(names);
         return names;
     }
+
+    /// <summary>Finds candidate namespaces for negative checks before resolving exact metadata names.</summary>
+    /// <param name="compilation">The consuming compilation.</param>
+    /// <returns>The merged scopes in search order, or an empty array when the compiler's core library is outside them.</returns>
+    private static INamespaceSymbol?[] FrameworkScopes(Compilation compilation)
+    {
+        INamespaceSymbol global = compilation.GlobalNamespace;
+        var core = compilation.GetSpecialType(SpecialType.System_Object).ContainingAssembly;
+        // The exact lookup also searches an extern-alias-only core library.
+        if (core != null && !global.ConstituentNamespaces.Any(scope => SymbolEqualityComparer.Default.Equals(scope.ContainingAssembly, core)))
+            return Array.Empty<INamespaceSymbol?>();
+        var scopes = new INamespaceSymbol?[FrameworkNamespaces.Length];
+        for (int index = 0; index < scopes.Length; index++)
+            scopes[index] = FindNamespace(global, FrameworkNamespaces[index]);
+        return scopes;
+    }
+
+    /// <summary>Walks a namespace path in the current compilation's merged namespace tree.</summary>
+    /// <param name="root">The compilation's root namespace.</param>
+    /// <param name="path">The dotted namespace path.</param>
+    /// <returns>The namespace at that path, or null when the path is absent.</returns>
+    private static INamespaceSymbol? FindNamespace(INamespaceSymbol root, string path)
+    {
+        INamespaceSymbol current = root;
+        foreach (string part in path.Split('.'))
+        {
+            INamespaceSymbol? next = null;
+            foreach (ISymbol member in current.GetMembers(part))
+                if (member is INamespaceSymbol child)
+                {
+                    next = child;
+                    break;
+                }
+            if (next == null)
+                return null;
+            current = next;
+        }
+        return current;
+    }
+
+    /// <summary>Checks both a generic simple name and its literal metadata spelling for possible candidates.</summary>
+    /// <param name="scope">The merged namespace, when present.</param>
+    /// <param name="name">The name without a generic arity suffix.</param>
+    /// <param name="metadataName">The actual metadata name.</param>
+    /// <returns>Whether an exact lookup is needed to resolve arity and reference ambiguity.</returns>
+    private static bool HasTypeMember(INamespaceSymbol? scope, string name, string metadataName) =>
+        scope != null && (!scope.GetTypeMembers(name).IsEmpty ||
+            name != metadataName && !scope.GetTypeMembers(metadataName).IsEmpty);
 }
