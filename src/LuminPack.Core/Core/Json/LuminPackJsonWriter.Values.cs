@@ -861,6 +861,8 @@ namespace LuminPack.Core
                 WriteGuidUtf8Destination<TOptions>(value);
                 return;
             }
+            if (HasConstantGeneratedPropertyEncoding<TOptions>() && TryWriteGuidUtf16(value))
+                return;
 #endif
 
             Span<char> buffer = stackalloc char[36];
@@ -874,6 +876,29 @@ namespace LuminPack.Core
         }
 
 #if NET8_0_OR_GREATER
+        /// <summary>Formats a complete quoted GUID into the current UTF-16 window when it fits.</summary>
+        /// <param name="value">The GUID in its default 36-character representation.</param>
+        /// <returns>Whether the entire value and its separator were written.</returns>
+        private unsafe bool TryWriteGuidUtf16(Guid value)
+        {
+            int separator = IsFirstElement ? 0 : 1;
+            const int digits = 36;
+            int byteCount = (separator + digits + 2) * sizeof(char);
+            nuint offset = (nuint)Unsafe.ByteOffset(ref MemoryMarshal.GetReference(Buffer), ref Current);
+            if (Buffer.Length < byteCount || offset > (uint)(Buffer.Length - byteCount) || ((nuint)Unsafe.AsPointer(ref Current) & 1) != 0)
+                return false;
+
+            Span<char> destination = MemoryMarshal.Cast<byte, char>(Buffer.Slice((int)offset, byteCount));
+            if (separator != 0)
+                destination[0] = (char)Comma;
+            destination[separator] = (char)Quote;
+            value.TryFormat(destination.Slice(separator + 1, digits), out _);
+            destination[^1] = (char)Quote;
+            Advance(byteCount);
+            IsFirstElement = false;
+            return true;
+        }
+
         /// <summary>Formats a fixed-width round-trip date or time into its reserved UTF-8 payload.</summary>
         /// <typeparam name="TOptions">The compiled UTF-8 document profile.</typeparam>
         /// <typeparam name="TValue">A date or time with an exact round-trip width.</typeparam>

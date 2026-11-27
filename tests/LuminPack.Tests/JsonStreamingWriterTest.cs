@@ -167,6 +167,36 @@ public class JsonStreamingWriterTest
         }
     }
 
+    /// <summary>Checks aligned and odd UTF-16 windows with room for each successive part of a GUID.</summary>
+    [Fact]
+    public void Utf16GuidKeepsPartialWritesAtEveryWindowBoundary()
+    {
+        Guid value = Guid.Parse("fedcba98-7654-3210-fedc-ba9876543210");
+        foreach (bool first in new[] { false, true })
+        foreach (int offset in new[] { 1, 2 })
+        {
+            byte[] expected = Encoding.Unicode.GetBytes((first ? "\"" : ",\"") + value.ToString("D") + "\"");
+            int opening = first ? 2 : 4;
+            for (int length = 0; length <= expected.Length; length++)
+            {
+                byte[] storage = Enumerable.Repeat((byte)0xCC, offset + expected.Length + 2).ToArray();
+                Span<byte> window = storage.AsSpan(offset, length);
+                var writer = new LuminPackJsonWriter(ref window, new LuminPackWriterOptionalState()) { IsFirstElement = first };
+                Exception? error = null;
+                try { writer.Write<LuminPackUtf16LengthOptions>(value); }
+                catch (Exception failure) { error = failure; }
+
+                int wholeUnits = length & ~1;
+                int written = length < expected.Length - 2 ? Math.Min(wholeUnits, opening) : wholeUnits;
+                Assert.Equal(length < expected.Length, error is not null);
+                Assert.Equal(written, writer.Position);
+                Assert.True(window[..written].SequenceEqual(expected.AsSpan(0, written)));
+                foreach (byte head in storage.AsSpan(0, offset)) Assert.Equal((byte)0xCC, head);
+                foreach (byte tail in storage.AsSpan(offset + written)) Assert.Equal((byte)0xCC, tail);
+            }
+        }
+    }
+
     /// <summary>Checks bounded modern and established scalar formats through segmented output and its canaries.</summary>
     [Fact]
     public void ModernScalarFormatsCrossOutputSegments()
