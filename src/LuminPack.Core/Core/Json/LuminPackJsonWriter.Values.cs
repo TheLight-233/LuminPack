@@ -791,11 +791,7 @@ namespace LuminPack.Core
 #if NET8_0_OR_GREATER
             if (Unsafe.SizeOf<TCodeUnit>() == 1)
             {
-                Span<byte> utf8 = stackalloc byte[33];
-                if (value.TryFormat(utf8, out int utf8Written, "O"))
-                    WriteFormattedUtf8Value<TOptions>(utf8.Slice(0, utf8Written));
-                else
-                    Write<TOptions>(value.ToString("O"));
+                WriteFixedRoundTripUtf8<TOptions, DateTimeOffset>(value, 33);
                 return;
             }
 #endif
@@ -857,6 +853,25 @@ namespace LuminPack.Core
         }
 
 #if NET8_0_OR_GREATER
+        /// <summary>Formats a fixed-width round-trip date or time into its reserved UTF-8 payload.</summary>
+        /// <typeparam name="TOptions">The compiled UTF-8 document profile.</typeparam>
+        /// <typeparam name="TValue">A date or time with an exact round-trip width.</typeparam>
+        /// <param name="value">The value to format.</param>
+        /// <param name="width">The exact number of UTF-8 payload bytes.</param>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void WriteFixedRoundTripUtf8<TOptions, TValue>(TValue value, int width)
+            where TOptions : struct, ILuminPackOptions
+            where TValue : struct, IUtf8SpanFormattable
+        {
+            WriteCommaIfNeeded<TOptions>();
+            WriteByteRaw<TOptions>(Quote);
+            Span<byte> destination = ReserveCheckedDestination(width, keepTailOnMiss: true);
+            if (!value.TryFormat(destination, out int written, "O", null))
+                LuminPackExceptionHelper.ThrowFailedEncoding(OperationStatus.DestinationTooSmall);
+            Advance(written);
+            WriteByteRaw<TOptions>(Quote);
+        }
+
         /// <summary>Formats the fixed 36-byte GUID payload into the originally reserved output range.</summary>
         /// <param name="value">The immutable GUID value captured by the caller.</param>
         /// <typeparam name="TOptions">The existing UTF-8 profile.</typeparam>
@@ -1190,11 +1205,7 @@ namespace LuminPack.Core
 #if NET8_0_OR_GREATER
             if (Unsafe.SizeOf<TCodeUnit>() == 1)
             {
-                Span<byte> utf8 = stackalloc byte[10];
-                if (value.TryFormat(utf8, out int utf8Written, "O"))
-                    WriteFormattedUtf8Value<TOptions>(utf8.Slice(0, utf8Written));
-                else
-                    Write<TOptions>(value.ToString("O"));
+                WriteFixedRoundTripUtf8<TOptions, DateOnly>(value, 10);
                 return;
             }
 #endif
@@ -1236,11 +1247,7 @@ namespace LuminPack.Core
 #if NET8_0_OR_GREATER
             if (Unsafe.SizeOf<TCodeUnit>() == 1)
             {
-                Span<byte> utf8 = stackalloc byte[16];
-                if (value.TryFormat(utf8, out int utf8Written, "O"))
-                    WriteFormattedUtf8Value<TOptions>(utf8.Slice(0, utf8Written));
-                else
-                    Write<TOptions>(value.ToString("O"));
+                WriteFixedRoundTripUtf8<TOptions, TimeOnly>(value, 16);
                 return;
             }
 #endif
