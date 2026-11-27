@@ -1,3 +1,6 @@
+#if NET8_0_OR_GREATER
+using System.Buffers;
+#endif
 using System.Globalization;
 using System.Runtime.CompilerServices;
 
@@ -6,6 +9,9 @@ namespace LuminPack.Code;
 /// <summary>Removes the established assembly qualifier pattern without materializing replacement strings.</summary>
 internal static class LuminPackTypeNameText
 {
+#if NET8_0_OR_GREATER
+    private static readonly SearchValues<char> TokenDigits = SearchValues.Create("0123456789abcdef");
+#endif
     /// <summary>Copies the unchanged name fragments around every complete qualifier match.</summary>
     /// <param name="source">The complete assembly-qualified name.</param>
     /// <param name="destination">Scratch with at least the source character count.</param>
@@ -97,9 +103,14 @@ internal static class LuminPackTypeNameText
             return true; }
         if (token.Length < 16)
             return false;
+#if NET8_0_OR_GREATER
+        if (token.Slice(0, 16).ContainsAnyExcept(TokenDigits))
+            return false;
+#else
         for (int i = 0; i < 16; i++)
             if ((uint)(token[i] - '0') > 9 && (uint)(token[i] - 'a') > 5)
                 return false;
+#endif
         end = offset + 16;
         return true;
     }
