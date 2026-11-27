@@ -509,9 +509,8 @@ namespace LuminPack.Core
             int scale = (int)((flags >> 16) & 0x7Fu);
             bool negative = (flags & 0x8000_0000u) != 0 && (hi | mid | lo) != 0;
 
-            // Winning combined path: 64-bit coefficient with small scale first,
-            // otherwise full 96-bit custom conversion. No DotNet fallback.
-            if (hi == 0 && scale <= 4)
+            // Scale affects decimal-point placement after the coefficient has been formatted.
+            if (hi == 0)
             {
                 ulong coefficient = ((ulong)mid << 32) | lo;
                 return WriteDecimalUInt64Fixed(dest, coefficient, scale, negative);
@@ -580,7 +579,7 @@ namespace LuminPack.Core
             return pos + digits.Length;
         }
 
-        /// <summary>Writes u int96 digits to the current output.</summary>
+        /// <summary>Writes a decimal coefficient with a nonzero high word as unscaled ASCII digits.</summary>
         /// <param name="dest">The destination receiving the result.</param>
         /// <param name="hi">The hi used by this operation.</param>
         /// <param name="mid">The mid used by this operation.</param>
@@ -588,19 +587,16 @@ namespace LuminPack.Core
         /// <returns>The result of the operation.</returns>
         private static int WriteUInt96Digits(Span<byte> dest, uint hi, uint mid, uint lo)
         {
-            if ((hi | mid) == 0)
-                return WriteUInt64Quad(dest, lo);
-
-            if (hi == 0)
-                return WriteUInt64Quad(dest, ((ulong)mid << 32) | lo);
-
-            Span<uint> chunks = stackalloc uint[4];
+            // Two base-billion divisions reduce even the largest 96-bit coefficient to 64 bits.
+            Span<uint> chunks = stackalloc uint[2];
             int count = 0;
-            while ((hi | mid | lo) != 0)
+            do
+            {
                 chunks[count++] = Div96By1Billion(ref hi, ref mid, ref lo);
+            } while (hi != 0);
 
-            int pos = WriteUInt64Quad(dest, chunks[count - 1]);
-            for (int i = count - 2; i >= 0; i--)
+            int pos = WriteUInt64Quad(dest, ((ulong)mid << 32) | lo);
+            for (int i = count - 1; i >= 0; i--)
             {
                 WriteNineDigits(dest[pos..], chunks[i]);
                 pos += 9;
@@ -608,7 +604,7 @@ namespace LuminPack.Core
             return pos;
         }
 
-        /// <summary>Performs the div96 by1 billion step for the current operation.</summary>
+        /// <summary>Divides the three-word coefficient by one billion in place and returns the remainder.</summary>
         /// <param name="hi">The hi used by this operation.</param>
         /// <param name="mid">The mid used by this operation.</param>
         /// <param name="lo">The lo used by this operation.</param>
@@ -618,22 +614,13 @@ namespace LuminPack.Core
         {
             const ulong Divisor = 1_000_000_000UL;
 
-            ulong n = hi;
-            uint qHi = (uint)(n / Divisor);
-            ulong rem = n - (ulong)qHi * Divisor;
-
-            n = (rem << 32) | mid;
-            uint qMid = (uint)(n / Divisor);
-            rem = n - (ulong)qMid * Divisor;
-
-            n = (rem << 32) | lo;
-            uint qLo = (uint)(n / Divisor);
-            rem = n - (ulong)qLo * Divisor;
-
-            hi = qHi;
-            mid = qMid;
-            lo = qLo;
-            return (uint)rem;
+            ulong upper = ((ulong)hi << 32) | mid;
+            ulong quotient = upper / Divisor;
+            ulong lower = ((upper - quotient * Divisor) << 32) | lo;
+            hi = (uint)(quotient >> 32);
+            mid = unchecked((uint)quotient);
+            lo = (uint)(lower / Divisor);
+            return (uint)(lower - lo * Divisor);
         }
 
         /// <summary>Writes nine digits to the current output.</summary>
@@ -642,16 +629,11 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteNineDigits(Span<byte> dest, uint value)
         {
-            for (int pos = 9; pos > 1; pos -= 2)
-            {
-                uint q = value / 100;
-                uint r = value - q * 100;
-                int p = (int)r << 1;
-                dest[pos - 2] = s_digitPairs[p];
-                dest[pos - 1] = s_digitPairs[p + 1];
-                value = q;
-            }
-            dest[0] = (byte)('0' + value);
+            uint upper = value / 10_000;
+            uint first = upper / 10_000;
+            dest[0] = (byte)('0' + first);
+            Write4Digits(dest[1..], upper - first * 10_000);
+            Write4Digits(dest[5..], value - upper * 10_000);
         }
 #endif
     }

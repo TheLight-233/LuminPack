@@ -10,6 +10,35 @@ namespace LuminPackUnitTest;
 /// <summary>Provides json streaming writer test functionality.</summary>
 public class JsonStreamingWriterTest
 {
+    /// <summary>Checks exact UTF-8 decimal output across the 64-bit and base-billion quotient boundaries.</summary>
+    [Fact]
+    public void DecimalCoefficientsPreserveDigitsAndScaleAcrossSegments()
+    {
+        // At 2^64 * 10^9 the first quotient still needs 65 bits.
+        (uint High, uint Middle, uint Low)[] coefficients =
+        [
+            (0, 0, 0), (0, uint.MaxValue, uint.MaxValue), (1, 0, 0), (1, 0, 1),
+            (999_999_999, uint.MaxValue, uint.MaxValue), (1_000_000_000, 0, 0),
+            (1_000_000_000, 0, 1), (1_000_000_000, 0, 999_999_999),
+            (uint.MaxValue, uint.MaxValue, uint.MaxValue)
+        ];
+        var values = new List<decimal>();
+        foreach (var (high, middle, low) in coefficients)
+        {
+            for (byte scale = 0; scale <= 28; scale++)
+            {
+                values.Add(new decimal((int)low, (int)middle, (int)high, false, scale));
+                values.Add(new decimal((int)low, (int)middle, (int)high, true, scale));
+            }
+        }
+
+        decimal[] payload = values.ToArray();
+        var output = new ChunkWriter();
+        LuminPackSerializer.SerializeJson<decimal[], LuminPackUtf8LengthOptions>(payload, output);
+        Assert.Equal(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(payload), output.ToArray());
+        Assert.True(output.CommitCount > 1);
+    }
+
     /// <summary>Checks bounded and pooled integer digits through guarded segmented output in both encodings.</summary>
     [Fact]
     public void BigIntegerFormatsCrossOutputSegments()
