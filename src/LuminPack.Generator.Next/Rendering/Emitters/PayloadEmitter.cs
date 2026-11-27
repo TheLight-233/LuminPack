@@ -390,6 +390,15 @@ internal sealed class CodeWriter : IDisposable
         _indent--;
     }
 
+    /// <summary>Appends one line one level deeper without braces.</summary>
+    /// <param name="text">The line.</param>
+    internal void IndentedLine(string text)
+    {
+        _indent++;
+        Line(text);
+        _indent--;
+    }
+
     /// <summary>Prefixes the fixed file header and the used aliases.</summary>
     /// <param name="json">Whether the JSON file's header is written.</param>
     /// <returns>The file text before line wrapping.</returns>

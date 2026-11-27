@@ -890,23 +890,27 @@ internal static partial class CompactPublication
         {
             Document = document;
             Method = method;
-            string attributes = document.Text.Substring(method.Start, method.SignatureStart - method.Start);
+            Forward = method.Forward;
+            if (Forward == null)
+                return;
+
             // The compiler can reference module initializers and interceptors without a direct generated call.
-            Forward = method.Name.StartsWith("LuminIntercept", StringComparison.Ordinal) ||
-                attributes.Contains("InterceptsLocation") || attributes.Contains("ModuleInitializer") ? null : method.Forward;
-            if (Forward != null)
+            int attributeLength = method.SignatureStart - method.Start;
+            if (method.Name.StartsWith("LuminIntercept", StringComparison.Ordinal) ||
+                document.Text.IndexOf("InterceptsLocation", method.Start, attributeLength, StringComparison.Ordinal) >= 0 ||
+                document.Text.IndexOf("ModuleInitializer", method.Start, attributeLength, StringComparison.Ordinal) >= 0)
             {
-                string values = Forward.Target + "(" + string.Join(",", Forward.Arguments) + ")";
-                foreach (string parameter in method.Parameters)
-                {
-                    string name = GeneratedText.ParameterName(parameter);
-                    if (Occurrences(values, name) != 1)
-                    {
-                        Forward = null;
-                        break;
-                    }
-                }
+                Forward = null;
+                return;
             }
+
+            string values = Forward.Target + "(" + string.Join(",", Forward.Arguments) + ")";
+            foreach (string parameter in method.Parameters)
+                if (Occurrences(values, GeneratedText.ParameterName(parameter)) != 1)
+                {
+                    Forward = null;
+                    break;
+                }
         }
 
         /// <summary>Compares only the signature and adapter target that can affect another generated file.</summary>

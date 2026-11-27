@@ -850,7 +850,7 @@ internal static class JsonEmitter
             else if (line == "{")
                 w.Open();
             else if (line[0] == '\t')
-                w.Indented(() => w.Line(line.Substring(1)));
+                w.IndentedLine(line.Substring(1));
             else
                 w.Line(line);
         }
