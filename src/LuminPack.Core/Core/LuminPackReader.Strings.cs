@@ -138,12 +138,6 @@ namespace LuminPack.Core
             {
                 return ReadTokenStringAndAdvance<TUnit>(buffer, ref index);
             }
-            if (typeof(TFraming) == typeof(VarIntStringFraming))
-            {
-                string? result = ReadVarIntRecord<TUnit>(buffer.Slice(index), null, out int consumed);
-                index += consumed;
-                return result;
-            }
 
             int recordLength = isUtf8 ? sizeof(int) * 2 : sizeof(int);
             int bufferLength = buffer.Length;
@@ -390,21 +384,6 @@ namespace LuminPack.Core
             end = index;
             bool utf8 = typeof(TUnit) == typeof(byte);
             bool token = typeof(TFraming) == typeof(TokenStringFraming);
-            if (typeof(TFraming) == typeof(VarIntStringFraming))
-            {
-                if ((uint)index > (uint)buffer.Length)
-                    return false;
-                ReadVarIntRecordHeader<TUnit>(buffer.Slice(index), out int prefix, out int bytes, out int characters, out bool latin1);
-                if (bytes < 0 || characters != current.Length)
-                    return false;
-                var variablePayload = buffer.Slice(index + prefix, bytes);
-                bool variableMatch = utf8 ? StringSerializer.MatchesUtf8(variablePayload, current) : latin1
-                    ? StringSerializer.MatchesLatin1(ref MemoryMarshal.GetReference(variablePayload), current)
-                    : variablePayload.SequenceEqual(MemoryMarshal.AsBytes(current.AsSpan()));
-                if (variableMatch)
-                    end = index + prefix + bytes;
-                return variableMatch;
-            }
             int header = token ? 0 : utf8 ? 8 : 4;
             int available = buffer.Length;
             if ((uint)index > (uint)available || (uint)header > (uint)(available - index))
@@ -845,12 +824,7 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal string? ReadUtf8VarIntString(string? current)
         {
-            int start = Position;
-            int index = start;
-            // The decoders are static, so a fresh or retried read never takes this state's address.
-            string? result = ReadStringAndAdvance<byte, VarIntStringFraming>(_buffer, ref index, current);
-            Advance(index - start);
-            return result;
+            return ReadVarIntString<byte>(current);
         }
 
         /// <summary>Reads one Utf16VarInt string record with the existing reuse and validation boundaries.</summary>
@@ -959,14 +933,43 @@ namespace LuminPack.Core
         {
             bool utf8 = typeof(TUnit) == typeof(byte);
             prefix = 0;
-            int header = ReadVarIntHeader(source, ref prefix);
-            characters = utf8 ? ReadVarIntHeader(source, ref prefix) : header >> 1;
+            int header;
+            if (utf8 && source.Length >= 2 && (source[0] | source[1]) < 128)
+            {
+                // Short UTF-8 records carry both lengths in the first two bytes.
+                header = source[0] - 1;
+                characters = source[1] - 1;
+                prefix = 2;
+            }
+            else if (utf8)
+            {
+                header = ReadUtf8VarIntHeaders(source, out prefix, out characters);
+            }
+            else
+            {
+                header = ReadVarIntHeader(source, ref prefix);
+                characters = header >> 1;
+            }
             latin1 = !utf8 && header >= 0 && (header & 1) != 0;
             bytes = header == -1 ? -1 : utf8 ? header : StringSerializer.Utf16RecordPayload(header);
             if (utf8 && (header == -1 ? characters != -1 : characters < 0 || characters > bytes || bytes != 0 && characters == 0))
                 LuminPackExceptionHelper.ThrowInvalidStringLength(characters);
             if (bytes >= 0 && (uint)bytes > (uint)(source.Length - prefix))
                 LuminPackExceptionHelper.ThrowInSufficientBuffer(bytes);
+        }
+
+        /// <summary>Decodes the UTF-8 length pair when either header needs the general canonical decoder.</summary>
+        /// <param name="source">The available record window.</param>
+        /// <param name="prefix">The total width of the two validated headers.</param>
+        /// <param name="characters">The decoded character count, or minus one for null.</param>
+        /// <returns>The decoded payload byte count, or minus one for null.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int ReadUtf8VarIntHeaders(ReadOnlySpan<byte> source, out int prefix, out int characters)
+        {
+            prefix = 0;
+            int bytes = ReadVarIntHeader(source, ref prefix);
+            characters = ReadVarIntHeader(source, ref prefix);
+            return bytes;
         }
 
         /// <summary>Decodes a validated opt-in record while preserving equal immutable string storage.</summary>
@@ -982,12 +985,14 @@ namespace LuminPack.Core
             consumed = prefix + Math.Max(bytes, 0);
             if (bytes < 0)
                 return null;
+            var payload = source.Slice(prefix, bytes);
+            if (typeof(TUnit) == typeof(byte) && current is not null && current.Length == characters && StringSerializer.MatchesUtf8(payload, current))
+                return current;
             if (bytes == 0)
                 return string.Empty;
-            var payload = source.Slice(prefix, bytes);
             ref byte text = ref MemoryMarshal.GetReference(payload);
             if (typeof(TUnit) == typeof(byte))
-                return current is not null && current.Length == characters && StringSerializer.MatchesUtf8(payload, current) ? current : StringSerializer.DeserializeUtf8(ref text, bytes, characters);
+                return StringSerializer.DeserializeUtf8(ref text, bytes, characters);
             return latin1 ? StringSerializer.ReadLatin1Payload(ref text, bytes, current) : StringSerializer.ReadUtf16Payload(ref text, bytes, current);
         }
     }

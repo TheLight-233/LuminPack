@@ -97,6 +97,27 @@ public sealed class CompactStringRecordTest
         }
     }
 
+    /// <summary>Checks that a failed UTF-8 reuse read leaves a preceding successful record published.</summary>
+    [Fact]
+    public void Utf8VarIntReuseFailureKeepsTheCurrentRecordAndCursor()
+    {
+        foreach (byte[] invalid in new byte[][] { [0, 1], [3, 4, 97, 98], [3, 3, 97], [2, 2, 255], [128, 0, 2] })
+        {
+            ReadOnlySpan<byte> input = new byte[] { 2, 2, 97 }.Concat(invalid).ToArray();
+            var reader = new LuminPackReader(ref input);
+            string? current = "b";
+            reader.Read<LuminPackUtf8VarIntOptions>(ref current);
+            Assert.Equal("a", current);
+
+            Exception? error = null;
+            try { reader.Read<LuminPackUtf8VarIntOptions>(ref current); }
+            catch (Exception failure) { error = failure; }
+            Assert.NotNull(error);
+            Assert.Equal("a", current);
+            Assert.Equal(3, reader.Position);
+        }
+    }
+
     /// <summary>Checks canonical short headers and the outlined tail at a nonzero input position.</summary>
     /// <param name="hex">The canonical encoded header.</param>
     /// <param name="expected">The original signed length.</param>
