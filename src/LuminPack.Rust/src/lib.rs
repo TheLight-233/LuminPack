@@ -1,5 +1,7 @@
 //! Checked whole-document bindings to a generated LuminPack model library.
 pub mod direct;
+#[cfg(feature = "values")]
+pub mod json_contract;
 pub mod primitive;
 use libloading::Library;
 use std::{

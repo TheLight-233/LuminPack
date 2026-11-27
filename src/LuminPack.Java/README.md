@@ -14,7 +14,7 @@ Object copy = Message.deserialize(bytes);
 
 The Java runtime exchanges LuminPack Binary and UTF-8 or UTF-16LE JSON. A generated Java class holds the root codec and the contract exported from the C# model. [Cross-language contracts](../../docs/portable-runtime.md)
 
-For public DTOs exchanged with other serializers, see the [Jackson and Gson adapters](../../docs/json-compatibility.md#java).
+For public DTOs exchanged with other serializers, see the [Jackson 2, Jackson 3, Gson, and fastjson2 adapters](../../docs/json-compatibility.md#java).
 
 ## Supported contracts
 

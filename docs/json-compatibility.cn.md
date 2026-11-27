@@ -10,10 +10,11 @@
 | .NET | Newtonsoft.Json | [`LuminPack.NewtonsoftJson`](modules/LuminPack.NewtonsoftJson.cn.md) 转换器，注册到 `JsonSerializerSettings` |
 | .NET | ServiceStack.Text | [`LuminPack.ServiceStackText`](modules/LuminPack.ServiceStackText.cn.md) 文档适配器 |
 | .NET | LitJSON | [`LuminPack.LitJson`](modules/LuminPack.LitJson.cn.md) 文档适配器 |
-| Java | Jackson 2 和 Gson | [`JacksonJsonContractAdapter` 和 `GsonJsonContractAdapter`](#java) |
+| Java | Jackson 2、Jackson 3、Gson、fastjson2 | [Java 文档适配器](#java) |
 | C++ | nlohmann/json 和 RapidJSON | [仅头文件的文档适配器](#c) |
 | Go | `encoding/json` | [`MarshalJSONContract` 和 `UnmarshalJSONContract`](#go) |
 | JavaScript 和 TypeScript | `JSON.parse` 和 `JSON.stringify` | [`createJsonContractAdapter`](#javascript-和-typescript) |
+| Rust | `serde_json` | [`luminpack::json_contract`](#rust) |
 | Python | `json` 和 `orjson` | [`JsonContractAdapter`](#python) |
 
 在对外契约中约定属性名、字典键、空值语义和多态判别字段（例如 `kind`），在读入映射中检查必填字段和允许的子类型。如果需要保留共享对象的身份，给 DTO 定义显式 ID 和引用。超过 JavaScript 安全整数范围的值可以约定为十进制字符串，由各端转换。
@@ -51,14 +52,26 @@ public sealed class ScoreContract
 
 ## Java
 
-把选定的库加入 classpath。使用 `com.fasterxml.jackson.core:jackson-databind` 2.x 时编译 `src/LuminPack.Java/src/jackson/java` 下的源码，使用 `com.google.code.gson:gson` 时编译 `src/LuminPack.Java/src/gson/java` 下的源码。向适配器传入已配置的 `ObjectMapper` 或 `Gson` 实例。泛型 DTO 可使用 Jackson 的 `TypeReference<TContract>` 或 Gson 的 `TypeToken<TContract>`。
+把选定的库加入 classpath，并编译 `src/LuminPack.Java/src` 下对应目录的适配器源码。
+
+| 库 | Maven 坐标 | 源码目录 | 适配器 |
+| --- | --- | --- | --- |
+| Jackson 2 | `com.fasterxml.jackson.core:jackson-databind` | `jackson/java` | `JacksonJsonContractAdapter` |
+| Jackson 3 | `tools.jackson.core:jackson-databind` | `jackson3/java` | `Jackson3JsonContractAdapter` |
+| Gson | `com.google.code.gson:gson` | `gson/java` | `GsonJsonContractAdapter` |
+| fastjson2 | `com.alibaba.fastjson2:fastjson2` | `fastjson2/java` | `Fastjson2JsonContractAdapter` |
+
+Jackson 和 Gson 可沿用应用已有的序列化器配置。泛型 DTO 可使用对应 Jackson 版本的 `TypeReference<TContract>`、Gson 的 `TypeToken<TContract>` 或 fastjson2 的 `TypeReference<TContract>`。fastjson2 按声明的 DTO 类型读取，写入时使用映射所返回的具体 DTO。
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.gson.GsonBuilder;
 import com.google.gson.Strictness;
+import luminpack.json.Fastjson2JsonContractAdapter;
 import luminpack.json.GsonJsonContractAdapter;
+import luminpack.json.Jackson3JsonContractAdapter;
 import luminpack.json.JacksonJsonContractAdapter;
+import tools.jackson.databind.json.JsonMapper;
 
 record Score(int points) {}
 record ScoreContract(int points) {}
@@ -67,9 +80,14 @@ var jackson = new JacksonJsonContractAdapter<>(new ObjectMapper(), ScoreContract
         (Score model) -> new ScoreContract(model.points()), dto -> new Score(dto.points()));
 var gson = new GsonJsonContractAdapter<>(new GsonBuilder().setStrictness(Strictness.STRICT).create(),
         ScoreContract.class, (Score model) -> new ScoreContract(model.points()), dto -> new Score(dto.points()));
+var jackson3 = new Jackson3JsonContractAdapter<>(JsonMapper.builder().build(), ScoreContract.class,
+        (Score model) -> new ScoreContract(model.points()), dto -> new Score(dto.points()));
+var fastjson = new Fastjson2JsonContractAdapter<>(ScoreContract.class,
+        (Score model) -> new ScoreContract(model.points()), dto -> new Score(dto.points()));
 
 String json = jackson.serialize(new Score(7));
 Score copy = gson.deserialize(json);
+Score copy3 = fastjson.deserialize(jackson3.serialize(copy));
 ```
 
 每次读取一个完整文档，由读入映射决定如何处理根级 `null`。可以沿用所选库的命名策略和自定义序列化配置。
@@ -146,6 +164,28 @@ const adapter = createJsonContractAdapter(
 const json = adapter.stringify({ Points: 7 });
 const copy = adapter.parse(json);
 ```
+
+## Rust
+
+为 [Rust crate](modules/luminpack.rust.cn.md)启用 `values` 特性。以下示例需要在调用方添加启用了 `derive` 的 `serde`，以及 `serde_json`。适配器写出 UTF-8 字节，从字节切片读取。如果契约类型支持借用，DTO 和读入映射的结果都可以借用输入数据。
+
+```rust
+use luminpack::json_contract::{deserialize, serialize};
+
+struct Score { points: u32 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ScoreContract { points: u32 }
+
+fn exchange() -> serde_json::Result<Score> {
+    let json = serialize(&Score { points: 7 }, |model| {
+        Ok(ScoreContract { points: model.points })
+    })?;
+    deserialize(&json, |dto: ScoreContract| Ok(Score { points: dto.points }))
+}
+```
+
+用 `Option<TContract>` 接收 JSON `null`。映射函数可以返回 `serde_json::Error`，拒绝不符合契约的 DTO 或模型。
 
 ## Python
 

@@ -10,10 +10,11 @@ Use a public DTO when an API or client expects its own JSON shape. Map the appli
 | .NET | Newtonsoft.Json | [`LuminPack.NewtonsoftJson`](../src/LuminPack.NewtonsoftJson/README.md) converter in `JsonSerializerSettings` |
 | .NET | ServiceStack.Text | [`LuminPack.ServiceStackText`](../src/LuminPack.ServiceStackText/README.md) document adapter |
 | .NET | LitJSON | [`LuminPack.LitJson`](../src/LuminPack.LitJson/README.md) document adapter |
-| Java | Jackson 2 and Gson | [`JacksonJsonContractAdapter` and `GsonJsonContractAdapter`](#java) |
+| Java | Jackson 2, Jackson 3, Gson, fastjson2 | [Java document adapters](#java) |
 | C++ | nlohmann/json and RapidJSON | [Header-only document adapters](#c) |
 | Go | `encoding/json` | [`MarshalJSONContract` and `UnmarshalJSONContract`](#go) |
 | JavaScript and TypeScript | `JSON.parse` and `JSON.stringify` | [`createJsonContractAdapter`](#javascript-and-typescript) |
+| Rust | `serde_json` | [`luminpack::json_contract`](#rust) |
 | Python | `json` and `orjson` | [`JsonContractAdapter`](#python) |
 
 Choose public property names, dictionary keys, nullability and a discriminator such as `kind` for polymorphic models. Validate required fields and accepted cases in the mapping. If the DTO needs to preserve object identity, define explicit IDs and references for it. For integers outside JavaScript's safe range, use decimal strings in the public contract and convert them at each endpoint.
@@ -51,14 +52,26 @@ Call the document adapter around the root DTO. For nested polymorphic members, m
 
 ## Java
 
-Add the selected library to your classpath. For `com.fasterxml.jackson.core:jackson-databind` 2.x, include the source under `src/LuminPack.Java/src/jackson/java`. For `com.google.code.gson:gson`, include the source under `src/LuminPack.Java/src/gson/java`. Pass your configured `ObjectMapper` or `Gson` instance to the adapter. Use Jackson's `TypeReference<TContract>` or Gson's `TypeToken<TContract>` for a generic DTO.
+Add the selected library to your classpath and compile its adapter sources from `src/LuminPack.Java/src`.
+
+| Library | Maven coordinates | Source directory | Adapter |
+| --- | --- | --- | --- |
+| Jackson 2 | `com.fasterxml.jackson.core:jackson-databind` | `jackson/java` | `JacksonJsonContractAdapter` |
+| Jackson 3 | `tools.jackson.core:jackson-databind` | `jackson3/java` | `Jackson3JsonContractAdapter` |
+| Gson | `com.google.code.gson:gson` | `gson/java` | `GsonJsonContractAdapter` |
+| fastjson2 | `com.alibaba.fastjson2:fastjson2` | `fastjson2/java` | `Fastjson2JsonContractAdapter` |
+
+Pass your configured mapper to Jackson or Gson. For a generic DTO, use the selected Jackson version's `TypeReference<TContract>`, Gson's `TypeToken<TContract>`, or fastjson2's `TypeReference<TContract>`. The fastjson2 adapter reads the declared DTO type and writes the concrete DTO returned by the mapping.
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.gson.GsonBuilder;
 import com.google.gson.Strictness;
+import luminpack.json.Fastjson2JsonContractAdapter;
 import luminpack.json.GsonJsonContractAdapter;
+import luminpack.json.Jackson3JsonContractAdapter;
 import luminpack.json.JacksonJsonContractAdapter;
+import tools.jackson.databind.json.JsonMapper;
 
 record Score(int points) {}
 record ScoreContract(int points) {}
@@ -67,9 +80,14 @@ var jackson = new JacksonJsonContractAdapter<>(new ObjectMapper(), ScoreContract
         (Score model) -> new ScoreContract(model.points()), dto -> new Score(dto.points()));
 var gson = new GsonJsonContractAdapter<>(new GsonBuilder().setStrictness(Strictness.STRICT).create(),
         ScoreContract.class, (Score model) -> new ScoreContract(model.points()), dto -> new Score(dto.points()));
+var jackson3 = new Jackson3JsonContractAdapter<>(JsonMapper.builder().build(), ScoreContract.class,
+        (Score model) -> new ScoreContract(model.points()), dto -> new Score(dto.points()));
+var fastjson = new Fastjson2JsonContractAdapter<>(ScoreContract.class,
+        (Score model) -> new ScoreContract(model.points()), dto -> new Score(dto.points()));
 
 String json = jackson.serialize(new Score(7));
 Score copy = gson.deserialize(json);
+Score copy3 = fastjson.deserialize(jackson3.serialize(copy));
 ```
 
 The adapters read one document per call. The mapping decides how to handle a JSON `null` root. Supply the DTO type from the selected library along with any configured adapters, serializers, or naming policies.
@@ -146,6 +164,28 @@ const adapter = createJsonContractAdapter(
 const json = adapter.stringify({ Points: 7 });
 const copy = adapter.parse(json);
 ```
+
+## Rust
+
+Enable the `values` feature on the [Rust crate](../src/LuminPack.Rust/README.md). Add `serde` with `derive` and `serde_json` to the consuming crate for this example. The adapter writes UTF-8 bytes and reads a byte slice. The DTO and the result of the read mapping may borrow from the input when the contract type supports it.
+
+```rust
+use luminpack::json_contract::{deserialize, serialize};
+
+struct Score { points: u32 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ScoreContract { points: u32 }
+
+fn exchange() -> serde_json::Result<Score> {
+    let json = serialize(&Score { points: 7 }, |model| {
+        Ok(ScoreContract { points: model.points })
+    })?;
+    deserialize(&json, |dto: ScoreContract| Ok(Score { points: dto.points }))
+}
+```
+
+Use `Option<TContract>` to receive JSON `null`. Mappings can return `serde_json::Error` to reject a DTO or a model that does not meet the contract.
 
 ## Python
 

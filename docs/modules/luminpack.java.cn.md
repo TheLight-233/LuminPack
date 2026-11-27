@@ -14,7 +14,7 @@ Object copy = Message.deserialize(bytes);
 
 Java 运行时读写 LuminPack 二进制，以及 UTF-8 或 UTF-16LE JSON。生成的 Java 类持有根 codec 和从 C# 模型导出的契约。[跨语言契约](../portable-runtime.cn.md)
 
-需要通过其他 JSON 库交换对外 DTO 时，见 [Jackson 和 Gson 适配器](../json-compatibility.cn.md#java)。
+需要通过其他 JSON 库交换对外 DTO 时，见 [Jackson 2、Jackson 3、Gson 和 fastjson2 适配器](../json-compatibility.cn.md#java)。
 
 ## 支持范围
 

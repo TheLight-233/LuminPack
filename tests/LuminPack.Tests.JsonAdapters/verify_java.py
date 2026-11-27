@@ -12,10 +12,13 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 CENTRAL = "https://repo.maven.apache.org/maven2"
 ARTIFACTS = (
-    ("com/fasterxml/jackson/core", "jackson-annotations", "2.20"),
+    ("com/fasterxml/jackson/core", "jackson-annotations", "2.21"),
     ("com/fasterxml/jackson/core", "jackson-core", "2.20.2"),
     ("com/fasterxml/jackson/core", "jackson-databind", "2.20.2"),
+    ("tools/jackson/core", "jackson-core", "3.1.9"),
+    ("tools/jackson/core", "jackson-databind", "3.1.9"),
     ("com/google/code/gson", "gson", "2.15.0"),
+    ("com/alibaba/fastjson2", "fastjson2", "2.0.66"),
 )
 
 
@@ -35,8 +38,9 @@ def main():
         jars.append(str(jar))
 
     java = ROOT / "src" / "LuminPack.Java" / "src"
-    sources = [*sorted((java / "jackson").rglob("*.java")), *sorted((java / "gson").rglob("*.java")),
-               HERE / "Java" / "JsonContractChecks.java"]
+    adapters = ("jackson", "jackson3", "gson", "fastjson2")
+    sources = [source for adapter in adapters for source in sorted((java / adapter).rglob("*.java"))]
+    sources.append(HERE / "Java" / "JsonContractChecks.java")
     with TemporaryDirectory(dir=work, prefix="classes-") as classes:
         subprocess.run(["javac", "--release", "17", "-encoding", "UTF-8", "-cp", os.pathsep.join(jars),
                         "-d", classes, *sources], check=True)

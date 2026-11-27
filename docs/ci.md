@@ -22,7 +22,7 @@ Pushes to `main` and `refactor`, and pull requests, trigger the hosted checks. T
 - Registry worker tests launch their adjacent apphost to keep the test process architecture, including self-contained x86.
 - `runtime-compatibility.yml` runs trimmed and NativeAOT programs on Windows, Linux and macOS (x64 and ARM64), the scalar/SSSE3/AVX2 fallbacks and x86. Vendor and ARM32 runs are manual and need their labeled self-hosted runners.
 - Linux x64 and ARM64 jobs also test Go and TypeScript SIMD and scalar paths and exchange managed benchmark and string boundary fixtures with Java, Go, and TypeScript. The Java string run uses the Vector API provider. The JSON number suite checks C++, Java, Go, and TypeScript against the managed UTF-8 and UTF-16 byte fixtures and checks the shared XJB tables for drift.
-- The portable runtime jobs test the public DTO fixture in Go, TypeScript, Python, Java and C++. Python uses its standard library, Java uses Jackson 2 and Gson, and C++ uses nlohmann/json and RapidJSON.
+- The portable runtime jobs test the public DTO fixture in Go, TypeScript, Python, Java, C++ and Rust. Python uses its standard library. Java uses Jackson 2, Jackson 3, Gson and fastjson2. C++ uses nlohmann/json and RapidJSON. The Rust tests enable the `values` feature for `serde_json`.
 - The same Linux runners build C++ with SIMD enabled and exercise Binary wire fixtures and UTF-8 ASCII reads across unaligned inputs and vector boundaries.
 
 ### AVX-512

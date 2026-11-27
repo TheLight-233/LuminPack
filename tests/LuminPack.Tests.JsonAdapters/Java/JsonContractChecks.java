@@ -1,3 +1,4 @@
+import com.alibaba.fastjson2.JSONException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -11,15 +12,19 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import luminpack.json.Fastjson2JsonContractAdapter;
 import luminpack.json.GsonJsonContractAdapter;
+import luminpack.json.Jackson3JsonContractAdapter;
 import luminpack.json.JacksonJsonContractAdapter;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 
 public final class JsonContractChecks {
     public record Model(List<Integer> scores, int tail) {}
     public record Message(String kind, Map<String, Integer> scores) {}
     public record Envelope(List<Message> items, int tail) {}
 
-    /** Verifies the public contract in both Java libraries. */
+    /** Verifies the public contract across the Java adapters. */
     public static void main(String[] args) throws Exception {
         String fixture = Files.readString(Path.of(args[0]));
         var expected = new Model(Arrays.asList(7, null), 9);
@@ -29,30 +34,51 @@ public final class JsonContractChecks {
                 JsonContractChecks::toContract, JsonContractChecks::fromContract);
         var google = new GsonJsonContractAdapter<>(gson, Envelope.class,
                 JsonContractChecks::toContract, JsonContractChecks::fromContract);
+        var mapper3 = JsonMapper.builder().build();
+        var jackson3 = new Jackson3JsonContractAdapter<>(mapper3, Envelope.class,
+                JsonContractChecks::toContract, JsonContractChecks::fromContract);
+        var fastjson = new Fastjson2JsonContractAdapter<>(Envelope.class,
+                JsonContractChecks::toContract, JsonContractChecks::fromContract);
 
-        String jacksonJson = jackson.serialize(jackson.deserialize(fixture));
-        String gsonJson = google.serialize(google.deserialize(fixture));
-        check(JsonParser.parseString(fixture).equals(JsonParser.parseString(jacksonJson)), "Jackson writes the public DTO.");
-        check(JsonParser.parseString(fixture).equals(JsonParser.parseString(gsonJson)), "Gson writes the public DTO.");
-        check(expected.equals(google.deserialize(jacksonJson)), "Gson reads the Jackson document.");
-        check(expected.equals(jackson.deserialize(gsonJson)), "Jackson reads the Gson document.");
-        check(jackson.deserialize(" null ") == null && google.deserialize(" null ") == null, "Mappings receive root nulls.");
+        var expectedJson = JsonParser.parseString(fixture);
+        for (String json : List.of(jackson.serialize(jackson.deserialize(fixture)),
+                google.serialize(google.deserialize(fixture)), jackson3.serialize(jackson3.deserialize(fixture)),
+                fastjson.serialize(fastjson.deserialize(fixture)))) {
+            check(expectedJson.equals(JsonParser.parseString(json)), "The adapter writes the public DTO.");
+            check(expected.equals(jackson.deserialize(json)), "Jackson 2 reads the public DTO.");
+            check(expected.equals(google.deserialize(json)), "Gson reads the public DTO.");
+            check(expected.equals(jackson3.deserialize(json)), "Jackson 3 reads the public DTO.");
+            check(expected.equals(fastjson.deserialize(json)), "fastjson2 reads the public DTO.");
+        }
+        check(jackson.deserialize(" null ") == null && google.deserialize(" null ") == null &&
+                jackson3.deserialize(" null ") == null && fastjson.deserialize(" null ") == null,
+                "Mappings receive root nulls.");
 
         String unknown = fixture.replace("\"score\"", "\"unknown\"");
         expect(IllegalArgumentException.class, () -> jackson.deserialize(unknown));
         expect(IllegalArgumentException.class, () -> google.deserialize(unknown));
+        expect(IllegalArgumentException.class, () -> jackson3.deserialize(unknown));
+        expect(IllegalArgumentException.class, () -> fastjson.deserialize(unknown));
         for (String invalid : List.of("", " \r\n\t", "{", fixture + "{}", "null {}")) {
             expect(JsonProcessingException.class, () -> jackson.deserialize(invalid));
             expect(JsonSyntaxException.class, () -> google.deserialize(invalid));
+            expect(JacksonException.class, () -> jackson3.deserialize(invalid));
+            expect(JSONException.class, () -> fastjson.deserialize(invalid));
         }
 
         var jacksonNumbers = new JacksonJsonContractAdapter<>(mapper, new TypeReference<List<Integer>>() {},
                 (Integer score) -> List.of(score), dto -> dto.get(0));
         var gsonNumbers = new GsonJsonContractAdapter<>(gson, new TypeToken<List<Integer>>() {},
                 (Integer score) -> List.of(score), dto -> dto.get(0));
+        var jackson3Numbers = new Jackson3JsonContractAdapter<>(mapper3, new tools.jackson.core.type.TypeReference<List<Integer>>() {},
+                (Integer score) -> List.of(score), dto -> dto.get(0));
+        var fastjsonNumbers = new Fastjson2JsonContractAdapter<>(new com.alibaba.fastjson2.TypeReference<List<Integer>>() {},
+                (Integer score) -> List.of(score), dto -> dto.get(0));
         check(jacksonNumbers.deserialize(gsonNumbers.serialize(7)) == 7, "Jackson reads a generic DTO.");
         check(gsonNumbers.deserialize(jacksonNumbers.serialize(7)) == 7, "Gson reads a generic DTO.");
-        System.out.println("Jackson and Gson passed the public JSON contract checks.");
+        check(jackson3Numbers.deserialize(fastjsonNumbers.serialize(7)) == 7, "Jackson 3 reads a generic DTO.");
+        check(fastjsonNumbers.deserialize(jackson3Numbers.serialize(7)) == 7, "fastjson2 reads a generic DTO.");
+        System.out.println("Jackson 2, Jackson 3, Gson and fastjson2 passed the public JSON contract checks.");
     }
 
     /** Projects model data onto the shared public DTO. */

@@ -11,6 +11,8 @@ let bytes = message::serialize(&value)?;
 let copy = message::deserialize(&bytes)?;
 ```
 
+For public DTOs exchanged with other serializers, see the [`serde_json` adapter](../../docs/json-compatibility.md#rust).
+
 ## Native Document API
 
 Build one shared model library per root from the exported manifest. Rust and the other native bindings can load the same library. On Windows, make the compiler runtime DLLs available to the loader.

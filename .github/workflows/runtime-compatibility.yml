@@ -168,8 +168,14 @@ jobs:
       - name: Verify Python primitive and public JSON contracts
         working-directory: src/LuminPack.Python
         run: python3 -B -m unittest discover -s tests
-      - name: Verify Java public JSON contracts with Jackson and Gson
+      - name: Verify Java public JSON contracts
         run: python3 tests/LuminPack.Tests.JsonAdapters/verify_java.py
+      - name: Verify Rust public JSON contracts with serde_json
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/.tmp/rust-json-contract-target
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable test --manifest-path src/LuminPack.Rust/Cargo.toml --locked --release --features values
       - name: Verify C++ public JSON contracts with nlohmann/json and RapidJSON
         run: |
           deps="$PWD/.tmp/cpp-json-dependencies"

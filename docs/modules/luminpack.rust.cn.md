@@ -11,6 +11,8 @@ let bytes = message::serialize(&value)?;
 let copy = message::deserialize(&bytes)?;
 ```
 
+需要通过其他 JSON 库交换对外 DTO 时，见 [`serde_json` 适配器](../json-compatibility.cn.md#rust)。
+
 ## 原生 Document API
 
 用导出的清单为每个根类型构建一个共享模型库。Rust 和 Python 可以加载同一个库。在 Windows 上，确保加载器能找到编译器运行时 DLL。
