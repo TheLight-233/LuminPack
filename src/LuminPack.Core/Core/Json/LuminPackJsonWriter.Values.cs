@@ -965,6 +965,14 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void WriteBigIntegerValue<TOptions>(System.Numerics.BigInteger value, int byteCount) where TOptions : struct, ILuminPackOptions
         {
+            if (byteCount <= sizeof(long))
+            {
+                // The sign and all 19 digits of Int64.MinValue fit in this span.
+                Span<char> digits = stackalloc char[20];
+                ((long)value).TryFormat(digits, out int length, provider: System.Globalization.CultureInfo.InvariantCulture);
+                WriteFormattedValue<TOptions>(digits.Slice(0, length));
+                return;
+            }
             // log10(256) < 2.5; ten spare characters also cover a padded decimal group and its sign.
             long capacity = (long)byteCount * 5 / 2 + 10;
             if (capacity > int.MaxValue)
