@@ -223,6 +223,47 @@ public class JsonStreamingWriterTest
         Assert.InRange(output.MaxSizeHint, 1, 4096);
     }
 
+    /// <summary>Checks boolean punctuation, partial writes and canaries on short UTF-8 and UTF-16 windows.</summary>
+    /// <param name="value">The boolean to write.</param>
+    /// <param name="first">Whether the writer starts without a separator.</param>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void BooleanWritesKeepEncodingSpecificBoundaries(bool value, bool first)
+    {
+        foreach (int unit in new[] { 1, 2 })
+        {
+            byte[] expected = (unit == 1 ? Encoding.UTF8 : Encoding.Unicode).GetBytes(
+                (first ? "" : ",") + (value ? "true" : "false"));
+            for (int capacity = 0; capacity <= expected.Length; capacity++)
+            {
+                byte[] storage = new byte[expected.Length + 2];
+                storage.AsSpan().Fill(0xCC);
+                Span<byte> window = storage.AsSpan(1, capacity);
+                var writer = new LuminPackJsonWriter(ref window, new LuminPackWriterOptionalState()) { IsFirstElement = first };
+                Exception? error = null;
+                try
+                {
+                    if (unit == 1)
+                        writer.Write<LuminPackUtf8LengthOptions>(value);
+                    else
+                        writer.Write<LuminPackUtf16LengthOptions>(value);
+                }
+                catch (Exception failure) { error = failure; }
+                int written = unit == 2 ? capacity & ~1 :
+                    capacity == expected.Length ? capacity : Math.Min(capacity, first ? 0 : 1);
+                Assert.Equal(capacity < expected.Length, error is not null);
+                Assert.Equal(written, writer.Position);
+                Assert.True(window[..written].SequenceEqual(expected.AsSpan(0, written)));
+                Assert.Equal((byte)0xCC, storage[0]);
+                foreach (byte tail in storage.AsSpan(1 + written))
+                    Assert.Equal((byte)0xCC, tail);
+            }
+        }
+    }
+
     /// <summary>Checks overlapping in-chunk copies, empty fragments and raw UTF-16 across chunk boundaries.</summary>
     [Fact]
     public void RawFragmentsPreserveOverlapAndCommitBoundaries()

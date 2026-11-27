@@ -1955,7 +1955,7 @@ namespace LuminPack.Core
         /// <typeparam name="TOptions">The compiled document profile.</typeparam>
         /// <typeparam name="TCodeUnit">The physical code unit.</typeparam>
         /// <param name="value">The value to encode.</param>
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         private void WriteEncoded<TOptions, TCodeUnit>(bool value) where TOptions : struct, ILuminPackOptions where TCodeUnit : unmanaged
         {
             WriteCommaIfNeeded<TOptions>();
@@ -1984,6 +1984,15 @@ namespace LuminPack.Core
                     value ? 0x0065007500720074UL : 0x0073006C00610066UL, (ushort)'e', value ? 8 : 10))
                 return;
 
+            WriteUtf16BooleanUnits<TOptions>(value);
+        }
+
+        /// <summary>Publishes one UTF-16 code unit at a time when the packed boolean token cannot be written.</summary>
+        /// <typeparam name="TOptions">The active document profile.</typeparam>
+        /// <param name="value">The boolean value to encode.</param>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void WriteUtf16BooleanUnits<TOptions>(bool value) where TOptions : struct, ILuminPackOptions
+        {
             if (value)
             {
                 WriteByteRaw<TOptions>((byte)'t');
