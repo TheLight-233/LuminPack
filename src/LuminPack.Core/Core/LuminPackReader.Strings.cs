@@ -419,7 +419,15 @@ namespace LuminPack.Core
                 // Token decoding uses Encoding.Unicode, which replaces malformed surrogate sequences.
                 if (matches && token)
                 {
-                    for (int i = 0; i < current.Length; i++)
+                    int i = 0;
+#if NET8_0_OR_GREATER
+                    if (current.Length >= 16)
+                    {
+                        int surrogate = current.AsSpan().IndexOfAnyInRange('\uD800', '\uDFFF');
+                        i = surrogate >= 0 ? surrogate : current.Length;
+                    }
+#endif
+                    for (; i < current.Length; i++)
                     {
                         if (!char.IsSurrogate(current[i]))
                             continue;

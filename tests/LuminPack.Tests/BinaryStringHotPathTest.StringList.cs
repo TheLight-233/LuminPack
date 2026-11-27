@@ -10,6 +10,35 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public partial class BinaryStringHotPathTest
 {
+    /// <summary>Reuses well-formed UTF-16 tokens and replaces isolated surrogates in matching list slots.</summary>
+    [Fact]
+    public void Utf16TokenListReusePreservesSurrogateDecoding()
+    {
+        var source = new List<string>();
+        foreach (int length in new[] { 0, 7, 15, 16, 31, 32, 63, 64, 511 })
+        {
+            string prefix = new('x', length);
+            foreach (string suffix in new[] { "\uD7FF\uE000", "\uD800\uDC00", "\uDBFF\uDFFF",
+                "\uD800", "\uDFFF", "\uD800x", "\uDC00\uD800", "\uD800\uDC00\uDBFF" })
+                source.Add(prefix + suffix);
+        }
+
+        var bytes = LuminPackSerializer.Serialize<List<string>, LuminPackUtf16TokenOptions>(source);
+        var target = source.Select(text => new string(text.AsSpan())).ToList();
+        string[] candidates = target.ToArray();
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize<List<string>, LuminPackUtf16TokenOptions>(bytes, ref target));
+        for (int i = 0; i < candidates.Length; i++)
+        {
+            var raw = System.Runtime.InteropServices.MemoryMarshal.AsBytes(candidates[i].AsSpan());
+            string decoded = System.Text.Encoding.Unicode.GetString(raw);
+            Assert.Equal(decoded, target[i]);
+            if (decoded == candidates[i])
+                Assert.Same(candidates[i], target[i]);
+            else
+                Assert.NotSame(candidates[i], target[i]);
+        }
+    }
+
     /// <summary>Checks the generated list reader against the generated producer under all compiled string profiles.</summary>
     [Fact]
     public void GeneratedStringListProfilesKeepWireAndReusableStorage()
