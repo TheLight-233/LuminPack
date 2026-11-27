@@ -168,6 +168,24 @@ jobs:
       - name: Verify Python primitive and public JSON contracts
         working-directory: src/LuminPack.Python
         run: python3 -B -m unittest discover -s tests
+      - name: Verify Java public JSON contracts with Jackson and Gson
+        run: python3 tests/LuminPack.Tests.JsonAdapters/verify_java.py
+      - name: Verify C++ public JSON contracts with nlohmann/json and RapidJSON
+        run: |
+          deps="$PWD/.tmp/cpp-json-dependencies"
+          rapidjson_commit=297637bc0a0f00dc504dbc1a47ebdaa577f8ae19
+          mkdir -p "$deps/nlohmann"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp \
+            -o "$deps/nlohmann/json.hpp"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://codeload.github.com/Tencent/rapidjson/tar.gz/$rapidjson_commit" -o "$deps/rapidjson.tar.gz"
+          tar -xf "$deps/rapidjson.tar.gz" -C "$deps"
+          build=.tmp/cpp-json-adapters
+          cmake -S tests/LuminPack.Tests.JsonAdapters/Cpp -B "$build" -DCMAKE_BUILD_TYPE=Release \
+            "-DCMAKE_INCLUDE_PATH=$deps;$deps/rapidjson-$rapidjson_commit/include"
+          cmake --build "$build" --parallel 2
+          ctest --test-dir "$build" --output-on-failure
       - name: Exchange managed benchmark and string boundary fixtures
         run: |
           python3 tests/LuminPack.Tests.Portable/verify.py --suite benchmarks

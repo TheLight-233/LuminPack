@@ -17,6 +17,8 @@ auto copy = luminpack::deserialize<message::root_value>(bytes);
 
 C++20 运行时使用调用方提供的连续缓冲区读写 LuminPack 二进制，以及 UTF-8 或 UTF-16LE JSON。生成的 codec 包含公开头文件 `<luminpack/luminpack.h>`，链接 `LuminPack::Cpp` 静态库。运行时按硬件能力选择 SIMD 内核。[跨语言契约](../portable-runtime.cn.md)
 
+需要通过其他 JSON 库交换对外 DTO 时，见 [nlohmann/json 和 RapidJSON 适配器](../json-compatibility.cn.md#c)。
+
 ## 支持范围
 
 四端共同支持的集合范围包括数组、`List<T>` 和 `Dictionary<TKey,TValue>`。根或字段可以是 `int`、`float`，也可以是 `Dictionary<int,List<float>>` 这样的闭合类型。对元素或值可空的集合，请在导出端 C# 项目中调用该闭合类型的序列化方法，以便清单记录二进制布局。

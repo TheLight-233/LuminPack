@@ -17,6 +17,8 @@ auto copy = luminpack::deserialize<message::root_value>(bytes);
 
 The C++20 runtime reads and writes LuminPack Binary and UTF-8 or UTF-16LE JSON over caller-owned contiguous buffers. Generated codecs include the public header `<luminpack/luminpack.h>` and link the `LuminPack::Cpp` static library. The runtime selects supported SIMD kernels at run time. [Cross-language contracts](../../docs/portable-runtime.md)
 
+For public DTOs exchanged with other serializers, see the [nlohmann/json and RapidJSON adapters](../../docs/json-compatibility.md#c).
+
 ## Supported contracts
 
 The shared collection scope covers arrays, `List<T>` and `Dictionary<TKey,TValue>`. A root or field can be an `int`, a `float`, or a closed collection such as `Dictionary<int,List<float>>`. Include a closed serializer call in the exporting C# project for collections of nullable values so the manifest records their Binary layout.

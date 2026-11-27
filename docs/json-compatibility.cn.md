@@ -10,6 +10,8 @@
 | .NET | Newtonsoft.Json | [`LuminPack.NewtonsoftJson`](modules/LuminPack.NewtonsoftJson.cn.md) 转换器，注册到 `JsonSerializerSettings` |
 | .NET | ServiceStack.Text | [`LuminPack.ServiceStackText`](modules/LuminPack.ServiceStackText.cn.md) 文档适配器 |
 | .NET | LitJSON | [`LuminPack.LitJson`](modules/LuminPack.LitJson.cn.md) 文档适配器 |
+| Java | Jackson 2 和 Gson | [`JacksonJsonContractAdapter` 和 `GsonJsonContractAdapter`](#java) |
+| C++ | nlohmann/json 和 RapidJSON | [仅头文件的文档适配器](#c) |
 | Go | `encoding/json` | [`MarshalJSONContract` 和 `UnmarshalJSONContract`](#go) |
 | JavaScript 和 TypeScript | `JSON.parse` 和 `JSON.stringify` | [`createJsonContractAdapter`](#javascript-和-typescript) |
 | Python | `json` 和 `orjson` | [`JsonContractAdapter`](#python) |
@@ -46,6 +48,56 @@ public sealed class ScoreContract
 ```
 
 在根 DTO 上调用文档适配器。嵌套多态成员的各个子类型可以在根 DTO 的映射中处理。使用 NativeAOT 时，可以选用配合源生成元数据的 System.Text.Json 转换器。
+
+## Java
+
+把选定的库加入 classpath。使用 `com.fasterxml.jackson.core:jackson-databind` 2.x 时编译 `src/LuminPack.Java/src/jackson/java` 下的源码，使用 `com.google.code.gson:gson` 时编译 `src/LuminPack.Java/src/gson/java` 下的源码。向适配器传入已配置的 `ObjectMapper` 或 `Gson` 实例。泛型 DTO 可使用 Jackson 的 `TypeReference<TContract>` 或 Gson 的 `TypeToken<TContract>`。
+
+```java
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.gson.GsonBuilder;
+import com.google.gson.Strictness;
+import luminpack.json.GsonJsonContractAdapter;
+import luminpack.json.JacksonJsonContractAdapter;
+
+record Score(int points) {}
+record ScoreContract(int points) {}
+
+var jackson = new JacksonJsonContractAdapter<>(new ObjectMapper(), ScoreContract.class,
+        (Score model) -> new ScoreContract(model.points()), dto -> new Score(dto.points()));
+var gson = new GsonJsonContractAdapter<>(new GsonBuilder().setStrictness(Strictness.STRICT).create(),
+        ScoreContract.class, (Score model) -> new ScoreContract(model.points()), dto -> new Score(dto.points()));
+
+String json = jackson.serialize(new Score(7));
+Score copy = gson.deserialize(json);
+```
+
+每次读取一个完整文档，由读入映射决定如何处理根级 `null`。可以沿用所选库的命名策略和自定义序列化配置。
+
+## C++
+
+将 `src/LuminPack.Cpp/include` 和选定 JSON 库的头文件加入 include 路径。两个适配器都用 UTF-8，在各自的命名空间下提供 `serialize` 和 `deserialize`。nlohmann/json 接收 `nlohmann::json` 值，或能由该库转换为 JSON 的 DTO。RapidJSON 把文档分配器传给写入映射，映射按值返回 `rapidjson::Value`。读入映射返回的模型需要自行持有从 JSON 文档取出的数据。
+
+```cpp
+#include <luminpack/json_adapters/nlohmann_json.h>
+#include <luminpack/json_adapters/rapidjson.h>
+
+namespace nlohmann_adapter = luminpack::json_adapters::nlohmann_json;
+namespace rapidjson_adapter = luminpack::json_adapters::rapidjson;
+
+struct Score { int points; };
+
+const auto json = nlohmann_adapter::serialize(Score{7}, [](const Score& model) {
+    return nlohmann::json{{"points", model.points}};
+});
+const auto copy = rapidjson_adapter::deserialize(json, [](const rapidjson::Value& dto) {
+    if (!dto.IsObject() || !dto.HasMember("points") || !dto["points"].IsInt())
+        throw std::invalid_argument("Expected an integer points field.");
+    return Score{dto["points"].GetInt()};
+});
+```
+
+使用 RapidJSON 写入时，构造 `rapidjson::Value(rapidjson::kObjectType)`，用传入的分配器和 `AddMember` 添加字段，再返回该值。使用 nlohmann/json 读取时，可以检查传入的 `const nlohmann::json&`，也可以对已定义转换规则的 DTO 调用 `get<TContract>()`。
 
 ## Go
 
@@ -119,4 +171,4 @@ copy = adapter.loads(text)
 # adapter = JsonContractAdapter(to_contract, from_contract, encode=orjson.dumps, decode=orjson.loads)
 ```
 
-Java、Rust 和 C++ 客户端可以在已有 JSON 库中定义相同 DTO 来交换对外文档。需要生成 LuminPack 原生文档的绑定时，见[跨语言指南](portable-runtime.cn.md)。
+需要生成 LuminPack 原生文档的绑定时，见[跨语言指南](portable-runtime.cn.md)。
