@@ -51,6 +51,45 @@ public partial class BinaryStringHotPathTest
         }
     }
 
+    /// <summary>Preserves UTF-16 token decoding, reuse and failure positions on unaligned input.</summary>
+    [Fact]
+    public void Utf16TokensPreserveReuseAndTerminatorBoundaries()
+    {
+        foreach (int count in new[] { 0, 1, 7, 15, 16, 17, 31, 32, 63, 64 })
+        {
+            string run = new('a', count);
+            const string pair = "\U0001F687";
+            foreach (string text in new[] { run, pair + run + pair, pair + run + "\uD800", run + "\uDC00" })
+            {
+                byte[] bytes = new byte[1 + text.Length * sizeof(char) + sizeof(char) + 1];
+                for (int i = 0; i < text.Length; i++)
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(1 + i * sizeof(char)), text[i]);
+                bytes[^1] = 42;
+                string expected = System.Text.Encoding.Unicode.GetString(bytes.AsSpan(1, text.Length * sizeof(char)));
+                foreach (string? current in new[] { null, "previous", new string(text.AsSpan()) })
+                {
+                    ReadOnlySpan<byte> input = bytes;
+                    var reader = new LuminPackReader(ref input) { Position = 1 };
+                    string? result = reader.Read<LuminPackUtf16TokenOptions>(current);
+                    Assert.Equal(expected, result);
+                    Assert.Equal(bytes.Length - 1, reader.Position);
+                    Assert.Equal((byte)42, reader.Read<byte>());
+                    if (BitConverter.IsLittleEndian && current is not null && text.Length != 0)
+                        Assert.Equal(current == text && current == expected, ReferenceEquals(current, result));
+
+                    input = bytes.AsSpan(0, bytes.Length - 2);
+                    reader = new LuminPackReader(ref input) { Position = 1 };
+                    Exception? error = null;
+                    try { reader.Read<LuminPackUtf16TokenOptions>(current); }
+                    catch (Exception failure) { error = failure; }
+                    Assert.NotNull(error);
+                    Assert.Contains("terminator", error!.Message);
+                    Assert.Equal(1, reader.Position);
+                }
+            }
+        }
+    }
+
     /// <summary>Reuses well-formed UTF-16 tokens and replaces isolated surrogates in matching list slots.</summary>
     [Fact]
     public void Utf16TokenListReusePreservesSurrogateDecoding()

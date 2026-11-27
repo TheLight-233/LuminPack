@@ -236,6 +236,13 @@ namespace LuminPack.Core
         {
 #if NET8_0_OR_GREATER
             ref var spanRef = ref Unsafe.Add(ref MemoryMarshal.GetReference(buffer), (nint)(uint)index);
+            if (BitConverter.IsLittleEndian)
+            {
+                ReadOnlySpan<byte> payload = MemoryMarshal.CreateReadOnlySpan(ref spanRef, length);
+                ReadOnlySpan<char> chars = MemoryMarshal.Cast<byte, char>(payload);
+                if (!chars.ContainsAnyInRange('\uD800', '\uDFFF'))
+                    return StringSerializer.DeserializeUtf16(payload);
+            }
 #else
             ref var spanRef = ref Unsafe.Add(ref Unsafe.AsRef<byte>(MemoryMarshal.GetReference(buffer)), (nint)(uint)index);
 #endif
@@ -424,31 +431,41 @@ namespace LuminPack.Core
             }
             else
             {
-                matches = payload.SequenceEqual(MemoryMarshal.AsBytes(current.AsSpan()));
-                // Token decoding uses Encoding.Unicode, which replaces malformed surrogate sequences.
-                if (matches && token)
-                {
-                    int i = 0;
-#if NET8_0_OR_GREATER
-                    if (current.Length >= 16)
-                    {
-                        int surrogate = current.AsSpan().IndexOfAnyInRange('\uD800', '\uDFFF');
-                        i = surrogate >= 0 ? surrogate : current.Length;
-                    }
-#endif
-                    for (; i < current.Length; i++)
-                    {
-                        if (!char.IsSurrogate(current[i]))
-                            continue;
-                        if (!char.IsHighSurrogate(current[i]) || ++i == current.Length || !char.IsLowSurrogate(current[i]))
-                            return false;
-                    }
-                }
+                matches = token ? MatchesUtf16Token(payload, current)
+                    : payload.SequenceEqual(MemoryMarshal.AsBytes(current.AsSpan()));
             }
 
             if (matches)
                 end = index + header + length + (token ? utf8 ? 1 : 2 : 0);
             return matches;
+        }
+
+        /// <summary>Matches an entire UTF-16 token and rejects unpaired surrogates replaced by the decoder.</summary>
+        /// <param name="payload">The bytes before the validated terminator.</param>
+        /// <param name="current">The candidate immutable string.</param>
+        /// <returns>Whether the existing string may be retained.</returns>
+        private static bool MatchesUtf16Token(ReadOnlySpan<byte> payload, string current)
+        {
+            if (!payload.SequenceEqual(MemoryMarshal.AsBytes(current.AsSpan())))
+                return false;
+            for (int i = 0; i < current.Length; i++)
+            {
+                if (!char.IsSurrogate(current[i]))
+                {
+#if NET8_0_OR_GREATER
+                    int next = current.AsSpan(i).IndexOfAnyInRange('\uD800', '\uDFFF');
+                    if (next < 0)
+                        return true;
+                    i += next;
+#else
+                    continue;
+#endif
+                }
+
+                if (!char.IsHighSurrogate(current[i]) || ++i == current.Length || !char.IsLowSurrogate(current[i]))
+                    return false;
+            }
+            return true;
         }
 
         /// <summary>Validates that the requested bytes remain in the input window in every build.</summary>
@@ -809,11 +826,16 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal string? ReadUtf16TokenString(string? current)
         {
-            int start = Position;
-            int index = start;
-            // The decoders are static, so a fresh or retried read never takes this state's address.
-            string? result = ReadStringAndAdvance<char, TokenStringFraming>(_buffer, ref index, current);
-            Advance(index - start);
+            int index = Position;
+            ReadStringLength<char, TokenStringFraming>(_buffer, ref index, out int length);
+            string? result;
+            if (length == 0)
+                result = string.Empty;
+            else if (current is not null && MatchesUtf16Token(_buffer.Slice(index, length), current))
+                result = current;
+            else
+                result = ReadUtf16StringWithToken(_buffer, index, length);
+            Advance(length + sizeof(char));
             return result;
         }
 
