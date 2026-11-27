@@ -10,6 +10,47 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public partial class BinaryStringHotPathTest
 {
+    /// <summary>Checks UTF-8 token boundaries, immutable reuse and replacement decoding at each short width.</summary>
+    [Fact]
+    public void Utf8TokensKeepTheirBoundariesAndReuseSemantics()
+    {
+        foreach (int length in new[] { 0, 1, 3, 4, 7, 8, 15, 16, 17, 31, 32, 33, 128 })
+        foreach (bool malformed in new[] { false, true })
+        {
+            byte[] bytes = new byte[length + 3];
+            bytes.AsSpan(1, length).Fill((byte)'x');
+            if (malformed && length > 0)
+                bytes[length] = 0xFF;
+            bytes[^1] = (byte)'!';
+            string expected = System.Text.Encoding.UTF8.GetString(bytes.AsSpan(1, length));
+            foreach (string? current in new[] { null, "other", new string(expected.AsSpan()) })
+            {
+                ReadOnlySpan<byte> input = bytes;
+                var reader = new LuminPackReader(ref input) { Position = 1 };
+                string? result = reader.Read<LuminPackUtf8TokenOptions>(current);
+                Assert.Equal(expected, result);
+                Assert.Equal(length + 2, reader.Position);
+                Assert.Equal((byte)'!', reader.Read<byte>());
+                if (length != 0 && current == expected)
+                {
+                    if (malformed)
+                        Assert.NotSame(current, result);
+                    else
+                        Assert.Same(current, result);
+                }
+
+                input = bytes.AsSpan(0, length + 1);
+                reader = new LuminPackReader(ref input) { Position = 1 };
+                Exception? error = null;
+                try { reader.Read<LuminPackUtf8TokenOptions>(current); }
+                catch (Exception failure) { error = failure; }
+                Assert.NotNull(error);
+                Assert.Contains("terminator", error!.Message);
+                Assert.Equal(1, reader.Position);
+            }
+        }
+    }
+
     /// <summary>Reuses well-formed UTF-16 tokens and replaces isolated surrogates in matching list slots.</summary>
     [Fact]
     public void Utf16TokenListReusePreservesSurrogateDecoding()

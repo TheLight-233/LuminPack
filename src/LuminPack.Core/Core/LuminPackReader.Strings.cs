@@ -211,6 +211,15 @@ namespace LuminPack.Core
                 if (tinyAscii is not null)
                     return tinyAscii;
             }
+            if (BitConverter.IsLittleEndian && Vector128.IsHardwareAccelerated &&
+                (uint)(length - 4) <= 28 && spanRef < 0x80)
+            {
+                string? ascii = length <= 16
+                    ? StringSerializer.ReadShortAsciiString(ref spanRef, length)
+                    : ShortAsciiTranscoder.TryDecodeMedium(ref spanRef, length);
+                if (ascii is not null)
+                    return ascii;
+            }
 #else
             ref var spanRef = ref Unsafe.Add(ref Unsafe.AsRef<byte>(MemoryMarshal.GetReference(buffer)), (nint)(uint)index);
 #endif
@@ -781,11 +790,16 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal string? ReadUtf8TokenString(string? current)
         {
-            int start = Position;
-            int index = start;
-            // The decoders are static, so a fresh or retried read never takes this state's address.
-            string? result = ReadStringAndAdvance<byte, TokenStringFraming>(_buffer, ref index, current);
-            Advance(index - start);
+            int index = Position;
+            ReadStringLength<byte, TokenStringFraming>(_buffer, ref index, out int length);
+            string? result;
+            if (length == 0)
+                result = string.Empty;
+            else if (current is not null && StringSerializer.MatchesUtf8(_buffer.Slice(index, length), current))
+                result = current;
+            else
+                result = ReadUtf8StringWithToken(_buffer, index, length);
+            Advance(length + 1);
             return result;
         }
 
