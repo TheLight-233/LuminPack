@@ -1219,6 +1219,8 @@ namespace LuminPack.Core
         {
             // Four nonnegative Int32 components and three separators require at most 43 characters.
 #if NET8_0_OR_GREATER
+            if (HasConstantGeneratedPropertyEncoding<TOptions>() && TryWriteVersionWindow<TCodeUnit>(value))
+                return;
             if (Unsafe.SizeOf<TCodeUnit>() == 1)
             {
                 Span<byte> utf8 = stackalloc byte[43];
@@ -1242,6 +1244,45 @@ namespace LuminPack.Core
         }
 
 #if NET8_0_OR_GREATER
+        /// <summary>Formats a quoted version in place when every component can fit in the current window.</summary>
+        /// <typeparam name="TCodeUnit">The recognized document codec's byte or character unit.</typeparam>
+        /// <param name="value">A version with two to four nonnegative components.</param>
+        /// <returns>Whether the complete value was written.</returns>
+        private unsafe bool TryWriteVersionWindow<TCodeUnit>(Version value) where TCodeUnit : unmanaged
+        {
+            const int maxTextLength = 43;
+            int separator = IsFirstElement ? 0 : 1;
+            int capacity = (separator + maxTextLength + 2) * Unsafe.SizeOf<TCodeUnit>();
+            nuint offset = (nuint)Unsafe.ByteOffset(ref MemoryMarshal.GetReference(Buffer), ref Current);
+            if (Buffer.Length < capacity || offset > (uint)(Buffer.Length - capacity))
+                return false;
+
+            Span<byte> window = Buffer.Slice((int)offset, capacity);
+            int written;
+            if (typeof(TCodeUnit) == typeof(byte))
+            {
+                value.TryFormat(window.Slice(separator + 1, maxTextLength), out written);
+                if (separator != 0)
+                    window[0] = Comma;
+                window[separator] = Quote;
+                window[separator + 1 + written] = Quote;
+            }
+            else
+            {
+                if (((nuint)Unsafe.AsPointer(ref Current) & 1) != 0)
+                    return false;
+                Span<char> chars = MemoryMarshal.Cast<byte, char>(window);
+                value.TryFormat(chars.Slice(separator + 1, maxTextLength), out written);
+                if (separator != 0)
+                    chars[0] = (char)Comma;
+                chars[separator] = (char)Quote;
+                chars[separator + 1 + written] = (char)Quote;
+            }
+            Advance((separator + written + 2) * Unsafe.SizeOf<TCodeUnit>());
+            IsFirstElement = false;
+            return true;
+        }
+
         /// <summary>Writes a date in its round-trip JSON string form without an intermediate string.</summary>
         /// <param name="value">The date to write.</param>
         /// <typeparam name="TOptions">The stateless document profile.</typeparam>

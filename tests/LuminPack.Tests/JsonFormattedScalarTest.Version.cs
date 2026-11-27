@@ -63,6 +63,42 @@ public partial class JsonFormattedScalarTest
         finally { CultureInfo.CurrentCulture = previous; }
     }
 
+    /// <summary>Checks complete and partial version writes in aligned and odd-addressed fixed windows.</summary>
+    [Fact]
+    public void VersionJsonWindowsKeepPrefixAndGuards()
+    {
+        foreach (var version in new[] { new Version(1, 2), new Version(12, 345, 6), new Version(int.MaxValue, int.MaxValue, int.MaxValue, int.MaxValue) })
+        foreach (bool utf8 in new[] { true, false })
+        foreach (bool first in new[] { true, false })
+        foreach (int offset in new[] { 1, 2 })
+        {
+            int unit = utf8 ? 1 : 2;
+            int opening = first ? unit : 2 * unit;
+            byte[] expected = (utf8 ? Encoding.UTF8 : Encoding.Unicode).GetBytes((first ? "\"" : ",\"") + version + "\"");
+            for (int room = 0; room <= 46 * unit; room++)
+            {
+                byte[] storage = Enumerable.Repeat((byte)0xCC, room + offset + 2).ToArray();
+                Span<byte> window = storage.AsSpan(offset, room);
+                var writer = new LuminPackJsonWriter(ref window, new LuminPackWriterOptionalState()) { IsFirstElement = first };
+                Exception? error = null;
+                try
+                {
+                    if (utf8) writer.WriteVersion<LuminPackUtf8LengthOptions>(version);
+                    else writer.WriteVersion<LuminPackUtf16LengthOptions>(version);
+                }
+                catch (Exception failure) { error = failure; }
+                int written = room < expected.Length - unit
+                    ? Math.Min(room / unit * unit, opening)
+                    : Math.Min(room / unit * unit, expected.Length);
+                Assert.Equal(room < expected.Length, error is not null);
+                Assert.Equal(written, writer.Position);
+                Assert.True(window[..written].SequenceEqual(expected.AsSpan(0, written)));
+                foreach (byte head in storage.AsSpan(0, offset)) Assert.Equal((byte)0xCC, head);
+                foreach (byte tail in storage.AsSpan(offset + written)) Assert.Equal((byte)0xCC, tail);
+            }
+        }
+    }
+
     /// <summary>Checks writes allocate no text and span reads allocate only their established Version result.</summary>
     [Fact]
     public void VersionJsonAvoidsIntermediateStrings()
