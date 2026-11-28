@@ -19,12 +19,16 @@ public sealed class LuminPackVersionField
     public LuminPackVersionField(string name, string[] aliases, Type type, string representation)
     {
         Name = Encoding.UTF8.GetBytes(name);
-        Aliases = new byte[aliases.Length][];
+        Aliases = aliases.Length == 0 ? Array.Empty<byte[]>() : new byte[aliases.Length][];
         for (int i = 0; i < aliases.Length; i++)
             Aliases[i] = Encoding.UTF8.GetBytes(aliases[i]);
+        if (IsDirectPrimitive(representation, type))
+        {
+            Contract = Encoding.UTF8.GetBytes(representation);
+            return;
+        }
         var contract = new StringBuilder(representation);
-        if (!IsDirectPrimitive(representation, type))
-            AppendType(contract, type);
+        AppendType(contract, type);
         Contract = Encoding.UTF8.GetBytes(contract.ToString());
     }
 
