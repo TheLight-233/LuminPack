@@ -18,7 +18,7 @@ internal static class SerializerDocumentation
     /// <returns>The complete caller-facing documentation.</returns>
     internal static string Facade(string source, bool typeSummary)
     {
-        var edits = new List<(int Start, int End, string Text)>();
+        var edits = new List<(int Start, int End, string Text, DocumentationMethods.Method? Method)>();
         for (int start = 0; start < source.Length;)
         {
             int end = source.IndexOf((char)10, start);
@@ -27,15 +27,11 @@ internal static class SerializerDocumentation
             while (content < end && source[content] is ' ' or (char)9)
                 content++;
             if (content + 2 < end && source[content] == '/' && source[content + 1] == '/' && source[content + 2] == '/')
-                edits.Add((start, end, string.Empty));
+                edits.Add((start, end, string.Empty, null));
             start = end;
         }
         foreach (DocumentationMethods.Method method in DocumentationMethods.Read(source))
-        {
-            using var xml = new PooledTextBuffer(2048);
-            Method(xml, source, method);
-            edits.Add((method.Start, method.Start, xml.ToString()));
-        }
+            edits.Add((method.Start, method.Start, string.Empty, method));
         if (typeSummary)
         {
             int type = source.IndexOf("public static partial class LuminPackSerializer", StringComparison.Ordinal);
@@ -43,7 +39,7 @@ internal static class SerializerDocumentation
             {
                 int start = source.LastIndexOf((char)10, type) + 1;
                 string indent = source.Substring(start, type - start);
-                edits.Add((start, start, indent + "/// <summary>Provides binary and JSON serialization with compiled profiles and typed formatter registration.</summary>" + (char)10));
+                edits.Add((start, start, indent + "/// <summary>Provides binary and JSON serialization with compiled profiles and typed formatter registration.</summary>" + (char)10, null));
             }
         }
         if (edits.Count == 0)
@@ -55,7 +51,10 @@ internal static class SerializerDocumentation
         {
             if (edit.Start > copied)
                 output.Append(source, copied, edit.Start - copied);
-            output.Append(edit.Text);
+            if (edit.Method != null)
+                Method(output, source, edit.Method);
+            else
+                output.Append(edit.Text);
             copied = Math.Max(copied, edit.End);
         }
         output.Append(source, copied, source.Length - copied);
@@ -134,15 +133,18 @@ internal static class SerializerDocumentation
         if (method.Parameters.Length != 0 && DocumentationMethods.IsState(method.Parameters[0]))
             Line(xml, method.Indent, "<para>Uses the supplied state directly, preserving its cursor and reference identities. The caller owns initialization and completion.</para>");
         string? navigation = null;
-        foreach (Match call in GeneratedText.Calls.Matches(source, method.Body))
+        if (source.IndexOf("Formatter.", method.Body, method.End - method.Body, StringComparison.Ordinal) >= 0)
         {
-            if (call.Index >= method.End)
+            foreach (Match call in GeneratedText.Calls.Matches(source, method.Body))
+            {
+                if (call.Index >= method.End)
+                    break;
+                string target = call.Groups["target"].Value;
+                if (!target.Contains("Formatter."))
+                    continue;
+                navigation = target.Substring(0, target.LastIndexOf('.'));
                 break;
-            string target = call.Groups["target"].Value;
-            if (!target.Contains("Formatter."))
-                continue;
-            navigation = target.Substring(0, target.LastIndexOf('.'));
-            break;
+            }
         }
         if (navigation != null)
         {
