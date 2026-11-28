@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using LuminPack.Code;
 #if NETSTANDARD2_1
@@ -121,16 +120,7 @@ internal sealed class LuminLayout
 #if NETSTANDARD2_1
         _allowAcceleration = allowVectors;
 #endif
-        var runs = new List<Segment>();
-        int start = 0;
-        for (int index = 1; index <= source.Length; index++)
-        {
-            if (index < source.Length && source[index] == source[index - 1] + 1 && destination[index] == destination[index - 1] + 1)
-                continue;
-            runs.Add(new Segment(source[start], destination[start], index - start));
-            start = index;
-        }
-        _segments = runs.ToArray();
+        _segments = BuildSegments(source, destination);
 #if NET8_0_OR_GREATER
         if (!allowVectors || !(Ssse3.IsSupported || AdvSimd.Arm64.IsSupported))
             return;
@@ -148,6 +138,47 @@ internal sealed class LuminLayout
         _mask3 = Vector128.Create(plan.Mask3Low, plan.Mask3High).AsByte();
         _grouped = LuminGroupedLayout.Create(source, sourceStride, destination, destinationStride);
 #endif
+    }
+
+    /// <summary>Builds the exact array of contiguous source and destination runs.</summary>
+    /// <param name="source">Source offsets in data order.</param>
+    /// <param name="destination">Destination offsets in the same order.</param>
+    /// <returns>The runs owned by this converter.</returns>
+    [MethodImpl(LuminPackJit.Optimized)]
+    private static Segment[] BuildSegments(int[] source, int[] destination)
+    {
+        if (source.Length == 0)
+            return Array.Empty<Segment>();
+
+        int firstEnd = EndOfRun(source, destination, 0);
+        int count = 1;
+        for (int start = firstEnd; start < source.Length; start = EndOfRun(source, destination, start))
+            count++;
+
+        var segments = new Segment[count];
+        segments[0] = new Segment(source[0], destination[0], firstEnd);
+        int next = firstEnd;
+        for (int i = 1; i < segments.Length; i++)
+        {
+            int start = next;
+            next = EndOfRun(source, destination, start);
+            segments[i] = new Segment(source[start], destination[start], next - start);
+        }
+        return segments;
+    }
+
+    /// <summary>Finds the end of a run contiguous in both layouts.</summary>
+    /// <param name="source">Source offsets in data order.</param>
+    /// <param name="destination">Destination offsets in the same order.</param>
+    /// <param name="start">The first data byte of the run.</param>
+    /// <returns>The first byte of the next run or the end of the data.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int EndOfRun(int[] source, int[] destination, int start)
+    {
+        int end = start + 1;
+        while (end < source.Length && source[end] == source[end - 1] + 1 && destination[end] == destination[end - 1] + 1)
+            end++;
+        return end;
     }
 
     /// <summary>Gets whether the vector kernel is active for this conversion.</summary>
