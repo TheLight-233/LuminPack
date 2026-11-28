@@ -174,7 +174,7 @@ internal static partial class BinaryEmitter
         w.Line("internal static void SerializeUnion_" + readable + Arguments(Profile) + "(scoped ref " + writer + " writer, " + type + "? input)");
         w.Indented(() => w.Line(ConstraintLine(true) + " => " + (genericWrite ? container + "." + writeUnion + "(ref writer, input);" : "SerializeUnion_" + readable + Arguments() + "(ref writer, input);")));
         w.Blank();
-        if (model.FixedUnionCase)
+        if (writes && model.FixedUnionCase)
         {
             string parameters = "(scoped ref " + writer + " writer, " + type + "? input, ";
             var fixedBody = FixedUnionBody(w, WriteBody(model, w, union: true), model.ManagedFixedUnionCase);
@@ -454,8 +454,13 @@ internal static partial class BinaryEmitter
         {
             w.Line("internal static partial class " + container);
             w.Open();
+            if (!writes && !reads)
+            {
+                w.Close();
+                return;
+            }
             w.Suppressed = !writes;
-            if (CanReserveFixedObject(model))
+            if (writes && CanReserveFixedObject(model))
             {
                 w.Line(inline);
                 w.Line("internal static int FixedRootWidth() => " + FixedObjectWidth(model) + ";");
@@ -465,7 +470,7 @@ internal static partial class BinaryEmitter
                 Method(stores, "WriteFixedRoot", false, "(ref byte cursor, " + type + " value)", inline, prepared: true);
                 w.Blank();
             }
-            if (CanReserveBoundedNullableObject(model))
+            if (writes && CanReserveBoundedNullableObject(model))
             {
                 string bound = string.Join(" + ", members.Select(member => member.NativeNullablePayload is { } nullable
                     ? "1 + " + w.A("Unsafe") + ".SizeOf<" + nullable + ">()" : member.Width));
@@ -476,7 +481,7 @@ internal static partial class BinaryEmitter
                     DirectInlining.Write(model, union: false, sizes: 0) ? inline : null, returns: "int", prepared: true);
                 w.Blank();
             }
-            if (model.MemberWrite)
+            if (writes && model.MemberWrite)
             {
                 Method(MemberWriteBody(model, w), "RootWriteMember", !fixedProfile, "(scoped ref " + writer + " writer, " + type + "? input)", inline);
                 w.Blank();
@@ -492,42 +497,48 @@ internal static partial class BinaryEmitter
                 VersionRoots();
                 return;
             }
-            var write = Mirrored(model, w, WriteBody(model, w, union: false), writes: true, union: false);
-            if (model.Proven)
-                write = ProvenWriteBody(model, w, write, union: false);
-            write = AddCallbacks(write, model.WriteBefore, model.WriteAfter);
-            string writeParameters = "(scoped ref " + writer + " writer, " + type + "? input)";
-            if (model.FixedUnionCase)
+            if (writes)
             {
-                Method(write, "RootWrite", genericWrite, writeParameters, WriteHint(write, union: false));
+                var write = Mirrored(model, w, WriteBody(model, w, union: false), writes: true, union: false);
+                if (model.Proven)
+                    write = ProvenWriteBody(model, w, write, union: false);
+                write = AddCallbacks(write, model.WriteBefore, model.WriteAfter);
+                string writeParameters = "(scoped ref " + writer + " writer, " + type + "? input)";
+                if (model.FixedUnionCase)
+                {
+                    Method(write, "RootWrite", genericWrite, writeParameters, WriteHint(write, union: false));
+                    w.Blank();
+                    w.Line(w.Preserve);
+                    w.Line(inline);
+                    w.Line("internal static void RootWriteUnion(scoped ref " + writer + " writer, " + type +
+                        (model.ManagedFixedUnionCase
+                            ? "? input) => writer.CommitRecords(ref SerializeUnionAtCursor_" + readable + "(ref writer, input, ref writer.Cursor, null));"
+                            : "? input) => writer.Position = SerializeUnionAt_" + readable + "(ref writer, input, writer.Position, null);"));
+                }
+                else
+                {
+                    var payloadWrite = Mirrored(model, w, WriteBody(model, w, union: true), writes: true, union: true);
+                    if (model.Proven && members.Length != 1)
+                        payloadWrite = ProvenWriteBody(model, w, payloadWrite, union: true);
+                    payloadWrite = AddCallbacks(payloadWrite, model.WriteBefore, model.WriteAfter);
+                    Method(FramingMerger.Share(Prepare(write, "RootWrite", writeParameters), Prepare(payloadWrite, "RootWriteUnion", writeParameters)),
+                        "Write", genericWrite, writeParameters, WriteHint(write, union: false), framing: true, prepared: true);
+                    RootAdapter("RootWrite", "Write", genericWrite, writeParameters, "ref writer, input", "LuminPackObjectFraming");
+                    RootAdapter("RootWriteUnion", "Write", genericWrite, writeParameters, "ref writer, input", "LuminPackPayloadFraming");
+                }
                 w.Blank();
-                w.Line(w.Preserve);
-                w.Line(inline);
-                w.Line("internal static void RootWriteUnion(scoped ref " + writer + " writer, " + type +
-                    (model.ManagedFixedUnionCase
-                        ? "? input) => writer.CommitRecords(ref SerializeUnionAtCursor_" + readable + "(ref writer, input, ref writer.Cursor, null));"
-                        : "? input) => writer.Position = SerializeUnionAt_" + readable + "(ref writer, input, writer.Position, null);"));
             }
-            else
-            {
-                var payloadWrite = Mirrored(model, w, WriteBody(model, w, union: true), writes: true, union: true);
-                if (model.Proven && members.Length != 1)
-                    payloadWrite = ProvenWriteBody(model, w, payloadWrite, union: true);
-                payloadWrite = AddCallbacks(payloadWrite, model.WriteBefore, model.WriteAfter);
-                Method(FramingMerger.Share(Prepare(write, "RootWrite", writeParameters), Prepare(payloadWrite, "RootWriteUnion", writeParameters)),
-                    "Write", genericWrite, writeParameters, WriteHint(write, union: false), framing: true, prepared: true);
-                RootAdapter("RootWrite", "Write", genericWrite, writeParameters, "ref writer, input", "LuminPackObjectFraming");
-                RootAdapter("RootWriteUnion", "Write", genericWrite, writeParameters, "ref writer, input", "LuminPackPayloadFraming");
-            }
-            w.Blank();
             w.Suppressed = !reads;
-            var read = AddReadCallbacks(model, Mirrored(model, w, ReadBody(model, w, union: false, freshPayload: true), writes: false, union: false));
-            var payloadRead = AddReadCallbacks(model, Mirrored(model, w, ReadBody(model, w, union: true, freshPayload: true), writes: false, union: true));
-            string readParameters = "(scoped ref " + reader + " reader, scoped ref " + type + "? value)";
-            Method(FramingMerger.Share(Prepare(read, "RootRead", readParameters), Prepare(payloadRead, "RootReadUnion", readParameters)),
-                "Read", genericRead, readParameters, ReadHint(read), framing: true, prepared: true);
-            RootAdapter("RootRead", "Read", genericRead, readParameters, "ref reader, ref value", "LuminPackObjectFraming");
-            RootAdapter("RootReadUnion", "Read", genericRead, readParameters, "ref reader, ref value", "LuminPackPayloadFraming");
+            if (reads)
+            {
+                var read = AddReadCallbacks(model, Mirrored(model, w, ReadBody(model, w, union: false, freshPayload: true), writes: false, union: false));
+                var payloadRead = AddReadCallbacks(model, Mirrored(model, w, ReadBody(model, w, union: true, freshPayload: true), writes: false, union: true));
+                string readParameters = "(scoped ref " + reader + " reader, scoped ref " + type + "? value)";
+                Method(FramingMerger.Share(Prepare(read, "RootRead", readParameters), Prepare(payloadRead, "RootReadUnion", readParameters)),
+                    "Read", genericRead, readParameters, ReadHint(read), framing: true, prepared: true);
+                RootAdapter("RootRead", "Read", genericRead, readParameters, "ref reader, ref value", "LuminPackObjectFraming");
+                RootAdapter("RootReadUnion", "Read", genericRead, readParameters, "ref reader, ref value", "LuminPackPayloadFraming");
+            }
             w.Suppressed = false;
             w.Close();
         }
@@ -540,34 +551,40 @@ internal static partial class BinaryEmitter
             string noInline = w.MethodImpl("NoInlining");
 
             w.Suppressed = !writes;
-            var write = CircleBinaryEmitter.WriteHeader(model, w, Root("WriteReferenceRecord", genericWrite));
-            Method(ApplyBoundedWrite(model, write), "RootWrite", genericWrite, writeParameters, inline);
-            w.Blank();
-            Alias("RootWriteUnion", "RootWrite", genericWrite, writeParameters, "ref writer, input");
-            w.Blank();
-            var record = versioned ? VersionWriteBody(model, w, withNull: false) : WriteBody(model, w, union: false, structValue: true, wrapBound: false);
-            record = Mirrored(model, w, record, writes: true, union: false);
-            if (!versioned && allFixed && members.Length != 0 && model.SequenceBase == null)
-                CircleBinaryEmitter.PrependNewHeader(model, record, "checked(6 + " + FixedObjectWidth(model) + ")");
-            else
-                CircleBinaryEmitter.PrependNewHeader(model, record, "7");
-            record.AddRange(model.WriteAfter);
-            Method(record, "WriteReferenceRecord", genericWrite, "(scoped ref " + writer + " writer, " + type + " input, int reference)", noInline);
+            if (writes)
+            {
+                var write = CircleBinaryEmitter.WriteHeader(model, w, Root("WriteReferenceRecord", genericWrite));
+                Method(ApplyBoundedWrite(model, write), "RootWrite", genericWrite, writeParameters, inline);
+                w.Blank();
+                Alias("RootWriteUnion", "RootWrite", genericWrite, writeParameters, "ref writer, input");
+                w.Blank();
+                var record = versioned ? VersionWriteBody(model, w, withNull: false) : WriteBody(model, w, union: false, structValue: true, wrapBound: false);
+                record = Mirrored(model, w, record, writes: true, union: false);
+                if (!versioned && allFixed && members.Length != 0 && model.SequenceBase == null)
+                    CircleBinaryEmitter.PrependNewHeader(model, record, "checked(6 + " + FixedObjectWidth(model) + ")");
+                else
+                    CircleBinaryEmitter.PrependNewHeader(model, record, "7");
+                record.AddRange(model.WriteAfter);
+                Method(record, "WriteReferenceRecord", genericWrite, "(scoped ref " + writer + " writer, " + type + " input, int reference)", noInline);
+            }
 
             w.Suppressed = !reads;
-            w.Blank();
-            var header = CircleBinaryEmitter.ReadHeader(model, w, Root("ReadReferenceRecord", genericRead));
-            if (model.Recursive)
-                header.Insert(0, w.A("LuminPackExceptionHelper") + ".EnsureSufficientStack();");
-            Method(header, "RootRead", genericRead, readParameters, inline, prepared: true);
-            w.Blank();
-            Alias("RootReadUnion", "RootRead", genericRead, readParameters, "ref reader, ref value");
-            w.Blank();
-            var read = new List<string>();
-            CircleBinaryEmitter.ReadNewRecord(model, w, read, Root("ReadRecord", genericRead));
-            Method(read, "ReadReferenceRecord", genericRead, readParameters, noInline, prepared: true);
-            w.Blank();
-            Method(TrackedRecordReadBody(model, w), "ReadRecord", genericRead, readParameters, noInline, prepared: true);
+            if (reads)
+            {
+                w.Blank();
+                var header = CircleBinaryEmitter.ReadHeader(model, w, Root("ReadReferenceRecord", genericRead));
+                if (model.Recursive)
+                    header.Insert(0, w.A("LuminPackExceptionHelper") + ".EnsureSufficientStack();");
+                Method(header, "RootRead", genericRead, readParameters, inline, prepared: true);
+                w.Blank();
+                Alias("RootReadUnion", "RootRead", genericRead, readParameters, "ref reader, ref value");
+                w.Blank();
+                var read = new List<string>();
+                CircleBinaryEmitter.ReadNewRecord(model, w, read, Root("ReadRecord", genericRead));
+                Method(read, "ReadReferenceRecord", genericRead, readParameters, noInline, prepared: true);
+                w.Blank();
+                Method(TrackedRecordReadBody(model, w), "ReadRecord", genericRead, readParameters, noInline, prepared: true);
+            }
             w.Suppressed = false;
 
             void Alias(string name, string root, bool generic, string parameters, string values)
