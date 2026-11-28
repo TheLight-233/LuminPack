@@ -15,7 +15,9 @@ internal static class SerializerBinaryEntryShapeRegression
     {
         const string source = """
             using System;
+            using System.Buffers;
             using System.Collections.Generic;
+            using System.Reflection;
             using System.Runtime.CompilerServices;
             using LuminPack;
             using LuminPack.Attribute;
@@ -48,6 +50,7 @@ internal static class SerializerBinaryEntryShapeRegression
 
             [LuminPackable] public sealed class PlainGraph { public List<string> Text; public PackedCell? Cell; }
             [LuminPackable] public sealed class ReadBoundaryCell { public int Number; }
+            [LuminPackable, LuminPackOption(TrackReferences = true)] public sealed class SequenceNode { public int Number; public SequenceNode Next; }
             [LuminPackable, LuminPackOption(UntrustedData = true, MaxInputBytes = 5)]
             public sealed class LimitedReadCell { public int Number; }
             [LuminPackable] public sealed class NestedRecord { public ReadBoundaryCell Child; }
@@ -219,6 +222,7 @@ internal static class SerializerBinaryEntryShapeRegression
                         throw new Exception("The ordinary root null marker changed target publication.");
                     CheckNullReadOutlining(nullObject);
                     CheckFixedReadCursor();
+                    CheckSequenceLease();
                     CheckDocumentInputLimit();
                     var version = new VersionGraph { Cells = new List<VersionCell> { new VersionCell { Value = 17 }, new VersionCell { Value = 31 } } };
                     var versionBytes = LuminPackSerializer.Serialize(version);
@@ -408,6 +412,90 @@ internal static class SerializerBinaryEntryShapeRegression
                     catch { failed = true; }
                     if (!failed || !ReferenceEquals(existing, target))
                         throw new Exception("The outlined root accepted an empty input or changed its target.");
+                }
+
+                private static void CheckSequenceLease()
+                {
+                    var node = new SequenceNode { Number = 37 };
+                    node.Next = node;
+                    byte[] bytes = LuminPackSerializer.Serialize(node);
+                    var cache = typeof(LuminPackSerializer).GetField("_threadStaticReaderOptionalState", BindingFlags.Static | BindingFlags.NonPublic);
+                    var leased = typeof(LuminPackReaderOptionalState).GetField("_leased", BindingFlags.Instance | BindingFlags.NonPublic);
+                    Verify(static input => CheckNode(LuminPackSerializer.Deserialize<SequenceNode>(in input)));
+                    Verify(input =>
+                    {
+                        SequenceNode value = null;
+                        if (LuminPackSerializer.Deserialize(input, ref value) != bytes.Length)
+                            throw new Exception("The sequence ref read consumed the wrong length.");
+                        CheckNode(value);
+                    });
+                    LuminPackSerializer.Register<SequenceNode>(
+                        static (ref LuminPackWriter writer, in SequenceNode value) => LuminPackSerializer.Serialize(ref writer, in value),
+                        static (ref LuminPackReader reader, ref SequenceNode value) => LuminPackSerializer.Deserialize(ref reader, ref value));
+                    ISequenceReader fallback = new SequenceReader();
+                    Verify(input => CheckNode(fallback.Read<SequenceNode>(in input)));
+                    Verify(input =>
+                    {
+                        SequenceNode value = null;
+                        if (fallback.Read(input, ref value) != bytes.Length)
+                            throw new Exception("The generic sequence read consumed the wrong length.");
+                        CheckNode(value);
+                    });
+
+                    void Verify(Action<ReadOnlySequence<byte>> read)
+                    {
+                        using var source = new FaultingInput(bytes);
+                        var input = new ReadOnlySequence<byte>(source.View);
+                        read(input);
+                        var state = cache.GetValue(null);
+                        if (state == null || (bool)leased.GetValue(state)) throw new Exception("The primed reader cache was active.");
+                        source.Fail = true;
+                        try
+                        {
+                            read(input);
+                            throw new Exception("The memory access failure was swallowed.");
+                        }
+                        catch (InvalidOperationException error) when (ReferenceEquals(error, source.Failure))
+                        {
+                        }
+                        if (!ReferenceEquals(state, cache.GetValue(null)) || (bool)leased.GetValue(state))
+                            throw new Exception("The sequence input exception left the cached reader state leased.");
+                        source.Fail = false;
+                        read(input);
+                        if (!ReferenceEquals(state, cache.GetValue(null)) || (bool)leased.GetValue(state))
+                            throw new Exception("The successful sequence retry did not reuse the released state.");
+                    }
+
+                    static void CheckNode(SequenceNode value)
+                    {
+                        if (value.Number != 37 || !ReferenceEquals(value, value.Next))
+                            throw new Exception("The sequence reader lost the tracked object.");
+                    }
+                }
+
+                private interface ISequenceReader
+                {
+                    T Read<T>(in ReadOnlySequence<byte> input);
+                    int Read<T>(ReadOnlySequence<byte> input, ref T value);
+                }
+
+                private sealed class SequenceReader : ISequenceReader
+                {
+                    public T Read<T>(in ReadOnlySequence<byte> input) => LuminPackSerializer.Deserialize<T>(in input);
+                    public int Read<T>(ReadOnlySequence<byte> input, ref T value) => LuminPackSerializer.Deserialize(input, ref value);
+                }
+
+                private sealed class FaultingInput : MemoryManager<byte>
+                {
+                    private readonly byte[] _bytes;
+                    public readonly InvalidOperationException Failure = new("The input span is unavailable.");
+                    public bool Fail;
+                    public FaultingInput(byte[] bytes) => _bytes = bytes;
+                    public ReadOnlyMemory<byte> View => CreateMemory(_bytes.Length);
+                    public override Span<byte> GetSpan() => Fail ? throw Failure : _bytes;
+                    public override MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
+                    public override void Unpin() { }
+                    protected override void Dispose(bool disposing) { }
                 }
 
                 private static void CheckFixedReadCursor()

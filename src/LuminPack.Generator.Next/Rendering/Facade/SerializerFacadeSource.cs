@@ -433,10 +433,10 @@ namespace LuminPack
             }
 
             var state = LuminPackReaderOptionalState.Lease(ref _threadStaticReaderOptionalState);
-            var single = buffer.FirstSpan;
-            var reader = new LuminPackReader(ref single, state);
             try
             {
+                var single = buffer.FirstSpan;
+                var reader = new LuminPackReader(ref single, state);
                 LuminPackSerializer.Deserialize<T, TLuminProfile>(ref reader, ref value);
                 return reader.Position;
             }

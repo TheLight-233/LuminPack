@@ -993,10 +993,10 @@ namespace System.Runtime.CompilerServices
 
                         {
                             var state = LuminPackReaderOptionalState.Lease(ref _threadStaticReaderOptionalState);
-                            var single = buffer.FirstSpan;
-                            var reader = new LuminPackReader(ref single, state);
                             try
                             {
+                                var single = buffer.FirstSpan;
+                                var reader = new LuminPackReader(ref single, state);
                                 %READ%
                                 return reader.Position;
                             }
