@@ -171,11 +171,8 @@ internal sealed class CodeWriter : IDisposable
         }
         if (insertions == null)
             return text;
-        if (text.IndexOf('"') >= 0 || text.IndexOf("//", StringComparison.Ordinal) >= 0 ||
-            text.IndexOf("/*", StringComparison.Ordinal) >= 0)
+        if (GeneratedText.ParseLiteralLine(text, 0, text.Length) is { } source)
         {
-            // Only tokenize a line when a candidate escape could be inside a literal or comment.
-            var source = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(text).GetRoot();
             insertions.RemoveAll(position => source.FindToken(position, findInsideTrivia: true).SpanStart != position);
             if (insertions.Count == 0)
                 return text;
@@ -273,8 +270,6 @@ internal sealed class CodeWriter : IDisposable
     /// <summary>The current indentation depth of the lines the writer appends.</summary>
     internal int Indent => _indent;
 
-    private static readonly Regex ScopedModifier = new(@"\bscoped (?=(ref|in) )");
-
     /// <summary>Spells a helper type through its alias when the consumer leaves the alias available.</summary>
     /// <param name="alias">The alias name.</param>
     /// <returns>The alias or the fully qualified target.</returns>
@@ -335,7 +330,7 @@ internal sealed class CodeWriter : IDisposable
             _pendingBlank = false;
         }
         if (!Scoped && text.Contains("scoped "))
-            text = ScopedModifier.Replace(text, string.Empty);
+            text = CompatibleCursorProjection.RemoveScopedModifiers(text);
         _capture.Line(text, _body.Length, _indent);
         _body.Append(' ', _indent * 4).Append(text).Append(Environment.NewLine);
     }

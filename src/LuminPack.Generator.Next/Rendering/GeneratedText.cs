@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace LuminPack.SourceGenerator.Next.Rendering;
 
@@ -9,10 +11,30 @@ namespace LuminPack.SourceGenerator.Next.Rendering;
 /// <remarks>This scanner handles generated text only. It never binds code or reparses a consuming compilation.</remarks>
 internal static class GeneratedText
 {
+    private static readonly char[] LiteralOrComment = { '"', '\'', '/' };
     private static readonly Regex Classes = new(@"(?m)^\s*(?:(?:public|internal|private|protected|static|sealed|abstract|partial|readonly)\s+)*(?:class|struct|interface)\s+(\w+)", RegexOptions.Compiled);
     private static readonly Regex Methods = new(@"(?m)^(?<indent>[ \t]*)(?:public|internal|private|protected)\s+static\s+(?:unsafe\s+)?(?:ref\s+)?[\w@.:<>?,\[\]]+\s+(?<name>\w+)\s*(?=<|\()", RegexOptions.Compiled);
     internal static readonly Regex Calls = new(@"(?<![\w@])(?<target>(?:global::)?[A-Za-z_@][\w@]*(?:\.[A-Za-z_@][\w@]*)*)\s*(?=<|\()", RegexOptions.Compiled);
     internal static readonly Regex Words = new(@"(?<![\w@.:])[A-Za-z_@][\w@]*", RegexOptions.Compiled);
+
+    /// <summary>Checks a generated line for a possible literal or comment.</summary>
+    /// <param name="text">The original generated text.</param>
+    /// <param name="start">The first character of the line.</param>
+    /// <param name="length">The number of characters in the line.</param>
+    /// <returns>Whether the range may contain a literal or comment.</returns>
+    internal static bool MayContainLiteral(string text, int start, int length) =>
+        text.IndexOfAny(LiteralOrComment, start, length) >= 0;
+
+    /// <summary>Parses one generated line if its text may contain a literal or comment.</summary>
+    /// <param name="text">The original generated text.</param>
+    /// <param name="start">The first character of the line.</param>
+    /// <param name="length">The number of characters in the line.</param>
+    /// <returns>The root for token checks, or null when no literal or comment can occur.</returns>
+    /// <remarks>The source writers render wire constants as single-line C# literals.</remarks>
+    internal static SyntaxNode? ParseLiteralLine(string text, int start, int length) =>
+        MayContainLiteral(text, start, length)
+            ? CSharpSyntaxTree.ParseText(start == 0 && length == text.Length ? text : text.Substring(start, length)).GetRoot()
+            : null;
 
     /// <summary>Finds the closing delimiter while skipping generated string and character literals.</summary>
     /// <param name="close">The closing delimiter.</param>

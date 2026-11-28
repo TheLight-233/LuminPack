@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -13,8 +15,77 @@ internal static class CompatibleCursorProjection
     private const string Unsafe = "global::System.Runtime.CompilerServices.Unsafe";
     private const string Marshal = "global::System.Runtime.InteropServices.MemoryMarshal";
 
-    private static readonly System.Text.RegularExpressions.Regex ScopedModifier = new(@"\bscoped\s+(?=(?:ref|in)\b)",
-        System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    private const string Scoped = "scoped";
+    private static readonly Regex ScopedModifier = new(@"\bscoped\s+(?=(?:ref|in)\b)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>Removes generated scoped modifiers while preserving C# literals and comments.</summary>
+    /// <param name="source">A generated line or complete source file.</param>
+    /// <returns>The original source or the equivalent spelling for an older compiler.</returns>
+    internal static string RemoveScopedModifiers(string source)
+    {
+        int first = source.IndexOf(Scoped, StringComparison.Ordinal);
+        if (first < 0)
+            return source;
+
+        // Regex.Replace avoids creating a Match per modifier on ordinary generated lines.
+        for (int index = first; index >= 0; index = source.IndexOf(Scoped, index + Scoped.Length, StringComparison.Ordinal))
+        {
+            int after = index + Scoped.Length;
+            if (after == source.Length || !char.IsWhiteSpace(source[after]))
+                continue;
+            do
+                after++;
+            while (after < source.Length && char.IsWhiteSpace(source[after]));
+            if (after + 1 >= source.Length || source[after] is not ('r' or 'i'))
+                continue;
+
+            int start = index == 0 ? 0 : source.LastIndexOf('\n', index - 1) + 1;
+            if (GeneratedText.MayContainLiteral(source, start, index - start))
+                return RemoveScopedModifiersNearLiterals(source, first);
+        }
+        return ScopedModifier.Replace(source, string.Empty);
+    }
+
+    /// <summary>Projects modifiers on lines that may also contain literals or comments.</summary>
+    /// <param name="source">The generated source.</param>
+    /// <param name="first">The first scoped spelling in the source.</param>
+    /// <returns>The projected source with any literal and comment text intact.</returns>
+    private static string RemoveScopedModifiersNearLiterals(string source, int first)
+    {
+        StringBuilder? result = null;
+        int copied = 0, lineStart = 0, lineEnd = -1;
+        SyntaxNode? line = null;
+        for (Match match = ScopedModifier.Match(source, first); match.Success; match = match.NextMatch())
+        {
+            if (match.Index > lineEnd)
+            {
+                (lineStart, lineEnd) = LineRange(source, match.Index);
+                line = GeneratedText.ParseLiteralLine(source, lineStart, lineEnd - lineStart);
+            }
+            if (line != null)
+            {
+                int position = match.Index - lineStart;
+                SyntaxToken token = line.FindToken(position, findInsideTrivia: true);
+                if (token.SpanStart != position || token.Kind() is not (SyntaxKind.ScopedKeyword or SyntaxKind.IdentifierToken))
+                    continue;
+            }
+            (result ??= new StringBuilder(source.Length)).Append(source, copied, match.Index - copied);
+            copied = match.Index + match.Length;
+        }
+        return result?.Append(source, copied, source.Length - copied).ToString() ?? source;
+    }
+
+    /// <summary>Finds the line containing a generated modifier candidate.</summary>
+    /// <param name="source">The generated source.</param>
+    /// <param name="index">The position of the candidate.</param>
+    /// <returns>The start and exclusive end of the generated line.</returns>
+    private static (int Start, int End) LineRange(string source, int index)
+    {
+        int start = index == 0 ? 0 : source.LastIndexOf('\n', index - 1) + 1;
+        int end = source.IndexOf('\n', index);
+        return (start, end < 0 ? source.Length : end);
+    }
 
     /// <summary>Adapts generated cursor references, ref assignments and native offsets for compatibility targets.</summary>
     /// <param name="source">The generated text.</param>
@@ -24,7 +95,7 @@ internal static class CompatibleCursorProjection
     internal static string Apply(string source, bool legacyPointer, bool preserveScoped)
     {
         if (!preserveScoped)
-            source = ScopedModifier.Replace(source, string.Empty);
+            source = RemoveScopedModifiers(source);
         bool pin = legacyPointer && source.IndexOf("Reader(ref ", StringComparison.Ordinal) >= 0;
         if (!pin && source.IndexOf(".Cursor", StringComparison.Ordinal) < 0 &&
             source.IndexOf("ByteOffset(", StringComparison.Ordinal) < 0)
