@@ -634,7 +634,8 @@ internal static partial class BinaryEmitter
             if (pair != null)
             {
                 w.Blank();
-                Method(VersionReadBody(model, w, exact: true), "ReadExactVersion", true, readParameters, w.MethodImpl("NoInlining"));
+                Method(VersionReadBody(model, w, exact: true), "ReadExactVersion", ExactVersionUsesProfile(model), readParameters,
+                    w.MethodImpl("NoInlining"));
             }
             w.Blank();
             w.Suppressed = !writes;

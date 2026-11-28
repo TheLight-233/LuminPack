@@ -3,6 +3,7 @@ extern alias ModelBasedAnalyzer;
 using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using ModelBasedGenerator = ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator;
 
 /// <summary>Checks compatibility between the original closed and registered open generic version writers.</summary>
@@ -57,6 +58,33 @@ internal static class SerializerGenericVersionPairRegression
                     static value => value == null,
                     "FB4202B1B6B342D968C41500B9E8365FF80B04459763A0DCEB680511000000FF00000000",
                     "FB4202833DB542D94EC51500B9E8365FF80B04459763A0DCEB68FF1100000001000000FF");
+
+                var boolean = new Bundle<bool> { Id = 17, Payload = true };
+                byte[] binary = LuminPackSerializer.Serialize(boolean);
+                Func<Bundle<bool>, byte[]> writeRegistered = WriteRegistered;
+                byte[] registered = writeRegistered(boolean);
+                if (compatible)
+                {
+                    Read<bool> readRegistered = ReadRegistered;
+                    var target = new Bundle<bool>();
+                    if (readRegistered(binary, ref target) != binary.Length || target.Id != 17 || !target.Payload ||
+                        LuminPackSerializer.Deserialize(registered.AsSpan(), ref target) != registered.Length || !target.Payload)
+                        throw new InvalidOperationException("The fixed Boolean codec did not read both routes.");
+
+                    binary[binary.Length - 1] = 2;
+                    target = new Bundle<bool> { Id = -1 };
+                    var original = target;
+                    try
+                    {
+                        _ = readRegistered(binary, ref target);
+                        throw new InvalidOperationException("The alternate fixed Boolean codec accepted 2.");
+                    }
+                    catch (System.IO.InvalidDataException)
+                    {
+                        if (!ReferenceEquals(target, original) || target.Id != -1 || target.Payload)
+                            throw new InvalidOperationException("The invalid Boolean was published.");
+                    }
+                }
 
                 void Check<T>(Bundle<T> value, Func<Bundle<T>, byte[]> writeClosed,
                     Read<T> readClosed, Func<T, bool> matches, string expectedClosed, string expectedOpen)
@@ -191,6 +219,16 @@ internal static class SerializerGenericVersionPairRegression
         if (generated.Any(tree => tree.ToString().Contains("IsExactAlternate", StringComparison.Ordinal)) != compatible ||
             generated.Any(tree => tree.ToString().Contains("ReadExactVersion", StringComparison.Ordinal)) != compatible)
             throw new InvalidOperationException("The alternate read was emitted for the wrong Core scope.");
+        foreach (var tree in generated)
+            foreach (var method in tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
+                         .Where(method => method.Identifier.ValueText == "ReadExactVersion"))
+            {
+                var symbol = (IMethodSymbol)output.GetSemanticModel(tree).GetDeclaredSymbol(method)!;
+                var payload = ((INamedTypeSymbol)symbol.Parameters[1].Type).TypeArguments[0];
+                bool usesProfile = payload.SpecialType is not (SpecialType.System_Int32 or SpecialType.System_Boolean);
+                if (symbol.TypeParameters.Any(parameter => parameter.Name == "TLuminProfile") != usesProfile)
+                    throw new InvalidOperationException("Only profile-independent fixed payloads can omit the operation profile.");
+            }
         if (execute)
             Assembly.Load(bytes.ToArray()).GetType("Entry")!.GetMethod("Verify")!.Invoke(null, [compatible]);
         return driver;

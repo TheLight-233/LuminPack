@@ -1,9 +1,16 @@
+using System;
 using System.Collections.Generic;
 
 namespace LuminPack.SourceGenerator.Next.Rendering.Emitters;
 
 internal static partial class BinaryEmitter
 {
+    /// <summary>Checks whether the already framed payload needs its operation profile.</summary>
+    /// <param name="model">The exact payload being decoded.</param>
+    /// <returns>Whether to retain the profile parameter on the cold decoder.</returns>
+    internal static bool ExactVersionUsesProfile(PayloadRenderModel model) =>
+        model.TypeParameters.Length != 0 || !Array.TrueForAll(model.Members, static member => member.IsFixed);
+
     /// <summary>Publishes the alternate-aware cache only for binary receivers linked to another emitted codec.</summary>
     /// <param name="model">The receiving model.</param>
     /// <param name="w">The source writer.</param>
@@ -60,7 +67,8 @@ internal static partial class BinaryEmitter
             {
                 body.Add("if (typeof(" + family.Parameter + ") == typeof(" + receiver.Argument + "))");
                 body.Add("{");
-                body.Add(root + receiver.Readable + ".ReadExactVersion<" + Profile + ">(ref reader, ref " +
+                string profile = receiver.ExactUsesProfile ? "<" + Profile + ">" : string.Empty;
+                body.Add(root + receiver.Readable + ".ReadExactVersion" + profile + "(ref reader, ref " +
                     "global::LuminPack.Code.LuminPackMarshal.As<" + model.GlobalName + "?, " + receiver.Type + "?>(ref value));");
                 body.Add("return;");
                 body.Add("}");

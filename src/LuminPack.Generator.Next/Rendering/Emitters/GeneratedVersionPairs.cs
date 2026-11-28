@@ -37,7 +37,7 @@ internal sealed class GeneratedVersionPairs
         }
 
         family.Closed.Add((closed.GlobalName, closed.Readable, candidate.Argument,
-            GeneratedHelperNames.Resolve(closed.GlobalName, closed.Version!.Schema)));
+            GeneratedHelperNames.Resolve(closed.GlobalName, closed.Version!.Schema), BinaryEmitter.ExactVersionUsesProfile(closed)));
         _closed.Add(closed.GlobalName, family);
     }
 
@@ -91,11 +91,11 @@ internal sealed class GeneratedVersionPairs
         internal readonly string Readable = readable;
         internal readonly string Parameter = parameter;
         internal readonly string Schema = schema;
-        internal readonly List<(string Type, string Readable, string Argument, string Schema)> Closed = new();
+        internal readonly List<(string Type, string Readable, string Argument, string Schema, bool ExactUsesProfile)> Closed = new();
 
         /// <summary>Checks whether the emitted receiver dependencies are unchanged.</summary>
         /// <param name="other">The current publication's family.</param>
-        /// <returns>Whether the complete family has the same emitted names.</returns>
+        /// <returns>Whether the complete family has the same emitted dependencies.</returns>
         internal bool Same(Family other) => Readable == other.Readable && Parameter == other.Parameter &&
             Schema == other.Schema && Closed.SequenceEqual(other.Closed);
 
