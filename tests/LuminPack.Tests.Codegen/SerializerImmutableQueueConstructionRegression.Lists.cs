@@ -1,6 +1,9 @@
+extern alias ModelBasedAnalyzer;
+
 using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using ModelBasedGenerator = ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator;
 
 internal static partial class SerializerImmutableQueueConstructionRegression
 {
@@ -46,8 +49,96 @@ internal static partial class SerializerImmutableQueueConstructionRegression
                 Require(Trees(driver).SequenceEqual(Trees(fresh)), "A referenced list factory or target-symbol edit retained stale construction.");
             }
         }
+        CheckNextNativeListRead(references);
         Console.WriteLine("Passed concrete/interface immutable lists, binary/JSON profiles, allocation budgets, four tiers and retained/fresh factory changes.");
     }
+
+    /// <summary>Checks the Next raw list window against present and missing runtime signatures.</summary>
+    /// <param name="references">The platform and runtime compilation references.</param>
+    private static void CheckNextNativeListRead(MetadataReference[] references)
+    {
+        var parse = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: ["NET8_0_OR_GREATER", "NET10_0_OR_GREATER"]);
+        var initial = TestCompilation.Create("NextNativeListRead", [CSharpSyntaxTree.ParseText(NativeListSource, parse, "NativeList.cs")],
+            references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true, optimizationLevel: OptimizationLevel.Release));
+        var reader = initial.GetTypeByMetadataName("LuminPack.Core.LuminPackReader")!;
+        var factory = initial.GetTypeByMetadataName("System.Collections.Immutable.ImmutableList")!;
+        var withoutReader = Hide(reader.ContainingAssembly, "LuminPackReader.TryReadSmallNativeSpan");
+        var withoutFactory = Hide(factory.ContainingAssembly, "ImmutableList.Create");
+        GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
+        foreach (var (current, available) in new[] { (initial, true), (withoutReader, false), (withoutFactory, false), (initial, true) })
+        {
+            driver = driver.RunGeneratorsAndUpdateCompilation(current, out var output, out var diagnostics);
+            Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
+            string generated = string.Join("\n", Trees(driver));
+            Require(generated.Contains("TryReadSmallNativeSpan<long>(length", StringComparison.Ordinal) == available,
+                "The raw list reader did not match the available signatures.");
+            Require(!generated.Contains("TryReadSmallNativeSpan<bool>", StringComparison.Ordinal) &&
+                !generated.Contains("TryReadSmallNativeSpan<global::PackedListItem>", StringComparison.Ordinal),
+                "The raw list window was selected for a non-native element.");
+            using var image = new MemoryStream();
+            var emitted = output.Emit(image);
+            Require(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics.Where(item => item.Severity == DiagnosticSeverity.Error)));
+            Assembly.Load(image.ToArray()).GetType("NativeListCases")!.GetMethod("Check")!.Invoke(null, null);
+        }
+
+        CSharpCompilation Hide(IAssemblySymbol assembly, string method)
+        {
+            var reference = references.OfType<PortableExecutableReference>().Single(item =>
+                SymbolEqualityComparer.Default.Equals(initial.GetAssemblyOrModuleSymbol(item), assembly));
+            return initial.ReplaceReference(reference, MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(reference.FilePath!, method)));
+        }
+    }
+
+    private const string NativeListSource = """
+        using System;
+        using System.Linq;
+        using System.Collections.Immutable;
+        using LuminPack;
+        using LuminPack.Attribute;
+        [LuminPackable, LuminPackOption(StructLayout = LuminPackStructLayout.Packed)]
+        public struct PackedListItem
+        {
+            public byte Tag;
+            public long Value;
+        }
+        public static class NativeListCases
+        {
+            public static void Check()
+            {
+                foreach (int count in new[] { 0, 1, 8, 9, 17 })
+                {
+                    var source = ImmutableList.CreateRange(Enumerable.Range(0, count).Select(i => (long)i << 32));
+                    byte[] wire = LuminPackSerializer.Serialize(source);
+                    byte[] unaligned = new byte[wire.Length + 1];
+                    wire.CopyTo(unaligned.AsSpan(1));
+                    var original = ImmutableList<long>.Empty.Add(-1);
+                    var restored = original;
+                    if (LuminPackSerializer.Deserialize(unaligned.AsSpan(1), ref restored) != wire.Length)
+                        throw new Exception("List consumed a different width.");
+                    Array.Clear(unaligned);
+                    if (!restored.SequenceEqual(source) || original[0] != -1 ||
+                        (count == 0 && !ReferenceEquals(restored, ImmutableList<long>.Empty)))
+                        throw new Exception("List order, ownership or empty identity changed.");
+                    restored = original;
+                    bool failed = false;
+                    try { LuminPackSerializer.Deserialize(wire.AsSpan(0, wire.Length - 1), ref restored); }
+                    catch { failed = true; }
+                    if (!failed || !ReferenceEquals(restored, original))
+                        throw new Exception("Truncated input published a replacement list.");
+                }
+                var packed = ImmutableList<PackedListItem>.Empty.Add(new PackedListItem { Tag = 7, Value = 1L << 40 });
+                ImmutableList<PackedListItem> restoredPacked = null;
+                LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(packed), ref restoredPacked);
+                if (restoredPacked[0].Tag != 7 || restoredPacked[0].Value != 1L << 40)
+                    throw new Exception("Packed list values changed.");
+                var flags = ImmutableList<bool>.Empty.Add(true).Add(false);
+                ImmutableList<bool> restoredFlags = null;
+                LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(flags), ref restoredFlags);
+                if (!restoredFlags.SequenceEqual(flags))
+                    throw new Exception("Boolean list order changed.");
+            }
+        }
+        """;
 
     /// <summary>Rejects stale enumerable paths and executes result, failure and allocation invariants.</summary>
     /// <param name="driver">The completed generator run.</param>

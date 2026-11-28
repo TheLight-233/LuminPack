@@ -3,7 +3,7 @@ using LuminPack.SourceGenerator.Next.Rendering.Emitters;
 namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 
 /// <summary>Renders the shared binary and JSON formatter owner of one closed <c>ImmutableList&lt;T&gt;</c> of raw scalars.</summary>
-/// <remarks>The binary write uses the runtime tree writer when present. The read rebuilds the list from a pooled span.
+/// <remarks>The binary write uses the runtime tree writer when present. The read rebuilds the list from a verified native window or a pooled span.
 /// The JSON roots transfer their elements through the shared scalar owner.</remarks>
 internal static class ImmutableListOwnerFile
 {
@@ -158,6 +158,14 @@ internal static class ImmutableListOwnerFile
                     w.Line("value = " + sequence + ".Empty;");
                     w.Line("return;");
                     w.Close();
+                    if (GenericIdentity.IsRaw(scalar) && set.FindFormatter(sequence)?.Supports("ImmutableListSmallNativeRead") == true)
+                    {
+                        w.Line("if (reader.TryReadSmallNativeSpan<" + scalar + ">(length, out var borrowed))");
+                        w.Open();
+                        w.Line("value = global::System.Collections.Immutable.ImmutableList.Create(borrowed);");
+                        w.Line("return;");
+                        w.Close();
+                    }
                     w.Line("var pooled = global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Rent(length);");
                     w.Line("try");
                     w.Open();

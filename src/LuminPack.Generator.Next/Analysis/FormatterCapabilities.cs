@@ -162,6 +162,10 @@ internal static class FormatterCapabilities
             if (concrete is "ImmutableQueue" or "ImmutableList" && FormatterRuntimeTraits.CanCreateImmutableSequenceFromSpan(compilation, concrete))
             {
                 result.Add("ImmutableSpan");
+                if (definition == "System.Collections.Immutable.ImmutableList" && named.TypeArguments[0] is
+                    { IsUnmanagedType: true, SpecialType: not (SpecialType.None or SpecialType.System_Boolean) } &&
+                    FormatterImmutableTraits.HasSmallNativeSpanReader(compilation))
+                    result.Add("ImmutableListSmallNativeRead");
                 if (concrete == "ImmutableQueue" && modern && !unity && FormatterImmutableTraits.HasStagedFactory(compilation,
                     concrete, "CreateImmutableQueue", "LuminPack.Code.LuminPackCollectionAccess"))
                     result.Add("ImmutableQueueConstruction");

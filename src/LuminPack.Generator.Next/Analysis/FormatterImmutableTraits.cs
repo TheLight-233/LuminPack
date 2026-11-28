@@ -5,6 +5,22 @@ namespace LuminPack.SourceGenerator.Next.Analysis;
 /// <summary>Checks optional immutable storage operations in the consumer's runtime.</summary>
 internal static class FormatterImmutableTraits
 {
+    /// <summary>Checks the referenced reader for the validated short native window.</summary>
+    /// <param name="compilation">The consumer's actual framework and runtime references.</param>
+    /// <returns>Whether the exact public reader is available.</returns>
+    internal static bool HasSmallNativeSpanReader(Compilation compilation)
+    {
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader");
+        var span = compilation.GetTypeByMetadataName("System.ReadOnlySpan`1");
+        return reader is not null && span is not null && reader.GetMembers("TryReadSmallNativeSpan").OfType<IMethodSymbol>().Any(method =>
+            method is { IsStatic: false, DeclaredAccessibility: Accessibility.Public, Arity: 1,
+                ReturnsByRef: false, ReturnsByRefReadonly: false } && method.ReturnType.SpecialType == SpecialType.System_Boolean &&
+            method.TypeParameters[0].HasUnmanagedTypeConstraint && method.TypeParameters[0].ConstraintTypes.IsEmpty &&
+            method.Parameters.Length == 2 && method.Parameters[0].RefKind == RefKind.None &&
+            method.Parameters[0].Type.SpecialType == SpecialType.System_Int32 && method.Parameters[1].RefKind == RefKind.Out &&
+            SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, span.Construct(method.TypeParameters[0])));
+    }
+
     /// <summary>Checks for the direct raw array reader in the referenced runtime.</summary>
     /// <param name="compilation">The consumer's actual framework and runtime references.</param>
     /// <param name="reuse">Whether the method must accept the existing immutable array.</param>
