@@ -64,6 +64,32 @@ public class AuditSafetyRegressionTest
         Assert.True(owner.TotalLength >= initialCapacity * 4);
     }
 
+    /// <summary>Replaces the full payload and clears unused bytes after in-place and relocating growth.</summary>
+    /// <param name="length">The replacement payload length.</param>
+    [Theory]
+    [InlineData(46_000)]
+    [InlineData(71_000)]
+    public void ReplacementSpanInitializesGrownWindow(int length)
+    {
+        using var owner = new LuminBufferWriter(useFirstBuffer: true);
+        var state = new object();
+        owner.ReaderState.AddObjectReference(0, state);
+        owner.WriterState.TrackReference(state);
+        owner.DangerousGetBuffer().Fill(0xA5);
+        owner.CompleteWrite(3);
+
+        byte[] replacement = new byte[length];
+        new Random(length).NextBytes(replacement);
+        owner.LoadSpan(replacement);
+
+        Assert.Equal(length, owner.CurrentIndex);
+        Assert.True(owner.GetSpan().SequenceEqual(replacement));
+        Assert.True(owner.TotalLength > length);
+        Assert.Equal(-1, owner.DangerousGetBuffer()[length..].IndexOfAnyExcept((byte)0));
+        Assert.Same(state, owner.ReaderState.GetObjectReference(0));
+        Assert.Equal(~0, owner.WriterState.TrackReference(state));
+    }
+
     /// <summary>Preserves the cursor and published prefix across each owned writer threshold check.</summary>
     /// <param name="entry">The current-cursor check, explicit-index check or safe advance.</param>
     [Theory]

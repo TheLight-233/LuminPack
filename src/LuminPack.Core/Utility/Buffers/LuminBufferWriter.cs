@@ -376,9 +376,26 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
     public void LoadSpan(ReadOnlySpan<byte> source)
     {
         ResetWrittenCount();
-        EnsureCapacity(source.Length);
-        source.CopyTo(GetFullSpan());
+        if (source.Length > _capacity)
+            GrowForLoad(source);
+        else
+            source.CopyTo(GetFullSpan());
         CompleteWrite(source.Length);
+    }
+
+    /// <summary>Grows storage for a replacement payload, preserving the normal growth order for an aliased input.</summary>
+    /// <param name="source">The complete replacement payload, which exceeds the current logical capacity.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void GrowForLoad(ReadOnlySpan<byte> source)
+    {
+        int capacity = CalculateExpandedCapacity(_capacity, source.Length, reserveWriteHeadroom: true);
+        if (source.Overlaps(_buffer))
+        {
+            Grow(capacity);
+            source.CopyTo(Window);
+            return;
+        }
+        Grow(capacity, source);
     }
 
     /// <summary>Copies a raw sequence into this reusable buffer and publishes its length.</summary>
@@ -788,8 +805,14 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
     /// <param name="capacity">The new logical capacity.</param>
     /// <remarks>Growth inside the current array keeps its storage; otherwise the bytes move to a larger rented array and the
     /// previous array is unpinned and returned only after the copy. Renting and pinning are the only steps that can fail.</remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void Grow(int capacity) => Grow(capacity, default);
+
+    /// <summary>Grows the window and optionally initializes its prefix from a complete replacement payload.</summary>
+    /// <param name="capacity">The new logical capacity.</param>
+    /// <param name="replacement">A non-overlapping payload that covers the old window, or an empty span for ordinary growth.</param>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void Grow(int capacity)
+    private void Grow(int capacity, ReadOnlySpan<byte> replacement)
     {
         int current = _capacity;
         if (capacity <= current)
@@ -816,8 +839,10 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
             int offset = (int)(-AddressOf(ref start) & (Alignment - 1));
             if (next.Length - offset < capacity)
                 offset = 0;
-            if (current != 0)
-                CopyBlockUnaligned(ref Unsafe.Add(ref start, (nint)(uint)offset), ref Data, (uint)current);
+            ref byte destination = ref Unsafe.Add(ref start, (nint)(uint)offset);
+            if (replacement.IsEmpty && current != 0)
+                CopyBlockUnaligned(ref destination, ref Data, (uint)current);
+            InitializeGrowth(ref destination, capacity, current, replacement);
             _buffer = next;
             _offset = offset;
             if (_pin.IsAllocated)
@@ -826,10 +851,29 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
             if (buffer.Length != 0)
                 ArrayPool<byte>.Shared.Return(buffer);
         }
+        else
+        {
+            InitializeGrowth(ref Data, capacity, current, replacement);
+        }
 
-        MemoryMarshal.CreateSpan(ref Unsafe.Add(ref Data, (nint)(uint)current), capacity - current).Clear();
         _capacity = capacity;
         _threshold = capacity - (capacity >> 3);
+    }
+
+    /// <summary>Writes the replacement payload, when present, and clears the remaining newly exposed range.</summary>
+    /// <param name="destination">The first byte of the grown window.</param>
+    /// <param name="capacity">The new logical capacity.</param>
+    /// <param name="initialized">The prefix already initialized by ordinary growth.</param>
+    /// <param name="replacement">The optional replacement payload.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void InitializeGrowth(ref byte destination, int capacity, int initialized, ReadOnlySpan<byte> replacement)
+    {
+        if (!replacement.IsEmpty)
+        {
+            replacement.CopyTo(MemoryMarshal.CreateSpan(ref destination, replacement.Length));
+            initialized = replacement.Length;
+        }
+        MemoryMarshal.CreateSpan(ref Unsafe.Add(ref destination, (nint)(uint)initialized), capacity - initialized).Clear();
     }
 
     /// <summary>Calculates the serialized size contribution of expanded capacity.</summary>
