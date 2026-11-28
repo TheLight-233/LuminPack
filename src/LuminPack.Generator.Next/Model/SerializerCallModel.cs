@@ -251,6 +251,13 @@ internal sealed class PayloadBinding : IEquatable<PayloadBinding>
     internal readonly OperationReach Reach;
     internal readonly Diagnostics.DiagnosticInfo[] Diagnostics;
 
+    /// <summary>The framework slice whose binary root writes a contiguous count-prefixed payload.</summary>
+    internal FormatterModel? RawSlice => Shape.Kind == EntryKind.DirectRecord &&
+        Root is SpecialMember { Formatter: { Arguments.Length: 1 } formatter } &&
+        formatter.Definition is Rendering.Formatters.GenericIdentity.Memory or Rendering.Formatters.GenericIdentity.ReadOnlyMemory or
+            Rendering.Formatters.GenericIdentity.ArraySegment &&
+        formatter.Arguments[0] is { RawCollection: true, Layout: null } ? formatter : null;
+
     /// <summary>Captures the closed payload and the root declarations it needs.</summary>
     /// <param name="type">The closed payload spelling.</param>
     /// <param name="root">The shared formatter requirement, if any.</param>
@@ -304,18 +311,21 @@ internal sealed class SerializerCallModel : IEquatable<SerializerCallModel>
     internal readonly PayloadBinding Binding;
     internal readonly string Location;
     internal readonly bool OpenProfile;
+    internal readonly bool ExactArrayBufferWriter;
 
     /// <summary>Captures one intercepted call.</summary>
     /// <param name="api">The facade overload.</param>
     /// <param name="binding">The shared payload facts.</param>
     /// <param name="location">The interception attribute, if the backend can bind this call.</param>
     /// <param name="openProfile">Whether the interceptor forwards the original profile type argument.</param>
-    internal SerializerCallModel(SerializerApi api, PayloadBinding binding, string location, bool openProfile)
+    /// <param name="exactArrayBufferWriter">Whether the source argument has the exact sealed framework writer type.</param>
+    internal SerializerCallModel(SerializerApi api, PayloadBinding binding, string location, bool openProfile, bool exactArrayBufferWriter = false)
     {
         Api = api;
         Binding = binding;
         Location = location;
         OpenProfile = openProfile;
+        ExactArrayBufferWriter = exactArrayBufferWriter;
     }
 
     internal string Payload => Binding.Type;
@@ -334,13 +344,14 @@ internal sealed class SerializerCallModel : IEquatable<SerializerCallModel>
 
     /// <inheritdoc/>
     public bool Equals(SerializerCallModel? other) => ReferenceEquals(this, other) || other != null && Api == other.Api &&
-        OpenProfile == other.OpenProfile && Location == other.Location && Binding.Equals(other.Binding);
+        OpenProfile == other.OpenProfile && ExactArrayBufferWriter == other.ExactArrayBufferWriter &&
+        Location == other.Location && Binding.Equals(other.Binding);
 
     /// <inheritdoc/>
     public override bool Equals(object? obj) => Equals(obj as SerializerCallModel);
 
     /// <inheritdoc/>
-    public override int GetHashCode() => ((int)Api * 397) ^ Binding.GetHashCode() ^ Location.GetHashCode();
+    public override int GetHashCode() => ((int)Api * 397) ^ Binding.GetHashCode() ^ Location.GetHashCode() ^ ExactArrayBufferWriter.GetHashCode();
 }
 
 /// <summary>One facade invocation: its closed root, or the operations every payload keeps when it has none.</summary>

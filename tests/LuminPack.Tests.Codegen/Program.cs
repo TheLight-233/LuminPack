@@ -130,6 +130,11 @@ try
         SerializerBinaryEntryShapeRegression.Run(references);
         return 0;
     }
+    if (args is ["--verify-raw-buffer-slices"])
+    {
+        SerializerRawBufferSliceRegression.Run(references);
+        return 0;
+    }
     if (args.Length is 1 or 2 && args[0] == "--verify-binary-string-pairs")
     {
         SerializerBinaryStringPairRegression.Run(references, args.Length == 2 ? args[1] : null);
@@ -504,6 +509,7 @@ try
     SerializerBinaryStringPairRegression.Run(references, olderCore: null);
     SerializerIssueRegression.RunTraversalBoundaries(references);
     SerializerBinaryEntryShapeRegression.Run(references);
+    SerializerRawBufferSliceRegression.Run(references);
     SerializerBinaryInliningRegression.Run(references);
     SerializerCollectionInliningRegression.Run(references);
     SerializerUnionInliningRegression.Run(references);

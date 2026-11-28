@@ -105,8 +105,10 @@ internal static partial class InterceptorRenderer
         var documents = strategies == null ? null : new DocumentFormatters(strategies);
         Dictionary<(string Payload, bool OpenProfile), int>? streamReaders = null;
         int index = 0;
-        foreach (var group in calls.Where(call => call.Location.Length != 0).GroupBy(call => (call.Api, call.Payload, call.OpenProfile))
-            .OrderBy(group => group.Key.Payload, StringComparer.Ordinal).ThenBy(group => group.Key.Api).ThenBy(group => group.Key.OpenProfile))
+        foreach (var group in calls.Where(call => call.Location.Length != 0)
+            .GroupBy(call => (call.Api, call.Payload, call.OpenProfile, call.ExactArrayBufferWriter))
+            .OrderBy(group => group.Key.Payload, StringComparer.Ordinal).ThenBy(group => group.Key.Api).ThenBy(group => group.Key.OpenProfile)
+            .ThenBy(group => group.Key.ExactArrayBufferWriter))
         {
             SerializerCallModel call = group.First();
             if (roots.Find(call) is not { } root || (call.Json ? !root.Json : !root.Binary))

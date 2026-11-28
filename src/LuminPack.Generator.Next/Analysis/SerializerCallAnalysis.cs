@@ -22,6 +22,7 @@ internal static class SerializerCallAnalysis
     private static readonly MethodInfo? LocationMethod = FindLocationMethod();
     private static readonly PropertyInfo? LocationVersion = LocationMethod?.ReturnType.GetProperty("Version");
     private static readonly PropertyInfo? LocationData = LocationMethod?.ReturnType.GetProperty("Data");
+    private static readonly byte[] SystemMemoryToken = { 0xcc, 0x7b, 0x13, 0xff, 0xcd, 0x2d, 0xdd, 0x51 };
 
     /// <summary>Whether the compiler exposes the versioned interception location contract.</summary>
     internal static bool SupportsCompilerInterception => LocationVersion != null && LocationData != null;
@@ -132,7 +133,27 @@ internal static class SerializerCallAnalysis
         string? location = !intercept ? null : il
             ? StaticCallKey.Attribute(method, profiled ? 1 : -1)
             : Location(semanticModel, invocation, cancellationToken);
-        return new CallFact(new SerializerCallModel(api.Value, binding, location ?? string.Empty, profiled), GeneratedOperations.None);
+        bool exactWriter = location is not null && !il && api == SerializerApi.SerializeBufferWriter && binding.RawSlice != null &&
+            HasExactArrayBufferWriter(semanticModel, invocation, cancellationToken);
+        return new CallFact(new SerializerCallModel(api.Value, binding, location ?? string.Empty, profiled, exactWriter), GeneratedOperations.None);
+    }
+
+    /// <summary>Recognizes a buffer argument statically typed as the sealed framework writer.</summary>
+    /// <param name="semanticModel">The binding model of the source file.</param>
+    /// <param name="invocation">The already bound buffer-writer call.</param>
+    /// <param name="cancellationToken">Cancels binding.</param>
+    /// <returns>Whether the argument has the actual framework writer type.</returns>
+    private static bool HasExactArrayBufferWriter(SemanticModel semanticModel, InvocationExpressionSyntax invocation, CancellationToken cancellationToken)
+    {
+        var arguments = invocation.ArgumentList.Arguments;
+        var writer = arguments.FirstOrDefault(argument => argument.NameColon?.Name.Identifier.ValueText == "bufferWriter");
+        writer ??= arguments[1];
+        var type = semanticModel.GetTypeInfo(writer.Expression, cancellationToken).Type as INamedTypeSymbol;
+        return type is { IsSealed: true, TypeArguments.Length: 1 } && type.TypeArguments[0].SpecialType == SpecialType.System_Byte &&
+            type.ContainingAssembly.Identity.Name == "System.Memory" &&
+            type.ContainingAssembly.Identity.PublicKeyToken.SequenceEqual(SystemMemoryToken) &&
+            SymbolEqualityComparer.Default.Equals(type.OriginalDefinition,
+                semanticModel.Compilation.GetTypeByMetadataName("System.Buffers.ArrayBufferWriter`1"));
     }
 
     /// <summary>Whether a method belongs to the generated serializer facade.</summary>

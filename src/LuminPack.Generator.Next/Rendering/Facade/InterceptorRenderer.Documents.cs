@@ -70,8 +70,16 @@ internal static partial class InterceptorRenderer
                     _owners[formatter] = id;
                 family.Bind(formatter, call, target);
             }
-            output.Append("            => ").Append(method).Append('<').Append(call.Payload).Append(", ").Append(formatter)
-                .Append(", ").Append(profile).Append(">(").Append(arguments).Append(");\n\n");
+            FormatterModel? direct = call.ExactArrayBufferWriter ? call.Binding.RawSlice : null;
+            if (direct != null)
+                family.AppendRawSliceEntry(output, direct);
+            else
+                output.Append("            => ");
+            output.Append(method).Append('<').Append(call.Payload).Append(", ").Append(formatter)
+                .Append(", ").Append(profile).Append(">(").Append(arguments).Append(");\n");
+            if (direct != null)
+                output.Append("        }\n");
+            output.Append('\n');
             return true;
         }
 
@@ -93,10 +101,43 @@ internal static partial class InterceptorRenderer
         private readonly Dictionary<(SerializerApi Api, string Body, bool FrameworkLimit, int? Limit), string> _entries = new();
         private readonly SortedDictionary<string, (string Type, string? Read, string? Write)> _bindings = new(StringComparer.Ordinal);
         private readonly StringBuilder _methods = new();
+        private bool _rawSlice;
 
         /// <summary>Creates the publication for one wire format.</summary>
         /// <param name="json">Whether to implement JSON document operations.</param>
         internal DocumentFamily(bool json) => _json = json;
+
+        /// <summary>Writes the guarded direct path before the existing shared document call.</summary>
+        /// <param name="output">The closed interceptor body.</param>
+        /// <param name="formatter">The proven raw slice shape.</param>
+        internal void AppendRawSliceEntry(StringBuilder output, FormatterModel formatter)
+        {
+            _rawSlice = true;
+            output.Append("        {\n")
+                .Append("            if (bufferWriter is global::System.Buffers.ArrayBufferWriter<byte> direct)\n")
+                .Append("            {\n                WriteRawBufferSlice<").Append(formatter.Arguments[0].Type).Append(">(direct, ");
+            if (formatter.Definition == GenericIdentity.ArraySegment)
+                output.Append("value.AsSpan(), value.Array is null");
+            else
+                output.Append("value.Span, false");
+            output.Append(");\n                return;\n            }\n            ");
+        }
+
+        private const string RawBufferSlice = """
+                [MethodImpl(MethodImplOptions.NoInlining)]
+                private static void WriteRawBufferSlice<T>(global::System.Buffers.ArrayBufferWriter<byte> writer,
+                    scoped global::System.ReadOnlySpan<T> items, bool isNull) where T : unmanaged
+                {
+                    var payload = MemoryMarshal.AsBytes(items);
+                    int length = checked(sizeof(int) + payload.Length);
+                    var destination = writer.GetSpan(length);
+                    // The source can alias the destination, including the bytes reserved for the count.
+                    payload.CopyTo(destination.Slice(sizeof(int), payload.Length));
+                    LuminPackWriter.Write(ref MemoryMarshal.GetReference(destination), isNull ? LuminPackCode.NullCollection : items.Length);
+                    writer.Advance(length);
+                }
+
+        """;
 
         /// <summary>Interns a boundary with its frozen input policy.</summary>
         /// <param name="api">The intercepted facade overload.</param>
@@ -176,6 +217,8 @@ internal static partial class InterceptorRenderer
             if (_entries.Count == 0)
                 return;
             var text = new StringBuilder(Header).Append(FacadeOpen).Append(_methods);
+            if (_rawSlice)
+                text.Append(RawBufferSlice).Append('\n');
             foreach (var entry in _bindings)
             {
                 var (type, read, write) = entry.Value;
