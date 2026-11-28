@@ -76,6 +76,28 @@ internal static partial class NextPipeline
         internal static readonly SourceText Namespace = SourceText.From(GeneratedNamespace, Encoding.UTF8);
     }
 
+    /// <summary>Retains the immutable readers for portable Core builds that use managed span cursors.</summary>
+    private static class SpanFacadeReaders
+    {
+        internal static readonly (GeneratedSource Binary, GeneratedSource Json) Sources = CreateFacadeReaders(false);
+    }
+
+    /// <summary>Retains the readers that pin inputs for earlier portable Core builds.</summary>
+    private static class PointerFacadeReaders
+    {
+        internal static readonly (GeneratedSource Binary, GeneratedSource Json) Sources = CreateFacadeReaders(true);
+    }
+
+    /// <summary>Builds the fixed reader sources for one portable cursor representation.</summary>
+    /// <param name="pointerCursor">Whether the referenced Core needs a pinned input.</param>
+    /// <returns>The binary and JSON reader implementations.</returns>
+    private static (GeneratedSource Binary, GeneratedSource Json) CreateFacadeReaders(bool pointerCursor)
+    {
+        const string hint = "LuminPackGen.LuminPackSerializer.Readers.g.cs";
+        return (new GeneratedSource(hint, CompatibleCursorProjection.FacadeReaders(FixedSources.Binary.Readers, pointerCursor), GenerationKind.Binary),
+            new GeneratedSource(hint, CompatibleCursorProjection.FacadeReaders(FixedSources.Json.Readers, pointerCursor), GenerationKind.Json));
+    }
+
     /// <summary>Separates compatibility facade readers so their input lifetime can follow the referenced Core.</summary>
     /// <param name="text">The compiler-independent facade text.</param>
     /// <returns>The facade for discovery and the separate compatibility reader bodies.</returns>
@@ -202,13 +224,11 @@ internal static partial class NextPipeline
                 }
                 if (!_options.Net8)
                 {
-                    const string readers = "LuminPackGen.LuminPackSerializer.Readers.g.cs";
+                    var readers = _options.PointerCursor ? PointerFacadeReaders.Sources : SpanFacadeReaders.Sources;
                     int firstReader = _sources.Length;
                     Array.Resize(ref _sources, firstReader + 2);
-                    _sources[firstReader] = new GeneratedSource(readers,
-                        CompatibleCursorProjection.FacadeReaders(FixedSources.Binary.Readers, _options.PointerCursor), GenerationKind.Binary);
-                    _sources[firstReader + 1] = new GeneratedSource(readers,
-                        CompatibleCursorProjection.FacadeReaders(FixedSources.Json.Readers, _options.PointerCursor), GenerationKind.Json);
+                    _sources[firstReader] = readers.Binary;
+                    _sources[firstReader + 1] = readers.Json;
                 }
                 if (_sources.Any(static source => source.Text.IndexOf(JsonNameComparison.QualifiedMethod, StringComparison.Ordinal) >= 0))
                 {
