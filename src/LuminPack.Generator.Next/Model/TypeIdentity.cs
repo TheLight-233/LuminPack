@@ -27,6 +27,7 @@ internal sealed class TypeIdentity : IEquatable<TypeIdentity>
 
     private readonly string[] _declaredTypeParameters;
     private readonly string? _escapedGlobalName;
+    private const string GlobalQualifier = "global::";
 
     /// <summary>Captures a type identity.</summary>
     /// <param name="namespace">The namespace supplied to <c>TypeIdentity</c>.</param>
@@ -51,6 +52,12 @@ internal sealed class TypeIdentity : IEquatable<TypeIdentity>
     /// <summary>Whether the definition declares type parameters, including those of a generic containing type.</summary>
     internal bool IsGeneric => TypeParameters.Length != 0;
 
+    /// <summary>Whether the name can be joined without a containing chain or parameter list.</summary>
+    private bool HasSimpleName => ContainingTypes.Length == 0 && !IsGeneric;
+
+    /// <summary>The namespace and name of an identity without a containing chain or parameter list.</summary>
+    private string SimpleName => Namespace == null ? Name : Namespace + "." + Name;
+
     /// <summary>The number of type parameters the type itself declares.</summary>
     internal int OwnArity
     {
@@ -68,6 +75,8 @@ internal sealed class TypeIdentity : IEquatable<TypeIdentity>
     {
         get
         {
+            if (HasSimpleName)
+                return SimpleName;
             var text = new StringBuilder(64);
             if (Namespace != null)
                 text.Append(Namespace).Append('.');
@@ -87,24 +96,28 @@ internal sealed class TypeIdentity : IEquatable<TypeIdentity>
     }
 
     /// <summary>The original identity spelling, such as <c>N.Outer&lt;T&gt;.Inner&lt;U&gt;</c>, used by the Union slot contract.</summary>
-    internal string DisplayName
+    internal string DisplayName => HasSimpleName ? SimpleName : FormatDisplayName(global: false);
+
+    /// <summary>Spells the containing chain and type arguments in declaration order.</summary>
+    /// <param name="global">Whether to include the C# global qualifier.</param>
+    /// <returns>The completed source spelling.</returns>
+    private string FormatDisplayName(bool global)
     {
-        get
+        var text = new StringBuilder(global ? 64 + GlobalQualifier.Length : 64);
+        if (global)
+            text.Append(GlobalQualifier);
+        if (Namespace != null)
+            text.Append(Namespace).Append('.');
+        int parameter = 0;
+        for (int index = 0; index < ContainingTypes.Length; index++)
         {
-            var text = new StringBuilder(64);
-            if (Namespace != null)
-                text.Append(Namespace).Append('.');
-            int parameter = 0;
-            for (int index = 0; index < ContainingTypes.Length; index++)
-            {
-                text.Append(ContainingTypes[index]);
-                AppendParameters(text, ref parameter, ContainingArities[index]);
-                text.Append('.');
-            }
-            text.Append(Name);
-            AppendParameters(text, ref parameter, TypeParameters.Length - parameter);
-            return text.ToString();
+            text.Append(ContainingTypes[index]);
+            AppendParameters(text, ref parameter, ContainingArities[index]);
+            text.Append('.');
         }
+        text.Append(Name);
+        AppendParameters(text, ref parameter, TypeParameters.Length - parameter);
+        return text.ToString();
     }
 
     /// <summary>Appends the next <paramref name="count"/> parameter names as a type argument list.</summary>
@@ -126,7 +139,17 @@ internal sealed class TypeIdentity : IEquatable<TypeIdentity>
     }
 
     /// <summary>The fully qualified C# spelling.</summary>
-    internal string GlobalName => _escapedGlobalName ?? "global::" + DisplayName;
+    internal string GlobalName
+    {
+        get
+        {
+            if (_escapedGlobalName != null)
+                return _escapedGlobalName;
+            if (!HasSimpleName)
+                return FormatDisplayName(global: true);
+            return Namespace == null ? GlobalQualifier + Name : GlobalQualifier + Namespace + "." + Name;
+        }
+    }
 
     /// <inheritdoc/>
     public bool Equals(TypeIdentity? other) => ReferenceEquals(this, other) || other != null && Namespace == other.Namespace &&
