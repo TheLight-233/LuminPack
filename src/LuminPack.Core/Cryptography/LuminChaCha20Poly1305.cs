@@ -34,6 +34,7 @@ namespace LuminPack.Cryptography
         public const int TagSize = 16;        // 128-bit tag
 
         private const int BlockSize = 64;
+        private const int StreamReadSize = 81920;
 
         /// <summary>
         /// Encrypts <paramref name="plaintext"/> with Authenticated Encryption, producing
@@ -332,28 +333,62 @@ namespace LuminPack.Cryptography
         /// <param name="source">The input data to process.</param>
         /// <param name="cancellationToken">The token used to cancel the asynchronous operation.</param>
         /// <returns>The owned memory holding the complete stream content.</returns>
-        private static async ValueTask<Memory<byte>> ReadAllAsync(Stream source, CancellationToken cancellationToken)
+        private static ValueTask<Memory<byte>> ReadAllAsync(Stream source, CancellationToken cancellationToken)
         {
-            if (!cancellationToken.CanBeCanceled && source is MemoryStream memory &&
-                memory.GetType() == typeof(MemoryStream) && memory.CanRead)
+            if (source is MemoryStream memory && memory.GetType() == typeof(MemoryStream) && memory.CanRead)
             {
                 int remaining = (int)(memory.Length - memory.Position);
+                if (cancellationToken.CanBeCanceled)
+                    return ReadCancelableMemoryAsync(memory, remaining, cancellationToken);
                 if (remaining <= 0)
-                    return Memory<byte>.Empty;
+                    return new ValueTask<Memory<byte>>(Memory<byte>.Empty);
 
                 // The exact stream reads synchronously. Take a private snapshot before any
                 // destination write, since the streams can share the same backing storage.
                 byte[] data = new byte[remaining];
                 int count = memory.Read(data, 0, remaining);
-                return data.AsMemory(0, count);
+                return new ValueTask<Memory<byte>>(data.AsMemory(0, count));
             }
 
+            return ReadStreamAsync(source, cancellationToken);
+        }
+
+        /// <summary>Collects successive virtual reads in an independently owned buffer.</summary>
+        /// <param name="source">The input stream.</param>
+        /// <param name="cancellationToken">The token supplied to every read.</param>
+        /// <returns>The complete owned input window.</returns>
+        private static async ValueTask<Memory<byte>> ReadStreamAsync(Stream source, CancellationToken cancellationToken)
+        {
             using var ms = new MemoryStream();
-            byte[] buffer = new byte[81920];
+            byte[] buffer = new byte[StreamReadSize];
             int read;
             while ((read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
                 ms.Write(buffer, 0, read);
             return ms.GetBuffer().AsMemory(0, (int)ms.Length);
+        }
+
+        /// <summary>Reads an exact memory stream into private storage with cancellation at each chunk and at EOF.</summary>
+        /// <param name="source">The readable exact memory stream.</param>
+        /// <param name="remaining">The available bytes from its current position.</param>
+        /// <param name="cancellationToken">The token supplied to every read.</param>
+        /// <returns>The independently owned input window.</returns>
+        private static async ValueTask<Memory<byte>> ReadCancelableMemoryAsync(
+            MemoryStream source, int remaining, CancellationToken cancellationToken)
+        {
+            byte[] data = remaining > 0 && !cancellationToken.IsCancellationRequested
+                ? new byte[remaining]
+                : Array.Empty<byte>();
+            int offset = 0;
+            int read;
+            do
+            {
+                int length = Math.Min(data.Length - offset, StreamReadSize);
+                read = await source.ReadAsync(data.AsMemory(offset, length), cancellationToken).ConfigureAwait(false);
+                offset += read;
+            }
+            while (read > 0);
+
+            return data.AsMemory(0, offset);
         }
 
         /// <summary>

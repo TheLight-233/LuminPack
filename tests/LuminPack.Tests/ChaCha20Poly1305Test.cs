@@ -383,6 +383,27 @@ namespace LuminPackUnitTest
             Assert.Equal(tag, destination.Buffers[3]);
         }
 
+        /// <summary>Checks cancellation on the final input read even when a destination ignores the token.</summary>
+        /// <param name="position">The current position relative to the one-byte source.</param>
+        /// <returns>The pending cancellation check.</returns>
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        public async Task EncryptAsync_CancelledMemoryInputPreservesPosition(int position)
+        {
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            using var source = new MemoryStream(new byte[1]) { Position = position };
+            using var destination = new CapturingStream();
+            var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                LuminChaCha20Poly1305.EncryptAsync(source, destination, new byte[LuminChaCha20Poly1305.KeySize],
+                    new byte[LuminChaCha20Poly1305.NonceSize], ReadOnlyMemory<byte>.Empty, cancellation.Token).AsTask());
+            Assert.Equal(cancellation.Token, error.CancellationToken);
+            Assert.Equal(position, source.Position);
+            Assert.Empty(destination.Buffers);
+        }
+
         private sealed class CapturingStream : MemoryStream
         {
             internal readonly List<byte[]> Buffers = new();
