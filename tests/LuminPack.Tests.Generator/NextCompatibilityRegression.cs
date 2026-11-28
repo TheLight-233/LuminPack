@@ -82,6 +82,7 @@ internal static class NextCompatibilityRegression
             context.Unload();
         }
         Console.WriteLine("Next portable compatibility: four C# 9/10 and Roslyn 4.3 backend combinations passed.");
+        NextOperationOwnershipRegression.Run(references);
     }
 
     /// <summary>Preserves the compiler's embedded source mapping when applying the same portable call rewrites.</summary>

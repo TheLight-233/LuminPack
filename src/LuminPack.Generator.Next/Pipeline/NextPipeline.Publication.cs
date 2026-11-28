@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Threading;
 using System.Text.RegularExpressions;
 using LuminPack.SourceGenerator.Next.Diagnostics;
@@ -16,6 +17,7 @@ using LuminPack.SourceGenerator.Next.Rendering.Json;
 using LuminPack.SourceGenerator.Next.Rendering.Union;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Text;
 
 namespace LuminPack.SourceGenerator.Next.Pipeline;
 
@@ -34,7 +36,7 @@ internal static partial class NextPipeline
             production.AddSource(PublicationHint(GenerationKind.Binary, facade), FixedSources.Binary.Declarations);
             production.AddSource(PublicationHint(GenerationKind.Json, facade), FixedSources.Json.Declarations);
             production.AddSource(PublicationHint(GenerationKind.Formatter, "LuminPackGen.FormatterDispatch.g.cs"), FixedSources.Dispatch);
-            production.AddSource(PublicationHint(GenerationKind.Formatter, "LuminPackGen.Generated.g.cs"), GeneratedNamespace);
+            production.AddSource(PublicationHint(GenerationKind.Formatter, "LuminPackGen.Generated.g.cs"), FixedSources.Namespace);
         });
         var cache = new PublicationCache();
         var publication = requests.Combine(report).Select((input, token) => input.Left.Render(cache, token, input.Right))
@@ -67,18 +69,20 @@ internal static partial class NextPipeline
     /// <summary>Retains compiler-independent target spellings across drivers in the same host.</summary>
     private static class FixedSources
     {
-        internal static readonly (string Declarations, string Readers) Binary = FacadeForTarget(SerializerDocumentation.BinaryFacade);
-        internal static readonly (string Declarations, string Readers) Json = FacadeForTarget(SerializerDocumentation.JsonFacade);
-        internal static readonly string Dispatch = ScopedForTarget(SerializerFacadeSource.Dispatch);
+        internal static readonly (SourceText Declarations, string Readers) Binary = FacadeForTarget(SerializerDocumentation.BinaryFacade);
+        internal static readonly (SourceText Declarations, string Readers) Json = FacadeForTarget(SerializerDocumentation.JsonFacade);
+        // The parser keeps the SourceText supplied by post-initialization, independent of the generated file path.
+        internal static readonly SourceText Dispatch = SourceText.From(ScopedForTarget(SerializerFacadeSource.Dispatch), Encoding.UTF8);
+        internal static readonly SourceText Namespace = SourceText.From(GeneratedNamespace, Encoding.UTF8);
     }
 
     /// <summary>Separates compatibility facade readers so their input lifetime can follow the referenced Core.</summary>
     /// <param name="text">The compiler-independent facade text.</param>
     /// <returns>The facade for discovery and the separate compatibility reader bodies.</returns>
-    private static (string Declarations, string Readers) FacadeForTarget(string text)
+    private static (SourceText Declarations, string Readers) FacadeForTarget(string text)
     {
         var portable = CompatibleCursorProjection.SplitFacade(ScopedModifier.Replace(text, string.Empty));
-        return ("#if NET8_0_OR_GREATER\n" + text + "\n#else\n" + portable.Declarations + "\n#endif\n", portable.Readers);
+        return (SourceText.From("#if NET8_0_OR_GREATER\n" + text + "\n#else\n" + portable.Declarations + "\n#endif\n", Encoding.UTF8), portable.Readers);
     }
 
     /// <summary>Publishes the facade's compatibility-target spelling beside the .NET 8 one, as payload files are spelled.</summary>
@@ -238,9 +242,9 @@ internal static partial class NextPipeline
                 counts.AddOwner(plan.Owners.For(root));
             foreach (GeneratedSource source in sources)
                 counts.AddSource(source.Kind, source.Text);
-            counts.AddSource(GenerationKind.Binary, FixedSources.Binary.Declarations);
-            counts.AddSource(GenerationKind.Json, FixedSources.Json.Declarations);
-            counts.AddSource(GenerationKind.Formatter, FixedSources.Dispatch);
+            counts.AddSource(GenerationKind.Binary, FixedSources.Binary.Declarations.ToString());
+            counts.AddSource(GenerationKind.Json, FixedSources.Json.Declarations.ToString());
+            counts.AddSource(GenerationKind.Formatter, FixedSources.Dispatch.ToString());
             counts.AddSource(GenerationKind.Formatter, GeneratedNamespace);
             var reported = new GeneratedSource[sources.Length + 1];
             sources.CopyTo(reported, 0);

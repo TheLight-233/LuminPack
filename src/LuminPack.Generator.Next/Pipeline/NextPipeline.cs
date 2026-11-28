@@ -293,8 +293,9 @@ internal static partial class NextPipeline
     /// <param name="tree">The invocation's source tree.</param>
     /// <returns>Whether the tree belongs to the consumer.</returns>
     private static bool ConsumerTree(SyntaxTree tree) =>
-        tree.FilePath.IndexOf("LuminPack.Generator.Next/", StringComparison.Ordinal) < 0 &&
-        tree.FilePath.IndexOf("LuminPack.Generator.Next" + (char)92, StringComparison.Ordinal) < 0;
+        !tree.TryGetText(out var text) ||
+        !(ReferenceEquals(text, FixedSources.Binary.Declarations) || ReferenceEquals(text, FixedSources.Json.Declarations) ||
+          ReferenceEquals(text, FixedSources.Dispatch) || ReferenceEquals(text, FixedSources.Namespace));
 
     /// <summary>Compares project-wide normalized facts independently of compilation identities.</summary>
     private sealed class ProjectFacts : IEquatable<ProjectFacts>
