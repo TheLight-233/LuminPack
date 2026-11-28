@@ -1,9 +1,9 @@
 using System;
 using System.Buffers;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using System.Linq;
 
 namespace LuminPack.Code;
 
@@ -86,42 +86,71 @@ public static partial class LuminPackCollectionAccess
                     return false;
                 var integers = ImmutableQueue<int>.Empty;
                 var objects = ImmutableQueue<object>.Empty;
-                for (int index = 0; index < 17; index++)
+                const int sampleSize = 17;
+                Span<int> integerBack = stackalloc int[sampleSize];
+                Span<object> objectBack = new object[sampleSize];
+                for (int index = 0; index < sampleSize; index++)
                 {
                     integers = integers.Enqueue(index);
                     objects = objects.Enqueue(new object());
-                    if (!Matches(integers) || !Matches(objects))
+                    if (!Matches(integers, integerBack) || !Matches(objects, objectBack))
                         return false;
                     if (index % 3 == 2)
                     {
                         integers = integers.Dequeue();
                         objects = objects.Dequeue();
-                        if (!Matches(integers) || !Matches(objects))
+                        if (!Matches(integers, integerBack) || !Matches(objects, objectBack))
                             return false;
                     }
                 }
-                return Matches(ImmutableQueue<int>.Empty);
+                return Matches(ImmutableQueue<int>.Empty, integerBack);
             }
             catch
             {
-                return false; }
+                return false;
+            }
         }
 
         /// <summary>Compares raw and cached stack orders with the public queue without modifying its membership.</summary>
         /// <typeparam name="T">The element type whose field layout is being checked.</typeparam>
         /// <param name="queue">The queue at the current enqueue/dequeue boundary.</param>
+        /// <param name="reversedBack">Reusable scratch storage for at most the sample size.</param>
         /// <returns>Whether both observed traversals agree with the public sequence.</returns>
-        private static bool Matches<T>(ImmutableQueue<T> queue)
+        private static bool Matches<T>(ImmutableQueue<T> queue, Span<T> reversedBack)
         {
             var front = LuminFieldLayout.Field<ImmutableStack<T>?>(queue, ImmutableQueueStorage.Forwards);
             var back = LuminFieldLayout.Field<ImmutableStack<T>?>(queue, ImmutableQueueStorage.Backwards);
             if (front is null || back is null)
                 return false;
-            var expected = front.Concat(back.Reverse()).ToArray();
-            if (!queue.SequenceEqual(expected))
+            int backStart = reversedBack.Length;
+            foreach (T item in back)
+            {
+                if (backStart == 0)
+                    return false;
+                reversedBack[--backStart] = item;
+            }
+
+            var comparer = EqualityComparer<T>.Default;
+            // SequenceEqual used the interface enumerator, which leaves the shared empty queue uncached.
+            using var publicOrder = ((IEnumerable<T>)queue).GetEnumerator();
+            int frontRoom = backStart;
+            foreach (T item in front)
+                if (frontRoom-- == 0 || !publicOrder.MoveNext() || !comparer.Equals(item, publicOrder.Current))
+                    return false;
+            foreach (T item in reversedBack.Slice(backStart))
+                if (!publicOrder.MoveNext() || !comparer.Equals(item, publicOrder.Current))
+                    return false;
+            if (publicOrder.MoveNext())
                 return false;
+
+            // Public enumeration can populate the cache. Check it against the same raw back stack.
             var cached = LuminFieldLayout.Field<ImmutableStack<T>?>(queue, ImmutableQueueStorage.BackwardsReversed);
-            return cached is null ? back.IsEmpty : front.Concat(cached).SequenceEqual(expected);
+            if (cached is null)
+                return back.IsEmpty;
+            foreach (T item in cached)
+                if (backStart == reversedBack.Length || !comparer.Equals(item, reversedBack[backStart++]))
+                    return false;
+            return backStart == reversedBack.Length;
         }
     }
 }
