@@ -196,11 +196,13 @@ internal static class LuminPackCompiledFormatterTables
 
 public static partial class LuminPackFormatterRegistry<TOptions> where TOptions : struct, ILuminPackOptions
 {
+    private static Snapshot? s_missing;
+
     /// <summary>Looks up an immutable entry snapshot and invalidates it after any successful registration.</summary>
     /// <typeparam name="T">The exact payload type.</typeparam>
     /// <param name="entry">Receives the matching registered operation delegates.</param>
     /// <returns>Whether the profile or declaration table contains a formatter.</returns>
-    /// <remarks>The first lookup and a lookup invalidated by registration allocate an immutable snapshot. Unchanged registrations require no per-lookup allocation.</remarks>
+    /// <remarks>Unchanged registrations require no per-lookup allocation. Misses for the same revision can share a snapshot.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool TryGetCachedValue<T>(out LuminPackFormatter entry)
     {
@@ -244,13 +246,27 @@ public static partial class LuminPackFormatterRegistry<TOptions> where TOptions 
             bool found = json ? TryGetJsonValue(in Cache<T>.Key, out entry) : TryGetValue(in Cache<T>.Key, out entry);
             if (revision != Volatile.Read(ref LuminPackCompiledFormatterTables.Revision))
                 continue;
-            var snapshot = new Snapshot(revision, found, entry);
+            var snapshot = found ? new Snapshot(revision, true, entry) : GetMissingSnapshot(revision);
             if (json)
                 Volatile.Write(ref Cache<T>.Json, snapshot);
             else
                 Volatile.Write(ref Cache<T>.Binary, snapshot);
             return found;
         }
+    }
+
+    /// <summary>Shares an empty immutable snapshot between lookups in the same revision.</summary>
+    /// <param name="revision">The revision already validated by the caller.</param>
+    /// <returns>An empty snapshot for the validated revision.</returns>
+    private static Snapshot GetMissingSnapshot(long revision)
+    {
+        var cached = Volatile.Read(ref s_missing);
+        if (cached is not null && cached.Revision == revision)
+            return cached;
+
+        var missing = new Snapshot(revision, false, default);
+        var published = Interlocked.CompareExchange(ref s_missing, missing, cached);
+        return published is not null && published.Revision == revision ? published : missing;
     }
 
     /// <summary>Owns snapshots for one payload/profile without storing payload Type references.</summary>
