@@ -1,7 +1,9 @@
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using LuminPack;
+using LuminPack.Code;
 using LuminPack.Core;
 using LuminPack.Option;
 using Xunit;
@@ -25,6 +27,35 @@ public class JsonReaderDifferentialTest
         TestSerializationProfile.Utf8 with { ValidateJsonSyntax = true };
     private static readonly TestSerializationProfile s_strictUtf16 =
         TestSerializationProfile.Utf16 with { ValidateJsonSyntax = true };
+
+    /// <summary>Checks decoded, duplicate and unknown names through the registered Quaternion reader.</summary>
+    [Fact]
+    public void RegisteredQuaternionReadsDecodedComponentNames()
+    {
+        const string json = """{"X":41,"unknown":[{"X":9}],"\u0059":2,"\u005a":3,"X":1,"x":19,"W":4}""";
+        byte[] utf8 = Encoding.UTF8.GetBytes(json);
+        byte[] utf16 = Encoding.Unicode.GetBytes(json);
+        Check<LuminPackUtf8LengthOptions>(utf8);
+        Check<LuminPackUtf16LengthOptions>(utf16);
+        Check<LuminPackUtf8TokenOptions>(utf8);
+        Check<LuminPackUtf16TokenOptions>(utf16);
+        Check<LuminPackFixedOptions<LuminPackUtf8LengthOptions>>(utf8);
+        Check<TestStrictUtf16Length>(utf16);
+
+        static void Check<TOptions>(byte[] bytes) where TOptions : struct, ILuminPackOptions
+        {
+            var table = LuminPackKnownFormatters.Register<TOptions>();
+            Assert.True(table.TryGetValue(LuminPackMarshal.GetMethodTable(typeof(Quaternion)), out var formatter));
+            var read = Assert.IsType<LuminPackJsonReadDelegate<Quaternion>>(formatter.ReadValueJson);
+            using var state = new LuminPackReaderOptionalState();
+            ReadOnlySpan<byte> input = bytes;
+            var reader = new LuminPackJsonReader(ref input, state);
+            Quaternion value = default;
+            read(ref reader, ref value);
+            Assert.Equal(new Quaternion(1, 2, 3, 4), value);
+            Assert.Equal(bytes.Length, reader.Position);
+        }
+    }
 
     /// <summary>Checks the cursor through short, long and incomplete UTF-16 whitespace windows.</summary>
     [Fact]

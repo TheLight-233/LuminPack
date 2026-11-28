@@ -542,27 +542,57 @@ public static class LuminPackKnownFormatters
         {
             if (reader.CurrentTokenType != LuminPackJsonReader.JsonTokenType.String)
                 continue;
-            string name = reader.Read<string, TOptions>();
+            char name = ReadQuaternionName<TOptions>(ref reader);
             reader.Read<TOptions>();
+            ref float component = ref x;
             switch (name)
             {
-                case "X":
-                    x = reader.Read<float, TOptions>();
+                case 'X':
                     break;
-                case "Y":
-                    y = reader.Read<float, TOptions>();
+                case 'Y':
+                    component = ref y;
                     break;
-                case "Z":
-                    z = reader.Read<float, TOptions>();
+                case 'Z':
+                    component = ref z;
                     break;
-                case "W":
-                    w = reader.Read<float, TOptions>();
+                case 'W':
+                    component = ref w;
                     break;
                 default:
                     reader.Skip<TOptions>();
-                    break;
+                    continue;
             }
+            component = reader.Read<float, TOptions>();
         }
         value = new Quaternion(x, y, z, w);
+    }
+
+    /// <summary>Decodes a Quaternion property name and completes its token.</summary>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    /// <param name="reader">The advancing JSON reader positioned at the name.</param>
+    /// <returns>The single code unit or zero for a name of any other length.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static char ReadQuaternionName<TOptions>(ref LuminPackJsonReader reader)
+        where TOptions : struct, ILuminPackOptions
+    {
+        if (!LuminPackMarshal.ConstantStringProfile<TOptions>())
+        {
+            string? name = reader.Read<string, TOptions>();
+            return name is { Length: 1 } ? name[0] : default;
+        }
+
+        char property;
+        if (default(TOptions).JsonByteCount(1) == 1)
+        {
+            var name = reader.ReadStringUtf8<TOptions>();
+            property = name.Length == 1 ? (char)name[0] : default;
+        }
+        else
+        {
+            var name = reader.ReadStringUtf16<TOptions>();
+            property = name.Length == 1 ? name[0] : default;
+        }
+        reader.CompleteValue();
+        return property;
     }
 }
