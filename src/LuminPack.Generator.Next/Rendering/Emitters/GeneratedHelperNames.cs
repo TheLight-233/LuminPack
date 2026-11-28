@@ -17,32 +17,37 @@ internal sealed class GeneratedHelperNames
     /// <summary>Builds a map for the payload helper declarations retained by this publication.</summary>
     /// <param name="payloads">The payloads and their retained operations.</param>
     /// <param name="options">The consuming project's rendering capabilities.</param>
+    /// <param name="distinctClaims">The preceding set of claims whose legacy names were all distinct.</param>
     /// <returns>The replacement names, or null when all helpers can keep their original names.</returns>
-    internal static GeneratedHelperNames? Create(IEnumerable<(TypeModel Model, GeneratedOperations Operations)> payloads, GeneratorOptions options)
+    internal static GeneratedHelperNames? Create(IEnumerable<(TypeModel Model, GeneratedOperations Operations)> payloads,
+        GeneratorOptions options, ref IReadOnlyList<ClaimSignature>? distinctClaims)
     {
+        if (distinctClaims != null && SameClaims(payloads, distinctClaims))
+            return null;
+        List<ClaimSignature>? checkedClaims = new();
         var claimed = new Dictionary<(string Name, int Arity), ((string Payload, string Original) Identity, TypeModel Model)>();
         Dictionary<(string Payload, string Original), (string Name, int Arity)>? conflicts = null;
         foreach (var (model, operations) in payloads)
         {
-            if (operations == GeneratedOperations.None || model is not (RecordModel or StructModel))
+            if (!ClaimSignature.TryCreate(model, operations, out var signature))
                 continue;
-            string payload = model.Identity.GlobalName;
-            int arity = model.Identity.TypeParameters.Length;
-            if ((operations & (GeneratedOperations.JsonRead | GeneratedOperations.JsonWrite)) != 0)
+            checkedClaims?.Add(signature);
+            string payload = signature.Identity.GlobalName;
+            if (signature.JsonArity >= 0)
             {
                 string name = GeneratedNames.JsonHelperName(payload);
-                Claim(model, payload, name, name, model.Policy.TrackReferences ? 0 : arity, json: true);
+                Claim(model, payload, name, name, signature.JsonArity, json: true);
             }
-            VersionSchemaModel? schema = (model as RecordModel)?.Version ?? (model as StructModel)?.Version;
-            // A version schema remains in the binary contribution even when only JSON methods are selected.
-            if (schema != null && model is not StructModel { StoragePlan: not null })
+            if (signature.Schema is { } schema)
             {
-                string name = VersionSchemaModel.UnqualifiedName(schema.Schema);
+                string name = VersionSchemaModel.UnqualifiedName(schema);
                 int parameters = name.IndexOf('<');
-                Claim(model, payload, schema.Schema, parameters < 0 ? name : name.Substring(0, parameters), arity, json: false);
+                Claim(model, payload, schema, parameters < 0 ? name : name.Substring(0, parameters),
+                    signature.Identity.TypeParameters.Length, json: false);
             }
         }
 
+        distinctClaims = checkedClaims;
         if (conflicts == null)
             return null;
         var result = new GeneratedHelperNames();
@@ -73,7 +78,11 @@ internal sealed class GeneratedHelperNames
                 claimed.Add(key, (identity, model));
                 return;
             }
-            if (prior.Identity == identity || RenderModelFactory.Create(model, options, json: json) == null)
+            if (prior.Identity == identity)
+                return;
+            // A name alone cannot prove that an unrenderable contribution still emits nothing after a model edit.
+            checkedClaims = null;
+            if (RenderModelFactory.Create(model, options, json: json) == null)
                 return;
             if (RenderModelFactory.Create(prior.Model, options, json: json) == null)
             {
@@ -84,6 +93,69 @@ internal sealed class GeneratedHelperNames
             conflicts[prior.Identity] = key;
             conflicts[identity] = key;
         }
+    }
+
+    /// <summary>Checks whether the declarations would claim the same names as in the preceding publication.</summary>
+    /// <param name="payloads">The compiler-independent models and retained operations.</param>
+    /// <param name="prior">The preceding ordered claims with distinct names.</param>
+    /// <returns>Whether the previous check for distinct names still applies.</returns>
+    private static bool SameClaims(IEnumerable<(TypeModel Model, GeneratedOperations Operations)> payloads,
+        IReadOnlyList<ClaimSignature> prior)
+    {
+        int index = 0;
+        foreach (var (model, operations) in payloads)
+        {
+            if (!ClaimSignature.TryCreate(model, operations, out var current))
+                continue;
+            if (index >= prior.Count || !prior[index++].Equals(current))
+                return false;
+        }
+        return index == prior.Count;
+    }
+
+    /// <summary>The model facts that identify a payload's possible helper declarations.</summary>
+    internal readonly struct ClaimSignature
+    {
+        internal readonly TypeIdentity Identity;
+        internal readonly string? Schema;
+        internal readonly int JsonArity;
+
+        /// <summary>Captures one potential helper claimant.</summary>
+        /// <param name="identity">The declared or closed type identity.</param>
+        /// <param name="schema">The qualified version schema, if emitted.</param>
+        /// <param name="jsonArity">The name table arity, or minus one if omitted.</param>
+        private ClaimSignature(TypeIdentity identity, string? schema, int jsonArity)
+        {
+            Identity = identity;
+            Schema = schema;
+            JsonArity = jsonArity;
+        }
+
+        /// <summary>Captures the possible claims without formatting an identifier.</summary>
+        /// <param name="model">The normalized payload model.</param>
+        /// <param name="operations">The operation selection for this publication.</param>
+        /// <param name="signature">Receives the compact claim.</param>
+        /// <returns>Whether this model could publish a helper.</returns>
+        internal static bool TryCreate(TypeModel model, GeneratedOperations operations, out ClaimSignature signature)
+        {
+            signature = default;
+            if (operations == GeneratedOperations.None || model is not (RecordModel or StructModel))
+                return false;
+            // A version schema remains in the binary contribution even when only JSON methods are selected.
+            string? schema = (model as RecordModel)?.Version?.Schema ??
+                (model is StructModel { StoragePlan: null } value ? value.Version?.Schema : null);
+            int jsonArity = (operations & (GeneratedOperations.JsonRead | GeneratedOperations.JsonWrite)) == 0 ? -1 :
+                model.Policy.TrackReferences ? 0 : model.Identity.TypeParameters.Length;
+            if (schema == null && jsonArity < 0)
+                return false;
+            signature = new(model.Identity, schema, jsonArity);
+            return true;
+        }
+
+        /// <summary>Checks the facts that determine which names are claimed.</summary>
+        /// <param name="other">The corresponding claim from the preceding publication.</param>
+        /// <returns>Whether the name and arity of each helper are unchanged.</returns>
+        internal bool Equals(ClaimSignature other) => JsonArity == other.JsonArity && Schema == other.Schema && Identity.Equals(other.Identity);
     }
 
     /// <summary>Checks whether both publications use the same replacement names.</summary>

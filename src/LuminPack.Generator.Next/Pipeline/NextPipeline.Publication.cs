@@ -269,6 +269,7 @@ internal static partial class NextPipeline
         internal SharedFormatterSet? SharedSet;
         internal OwnerOperations? SharedOperations;
         internal GeneratedHelperNames? HelperNames;
+        internal IReadOnlyList<GeneratedHelperNames.ClaimSignature>? DistinctHelperClaims;
         internal DocumentStrategies? DocumentStrategies;
         internal KeyValuePair<string, string>[] SharedSources;
 
@@ -282,6 +283,7 @@ internal static partial class NextPipeline
             SharedSet = prior?.SharedSet;
             SharedOperations = prior?.SharedOperations;
             HelperNames = prior?.HelperNames;
+            DistinctHelperClaims = prior?.DistinctHelperClaims;
             DocumentStrategies = prior?.DocumentStrategies;
             SharedSources = prior?.SharedSources ?? Array.Empty<KeyValuePair<string, string>>();
         }
@@ -348,7 +350,7 @@ internal static partial class NextPipeline
                     pending.Push(nested);
                 }
         }
-        var helperNames = GeneratedHelperNames.Create(HelperClaims(), options);
+        var helperNames = GeneratedHelperNames.Create(HelperClaims(), options, ref snapshot.DistinctHelperClaims);
         bool helperNamesChanged = !GeneratedHelperNames.Same(snapshot.HelperNames, helperNames);
         if (helperNamesChanged)
         {
