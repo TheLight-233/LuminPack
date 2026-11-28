@@ -235,6 +235,11 @@ public static partial class StringSerializer
             return MatchesUtf8Chunks(bytes, text.AsSpan());
         return MatchesShortUtf8(bytes, text);
 #else
+#if NETSTANDARD2_1
+        if (bytes.Length >= 8 && bytes.Length == text.Length && BitConverter.IsLittleEndian)
+            return MatchesPortableAscii(bytes, text);
+#endif
+
         int position = 0;
         for (int i = 0; i < bytes.Length;)
         {
@@ -292,6 +297,41 @@ public static partial class StringSerializer
         return position == text.Length;
 #endif
     }
+
+#if NETSTANDARD2_1
+    /// <summary>Compares equal-width UTF-8 and UTF-16 payloads, for which every matching unit must be ASCII.</summary>
+    /// <param name="bytes">The complete encoded UTF-8 payload.</param>
+    /// <param name="text">The UTF-16 candidate with the same number of code units.</param>
+    /// <returns>Whether every encoded byte is ASCII and equals the corresponding character.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool MatchesPortableAscii(ReadOnlySpan<byte> bytes, string text)
+    {
+        ref byte input = ref MemoryMarshal.GetReference(bytes);
+        ref char candidate = ref MemoryMarshal.GetReference(text.AsSpan());
+        int offset = 0;
+        for (; offset <= bytes.Length - 4; offset += 4)
+        {
+            uint word = Unsafe.As<byte, Utf8PackedWord32>(ref Unsafe.Add(ref input, (nint)(uint)offset)).Value;
+            if ((word & 0x80808080u) != 0)
+                return false;
+
+            uint lower = (word & 0xffu) | ((word & 0xff00u) << 8);
+            uint upper = ((word >> 16) & 0xffu) | ((word >> 8) & 0xff0000u);
+            if (Unsafe.As<char, Utf8PackedWord32>(ref Unsafe.Add(ref candidate, (nint)(uint)offset)).Value != lower ||
+                Unsafe.As<char, Utf8PackedWord32>(ref Unsafe.Add(ref candidate, (nint)(uint)(offset + 2))).Value != upper)
+                return false;
+        }
+
+        for (; offset < bytes.Length; offset++)
+        {
+            byte value = Unsafe.Add(ref input, (nint)(uint)offset);
+            if (value >= 0x80 || value != Unsafe.Add(ref candidate, (nint)(uint)offset))
+                return false;
+        }
+
+        return true;
+    }
+#endif
 
 #if NET8_0_OR_GREATER
     /// <summary>Compares a short equal-length ASCII record against the candidate text inside this assembly.</summary>
