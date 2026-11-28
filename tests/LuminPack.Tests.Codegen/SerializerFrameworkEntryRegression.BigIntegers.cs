@@ -81,14 +81,14 @@ internal static partial class SerializerFrameworkEntryRegression
                 Require(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics.Where(item => item.Severity == DiagnosticSeverity.Error)));
             }
         }
-        VerifyBinaryBigIntegerWriteBinding(references, parse);
+        VerifyBinaryBigIntegerBinding(references, parse);
         Console.WriteLine("Passed BigInteger binary/JSON roots and graphs, four modes and retained/fresh runtime API changes.");
     }
 
-    /// <summary>Checks that the shared and direct writers can fall back without a framework span API.</summary>
+    /// <summary>Checks that binary entry points bind to the referenced reader cursor and framework span APIs.</summary>
     /// <param name="references">The modern framework and runtime references.</param>
     /// <param name="parse">The modern compiler's parse options.</param>
-    private static void VerifyBinaryBigIntegerWriteBinding(MetadataReference[] references, CSharpParseOptions parse)
+    private static void VerifyBinaryBigIntegerBinding(MetadataReference[] references, CSharpParseOptions parse)
     {
         const string source = """
             using System.Numerics;
@@ -97,6 +97,7 @@ internal static partial class SerializerFrameworkEntryRegression
             public static class BinaryBigIntegerCalls
             {
                 public static byte[] Allocate(BigInteger value) => LuminPackSerializer.Serialize(value);
+                public static BigInteger Read(byte[] bytes) => LuminPackSerializer.Deserialize<BigInteger>(bytes);
                 public static void Append(ref LuminPackWriter output, BigInteger value) =>
                     LuminPackSerializer.Serialize<BigInteger>(ref output, in value);
             }
@@ -109,19 +110,24 @@ internal static partial class SerializerFrameworkEntryRegression
             FrameworkRuntimeMetadata.WithoutMethods(original.Display!, "BigInteger.TryWriteBytes"),
             filePath: "NumericsWithoutBigIntegerSpan.dll");
         var fallback = baseCompilation.ReplaceReference(original, withoutSpan);
+        string core = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
+        var portable = baseCompilation.ReplaceReference(references.Single(reference => reference.Display == core),
+            MetadataReference.CreateFromFile(Path.GetFullPath("src/LuminPack.Core/bin/Release/netstandard2.1/LuminPack.Core.dll")));
         GeneratorDriver Fresh() => CSharpGeneratorDriver.Create(
             [new ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator().AsSourceGenerator()], parseOptions: parse);
         var driver = Fresh();
-        foreach (var compilation in new[] { baseCompilation, fallback, baseCompilation })
+        foreach (var compilation in new[] { baseCompilation, fallback, portable, baseCompilation })
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
-            bool span = ReferenceEquals(compilation, baseCompilation);
+            bool span = !ReferenceEquals(compilation, fallback);
             var files = Trees(driver);
             Require(files.SequenceEqual(Trees(Fresh().RunGenerators(compilation))),
                 "A BigInteger span factory reference change retained stale output.");
             Require(files.Any(text => text.Contains("value.TryWriteBytes(", StringComparison.Ordinal)) == span &&
                 files.Any(text => text.Contains("var payload = value.ToByteArray();", StringComparison.Ordinal)) == !span,
                 "BigInteger binary writing ignored the actual framework reference.");
+            Require(files.Any(text => text.Contains("var payload = reader.Buffer.Slice(reader.Position, length);", StringComparison.Ordinal)) ==
+                ReferenceEquals(compilation, portable), "BigInteger binary reading ignored the referenced reader cursor.");
             using var pe = new MemoryStream();
             var emitted = output.Emit(pe);
             Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error) && emitted.Success,
