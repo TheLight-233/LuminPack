@@ -546,6 +546,17 @@ internal static class FormatterRuntimeTraits
                 SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, bits)) == true;
     }
 
+    /// <summary>Checks the optional factory for empty lookups.</summary>
+    /// <param name="compilation">The consuming compilation and runtime references.</param>
+    /// <returns>Whether the complete factory signature is available.</returns>
+    internal static bool CanCreateEmptyLookup(Compilation compilation)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Utility.LuminPackLookup`2");
+        return owner is { DeclaredAccessibility: Accessibility.Public } && owner.GetMembers("CreateEmpty").OfType<IMethodSymbol>().Any(method =>
+            method is { IsStatic: true, Arity: 0, DeclaredAccessibility: Accessibility.Public, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
+            method.Parameters.Length == 0 && SymbolEqualityComparer.Default.Equals(method.ReturnType, owner));
+    }
+
     /// <summary>Checks the optional factory for lookups with a null key.</summary>
     /// <param name="compilation">The consuming compilation and runtime references.</param>
     /// <returns>Whether the complete factory signature is available.</returns>

@@ -237,13 +237,26 @@ internal static class GroupingOwnerFile
                 w.Line("return;");
                 w.Close();
                 w.Blank();
+                bool createEmpty = set.FindFormatter(declared)?.Supports("CreateEmptyLookup") == true;
+                if (createEmpty)
+                {
+                    w.Line("if (length == 0)");
+                    w.Open();
+                    w.Line("value = " + ownedLookup + ".CreateEmpty();");
+                    w.Line("return;");
+                    w.Close();
+                    w.Blank();
+                }
                 // Null grouping records count toward the wire length. Bound the initial reservation even when
                 // the declared groups fit in the remaining input.
                 w.Line("var dict = new global::System.Collections.Generic.Dictionary<" + key + ", " + grouping + ">(global::System.Math.Min(length, 64));");
                 if (supportsNullKey)
                     DeclareNullGroup(w, grouping);
-                w.Line("if (length != 0)");
-                w.Open();
+                if (!createEmpty)
+                {
+                    w.Line("if (length != 0)");
+                    w.Open();
+                }
                 w.Line("int index = 0;");
                 w.Line("do");
                 w.Open();
@@ -260,7 +273,8 @@ internal static class GroupingOwnerFile
                     w.Indented(() => AddGroup(w, supportsNullKey));
                 w.Close();
                 w.Line("while (++index < length);");
-                w.Close();
+                if (!createEmpty)
+                    w.Close();
                 PublishLookup(w, ownedLookup, supportsNullKey);
             },
             (w, c) =>

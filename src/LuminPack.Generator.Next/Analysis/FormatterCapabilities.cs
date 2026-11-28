@@ -313,6 +313,8 @@ internal static class FormatterCapabilities
             (!named.TypeArguments[0].IsValueType || named.TypeArguments[0] is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }) &&
             FormatterRuntimeTraits.CanCreateLookupWithNullKey(compilation))
             result.Add("CreateLookupWithNullKey");
+        if (definition == "System.Linq.ILookup" && FormatterRuntimeTraits.CanCreateEmptyLookup(compilation))
+            result.Add("CreateEmptyLookup");
 
         if (definition == "System.Collections.Generic.HashSet")
         {

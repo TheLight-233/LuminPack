@@ -50,6 +50,18 @@ public sealed class LuminPackLookup<TKey, TElement> : ILookup<TKey, TElement>
         this.groupings = groupings;
     }
 
+    /// <summary>Creates an independent empty lookup over shared, read-only empty storage.</summary>
+    /// <returns>A new lookup with no groups.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static LuminPackLookup<TKey, TElement> CreateEmpty() => new(EmptyStorage.Groups);
+
+    /// <summary>Holds the empty dictionary only for lookups created without groups.</summary>
+    private static class EmptyStorage
+    {
+        /// <summary>The dictionary is never populated or exposed.</summary>
+        internal static readonly Dictionary<TKey, IGrouping<TKey, TElement>> Groups = new();
+    }
+
     /// <summary>Gets or sets the value associated with the supplied index or key.</summary>
     /// <param name="key">The key used to identify the entry.</param>
     public IEnumerable<TElement> this[TKey key] => key is not null && groupings.TryGetValue(key, out var value) ? value : Enumerable.Empty<TElement>();

@@ -38,6 +38,20 @@ internal static partial class SerializerImmutableListWriteRegression
                     LuminPackSerializer.Deserialize(encoded,ref decoded);
                     if(decoded.Count!=2||!decoded[0].SequenceEqual(new[]{2,4})||!decoded[1].SequenceEqual(new[]{1,3}))
                         throw new Exception("Lookup-only grouping capture changed element order.");
+                    CheckEmptyLookup();
+                }
+                private static void CheckEmptyLookup()
+                {
+                    ILookup<string,int> empty = Array.Empty<string>().ToLookup(static key => key, static key => key.Length);
+                    byte[] wire = LuminPackSerializer.Serialize(empty);
+                    ILookup<string,int> first = null;
+                    ILookup<string,int> second = new[] { "key" }.ToLookup(static key => key, static key => key.Length);
+                    if (LuminPackSerializer.Deserialize(wire, ref first) != wire.Length ||
+                        LuminPackSerializer.Deserialize(wire, ref second) != wire.Length ||
+                        first is not LuminPackLookup<string,int> lookup || second is not LuminPackLookup<string,int> ||
+                        ReferenceEquals(first, second) || first.Count != 0 || second.Count != 0 ||
+                        first.Contains("key") || first["key"].Any() || first.Any() || lookup.GetEntryEnumerator().MoveNext())
+                        throw new Exception("Empty lookups changed their identity, storage contract or cursor.");
                 }
                 private static void Check<P>()where P:struct,ILuminPackOptions
                 {
