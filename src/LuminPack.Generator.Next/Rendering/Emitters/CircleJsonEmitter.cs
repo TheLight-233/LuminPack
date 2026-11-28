@@ -436,29 +436,24 @@ internal static class CircleJsonEmitter
     private static void NameTables(PayloadRenderModel model, CodeWriter w, bool reads)
     {
         var members = model.Members;
+        var names = AcceptedNames(model).ToArray();
         foreach (bool utf8 in new[] { true, false })
         {
             w.Line("internal static class " + (utf8 ? "Utf8" : "Utf16"));
             w.Open();
-            foreach (var item in MemberNames(model))
-                WriteName(item.Name, item.Member);
-            WriteName("$id", IdName);
-            WriteName("$ref", ReferenceName);
-            if (model.SequenceBase != null)
-                WriteName("$value", SequenceName);
-
-            void WriteName(string name, string field) => w.Line(utf8
-                ? JsonEmitter.Utf8NameTableEntry(field, name, model.Utf8Literals)
-                : model.Utf8Literals ? JsonEmitter.Utf16NameSpanEntry(field, name) :
-                    "internal static readonly char[] " + field + " = new char[] { " + string.Join(", ", name.Select(item =>
-                    Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(item, true))) + " };");
+            foreach (var name in names)
+                w.Line(utf8
+                    ? JsonEmitter.Utf8NameTableEntry(name.Suffix, name.Utf8, model.Utf8Literals)
+                    : model.Utf8Literals ? JsonEmitter.Utf16NameSpanEntry(name.Suffix, name.Name) :
+                        "internal static readonly char[] " + name.Suffix + " = new char[] { " + string.Join(", ", name.Name.Select(item =>
+                            Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(item, true))) + " };");
             w.Close();
             w.Blank();
         }
         w.Suppressed = !reads;
         foreach (bool utf8 in new[] { true, false })
         {
-            Lookup(model, w, utf8);
+            Lookup(w, names, utf8);
             w.Blank();
         }
         string reader = w.A("LuminPackJsonReader");
@@ -492,40 +487,39 @@ internal static class CircleJsonEmitter
         w.Suppressed = false;
     }
 
-    /// <summary>Returns each current name and the read-only old names for a version-tolerant member.</summary>
+    /// <summary>Returns each current name, former name and reference field in lookup order.</summary>
     /// <param name="model">The modeled members and their version aliases.</param>
     /// <returns>The property names and their table identifiers and member slots.</returns>
-    private static IEnumerable<(string Name, int Index, string Member)> MemberNames(PayloadRenderModel model)
+    private static IEnumerable<JsonNames.AcceptedName> AcceptedNames(PayloadRenderModel model)
     {
         int alias = 0;
         for (int index = 0; index < model.Members.Length; index++)
         {
             RenderMember member = model.Members[index];
-            yield return (member.Name, index, Member(member));
+            yield return new JsonNames.AcceptedName(member.Name, index, Member(member));
             if (model.Version != null)
                 foreach (string name in model.Version.OldNames[index])
-                    yield return (name, index, "_luminOld" + (alias++).ToString(CultureInfo.InvariantCulture));
+                    yield return new JsonNames.AcceptedName(name, index, "_luminOld" + (alias++).ToString(CultureInfo.InvariantCulture));
         }
+        yield return new JsonNames.AcceptedName("$id", -2, IdName);
+        yield return new JsonNames.AcceptedName("$ref", -3, ReferenceName);
+        if (model.SequenceBase != null)
+            yield return new JsonNames.AcceptedName("$value", -4, SequenceName);
     }
 
     /// <summary>Writes a length switch for small tables or sparse length buckets, otherwise a hash switch.</summary>
-    /// <param name="model">The normalized model for this contract.</param>
     /// <param name="w">The generated source writer.</param>
+    /// <param name="names">The accepted names shared with the name tables.</param>
     /// <param name="utf8">Whether to enable utf8 for this operation.</param>
-    private static void Lookup(PayloadRenderModel model, CodeWriter w, bool utf8)
+    private static void Lookup(CodeWriter w, JsonNames.AcceptedName[] names, bool utf8)
     {
         if (w.Suppressed)
             return;
 
-        var names = MemberNames(model)
-            .Concat(new[] { (Name: "$id", Index: -2, Member: IdName), (Name: "$ref", Index: -3, Member: ReferenceName) });
-        if (model.SequenceBase != null)
-            names = names.Append((Name: "$value", Index: -4, Member: SequenceName));
-        var candidates = names.Select(item => (item.Name, item.Index, Table: (utf8 ? "Utf8." : "Utf16.") + item.Member));
         string element = utf8 ? "byte" : "char";
         w.Line("internal static int GetJsonPropertyIndex" + (utf8 ? "Utf8" : "Utf16") + "(global::System.ReadOnlySpan<" + element + "> name)");
         w.Open();
-        JsonNames.WriteLookupSwitch(w, candidates, utf8, tabbedReturn: true);
+        JsonNames.WriteLookupSwitch(w, names, utf8, tabbedReturn: true);
         w.Blank();
         w.Line("return -1;");
         w.Close();

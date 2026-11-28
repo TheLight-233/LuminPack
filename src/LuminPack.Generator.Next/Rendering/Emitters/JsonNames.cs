@@ -10,6 +10,21 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Emitters;
 /// and the hash are part of the generated lookup, so they must remain identical across generators.</remarks>
 internal static class JsonNames
 {
+    /// <summary>Keeps a name's serialized bytes and table location for one rendered JSON file.</summary>
+    internal readonly struct AcceptedName(string name, int index, string suffix, bool separateTable = false)
+    {
+        internal readonly string Name = name;
+        internal readonly int Index = index;
+        internal readonly string Suffix = suffix;
+        internal readonly byte[] Utf8 = Encoding.UTF8.GetBytes(name);
+
+        /// <summary>Spells the name table used by the selected lookup.</summary>
+        /// <param name="utf8">Whether the lookup receives UTF-8 bytes.</param>
+        /// <returns>The table member holding this name.</returns>
+        internal string Table(bool utf8) =>
+            (separateTable ? "LuminPackOldNames." : "") + (utf8 ? "Utf8." : "Utf16.") + Suffix;
+    }
+
     /// <summary>Spells a member's table suffix, keeping a leading <c>U_</c> from colliding with the UTF-8 prefix.</summary>
     /// <param name="name">The member name.</param>
     /// <returns>The table suffix.</returns>
@@ -19,17 +34,15 @@ internal static class JsonNames
 
     /// <summary>Groups accepted names and writes the unordered lookup switch in their original order.</summary>
     /// <param name="writer">The generated source writer.</param>
-    /// <param name="candidates">Current names, followed by their aliases and any reference metadata.</param>
+    /// <param name="names">The accepted names in their original dispatch order.</param>
     /// <param name="utf8">Whether the input span contains UTF-8 bytes.</param>
     /// <param name="tabbedReturn">Whether to preserve the reference lookup's tab in nested return lines.</param>
-    internal static void WriteLookupSwitch(CodeWriter writer, IEnumerable<(string Name, int Index, string Table)> candidates,
+    internal static void WriteLookupSwitch(CodeWriter writer, AcceptedName[] names,
         bool utf8, bool tabbedReturn = false)
     {
-        var names = candidates.Select(item => (item.Name, item.Index, item.Table,
-            Bytes: utf8 ? Encoding.UTF8.GetBytes(item.Name) : null)).ToArray();
-        bool small = names.Length <= 8 || JsonNameDispatch.HasSmallBuckets(names.Select(item => item.Bytes?.Length ?? item.Name.Length));
-        var groups = names.GroupBy(item => small ? (ulong)(item.Bytes?.Length ?? item.Name.Length)
-            : item.Bytes is { } bytes ? ComputeUtf8BytesHash(bytes) : ComputeUtf16Hash(item.Name));
+        bool small = names.Length <= 8 || JsonNameDispatch.HasSmallBuckets(names.Select(item => utf8 ? item.Utf8.Length : item.Name.Length));
+        var groups = names.GroupBy(item => small ? (ulong)(utf8 ? item.Utf8.Length : item.Name.Length)
+            : utf8 ? ComputeUtf8BytesHash(item.Utf8) : ComputeUtf16Hash(item.Name));
         writer.Line(small ? "switch (name.Length)" : "switch (" + JsonNameDispatch.HashExpression(utf8) + ")");
         writer.Open();
         foreach (var group in groups)
@@ -39,7 +52,7 @@ internal static class JsonNames
             {
                 foreach (var item in group)
                 {
-                    string condition = JsonNameComparison.Condition(utf8, item.Name, item.Bytes, item.Table);
+                    string condition = JsonNameComparison.Condition(utf8, item.Name, item.Utf8, item.Table(utf8));
                     writer.Line("if (" + condition + ")");
                     string result = "return " + item.Index.ToString(CultureInfo.InvariantCulture) + ";";
                     if (tabbedReturn)

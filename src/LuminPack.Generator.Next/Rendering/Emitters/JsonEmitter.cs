@@ -428,18 +428,6 @@ internal static class JsonEmitter
         return body;
     }
 
-    /// <summary>Lists the former names of the members, in member order, as the original name tables number them.</summary>
-    /// <param name="model">The normalized model for this contract.</param>
-    /// <returns>The resulting <c>IEnumerable&lt;(string Name, int Index, string Suffix)&gt;</c>.</returns>
-    private static IEnumerable<(string Name, int Index, string Suffix)> OldNames(PayloadRenderModel model)
-    {
-        if (model.Version == null)
-            yield break;
-        for (int index = 0; index < model.Members.Length; index++)
-            for (int alias = 0; alias < model.Version.OldNames[index].Length; alias++)
-                yield return (model.Version.OldNames[index][alias], index, "Alias_" + index.ToString(CultureInfo.InvariantCulture) + "_" + alias.ToString(CultureInfo.InvariantCulture));
-    }
-
     /// <summary>The reused value's member access: a struct read through its selected constructor reaches it without the
     /// null-forgiving operator.</summary>
     /// <param name="model">The normalized model for this contract.</param>
@@ -944,21 +932,25 @@ internal static class JsonEmitter
     private static void NameTables(PayloadRenderModel model, CodeWriter w, bool reads)
     {
         var members = model.Members;
+        var names = AcceptedNames(model);
         string method = w.MethodImpl("AggressiveInlining");
         // A memberless record has no name tables at all.
         if (members.Length != 0)
         {
             w.Line("internal static class Utf8");
             w.Open();
-            foreach (var member in members)
-                w.Line(Utf8NameTableEntry(Member(member), member.Name, model.Utf8Literals));
+            for (int index = 0; index < members.Length; index++)
+                w.Line(Utf8NameTableEntry(names[index].Suffix, names[index].Utf8, model.Utf8Literals));
             w.Close();
             w.Blank();
             w.Line("internal static class Utf16");
             w.Open();
-            foreach (var member in members)
-                w.Line(model.Utf8Literals ? Utf16NameSpanEntry(Member(member), member.Name) :
-                    "internal static readonly char[] " + Member(member) + " = new char[] { " + string.Join(", ", member.Name.Select(item => "'" + item + "'")) + " };");
+            for (int index = 0; index < members.Length; index++)
+            {
+                var name = names[index];
+                w.Line(model.Utf8Literals ? Utf16NameSpanEntry(name.Suffix, name.Name) :
+                    "internal static readonly char[] " + name.Suffix + " = new char[] { " + string.Join(", ", name.Name.Select(item => "'" + item + "'")) + " };");
+            }
             w.Close();
             w.Blank();
         }
@@ -971,24 +963,24 @@ internal static class JsonEmitter
             w.Open();
             for (int index = 0; index < members.Length; index++)
             {
+                var name = names[index];
                 if (utf8 && !model.Utf8Literals)
                 {
                     // Without UTF-8 string literals the heads are arrays of the punctuation and the name's bytes.
                     string first = index == 0 ? "'{'" : "','";
-                    w.Line("internal static readonly byte[] " + Member(members[index]) + " = new byte[] { (byte)" + first + ", (byte)'\"', " +
-                        string.Join(", ", Encoding.UTF8.GetBytes(members[index].Name).Select(item => item.ToString(CultureInfo.InvariantCulture))) + ", (byte)'\"', (byte)':' };");
+                    w.Line("internal static readonly byte[] " + name.Suffix + " = new byte[] { (byte)" + first + ", (byte)'\"', " +
+                        string.Join(", ", name.Utf8.Select(item => item.ToString(CultureInfo.InvariantCulture))) + ", (byte)'\"', (byte)':' };");
                     continue;
                 }
                 string literal = SymbolDisplay.FormatLiteral(Head(model, index), true);
                 // The publication layout expands an attributed accessor written on the head's line.
-                w.Line("internal static global::System.ReadOnlySpan<" + (utf8 ? "byte" : "char") + "> " + Member(members[index]) + " {" + method);
+                w.Line("internal static global::System.ReadOnlySpan<" + (utf8 ? "byte" : "char") + "> " + name.Suffix + " {" + method);
                 w.Line("get => " + (utf8 ? literal + "u8" : "global::System.MemoryExtensions.AsSpan(" + literal + ")") + "; }");
             }
             w.Close();
             w.Blank();
         }
-        var oldNames = OldNames(model).ToArray();
-        if (oldNames.Length != 0)
+        if (names.Length > members.Length)
         {
             // Former member names, which reads accept beside the current names.
             w.Line("internal static class LuminPackOldNames");
@@ -997,11 +989,14 @@ internal static class JsonEmitter
             {
                 w.Line("internal static class " + (utf8 ? "Utf8" : "Utf16"));
                 w.Open();
-                foreach (var alias in oldNames)
+                for (int index = members.Length; index < names.Length; index++)
+                {
+                    var alias = names[index];
                     w.Line(utf8
-                        ? Utf8NameTableEntry(alias.Suffix, alias.Name, model.Utf8Literals)
+                        ? Utf8NameTableEntry(alias.Suffix, alias.Utf8, model.Utf8Literals)
                         : model.Utf8Literals ? Utf16NameSpanEntry(alias.Suffix, alias.Name) :
                             "internal static readonly char[] " + alias.Suffix + " = new char[] { " + string.Join(", ", alias.Name.Select(c => "(char)" + ((int)c).ToString(CultureInfo.InvariantCulture))) + " };");
+                }
                 w.Close();
                 if (utf8)
                     w.Blank();
@@ -1012,7 +1007,7 @@ internal static class JsonEmitter
         w.Suppressed = !reads;
         foreach (bool utf8 in new[] { true, false })
         {
-            Lookup(model, w, utf8);
+            Lookup(model, w, names, utf8);
             w.Blank();
         }
         string reader = w.A("LuminPackJsonReader");
@@ -1046,8 +1041,8 @@ internal static class JsonEmitter
         for (int index = 0; index < members.Length; index++)
         {
             body.Add("case " + index.ToString(CultureInfo.InvariantCulture) + ":");
-            body.Add("\t" + utf8Local + " = Utf8." + Member(members[index]) + ";");
-            body.Add("\t" + utf16Local + " = Utf16." + Member(members[index]) + ";");
+            body.Add("\t" + utf8Local + " = Utf8." + names[index].Suffix + ";");
+            body.Add("\t" + utf16Local + " = Utf16." + names[index].Suffix + ";");
             body.Add("\tbreak;");
         }
         body.Add("default:");
@@ -1061,17 +1056,47 @@ internal static class JsonEmitter
         w.Suppressed = false;
     }
 
+    /// <summary>Collects the current and former names in lookup order for the tables and comparison switches.</summary>
+    /// <param name="model">The model whose JSON names are rendered.</param>
+    /// <returns>Independently encoded names for this rendered source.</returns>
+    private static JsonNames.AcceptedName[] AcceptedNames(PayloadRenderModel model)
+    {
+        var members = model.Members;
+        var oldNames = model.Version?.OldNames;
+        int count = members.Length;
+        if (oldNames != null)
+            for (int index = 0; index < members.Length; index++)
+                count += oldNames[index].Length;
+        if (count == 0)
+            return Array.Empty<JsonNames.AcceptedName>();
+
+        var names = new JsonNames.AcceptedName[count];
+        int next = members.Length;
+        for (int index = 0; index < members.Length; index++)
+        {
+            names[index] = new JsonNames.AcceptedName(members[index].Name, index, Member(members[index]));
+            if (oldNames == null || oldNames[index].Length == 0)
+                continue;
+
+            string stem = "Alias_" + index.ToString(CultureInfo.InvariantCulture) + "_";
+            for (int alias = 0; alias < oldNames[index].Length; alias++)
+                names[next++] = new JsonNames.AcceptedName(oldNames[index][alias], index,
+                    stem + alias.ToString(CultureInfo.InvariantCulture), separateTable: true);
+        }
+        return names;
+    }
+
     /// <summary>Spells one UTF-8 name constant with the same encoded contents on every target.</summary>
     /// <param name="field">The generated table member identifier.</param>
-    /// <param name="name">The property name or accepted alias.</param>
+    /// <param name="nameBytes">The UTF-8 bytes of the property name or accepted alias.</param>
     /// <param name="span">Whether the consumer uses the modern literal representation.</param>
     /// <returns>The complete declaration of the name.</returns>
-    internal static string Utf8NameTableEntry(string field, string name, bool span)
+    internal static string Utf8NameTableEntry(string field, byte[] nameBytes, bool span)
     {
         string declaration = span
             ? "internal static global::System.ReadOnlySpan<byte> " + field + " =>"
             : "internal static readonly byte[] " + field + " =";
-        string bytes = string.Join(", ", Encoding.UTF8.GetBytes(name).Select(value => value.ToString(CultureInfo.InvariantCulture)));
+        string bytes = string.Join(", ", nameBytes.Select(value => value.ToString(CultureInfo.InvariantCulture)));
         return declaration + " new byte[] { " + bytes + " };";
     }
 
@@ -1086,8 +1111,9 @@ internal static class JsonEmitter
     /// <summary>Writes a length switch for small tables or sparse length buckets, otherwise a hash switch.</summary>
     /// <param name="model">The normalized model for this contract.</param>
     /// <param name="w">The generated source writer.</param>
+    /// <param name="names">The accepted names shared with the name tables.</param>
     /// <param name="utf8">Whether to enable utf8 for this operation.</param>
-    private static void Lookup(PayloadRenderModel model, CodeWriter w, bool utf8)
+    private static void Lookup(PayloadRenderModel model, CodeWriter w, JsonNames.AcceptedName[] names, bool utf8)
     {
         if (w.Suppressed)
             return;
@@ -1106,10 +1132,7 @@ internal static class JsonEmitter
         }
         if (members.Length != 0)
         {
-            // Former names follow the members as extra candidates of the same lookup.
-            var candidates = members.Select((member, index) => (Name: member.Name, Index: index, Table: (utf8 ? "Utf8." : "Utf16.") + Member(member)))
-                .Concat(OldNames(model).Select(alias => (alias.Name, alias.Index, Table: "LuminPackOldNames." + (utf8 ? "Utf8." : "Utf16.") + alias.Suffix)));
-            JsonNames.WriteLookupSwitch(w, candidates, utf8);
+            JsonNames.WriteLookupSwitch(w, names, utf8);
             w.Blank();
         }
         w.Line("return -1;");
