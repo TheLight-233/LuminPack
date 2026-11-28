@@ -56,6 +56,8 @@ internal static class GroupingOwnerFile
                     FormatterElementEmitter.Write(w, set, set.FindFormatter(key) ?? new FormatterModel(key, FormatterDefinitions.Scalar, raw: GenericIdentity.IsRaw(key)), "key");
                     if (capture && set.FindFormatter(element) is { } elementModel)
                         WriteFrameworkGrouping(w, c, set, elementModel);
+                    if (contract?.Supports("DirectGroupingStorage") == true && GenericIdentity.IsRaw(element))
+                        WriteOwnedBinaryElements(w, ownedGrouping, element);
                     w.Line(Sequence(element) + " elements = value;");
                     w.Line(sequence + ".Write<" + c.Profile + ">(ref writer, in elements);");
                 },
@@ -93,6 +95,11 @@ internal static class GroupingOwnerFile
                     w.Line(keyOwner + ".Write<" + c.Profile + ">(ref writer, key);");
                     w.Line("writer.WritePropertyName<" + c.Profile + ">(\"Elements\");");
                     w.Line(Sequence(element) + " elements = value;");
+                    if (contract?.Supports("DirectGroupingStorage") == true)
+                    {
+                        w.Line("if (value is " + ownedGrouping + " ownedGrouping)");
+                        w.Indented(() => w.Line("elements = ownedGrouping.GetDirectStorage() ?? value;"));
+                    }
                     w.Line(sequence + ".Write<" + c.Profile + ">(ref writer, in elements);");
                     w.Line("writer.WriteObjectEnd<" + c.Profile + ">();");
                 },
@@ -144,6 +151,47 @@ internal static class GroupingOwnerFile
         return LookupOwner(set, operations, shortName, declared, grouping, groupingOwner, ownedLookup, key,
             contract?.Supports("CreateLookupWithNullKey") == true,
             contract?.Supports("EnumerateLookupEntries") == true);
+    }
+
+    /// <summary>Writes a grouping's exact raw array or list through the original counted enumeration.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="ownedGrouping">The sealed grouping type that defines the public enumerable.</param>
+    /// <param name="element">The scalar element spelling.</param>
+    private static void WriteOwnedBinaryElements(CodeWriter w, string ownedGrouping, string element)
+    {
+        string list = "global::System.Collections.Generic.List<" + element + ">";
+        w.Line("if (value is " + ownedGrouping + " ownedGrouping)");
+        w.Open();
+        w.Line("var storage = ownedGrouping.GetDirectStorage();");
+        w.Line("if (storage is " + element + "[] array)");
+        w.Open();
+        w.Line("WriteArrayElements(ref writer, array);");
+        w.Line("return;");
+        w.Close();
+        w.Line("if (storage is " + list + " list)");
+        w.Open();
+        w.Line("WriteListElements(ref writer, list);");
+        w.Line("return;");
+        w.Close();
+        w.Close();
+        WriteLoop("WriteArrayElements", element + "[]");
+        WriteLoop("WriteListElements", list);
+
+        void WriteLoop(string name, string type)
+        {
+            // Keep the interface writer's reservation, per-item checks and state publication order.
+            w.Line(w.MethodImpl("NoInlining"));
+            w.Line("static void " + name + "(scoped ref global::LuminPack.Core.LuminPackWriter writer, " + type + " ownedElements)");
+            w.Open();
+            w.Line("global::LuminPack.Core.LuminPackWriter operationState = default;");
+            w.Line("writer.CopyTo(ref operationState);");
+            var lines = new System.Collections.Generic.List<string>();
+            InterfaceTraversal.Counted(lines, element, "ownedElements");
+            foreach (string line in lines)
+                w.Line(line);
+            w.Line("operationState.CopyTo(ref writer);");
+            w.Close();
+        }
     }
 
     /// <summary>Copies framework grouping elements once and writes their existing sequence representation.</summary>

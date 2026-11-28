@@ -586,6 +586,26 @@ internal static class FormatterRuntimeTraits
                 SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, bits)) == true;
     }
 
+    /// <summary>Checks the optional exact sequence accessor on the sealed runtime grouping.</summary>
+    /// <param name="compilation">The consuming compilation and runtime references.</param>
+    /// <returns>Whether the complete grouping accessor signature is available.</returns>
+    internal static bool HasDirectGroupingStorage(Compilation compilation)
+    {
+        var grouping = compilation.GetTypeByMetadataName("LuminPack.Utility.LuminPackGrouping`2");
+        var sequence = compilation.GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1");
+        var contract = compilation.GetTypeByMetadataName("System.Linq.IGrouping`2");
+        if (grouping is not { TypeKind: TypeKind.Class, IsSealed: true, DeclaredAccessibility: Accessibility.Public } ||
+            sequence is null || contract is null)
+            return false;
+
+        var groupingType = contract.Construct(grouping.TypeParameters[0], grouping.TypeParameters[1]);
+        var elements = sequence.Construct(grouping.TypeParameters[1]);
+        return grouping.AllInterfaces.Any(type => SymbolEqualityComparer.Default.Equals(type, groupingType)) &&
+            grouping.GetMembers("GetDirectStorage").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: false, DeclaredAccessibility: Accessibility.Public, Arity: 0, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
+                method.Parameters.Length == 0 && SymbolEqualityComparer.Default.Equals(method.ReturnType, elements));
+    }
+
     /// <summary>Checks the optional unboxed enumerator for a sealed runtime lookup.</summary>
     /// <param name="compilation">The consuming compilation and runtime references.</param>
     /// <returns>Whether the complete enumerator signature is available.</returns>

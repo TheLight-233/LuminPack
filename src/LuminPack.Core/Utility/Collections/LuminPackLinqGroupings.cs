@@ -26,6 +26,15 @@ public sealed class LuminPackGrouping<TKey, TElement> : IGrouping<TKey, TElement
     /// <summary>Gets the same sequence used by the public enumerator.</summary>
     internal IEnumerable<TElement> Elements => elements;
 
+    /// <summary>Returns the original exact array or list used by the public enumerator.</summary>
+    /// <returns>The array or list, or null when the supplied sequence owns its traversal.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public IEnumerable<TElement>? GetDirectStorage()
+    {
+        var type = elements?.GetType();
+        return type == typeof(TElement[]) || type == typeof(List<TElement>) ? elements : null;
+    }
+
     /// <summary>Creates an enumerator over the entries in this collection.</summary>
     /// <returns>The result of the operation.</returns>
     public IEnumerator<TElement> GetEnumerator() => elements.GetEnumerator();

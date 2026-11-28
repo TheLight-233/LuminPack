@@ -85,6 +85,44 @@ internal static partial class SerializerImmutableListWriteRegression
                         if(json)LuminPackSerializer.DeserializeJson<LinqEnvelope, P>(output.GetSpan(),ref envelope);else LuminPackSerializer.Deserialize<LinqEnvelope, P>(output.GetSpan(),ref envelope);
                         if(envelope.Tail!=137||!envelope.Group.SequenceEqual(items)||!envelope.Lookup["key"].SequenceEqual(items))throw new Exception("Nested LINQ dependencies changed.");
                     }
+                    CheckOwnedGrouping<P>(group,output);
+                }
+                private static void CheckOwnedGrouping<P>(IGrouping<string,int> source,LuminBufferWriter output)
+                    where P:struct,ILuminPackOptions
+                {
+                    foreach(bool jsonSource in new[]{false,true})
+                    {
+                        output.ResetWrittenCount();
+                        WriteGrouping<P>(source,output,jsonSource);
+                        IGrouping<string,int> restored=null;
+                        if(jsonSource)LuminPackSerializer.DeserializeJson<IGrouping<string,int>,P>(output.GetSpan(),ref restored);
+                        else LuminPackSerializer.Deserialize<IGrouping<string,int>,P>(output.GetSpan(),ref restored);
+                        foreach(bool json in new[]{false,true})
+                        {
+                            output.ResetWrittenCount();
+                            WriteGrouping<P>(source,output,json);
+                            byte[] wire=output.GetSpan().ToArray();
+                            for(int i=0;i<24;i++)
+                            {
+                                output.ResetWrittenCount();
+                                WriteGrouping<P>(restored,output,json);
+                            }
+                            long start=GC.GetAllocatedBytesForCurrentThread();
+                            for(int i=0;i<24;i++)
+                            {
+                                output.ResetWrittenCount();
+                                WriteGrouping<P>(restored,output,json);
+                            }
+                            if(GC.GetAllocatedBytesForCurrentThread()!=start||!output.GetSpan().SequenceEqual(wire))
+                                throw new Exception("Owned grouping traversal allocated or changed the wire.");
+                        }
+                    }
+                }
+                private static void WriteGrouping<P>(IGrouping<string,int> group,LuminBufferWriter output,bool json)
+                    where P:struct,ILuminPackOptions
+                {
+                    if(json)LuminPackSerializer.SerializeJson<IGrouping<string,int>,P>(group,output);
+                    else LuminPackSerializer.Serialize<IGrouping<string,int>,P>(group,output);
                 }
                 private static void WriteEmptyLookup<P>(LuminBufferWriter output, ILookup<string,int> empty, bool json)
                     where P:struct,ILuminPackOptions
