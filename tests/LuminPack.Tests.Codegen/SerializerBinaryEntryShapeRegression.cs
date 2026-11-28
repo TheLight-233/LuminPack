@@ -48,6 +48,8 @@ internal static class SerializerBinaryEntryShapeRegression
 
             [LuminPackable] public sealed class PlainGraph { public List<string> Text; public PackedCell? Cell; }
             [LuminPackable] public sealed class ReadBoundaryCell { public int Number; }
+            [LuminPackable, LuminPackOption(UntrustedData = true, MaxInputBytes = 5)]
+            public sealed class LimitedReadCell { public int Number; }
             [LuminPackable] public sealed class NestedRecord { public ReadBoundaryCell Child; }
             [LuminPackable] public sealed class TextReadRoot { public string Text; }
             [LuminPackable] public sealed class WideReadRecord
@@ -216,6 +218,8 @@ internal static class SerializerBinaryEntryShapeRegression
                         LuminPackSerializer.Deserialize<ReadBoundaryCell>(nullObject) is not null)
                         throw new Exception("The ordinary root null marker changed target publication.");
                     CheckNullReadOutlining(nullObject);
+                    CheckFixedReadCursor();
+                    CheckDocumentInputLimit();
                     var version = new VersionGraph { Cells = new List<VersionCell> { new VersionCell { Value = 17 }, new VersionCell { Value = 31 } } };
                     var versionBytes = LuminPackSerializer.Serialize(version);
                     if (LuminPackSerializer.Deserialize<VersionGraph>(versionBytes).Cells[1].Value != 31)
@@ -406,6 +410,56 @@ internal static class SerializerBinaryEntryShapeRegression
                         throw new Exception("The outlined root accepted an empty input or changed its target.");
                 }
 
+                private static void CheckFixedReadCursor()
+                {
+                    byte[] record = LuminPackSerializer.Serialize(new ReadBoundaryCell { Number = 149 });
+                    byte[] framed = new byte[1 + record.Length];
+                    record.CopyTo(framed.AsSpan(1));
+                    for (int length = 0; length < record.Length; length++)
+                    {
+                        ReadOnlySpan<byte> truncated = framed.AsSpan(0, 1 + length);
+                        var reader = new LuminPackReader(ref truncated);
+                        reader.Advance(1);
+                        var original = new ReadBoundaryCell { Number = 37 };
+                        var target = original;
+                        bool rejected = false;
+                        try { LuminPackSerializer.Deserialize(ref reader, ref target); }
+                        catch (Exception error) when (error.GetType().Name == "LuminPackException") { rejected = true; }
+                        // A checked, complete object marker may be consumed before the fixed payload check.
+                        if (!rejected || reader.Position < 1 || reader.Position > (length == 0 ? 1 : 2) ||
+                            !ReferenceEquals(target, original) || target.Number != 37)
+                            throw new Exception("A truncated fixed read advanced past the checked prefix or changed its target.");
+                    }
+                }
+
+                private static void CheckDocumentInputLimit()
+                {
+                    byte[] record = LuminPackSerializer.Serialize(new LimitedReadCell { Number = 149 });
+                    var original = new LimitedReadCell { Number = 37 };
+                    var target = original;
+                    if (record.Length != 5 || LuminPackSerializer.Deserialize<LimitedReadCell>(record).Number != 149)
+                        throw new Exception("The document limit rejected a complete record of exactly its maximum size.");
+                    byte[] padded = new byte[record.Length + 1];
+                    record.CopyTo(padded.AsSpan());
+                    RejectOversize(padded);
+                    padded[0] = LuminPackSerializer.Serialize((LimitedReadCell)null)[0];
+                    RejectOversize(padded);
+
+                    void RejectOversize(byte[] input)
+                    {
+                        bool rejected = false;
+                        try { LuminPackSerializer.Deserialize(input, ref target); }
+                        catch (System.IO.InvalidDataException error) when (error.Message.Contains("encoded input limit")) { rejected = true; }
+                        if (!rejected || !ReferenceEquals(target, original) || target.Number != 37)
+                            throw new Exception("The span limit did not precede decoding or null handling.");
+                        rejected = false;
+                        try { LuminPackSerializer.Deserialize<LimitedReadCell>(input); }
+                        catch (System.IO.InvalidDataException error) when (error.Message.Contains("encoded input limit")) { rejected = true; }
+                        if (!rejected)
+                            throw new Exception("The return-value span read bypassed the document limit.");
+                    }
+                }
+
                 private static void CheckFixedArray(LuminBufferWriter buffer)
                 {
                     foreach (var items in new[] {
@@ -537,7 +591,7 @@ internal static class SerializerBinaryEntryShapeRegression
             throw new InvalidOperationException("The positional root did not reserve its captured vector and list together.\n" + capturedRoot);
         static string? Operation(InvocationExpressionSyntax call) => (call.Expression as MemberAccessExpressionSyntax)?.Name.Identifier.ValueText;
         var methods = declarations.Where(method => method.Identifier.ValueText.StartsWith("LuminIntercept_", StringComparison.Ordinal)).ToArray();
-        VerifyNullReadBoundaries(methods);
+        VerifyNullReadBoundaries(output, methods);
         var native = methods.Where(method => method.Identifier.ValueText.StartsWith("LuminIntercept_NativeCell_", StringComparison.Ordinal)).ToArray();
         var nativeNullable = methods.Single(method => method.Identifier.ValueText.StartsWith("LuminIntercept_NullableOfNativeCell_", StringComparison.Ordinal) &&
             method.ParameterList.Parameters.Any(parameter => parameter.Type?.ToString() == "LuminBufferWriter") &&
@@ -550,7 +604,7 @@ internal static class SerializerBinaryEntryShapeRegression
             !native.Any(method => method.ToString().Contains("AllocateUninitializedArray<byte>", StringComparison.Ordinal)) ||
             !native.Any(method => method.ToString().Contains("TryBeginFixedRoot", StringComparison.Ordinal)) ||
             !fixedArray.ToString().Contains("WriteFixedRoot(ref destination", StringComparison.Ordinal) ||
-            !plain.ToString().Contains("new LuminPackReader(ref buffer)", StringComparison.Ordinal))
+            !SpanReadBody(output, plain).ToString().Contains("new LuminPackReader(ref buffer)", StringComparison.Ordinal))
             throw new InvalidOperationException("A proven binary root did not select its direct entry.");
         if (!nativeNullable.ToString().Contains("Nullable.GetValueRefOrDefaultRef(in value)", StringComparison.Ordinal) ||
             nativeNullable.ToString().Contains("var record = value", StringComparison.Ordinal))
@@ -572,7 +626,7 @@ internal static class SerializerBinaryEntryShapeRegression
         {
             var stateful = methods.Single(method => method.Identifier.ValueText.StartsWith("LuminIntercept_" + type + "_", StringComparison.Ordinal) &&
                 method.ParameterList.Parameters[0].Type!.ToString() == "ReadOnlySpan<byte>");
-            if (!stateful.ToString().Contains("LuminPackReaderOptionalState.Lease", StringComparison.Ordinal))
+            if (!SpanReadBody(output, stateful).ToString().Contains("LuminPackReaderOptionalState.Lease", StringComparison.Ordinal))
                 throw new InvalidOperationException(type + " lost its binary operation state.");
         }
 
@@ -586,25 +640,50 @@ internal static class SerializerBinaryEntryShapeRegression
     }
 
     /// <summary>Checks where ordinary binary span roots separate the null marker from the main reader.</summary>
+    /// <param name="compilation">The generated compilation, including shared document bodies.</param>
     /// <param name="interceptors">The generated interceptor method declarations.</param>
-    private static void VerifyNullReadBoundaries(MethodDeclarationSyntax[] interceptors)
+    private static void VerifyNullReadBoundaries(Compilation compilation, MethodDeclarationSyntax[] interceptors)
     {
         foreach (var (type, outlined) in new[]
         {
             ("ReadBoundaryCell", false), ("TextReadRoot", false), ("WideReadRecord", true),
-            ("PlainGraph", true), ("UnionReadGraph", true),
+            ("PlainGraph", true), ("UnionReadGraph", true), ("LimitedReadCell", false),
         })
         {
             var reads = interceptors.Where(method => method.Identifier.ValueText.StartsWith("LuminIntercept_" + type + "_", StringComparison.Ordinal) &&
                 method.ParameterList.Parameters[0].Type?.ToString() == "ReadOnlySpan<byte>").ToArray();
-            if (reads.Length == 0 || reads.Any(method => method.DescendantNodes().OfType<LocalFunctionStatementSyntax>()
-                    .Any(local => local.Identifier.ValueText == "ReadNonNull") != outlined))
-                throw new InvalidOperationException(type + " has the wrong binary null read boundary.");
-            if (reads.Any(method => method.DescendantNodes().OfType<InvocationExpressionSyntax>().Count(call =>
-                    call.Expression is MemberAccessExpressionSyntax access && access.Name.Identifier.ValueText == "CheckInput") != 1))
-                throw new InvalidOperationException(type + " did not check the span input limit once.");
+            if (reads.Length == 0)
+                throw new InvalidOperationException(type + " did not emit a binary span read.");
+            foreach (var entry in reads)
+            {
+                var read = SpanReadBody(compilation, entry);
+                if (read.DescendantNodes().OfType<LocalFunctionStatementSyntax>()
+                    .Any(local => local.Identifier.ValueText == "ReadNonNull") != outlined)
+                    throw new InvalidOperationException(type + " has the wrong binary null read boundary.");
+
+                var model = compilation.GetSemanticModel(read.SyntaxTree);
+                var checks = read.DescendantNodes().OfType<InvocationExpressionSyntax>().Where(call =>
+                    call.Expression is MemberAccessExpressionSyntax access && access.Name.Identifier.ValueText == "CheckInput" &&
+                    model.GetSymbolInfo(call).Symbol?.ContainingType.ToDisplayString() == "LuminPack.Security.LuminPackInputPolicy").ToArray();
+                var body = read.ParameterList.Parameters.Count == 1 ? read.DescendantNodes().OfType<LocalFunctionStatementSyntax>()
+                    .Single(local => local.Identifier.ValueText == "ReadValue").Body : read.Body;
+                if (checks.Length != 1 || body?.Statements.FirstOrDefault() is not ExpressionStatementSyntax first ||
+                    first.Expression != checks[0])
+                    throw new InvalidOperationException(type + " did not check the span input limit once before reading.");
+            }
         }
     }
+
+    /// <summary>Follows the compiler-bound shared document call when the interceptor forwards its span reader.</summary>
+    /// <param name="compilation">The generated compilation.</param>
+    /// <param name="entry">The closed span interceptor.</param>
+    /// <returns>The declaration that implements the document boundary.</returns>
+    private static MethodDeclarationSyntax SpanReadBody(Compilation compilation, MethodDeclarationSyntax entry) =>
+        entry.ExpressionBody?.Expression is InvocationExpressionSyntax forwarding &&
+        compilation.GetSemanticModel(entry.SyntaxTree).GetSymbolInfo(forwarding).Symbol is IMethodSymbol target &&
+        target.Name.StartsWith("DocumentDeserializeSpan", StringComparison.Ordinal) &&
+        target.OriginalDefinition.DeclaringSyntaxReferences.Single().GetSyntax() is MethodDeclarationSyntax document
+            ? document : entry;
 
     /// <summary>Checks the inlining flags on the published binary collection bodies themselves.</summary>
     /// <param name="declarations">The generated Next method declarations.</param>
