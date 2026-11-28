@@ -180,13 +180,7 @@ internal static partial class CompactPublication
                     duplicate.Forward = null;
                 }
                 else
-                {
-                    var operation = new Operation(document, method);
-                    // Bound closed owners call shared generic operations by name, so they always keep their declarations.
-                    if (document.Source.Hint.StartsWith(Formatters.GenericFormatterReuse.HintPrefix, StringComparison.Ordinal))
-                        operation.Forward = null;
-                    catalog.Add(key, operation);
-                }
+                    catalog.Add(key, new Operation(document, method));
             }
         // Method groups retain exact ref/in signatures for existing typed delegates.
         foreach (Document document in documents)
@@ -899,7 +893,9 @@ internal static partial class CompactPublication
 
             // The compiler can reference module initializers and interceptors without a direct generated call.
             int attributeLength = method.SignatureStart - method.Start;
-            if (method.Name.StartsWith("LuminIntercept", StringComparison.Ordinal) ||
+            // Bound closed owners also call shared generic operations by name.
+            if (document.Source.Hint.StartsWith(Formatters.GenericFormatterReuse.HintPrefix, StringComparison.Ordinal) ||
+                method.Name.StartsWith("LuminIntercept", StringComparison.Ordinal) ||
                 document.Text.IndexOf("InterceptsLocation", method.Start, attributeLength, StringComparison.Ordinal) >= 0 ||
                 document.Text.IndexOf("ModuleInitializer", method.Start, attributeLength, StringComparison.Ordinal) >= 0)
             {
@@ -907,13 +903,23 @@ internal static partial class CompactPublication
                 return;
             }
 
-            string values = Forward.Target + "(" + string.Join(",", Forward.Arguments) + ")";
+            // Parentheses and argument separators delimit identifiers in the emitted call.
             foreach (string parameter in method.Parameters)
-                if (Occurrences(values, GeneratedText.ParameterName(parameter)) != 1)
+            {
+                string name = GeneratedText.ParameterName(parameter);
+                int count = Occurrences(Forward.Target, name);
+                foreach (string argument in Forward.Arguments)
+                {
+                    count += Occurrences(argument, name);
+                    if (count > 1)
+                        break;
+                }
+                if (count != 1)
                 {
                     Forward = null;
                     break;
                 }
+            }
         }
 
         /// <summary>Compares only the signature and adapter target that can affect another generated file.</summary>
