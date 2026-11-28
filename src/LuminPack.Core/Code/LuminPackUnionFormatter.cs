@@ -9,7 +9,7 @@ namespace LuminPack.Code;
 public static class LuminPackUnionFormatter<TUnion>
 {
     private static readonly LuminPackFormatterTable s_entries = new();
-    private static readonly HashSet<int> s_generatedTags = new();
+    private static HashSet<int> s_generatedTags = new();
 
     private static Dictionary<int, WeakReference<LuminPackFormatterTable.Entry>>? s_tags;
     private static volatile bool s_initialized;
@@ -21,15 +21,41 @@ public static class LuminPackUnionFormatter<TUnion>
     {
         lock (s_entries)
         {
-            foreach (int tag in tags)
+            if (s_tags is null)
             {
-                if (TryGetTag(tag, out _))
-                    LuminPackExceptionHelper.ThrowArgumentException("This Union tag is already registered.");
-                s_generatedTags.Add(tag);
+                foreach (int tag in tags)
+                    s_generatedTags.Add(tag);
             }
+            else if (tags.Length != 0)
+                ReserveAdditionalTags(tags);
             s_initialized = true;
         }
         return true;
+    }
+
+    /// <summary>Checks a batch against existing registrations before publishing any new tag.</summary>
+    /// <param name="tags">The generated tags to reserve while holding the root lock.</param>
+    private static void ReserveAdditionalTags(int[] tags)
+    {
+        HashSet<int>? additions = null;
+        foreach (int tag in tags)
+        {
+            if (s_generatedTags.Contains(tag))
+                continue;
+            if (TryGetTag(tag, out _))
+                LuminPackExceptionHelper.ThrowArgumentException("This Union tag is already registered.");
+            (additions ??= new()).Add(tag);
+        }
+        if (additions is null)
+            return;
+        if (s_generatedTags.Count == 0)
+        {
+            s_generatedTags = additions;
+            return;
+        }
+        s_generatedTags.EnsureCapacity(checked(s_generatedTags.Count + additions.Count));
+        foreach (int tag in additions)
+            s_generatedTags.Add(tag);
     }
 
     /// <summary>Registers the four operations of an additional Union case.</summary>

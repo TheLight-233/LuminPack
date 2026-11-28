@@ -9,6 +9,24 @@ namespace LuminPackUnitTest;
 /// <summary>Checks publication boundaries of externally registered Union operations.</summary>
 public sealed class UnionRegistrationBoundaryTest
 {
+    /// <summary>Checks that a conflict in a reservation batch leaves all earlier tags available.</summary>
+    [Fact]
+    public void ConflictingReservationDoesNotKeepAnEarlierTag()
+    {
+        LuminPackUnionFormatter<RegistrationAuditRoot>.Register<ReservationCase<int>>(500, Write, Read, WriteJson, ReadJson);
+        Assert.True(LuminPackUnionFormatter<RegistrationAuditRoot>.ReserveTags([501]));
+        Assert.Throws<ArgumentException>(() => LuminPackUnionFormatter<RegistrationAuditRoot>.ReserveTags([501, 502, 502, 500]));
+        LuminPackUnionFormatter<RegistrationAuditRoot>.Register<ReservationCase<long>>(502, Write, Read, WriteJson, ReadJson);
+        Assert.True(LuminPackUnionFormatter<RegistrationAuditRoot>.TryGetFormatter(500, out var original));
+        Assert.Equal(500, original.Tag);
+        Assert.True(LuminPackUnionFormatter<RegistrationAuditRoot>.TryGetFormatter(502, out var retried));
+        Assert.Equal(502, retried.Tag);
+        Assert.Throws<ArgumentException>(() =>
+            LuminPackUnionFormatter<RegistrationAuditRoot>.Register<ReservationCase<byte>>(501, Write, Read, WriteJson, ReadJson));
+    }
+
+    private sealed class ReservationCase<T> : RegistrationAuditRoot { }
+
     /// <summary>Rejects invalid registration metadata and preserves the first complete valid entry.</summary>
     [Fact]
     public void InvalidRegistrationsDoNotPublishEntries()
