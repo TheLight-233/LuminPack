@@ -656,7 +656,12 @@ namespace LuminPack.Core
                 chunks[count++] = Div96By1Billion(ref hi, ref mid, ref lo);
             } while (hi != 0);
 
-            int pos = WriteUInt64Quad(dest, ((ulong)mid << 32) | lo);
+            // The last division began with at least 2^64, so the quotient has at least eleven digits.
+            // WriteDecimal supplied the full 29-byte coefficient window.
+            ulong coefficient = ((ulong)mid << 32) | lo;
+            int pos = BitConverter.IsLittleEndian
+                ? WriteWideUInt64(dest, coefficient)
+                : WriteUInt64Quad(dest, coefficient);
             for (int i = count - 1; i >= 0; i--)
             {
                 WriteNineDigits(dest[pos..], chunks[i]);
