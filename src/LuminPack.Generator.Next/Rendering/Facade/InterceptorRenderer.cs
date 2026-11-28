@@ -103,6 +103,7 @@ internal static partial class InterceptorRenderer
         var writer = new StringBuilder();
         var documentBodies = new Dictionary<(SerializerApi Api, EntryShape Shape, bool Measured), string>();
         var documents = strategies == null ? null : new DocumentFormatters(strategies);
+        Dictionary<(string Payload, bool OpenProfile), int>? streamReaders = null;
         int index = 0;
         foreach (var group in calls.Where(call => call.Location.Length != 0).GroupBy(call => (call.Api, call.Payload, call.OpenProfile))
             .OrderBy(group => group.Key.Payload, StringComparer.Ordinal).ThenBy(group => group.Key.Api).ThenBy(group => group.Key.OpenProfile))
@@ -116,8 +117,15 @@ internal static partial class InterceptorRenderer
                 writer.Append("        ").Append(location).Append('\n');
             string profile = call.OpenProfile ? "TLuminProfile" :
                 call.Json && !call.Writes ? root.JsonReadProfile ?? root.DeclaredProfile : root.DeclaredProfile;
+            // The ordinary stream read sorts before the compatibility overload for this payload.
+            int sharedStreamRead = -1;
+            if (call.Api == SerializerApi.DeserializeStream)
+                (streamReaders ??= new()).Add((call.Payload, call.OpenProfile), index);
+            else if (call.Api == SerializerApi.DeserializeStreamValue &&
+                streamReaders != null && streamReaders.TryGetValue((call.Payload, call.OpenProfile), out int reader))
+                sharedStreamRead = reader;
             Interceptor(writer, call, root, profile, index++, root.Owner == null ? root.Measured : roots.Measured.Contains(root.RootName),
-                documentBodies, documents, requireCompleteBinaryInput);
+                documentBodies, documents, requireCompleteBinaryInput, sharedStreamRead);
         }
         documents?.Publish(sources);
         return index == 0 ? string.Empty : writer.Append("    }\n}\n").ToString();
@@ -208,15 +216,15 @@ namespace System.Runtime.CompilerServices
     /// <param name="documents">The shared binary and JSON document entry points.</param>
     /// <param name="documentBodies">The document templates already assembled for this publication.</param>
     /// <param name="requireCompleteBinaryInput">Whether binary document reads returning a value must consume all input.</param>
+    /// <param name="sharedStreamRead">The already emitted ordinary stream reader, or minus one.</param>
     private static void Interceptor(StringBuilder w, SerializerCallModel bound, RootEntry root, string profile, int index, bool measured,
-        Dictionary<(SerializerApi Api, EntryShape Shape, bool Measured), string> documentBodies, DocumentFormatters? documents, bool requireCompleteBinaryInput)
+        Dictionary<(SerializerApi Api, EntryShape Shape, bool Measured), string> documentBodies, DocumentFormatters? documents, bool requireCompleteBinaryInput,
+        int sharedStreamRead)
     {
         SerializerApi api = bound.Api;
         string type = bound.Payload;
-        string name = (bound.Json ? "LuminInterceptJson_" : "LuminIntercept_") + root.Readable + "_" + index.ToString(System.Globalization.CultureInfo.InvariantCulture) +
-            (bound.OpenProfile ? "<T, TLuminProfile>" : string.Empty);
-        string signature = Signature(api, type, name);
-        bool stream = api is SerializerApi.SerializeStream or SerializerApi.DeserializeStream or SerializerApi.DeserializeStreamValue;
+        string signature = Signature(api, type, InterceptorName(bound, root, index));
+        bool stream = sharedStreamRead < 0 && api is SerializerApi.SerializeStream or SerializerApi.DeserializeStream or SerializerApi.DeserializeStreamValue;
         if (!stream)
             w.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
         w.Append("        internal static ");
@@ -225,6 +233,12 @@ namespace System.Runtime.CompilerServices
         w.Append(signature).Append('\n');
         if (bound.OpenProfile)
             w.Append("            where TLuminProfile : struct, ILuminPackOptions\n");
+
+        if (sharedStreamRead >= 0)
+        {
+            w.Append("            => ").Append(InterceptorName(bound, root, sharedStreamRead)).Append("(stream, cancellationToken);\n\n");
+            return;
+        }
 
         string target = Target(bound, root, profile);
         if (api is SerializerApi.SerializeWriter or SerializerApi.DeserializeReader or SerializerApi.SerializeJsonWriter or SerializerApi.DeserializeJsonReader)
@@ -260,6 +274,15 @@ namespace System.Runtime.CompilerServices
         AppendBody(w, Limits(body, type, root), type, profile, measure, target, root.RootName, checkedScalar);
         w.Append('\n');
     }
+
+    /// <summary>Spells an intercepted entry or its generated call target.</summary>
+    /// <param name="bound">The serializer overload and profile form.</param>
+    /// <param name="root">The published payload root.</param>
+    /// <param name="index">The assigned interceptor number.</param>
+    /// <returns>The method name including type arguments for an explicit profile.</returns>
+    private static string InterceptorName(SerializerCallModel bound, RootEntry root, int index) =>
+        (bound.Json ? "LuminInterceptJson_" : "LuminIntercept_") + root.Readable + "_" + index.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+        (bound.OpenProfile ? "<T, TLuminProfile>" : string.Empty);
 
     /// <summary>Resolves the exact operation, including the document-owned JSON token boundary.</summary>
     /// <param name="bound">The bound facade overload.</param>
