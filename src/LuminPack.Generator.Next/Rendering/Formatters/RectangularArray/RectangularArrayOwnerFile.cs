@@ -15,6 +15,14 @@ internal static class RectangularArrayOwnerFile
     private const string Error = "global::LuminPack.Code.LuminPackExceptionHelper";
     private const string Profile = "TLuminProfile";
 
+    /// <summary>Whether a closed array publishes the nullable block reader for a standalone span.</summary>
+    /// <param name="model">The closed array contract.</param>
+    /// <param name="options">The consuming compilation's platform facts.</param>
+    /// <returns>Whether the runtime and element have the fixed-storage transfer required for reuse.</returns>
+    internal static bool CanReuseNullable(FormatterModel? model, GeneratorOptions options) =>
+        options.Interceptors && options.Net8 && !options.Unity && model is { Definition: FormatterDefinitions.Array, Rank: > 1 } &&
+        model.Arguments[0] is { NullableEncoding: > 0, NullableStorage.NullablePayload: not null };
+
     /// <summary>Renders the four independently selectable operations of a closed rectangular array.</summary>
     /// <param name="set">The shared publication context.</param>
     /// <param name="fact">The closed type, rank, element and optional reuse facts.</param>
@@ -55,6 +63,7 @@ internal static class RectangularArrayOwnerFile
         string? nullablePayload = arrayContract?.Supports("WriteFramedNullableSpan") == true
             ? (elementContract ?? set.FindFormatter(item))?.NativeNullablePayload : null;
         NullableCollectionEmitter? nullableBlock = NullableCollectionEmitter.For(elementContract);
+        bool reuseNullableRoot = CanReuseNullable(arrayContract, set.Options);
         string[] axes = Enumerable.Range(0, rank).Select(index => index.ToString(CultureInfo.InvariantCulture)).ToArray();
         string[] dimensions = axes.Select(axis => "dimension" + axis).ToArray();
         string array = "new " + ContiguousOwnerFile.WithRank(item, "[" + string.Join(", ", dimensions) + "]");
@@ -69,7 +78,20 @@ internal static class RectangularArrayOwnerFile
                 {
                     nullableBlock.Support(w);
                     if ((operations & GeneratedOperations.BinaryRead) != 0)
+                    {
+                        if (reuseNullableRoot)
+                        {
+                            w.Line(w.MethodImpl("NoInlining"));
+                            w.Line("internal static void ReadReusableRectangle<" + Profile + ">(scoped ref LuminPackReader reader, scoped ref " + type + " value)");
+                            w.Line("    where " + Profile + " : struct, global::LuminPack.Option.ILuminPackOptions");
+                            w.Open();
+                            BinaryRead(w, reuseNullable: true);
+                            w.Close();
+                            w.Blank();
+                            NullableReuseSupport(w);
+                        }
                         NullableReadSupport(w);
+                    }
                 }
                 else if (layout != null)
                     FormatterStorageEmitter.Support(w, layout);
@@ -143,7 +165,7 @@ internal static class RectangularArrayOwnerFile
             w.Line("writer.CheckBuffer();");
         }
 
-        void BinaryRead(CodeWriter w)
+        void BinaryRead(CodeWriter w, bool reuseNullable = false)
         {
             const string header = "1 + 3 * sizeof(int)";
             bool boundedReuse = rank == 2 && raw && layout == null && reuseArraySlots && set.Options.Net8 && !set.Options.Unity;
@@ -211,6 +233,14 @@ internal static class RectangularArrayOwnerFile
             }
             if (nullableBlock != null)
             {
+                if (reuseNullable)
+                {
+                    w.Line("var previous = value;");
+                    w.Line("if (previous is not null && " + string.Join(" && ", axes.Select(axis =>
+                        "previous.GetLength(" + axis + ") == dimension" + axis + " && previous.GetLowerBound(" + axis + ") == 0")) + " &&");
+                    w.Line("    LuminRoots_" + suffix + ".TryReadIntoNullablePayload(ref reader, previous, length))");
+                    w.Line("    return;");
+                }
                 w.Line("value = LuminRoots_" + suffix + ".ReadNullablePayload(ref reader, length, " +
                     string.Join(", ", dimensions) + ");");
                 return;
@@ -312,6 +342,30 @@ internal static class RectangularArrayOwnerFile
             nullableBlock.ReadPayload(w, "reader", Marshal + ".CreateSpan(ref first, length)");
             w.Close();
             w.Line("return replacement;");
+            w.Close();
+            w.Blank();
+        }
+
+        void NullableReuseSupport(CodeWriter w)
+        {
+            w.Line(w.MethodImpl("AggressiveInlining"));
+            w.Line("internal static bool TryReadIntoNullablePayload(scoped ref LuminPackReader reader, " + type + " target, int length)");
+            w.Open();
+            w.Line("if (length == 0) return true;");
+            w.Line("long localBytes = (long)length * " + width + ";");
+            w.Line("if (localBytes > int.MaxValue) return false;");
+            First(w, item, "target");
+            w.Line("global::System.ReadOnlySpan<byte> targetBytes = " + Marshal + ".CreateReadOnlySpan(ref " +
+                Unsafe + ".As<" + item + ", byte>(ref first), (int)localBytes);");
+            // Protect the entire supplied span, including bytes after the consumed prefix.
+            w.Line("if (global::System.MemoryExtensions.Overlaps(targetBytes, (global::System.ReadOnlySpan<byte>)reader.Buffer)) return false;");
+            nullableBlock!.Validate(w, "reader", "length");
+            w.Line("var slots = " + Marshal + ".CreateSpan(ref first, length);");
+            if (elementContract!.NullableEncoding == 1)
+                // A layout conversion leaves the destination padding untouched. Match a fresh destination's bytes.
+                w.Line("slots.Clear();");
+            nullableBlock.ReadPayload(w, "reader", "slots");
+            w.Line("return true;");
             w.Close();
             w.Blank();
         }

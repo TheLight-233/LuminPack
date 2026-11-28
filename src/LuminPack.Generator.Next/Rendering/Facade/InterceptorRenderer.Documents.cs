@@ -14,7 +14,7 @@ internal static partial class InterceptorRenderer
     private sealed class DocumentFormatters
     {
         private readonly DocumentStrategies _strategies;
-        private readonly Dictionary<(string Type, string? Owner, string Name, string Arguments, string Readable, bool Checked), int> _roots = new();
+        private readonly Dictionary<(string Type, string? Owner, string Name, string Arguments, string Readable, bool Checked, bool ReusableRectangle), int> _roots = new();
         private readonly Dictionary<string, int> _owners = new(StringComparer.Ordinal);
         private readonly DocumentFamily _binary = new(false);
         private readonly DocumentFamily _json = new(true);
@@ -56,7 +56,8 @@ internal static partial class InterceptorRenderer
             string? formatter = _strategies.Find(target, call.Json);
             if (formatter == null)
             {
-                var key = (call.Payload, root.Owner, root.RootName, root.RootArguments, root.Readable, root.CheckedFrameworkRead);
+                var key = (call.Payload, root.Owner, root.RootName, root.RootArguments, root.Readable, root.CheckedFrameworkRead,
+                    root.ReusesNullableRectangle(call.Api));
                 if (!_roots.TryGetValue(key, out int id))
                 {
                     id = _roots.Count;

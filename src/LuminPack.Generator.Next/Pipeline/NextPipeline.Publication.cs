@@ -709,7 +709,12 @@ internal static partial class NextPipeline
         foreach (var source in shared)
             foreach (Match match in Regex.Matches(source.Value, @"static void MeasureRecord_(\w+?)(?:<TLuminProfile>)?\(", RegexOptions.CultureInvariant))
                 measures.Add(match.Groups[1].Value);
+        HashSet<string>? reusableRectangles = null;
+        if (set.Options.Net8 && !set.Options.Unity && set.GeneralOwners != null)
+            foreach (FormatterModel contract in set.GeneralOwners)
+                if (RectangularArrayOwnerFile.CanReuseNullable(contract, set.Options))
+                    (reusableRectangles ??= new HashSet<string>(StringComparer.Ordinal)).Add(GeneratedNames.PayloadKey(contract.Type));
         return new RootCatalog(entries, sharedRoots, set.Extension, ProfileNames.Type(assemblyPolicy.Strings),
-            ProfileNames.Type(assemblyPolicy.JsonInput), measures, checkedFrameworkReads);
+            ProfileNames.Type(assemblyPolicy.JsonInput), measures, checkedFrameworkReads, reusableRectangles);
     }
 }

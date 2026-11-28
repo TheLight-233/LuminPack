@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using LuminPack.Code;
 using Microsoft.CodeAnalysis;
 
@@ -17,9 +18,11 @@ internal static partial class SerializerIssueRegression
         const string source = """
             #nullable enable
             using System;
+            using System.Buffers;
             using System.IO;
             using LuminPack;
             using LuminPack.Attribute;
+            using LuminPack.Core;
             using LuminPack.Utility;
             ASSEMBLY_LAYOUT
 
@@ -34,6 +37,37 @@ internal static partial class SerializerIssueRegression
                     return writer.GetSpan().ToArray();
                 }
                 public static int ReadMatrix(ReadOnlySpan<byte> input, ref int?[,]? value) => LuminPackSerializer.Deserialize(input, ref value);
+                public static int ReadMatrixSequence(ReadOnlySpan<byte> input, ref int?[,]? value) =>
+                    LuminPackSerializer.Deserialize(new ReadOnlySequence<byte>(input.ToArray()), ref value);
+                public static int ReadMatrixBuffer(ReadOnlySpan<byte> input, ref int?[,]? value)
+                {
+                    using var writer = new LuminBufferWriter(true);
+                    writer.LoadSpan(input);
+                    return LuminPackSerializer.Deserialize(writer, ref value);
+                }
+                public static int ReadMatrixReader(ReadOnlySpan<byte> input, ref int?[,]? value)
+                {
+                    var reader = new LuminPackReader(ref input);
+                    LuminPackSerializer.Deserialize(ref reader, ref value);
+                    return reader.Position;
+                }
+                public static bool KeepsNestedAliasOnTrailingFailure()
+                {
+                    int?[,] previous = { { 42, null } };
+                    var target = new MatrixAndTail { Values = previous, Tail = 12 };
+                    byte[] wire = LuminPackSerializer.Serialize(new MatrixAndTail { Values = new int?[,] { { null, 19 } }, Tail = 83 });
+                    try
+                    {
+                        LuminPackSerializer.Deserialize(wire.AsSpan(0, wire.Length - 1), ref target);
+                        return false;
+                    }
+                    catch (Exception)
+                    {
+                        return target.Values is { } newValues && !ReferenceEquals(previous, newValues) &&
+                            newValues[0, 0] is null && newValues[0, 1] == 19 &&
+                            previous[0, 0] == 42 && previous[0, 1] is null && target.Tail == 12;
+                    }
+                }
                 public static byte[] WriteCube(int?[,,] value) => LuminPackSerializer.Serialize(value);
                 public static int ReadCube(ReadOnlySpan<byte> input, ref int?[,,]? value) => LuminPackSerializer.Deserialize(input, ref value);
                 public static byte[] WriteWideMatrix(long?[,] value) => LuminPackSerializer.Serialize(value);
@@ -59,6 +93,9 @@ internal static partial class SerializerIssueRegression
 
             [LuminPackable, LuminPackOption(UntrustedData = true, MaxCollectionLength = 3)]
             public sealed class LimitedMatrix { public int?[,]? Values; }
+
+            [LuminPackable]
+            public partial class MatrixAndTail { public int?[,]? Values; public int Tail; }
             """;
         Type implicitTagged = Consumer("ImplicitTagged", declaration: string.Empty);
         Type packed = Consumer("Packed", Declaration("Packed"));
@@ -72,6 +109,7 @@ internal static partial class SerializerIssueRegression
         byte[] framedFixture = Convert.FromHexString("000200000002000000040000000004030201FF00FFFFFFFF0000000000");
         CheckWriter(packed, framedFixture, mixed);
         ReadMatrix(packedReader, framedFixture, mixed);
+        CheckMatrixIdentity(packedReader, framedFixture, mixed, reuse: false);
 
         // The local Int32 nullable model has an eight-byte stride. Nonzero padding is intentional in the fixed fixtures.
         byte[] nativeFixture = Convert.FromHexString("0002000000020000000400000001A1A2A30403020100B1B2B31122334401C1C2C3FFFFFFFF01D1D2D300000000");
@@ -87,6 +125,12 @@ internal static partial class SerializerIssueRegression
             RejectChangedByte(reader, nativeFixture, MatrixHeaderWidth + 3 * Unsafe.SizeOf<int?>(), 2);
             RejectChangedByte(reader, nativeFixture, MatrixHeaderWidth + Unsafe.SizeOf<int?>(), 255);
         }
+        Type bounded = Consumer("Bounded",
+            "[assembly: LuminPackOption(StructLayout = LuminPackStructLayout.Tagged, UntrustedData = true, MaxCollectionLength = 3)]");
+        int?[,] boundedPrevious = { { 17, null }, { 33, 56 } };
+        RejectNullableFrame(Bind<ReadNullableArray<int?[,]>>(bounded, "ReadMatrix"), nativeFixture, boundedPrevious);
+        RequireNullableWire(boundedPrevious.Cast<int?>().SequenceEqual(new int?[] { 17, null, 33, 56 }),
+            "A standalone matrix changed its destination before applying the assembly's collection limit.");
 
         // Decode the explicit padding before testing the direct writers. This makes the required copy independent of padding
         // in newly constructed managed values.
@@ -100,6 +144,11 @@ internal static partial class SerializerIssueRegression
         foreach (var (writer, reader) in new[] { (native, nativeReader), (tagged, taggedReader) })
         {
             var write = Bind<Func<int?[,]?, byte[]>>(writer, "WriteMatrix");
+            CheckMatrixIdentity(reader, nativeFixture, mixed, reuse: true);
+            foreach (string other in new[] { "ReadMatrixSequence", "ReadMatrixBuffer", "ReadMatrixReader" })
+                CheckMatrixIdentity(Bind<ReadNullableArray<int?[,]>>(writer, other), nativeFixture, mixed, reuse: false);
+            RequireNullableWire(Bind<Func<bool>>(writer, "KeepsNestedAliasOnTrailingFailure")(),
+                "Reading an enclosing record changed an alias before a later field failed.");
             byte[] nullWire = write(null);
             RequireNullableWire(nullWire.AsSpan().SequenceEqual(new byte[] { 255 }), "The null matrix marker changed.");
             int?[,]? old = mixed;
@@ -150,7 +199,8 @@ internal static partial class SerializerIssueRegression
         Console.WriteLine("Passed Packed, Native and Tagged rectangular nullable wire fixtures, validation and retained writes.");
 
         Type Consumer(string name, string declaration) => CompileConsumer(references,
-            source.Replace("ASSEMBLY_LAYOUT", declaration, StringComparison.Ordinal), "RectangularNullable" + name).GetType("Entry")!;
+            source.Replace("ASSEMBLY_LAYOUT", declaration, StringComparison.Ordinal), "RectangularNullable" + name,
+            intercept: true).GetType("Entry")!;
 
         static string Declaration(string mode) => "[assembly: LuminPackOption(StructLayout = LuminPackStructLayout." + mode + ")]";
 
@@ -161,6 +211,25 @@ internal static partial class SerializerIssueRegression
             RequireNullableWire(Bind<Func<int?[,], byte[]>>(consumer, "WriteBufferedMatrix")(value).AsSpan()
                 .SequenceEqual(fixture.Concat(fixture).ToArray()), "The retained writer changed a matrix or its appended boundary.");
         }
+    }
+
+    /// <summary>Checks the exact destination and stops at the consumed prefix of a larger input span.</summary>
+    /// <param name="reader">The generated entry to exercise.</param>
+    /// <param name="wire">The completed matrix record.</param>
+    /// <param name="expected">The independently known result.</param>
+    /// <param name="reuse">Whether this entry can safely reuse a matching destination.</param>
+    private static void CheckMatrixIdentity(ReadNullableArray<int?[,]> reader, byte[] wire, int?[,] expected, bool reuse)
+    {
+        int?[,] previous = { { null, 17 }, { 33, null } };
+        int?[,]? output = previous;
+        byte[] input = [49, .. wire, 255];
+        RequireNullableWire(reader(input.AsSpan(1), ref output) == wire.Length && ReferenceEquals(output, previous) == reuse &&
+            output!.Cast<int?>().SequenceEqual(expected.Cast<int?>()) && input[0] == 49 && input[^1] == 255 &&
+            input.AsSpan(1, wire.Length).SequenceEqual(wire),
+            "The matrix entry changed its destination identity, values or consumed prefix.");
+        if (!reuse)
+            RequireNullableWire(previous.Cast<int?>().SequenceEqual(new int?[] { null, 17, 33, null }),
+                "Reading a replacement unexpectedly changed the previous matrix.");
     }
 
     /// <summary>Checks presence validation at the start, vector boundaries, and scalar tail of a long nullable block.</summary>
@@ -192,6 +261,25 @@ internal static partial class SerializerIssueRegression
         RequireNullableWire(read(fixture, ref result) == fixture.Length && result is not null &&
             result.GetLength(0) == 1 && result.GetLength(1) == 2 && result[0, 0] == value && result[0, 1] is null,
             "The alternate Int64 nullable model was not converted correctly.");
+        long?[,] reused = { { null, 42 } };
+        long?[,]? destination = reused;
+        RequireNullableWire(read(fixture, ref destination) == fixture.Length && ReferenceEquals(destination, reused) &&
+            reused[0, 0] == value && reused[0, 1] is null, "A different Tagged model did not overwrite the matching destination.");
+        if (Unsafe.SizeOf<long?>() == 16)
+        {
+            var previous = new long?[1, 4];
+            Span<byte> input = MemoryMarshal.CreateSpan(ref MemoryMarshal.GetArrayDataReference((Array)previous), 64);
+            fixture.CopyTo(input);
+            BinaryPrimitives.WriteInt32LittleEndian(input.Slice(1 + sizeof(int)), 4);
+            BinaryPrimitives.WriteInt32LittleEndian(input.Slice(MatrixCountOffset), 4);
+            const int consumed = MatrixHeaderWidth + 1 + 4 * 12;
+            input[consumed] = 255;
+            byte[] saved = input.ToArray();
+            destination = previous;
+            RequireNullableWire(read(input, ref destination) == consumed && !ReferenceEquals(previous, destination) &&
+                destination![0, 0] == value && destination[0, 3] is null && input.SequenceEqual(saved),
+                "An aliased Tagged block changed the supplied buffer or its trailing record.");
+        }
         byte[] encoded = write(result!);
         byte tag = encoded[MatrixHeaderWidth];
         RequireNullableWire(tag is 1 or 2 && encoded.Length == MatrixHeaderWidth + 1 + 2 * (tag == 1 ? 16 : 12),

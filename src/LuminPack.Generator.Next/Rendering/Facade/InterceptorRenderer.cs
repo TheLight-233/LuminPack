@@ -53,6 +53,8 @@ internal sealed class RootEntry
     /// <summary>Whether a framework root reads under the assembly's frozen input policy.</summary>
     internal readonly bool CheckedFrameworkRead;
 
+    private readonly bool _reuseNullableRectangle;
+
     /// <summary>Describes a published root.</summary>
     /// <param name="readable">The payload's readable name.</param>
     /// <param name="declaredProfile">The effective declaration profile.</param>
@@ -66,11 +68,13 @@ internal sealed class RootEntry
     /// <param name="genericUnion">Whether the entry describes an open Union definition.</param>
     /// <param name="measured">Whether the root has an exact record measurement.</param>
     /// <param name="checkedFrameworkRead">Whether the framework binary read has a checked entry.</param>
+    /// <param name="reuseNullableRectangle">Whether the standalone span read can reuse fixed nullable storage.</param>
     internal RootEntry(string readable, string declaredProfile, bool binary, bool json, string? owner = null, int? limit = null,
         string? jsonReadProfile = null, string? rootName = null, string rootArguments = "", bool genericUnion = false, bool measured = false,
-        bool checkedFrameworkRead = false)
+        bool checkedFrameworkRead = false, bool reuseNullableRectangle = false)
     {
         CheckedFrameworkRead = checkedFrameworkRead;
+        _reuseNullableRectangle = reuseNullableRectangle;
         Measured = measured;
         GenericUnion = genericUnion;
         RootName = rootName ?? readable;
@@ -84,6 +88,11 @@ internal sealed class RootEntry
         Json = json;
     }
 
+    /// <summary>Whether this entry can commit a fixed nullable block directly to the caller's standalone destination.</summary>
+    /// <param name="api">The exact facade overload.</param>
+    /// <returns>Whether to bind the dedicated rectangular reader.</returns>
+    internal bool ReusesNullableRectangle(SerializerApi api) =>
+        api == SerializerApi.DeserializeSpanRef && _reuseNullableRectangle && !CheckedFrameworkRead;
 }
 
 /// <summary>Binds each observed facade signature directly to its published static root.</summary>
@@ -299,6 +308,8 @@ namespace System.Runtime.CompilerServices
         string target = root.Owner != null
             ? root.Owner + (bound.Writes ? ".Write" : ".Read") + "<" + profile + ">"
             : "LuminPackSerializer." + operation + "_" + root.RootName + "<" + root.RootArguments + profile + ">";
+        if (root.ReusesNullableRectangle(bound.Api))
+            return "LuminPackSerializer.LuminRoots_" + root.Readable + ".ReadReusableRectangle<" + profile + ">";
         if (root.CheckedFrameworkRead && !bound.Writes && !bound.Json)
             target = "LuminPackSerializer." + Emitters.InputRedirect.FrameworkHelper + ".Read_" + root.Readable + "<" + profile + ">";
         if (root.Owner != null && bound.Json && !bound.Writes && bound.Api != SerializerApi.DeserializeJsonReader)
@@ -1243,6 +1254,7 @@ internal sealed class RootCatalog
     private readonly string _assemblyProfile;
     private readonly string _assemblyJsonReadProfile;
     private readonly HashSet<string>? _checkedFrameworkReads;
+    private readonly HashSet<string>? _reusableRectangles;
 
     /// <summary>Indexes the published roots by payload identity.</summary>
     /// <param name="entries">The payload roots keyed by payload spelling.</param>
@@ -1252,15 +1264,17 @@ internal sealed class RootCatalog
     /// <param name="assemblyJsonReadProfile">The default profile for JSON reads, including its grammar policy.</param>
     /// <param name="measured">The shared roots with exact record measurements.</param>
     /// <param name="checkedFrameworkReads">Framework owners with a checked binary root.</param>
+    /// <param name="reusableRectangles">Closed fixed nullable arrays with a standalone reuse reader.</param>
     internal RootCatalog(IEnumerable<KeyValuePair<string, RootEntry>> entries, IEnumerable<string> shared, string? extension,
         string assemblyProfile, string assemblyJsonReadProfile, IEnumerable<string>? measured = null,
-        HashSet<string>? checkedFrameworkReads = null)
+        HashSet<string>? checkedFrameworkReads = null, HashSet<string>? reusableRectangles = null)
     {
         Measured = new HashSet<string>(measured ?? Array.Empty<string>(), StringComparer.Ordinal);
         _extension = extension;
         _assemblyProfile = assemblyProfile;
         _assemblyJsonReadProfile = assemblyJsonReadProfile;
         _checkedFrameworkReads = checkedFrameworkReads;
+        _reusableRectangles = reusableRectangles;
         var ordered = shared.OrderBy(name => name, StringComparer.Ordinal).ToArray();
         Shared = new HashSet<string>(ordered, StringComparer.Ordinal);
         _canonical = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -1301,7 +1315,8 @@ internal sealed class RootCatalog
         if (call.Root != null && _extension != null && Shared.Contains(key))
             return new RootEntry(readable, _assemblyProfile, binary: true, json: true,
                 owner: "global::LuminPack.Binary_" + _extension + "_" + readable, jsonReadProfile: _assemblyJsonReadProfile,
-                checkedFrameworkRead: _checkedFrameworkReads?.Contains(readable) == true);
+                checkedFrameworkRead: _checkedFrameworkReads?.Contains(readable) == true,
+                reuseNullableRectangle: _reusableRectangles?.Contains(key) == true);
         // Without a closed owner, a closed generic payload calls its definition's generic roots from an entry named for the closed type.
         if (call.Definition != null && _entries.TryGetValue(call.Definition, out RootEntry? definition) && definition.Owner == null)
             return new RootEntry(readable, definition.DeclaredProfile, definition.Binary, definition.Json, limit: definition.Limit,

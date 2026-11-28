@@ -73,6 +73,10 @@ Pass the existing matrix by `ref`, or keep it in an object passed by `ref`. The 
 
 The option applies to ordinary object element types with no inherited payload storage, selected constructor, callbacks or pool rent. The original replacement path handles other array ranks, new destinations and targets that fail the shape or type checks. This option applies only to binary reads.
 
+## Binary nullable matrix reuse
+
+With Next on .NET 8 or later, a statically bound `Deserialize(ReadOnlySpan<byte>, ref value)` call can reuse a standalone nullable rectangular array in trusted reads with fixed `Native` or `Tagged` storage. The target needs the same dimensions, zero lower bounds and storage disjoint from the complete input span. The reader validates the block before updating the slots. All existing aliases see the new values, including slots set to null, after a successful read.
+
 ## JSON reads
 
 JSON accepts the same `ref` usage:

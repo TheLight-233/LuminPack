@@ -211,10 +211,14 @@ internal static partial class SerializerIssueRegression
     /// <param name="source">Consumer source.</param>
     /// <param name="name">Unique compilation name.</param>
     /// <param name="inspect">An optional assertion over the emitted source.</param>
+    /// <param name="intercept">Whether to bind statically typed calls directly to their generated entries.</param>
     /// <returns>The generated consumer assembly.</returns>
-    private static Assembly CompileConsumer(MetadataReference[] references, string source, string name, Action<GeneratorDriverRunResult>? inspect = null)
+    private static Assembly CompileConsumer(MetadataReference[] references, string source, string name,
+        Action<GeneratorDriverRunResult>? inspect = null, bool intercept = false)
     {
         var parse = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: ["NET8_0_OR_GREATER", "NET9_0_OR_GREATER", "NET10_0_OR_GREATER"]);
+        if (intercept)
+            parse = parse.WithFeatures([new KeyValuePair<string, string>("InterceptorsNamespaces", "LuminPack")]);
         var compilation = TestCompilation.Create("IssueRegression" + name, [CSharpSyntaxTree.ParseText(source, parse, "Models.cs")], references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true, optimizationLevel: OptimizationLevel.Release));
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
