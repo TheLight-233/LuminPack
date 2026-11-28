@@ -41,17 +41,16 @@ public struct LuminPackStreamInput : IDisposable
         if (stream.CanSeek)
         {
             capacity = Math.Max(1, stream.Length - stream.Position);
-            // Keep room for the existing EOF read when the payload exactly fills a pool bucket.
-            if (capacity < MaxArrayLength)
-                capacity++;
-            // Other implementations can report a length unrelated to what their ReadAsync supplies.
             Type streamType = stream.GetType();
-            if (streamType == typeof(MemoryStream))
-            {
-                // The exact framework stream reads inline. Keep virtual async reads for subclasses and cancellable tokens.
-                useSynchronousMemoryRead = !cancellationToken.CanBeCanceled;
-            }
-            else if (streamType != typeof(FileStream))
+            // The exact framework stream consumes its known remainder inline.
+            useSynchronousMemoryRead = streamType == typeof(MemoryStream) &&
+                !cancellationToken.CanBeCanceled;
+            // Virtual reads still need room to observe EOF without growing a full lease.
+            if (!useSynchronousMemoryRead && capacity < MaxArrayLength)
+                capacity++;
+
+            // Other implementations can report a length unrelated to what their ReadAsync supplies.
+            if (streamType != typeof(MemoryStream) && streamType != typeof(FileStream))
             {
                 capacityHint = capacity;
                 capacity = Math.Min(capacity, MaximumInitialCapacityHint);
@@ -65,6 +64,9 @@ public struct LuminPackStreamInput : IDisposable
             {
                 if (length == array.Length)
                 {
+                    // This lease covers the exact MemoryStream remainder. A full read is already at EOF.
+                    if (useSynchronousMemoryRead && length < MaxArrayLength)
+                        break;
                     if (length >= MaxArrayLength)
                         global::LuminPack.Security.LuminPackInputPolicy.CheckInput((long)length + 1, MaxArrayLength);
                     // Past the first rental, size near a plausible hint to avoid repeated copies of a growing payload.
