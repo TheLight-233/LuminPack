@@ -15,6 +15,8 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Emitters;
 internal static class JsonEmitter
 {
     private const string Profile = "TLuminProfile";
+    /// <summary>The local function for reading ordinary string members.</summary>
+    internal const string ReadTextSlot = "luminReadJsonText";
 
     /// <summary>Whether a member's read temporary takes a nullable annotation: a value-type framework member or type parameter keeps
     /// its own type, because the annotation would make it a <c>Nullable&lt;T&gt;</c>.</summary>
@@ -543,6 +545,7 @@ internal static class JsonEmitter
         string jsonReader = w.A("LuminPackJsonReader");
         bool fresh = model.FreshResult;
         bool packed = members.Length is >= 4 and <= 32;
+        bool shareText = ShareTextReads(model);
         var runs = FindGeneratedInt32Runs(model);
         var body = new List<string>();
         if (model.IsStruct)
@@ -678,6 +681,11 @@ internal static class JsonEmitter
                 string options = member.IsBoolean ? w.A("LuminPackDefaultOptions") : Profile;
                 caseLines.Add(target + " = " + (member.IsFloating ? "\u0001" + member.Scalar + "\u0001" : member.Underlying != null
                     ? "(" + member.Scalar + ")reader.Read<" + member.Underlying + ", " + options + ">()" : "reader.Read<" + member.Scalar + ", " + options + ">()") + ";");
+            }
+            else if (shareText && member.Kind == RenderMemberKind.Text)
+            {
+                caseLines.Add("if (!" + ReadTextSlot + "(ref reader, ref " + target + "))");
+                caseLines.Add("\t" + target + " = null;");
             }
             else
             {
@@ -823,6 +831,8 @@ internal static class JsonEmitter
             body.Add(w.MethodImpl("NoInlining"));
             body.Add("static " + scalar + " " + name + "(ref " + jsonReaderType + " " + state + ") => " + state + ".Read<" + scalar + ", " + Profile + ">();");
         }
+        if (shareText)
+            AddTextReader(body, w, jsonReader, Profile);
         string Mark(int index) => packed ? "seenFields |= " + (1u << index).ToString(CultureInfo.InvariantCulture) + "u;" : locals[members[index].Name] + "Seen = true;";
 
         void AppendRun(List<string> lines, int first)
@@ -832,6 +842,42 @@ internal static class JsonEmitter
                     index => "result." + members[index].Name, Mark, "<" + Profile + ">");
         }
         Lines(w, body);
+    }
+
+    /// <summary>Whether enough string slots share token handling to outline the repeated instructions.</summary>
+    /// <param name="model">The projected JSON reader and its type parameters.</param>
+    /// <returns>Whether to emit a shared local reader.</returns>
+    internal static bool ShareTextReads(PayloadRenderModel model)
+    {
+        const int minimum = 8;
+        if (model.Members.Length < minimum)
+            return false;
+        foreach (string parameter in model.TypeParameters)
+            if (parameter.TrimStart('@') is ReadTextSlot or "textReader" or "text")
+                return false;
+        int count = 0;
+        foreach (RenderMember member in model.Members)
+            if (member.Kind == RenderMemberKind.Text && ++count == minimum)
+                return true;
+        return false;
+    }
+
+    /// <summary>Emits the shared read while leaving null tokens and null stores to their original call sites.</summary>
+    /// <param name="body">The enclosing generated read body.</param>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="reader">The reader type used by the formatter.</param>
+    /// <param name="profile">The compiled validation profile.</param>
+    internal static void AddTextReader(List<string> body, CodeWriter w, string reader, string profile)
+    {
+        body.Add("");
+        body.Add(w.MethodImpl("AggressiveInlining"));
+        body.Add("static bool " + ReadTextSlot + "(ref " + reader + " textReader, ref string? text)");
+        body.Add("{");
+        body.Add("if (textReader.IsNull())");
+        body.Add("\treturn false;");
+        body.Add("textReader.Read<" + profile + ">(ref text!);");
+        body.Add("return true;");
+        body.Add("}");
     }
 
     /// <summary>Writes body lines: an empty string is a blank line, braces open and close blocks, and a tab indents one line.</summary>

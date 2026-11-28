@@ -157,6 +157,9 @@ internal static class NextCompatibilityRegression
             public bool[] Flags;
             public int? Optional;
             public string Text;
+            public string First, Second, Third, Fourth, Fifth, Sixth;
+            public volatile string Cleared;
+            public string Label { get; set; }
         }
 
         [LuminPackable, LuminPackUnion(1, typeof(KnownCase))]
@@ -175,7 +178,7 @@ internal static class NextCompatibilityRegression
             {
                 foreach (int[] numbers in new[] { null, Array.Empty<int>(), Enumerable.Range(0, 20000).ToArray() })
                 {
-                    var value = new Payload { Wide = 0x102030405060708L, Numbers = numbers, Flags = new[] { true, false }, Optional = 23, Text = "\u4E2D" };
+                    var value = new Payload { Wide = 0x102030405060708L, Numbers = numbers, Flags = new[] { true, false }, Optional = 23, Text = "\u4E2D", Label = "label" };
                     byte[] bytes = LuminPackSerializer.Serialize<Payload, LuminPackUtf8VarIntOptions>(value);
                     var binary = LuminPackSerializer.Deserialize<Payload, LuminPackUtf8VarIntOptions>(bytes);
                     string text = LuminPackSerializer.SerializeJson<Payload, LuminPackUtf8LengthOptions>(value);
@@ -183,7 +186,8 @@ internal static class NextCompatibilityRegression
                     if (binary.Wide != value.Wide || binary.Optional != 23 || binary.Text != value.Text ||
                         (numbers == null ? binary.Numbers != null : !numbers.SequenceEqual(binary.Numbers)) ||
                         !value.Flags.SequenceEqual(binary.Flags) ||
-                        json.Wide != value.Wide || json.Optional != 23 || json.Text != value.Text)
+                        json.Wide != value.Wide || json.Optional != 23 || json.Text != value.Text ||
+                        json.Cleared != null || json.Label != value.Label)
                         return false;
                 }
                 byte[] unionBytes = WriteUnion(new KnownCase { Number = 41 });

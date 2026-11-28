@@ -247,6 +247,7 @@ internal static class CircleJsonEmitter
     {
         var members = model.Members;
         string type = model.GlobalName, jsonReader = w.A("LuminPackJsonReader");
+        bool shareText = JsonEmitter.ShareTextReads(model);
         var body = new List<string>();
         if (model.Recursive)
             body.Add(w.A("LuminPackExceptionHelper") + ".EnsureSufficientStack();");
@@ -346,6 +347,11 @@ internal static class CircleJsonEmitter
                 body.Add("\t" + temps[index] + " = " + (member.Underlying == null ? string.Empty : "(" + member.Scalar + ")") +
                     "reader.Read<" + (member.Underlying ?? member.Scalar) + ", " + (member.IsBoolean ? w.A("LuminPackDefaultOptions") : Profile) + ">();");
             }
+            else if (shareText && member.Kind == RenderMemberKind.Text)
+            {
+                body.Add("if (!" + JsonEmitter.ReadTextSlot + "(ref reader, ref " + temps[index] + "))");
+                body.Add("\t" + temps[index] + " = null;");
+            }
             else
             {
                 body.Add("if (reader.IsNull())");
@@ -382,6 +388,8 @@ internal static class CircleJsonEmitter
             for (int index = 0; index < members.Length; index++)
                 body.Add("preCreatedInstance." + members[index].Name + " = " + temps[index] + "!;");
         body.Add("value = preCreatedInstance;");
+        if (shareText)
+            JsonEmitter.AddTextReader(body, w, jsonReader, Profile);
         return body;
 
         string Reuse(RenderMember member) => (member.Mirrored ? "reuseLocal" : "preCreatedInstance") + "." + member.Name;
