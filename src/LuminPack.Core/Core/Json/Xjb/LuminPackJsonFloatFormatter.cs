@@ -617,7 +617,8 @@ namespace LuminPack.Core
                 if ((uint)(fractionDigits - 1) <= 1u)
                 {
                     ulong integer = fractionDigits == 1 ? digits / 10 : digits / 100;
-                    int integerDigits = WriteDigitsUtf8(dest, integer);
+                    // Removing the fractional digits leaves exactly this many integer digits.
+                    int integerDigits = WriteDigitsUtf8(dest, integer, length - fractionDigits);
                     ReadOnlySpan<byte> pairs = DigitPairs;
                     dest[integerDigits] = (byte)'.';
                     if (fractionDigits == 1)
@@ -676,7 +677,8 @@ namespace LuminPack.Core
                 if ((uint)(fractionDigits - 1) <= 1u)
                 {
                     ulong integer = fractionDigits == 1 ? digits / 10 : digits / 100;
-                    int integerDigits = WriteDigitsUtf16(dest, integer);
+                    // Removing the fractional digits leaves exactly this many integer digits.
+                    int integerDigits = WriteDigitsUtf16(dest, integer, length - fractionDigits);
                     ReadOnlySpan<byte> pairs = DigitPairs;
                     dest[integerDigits] = '.';
                     if (fractionDigits == 1)
