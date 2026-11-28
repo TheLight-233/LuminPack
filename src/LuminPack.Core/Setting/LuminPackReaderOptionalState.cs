@@ -171,9 +171,16 @@ namespace LuminPack.Option
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void AddObjectReference(uint id, object value)
         {
+            if (!reuseIndexInitialized)
+            {
+                Store(id, value);
+                return;
+            }
+            var reused = reusedObjectToRef!;
+            int index = reused.PrepareSlot(value, out bool exists);
             Store(id, value);
-            if (reuseIndexInitialized)
-                reusedObjectToRef!.TryAdd(value, id);
+            if (!exists)
+                reused.AddKey(index, value);
         }
 
         /// <summary>Registers an existing instance as the object of a new record unless another record of this read holds it.</summary>
@@ -198,11 +205,12 @@ namespace LuminPack.Option
                 }
                 InitializeReuseIndex();
             }
-            ref uint slot = ref reusedObjectToRef!.GetValueRefOrAddDefault(candidate, out bool exists);
+            var reused = reusedObjectToRef!;
+            int index = reused.PrepareSlot(candidate, out bool exists);
             if (exists)
                 return false;
-            slot = id;
             Store(id, candidate);
+            reused.AddKey(index, candidate);
             return true;
         }
 
@@ -245,12 +253,12 @@ namespace LuminPack.Option
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void InitializeReuseIndex()
         {
-            reusedObjectToRef ??= new LuminIdentityMap();
+            reusedObjectToRef ??= new LuminIdentityMap(storeIds: false);
             for (int i = 0; i < _sequentialCount; i++)
-                reusedObjectToRef.TryAdd(_sequential[i].Value!, (uint)i);
+                reusedObjectToRef.TryAddKey(_sequential[i].Value!);
             if (HasOverflow)
                 foreach (var entry in refToObject!)
-                    reusedObjectToRef.TryAdd(entry.Value, entry.Key);
+                    reusedObjectToRef.TryAddKey(entry.Value);
             reuseIndexInitialized = true;
         }
 
