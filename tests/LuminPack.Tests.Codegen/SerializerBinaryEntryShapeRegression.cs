@@ -225,6 +225,7 @@ internal static class SerializerBinaryEntryShapeRegression
                     CheckFixedReadCursor();
                     CheckSequenceLease();
                     CheckAliasedBinarySlices();
+                    CheckAliasedBinaryScalarList();
                     CheckDocumentInputLimit();
                     var version = new VersionGraph { Cells = new List<VersionCell> { new VersionCell { Value = 17 }, new VersionCell { Value = 31 } } };
                     var versionBytes = LuminPackSerializer.Serialize(version);
@@ -441,6 +442,30 @@ internal static class SerializerBinaryEntryShapeRegression
                                 !memory.Equals(carrier.AsMemory(outputStart, count)) || !memory.Span.SequenceEqual(expected))
                                 throw new Exception("The aliased binary memory lost its bytes or slice.");
                         }
+                    }
+                }
+
+                private static void CheckAliasedBinaryScalarList()
+                {
+                    const int inputStart = 16;
+                    foreach (int count in new[] { 0, 6, 64, 2048 })
+                    {
+                        var expected = new List<int>(count);
+                        for (int i = 0; i < count; i++) expected.Add(unchecked(i * -1640531527 + 21));
+                        byte[] wire = LuminPackSerializer.Serialize(expected);
+                        var target = new List<int>(count + 32);
+                        for (int i = 0; i < count + 32; i++) target.Add(-1);
+                        var original = target;
+                        var storage = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(
+                            global::System.Runtime.InteropServices.CollectionsMarshal.AsSpan(target));
+                        wire.AsSpan().CopyTo(storage.Slice(inputStart));
+                        ReadOnlySpan<byte> input = storage.Slice(inputStart, wire.Length);
+                        if (LuminPackSerializer.Deserialize(input, ref target) != wire.Length ||
+                            !ReferenceEquals(target, original) || target.Count != count)
+                            throw new Exception("The aliased scalar list was not reused or consumed the wrong number of bytes.");
+                        for (int i = 0; i < count; i++)
+                            if (target[i] != expected[i])
+                                throw new Exception("The aliased scalar list lost its payload.");
                     }
                 }
 
