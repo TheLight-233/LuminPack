@@ -2218,10 +2218,26 @@ internal static partial class TypeModelFactory
         /// <returns>The view declaration name.</returns>
         private static string ViewName(INamedTypeSymbol type)
         {
-            using var hash = SHA256.Create();
-            string digest = string.Concat(hash.ComputeHash(Encoding.UTF8.GetBytes(FormatterTypeName(type)))
-                .Select(value => value.ToString("x2", CultureInfo.InvariantCulture)));
+            string digest = LayoutDigest(FormatterTypeName(type));
             return "LuminLayout_" + digest + "_" + PortableSlotSuffix(type) + "_LocalPortable" + LocalDeclarationName(type);
+        }
+
+        /// <summary>Formats the SHA-256 digest of a UTF-8 layout identity as lowercase hexadecimal.</summary>
+        /// <param name="identity">The existing source-ready type name.</param>
+        /// <returns>The 64-character layout digest.</returns>
+        private static string LayoutDigest(string identity)
+        {
+            const string digits = "0123456789abcdef";
+            using var hash = SHA256.Create();
+            byte[] bytes = hash.ComputeHash(Encoding.UTF8.GetBytes(identity));
+            Span<char> digest = stackalloc char[64];
+            for (int index = 0; index < bytes.Length; index++)
+            {
+                byte value = bytes[index];
+                digest[index * 2] = digits[value >> 4];
+                digest[index * 2 + 1] = digits[value & 15];
+            }
+            return digest.ToString();
         }
 
         /// <summary>Spells the canonical Union slot suffix, whose FNV identity is a public override contract.</summary>
@@ -3443,12 +3459,7 @@ internal static partial class TypeModelFactory
         private static string VersionLayout(INamedTypeSymbol type)
         {
             string formatted = FormatterTypeName(type);
-            string digest;
-            using (var hash = SHA256.Create())
-            {
-                digest = string.Concat(hash.ComputeHash(Encoding.UTF8.GetBytes(formatted))
-                    .Select(value => value.ToString("x2", CultureInfo.InvariantCulture)));
-            }
+            string digest = LayoutDigest(formatted);
             string local = formatted.StartsWith("global::", StringComparison.Ordinal) ? formatted.Substring(8) : formatted;
             local = local.Replace('.', '_').Replace('+', '_');
             int generic = local.IndexOf('<');
@@ -3695,12 +3706,7 @@ internal static partial class TypeModelFactory
         private static string MirrorName(INamedTypeSymbol type, TypeIdentity identity)
         {
             string formatted = FormatterTypeName(type);
-            string digest;
-            using (var hash = SHA256.Create())
-            {
-                digest = string.Concat(hash.ComputeHash(Encoding.UTF8.GetBytes(formatted))
-                    .Select(value => value.ToString("x2", CultureInfo.InvariantCulture)));
-            }
+            string digest = LayoutDigest(formatted);
             // BuildLocalMyClassName strips the global:: prefix, joins the declaring names with underscores and drops the
             // generic arguments, which the parameter list spells after the local class name.
             string local = formatted.StartsWith("global::", StringComparison.Ordinal) ? formatted.Substring(8) : formatted;
