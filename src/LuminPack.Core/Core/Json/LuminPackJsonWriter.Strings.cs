@@ -367,11 +367,12 @@ namespace LuminPack.Core
         /// <param name="value">The nonempty builder to snapshot.</param>
         /// <param name="length">The captured character count.</param>
         /// <typeparam name="TOptions">The compiled document profile.</typeparam>
+        [SkipLocalsInit]
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void WriteStringBuilderSnapshot<TOptions>(StringBuilder value, int length) where TOptions : struct, ILuminPackOptions
         {
             char[]? rented = null;
-            Span<char> snapshot = length <= 256 ? stackalloc char[256] : (rented = ArrayPool<char>.Shared.Rent(length));
+            Span<char> snapshot = length <= 384 ? stackalloc char[384] : (rented = ArrayPool<char>.Shared.Rent(length));
             try
             {
                 value.CopyTo(0, snapshot, length);
