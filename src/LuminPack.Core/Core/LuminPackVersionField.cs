@@ -27,9 +27,48 @@ public sealed class LuminPackVersionField
             Contract = Encoding.UTF8.GetBytes(representation);
             return;
         }
-        var contract = new StringBuilder(representation);
-        AppendType(contract, type);
-        Contract = Encoding.UTF8.GetBytes(contract.ToString());
+        Contract = EncodeType(representation, type);
+    }
+
+    /// <summary>Builds the complete UTF-8 contract for a type outside the direct primitive case.</summary>
+    /// <param name="representation">The emitted wire classification.</param>
+    /// <param name="type">The declared runtime type.</param>
+    /// <returns>The complete member contract bytes.</returns>
+    private static byte[] EncodeType(string representation, Type type)
+    {
+        string? primitive = PrimitiveIdentity(type);
+        if (primitive != null)
+            return Encoding.UTF8.GetBytes(representation + "#" + primitive);
+        bool array = type.IsArray;
+        if (!array && !type.IsGenericType)
+            return Encoding.UTF8.GetBytes(representation + "@" + type.FullName);
+
+        var builder = new StringBuilder(representation);
+        AppendCompound(builder, type, array);
+        return Encoding.UTF8.GetBytes(builder.ToString());
+    }
+
+    /// <summary>Appends an array or generic type using its ordered component identities.</summary>
+    /// <param name="builder">The destination contract text.</param>
+    /// <param name="type">The array or generic type.</param>
+    /// <param name="array">Whether the type is an array.</param>
+    private static void AppendCompound(StringBuilder builder, Type type, bool array)
+    {
+        if (array)
+        {
+            AppendType(builder, type.GetElementType()!);
+            builder.Append('[').Append(',', type.GetArrayRank() - 1).Append(']');
+        }
+        else
+        {
+            builder.Append('@').Append(type.GetGenericTypeDefinition().FullName).Append('<');
+            foreach (var argument in type.GetGenericArguments())
+            {
+                AppendType(builder, argument);
+                builder.Append(';');
+            }
+            builder.Append('>');
+        }
     }
 
     /// <summary>Appends a stable type identity without assembly versions or nullable annotations.</summary>
@@ -39,21 +78,13 @@ public sealed class LuminPackVersionField
     {
         string? primitive = PrimitiveIdentity(type);
         if (primitive != null)
+        {
             builder.Append('#').Append(primitive);
-        else if (type.IsArray)
-        {
-            AppendType(builder, type.GetElementType()!);
-            builder.Append('[').Append(',', type.GetArrayRank() - 1).Append(']');
+            return;
         }
-        else if (type.IsGenericType)
-        {
-            builder.Append('@').Append(type.GetGenericTypeDefinition().FullName).Append('<');
-            foreach (var argument in type.GetGenericArguments())
-            {
-                AppendType(builder, argument);
-                builder.Append(';'); }
-            builder.Append('>');
-        }
+        bool array = type.IsArray;
+        if (array || type.IsGenericType)
+            AppendCompound(builder, type, array);
         else
             builder.Append('@').Append(type.FullName);
     }
