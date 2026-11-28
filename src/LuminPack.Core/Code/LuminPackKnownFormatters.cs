@@ -29,7 +29,12 @@ public static class LuminPackKnownFormatters
         /// <returns>The populated formatter table.</returns>
         private static LuminPackFormatterTable Create()
         {
-            var table = new LuminPackFormatterTable();
+#if NET8_0_OR_GREATER
+            const int knownCount = 35;
+#else
+            const int knownCount = 29;
+#endif
+            var table = new LuminPackFormatterTable(knownCount);
             RegisterValue<sbyte>(table,
                 static (ref LuminPackJsonWriter writer, in sbyte value) => writer.Write<TOptions>(value),
                 static (ref LuminPackJsonReader reader, ref sbyte value) => value = reader.Read<sbyte, TOptions>());

@@ -10,7 +10,18 @@ namespace LuminPack.Code;
 public sealed class LuminPackFormatterTable
 {
     private readonly ConditionalWeakTable<Type, Entry> _owners = new();
-    private readonly ConcurrentDictionary<nint, WeakReference<Entry>> _entries = new();
+    private readonly ConcurrentDictionary<nint, WeakReference<Entry>> _entries;
+
+    /// <summary>Creates an empty formatter table.</summary>
+    public LuminPackFormatterTable() => _entries = new();
+
+    /// <summary>Reserves room for a known set of operations.</summary>
+    /// <param name="capacity">The expected number of formatters.</param>
+    internal LuminPackFormatterTable(int capacity)
+    {
+        // _owners already serializes all writes. Readers do not take the dictionary's write lock.
+        _entries = new(concurrencyLevel: 1, capacity);
+    }
 
     /// <summary>Publishes the generated operations available for a payload in one consuming assembly.</summary>
     /// <typeparam name="T">The exact closed payload type.</typeparam>
