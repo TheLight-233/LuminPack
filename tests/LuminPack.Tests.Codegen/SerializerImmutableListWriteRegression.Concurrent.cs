@@ -77,8 +77,25 @@ internal static partial class SerializerImmutableListWriteRegression
                 var evidence=new StringBuilder();
                 Check<LuminPackUtf8LengthOptions>(evidence);
                 Check<LuminPackUtf16LengthOptions>(evidence);
+                CheckBlockingQueue();
                 if(optimized){CheckAllocations<LuminPackUtf8LengthOptions>();CheckAllocations<LuminPackUtf16LengthOptions>();}
                 return evidence.ToString();
+            }
+            private static void CheckBlockingQueue()
+            {
+                foreach (int count in new[] { 0, 3, 17, 32, 33 })
+                {
+                    string[] items = Enumerable.Range(0, count).Select(i => i.ToString()).ToArray();
+                    using var source = new BlockingCollection<string>(new ConcurrentQueue<string>(items));
+                    byte[] bytes = LuminPackSerializer.Serialize(source);
+                    using var copy = LuminPackSerializer.Deserialize<BlockingCollection<string>>(bytes);
+                    if (copy.BoundedCapacity != -1 || copy.IsAddingCompleted || copy.Count != count)
+                        throw new Exception("The decoded blocking queue was not open and unbounded.");
+                    copy.Add("tail");
+                    copy.CompleteAdding();
+                    if (!copy.GetConsumingEnumerable().SequenceEqual(items.Append("tail")) || !copy.IsCompleted)
+                        throw new Exception("The decoded blocking queue changed FIFO order or completion.");
+                }
             }
             private static ConcurrentStack<int> Sink;
             private static void CheckAllocations<P>()where P:struct,ILuminPackOptions
