@@ -142,7 +142,8 @@ internal static class GroupingOwnerFile
         }
 
         return LookupOwner(set, operations, shortName, declared, grouping, groupingOwner, ownedLookup, key,
-            contract?.Supports("CreateLookupWithNullKey") == true);
+            contract?.Supports("CreateLookupWithNullKey") == true,
+            contract?.Supports("EnumerateLookupEntries") == true);
     }
 
     /// <summary>Copies framework grouping elements once and writes their existing sequence representation.</summary>
@@ -206,9 +207,10 @@ internal static class GroupingOwnerFile
     /// <param name="ownedLookup">The owned lookup supplied to <c>LookupOwner</c>.</param>
     /// <param name="key">The key identifying the entry.</param>
     /// <param name="supportsNullKey">Whether the referenced runtime can preserve a null-key group.</param>
+    /// <param name="enumerateEntries">Whether the referenced runtime exposes the owned lookup enumerator.</param>
     /// <returns>The resulting text.</returns>
     private static string LookupOwner(SharedFormatterSet set, GeneratedOperations operations, string shortName, string declared,
-        string grouping, string groupingOwner, string ownedLookup, string key, bool supportsNullKey) =>
+        string grouping, string groupingOwner, string ownedLookup, string key, bool supportsNullKey, bool enumerateEntries) =>
         SpecialOwnerFile.Render(set, operations, shortName, declared, true,
             (w, c) =>
             {
@@ -220,12 +222,7 @@ internal static class GroupingOwnerFile
                 w.Blank();
                 w.Line("writer.EnsureAdditionalCapacity(4);");
                 w.Line("writer.WriteCollectionHeader(value.Count);");
-                w.Line("foreach (var item in value)");
-                w.Open();
-                w.Line("writer.CheckBuffer();");
-                w.Line(grouping + " group = item;");
-                w.Line(groupingOwner + ".Write<" + c.Profile + ">(ref writer, in group);");
-                w.Close();
+                WriteLookupItems(w, c, grouping, groupingOwner, ownedLookup, enumerateEntries, json: false);
                 w.Line("writer.CheckBuffer();");
             },
             (w, c) =>
@@ -286,17 +283,7 @@ internal static class GroupingOwnerFile
                 w.Close();
                 w.Blank();
                 w.Line("writer.WriteArrayStart<" + c.Profile + ">();");
-                w.Line("bool isFirst = true;");
-                w.Line("foreach (var item in value)");
-                w.Open();
-                w.Line("if (!isFirst)");
-                w.Line("    writer.WriteByteRaw<" + c.Profile + ">((byte)',');");
-                w.Line("else");
-                w.Line("    isFirst = false;");
-                w.Line("writer.SetFirstElement(true);");
-                w.Line(grouping + " group = item;");
-                w.Line(groupingOwner + ".Write<" + c.Profile + ">(ref writer, group);");
-                w.Close();
+                WriteLookupItems(w, c, grouping, groupingOwner, ownedLookup, enumerateEntries, json: true);
                 w.Line("writer.WriteArrayEnd<" + c.Profile + ">();");
             },
             (w, c) =>
@@ -323,6 +310,65 @@ internal static class GroupingOwnerFile
                 w.Close();
                 PublishLookup(w, ownedLookup, supportsNullKey);
             });
+
+    /// <summary>Writes the lookup's existing groups through the public or owned enumerator.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="context">The lookup's compiled writer profile.</param>
+    /// <param name="grouping">The closed grouping type.</param>
+    /// <param name="groupingOwner">The grouping writer.</param>
+    /// <param name="ownedLookup">The sealed runtime lookup type.</param>
+    /// <param name="enumerateEntries">Whether the unboxed entry operation is available.</param>
+    /// <param name="json">Whether the root is writing JSON.</param>
+    private static void WriteLookupItems(CodeWriter w, SpecialOwnerContext context, string grouping, string groupingOwner,
+        string ownedLookup, bool enumerateEntries, bool json)
+    {
+        if (enumerateEntries)
+        {
+            w.Line("if (value is " + ownedLookup + " ownedLookup)");
+            w.Indented(() => w.Line("WriteOwnedEntries(ref writer, ownedLookup);"));
+            w.Line("else");
+            w.Open();
+        }
+        if (json)
+            w.Line("bool isFirst = true;");
+        w.Line("foreach (var item in value)");
+        w.Open();
+        WriteItem();
+        w.Close();
+        if (!enumerateEntries)
+            return;
+        w.Close();
+
+        string writer = json ? "LuminPackJsonWriter" : "LuminPackWriter";
+        w.Line(w.MethodImpl("NoInlining"));
+        w.Line("static void WriteOwnedEntries(ref global::LuminPack.Core." + writer + " writer, " + ownedLookup + " source)");
+        w.Open();
+        if (json)
+            w.Line("bool isFirst = true;");
+        w.Line("using var entries = source.GetEntryEnumerator();");
+        w.Line("while (entries.MoveNext())");
+        w.Open();
+        w.Line("var item = entries.Current.Value;");
+        WriteItem();
+        w.Close();
+        w.Close();
+
+        void WriteItem()
+        {
+            if (json)
+            {
+                w.Line("if (!isFirst)");
+                w.Line("    writer.WriteByteRaw<" + context.Profile + ">((byte)',');");
+                w.Line("else");
+                w.Line("    isFirst = false;");
+                w.Line("writer.SetFirstElement(true);");
+            }
+            else
+                w.Line("writer.CheckBuffer();");
+            w.Line(grouping + " group = item;");
+            w.Line(groupingOwner + ".Write<" + context.Profile + ">(ref writer, " + (json ? "" : "in ") + "group);");
+        }
+    }
 
     /// <summary>Stages an optional null-key group separately from the dictionary.</summary>
     /// <param name="w">The generated source writer.</param>

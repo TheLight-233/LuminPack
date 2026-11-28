@@ -68,12 +68,29 @@ internal static partial class SerializerImmutableListWriteRegression
                         ILookup<string,int> table=null;
                         if(json)LuminPackSerializer.DeserializeJson<ILookup<string, int>, P>(output.GetSpan(),ref table);else LuminPackSerializer.Deserialize<ILookup<string, int>, P>(output.GetSpan(),ref table);
                         if(table.Count!=1||!table["key"].SequenceEqual(items))throw new Exception("Lookup dependencies changed.");
+                        byte[] expectedLookup=output.GetSpan().ToArray();
+                        output.ResetWrittenCount();
+                        if(json)LuminPackSerializer.SerializeJson<ILookup<string, int>, P>(table,output);else LuminPackSerializer.Serialize<ILookup<string, int>, P>(table,output);
+                        if(!output.GetSpan().SequenceEqual(expectedLookup))throw new Exception("Owned lookup traversal changed the wire.");
+
+                        ILookup<string,int> empty=LuminPackLookup<string,int>.CreateEmpty();
+                        for(int i=0;i<24;i++)WriteEmptyLookup<P>(output,empty,json);
+                        long start=GC.GetAllocatedBytesForCurrentThread();
+                        for(int i=0;i<24;i++)WriteEmptyLookup<P>(output,empty,json);
+                        if(GC.GetAllocatedBytesForCurrentThread()!=start)throw new Exception("Owned empty lookup traversal allocated.");
+
                         var value=new LinqEnvelope{Group=group,Lookup=lookup,Tail=137};
                         output.ResetWrittenCount();if(json)LuminPackSerializer.SerializeJson<LinqEnvelope, P>(value,output);else LuminPackSerializer.Serialize<LinqEnvelope, P>(value,output);
                         LinqEnvelope envelope=null;
                         if(json)LuminPackSerializer.DeserializeJson<LinqEnvelope, P>(output.GetSpan(),ref envelope);else LuminPackSerializer.Deserialize<LinqEnvelope, P>(output.GetSpan(),ref envelope);
                         if(envelope.Tail!=137||!envelope.Group.SequenceEqual(items)||!envelope.Lookup["key"].SequenceEqual(items))throw new Exception("Nested LINQ dependencies changed.");
                     }
+                }
+                private static void WriteEmptyLookup<P>(LuminBufferWriter output, ILookup<string,int> empty, bool json)
+                    where P:struct,ILuminPackOptions
+                {
+                    output.ResetWrittenCount();
+                    if(json)LuminPackSerializer.SerializeJson<ILookup<string, int>, P>(empty,output);else LuminPackSerializer.Serialize<ILookup<string, int>, P>(empty,output);
                 }
             }
             """;
@@ -93,6 +110,13 @@ internal static partial class SerializerImmutableListWriteRegression
                     method.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(call => call.Expression is MemberAccessExpressionSyntax access &&
                         access.Name.Identifier.ValueText == "GetFrameworkGroupingCopySource")),
                 "The implicitly published lookup grouping did not retain its framework copy capability.");
+            var entryLoops = generated.GetRunResult().GeneratedTrees.SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<LocalFunctionStatementSyntax>())
+                .Where(method => method.Identifier.ValueText == "WriteOwnedEntries").ToArray();
+            Require(entryLoops.Any(method => method.ParameterList.Parameters[0].Type?.ToString().EndsWith(".LuminPackWriter", StringComparison.Ordinal) == true) &&
+                entryLoops.Any(method => method.ParameterList.Parameters[0].Type?.ToString().EndsWith(".LuminPackJsonWriter", StringComparison.Ordinal) == true) &&
+                entryLoops.All(method => method.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(call =>
+                    call.Expression is MemberAccessExpressionSyntax access && access.Name.Identifier.ValueText == "GetEntryEnumerator")),
+                "Owned lookup writers did not retain both outlined entry loops.");
             using var image = new MemoryStream();
             var emitted = output.Emit(image);
             Require(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics.Where(item => item.Severity == DiagnosticSeverity.Error)));

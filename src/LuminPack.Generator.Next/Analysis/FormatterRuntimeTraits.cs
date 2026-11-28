@@ -586,6 +586,33 @@ internal static class FormatterRuntimeTraits
                 SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, bits)) == true;
     }
 
+    /// <summary>Checks the optional unboxed enumerator for a sealed runtime lookup.</summary>
+    /// <param name="compilation">The consuming compilation and runtime references.</param>
+    /// <returns>Whether the complete enumerator signature is available.</returns>
+    internal static bool CanEnumerateLookupEntries(Compilation compilation)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Utility.LuminPackLookup`2");
+        var lookup = compilation.GetTypeByMetadataName("System.Linq.ILookup`2");
+        var grouping = compilation.GetTypeByMetadataName("System.Linq.IGrouping`2");
+        var dictionary = compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2");
+        if (owner is not { TypeKind: TypeKind.Class, IsSealed: true, DeclaredAccessibility: Accessibility.Public } ||
+            lookup is null || grouping is null || dictionary is null)
+            return false;
+
+        var key = owner.TypeParameters[0];
+        var element = owner.TypeParameters[1];
+        var lookupType = lookup.Construct(key, element);
+        if (!owner.AllInterfaces.Any(type => SymbolEqualityComparer.Default.Equals(type, lookupType)))
+            return false;
+
+        var group = grouping.Construct(key, element);
+        var entries = dictionary.Construct(key, group).GetTypeMembers("Enumerator", 0).FirstOrDefault();
+        return entries is { IsValueType: true, DeclaredAccessibility: Accessibility.Public } &&
+            owner.GetMembers("GetEntryEnumerator").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: false, Arity: 0, DeclaredAccessibility: Accessibility.Public, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
+                method.Parameters.Length == 0 && SymbolEqualityComparer.Default.Equals(method.ReturnType, entries));
+    }
+
     /// <summary>Checks the optional factory for empty lookups.</summary>
     /// <param name="compilation">The consuming compilation and runtime references.</param>
     /// <returns>Whether the complete factory signature is available.</returns>
