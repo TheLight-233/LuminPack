@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace LuminPack.SourceGenerator.Next.Rendering.Emitters;
 
@@ -135,12 +136,15 @@ internal sealed class CodeWriter : IDisposable
         for (int index = text.IndexOf('.'); index >= 0; index = text.IndexOf('.', index + 1))
         {
             int start = index + 1;
-            if (start >= text.Length || text[start] < 'a' || text[start] > 'z')
+            if (start >= text.Length)
+                continue;
+            char first = text[start];
+            if (first is not (>= 'a' and <= 'z') && (first != '_' || start + 1 == text.Length || text[start + 1] != '_'))
                 continue;
             int end = start + 1;
             while (end < text.Length && (char.IsLetterOrDigit(text[end]) || text[end] == '_'))
                 end++;
-            if (Keyword(text, start, end - start))
+            if (Keyword(text, start, end - start) && (end == text.Length || !SyntaxFacts.IsIdentifierPartCharacter(text[end])))
                 (insertions ??= new List<int>()).Add(start);
         }
         int equals = text.IndexOf('=');
@@ -157,14 +161,14 @@ internal sealed class CodeWriter : IDisposable
             else if (text.IndexOf(" static ", 0, equals, StringComparison.Ordinal) >= 0 && text.IndexOf('(', 0, equals) < 0)
             {
                 Match match = StaticDeclaration.Match(text);
-                if (match.Success && Keyword(match.Groups[2].Value))
+                if (match.Success && Keyword(text, match.Groups[2].Index, match.Groups[2].Length))
                     (insertions ??= new List<int>()).Add(match.Groups[2].Index);
             }
         }
         if (equals < 0 && text.IndexOf(" static ", StringComparison.Ordinal) >= 0 && text.IndexOf('{') >= 0)
         {
             Match match = StaticDeclaration.Match(text);
-            if (match.Success && Keyword(match.Groups[2].Value))
+            if (match.Success && Keyword(text, match.Groups[2].Index, match.Groups[2].Length))
                 (insertions ??= new List<int>()).Add(match.Groups[2].Index);
         }
         if (insertions == null)
@@ -187,12 +191,6 @@ internal sealed class CodeWriter : IDisposable
     }
 
     private static readonly Regex StaticDeclaration = new(@"^(\s*(?:internal|private|public) static [^=(]*\s)([A-Za-z_][A-Za-z0-9_]*)(\s*(?:=|\{))");
-
-    /// <summary>Whether a name is a reserved C# keyword.</summary>
-    /// <param name="name">The name to look up or emit.</param>
-    /// <returns>Whether the input satisfies the keyword check.</returns>
-    private static bool Keyword(string name) => Microsoft.CodeAnalysis.CSharp.SyntaxFacts.IsReservedKeyword(
-        Microsoft.CodeAnalysis.CSharp.SyntaxFacts.GetKeywordKind(name));
 
     private static readonly string[][] Keywords = CreateKeywords();
 
@@ -223,8 +221,17 @@ internal sealed class CodeWriter : IDisposable
     /// <returns>Whether the slice is a reserved C# keyword.</returns>
     private static bool Keyword(string text, int start, int length)
     {
-        if (length != 0 && text[start] == '_')
-            return Keyword(text.Substring(start, length));
+        if (length is 9 or 10 && text[start] == '_' && text[start + 1] == '_')
+        {
+            SyntaxKind kind = text[start + 2] switch
+            {
+                'a' when length == 9 => SyntaxKind.ArgListKeyword,
+                'm' when length == 9 => SyntaxKind.MakeRefKeyword,
+                'r' => length == 9 ? SyntaxKind.RefTypeKeyword : SyntaxKind.RefValueKeyword,
+                _ => SyntaxKind.None,
+            };
+            return kind != SyntaxKind.None && string.CompareOrdinal(text, start, SyntaxFacts.GetText(kind), 0, length) == 0;
+        }
         if (length == 0 || length > 10 || text[start] < 'a' || text[start] > 'z')
             return false;
         foreach (string keyword in Keywords[text[start] - 'a'])

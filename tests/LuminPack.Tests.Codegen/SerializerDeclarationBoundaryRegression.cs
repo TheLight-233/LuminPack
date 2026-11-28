@@ -98,6 +98,7 @@ internal static class SerializerDeclarationBoundaryRegression
             if (!hints.Any(hint => hint.Contains(supported, StringComparison.Ordinal)))
                 throw new InvalidOperationException("Missing formatter for " + supported + ".");
         VerifyKeywordIdentifiers(references, parse);
+        SerializerIntrinsicIdentifierRegression.Run(references);
         VerifyFileLocalCalls(references, parse);
         VerifyReadOnlyReferenceCompatibility(references);
         Console.WriteLine("Passed declaration diagnostics and supported constructor, callback and pool signatures.");
