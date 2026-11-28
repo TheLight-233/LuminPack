@@ -64,8 +64,8 @@ public struct LuminPackStreamInput : IDisposable
             {
                 if (length == array.Length)
                 {
-                    // This lease covers the exact MemoryStream remainder. A full read is already at EOF.
-                    if (useSynchronousMemoryRead && length < MaxArrayLength)
+                    // Recheck EOF because the stream can grow after its initial length hint.
+                    if (useSynchronousMemoryRead && length < MaxArrayLength && stream.Position >= stream.Length)
                         break;
                     if (length >= MaxArrayLength)
                         global::LuminPack.Security.LuminPackInputPolicy.CheckInput((long)length + 1, MaxArrayLength);

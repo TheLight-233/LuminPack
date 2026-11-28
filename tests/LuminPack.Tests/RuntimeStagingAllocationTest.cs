@@ -1,5 +1,7 @@
+using System.Buffers;
 using System.Collections;
 using System.Collections.ObjectModel;
+using System.Diagnostics.Tracing;
 using LuminPack;
 using LuminPack.Attribute;
 using LuminPack.Code;
@@ -190,6 +192,66 @@ public class RuntimeStagingAllocationTest
             {
                 using var rejected = await global::LuminPack.Utility.LuminPackStreamInput.ReadAsync(stream, length - 1, default);
             });
+        }
+    }
+
+    /// <summary>Rechecks an exact stream which grew synchronously after its initial length hint.</summary>
+    /// <param name="cancelable">Whether the input uses the asynchronous memory read.</param>
+    /// <param name="limited">Whether the extra bytes exceed the configured limit.</param>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void ExactInputObservesGrowthDuringRental(bool cancelable, bool limited)
+    {
+        using var stream = new MemoryStream(8192);
+        stream.SetLength(4096);
+        using var cancellation = new CancellationTokenSource();
+        var token = cancelable ? cancellation.Token : default;
+        using var change = new GrowOnBufferRent();
+        change.Arm(stream);
+        if (limited)
+        {
+            Assert.Throws<InvalidDataException>(() =>
+            {
+                using var input = global::LuminPack.Utility.LuminPackStreamInput.ReadAsync(stream, 4096, token).GetAwaiter().GetResult();
+            });
+            Assert.Equal(4097, stream.Position);
+        }
+        else
+        {
+            using var input = global::LuminPack.Utility.LuminPackStreamInput.ReadAsync(stream, int.MaxValue, token).GetAwaiter().GetResult();
+            Assert.Equal(4104, input.Length);
+            Assert.Equal(stream.Length, stream.Position);
+        }
+        Assert.Equal(4104, stream.Length);
+    }
+
+    private sealed class GrowOnBufferRent : EventListener
+    {
+        private readonly int _thread = Environment.CurrentManagedThreadId;
+        private MemoryStream? _source;
+
+        /// <summary>Changes the input length on the next byte rental on this test thread.</summary>
+        /// <param name="source">The expandable input whose length has just been set.</param>
+        internal void Arm(MemoryStream source) => _source = source;
+
+        /// <inheritdoc/>
+        protected override void OnEventSourceCreated(EventSource source)
+        {
+            if (source.Name == "System.Buffers.ArrayPoolEventSource")
+                EnableEvents(source, EventLevel.Verbose);
+        }
+
+        /// <inheritdoc/>
+        protected override void OnEventWritten(EventWrittenEventArgs args)
+        {
+            if (_source is not { } stream || Environment.CurrentManagedThreadId != _thread ||
+                args.EventName != "BufferRented" || args.Payload?[2] is not int poolId || poolId != ArrayPool<byte>.Shared.GetHashCode())
+                return;
+            _source = null;
+            stream.SetLength(4104);
         }
     }
 
