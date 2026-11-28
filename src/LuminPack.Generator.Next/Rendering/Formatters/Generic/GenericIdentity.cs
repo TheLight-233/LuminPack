@@ -58,38 +58,48 @@ internal static class GenericIdentity
     internal static string? Of(string display)
     {
         string text = display.Replace("global::", string.Empty).Replace(" ", string.Empty);
-        string definition;
-        string[] arguments;
         if (text.Length > 2 && text[0] == '(' && text[text.Length - 1] == ')')
         {
-            definition = ValueTuple;
-            arguments = text.Substring(1, text.Length - 2).Split(',');
+            int count = 1;
+            for (int i = 1; i < text.Length - 1; i++)
+                if (text[i] == ',')
+                    count++;
+            return count <= 8 ? ValueTuple + "<" + text.Substring(1, text.Length - 2) + ">" : null;
         }
-        else if (text.Length > 1 && text[text.Length - 1] == '?' && text.IndexOf('<') < 0)
-        {
-            definition = Nullable;
-            arguments = new[] { text.Substring(0, text.Length - 1) };
-        }
-        else
-        {
-            int open = text.IndexOf('<');
-            if (open <= 0 || text[text.Length - 1] != '>')
-                return null;
-            definition = text.Substring(0, open);
-            arguments = SplitArguments(text.Substring(open + 1, text.Length - open - 2));
-        }
-
+        int open = text.IndexOf('<');
+        if (open < 0 && text.Length > 1 && text[text.Length - 1] == '?')
+            return text != "string?" ? Nullable + "<" + text.Substring(0, text.Length - 1) + ">" : null;
+        if (open <= 0 || text[text.Length - 1] != '>')
+            return null;
+        ReadOnlySpan<char> definition = text.AsSpan(0, open);
+        ReadOnlySpan<char> arguments = text.AsSpan(open + 1, text.Length - open - 2);
         bool supported = definition switch
         {
-            Nullable => arguments.Length == 1 && arguments[0] != "string",
-            Lazy or Memory or ReadOnlyMemory or ArraySegment or ReadOnlySequence => arguments.Length == 1,
-            Grouping or Lookup => arguments.Length == 2,
-            KeyValuePair => arguments.Length == 2,
-            Tuple => arguments.Length is >= 1 and <= 8,
-            ValueTuple => arguments.Length is >= 1 and <= 8,
+            Nullable => CountArguments(arguments) == 1 && !arguments.SequenceEqual("string".AsSpan()),
+            Lazy or Memory or ReadOnlyMemory or ArraySegment or ReadOnlySequence => CountArguments(arguments) == 1,
+            Grouping or Lookup or KeyValuePair => CountArguments(arguments) == 2,
+            Tuple or ValueTuple => CountArguments(arguments) <= 8,
             _ => false,
         };
-        return supported ? definition + "<" + string.Join(",", arguments) + ">" : null;
+        return supported ? text : null;
+    }
+
+    /// <summary>Counts outer arguments in an already normalized generic spelling.</summary>
+    /// <param name="text">The contents between the outer angle brackets.</param>
+    /// <returns>The number of parts using the same separators as <see cref="TryParse"/>.</returns>
+    private static int CountArguments(ReadOnlySpan<char> text)
+    {
+        int count = 1, depth = 0;
+        foreach (char item in text)
+        {
+            if (item is '<' or '[' or '(')
+                depth++;
+            else if (item is '>' or ']' or ')')
+                depth--;
+            else if (item == ',' && depth == 0)
+                count++;
+        }
+        return count;
     }
 
     /// <summary>Recognizes the canonical spelling of a supported nullable scalar.</summary>
