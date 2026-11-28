@@ -1,6 +1,8 @@
 extern alias ModelBasedAnalyzer;
 
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Runtime.Loader;
 using System.Text;
 using LuminPack.Build;
@@ -67,6 +69,8 @@ internal static class NextCompatibilityRegression
                 var rewritten = StaticCallAssembly.Rewrite(image, symbols, paths);
                 if (rewrite ? rewritten is not { Calls: 6, Pdb.Length: > 0 } : rewritten != null)
                     throw new InvalidOperationException(name + ": unexpected static rewrite.");
+                if (rewrite && language == LanguageVersion.CSharp9)
+                    VerifyEmbeddedSymbols(output, paths, name);
                 using var execution = new MemoryStream(rewritten?.Pe ?? image);
                 var assembly = context.LoadFromStream(execution);
                 if (assembly.GetType("Entry")!.GetMethod("Exercise", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, null) is not true)
@@ -78,6 +82,40 @@ internal static class NextCompatibilityRegression
             context.Unload();
         }
         Console.WriteLine("Next portable compatibility: four C# 9/10 and Roslyn 4.3 backend combinations passed.");
+    }
+
+    /// <summary>Preserves the compiler's embedded source mapping when applying the same portable call rewrites.</summary>
+    /// <param name="compilation">The generated compilation that emits the mappings.</param>
+    /// <param name="paths">The compiler's resolved reference paths.</param>
+    /// <param name="name">The fixture configuration and source filename stem.</param>
+    private static void VerifyEmbeddedSymbols(Compilation compilation, string[] paths, string name)
+    {
+        using var emittedImage = new MemoryStream();
+        var emitted = compilation.Emit(emittedImage, options: new EmitOptions(debugInformationFormat: DebugInformationFormat.Embedded));
+        if (!emitted.Success)
+            throw new InvalidOperationException(name + ": " + string.Join(Environment.NewLine, emitted.Diagnostics));
+        byte[] image = emittedImage.ToArray();
+        var rewritten = StaticCallAssembly.Rewrite(image, Array.Empty<byte>(), paths);
+        if (rewritten is not { Calls: 6, Pdb.Length: 0 })
+            throw new InvalidOperationException(name + ": unexpected rewrite result for embedded symbols.");
+
+        var before = SourceMapping(image);
+        var after = SourceMapping(rewritten.Pe);
+        if (before.Hash.Length == 0 || before.Points == 0 || before != after)
+            throw new InvalidOperationException(name + ": embedded source mapping changed.");
+
+        (string Hash, int Points) SourceMapping(byte[] pe)
+        {
+            using var reader = new PEReader(new MemoryStream(pe));
+            var embedded = reader.ReadDebugDirectory().Single(entry => entry.Type == DebugDirectoryEntryType.EmbeddedPortablePdb);
+            using var provider = reader.ReadEmbeddedPortablePdbDebugDirectoryData(embedded);
+            var metadata = provider.GetMetadataReader();
+            var document = metadata.Documents.Single(handle => metadata.GetString(metadata.GetDocument(handle).Name) == name + ".cs");
+            int points = metadata.MethodDebugInformation
+                .SelectMany(handle => metadata.GetMethodDebugInformation(handle).GetSequencePoints())
+                .Count(point => point.Document == document && !point.IsHidden);
+            return (Convert.ToHexString(metadata.GetBlobBytes(metadata.GetDocument(document).Hash)), points);
+        }
     }
 
     /// <summary>Checks that scalar arrays consume the same reservation in the portable record body.</summary>
