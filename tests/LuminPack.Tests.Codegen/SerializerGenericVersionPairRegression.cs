@@ -21,7 +21,7 @@ internal static class SerializerGenericVersionPairRegression
         [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
         public sealed class Bundle<T>
         {
-            public int Id;
+            [LuminPackOldName("Id")] public int Ix;
             public T Payload = default!;
         }
 
@@ -34,32 +34,50 @@ internal static class SerializerGenericVersionPairRegression
 
             public static void Verify(bool compatible)
             {
-                Check(new Bundle<List<OldSlot>> { Id = 17, Payload = new List<OldSlot> { new() { Count = 31 }, new() { Count = 47 } } },
+                Check(new Bundle<List<OldSlot>> { Ix = 17, Payload = new List<OldSlot> { new() { Count = 31 }, new() { Count = 47 } } },
                     static value => LuminPackSerializer.Serialize(value),
                     static (byte[] bytes, ref Bundle<List<OldSlot>> value) => LuminPackSerializer.Deserialize(bytes.AsSpan(), ref value),
                     static value => value.Count == 2 && value[0].Count == 31 && value[1].Count == 47,
                     "FB4202C2961172693045F400B9E8365FF80B04459763A0B2EA98FF110000002200000002000000FB42016488DDA2C4A09F3294B8E7E15FF80B041F000000FB52012F000000",
                     "FB42025FFA5821CBEE777400B9E8365FF80B04459763A098611EFF110000002200000002000000FB42016488DDA2C4A09F3294B8E7E15FF80B041F000000FB52012F000000");
-                Check(new Bundle<int> { Id = 17, Payload = 31 },
+                Check(new Bundle<int> { Ix = 17, Payload = 31 },
                     static value => LuminPackSerializer.Serialize(value),
                     static (byte[] bytes, ref Bundle<int> value) => LuminPackSerializer.Deserialize(bytes.AsSpan(), ref value),
                     static value => value == 31,
                     "FB42027BD76EA8E79EDBAB00B9E8365FF80B04459763A05FF80B04110000001F000000",
                     "FB42029BF6876540E035E400B9E8365FF80B04459763A0CEC9B8FF11000000040000001F000000");
-                Check(new Bundle<int?> { Id = 17, Payload = 31 },
+                Check(new Bundle<int?> { Ix = 17, Payload = 31 },
                     static value => LuminPackSerializer.Serialize(value),
                     static (byte[] bytes, ref Bundle<int?> value) => LuminPackSerializer.Deserialize(bytes.AsSpan(), ref value),
                     static value => value == 31,
                     "FB4202B1B6B342D968C41500B9E8365FF80B04459763A0DCEB680511000000001F000000",
                     "FB4202833DB542D94EC51500B9E8365FF80B04459763A0DCEB68FF1100000005000000001F000000");
-                Check(new Bundle<int?> { Id = 17, Payload = null },
+                Check(new Bundle<int?> { Ix = 17, Payload = null },
                     static value => LuminPackSerializer.Serialize(value),
                     static (byte[] bytes, ref Bundle<int?> value) => LuminPackSerializer.Deserialize(bytes.AsSpan(), ref value),
                     static value => value == null,
                     "FB4202B1B6B342D968C41500B9E8365FF80B04459763A0DCEB680511000000FF00000000",
                     "FB4202833DB542D94EC51500B9E8365FF80B04459763A0DCEB68FF1100000001000000FF");
 
-                var boolean = new Bundle<bool> { Id = 17, Payload = true };
+                // Revision 1 names the same field using its accepted alias instead of its written name.
+                byte[] legacyClosed = { 0xFB, 1, 2, 2, 2, 0x49, 0x78, 1, 0x40,
+                    7, 0x50, 0x61, 0x79, 0x6C, 0x6F, 0x61, 0x64, 1, 0x40,
+                    4, 4, 0xEF, 0xFF, 0xFF, 0xFF, 0x1F, 0, 0, 0x80 };
+                byte[] legacyOpen = { 0xFB, 1, 2, 2, 2, 0x49, 0x78, 1, 0x40,
+                    7, 0x50, 0x61, 0x79, 0x6C, 0x6F, 0x61, 0x64, 4, 0x53, 0x23, 0x69, 0x34,
+                    4, 4, 0xEF, 0xFF, 0xFF, 0xFF, 0x1F, 0, 0, 0x80 };
+                var retainedLegacy = new Bundle<int>();
+                var legacyTarget = retainedLegacy;
+                Read<int> readLegacyOpen = ReadRegistered;
+                if (LuminPackSerializer.Deserialize(legacyClosed.AsSpan(), ref legacyTarget) != legacyClosed.Length ||
+                    !ReferenceEquals(legacyTarget, retainedLegacy) || legacyTarget.Ix != -17 || legacyTarget.Payload != int.MinValue + 31)
+                    throw new InvalidOperationException("The closed legacy reader lost its alias or type contract.");
+                legacyTarget.Ix = 5;
+                if (readLegacyOpen(legacyOpen, ref legacyTarget) != legacyOpen.Length ||
+                    !ReferenceEquals(legacyTarget, retainedLegacy) || legacyTarget.Ix != -17 || legacyTarget.Payload != int.MinValue + 31)
+                    throw new InvalidOperationException("The registered legacy reader lost its alias or type contract.");
+
+                var boolean = new Bundle<bool> { Ix = 17, Payload = true };
                 byte[] binary = LuminPackSerializer.Serialize(boolean);
                 Func<Bundle<bool>, byte[]> writeRegistered = WriteRegistered;
                 byte[] registered = writeRegistered(boolean);
@@ -67,12 +85,12 @@ internal static class SerializerGenericVersionPairRegression
                 {
                     Read<bool> readRegistered = ReadRegistered;
                     var target = new Bundle<bool>();
-                    if (readRegistered(binary, ref target) != binary.Length || target.Id != 17 || !target.Payload ||
+                    if (readRegistered(binary, ref target) != binary.Length || target.Ix != 17 || !target.Payload ||
                         LuminPackSerializer.Deserialize(registered.AsSpan(), ref target) != registered.Length || !target.Payload)
                         throw new InvalidOperationException("The fixed Boolean codec did not read both routes.");
 
                     binary[binary.Length - 1] = 2;
-                    target = new Bundle<bool> { Id = -1 };
+                    target = new Bundle<bool> { Ix = -1 };
                     var original = target;
                     try
                     {
@@ -81,7 +99,7 @@ internal static class SerializerGenericVersionPairRegression
                     }
                     catch (System.IO.InvalidDataException)
                     {
-                        if (!ReferenceEquals(target, original) || target.Id != -1 || target.Payload)
+                        if (!ReferenceEquals(target, original) || target.Ix != -1 || target.Payload)
                             throw new InvalidOperationException("The invalid Boolean was published.");
                     }
                 }
@@ -118,20 +136,20 @@ internal static class SerializerGenericVersionPairRegression
 
                     void VerifyRead(byte[] bytes, Read<T> read)
                     {
-                        var retained = new Bundle<T> { Id = -1 };
+                        var retained = new Bundle<T> { Ix = -1 };
                         var target = retained;
-                        if (read(bytes, ref target) != bytes.Length || target.Id != 17 ||
+                        if (read(bytes, ref target) != bytes.Length || target.Ix != 17 ||
                             !ReferenceEquals(target, retained) || !matches(target.Payload))
                             throw new InvalidOperationException("The selected decoder changed data, cursor or retention.");
 
                         target = null!;
-                        if (read(bytes, ref target) != bytes.Length || target.Id != 17 || !matches(target.Payload))
+                        if (read(bytes, ref target) != bytes.Length || target.Ix != 17 || !matches(target.Payload))
                             throw new InvalidOperationException("The selected decoder failed for a fresh receiver.");
                     }
 
                     static void Reject(byte[] bytes, Read<T> read)
                     {
-                        var retained = new Bundle<T> { Id = -1 };
+                        var retained = new Bundle<T> { Ix = -1 };
                         var target = retained;
                         try
                         {
@@ -139,7 +157,7 @@ internal static class SerializerGenericVersionPairRegression
                         }
                         catch (FormatException)
                         {
-                            if (ReferenceEquals(target, retained) && target.Id == -1) return;
+                            if (ReferenceEquals(target, retained) && target.Ix == -1) return;
                             throw new InvalidOperationException("Header rejection changed the receiver.");
                         }
                         throw new InvalidOperationException("Unexpected acceptance of a version table.");
@@ -215,7 +233,7 @@ internal static class SerializerGenericVersionPairRegression
 
                 public static byte[] Verify()
                 {
-                    var item = new Bundle<OldSlot> { Id = 17, Payload = new OldSlot { Count = 31 } };
+                    var item = new Bundle<OldSlot> { Ix = 17, Payload = new OldSlot { Count = 31 } };
                     var bytes = new byte[128];
                     Span<byte> span = bytes;
                     using var state = new LuminPackWriterOptionalState();
@@ -239,7 +257,7 @@ internal static class SerializerGenericVersionPairRegression
                     Read(ref reader, ref value);
                     var original = value;
                     Read(ref reader, ref value);
-                    if (!ReferenceEquals(original, value) || value.Id != 17 || value.Payload.Count != 31 || reader.Position != wire.Length)
+                    if (!ReferenceEquals(original, value) || value.Ix != 17 || value.Payload.Count != 31 || reader.Position != wire.Length)
                         throw new InvalidOperationException("The indirect reader lost the scoped record.");
                 }
                 private static void Read<T>(ref LuminPackReader reader, ref Bundle<T> item) => reader.Read(ref item);
@@ -297,6 +315,10 @@ internal static class SerializerGenericVersionPairRegression
             throw new InvalidOperationException(string.Join(Environment.NewLine, diagnostics.Concat(emit.Diagnostics)));
 
         var generated = driver.GetRunResult().GeneratedTrees;
+        int legacyOwners = generated.SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>())
+            .Count(type => type.Identifier.ValueText.StartsWith("Legacy_Version_global_Bundle_", StringComparison.Ordinal) && type.Arity == 0);
+        if (legacyOwners != (compatible ? 1 : 0))
+            throw new InvalidOperationException("The shared legacy owner was duplicated or left behind after an incremental change.");
         if (generated.Any(tree => tree.ToString().Contains("IsExactAlternate", StringComparison.Ordinal)) != compatible ||
             generated.Any(tree => tree.ToString().Contains("ReadExactVersion", StringComparison.Ordinal)) != compatible)
             throw new InvalidOperationException("The alternate read was emitted for the wrong Core scope.");

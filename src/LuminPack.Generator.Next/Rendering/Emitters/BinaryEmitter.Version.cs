@@ -577,6 +577,8 @@ internal static partial class BinaryEmitter
     private static void VersionSchemaClass(PayloadRenderModel model, CodeWriter w, bool writes, bool reads)
     {
         var schema = model.Version;
+        var pair = reads ? GeneratedVersionPairs.For(model.GlobalName) : null;
+        string sharedLegacy = pair?.SharedLegacyName();
         bool mixedContracts = schema.Dynamic && Array.IndexOf(schema.RuntimeContracts, false) >= 0;
         static string RuntimeField(int index) => "RuntimeField" + VersionNumber(index);
         string qualifiedSchema = GeneratedHelperNames.Resolve(model.GlobalName, schema.Schema);
@@ -637,7 +639,7 @@ internal static partial class BinaryEmitter
         {
             w.Line("internal static readonly " + VersionCore + "LuminPackVersionMapCache Cache = new " +
                 VersionCore + "LuminPackVersionMapCache(SlotOf);");
-            if (reads && GeneratedVersionPairs.For(model.GlobalName) is { } pair)
+            if (pair != null)
                 EmitVersionPairCache(model, w, pair, qualifiedSchema);
             w.Blank();
             w.Line("private static int SlotOf(uint nameKey, out ulong descriptor)");
@@ -686,11 +688,22 @@ internal static partial class BinaryEmitter
             w.Line("internal static readonly " + VersionCore + "LuminPackVersionField[] Fields = new " + VersionCore + "LuminPackVersionField[]");
             w.Open();
             for (int index = 0; index < schema.FieldEntries.Length; index++)
-                w.Line((mixedContracts && schema.RuntimeContracts[index] ? RuntimeField(index) : schema.FieldEntries[index]) + ",");
+                w.Line((sharedLegacy != null && pair.SharedLegacyFields[index] != null ? sharedLegacy + ".F" + VersionNumber(index) :
+                    mixedContracts && schema.RuntimeContracts[index] ? RuntimeField(index) : schema.FieldEntries[index]) + ",");
             w.Close(";");
             w.Close();
         }
         w.Close();
+        if (sharedLegacy != null && model.TypeParameters.Length != 0)
+        {
+            w.Blank();
+            w.Line("private static class " + sharedLegacy);
+            w.Open();
+            for (int index = 0; index < pair.SharedLegacyFields.Length; index++)
+                if (pair.SharedLegacyFields[index] is { } field)
+                    w.Line("internal static readonly " + VersionCore + "LuminPackVersionField F" + VersionNumber(index) + " = " + field + ";");
+            w.Close();
+        }
     }
 
     /// <summary>Restores the advancing operation's shared registration if an isolated cursor fails.</summary>

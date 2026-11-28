@@ -32,10 +32,11 @@ internal sealed class GeneratedVersionPairs
         if (!_opens.TryGetValue(open.GlobalName, out var family))
         {
             family = new Family(open.Readable, open.TypeParameters[0],
-                GeneratedHelperNames.Resolve(open.GlobalName, open.Version!.Schema));
+                GeneratedHelperNames.Resolve(open.GlobalName, open.Version!.Schema), open.Version);
             _opens.Add(open.GlobalName, family);
         }
 
+        family.IntersectLegacyFields(closed.Version!);
         family.Closed.Add((closed.GlobalName, closed.Readable, candidate.Argument,
             GeneratedHelperNames.Resolve(closed.GlobalName, closed.Version!.Schema), BinaryEmitter.ExactVersionUsesProfile(closed)));
         _closed.Add(closed.GlobalName, family);
@@ -86,18 +87,51 @@ internal sealed class GeneratedVersionPairs
     }
 
     /// <summary>The emitted open reader and its compatible closed receivers.</summary>
-    internal sealed class Family(string readable, string parameter, string schema)
+    internal sealed class Family(string readable, string parameter, string schema, VersionSchemaModel open)
     {
         internal readonly string Readable = readable;
         internal readonly string Parameter = parameter;
         internal readonly string Schema = schema;
         internal readonly List<(string Type, string Readable, string Argument, string Schema, bool ExactUsesProfile)> Closed = new();
+        internal readonly string?[] SharedLegacyFields = StaticLegacyFields(open);
+
+        /// <summary>Collects legacy fields whose exact construction is independent of the generic arguments.</summary>
+        /// <param name="open">The emitted open schema.</param>
+        /// <returns>The eligible field expressions at their original positions.</returns>
+        private static string?[] StaticLegacyFields(VersionSchemaModel open)
+        {
+            var fields = new string?[open.FieldEntries.Length];
+            for (int index = 0; index < fields.Length; index++)
+                if (!open.RuntimeContracts[index])
+                    fields[index] = open.FieldEntries[index];
+            return fields;
+        }
+
+        /// <summary>Keeps only legacy fields constructed identically by every emitted receiver in the family.</summary>
+        /// <param name="closed">The additional receiver's schema.</param>
+        internal void IntersectLegacyFields(VersionSchemaModel closed)
+        {
+            for (int index = 0; index < SharedLegacyFields.Length; index++)
+                if (index >= closed.FieldEntries.Length || closed.RuntimeContracts[index] ||
+                    SharedLegacyFields[index] != closed.FieldEntries[index])
+                    SharedLegacyFields[index] = null;
+        }
+
+        /// <summary>Spells a non-generic companion for the already disambiguated open schema.</summary>
+        /// <returns>The helper identifier when there are shared legacy fields, otherwise null.</returns>
+        internal string? SharedLegacyName()
+        {
+            if (!Array.Exists(SharedLegacyFields, static field => field != null))
+                return null;
+            string name = VersionSchemaModel.UnqualifiedName(Schema);
+            return "Legacy_" + name.Substring(0, name.LastIndexOf('<'));
+        }
 
         /// <summary>Checks whether the emitted receiver dependencies are unchanged.</summary>
         /// <param name="other">The current publication's family.</param>
         /// <returns>Whether the complete family has the same emitted dependencies.</returns>
         internal bool Same(Family other) => Readable == other.Readable && Parameter == other.Parameter &&
-            Schema == other.Schema && Closed.SequenceEqual(other.Closed);
+            Schema == other.Schema && Closed.SequenceEqual(other.Closed) && SharedLegacyFields.SequenceEqual(other.SharedLegacyFields);
 
         /// <summary>Spells the open schema class with one observed closed argument.</summary>
         /// <param name="argument">The closed type argument.</param>
