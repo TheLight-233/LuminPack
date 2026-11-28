@@ -34,21 +34,22 @@ public sealed class LuminPackVersionMapCache
     /// <summary>Finds or builds the checked map for an incoming schema.</summary>
     /// <param name="schema">The incoming schema identity.</param>
     /// <param name="descriptors">The incoming descriptor bytes.</param>
-    /// <returns>The validated cache entry.</returns>
-    internal Entry Resolve(ulong schema, ReadOnlySpan<byte> descriptors)
+    /// <returns>The validated map and its owned descriptor bytes.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal (LuminPackDescriptorMap Map, byte[] Descriptors) Resolve(ulong schema, ReadOnlySpan<byte> descriptors)
     {
         var entries = Volatile.Read(ref _entries);
         var match = Find(entries, schema, descriptors);
-        return match ?? ResolveMissing(entries, schema, descriptors);
+        return match is null ? ResolveMissing(entries, schema, descriptors) : (match.Map, match.Descriptors);
     }
 
     /// <summary>Validates an uncached table and publishes its entry if the cache has space.</summary>
     /// <param name="entries">The previously observed cache entries.</param>
     /// <param name="schema">The incoming schema identity.</param>
     /// <param name="descriptors">The incoming descriptor bytes.</param>
-    /// <returns>The validated existing or newly computed entry.</returns>
+    /// <returns>The published or newly computed map and its owned descriptor bytes.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private Entry ResolveMissing(Entry[]? entries, ulong schema, ReadOnlySpan<byte> descriptors)
+    private (LuminPackDescriptorMap Map, byte[] Descriptors) ResolveMissing(Entry[]? entries, ulong schema, ReadOnlySpan<byte> descriptors)
     {
         if (LuminPackVersionRecord.ComputeSchema(descriptors) != schema)
             LuminPackExceptionHelper.ThrowFormatException("Invalid version-tolerant schema identity.");
@@ -57,22 +58,22 @@ public sealed class LuminPackVersionMapCache
         var map = descriptors.IsEmpty
             ? new LuminPackDescriptorMap(Array.Empty<byte>(), Array.Empty<byte>(), default)
             : BuildMap(descriptors);
-        var entry = new Entry(schema, owned, map);
+        Entry? entry = null;
         while ((entries?.Length ?? 0) < MaximumMaps)
         {
             int count = entries?.Length ?? 0;
             var next = new Entry[count + 1];
             entries?.CopyTo(next, 0);
-            next[count] = entry;
+            next[count] = entry ??= new Entry(schema, owned, map);
             var observed = Interlocked.CompareExchange(ref _entries, next, entries);
             if (ReferenceEquals(observed, entries))
                 break;
             var winner = Find(observed, schema, descriptors);
             if (winner is not null)
-                return winner;
+                return (winner.Map, winner.Descriptors);
             entries = observed;
         }
-        return entry;
+        return (map, owned);
     }
 
     /// <summary>Looks up a schema and confirms the complete descriptor table on a hit.</summary>
