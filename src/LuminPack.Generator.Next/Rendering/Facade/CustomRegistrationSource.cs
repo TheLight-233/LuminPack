@@ -53,17 +53,39 @@ internal static class CustomRegistrationSource
             {
                 public static partial class LuminPackSerializer
                 {
-                    private static readonly global::System.Collections.Generic.Dictionary<nint, global::LuminPack.Code.LuminPackFormatter> DefaultGeneratedFormatters;
-
-                    static LuminPackSerializer()
-                    {
             """).Append('\n');
-        if (known)
-            file.Append("            global::LuminPack.Code.LuminPackKnownFormatters.Register<").Append(jsonReadProfile).Append(">();\n");
         if (custom.Count != 0)
+        {
+            file.Append("""
+                        private static readonly global::System.Collections.Generic.Dictionary<nint, global::LuminPack.Code.LuminPackFormatter> DefaultGeneratedFormatters;
+
+                        static LuminPackSerializer()
+                        {
+                """).Append('\n');
+            if (known)
+                file.Append("            global::LuminPack.Code.LuminPackKnownFormatters.Register<").Append(jsonReadProfile).Append(">();\n");
             file.Append("            global::").Append(registry).Append(".RegisterFormatters();\n");
-        file.Append("            DefaultGeneratedFormatters = RegisterGeneratedFormatters<").Append(profile).Append(", ")
-            .Append(jsonReadProfile).Append(">();\n        }\n\n");
+            file.Append("            DefaultGeneratedFormatters = RegisterGeneratedFormatters<").Append(profile).Append(", ")
+                .Append(jsonReadProfile).Append(">();\n        }\n\n");
+        }
+        else
+        {
+            // The original default field remained null during reentry from facade field initializers.
+            file.Append("""
+                        private static bool _generatedFormattersReady;
+
+                        static LuminPackSerializer() => _generatedFormattersReady = true;
+
+                        private static global::System.Collections.Generic.Dictionary<nint, global::LuminPack.Code.LuminPackFormatter> DefaultGeneratedFormatters
+                            => _generatedFormattersReady ? DeclaredGeneratedFormatters.Table : null!;
+
+                        private static class DeclaredGeneratedFormatters
+                        {
+                            internal static readonly global::System.Collections.Generic.Dictionary<nint, global::LuminPack.Code.LuminPackFormatter> Table =
+                """).Append('\n');
+            file.Append("                RegisterGeneratedFormatters<").Append(profile).Append(", ")
+                .Append(jsonReadProfile).Append(">();\n        }\n\n");
+        }
         if (openUnionTags is { Count: > 0 })
         {
             file.Append("        static partial void ReserveOpenUnionTags<TUnion>()\n        {\n");
@@ -102,7 +124,7 @@ internal static class CustomRegistrationSource
             """).Append('\n');
         if (profile == jsonReadProfile)
         {
-            // Custom registration can reenter with an explicit profile before the default table is initialized.
+            // Facade initialization can reenter with an explicit profile before the default table is ready.
             file.Append("                typeof(TOptions) == typeof(").Append(profile).Append(") && DefaultGeneratedFormatters is { } existing\n")
                 .Append("                    ? existing : RegisterGeneratedFormatters<TOptions, TOptions>();\n");
         }

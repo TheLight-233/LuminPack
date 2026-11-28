@@ -8,7 +8,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using ModelBasedGenerator = ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator;
 
 /// <summary>Checks profiles and contract settings on exact and open external assembly markers.</summary>
-internal static class SerializerAssemblyOptionsRegression
+internal static partial class SerializerAssemblyOptionsRegression
 {
     private static readonly CSharpParseOptions Parse = new(LanguageVersion.Preview, DocumentationMode.Parse,
         preprocessorSymbols: ["NET5_0_OR_GREATER", "NET8_0_OR_GREATER", "NET9_0_OR_GREATER"]);
@@ -150,6 +150,7 @@ internal static class SerializerAssemblyOptionsRegression
         Require(invalidDiagnostics.Count(item => item.Id == "LuminPack123" && item.Location.IsInSource) == 6,
             "Invalid targeted scopes, stray options or duplicate defaults were not diagnosed.\n" + string.Join(Environment.NewLine, invalidDiagnostics));
         VerifyRegistrationTables(references);
+        VerifyDeferredRegistration(references);
         Console.WriteLine("Passed targeted assembly profiles, mode and layout selection, registration, incremental edits and option target diagnostics.");
     }
 

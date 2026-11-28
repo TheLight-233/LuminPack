@@ -81,7 +81,7 @@ LuminPackSerializer.Register<IMessage, ExternalMessage>(
 
 `LuminPackSerializer` 上的闭合负载调用直接绑定到生成的静态 Root。编译器或已安装的 IL 后处理器按实际使用的负载与门面签名共用拦截器，同一签名的显式配置共用泛型拦截器。文档拦截器负责输入检查、缓冲和状态的生命周期。生成的 XML 文档位于公开门面上。
 
-源码泛型方法中的序列化调用若使用开放负载类型，仍执行原方法体。启用注册时，首次使用 `LuminPackSerializer` 会初始化 Core 中内置的标量和字符串 Formatter、本程序集的 Custom Formatter，以及 Next 为当前程序集生成的闭合类型操作。这包括已发现的 `Dictionary<int, string>` 等集合。显式注册优先。生成范围之外的类型或操作仍需显式注册。指定显式配置时传入两个类型实参。
+源码泛型方法中的序列化调用若使用开放负载类型，仍执行原方法体。启用注册时，门面仍在首次使用时初始化，并发布本程序集的 Custom Formatter 和闭合 Union 标签预留。程序集没有这些操作时，首次泛型兜底查找才构建私有的闭合类型操作表，并初始化该查找所需的 Core 内置表。这覆盖已发现的 `Dictionary<int, string>` 等集合，以及 Core 内置的标量和字符串 Formatter。显式注册优先。生成范围之外的类型或操作仍需显式注册。指定显式配置时传入两个类型实参。
 
 ## 增量行为与验证
 
