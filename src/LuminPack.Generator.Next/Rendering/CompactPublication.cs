@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using LuminPack.SourceGenerator.Next.Pipeline;
+using SourceKey = (LuminPack.SourceGenerator.Next.Pipeline.GenerationKind Kind, string Hint);
 
 namespace LuminPack.SourceGenerator.Next.Rendering;
 
@@ -13,6 +14,9 @@ internal sealed class GeneratedSource : IEquatable<GeneratedSource>
 {
     internal readonly string Hint, Text;
     internal readonly GenerationKind Kind;
+
+    /// <summary>Identifies this source within its output family.</summary>
+    internal SourceKey Key => (Kind, Hint);
 
     /// <summary>Captures one source contribution.</summary>
     /// <param name="hint">The filename within its output family.</param>
@@ -112,14 +116,14 @@ internal static partial class CompactPublication
     [MethodImpl((MethodImplOptions)512)]
     internal static GeneratedSource[] Create(List<GeneratedSource> sources, CancellationToken token, Cache cache)
     {
-        var retained = new HashSet<string>(StringComparer.Ordinal);
+        var retained = new HashSet<SourceKey>();
         foreach (GeneratedSource source in sources)
-            retained.Add(SourceKey(source));
-        var obsolete = new List<string>();
-        foreach (string key in cache.Documents.Keys)
+            retained.Add(source.Key);
+        var obsolete = new List<SourceKey>();
+        foreach (var key in cache.Documents.Keys)
             if (!retained.Contains(key))
                 obsolete.Add(key);
-        foreach (string key in obsolete)
+        foreach (var key in obsolete)
         {
             cache.Documents.Remove(key);
             cache.Outputs.Remove(key);
@@ -128,7 +132,7 @@ internal static partial class CompactPublication
         for (int index = 0; index < sources.Count; index++)
         {
             GeneratedSource source = sources[index];
-            string key = SourceKey(source);
+            var key = source.Key;
             if (cache.Documents.TryGetValue(key, out Document? prior) && prior.Source.Text == source.Text)
                 documents[index] = prior;
             else
@@ -218,11 +222,11 @@ internal static partial class CompactPublication
         foreach (Operation operation in catalog.Values)
             operation.SharedAlias = genericOwners.TryGetValue(operation.Method.Owner, out string? target) && target != null;
 
-        var groups = new SortedDictionary<string, (GenerationKind Kind, List<string> Texts)>(StringComparer.Ordinal);
+        var groups = new Dictionary<SourceKey, (string First, List<string>? Joined)>();
         foreach (Document document in documents)
         {
             token.ThrowIfCancellationRequested();
-            string cacheKey = SourceKey(document.Source);
+            var cacheKey = document.Source.Key;
             if (cache.Outputs.TryGetValue(cacheKey, out var previous) && previous.Raw == document.Source.Text && SameBindings(previous, catalog))
             {
                 Add(previous.Hint, previous.Text, document.Source.Kind);
@@ -366,40 +370,40 @@ internal static partial class CompactPublication
             Add(hint, output, document.Source.Kind);
         }
         var result = new GeneratedSource[groups.Count];
-        var joinedGroups = new Dictionary<string, JoinedGroup>(StringComparer.Ordinal);
+        var joinedGroups = new Dictionary<SourceKey, JoinedGroup>();
         int resultIndex = 0;
-        foreach (var group in groups)
+        foreach (var entry in groups)
         {
-            List<string> texts = group.Value.Texts;
-            string output;
-            if (texts.Count == 1)
+            var key = entry.Key;
+            var group = entry.Value;
+            string output = group.First;
+            if (group.Joined is { } texts)
             {
-                output = texts[0];
-            }
-            else
-            {
-                if (!cache.JoinedGroups.TryGetValue(group.Key, out JoinedGroup? joined) || !joined.Matches(texts))
+                if (!cache.JoinedGroups.TryGetValue(key, out JoinedGroup? joined) || !joined.Matches(texts))
                     joined = new JoinedGroup(texts.ToArray(), Join(texts));
-                joinedGroups.Add(group.Key, joined);
+                joinedGroups.Add(key, joined);
                 output = joined.Output;
             }
-            result[resultIndex++] = new GeneratedSource(group.Key.Substring(group.Key.IndexOf(':') + 1), output, group.Value.Kind);
+            result[resultIndex++] = new GeneratedSource(key.Hint, output, key.Kind);
         }
+        Array.Sort(result, static (left, right) =>
+        {
+            int family = ((int)left.Kind).CompareTo((int)right.Kind);
+            return family != 0 ? family : string.CompareOrdinal(left.Hint, right.Hint);
+        });
         cache.JoinedGroups = joinedGroups;
         return result;
         void Add(string hint, string output, GenerationKind kind)
         {
-            string groupKey = ((int)kind).ToString() + ":" + hint;
-            if (!groups.TryGetValue(groupKey, out var group))
-                groups.Add(groupKey, group = (kind, new List<string>()));
-            group.Texts.Add(output);
+            var key = (kind, hint);
+            if (!groups.TryGetValue(key, out var group))
+                groups.Add(key, (output, null));
+            else if (group.Joined is { } texts)
+                texts.Add(output);
+            else
+                groups[key] = (group.First, new List<string> { group.First, output });
         }
     }
-
-    /// <summary>Identifies a contribution within its output family.</summary>
-    /// <param name="source">The contribution.</param>
-    /// <returns>The cache key.</returns>
-    private static string SourceKey(GeneratedSource source) => ((int)source.Kind).ToString() + ":" + source.Hint;
 
     /// <summary>Checks only the operations on which an unchanged document depends.</summary>
     /// <param name="previous">The previous document output.</param>
@@ -776,17 +780,17 @@ internal static partial class CompactPublication
     /// <summary>Retains text-only declaration and output snapshots between incremental edits.</summary>
     internal sealed class Cache
     {
-        internal readonly Dictionary<string, Document> Documents;
-        internal readonly Dictionary<string, CachedOutput> Outputs;
-        internal Dictionary<string, JoinedGroup> JoinedGroups;
+        internal readonly Dictionary<SourceKey, Document> Documents;
+        internal readonly Dictionary<SourceKey, CachedOutput> Outputs;
+        internal Dictionary<SourceKey, JoinedGroup> JoinedGroups;
 
         /// <summary>Copies the preceding document and output indexes for one driver publication.</summary>
         /// <param name="prior">The preceding publication or operation contract.</param>
         internal Cache(Cache? prior)
         {
-            Documents = prior == null ? new(StringComparer.Ordinal) : new(prior.Documents, StringComparer.Ordinal);
-            Outputs = prior == null ? new(StringComparer.Ordinal) : new(prior.Outputs, StringComparer.Ordinal);
-            JoinedGroups = prior?.JoinedGroups ?? new(StringComparer.Ordinal);
+            Documents = prior == null ? new() : new(prior.Documents);
+            Outputs = prior == null ? new() : new(prior.Outputs);
+            JoinedGroups = prior?.JoinedGroups ?? new();
         }
     }
 
