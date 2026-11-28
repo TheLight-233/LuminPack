@@ -17,6 +17,7 @@ internal static class SerializerBinaryEntryShapeRegression
             using System;
             using System.Buffers;
             using System.Collections.Generic;
+            using System.Linq;
             using System.Reflection;
             using System.Runtime.CompilerServices;
             using LuminPack;
@@ -223,6 +224,7 @@ internal static class SerializerBinaryEntryShapeRegression
                     CheckNullReadOutlining(nullObject);
                     CheckFixedReadCursor();
                     CheckSequenceLease();
+                    CheckAliasedBinarySlices();
                     CheckDocumentInputLimit();
                     var version = new VersionGraph { Cells = new List<VersionCell> { new VersionCell { Value = 17 }, new VersionCell { Value = 31 } } };
                     var versionBytes = LuminPackSerializer.Serialize(version);
@@ -412,6 +414,34 @@ internal static class SerializerBinaryEntryShapeRegression
                     catch { failed = true; }
                     if (!failed || !ReferenceEquals(existing, target))
                         throw new Exception("The outlined root accepted an empty input or changed its target.");
+                }
+
+                private static void CheckAliasedBinarySlices()
+                {
+                    foreach (int count in new[] { 0, 8, 17, 24, 32, 81, 256 })
+                    {
+                        byte[] expected = Enumerable.Range(1, count).Select(i => (byte)i).ToArray();
+                        byte[] memoryWire = LuminPackSerializer.Serialize(new Memory<byte>(expected));
+                        byte[] segmentWire = LuminPackSerializer.Serialize(new ArraySegment<byte>(expected));
+                        int inputStart = count + 17;
+                        byte[] carrier = new byte[inputStart + sizeof(int) + count * 2 + 8];
+                        foreach (int displacement in new[] { -count, -4, 0, 4, count })
+                        {
+                            int outputStart = inputStart + sizeof(int) + displacement;
+                            segmentWire.AsSpan().CopyTo(carrier.AsSpan(inputStart));
+                            ReadOnlySpan<byte> input = carrier.AsSpan(inputStart, segmentWire.Length);
+                            var segment = new ArraySegment<byte>(carrier, outputStart, count);
+                            if (LuminPackSerializer.Deserialize(input, ref segment) != segmentWire.Length ||
+                                !segment.Equals(new ArraySegment<byte>(carrier, outputStart, count)) || !segment.AsSpan().SequenceEqual(expected))
+                                throw new Exception("The aliased binary array segment lost its bytes or slice.");
+                            memoryWire.AsSpan().CopyTo(carrier.AsSpan(inputStart));
+                            input = carrier.AsSpan(inputStart, memoryWire.Length);
+                            var memory = carrier.AsMemory(outputStart, count);
+                            if (LuminPackSerializer.Deserialize(input, ref memory) != memoryWire.Length ||
+                                !memory.Equals(carrier.AsMemory(outputStart, count)) || !memory.Span.SequenceEqual(expected))
+                                throw new Exception("The aliased binary memory lost its bytes or slice.");
+                        }
+                    }
                 }
 
                 private static void CheckSequenceLease()
