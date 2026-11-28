@@ -423,6 +423,8 @@ namespace LuminPack.Core
         /// <param name="payload">The bytes before the validated terminator.</param>
         /// <param name="current">The candidate immutable string.</param>
         /// <returns>Whether the existing string may be retained.</returns>
+        // The optimized range search avoids boxing its character bounds during tiered startup.
+        [MethodImpl(LuminPackJit.Optimized)]
         private static bool MatchesUtf16Token(ReadOnlySpan<byte> payload, string current)
         {
             if (!payload.SequenceEqual(MemoryMarshal.AsBytes(current.AsSpan())))
