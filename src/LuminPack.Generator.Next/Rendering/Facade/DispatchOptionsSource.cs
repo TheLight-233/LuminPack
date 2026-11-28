@@ -77,7 +77,7 @@ namespace LuminPack
                     registration = FindGeneratedFormatter<T, TLuminProfile>();
                 if (registration.WriteValue == null)
                 {
-                    LuminPackExceptionHelper.ThrowMessage(""No formatter is registered for type '"" + typeof(T) + ""' and the requested operation. Call LuminPackSerializer.Register before using generic entry points."");
+                    LuminPackExceptionHelper.ThrowMessage(MissingFormatterMessage(typeof(T)));
                     return;
                 }
 
@@ -93,7 +93,7 @@ namespace LuminPack
                     registration = FindGeneratedFormatter<T, TLuminProfile>();
                 if (registration.ReadValue == null)
                 {
-                    LuminPackExceptionHelper.ThrowMessage(""No formatter is registered for type '"" + typeof(T) + ""' and the requested operation. Call LuminPackSerializer.Register before using generic entry points."");
+                    LuminPackExceptionHelper.ThrowMessage(MissingFormatterMessage(typeof(T)));
                     return;
                 }
 
@@ -109,7 +109,7 @@ namespace LuminPack
                     registration = FindGeneratedFormatter<T, TLuminProfile>();
                 if (registration.WriteValueJson == null)
                 {
-                    LuminPackExceptionHelper.ThrowMessage(""No formatter is registered for type '"" + typeof(T) + ""' and the requested operation. Call LuminPackSerializer.Register before using generic entry points."");
+                    LuminPackExceptionHelper.ThrowMessage(MissingFormatterMessage(typeof(T)));
                     return;
                 }
 
@@ -125,12 +125,16 @@ namespace LuminPack
                     registration = FindGeneratedFormatter<T, TLuminProfile>();
                 if (registration.ReadValueJson == null)
                 {
-                    LuminPackExceptionHelper.ThrowMessage(""No formatter is registered for type '"" + typeof(T) + ""' and the requested operation. Call LuminPackSerializer.Register before using generic entry points."");
+                    LuminPackExceptionHelper.ThrowMessage(MissingFormatterMessage(typeof(T)));
                     return;
                 }
 
                 ((global::LuminPack.Code.LuminPackJsonReadDelegate<T>)registration.ReadValueJson)(ref reader, ref value);
             }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static string MissingFormatterMessage(Type type)
+                => ""No formatter is registered for type '"" + type + ""' and the requested operation. Call LuminPackSerializer.Register before using generic entry points."";
 
             internal static LuminPackStringEncoding LuminPackJsonEncoding<T>()
                 => (LuminPackStringEncoding)%ENCODING%;
