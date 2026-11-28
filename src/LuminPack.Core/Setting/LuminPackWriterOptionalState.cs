@@ -115,7 +115,8 @@ namespace LuminPack.Option
                 _hashed = false;
             }
             var small = _small!;
-            for (int i = 0; i < small.Length && i < (int)_nextId; i++)
+            // The next counter exceeds Int32.MaxValue after the final identifier is assigned.
+            for (int i = 0; i < small.Length && (uint)i < _nextId; i++)
                 small[i].Value = null;
             _nextId = 0;
         }
