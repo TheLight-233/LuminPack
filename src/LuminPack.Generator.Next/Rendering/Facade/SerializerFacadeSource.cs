@@ -1238,18 +1238,21 @@ namespace LuminPack
             where TLuminProfile : struct, ILuminPackOptions
         {
             var encoding = FormatterDispatch.LuminPackJsonEncoding<T, TLuminProfile>();
-            LuminPackInputPolicy.CheckCharacters(
-                buffer,
-                (int)encoding,
-                LuminPackSerializer.FormatterDispatch.LuminPackInputLimit<T>());
+            int limit = FormatterDispatch.LuminPackInputLimit<T>();
             if (encoding is LuminPackStringEncoding.UTF16)
+            {
+                LuminPackInputPolicy.CheckCharacters(buffer, (int)encoding, limit);
                 return DeserializeJson<T, TLuminProfile>(MemoryMarshal.AsBytes(buffer), ref value);
+            }
             if (buffer.Length <= 1024)
+            {
+                LuminPackInputPolicy.CheckCharacters(buffer, (int)encoding, limit);
                 return DeserializeSmallUtf8Json<T, TLuminProfile>(buffer, ref value);
+            }
             byte[]? rented = null;
             try
             {
-                int written = TranscodeJsonUtf8(buffer, out rented);
+                int written = TranscodeJsonUtf8(buffer, limit, out rented);
                 return DeserializeJson<T, TLuminProfile>(rented.AsSpan(0, written), ref value);
             }
             finally
@@ -1260,10 +1263,12 @@ namespace LuminPack
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int TranscodeJsonUtf8(ReadOnlySpan<char> buffer, out byte[] rented)
+        private static int TranscodeJsonUtf8(ReadOnlySpan<char> buffer, int limit, out byte[] rented)
         {
+            int bytes = Encoding.UTF8.GetByteCount(buffer);
+            LuminPackInputPolicy.CheckInput(bytes, limit);
             // Publish the lease before encoding so the calling read boundary also returns it on encoding failure.
-            rented = ArrayPool<byte>.Shared.Rent(Encoding.UTF8.GetByteCount(buffer));
+            rented = ArrayPool<byte>.Shared.Rent(bytes);
             return Encoding.UTF8.GetBytes(buffer, rented);
         }
 

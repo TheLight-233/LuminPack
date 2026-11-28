@@ -1115,15 +1115,18 @@ namespace System.Runtime.CompilerServices
 
     private const string JsonCharacterRead = """
                         bool utf16 = default(%PROFILE%).JsonByteCount(1) == sizeof(char);
-                        LuminPackInputPolicy.CheckCharacters(buffer, utf16 ? (int)LuminPackStringEncoding.UTF16 : (int)LuminPackStringEncoding.UTF8, %LIMIT%);
                         if (utf16)
+                        {
+                            LuminPackInputPolicy.CheckCharacters(buffer, (int)LuminPackStringEncoding.UTF16, %LIMIT%);
                             return ReadBytes(MemoryMarshal.AsBytes(buffer), ref value);
+                        }
                         return ReadUtf8(buffer, ref value);
         """ + "\n";
 
     private const string JsonTranscodedRead = """
                         if (buffer.Length <= 1024)
                         {
+                            LuminPackInputPolicy.CheckCharacters(buffer, (int)LuminPackStringEncoding.UTF8, %LIMIT%);
                             Span<byte> span = stackalloc byte[buffer.Length * 3];
                             int length = Encoding.UTF8.GetBytes(buffer, span);
                             return ReadBytes(span.Slice(0, length), ref value);
@@ -1131,7 +1134,7 @@ namespace System.Runtime.CompilerServices
                         byte[]? rented = null;
                         try
                         {
-                            int written = TranscodeJsonUtf8(buffer, out rented);
+                            int written = TranscodeJsonUtf8(buffer, %LIMIT%, out rented);
                             return ReadBytes(rented.AsSpan(0, written), ref value);
                         }
                         finally
