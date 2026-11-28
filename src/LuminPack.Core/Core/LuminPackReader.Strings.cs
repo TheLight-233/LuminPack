@@ -16,6 +16,7 @@ using static LuminPack.Code.LuminPackMarshal;
 
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 using System.Numerics;
 using System.Text.Unicode;
 
@@ -445,9 +446,55 @@ namespace LuminPack.Core
 
                 if (!char.IsHighSurrogate(current[i]) || ++i == current.Length || !char.IsLowSurrogate(current[i]))
                     return false;
+#if NET8_0_OR_GREATER
+                if (Avx2.IsSupported && Unsafe.SizeOf<IntPtr>() == 8 && current.Length - (i - 1) >= Vector256<ushort>.Count)
+                {
+                    // One pair followed by plain text can finish with the existing bounded range search.
+                    ReadOnlySpan<char> tail = current.AsSpan(i + 1);
+                    if (!char.IsSurrogate(tail[0]) && tail.IndexOfAnyInRange('\uD800', '\uDFFF') < 0)
+                        return true;
+                    return ValidateTokenSurrogatesAvx2(current.AsSpan(i - 1));
+                }
+#endif
             }
             return true;
         }
+
+#if NET8_0_OR_GREATER
+        /// <summary>Checks a UTF-16 suffix for matched adjacent surrogate halves.</summary>
+        /// <param name="suffix">The validated token units beginning with its first surrogate.</param>
+        /// <returns>Whether all surrogate halves form complete pairs.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
+        private static bool ValidateTokenSurrogatesAvx2(ReadOnlySpan<char> suffix)
+        {
+            var mask = Vector256.Create((ushort)0xfc00);
+            var highTag = Vector256.Create((ushort)0xd800);
+            var lowTag = Vector256.Create((ushort)0xdc00);
+            ref ushort units = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(suffix));
+            uint pendingLow = 0;
+            int index = 0;
+            for (; index <= suffix.Length - Vector256<ushort>.Count; index += Vector256<ushort>.Count)
+            {
+                var tags = Avx2.And(Vector256.LoadUnsafe(ref units, (nuint)index), mask);
+                uint high = (uint)Avx2.MoveMask(Avx2.CompareEqual(tags, highTag).AsByte());
+                uint low = (uint)Avx2.MoveMask(Avx2.CompareEqual(tags, lowTag).AsByte());
+                // Each UTF-16 lane supplies two mask bits. A high half requires the following lane to be low.
+                if (((high << 2) | pendingLow) != low)
+                    return false;
+                pendingLow = high >> 30;
+            }
+
+            if (pendingLow != 0)
+                index--;
+            for (; index < suffix.Length; index++)
+            {
+                if (char.IsSurrogate(suffix[index]) &&
+                    (!char.IsHighSurrogate(suffix[index]) || ++index == suffix.Length || !char.IsLowSurrogate(suffix[index])))
+                    return false;
+            }
+            return true;
+        }
+#endif
 
         /// <summary>Validates that the requested bytes remain in the input window in every build.</summary>
         /// <param name = "buffer">The complete retained input window.</param>

@@ -55,11 +55,13 @@ public partial class BinaryStringHotPathTest
     [Fact]
     public void Utf16TokensPreserveReuseAndTerminatorBoundaries()
     {
-        foreach (int count in new[] { 0, 1, 7, 15, 16, 17, 31, 32, 63, 64 })
+        const string pair = "\U0001F687";
+        string pairs = string.Concat(Enumerable.Repeat(pair, 8));
+        foreach (int count in new[] { 0, 1, 7, 13, 15, 16, 17, 31, 32, 63, 64 })
         {
             string run = new('a', count);
-            const string pair = "\U0001F687";
-            foreach (string text in new[] { run, pair + run + pair, pair + run + "\uD800", run + "\uDC00" })
+            foreach (string text in new[] { run, pairs, pair + run + pair, pair + run + pairs,
+                pair + run + "\uD800", run + "\uDC00", pair + run + "\uDC00" + pairs })
             {
                 byte[] bytes = new byte[1 + text.Length * sizeof(char) + sizeof(char) + 1];
                 for (int i = 0; i < text.Length; i++)
