@@ -178,6 +178,9 @@ internal static class CompressionSafetyPerfTest
             Assert(buffer.AsSpan(0, 7).ToArray().All(b => b == 0xA5)
                 && buffer.AsSpan(7 + count).ToArray().All(b => b == 0xA5), "Compression overwrote its exact output.");
             byte[] frame = buffer.AsSpan(7, count).ToArray();
+            if (length <= 20)
+                Assert(LuminCompressor.Compress(input).AsSpan().SequenceEqual(frame),
+                    "Allocating compression changed the length or content of a literal-only frame.");
             Assert(frame.AsSpan(0, 4).SequenceEqual("LUM2"u8), "The compact frame signature changed.");
             Assert(LuminCompressor.GetDecompressedSize(frame) == length, "The declared output length changed.");
             Assert(LuminCompressor.Decompress(frame).AsSpan().SequenceEqual(input), "A compact-length round trip failed.");

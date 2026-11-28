@@ -40,6 +40,8 @@ public static class LuminCompressor
     private const int LastLiterals = 5;
     private const int MatchGuard = 12;
 
+    private const int MinimumMatchInput = MinMatch + LastLiterals + MatchGuard;
+
     // Knuth multiplicative hash — same constant as LZ4 / Snappy
     private const uint HashMul4 = 2654435761u;
 
@@ -105,6 +107,10 @@ public static class LuminCompressor
     /// <returns>The result of the operation.</returns>
     public static byte[] Compress(ReadOnlySpan<byte> source)
     {
+        // Below the match threshold, a nonempty frame needs only its final token and at most one length byte.
+        if (source.Length < Math.Min(MinimumMatchInput, 15 + byte.MaxValue))
+            return CompressLiteralFrame(source);
+
         int maxLen = GetMaxCompressedSize(source.Length);
         byte[] tmp = ArrayPool<byte>.Shared.Rent(maxLen);
         try
@@ -155,15 +161,13 @@ public static class LuminCompressor
         if (source.IsEmpty)
         {
             ref byte d = ref MemoryMarshal.GetReference(destination);
-            Unsafe.WriteUnaligned(ref d, Magic);
-            Unsafe.WriteUnaligned(ref Unsafe.Add(ref d, (nint)(uint)4), 0);
+            WriteHeader(ref d, 0);
             return HeaderSize;
         }
 
         ref byte src = ref MemoryMarshal.GetReference(source);
         ref byte dst = ref MemoryMarshal.GetReference(destination);
-        Unsafe.WriteUnaligned(ref dst, Magic);
-        Unsafe.WriteUnaligned(ref Unsafe.Add(ref dst, (nint)(uint)4), source.Length);
+        WriteHeader(ref dst, source.Length);
         int bodyLen = CompressCore(ref src, source.Length, ref Unsafe.Add(ref dst, (nint)(uint)HeaderSize));
         return HeaderSize + bodyLen;
     }
@@ -363,7 +367,7 @@ public static class LuminCompressor
         ref byte matchLimit = ref Unsafe.Subtract(ref srcEnd, (nint)(uint)MatchGuard);
         ref byte extLimit = ref Unsafe.Subtract(ref srcEnd, (nint)(uint)LastLiterals);
 
-        if (srcLen < MinMatch + LastLiterals + MatchGuard)
+        if (srcLen < MinimumMatchInput)
             goto EMIT_LAST;
 
         // Seed position 0; start scanning from position 1.
@@ -519,17 +523,49 @@ public static class LuminCompressor
         }
 
     EMIT_LAST:
-        {
-            int litLen = (int)Unsafe.ByteOffset(ref anchor, ref srcEnd);
-            op = (byte)((litLen < 15 ? litLen : 15) << 4);
-            op = ref Unsafe.Add(ref op, (nint)(uint)1);
-            if (litLen >= 15)
-                op = ref WriteExtendedLength(ref op, litLen - 15);
-            LuminPackMarshal.CopyBlockUnaligned(ref op, ref anchor, (uint)litLen);
-            op = ref Unsafe.Add(ref op, unchecked((nint)(uint)(litLen)));
-        }
-
+        op = ref WriteLastLiterals(ref op, ref anchor, (int)Unsafe.ByteOffset(ref anchor, ref srcEnd));
         return (int)Unsafe.ByteOffset(ref dst, ref op);
+    }
+
+    /// <summary>Writes the common frame signature and uncompressed byte length.</summary>
+    /// <param name="destination">The start of a reserved frame.</param>
+    /// <param name="length">The original payload length.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void WriteHeader(ref byte destination, int length)
+    {
+        Unsafe.WriteUnaligned(ref destination, Magic);
+        Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, (nint)(uint)4), length);
+    }
+
+    /// <summary>Writes a complete frame for an input too short to enter the match loop.</summary>
+    /// <param name="source">The bytes to encode as literals.</param>
+    /// <returns>The exact compressed frame.</returns>
+    private static byte[] CompressLiteralFrame(ReadOnlySpan<byte> source)
+    {
+        int tokenBytes = source.IsEmpty ? 0 : source.Length < 15 ? 1 : 2;
+        byte[] frame = new byte[HeaderSize + tokenBytes + source.Length];
+        ref byte destination = ref MemoryMarshal.GetReference(frame.AsSpan());
+        WriteHeader(ref destination, source.Length);
+        if (!source.IsEmpty)
+            WriteLastLiterals(ref Unsafe.Add(ref destination, (nint)(uint)HeaderSize),
+                ref MemoryMarshal.GetReference(source), source.Length);
+        return frame;
+    }
+
+    /// <summary>Writes the closing sequence and returns the next output position.</summary>
+    /// <param name="destination">The position of the final token.</param>
+    /// <param name="source">The start of the remaining literals.</param>
+    /// <param name="length">The remaining literal count.</param>
+    /// <returns>The end of the frame.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ref byte WriteLastLiterals(ref byte destination, ref byte source, int length)
+    {
+        destination = (byte)((length < 15 ? length : 15) << 4);
+        ref byte output = ref Unsafe.Add(ref destination, (nint)(uint)1);
+        if (length >= 15)
+            output = ref WriteExtendedLength(ref output, length - 15);
+        LuminPackMarshal.CopyBlockUnaligned(ref output, ref source, (uint)length);
+        return ref Unsafe.Add(ref output, (nint)(uint)length);
     }
 
     /// <summary>Writes a short length byte or an escaped canonical base-128 remainder.</summary>
