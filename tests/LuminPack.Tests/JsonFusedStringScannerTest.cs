@@ -119,6 +119,66 @@ public class JsonFusedStringScannerTest
         reader.ConsumeArrayEnd();
         reader.EnsureEndOfDocument();
     }
+
+    /// <summary>Checks escape-buffer growth, reuse across readers and the capacity ceiling for spare storage.</summary>
+    /// <param name="utf8">Whether the document uses UTF-8 instead of UTF-16.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EscapedStringScratchAmortizesBoundedGrowth(bool utf8)
+    {
+        if (utf8)
+            CheckEscapedStringScratchGrowth<TestStrictUtf8Length>();
+        else
+            CheckEscapedStringScratchGrowth<TestStrictUtf16Length>();
+    }
+
+    /// <summary>Checks scratch allocation boundaries and equal-string publication with the selected profile.</summary>
+    /// <typeparam name="TOptions">The compiled document profile.</typeparam>
+    private static void CheckEscapedStringScratchGrowth<TOptions>() where TOptions : struct, ILuminPackOptions
+    {
+        int codeUnitWidth = default(TOptions).JsonByteCount(1);
+        int limit = 4096 / codeUnitWidth;
+        using var state = new LuminPackReaderOptionalState();
+        Assert.Equal(64, ReadEscapedStringWithScratch<TOptions>(state, 64).Length);
+
+        Array grown = ReadEscapedStringWithScratch<TOptions>(state, 65);
+        Assert.Equal(96, grown.Length);
+        state.Reset();
+        Assert.Same(grown, ReadEscapedStringWithScratch<TOptions>(state, 66));
+
+        Assert.Equal(limit - 2, ReadEscapedStringWithScratch<TOptions>(state, limit - 2).Length);
+        Array capped = ReadEscapedStringWithScratch<TOptions>(state, limit - 1);
+        Assert.Equal(limit, capped.Length);
+        Assert.Same(capped, ReadEscapedStringWithScratch<TOptions>(state, limit));
+
+        Assert.Equal(limit + 1, ReadEscapedStringWithScratch<TOptions>(state, limit + 1).Length);
+        Array large = ReadEscapedStringWithScratch<TOptions>(state, limit + 2);
+        Assert.Equal(limit + 2, large.Length);
+        Assert.Same(large, ReadEscapedStringWithScratch<TOptions>(state, 12));
+    }
+
+    /// <summary>Decodes an escaped value into an equal string and reports the state's scratch array.</summary>
+    /// <typeparam name="TOptions">The compiled document profile.</typeparam>
+    /// <param name="state">The context shared across readers.</param>
+    /// <param name="width">The raw token width in code units, excluding both quotes.</param>
+    /// <returns>The scratch array that the reader used.</returns>
+    private static Array ReadEscapedStringWithScratch<TOptions>(LuminPackReaderOptionalState state, int width)
+        where TOptions : struct, ILuminPackOptions
+    {
+        bool utf8 = default(TOptions).JsonByteCount(1) == 1;
+        Encoding encoding = utf8 ? Encoding.UTF8 : Encoding.Unicode;
+        string literal = new('x', width - 2);
+        ReadOnlySpan<byte> input = encoding.GetBytes("\"" + literal + "\\n\"");
+        var reader = new LuminPackJsonReader(ref input, state);
+        string previous = literal + "\n";
+        string value = previous;
+        reader.Read<TOptions>(ref value);
+        reader.EnsureEndOfDocument<TOptions>();
+        Assert.Same(previous, value);
+        return utf8 ? reader.Utf8StringScratch! : reader.Utf16StringScratch!;
+    }
+
     /// <summary>Preserves overlapping forward decoding when callers supply input as the public scratch buffer.</summary>
     [Fact]
     public void LiteralRunCopiesPreserveAliasedScratchStorage()

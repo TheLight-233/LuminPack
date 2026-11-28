@@ -864,6 +864,22 @@ namespace LuminPack.Core
             }
         }
 
+        // Small subsequent growth can reserve extra space. Larger tokens still request their exact width.
+        private const int MaxAmortizedJsonScratchBytes = 4096;
+
+        /// <summary>Computes the spare space for replacement escape buffers below the growth limit.</summary>
+        /// <param name="previous">The smaller buffer's capacity, or zero for a first read.</param>
+        /// <param name="required">The raw token width in code units.</param>
+        /// <param name="limit">The largest code-unit capacity eligible for spare space.</param>
+        /// <returns>The capacity of the replacement array.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int GetJsonStringScratchCapacity(int previous, int required, int limit)
+        {
+            if (required >= limit)
+                return required;
+            return Math.Max(required, Math.Min(limit, previous + previous / 2));
+        }
+
         /// <summary>Performs the unescape utf8 step for the current operation.</summary>
         /// <param name = "source">The input data to process.</param>
         /// <returns>The result of the operation.</returns>
@@ -873,7 +889,8 @@ namespace LuminPack.Core
             {
                 var state = OptionState;
                 if (state.JsonUtf8StringScratch is null || state.JsonUtf8StringScratch.Length < source.Length)
-                    state.JsonUtf8StringScratch = new byte[source.Length];
+                    state.JsonUtf8StringScratch = new byte[GetJsonStringScratchCapacity(
+                        state.JsonUtf8StringScratch?.Length ?? 0, source.Length, MaxAmortizedJsonScratchBytes)];
                 Utf8StringScratch = state.JsonUtf8StringScratch;
             }
             Span<byte> destination = Utf8StringScratch;
@@ -983,7 +1000,8 @@ namespace LuminPack.Core
             {
                 var state = OptionState;
                 if (state.JsonUtf16StringScratch is null || state.JsonUtf16StringScratch.Length < source.Length)
-                    state.JsonUtf16StringScratch = new char[source.Length];
+                    state.JsonUtf16StringScratch = new char[GetJsonStringScratchCapacity(
+                        state.JsonUtf16StringScratch?.Length ?? 0, source.Length, MaxAmortizedJsonScratchBytes / sizeof(char))];
                 Utf16StringScratch = state.JsonUtf16StringScratch;
             }
             Span<char> destination = Utf16StringScratch;
