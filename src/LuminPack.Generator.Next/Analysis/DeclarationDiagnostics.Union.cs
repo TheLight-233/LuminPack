@@ -256,8 +256,21 @@ internal static partial class TypeModelFactory
         private static uint WireNameHash(string name, System.Text.Encoding encoding)
         {
             uint hash = 2166136261u;
-            foreach (byte value in encoding.GetBytes(name))
+            int index = 0;
+            for (; index < name.Length; index++)
+            {
+                char value = name[index];
+                if (value > 0x7F)
+                    break;
                 hash = unchecked((hash ^ value) * 16777619u);
+            }
+            if (index < name.Length)
+            {
+                // An ASCII prefix occupies the same number of UTF-8 bytes and UTF-16 code units.
+                byte[] bytes = encoding.GetBytes(name);
+                for (; index < bytes.Length; index++)
+                    hash = unchecked((hash ^ bytes[index]) * 16777619u);
+            }
             return hash;
         }
 
