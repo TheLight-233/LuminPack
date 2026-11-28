@@ -24,29 +24,28 @@ namespace LuminPack.Core
         {
             if (LuminPackMarshal.ConstantStringProfile<TOptions>() && !default(TOptions).TracksJsonGrammar())
             {
+                int count = 0;
 #if NET8_0_OR_GREATER
+                int next = 0;
                 if (CurrentTokenType == JsonTokenType.ArrayStart && TryReadCurrentChar<TOptions>(out char head))
                 {
                     if (head == ']')
                         return 0;
-                    if ((uint)(head - '0') <= 9u || head == '-')
-                    {
-                        if (TryCountPlainIntegerArray(default(TOptions).JsonByteCount(1), out int count, out int next))
-                            return count;
-                        if (count != 0)
-                        {
-                            // The trusted tokenizer would be at the end of the last number.
-                            // Resume there on a local reader without scanning the prefix again.
-                            var tail = this;
-                            tail.Position = next;
-                            tail.CurrentTokenType = JsonTokenType.Number;
-                            return tail.CountArrayTail<TOptions>(count);
-                        }
-                    }
+                    if (((uint)(head - '0') <= 9u || head == '-') &&
+                        TryCountPlainIntegerArray(default(TOptions).JsonByteCount(1), out count, out next))
+                        return count;
                 }
 #endif
                 var scan = this;
-                return scan.CountArrayElementsCore<TOptions>();
+#if NET8_0_OR_GREATER
+                if (count != 0)
+                {
+                    // Resume the trusted tokenizer at the end of the last verified number.
+                    scan.Position = next;
+                    scan.CurrentTokenType = JsonTokenType.Number;
+                }
+#endif
+                return scan.CountArrayElementsCore<TOptions>(count);
             }
 
             return CountArrayElementsWithGrammarStorage<TOptions>();
@@ -80,21 +79,14 @@ namespace LuminPack.Core
 
         /// <summary>Counts complete values on the isolated reader with the original tokenizer and nesting checks.</summary>
         /// <typeparam name="TOptions">The original document profile.</typeparam>
+        /// <param name="count">The number of values already verified in the prefix.</param>
         /// <returns>The number of complete elements in the current array.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private int CountArrayElementsCore<TOptions>() where TOptions : struct, ILuminPackOptions
+        private int CountArrayElementsCore<TOptions>(int count = 0) where TOptions : struct, ILuminPackOptions
         {
-            TryConsumeArrayStart<TOptions>();
-            return CountArrayTail<TOptions>(0);
-        }
+            if (count == 0)
+                TryConsumeArrayStart<TOptions>();
 
-        /// <summary>Counts complete values after the verified prefix.</summary>
-        /// <typeparam name="TOptions">The original document profile.</typeparam>
-        /// <param name="count">The number of values already counted.</param>
-        /// <returns>The complete array length.</returns>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private int CountArrayTail<TOptions>(int count) where TOptions : struct, ILuminPackOptions
-        {
             while (Read<TOptions>())
             {
                 JsonTokenType token = CurrentTokenType;
