@@ -15,9 +15,16 @@ namespace LuminPack.Utility
     {
         private readonly int _capacity;
         private T? _firstItem;
-        private readonly T?[] _slots;
+        private readonly Slot[] _slots;
         private int _takeHint;
         private int _storeHint;
+
+        /// <summary>Holds one pooled reference in an array whose element type is invariant.</summary>
+        private struct Slot
+        {
+            /// <summary>The reference owned by this slot, or null when empty.</summary>
+            internal T? Item;
+        }
 
         /// <summary>Allocates fixed shared storage, with zero disabling retention.</summary>
         /// <param name="capacity">The maximum number of retained references.</param>
@@ -27,7 +34,7 @@ namespace LuminPack.Utility
                 LuminPackExceptionHelper.ThrowArgumentOutOfRangeException(nameof(capacity));
 
             _capacity = capacity;
-            _slots = capacity > 1 ? new T?[capacity - 1] : Array.Empty<T?>();
+            _slots = capacity > 1 ? new Slot[capacity - 1] : Array.Empty<Slot>();
         }
 
         /// <summary>Gets the maximum number of retained references.</summary>
@@ -59,7 +66,7 @@ namespace LuminPack.Utility
 
             for (var remaining = length; remaining != 0; remaining--)
             {
-                ref var slot = ref slots[index];
+                ref var slot = ref slots[index].Item;
                 if (Volatile.Read(ref slot) is not null)
                 {
                     var item = Interlocked.Exchange(ref slot, null);
@@ -106,7 +113,7 @@ namespace LuminPack.Utility
 
             for (var remaining = length; remaining != 0; remaining--)
             {
-                ref var slot = ref slots[index];
+                ref var slot = ref slots[index].Item;
                 if (Volatile.Read(ref slot) is null &&
                     Interlocked.CompareExchange(ref slot, item, null) is null)
                 {
@@ -135,7 +142,7 @@ namespace LuminPack.Utility
             {
                 var count = Volatile.Read(ref _firstItem) is null ? 0 : 1;
                 for (var i = 0; i < _slots.Length; i++)
-                    if (Volatile.Read(ref _slots[i]) is not null)
+                    if (Volatile.Read(ref _slots[i].Item) is not null)
                         count++;
                 return count;
             }
@@ -159,7 +166,7 @@ namespace LuminPack.Utility
 
             for (var i = 0; i < _slots.Length; i++)
             {
-                var item = Volatile.Read(ref _slots[i]);
+                var item = Volatile.Read(ref _slots[i].Item);
                 if (item is not null)
                     result[count++] = item;
             }
@@ -186,7 +193,7 @@ namespace LuminPack.Utility
 
             for (var i = 0; i < _slots.Length; i++)
             {
-                var item = Interlocked.Exchange(ref _slots[i], null);
+                var item = Interlocked.Exchange(ref _slots[i].Item, null);
                 if (item is not null)
                     consume(item);
             }
