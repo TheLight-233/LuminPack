@@ -452,23 +452,30 @@ public static partial class StringSerializer
             decoded.Slice(0, written).SequenceEqual(text.AsSpan());
     }
 
-    /// <summary>Compares longer Unicode payloads using bounded stack storage and the runtime transcoder.</summary>
+    /// <summary>Compares canonical UTF-8 bytes with the bounded encoding of a retained string.</summary>
     /// <param name = "bytes">The complete UTF-8 payload.</param>
     /// <param name = "text">The candidate UTF-16 text.</param>
-    /// <returns>Whether every decoded code unit matches and both inputs finish together.</returns>
+    /// <returns>Whether the candidate has a valid encoding equal to the complete payload.</returns>
+    [SkipLocalsInit]
     internal static bool MatchesUtf8Chunks(ReadOnlySpan<byte> bytes, ReadOnlySpan<char> text)
     {
-        Span<char> decoded = stackalloc char[256];
-        while (!bytes.IsEmpty)
+        if (!text.IsEmpty && !bytes.IsEmpty && text[0] <= 0x7F && bytes[0] != text[0])
+            return false;
+
+        // Strict encoding produces the only valid UTF-8 spelling; compare only the bytes the encoder wrote.
+        Span<byte> encoded = stackalloc byte[512];
+        while (!text.IsEmpty)
         {
-            OperationStatus status = Deserialize<LuminPackUtf8LengthOptions>(bytes, decoded, out int consumed, out int written, replaceInvalidSequences: false, isFinalBlock: true);
-            if (status is not (OperationStatus.Done or OperationStatus.DestinationTooSmall) || written > text.Length || !decoded.Slice(0, written).SequenceEqual(text.Slice(0, written)))
+            OperationStatus status = Utf8.FromUtf16(text, encoded, out int consumed, out int written,
+                replaceInvalidSequences: false, isFinalBlock: true);
+            if (status is not (OperationStatus.Done or OperationStatus.DestinationTooSmall) || written > bytes.Length ||
+                !encoded.Slice(0, written).SequenceEqual(bytes.Slice(0, written)))
                 return false;
-            bytes = bytes.Slice(consumed);
-            text = text.Slice(written);
+            text = text.Slice(consumed);
+            bytes = bytes.Slice(written);
         }
 
-        return text.IsEmpty;
+        return bytes.IsEmpty;
     }
 
 #endif

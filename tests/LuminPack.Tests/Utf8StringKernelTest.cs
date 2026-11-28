@@ -9,6 +9,25 @@ namespace LuminPackUnitTest;
 /// <summary>Checks the tiny, long-ASCII and short-Unicode UTF-8 string kernels against the platform encoder.</summary>
 public class Utf8StringKernelTest
 {
+    /// <summary>Checks retained text equality when a multi-byte scalar falls on either side of a chunk boundary.</summary>
+    [Theory]
+    [InlineData(509)]
+    [InlineData(510)]
+    [InlineData(511)]
+    [InlineData(512)]
+    public void LongUnicodeReuseRequiresTheCompleteCanonicalEncoding(int prefixBytes)
+    {
+        string prefix = new string('x', prefixBytes);
+        string text = prefix + "\U0001F69A\u914D";
+        byte[] bytes = Encoding.UTF8.GetBytes(text);
+        Assert.True(LuminPack.Utility.StringSerializer.MatchesUtf8(bytes, text));
+        Assert.False(LuminPack.Utility.StringSerializer.MatchesUtf8(bytes, prefix + "\uD83D\u914D"));
+        Assert.False(LuminPack.Utility.StringSerializer.MatchesUtf8(bytes, text + "x"));
+        Assert.False(LuminPack.Utility.StringSerializer.MatchesUtf8(bytes.AsSpan(0, bytes.Length - 1), text));
+        bytes[prefixBytes] = 0xFF;
+        Assert.False(LuminPack.Utility.StringSerializer.MatchesUtf8(bytes, text));
+    }
+
     /// <summary>Checks every non-ASCII bit at each short-record position before an existing string can be reused.</summary>
     [Fact]
     public void AsciiReuseRejectsEveryHighCharacterBit()
