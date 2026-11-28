@@ -125,8 +125,6 @@ internal sealed class CodeWriter : IDisposable
     /// <summary>Discards lines and alias uses while set, for the members of operations the project does not call.</summary>
     internal bool Suppressed;
 
-    private static readonly Regex MemberAccess = new(@"(?<=[\w\)\]!>])\.([A-Za-z_][A-Za-z0-9_]*)\b");
-
     /// <summary>Escapes a member whose name is a reserved C# keyword where the line accesses it.</summary>
     /// <param name="text">The line.</param>
     /// <returns>The line with <c>@</c>-escaped keyword members.</returns>
@@ -189,8 +187,6 @@ internal sealed class CodeWriter : IDisposable
     }
 
     private static readonly Regex StaticDeclaration = new(@"^(\s*(?:internal|private|public) static [^=(]*\s)([A-Za-z_][A-Za-z0-9_]*)(\s*(?:=|\{))");
-
-    private static readonly Regex InitializerAssignment = new(@"^(\s*)([A-Za-z_][A-Za-z0-9_]*)(\s*=[^=>])");
 
     /// <summary>Whether a name is a reserved C# keyword.</summary>
     /// <param name="name">The name to look up or emit.</param>
