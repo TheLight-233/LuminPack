@@ -26,12 +26,13 @@ internal static class CustomRegistrationSource
     /// <param name="openUnionTags">The open Union definitions and the numeric tags reserved by their generated cases.</param>
     /// <param name="known">Whether the referenced Core supplies the built-in registration table.</param>
     /// <param name="checkedKnown">The built-in types whose local read delegate carries the assembly's input policy.</param>
+    /// <param name="shareStructPayloads">Whether multiple closed struct payloads can share their table insertion.</param>
     /// <returns>The generated registry source.</returns>
     internal static string Render(IReadOnlyList<string> custom,
-        IEnumerable<(string Type, string BinarySuffix, string JsonSuffix, string Arguments, GeneratedOperations Operations, bool CheckedFrameworkRead)> generated,
+        IEnumerable<(string Type, string BinarySuffix, string JsonSuffix, string Arguments, GeneratedOperations Operations, bool CheckedFrameworkRead, bool StructPayload)> generated,
         string profile, string jsonReadProfile, string assemblyName, bool known,
         IReadOnlyList<(string Definition, string Tags)>? openUnionTags = null,
-        IEnumerable<(string Type, string Readable)>? checkedKnown = null)
+        IEnumerable<(string Type, string Readable)>? checkedKnown = null, bool shareStructPayloads = false)
     {
         string assembly = Sanitize(assemblyName);
         string? registryNamespace = assembly == "Unknown" ? null : "LuminPackRegisters." + assembly;
@@ -112,20 +113,29 @@ internal static class CustomRegistrationSource
             """).Append('\n');
         foreach (var entry in generated)
         {
-            file.Append("            global::LuminPack.LuminPackSerializer.RegisterGenerated<").Append(entry.Type).Append(">(table,\n");
-            AppendOperation("Serialize", entry.BinarySuffix, GeneratedOperations.BinaryWrite, "TOptions", ",");
-            AppendOperation(entry.CheckedFrameworkRead ? InputRedirect.FrameworkHelper + ".Read" : "Deserialize",
+            bool shareStruct = shareStructPayloads && entry.StructPayload;
+            if (shareStruct)
+                file.Append("            RegisterGeneratedStruct(table, typeof(").Append(entry.Type).Append("),\n");
+            else
+                file.Append("            global::LuminPack.LuminPackSerializer.RegisterGenerated<").Append(entry.Type).Append(">(table,\n");
+            AppendOperation("LuminPackWriteDelegate", "Serialize", entry.BinarySuffix, GeneratedOperations.BinaryWrite, "TOptions", ",");
+            AppendOperation("LuminPackReadDelegate", entry.CheckedFrameworkRead ? InputRedirect.FrameworkHelper + ".Read" : "Deserialize",
                 entry.BinarySuffix, GeneratedOperations.BinaryRead, "TOptions", ",");
-            AppendOperation("SerializeJson", entry.JsonSuffix, GeneratedOperations.JsonWrite, "TOptions", ",");
-            AppendOperation("DeserializeJson", entry.JsonSuffix, GeneratedOperations.JsonRead, "TJsonReadOptions", ");");
+            AppendOperation("LuminPackJsonWriteDelegate", "SerializeJson", entry.JsonSuffix, GeneratedOperations.JsonWrite, "TOptions", ",");
+            AppendOperation("LuminPackJsonReadDelegate", "DeserializeJson", entry.JsonSuffix, GeneratedOperations.JsonRead, "TJsonReadOptions", ");");
 
-            void AppendOperation(string name, string suffix, GeneratedOperations operation, string options, string end)
+            void AppendOperation(string delegateName, string name, string suffix, GeneratedOperations operation, string options, string end)
             {
                 file.Append("                ");
                 // The table owns each delegate. A method group would add a second compiler-generated static cache.
                 if ((entry.Operations & operation) != 0)
-                    file.Append("new(global::LuminPack.LuminPackSerializer.").Append(name).Append(suffix)
+                {
+                    file.Append("new");
+                    if (shareStruct)
+                        file.Append(" global::LuminPack.Code.").Append(delegateName).Append('<').Append(entry.Type).Append('>');
+                    file.Append("(global::LuminPack.LuminPackSerializer.").Append(name).Append(suffix)
                         .Append('<').Append(entry.Arguments).Append(options).Append(">)");
+                }
                 else
                     file.Append("null");
                 file.Append(end).Append('\n');
@@ -159,6 +169,26 @@ internal static class CustomRegistrationSource
                                 table.TryAdd(key, formatter);
                             }
                         }
+                """).Append('\n');
+        if (shareStructPayloads)
+            file.Append("""
+
+                    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+                    private static void RegisterGeneratedStruct(
+                        global::System.Collections.Generic.Dictionary<nint, global::LuminPack.Code.LuminPackFormatter> table,
+                        global::System.Type type, global::System.Delegate? write, global::System.Delegate? read,
+                        global::System.Delegate? writeJson, global::System.Delegate? readJson)
+                    {
+                        var formatter = new global::LuminPack.Code.LuminPackFormatter
+                        {
+                            WriteValue = write,
+                            ReadValue = read,
+                            WriteValueJson = writeJson,
+                            ReadValueJson = readJson
+                        };
+                        var key = global::LuminPack.Code.LuminPackMarshal.GetMethodTable(type);
+                        table.TryAdd(key, formatter);
+                    }
                 """).Append('\n');
         file.Append("\n        internal static void EnsureFormatterRegistration() { }\n");
         file.Append("""

@@ -29,7 +29,8 @@ internal static partial class NextPipeline
         GeneratorOptions options, WirePolicy policy, HashSet<string>? checkedFrameworkReads)
     {
         var custom = new List<string>();
-        var generated = new SortedDictionary<string, (string Type, string BinarySuffix, string JsonSuffix, string Arguments, GeneratedOperations Operations, bool CheckedFrameworkRead)>(StringComparer.Ordinal);
+        var generated = new SortedDictionary<string, (string Type, string BinarySuffix, string JsonSuffix, string Arguments, GeneratedOperations Operations, bool CheckedFrameworkRead, bool StructPayload)>(StringComparer.Ordinal);
+        int structPayloads = 0;
         Dictionary<string, GeneratedOperations>? entries = null;
         var openUnionTags = new List<(string Definition, string Tags)>();
         var open = new Dictionary<string, TypeModel>(StringComparer.Ordinal);
@@ -90,7 +91,8 @@ internal static partial class NextPipeline
 
         sources.Add(new GeneratedSource("LuminPackGen.CustomFormatterRegistry.g.cs",
             CustomRegistrationSource.Render(custom, generated.Values, ProfileNames.Type(policy.Strings), ProfileNames.Type(policy.JsonInput),
-                options.AssemblyName, options.KnownFormatters, openUnionTags, CheckedKnownFrameworkReads()), GenerationKind.Formatter));
+                options.AssemblyName, options.KnownFormatters, openUnionTags, CheckedKnownFrameworkReads(),
+                shareStructPayloads: structPayloads > 1), GenerationKind.Formatter));
 
         IEnumerable<(string Type, string Readable)> CheckedKnownFrameworkReads()
         {
@@ -114,11 +116,11 @@ internal static partial class NextPipeline
             if (model is StructModel { StoragePlan: not null })
             {
                 // The binary storage owner uses a named entry even on the overload backend.
-                Add(type, suffix, arguments, operations, named ? suffix : string.Empty);
+                Add(type, suffix, arguments, operations, named ? suffix : string.Empty, structPayload: true);
                 return;
             }
             if (RenderModelFactory.Create(model, options) != null)
-                Add(type, named ? suffix : string.Empty, arguments, operations);
+                Add(type, named ? suffix : string.Empty, arguments, operations, structPayload: model is StructModel);
         }
 
         void AddOwner(string type)
@@ -136,13 +138,17 @@ internal static partial class NextPipeline
         }
 
         void Add(string type, string suffix, string arguments, GeneratedOperations operations, string? jsonSuffix = null,
-            bool checkedFrameworkRead = false)
+            bool checkedFrameworkRead = false, bool structPayload = false)
         {
             if (operations == GeneratedOperations.None)
                 return;
             string key = GeneratedNames.CanonicalKey(type);
             if (!generated.ContainsKey(key))
-                generated.Add(key, (type, suffix, jsonSuffix ?? suffix, arguments, operations, checkedFrameworkRead));
+            {
+                generated.Add(key, (type, suffix, jsonSuffix ?? suffix, arguments, operations, checkedFrameworkRead, structPayload));
+                if (structPayload)
+                    structPayloads++;
+            }
         }
     }
 
