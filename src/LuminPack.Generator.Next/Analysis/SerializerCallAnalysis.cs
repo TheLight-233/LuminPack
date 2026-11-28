@@ -230,8 +230,7 @@ internal static class SerializerCallAnalysis
     private static readonly SymbolDisplayFormat PayloadFormat = SymbolDisplayFormat.FullyQualifiedFormat
         .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.ExpandNullable);
 
-    /// <summary>Whether generated code outside the declaring type can name the type: a private or protected nested type keeps
-    /// its call on the facade.</summary>
+    /// <summary>Whether generated code can name the payload and its enclosing types and arguments.</summary>
     /// <param name="type">The payload type.</param>
     /// <returns>Whether the generated interceptor can name the payload.</returns>
     private static bool Accessible(ITypeSymbol type)
@@ -241,7 +240,7 @@ internal static class SerializerCallAnalysis
         for (ITypeSymbol? current = type; current != null; current = current.ContainingType)
             if (current.DeclaredAccessibility is Microsoft.CodeAnalysis.Accessibility.Private or Microsoft.CodeAnalysis.Accessibility.Protected or
                 Microsoft.CodeAnalysis.Accessibility.ProtectedAndInternal ||
-                current is INamedTypeSymbol named && !named.TypeArguments.All(Accessible))
+                current is INamedTypeSymbol named && (TypeModelFactory.IsFileLocal(named) || !named.TypeArguments.All(Accessible)))
                 return false;
         return true;
     }

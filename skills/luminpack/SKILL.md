@@ -181,6 +181,7 @@ For ordinary objects with `[LuminPackPoolRent]`, binary and JSON reads without `
 
 - Don't pass `null!` targets expecting reuse; reuse needs an existing instance.
 - Runtime-selected types and opaque calls require registered fallback. Generation is automatic; legacy mode settings are ignored.
+- For a payload containing a C# `file`-local type, call `LuminPackSerializer.Register<T>` for the required operations from the file that declares the type.
 - Don't use `$type`, `$value`, `$id`, `$ref` as JSON member names.
 - `NaN`/infinity cannot be written to JSON.
 - `DateOnly`, `TimeOnly`, `Int128` and `UInt128` use JSON strings: round-trip dates/times and invariant decimal integers. Modern Core assets expose typed `LuminPackJsonWriter.Write` / `Write<TOptions>` overloads that avoid intermediate strings. Generated code selects them from the referenced Core API; older assets automatically retain their text conversion fallback.

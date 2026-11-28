@@ -98,7 +98,80 @@ internal static class SerializerDeclarationBoundaryRegression
             if (!hints.Any(hint => hint.Contains(supported, StringComparison.Ordinal)))
                 throw new InvalidOperationException("Missing formatter for " + supported + ".");
         VerifyKeywordIdentifiers(references, parse);
+        VerifyFileLocalCalls(references, parse);
         Console.WriteLine("Passed declaration diagnostics and supported constructor, callback and pool signatures.");
+    }
+
+    /// <summary>Verifies that facade calls for file-local payloads can use their explicitly registered formatter.</summary>
+    /// <param name="references">The platform and runtime references.</param>
+    /// <param name="parse">The consumer's language and framework options.</param>
+    private static void VerifyFileLocalCalls(MetadataReference[] references, CSharpParseOptions parse)
+    {
+        parse = parse.WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
+        const string source = """
+            using System;
+            using System.Collections.Generic;
+            using LuminPack;
+            using LuminPack.Attribute;
+            using LuminPack.Core;
+            using LuminPack.Option;
+
+            file struct FilePoint { public int Coordinate; }
+            file enum FileMode { Active = 1 }
+            file class FileOwner<T> { public struct Nested { public T Item; } }
+            [LuminPackable] internal class VisiblePayload { public int Number; }
+
+            public static class Entry
+            {
+                public static void Check()
+                {
+                    LuminPackSerializer.Register<FilePoint>(
+                        static (ref LuminPackWriter writer, in FilePoint value) => writer.Write(in value.Coordinate),
+                        static (ref LuminPackReader reader, ref FilePoint value) => reader.Read(ref value.Coordinate),
+                        static (ref LuminPackJsonWriter writer, in FilePoint value) => writer.Write<LuminPackUtf16LengthOptions>(value.Coordinate),
+                        static (ref LuminPackJsonReader reader, ref FilePoint value) => value.Coordinate = reader.Read<int, LuminPackUtf16LengthOptions>());
+                    var point = new FilePoint { Coordinate = 37 };
+                    byte[] bytes = LuminPackSerializer.Serialize(point);
+                    string json = LuminPackSerializer.SerializeJson(point);
+                    if (!bytes.AsSpan().SequenceEqual(new byte[] { 37, 0, 0, 0 }) || json != "37" ||
+                        LuminPackSerializer.Deserialize<FilePoint>(bytes).Coordinate != 37 ||
+                        LuminPackSerializer.DeserializeJson<FilePoint>(json).Coordinate != 37)
+                        throw new InvalidOperationException("A registered file-local payload did not round trip.");
+
+                    CheckMissing(() => LuminPackSerializer.Serialize(new[] { point }));
+                    CheckMissing(() => LuminPackSerializer.SerializeJson(new List<FilePoint[]> { new[] { point } }));
+                    CheckMissing(() => LuminPackSerializer.Serialize(FileMode.Active));
+                    CheckMissing(() => LuminPackSerializer.Serialize(new FileOwner<int>.Nested { Item = 41 }));
+                    var visible = new VisiblePayload { Number = 43 };
+                    if (LuminPackSerializer.Deserialize<VisiblePayload>(LuminPackSerializer.Serialize(visible)).Number != 43)
+                        throw new InvalidOperationException("A visible internal type lost its static formatter.");
+                }
+
+                private static void CheckMissing(Action action)
+                {
+                    try { action(); }
+                    catch (Exception exception) when (exception.Message.Contains("No formatter is registered for type")) { return; }
+                    throw new InvalidOperationException("A file-local type did not reach registered dispatch.");
+                }
+            }
+            """;
+        var tree = CSharpSyntaxTree.ParseText(source, parse, "FileLocalCalls.cs");
+        var input = TestCompilation.Create("FileLocalCalls", [tree], references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
+        var driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse)
+            .RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
+        using var image = new MemoryStream();
+        var emitted = output.Emit(image);
+        var errors = emitted.Diagnostics.Concat(diagnostics).Where(item => item.Severity == DiagnosticSeverity.Error).ToArray();
+        if (errors.Length != 0 || driver.GetRunResult().Results.Any(result => result.Exception != null))
+            throw new InvalidOperationException(string.Join(Environment.NewLine, errors.Select(item => item.ToString())));
+        var sources = driver.GetRunResult().Results.SelectMany(result => result.GeneratedSources)
+            .Select(file => file.SourceText.ToString()).ToArray();
+        if (!sources.Any(source => source.Contains("global::VisiblePayload", StringComparison.Ordinal)) ||
+            sources.Any(source => new[] { "global::FilePoint", "global::FileMode", "global::FileOwner" }
+                .Any(name => source.Contains(name, StringComparison.Ordinal))))
+            throw new InvalidOperationException("Generated code did not distinguish visible and file-local payloads.");
+        System.Reflection.Assembly.Load(image.ToArray()).GetType("Entry")!.GetMethod("Check")!.Invoke(null, null);
     }
 
     /// <summary>Compiles and exercises record and Union identifiers whose source spellings require escapes.</summary>

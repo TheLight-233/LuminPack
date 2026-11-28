@@ -66,4 +66,6 @@ Remove `LuminPackGenerationMode` MSBuild properties and their `CompilerVisiblePr
 
 Compile consumer assemblies with the generator to obtain their own static bindings. Referenced implementations without usable metadata, method groups and runtime-selected targets require explicit or Custom registration. Reachability alone never registers a formatter. Missing registrations or operations throw `LuminPackException`.
 
+Calls whose payload includes a C# `file`-local type use registered dispatch. Register the required operations with `LuminPackSerializer.Register<T>` from the source file that can name the type.
+
 Generation does not change the wire format, reader checks, ownership, reuse or Union dispatch. Intercepted concrete roots use declaration-owned options; registered fallback document boundaries use consuming-assembly defaults or an explicit profile.

@@ -13,6 +13,14 @@ namespace LuminPack.SourceGenerator.Next.Analysis;
 
 internal static partial class TypeModelFactory
 {
+    /// <summary>Identifies a file-local declaration on Roslyn versions that lack a symbol property.</summary>
+    /// <param name="type">The namespace-level declaration.</param>
+    /// <returns>Whether the declaration is inaccessible from a generated syntax tree.</returns>
+    internal static bool IsFileLocal(INamedTypeSymbol type) =>
+        type.ContainingType is null && type.DeclaredAccessibility == Accessibility.Internal &&
+        type.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() is MemberDeclarationSyntax declaration &&
+            declaration.Modifiers.Any(modifier => modifier.ValueText == "file"));
+
     private sealed partial class Session
     {
         private static readonly UTF8Encoding StrictMemberEncoding = new UTF8Encoding(false, true);
@@ -138,14 +146,6 @@ internal static partial class TypeModelFactory
             for (INamedTypeSymbol? scope = type.ContainingType; scope != null; scope = scope.ContainingType)
                 yield return scope;
         }
-
-        /// <summary>Identifies a file-local outer declaration on Roslyn versions that lack a symbol property.</summary>
-        /// <param name="type">The namespace-level declaration.</param>
-        /// <returns>Whether the declaration is inaccessible from a generated syntax tree.</returns>
-        private static bool IsFileLocal(INamedTypeSymbol type) =>
-            type.DeclaredAccessibility != Accessibility.Public &&
-            type.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() is TypeDeclarationSyntax declaration &&
-                declaration.Modifiers.Any(modifier => modifier.ValueText == "file"));
 
         /// <summary>Gets the storage type of a serialized field or property.</summary>
         /// <param name="member">The storage declaration.</param>
