@@ -305,20 +305,65 @@ internal sealed partial class EnumerableOwnerContext
         if (ContiguousLayout)
         {
             // The selected block wire is independent of the wrapper's actual backing collection.
-            W.Line("global::System.ReadOnlySpan<" + Scalar + "> stagedItems;");
+            string writeStaged = "WriteStagedWrapper(ref operationState, " + local + ");";
             if (Supports("WrapperJsonStorage"))
             {
                 W.Line("if (global::LuminPack.Code.LuminPackCollectionAccess.GetSequenceStorage<" + Scalar + ">(" + local + ") is " +
                     ContiguousOwnerFile.ArrayType(Scalar) + " backingArray)");
-                W.Indented(() => W.Line("stagedItems = backingArray;"));
+                W.Open();
+                WriteSpan("backingArray");
+                W.Close();
                 W.Line("else");
+                W.Indented(() => W.Line(writeStaged));
             }
+            else
+                W.Line(writeStaged);
+            W.Blank();
+            W.Line(W.MethodImpl("NoInlining"));
+            W.Line("static void WriteStagedWrapper(ref global::LuminPack.Core.LuminPackWriter operationState, " + Sequence + " source)");
             W.Open();
-            W.Line("var staged = new global::System.Collections.Generic.List<" + Scalar + ">();");
-            W.Line("foreach (var item in " + local + ") staged.Add(item);");
-            W.Line("stagedItems = " + PackMarshal + ".GetListSpan(staged);");
+            // Finish the original public traversal before publishing the block. Storage grows only from observed items.
+            W.Line("var pool = global::System.Buffers.ArrayPool<" + Scalar + ">.Shared;");
+            W.Line("var staging = global::System.Array.Empty<" + Scalar + ">();");
+            W.Line("bool clearStaging = global::System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<" + Scalar + ">();");
+            W.Line(Scalar + " first = default;");
+            W.Line("int count = 0;");
+            W.Line("try");
+            W.Open();
+            W.Line("foreach (var item in source)");
+            W.Open();
+            W.Line("if (count == 0)");
+            W.Open();
+            W.Line("first = item;");
+            W.Line("count = 1;");
+            W.Line("continue;");
             W.Close();
-            WriteSpan("stagedItems");
+            W.Line("if (count >= staging.Length)");
+            W.Open();
+            W.Line("bool initialRent = staging.Length == 0;");
+            W.Line("var larger = pool.Rent(initialRent ? 16 : checked(count * 2));");
+            // Match a new List backing array even when typed stores do not write every byte of padding.
+            W.Line("int copied = initialRent ? 0 : count;");
+            W.Line("global::System.Array.Clear(larger, copied, larger.Length - copied);");
+            W.Line("if (initialRent)");
+            W.Indented(() => W.Line("larger[0] = first;"));
+            W.Line("else");
+            W.Open();
+            W.Line("global::System.Array.Copy(staging, larger, count);");
+            W.Line("pool.Return(staging, clearStaging);");
+            W.Close();
+            W.Line("staging = larger;");
+            W.Close();
+            W.Line("staging[count++] = item;");
+            W.Close();
+            WriteSpan("staging.Length == 0 ? " + PackMarshal + ".CreateReadOnlySpan(ref first, count) : " +
+                "new global::System.ReadOnlySpan<" + Scalar + ">(staging, 0, count)");
+            W.Close();
+            W.Line("finally");
+            W.Open();
+            W.Line("if (staging.Length != 0) pool.Return(staging, clearStaging);");
+            W.Close();
+            W.Close();
             return;
         }
         W.Line("int countPosition = operationState.BeginCollection();");

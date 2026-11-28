@@ -11,6 +11,7 @@ internal static partial class SerializerIssueRegression
             #nullable enable
             using System;
             using System.Buffers;
+            using System.Collections;
             using System.Collections.Concurrent;
             using System.Collections.Generic;
             using System.Collections.Immutable;
@@ -55,6 +56,35 @@ internal static partial class SerializerIssueRegression
                     protected override void Dispose(bool disposing) { }
                 }
 
+                private sealed class IteratorStorage(Cell?[] items, int reportedCount) : IList<Cell?>
+                {
+                    public Action? AfterFirst;
+                    public Exception? Failure;
+                    public int Traversals;
+                    public int Count => reportedCount;
+                    public bool IsReadOnly => true;
+                    public Cell? this[int index] { get => items[index]; set => throw new NotSupportedException(); }
+                    public bool Contains(Cell? item) => IndexOf(item) >= 0;
+                    public int IndexOf(Cell? item) => Array.IndexOf(items, item);
+                    public void CopyTo(Cell?[] array, int index) => throw new NotSupportedException();
+                    public void Add(Cell? item) => throw new NotSupportedException();
+                    public void Clear() => throw new NotSupportedException();
+                    public void Insert(int index, Cell? item) => throw new NotSupportedException();
+                    public bool Remove(Cell? item) => throw new NotSupportedException();
+                    public void RemoveAt(int index) => throw new NotSupportedException();
+                    public IEnumerator<Cell?> GetEnumerator()
+                    {
+                        Traversals++;
+                        for (int index = 0; index < items.Length; index++)
+                        {
+                            yield return items[index];
+                            if (index == 0) AfterFirst?.Invoke();
+                        }
+                        if (Failure is not null) throw Failure;
+                    }
+                    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+                }
+
                 private static readonly byte[] Count = [2, 0, 0, 0];
                 private static readonly byte[] QueueHead = [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0];
                 private static readonly byte[] FirstKey = [1, 0, 0, 0];
@@ -82,6 +112,8 @@ internal static partial class SerializerIssueRegression
                     byte[] longElements = "ASSEMBLY_LAYOUT" == "Native" ? longNative : longFrame;
 
                     CASES
+
+                    CheckWrapperTraversal(cells);
 
                     var list = new List<Cell?>(cells);
                     byte[] root = LuminPackSerializer.Serialize(list);
@@ -138,6 +170,50 @@ internal static partial class SerializerIssueRegression
                         foreign[4] = 254;
                         RequireRejected(foreign, (ReadOnlySpan<byte> input, ref List<Cell?>? value) =>
                             LuminPackSerializer.Deserialize(input, ref value), imported, "An unknown nullable layout tag was accepted.");
+                    }
+                }
+
+                private static void CheckWrapperTraversal(Cell?[] cells)
+                {
+                    foreach (Cell?[] lengthBoundary in new[] { Array.Empty<Cell?>(), cells[..1] })
+                    {
+                        var wrapped = new ReadOnlyCollection<Cell?>(new IteratorStorage(lengthBoundary, lengthBoundary.Length));
+                        Require(LuminPackSerializer.Serialize(wrapped).AsSpan().SequenceEqual(
+                            LuminPackSerializer.Serialize(new ReadOnlyCollection<Cell?>(lengthBoundary))),
+                            "The short wrapper record changed its layout or framing.");
+                    }
+                    var items = Enumerable.Range(0, 65).Select(index => cells[index % cells.Length]).ToArray();
+                    byte[] expected = LuminPackSerializer.Serialize(new ReadOnlyCollection<Cell?>(items));
+                    var inner = new ReadOnlyCollection<Cell?>(new IteratorStorage(cells, cells.Length));
+                    byte[] innerExpected = LuminPackSerializer.Serialize(new ReadOnlyCollection<Cell?>(cells));
+                    foreach (int reported in new[] { 1, int.MaxValue })
+                    {
+                        foreach (int capacity in new[] { 16, 32, 64, 128 })
+                        {
+                            var dirty = ArrayPool<Cell?>.Shared.Rent(capacity);
+                            MemoryMarshal.CreateSpan(ref Unsafe.As<Cell?, byte>(ref dirty[0]), dirty.Length * Unsafe.SizeOf<Cell?>()).Fill(0xA5);
+                            ArrayPool<Cell?>.Shared.Return(dirty);
+                        }
+                        var storage = new IteratorStorage(items, reported);
+                        var wrapper = new ReadOnlyCollection<Cell?>(storage);
+                        storage.AfterFirst = () => Require(LuminPackSerializer.Serialize(inner).AsSpan().SequenceEqual(innerExpected),
+                            "The nested traversal changed its record.");
+                        Require(LuminPackSerializer.Serialize(wrapper).AsSpan().SequenceEqual(expected) && storage.Traversals == 1,
+                            "The wrapper did not stage exactly the observed elements in one traversal.");
+
+                        var failure = new InvalidOperationException("Iterator failure.");
+                        storage.Failure = failure;
+                        using var output = new LuminBufferWriter(true);
+                        try
+                        {
+                            LuminPackSerializer.Serialize(wrapper, output);
+                            throw new Exception("The wrapper did not propagate the iterator's exception.");
+                        }
+                        catch (InvalidOperationException error) when (ReferenceEquals(error, failure)) { }
+                        Require(output.GetSpan().IsEmpty, "A failed traversal published a partial record.");
+                        storage.Failure = null;
+                        LuminPackSerializer.Serialize(wrapper, output);
+                        Require(output.GetSpan().SequenceEqual(expected), "The wrapper could not write again after iterator failure.");
                     }
                 }
 
