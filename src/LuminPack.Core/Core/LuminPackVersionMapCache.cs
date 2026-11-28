@@ -94,10 +94,11 @@ public sealed class LuminPackVersionMapCache
         var widths = new byte[count];
         var slots = new byte[count];
         var present = new VersionPresence();
-        // At most 249 keys. Indices are one-based so zero marks a free bucket, even when a key is zero.
+        // ComputeSchema limits the table to 249 fields. One-based ordinals fit in a byte.
+        // Zero marks a free bucket, even when a member's name key is zero.
         const int Mask = 511;
-        Span<int> keys = stackalloc int[Mask + 1];
-        keys.Clear();
+        Span<byte> ordinals = stackalloc byte[Mask + 1];
+        ordinals.Clear();
         for (int index = 0; index < count; index++)
         {
             ulong descriptor = LuminPackReader.Read<ulong>(
@@ -108,13 +109,13 @@ public sealed class LuminPackVersionMapCache
                 LuminPackExceptionHelper.ThrowFormatException("Invalid version-tolerant width code.");
 
             int bucket = (int)(unchecked(nameKey * 0x9E3779B9u) >> 23);
-            for (int previous; (previous = keys[bucket]) != 0; bucket = (bucket + 1) & Mask)
+            for (int previous; (previous = ordinals[bucket]) != 0; bucket = (bucket + 1) & Mask)
             {
                 uint previousKey = BinaryPrimitives.ReadUInt32LittleEndian(descriptors.Slice((previous - 1) * sizeof(ulong)));
                 if (nameKey == previousKey)
                     LuminPackExceptionHelper.ThrowFormatException("Duplicate version-tolerant member identity.");
             }
-            keys[bucket] = index + 1;
+            ordinals[bucket] = (byte)(index + 1);
 
             int slot = _slotOf(nameKey, out ulong expected);
             if (slot >= 0)
