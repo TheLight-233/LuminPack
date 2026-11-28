@@ -400,8 +400,36 @@ internal static partial class TypeModelFactory
         /// <returns>The normalized result of the operation.</returns>
         private static FormatterStorageModel NormalizeStorage(PortablePlan plan, string? nullablePayload = null)
         {
-            var fields = plan.Fields == null ? Array.Empty<FormatterStorageField>() : plan.Fields.Select((field, index) => new FormatterStorageField(NormalizeStorage(plan.Children![index]), field.Offset, field.IsVolatile, field.Name)).ToArray();
-            return new FormatterStorageModel(FormatterSpelling(plan.Type), plan.Type is INamedTypeSymbol named ? LayoutAttribute(named) : null, fields, plan.WireSize, plan.Tagged, HasVolatile(plan), plan.Models.Select(model => model.Size).ToArray(), plan.Models.Select(model => model.Offsets).ToArray(), direct: IsValueTuple(plan.Type), aggregate: plan.Fields != null, nullablePayload: nullablePayload);
+            FormatterStorageField[] fields = Array.Empty<FormatterStorageField>();
+            bool volatileStorage = false;
+            if (plan.Fields is { Length: > 0 } sourceFields)
+            {
+                fields = new FormatterStorageField[sourceFields.Length];
+                for (int index = 0; index < sourceFields.Length; index++)
+                {
+                    var field = sourceFields[index];
+                    var child = NormalizeStorage(plan.Children![index]);
+                    fields[index] = new FormatterStorageField(child, field.Offset, field.IsVolatile, field.Name);
+                    volatileStorage |= field.IsVolatile || child.Volatile;
+                }
+            }
+
+            var models = plan.Models;
+            int[] sizes = Array.Empty<int>();
+            int[][] offsets = Array.Empty<int[]>();
+            if (models.Length != 0)
+            {
+                sizes = new int[models.Length];
+                offsets = new int[models.Length][];
+                for (int index = 0; index < models.Length; index++)
+                {
+                    sizes[index] = models[index].Size;
+                    offsets[index] = models[index].Offsets;
+                }
+            }
+            return new FormatterStorageModel(FormatterSpelling(plan.Type), plan.Type is INamedTypeSymbol named ? LayoutAttribute(named) : null,
+                fields, plan.WireSize, plan.Tagged, volatileStorage, sizes, offsets, direct: IsValueTuple(plan.Type),
+                aggregate: plan.Fields != null, nullablePayload: nullablePayload);
         }
 
         /// <summary>Checks the runtime reference's public formatted-scalar writer overload.</summary>
