@@ -20,11 +20,20 @@ internal static class GeneratedText
     /// <param name="start">The inclusive character offset.</param>
     /// <param name="text">The original generated text.</param>
     /// <returns>The closing delimiter offset, or minus one for an incomplete range.</returns>
-    internal static int Close(string text, int start, char open, char close)
+    internal static int Close(string text, int start, char open, char close) => Close(text, start, text.Length, open, close);
+
+    /// <summary>Finds a matching delimiter within the existing source range.</summary>
+    /// <param name="text">The original generated text.</param>
+    /// <param name="start">The opening delimiter offset.</param>
+    /// <param name="end">The exclusive source bound.</param>
+    /// <param name="open">The opening delimiter.</param>
+    /// <param name="close">The closing delimiter.</param>
+    /// <returns>The matching offset or minus one.</returns>
+    private static int Close(string text, int start, int end, char open, char close)
     {
         int depth = 0;
         char quote = '\0';
-        for (int i = start; i < text.Length; i++)
+        for (int i = start; i < end; i++)
         {
             char current = text[i];
             if (quote != '\0')
@@ -40,9 +49,9 @@ internal static class GeneratedText
                 quote = current;
                 continue;
             }
-            if (current == '/' && i + 1 < text.Length && text[i + 1] == '/')
+            if (current == '/' && i + 1 < end && text[i + 1] == '/')
             {
-                i = text.IndexOf('\n', i);
+                i = text.IndexOf('\n', i, end - i);
                 if (i < 0)
                     return -1;
                 continue;
@@ -58,22 +67,31 @@ internal static class GeneratedText
     /// <summary>Splits generated parameter or argument lists without splitting nested generic or invocation syntax.</summary>
     /// <param name="text">The original generated text.</param>
     /// <returns>The top-level items without surrounding whitespace.</returns>
-    internal static string[] Split(string text)
+    internal static string[] Split(string text) => Split(text, 0, text.Length);
+
+    /// <summary>Copies individual top-level elements without first copying their containing list.</summary>
+    /// <param name="text">The original generated text.</param>
+    /// <param name="start">The inclusive list start.</param>
+    /// <param name="length">The number of characters in the list.</param>
+    /// <returns>The trimmed list elements.</returns>
+    private static string[] Split(string text, int start, int length)
     {
-        if (string.IsNullOrWhiteSpace(text))
+        int end = start + length;
+        while (start < end && char.IsWhiteSpace(text[start]))
+            start++;
+        if (start == end)
             return Array.Empty<string>();
-        if (text.IndexOf(',') < 0)
-            return new[] { Trimmed(text, 0, text.Length) };
+        if (text.IndexOf(',', start, end - start) < 0)
+            return new[] { Trimmed(text, start, end - start, leading: false) };
         var parts = new List<string>();
-        int start = 0;
-        for (int i = 0; i < text.Length; i++)
+        for (int i = start; i < end; i++)
         {
             char current = text[i];
             if (current is '(' or '[' or '<' or '{')
             {
-                int end = Close(text, i, current, current == '(' ? ')' : current == '[' ? ']' : current == '<' ? '>' : '}');
-                if (end >= 0)
-                    i = end;
+                int close = Close(text, i, end, current, current == '(' ? ')' : current == '[' ? ']' : current == '<' ? '>' : '}');
+                if (close >= 0)
+                    i = close;
             }
             else if (current == ',')
             {
@@ -81,7 +99,7 @@ internal static class GeneratedText
                 start = i + 1;
             }
         }
-        parts.Add(Trimmed(text, start, text.Length - start));
+        parts.Add(Trimmed(text, start, end - start));
         return parts.ToArray();
     }
 
@@ -186,14 +204,17 @@ internal static class GeneratedText
             if (apiRanges != null && (scopes.Peek().Name != "LuminPackSerializer" || !PublicationOrder.IsApi(name)))
                 continue;
             int position = match.Index + match.Length;
-            string generic = string.Empty;
+            int genericStart = 0, genericLength = 0;
             if (text[position] == '<')
             {
                 int close = Close(text, position, '<', '>');
                 if (close < 0)
                     continue;
                 if (methods != null)
-                    generic = text.Substring(position + 1, close - position - 1);
+                {
+                    genericStart = position + 1;
+                    genericLength = close - genericStart;
+                }
                 position = close + 1;
             }
             int parameters = text.IndexOf('(', position);
@@ -230,8 +251,8 @@ internal static class GeneratedText
             }
             string signature = text.Substring(match.Index, body - match.Index).TrimEnd();
             int contentStart = expression ? body + 2 : body + 1;
-            methods!.Add(new Method(start, end + 1, match.Index, scopes.Peek().Name, name, generic,
-                text.Substring(parameters + 1, parametersEnd - parameters - 1), signature, match.Groups["indent"].Value,
+            methods!.Add(new Method(start, end + 1, match.Index, scopes.Peek().Name, name, Split(text, genericStart, genericLength),
+                Split(text, parameters + 1, parametersEnd - parameters - 1), signature, match.Groups["indent"].Value,
                 ForwardedCall(signature, text, contentStart, end - contentStart, expression)));
         }
     }
@@ -351,7 +372,7 @@ internal static class GeneratedText
                 int nameEnd = parametersOpen;
                 while (nameEnd > 0 && char.IsWhiteSpace(signature[nameEnd - 1]))
                     nameEnd--;
-                string generic = string.Empty;
+                int genericStart = 0, genericLength = 0;
                 if (nameEnd > 0 && signature[nameEnd - 1] == '>')
                 {
                     int depth = 1, open = nameEnd - 2;
@@ -366,7 +387,8 @@ internal static class GeneratedText
                     }
                     if (open < 0)
                         continue;
-                    generic = signature.Substring(open + 1, nameEnd - open - 2);
+                    genericStart = open + 1;
+                    genericLength = nameEnd - genericStart - 1;
                     nameEnd = open;
                     while (nameEnd > 0 && char.IsWhiteSpace(signature[nameEnd - 1]))
                         nameEnd--;
@@ -383,7 +405,7 @@ internal static class GeneratedText
                 if (parametersEnd < 0)
                     continue;
                 methods.Add(new Method(header + entry.Start, header + entry.End, header + entry.SignatureStart, entry.Owner,
-                    name, generic, signature.Substring(parameters + 1, parametersEnd - parameters - 1),
+                    name, Split(signature, genericStart, genericLength), Split(signature, parameters + 1, parametersEnd - parameters - 1),
                     signature, signature.Substring(0, LeadingWhitespace(signature)),
                     ForwardedCall(signature, source, header + entry.BodyStart, entry.BodyEnd - entry.BodyStart, entry.Expression)));
             }
@@ -401,44 +423,61 @@ internal static class GeneratedText
     /// <summary>Reads a complete generated invocation expression.</summary>
     /// <param name="text">The original generated text.</param>
     /// <returns>The invocation contract, or null for a different expression.</returns>
-    internal static Call? ReadCall(string text)
+    internal static Call? ReadCall(string text) => ReadCall(text, 0, text.Length);
+
+    /// <summary>Reads a complete invocation directly from its source range.</summary>
+    /// <param name="source">The original generated text.</param>
+    /// <param name="start">The inclusive invocation start.</param>
+    /// <param name="length">The number of characters in the invocation range.</param>
+    /// <returns>The invocation contract, or null for a different expression.</returns>
+    private static Call? ReadCall(string source, int start, int length)
     {
-        string source = text.Trim().TrimEnd(';').Trim();
-        int position = 0;
+        int end = start + length;
+        while (start < end && char.IsWhiteSpace(source[start]))
+            start++;
+        while (end > start && char.IsWhiteSpace(source[end - 1]))
+            end--;
+        while (end > start && source[end - 1] == ';')
+            end--;
+        while (end > start && char.IsWhiteSpace(source[end - 1]))
+            end--;
+        int position = start;
         while (true)
         {
-            while (position < source.Length && (char.IsLetterOrDigit(source[position]) || source[position] is '_' or '@' or '.' or ':'))
+            while (position < end && (char.IsLetterOrDigit(source[position]) || source[position] is '_' or '@' or '.' or ':'))
                 position++;
             // A closed generic owner, such as Owner<int>.Write, continues the target after its type arguments.
-            if (position == 0 || position >= source.Length || source[position] != '<')
+            if (position == start || position == end || source[position] != '<')
                 break;
-            int closeType = Close(source, position, '<', '>');
-            if (closeType < 0 || closeType + 1 >= source.Length || source[closeType + 1] != '.')
+            int closeType = Close(source, position, end, '<', '>');
+            if (closeType < 0 || closeType + 1 >= end || source[closeType + 1] != '.')
                 break;
             position = closeType + 2;
         }
-        if (position == 0)
+        if (position == start)
             return null;
-        string target = source.Substring(0, position);
-        while (position < source.Length && char.IsWhiteSpace(source[position]))
+        int targetEnd = position;
+        while (position < end && char.IsWhiteSpace(source[position]))
             position++;
-        string generic = string.Empty;
-        if (position < source.Length && source[position] == '<')
+        int genericStart = 0, genericLength = 0;
+        if (position < end && source[position] == '<')
         {
-            int close = Close(source, position, '<', '>');
+            int close = Close(source, position, end, '<', '>');
             if (close < 0)
                 return null;
-            generic = source.Substring(position + 1, close - position - 1);
+            genericStart = position + 1;
+            genericLength = close - genericStart;
             position = close + 1;
         }
-        while (position < source.Length && char.IsWhiteSpace(source[position]))
+        while (position < end && char.IsWhiteSpace(source[position]))
             position++;
-        if (position == source.Length || source[position] != '(')
+        if (position == end || source[position] != '(')
             return null;
-        int end = Close(source, position, '(', ')');
-        if (end != source.Length - 1)
+        int closeCall = Close(source, position, end, '(', ')');
+        if (closeCall != end - 1)
             return null;
-        return new Call(target, Split(generic), Split(source.Substring(position + 1, end - position - 1)));
+        return new Call(source.Substring(start, targetEnd - start), Split(source, genericStart, genericLength),
+            Split(source, position + 1, closeCall - position - 1));
     }
 
     /// <summary>Reads a forwarding call only when the method can be a void adapter.</summary>
@@ -458,7 +497,7 @@ internal static class GeneratedText
             if (first >= 0 && source.IndexOf(';', first + 1, start + length - first - 1) >= 0)
                 return null;
         }
-        return ReadCall(Trimmed(source, start, length));
+        return ReadCall(source, start, length);
     }
 
     /// <summary>A source-writer method boundary and its explicit operation contract.</summary>
@@ -481,7 +520,7 @@ internal static class GeneratedText
         /// <param name="signature">The unchanged method signature.</param>
         /// <param name="signatureStart">The start of the method signature.</param>
         /// <param name="start">The inclusive character offset.</param>
-        internal Method(int start, int end, int signatureStart, string owner, string name, string generic, string parameters,
+        internal Method(int start, int end, int signatureStart, string owner, string name, string[] generic, string[] parameters,
             string signature, string indent, Call? forward)
         {
             Start = start;
@@ -492,8 +531,8 @@ internal static class GeneratedText
             Signature = signature;
             Forward = forward;
             Indent = indent;
-            Generics = Split(generic);
-            Parameters = Split(parameters);
+            Generics = generic;
+            Parameters = parameters;
             // Only the operation prefix names the format; a payload name after the separator may itself contain "Json".
             int separator = name.IndexOf('_');
             Json = name.IndexOf("Json", 0, separator < 0 ? name.Length : separator, StringComparison.Ordinal) >= 0 ||
