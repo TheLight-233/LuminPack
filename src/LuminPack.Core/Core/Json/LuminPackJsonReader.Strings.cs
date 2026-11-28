@@ -359,6 +359,9 @@ namespace LuminPack.Core
         /// <summary>Decodes UTF-8 with platform replacement semantics without allocating a token string.</summary>
         /// <param name="utf8">The complete unescaped token content.</param>
         /// <returns>The parsed arbitrary-precision integer.</returns>
+#if NETSTANDARD2_1
+        [SkipLocalsInit]
+#endif
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static System.Numerics.BigInteger ParseBigIntegerUtf8(ReadOnlySpan<byte> utf8)
         {
