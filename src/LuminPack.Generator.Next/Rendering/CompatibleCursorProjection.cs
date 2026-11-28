@@ -159,7 +159,7 @@ internal static class CompatibleCursorProjection
         foreach (MemberDeclarationSyntax member in facade.Members)
         {
             if (member is not MethodDeclarationSyntax { Body: { } body } method ||
-                !ReaderConstruction(body))
+                !ReaderConstruction(source, body))
             {
                 declarations.Add(member);
                 continue;
@@ -179,13 +179,19 @@ internal static class CompatibleCursorProjection
     }
 
     /// <summary>Recognizes a facade directly binding a reader to an input span.</summary>
+    /// <param name="source">The fixed facade source containing the body.</param>
     /// <param name="body">The method body.</param>
     /// <returns>Whether the method needs to select the input lifetime for the referenced Core.</returns>
-    private static bool ReaderConstruction(BlockSyntax body)
-        => body.DescendantNodes().OfType<ObjectCreationExpressionSyntax>().Any(creation =>
-            creation.Type.ToString() is "LuminPackReader" or "LuminPackJsonReader" &&
+    private static bool ReaderConstruction(string source, BlockSyntax body)
+    {
+        // Visiting descendants materializes syntax nodes even for write-only method bodies.
+        if (source.IndexOf("Reader", body.SpanStart, body.Span.Length, StringComparison.Ordinal) < 0)
+            return false;
+        return body.DescendantNodes().OfType<ObjectCreationExpressionSyntax>().Any(creation =>
+            creation.Type is IdentifierNameSyntax { Identifier.Text: "LuminPackReader" or "LuminPackJsonReader" } &&
             creation.ArgumentList is { Arguments.Count: > 0 } arguments &&
             arguments.Arguments[0].RefKindKeyword.IsKind(SyntaxKind.RefKeyword));
+    }
 
     /// <summary>Publishes facade reader bodies for targets without ref fields.</summary>
     /// <param name="source">The fixed facade reader implementations.</param>
