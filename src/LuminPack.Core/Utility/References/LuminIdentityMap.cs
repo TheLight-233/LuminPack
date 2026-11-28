@@ -95,8 +95,10 @@ internal sealed class LuminIdentityMap
         // A table grown by one large graph would make every later small operation clear it completely.
         if (_keys.Length > 4096 && _count <= _keys.Length >> 4)
         {
-            _keys = new ReferenceSlot[MinCapacity];
-            _values = new uint[MinCapacity];
+            var keys = new ReferenceSlot[MinCapacity];
+            var values = new uint[MinCapacity];
+            _keys = keys;
+            _values = values;
         }
         else
             Array.Clear(_keys, 0, _keys.Length);
@@ -118,24 +120,27 @@ internal sealed class LuminIdentityMap
     {
         var keys = _keys;
         var values = _values;
-        _keys = new ReferenceSlot[keys.Length * 2];
-        _values = new uint[keys.Length * 2];
-        int mask = _keys.Length - 1;
+        int capacity = keys.Length * 2;
+        var newKeys = new ReferenceSlot[capacity];
+        var newValues = new uint[capacity];
+        int mask = capacity - 1;
         for (int i = 0; i < keys.Length; i++)
         {
             if (keys[i].Value is not { } existing)
                 continue;
             int index = Slot(existing, mask);
-            while (_keys[index].Value is not null)
+            while (newKeys[index].Value is not null)
                 index = (index + 1) & mask;
-            _keys[index].Value = existing;
-            _values[index] = values[i];
+            newKeys[index].Value = existing;
+            newValues[index] = values[i];
         }
         int slot = Slot(key, mask);
-        while (_keys[slot].Value is not null)
+        while (newKeys[slot].Value is not null)
             slot = (slot + 1) & mask;
-        _keys[slot].Value = key;
+        newKeys[slot].Value = key;
+        _keys = newKeys;
+        _values = newValues;
         _count++;
-        return ref _values[slot];
+        return ref newValues[slot];
     }
 }
