@@ -126,6 +126,7 @@ public static partial class LuminPackCollectionAccess
                 if (field is null || field.FieldType != typeof(int[]) && field.FieldType != typeof(byte[]))
                     return false;
                 bool? masksTail = null;
+                int[] initialWords = Array.Empty<int>(), actualWords = initialWords, expectedWords = initialWords;
                 foreach (int length in new[] { 1, 7, 8, 31, 32, 33, 65, 257 })
                 {
                     int rounded = (length + 31) & ~31;
@@ -138,12 +139,24 @@ public static partial class LuminPackCollectionAccess
                         if (value[bit] != ((0xA5 & (1 << (bit & 7))) != 0))
                             return false;
                     value.Length = length;
-                    var expected = new BitArray(new int[(length + 31) >> 5]);
+                    int words = rounded >> 5;
+                    // Keep the exact CopyTo destination length so extra writes cannot pass the layout check.
+                    if (actualWords.Length != words)
+                    {
+                        initialWords = new int[words];
+                        actualWords = new int[words];
+                        expectedWords = new int[words];
+                    }
+                    else
+                    {
+                        Array.Clear(initialWords, 0, words);
+                        Array.Clear(actualWords, 0, words);
+                        Array.Clear(expectedWords, 0, words);
+                    }
+                    var expected = new BitArray(initialWords);
                     for (int bit = 0; bit < rounded; bit++)
                         expected[bit] = (0xA5 & (1 << (bit & 7))) != 0;
                     expected.Length = length;
-                    var actualWords = new int[(length + 31) >> 5];
-                    var expectedWords = new int[actualWords.Length];
                     value.CopyTo(actualWords, 0);
                     expected.CopyTo(expectedWords, 0);
                     if (!actualWords.AsSpan().SequenceEqual(expectedWords))
