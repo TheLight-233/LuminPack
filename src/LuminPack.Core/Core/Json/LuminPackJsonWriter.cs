@@ -218,7 +218,7 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static LuminBufferWriter RentStaging(int capacity)
         {
-            var owner = LuminBufferWriterPool.Rent();
+            var owner = LuminBufferWriterPool.RentJsonStaging(capacity);
             try
             {
                 owner.EnsureCapacity(capacity);

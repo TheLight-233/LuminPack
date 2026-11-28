@@ -50,12 +50,45 @@ public static class LuminBufferWriterPool
         return RentSlow();
     }
 
+#if !NET8_0_OR_GREATER
+    /// <summary>Rents an empty staging lease without initializing storage that a large hint would immediately replace.</summary>
+    /// <param name="capacity">The first requested JSON chunk size.</param>
+    /// <returns>The exclusively held staging writer.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static LuminBufferWriter RentJsonStaging(int capacity)
+    {
+        var writer = t_first;
+        if (writer is not null)
+        {
+            if (!Volatile.Read(ref writer._rented))
+            {
+                writer._rented = true;
+                return writer;
+            }
+
+            // Preserve the order of acquiring a new lease and expanding it while another writer is active.
+            return RentSlow();
+        }
+
+        int initial = LuminBufferWriter.InitialBufferSize;
+        if (capacity > initial && capacity <= LuminBufferWriter.MaxArrayLength)
+        {
+            // Bypass the first rental only when the expanded window exceeds its entire array bucket.
+            int expanded = LuminBufferWriter.CalculateExpandedCapacity(initial, capacity, reserveWriteHeadroom: true);
+            if (expanded > 2 * initial)
+                initial = expanded;
+        }
+        return RentSlow(initial);
+    }
+#endif
+
     /// <summary>Obtains a reusable instance when the thread's writer is absent, disposed, or already rented.</summary>
+    /// <param name="initialCapacity">The logical capacity when creating a new writer.</param>
     /// <returns>A rented writer that becomes the thread's cached writer.</returns>
     /// <remarks>An active thread writer, held by a nested or long-lived operation, is detached so that its eventual
     /// return reaches the shared slots; the replacement keeps later rents on this thread on the fast path.</remarks>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static LuminBufferWriter RentSlow()
+    private static LuminBufferWriter RentSlow(int initialCapacity = LuminBufferWriter.InitialBufferSize)
     {
         var previous = t_first;
         if (previous is not null)
@@ -67,7 +100,7 @@ public static class LuminBufferWriterPool
         if (writer is not null)
             t_second = null;
 #endif
-        writer ??= s_centralPool.TryTake() ?? new LuminBufferWriter(true);
+        writer ??= s_centralPool.TryTake() ?? new LuminBufferWriter(initialCapacity);
         writer._threadCached = true;
         writer._rented = true;
         t_first = writer;
@@ -232,12 +265,16 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
     /// <summary>Creates a reusable writer and operation context.</summary>
     /// <param name="useFirstBuffer">Whether to acquire the initial buffer immediately.</param>
     /// <remarks>Directly constructed instances should be disposed. Pool users should call <see cref="LuminBufferWriterPool.Return"/>.</remarks>
-    public LuminBufferWriter(bool useFirstBuffer)
+    public LuminBufferWriter(bool useFirstBuffer) : this(useFirstBuffer ? InitialBufferSize : 0) { }
+
+    /// <summary>Creates a writer with a precomputed logical first capacity.</summary>
+    /// <param name="initialCapacity">The logical capacity, or zero to defer acquiring storage.</param>
+    internal LuminBufferWriter(int initialCapacity)
     {
         WriterState = new LuminPackWriterOptionalState();
         ReaderState = new LuminPackReaderOptionalState();
-        if (useFirstBuffer)
-            Grow(InitialBufferSize);
+        if (initialCapacity != 0)
+            Grow(initialCapacity);
     }
 
     /// <summary>Gets the current buffer growth threshold.</summary>

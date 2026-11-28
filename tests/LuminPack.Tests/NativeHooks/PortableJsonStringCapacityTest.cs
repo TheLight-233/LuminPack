@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using LuminPack.Core;
 using LuminPack.Option;
+using LuminPack.Utility;
 using Xunit;
 namespace LuminPackUnitTest;
 /// <summary>Checks complete UTF-8 JSON writes and their bounded fallbacks on portable and modern targets.</summary>
@@ -75,6 +76,54 @@ public unsafe class PortableJsonStringCapacityTest
                 finally { writer.Dispose(); }
             }
         }
+    }
+
+    /// <summary>Checks the visible staging capacity, alignment and output at the initial rental boundary.</summary>
+    /// <param name="hint">The requested size of the first external JSON chunk.</param>
+    /// <param name="capacity">The expected logical capacity of the staging lease.</param>
+    [Theory]
+    [InlineData(32768, 32768)]
+    [InlineData(56174, 65536)]
+    [InlineData(56175, 65537)]
+    [InlineData(131072, 152917)]
+    public void LargeInitialHintKeepsTheStagingWindow(int hint, int capacity)
+    {
+        LuminBufferWriterPool.ClearThreadLocalCache();
+        LuminBufferWriterPool.ClearCentralCache();
+        try
+        {
+            var output = new ArrayBufferWriter<byte>();
+            var state = new LuminPackWriterOptionalState();
+            var writer = new LuminPackJsonWriter(output, state, hint);
+            LuminBufferWriter owner;
+            try
+            {
+                owner = Assert.IsType<LuminBufferWriter>(writer.Owner);
+                Assert.Same(state, writer.OptionState);
+                Assert.Equal(capacity, owner.TotalLength);
+                Assert.Equal(hint, writer.Buffer.Length);
+                Assert.Equal(-1, writer.Buffer.IndexOfAnyExcept((byte)0));
+                fixed (byte* address = writer.Buffer)
+                    Assert.Equal(0, (int)((nuint)address & 63));
+
+                writer.Write<LuminPackUtf8LengthOptions>("shipment");
+                Assert.Equal(0, output.WrittenCount);
+                writer.FlushToBufferWriter();
+                Assert.True(output.WrittenSpan.SequenceEqual("\"shipment\""u8));
+                Assert.Equal(10, writer.BytesWritten);
+            }
+            finally { writer.Dispose(); }
+
+            var reused = LuminBufferWriterPool.Rent();
+            try
+            {
+                Assert.Same(owner, reused);
+                Assert.Equal(0, reused.CurrentIndex);
+                Assert.Equal(capacity, reused.TotalLength);
+            }
+            finally { LuminBufferWriterPool.Return(reused); }
+        }
+        finally { LuminBufferWriterPool.ClearThreadLocalCache(); }
     }
 
     /// <summary>Rejects extra managed allocation with reusable state and output, including malformed surrogate input.</summary>
