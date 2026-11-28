@@ -11,6 +11,7 @@ namespace LuminPack.Utility;
 public static class LuminStaging<T>
 {
     private const int MaxRetainedBytes = 64 * 1024;
+    private const int InitialLeaseByteBudget = 1024;
     private static readonly int RetainedLimit = Math.Min(4096, MaxRetainedBytes / Unsafe.SizeOf<T>());
 
     [ThreadStatic]
@@ -62,6 +63,11 @@ public static class LuminStaging<T>
     private static T[] Allocate(int count)
     {
         int capacity = 16;
+        int initialLimit = InitialLeaseByteBudget / Unsafe.SizeOf<T>();
+        // A wide element needs fewer initial slots. A growing lease keeps the ordinary bucket.
+        if (capacity > initialLimit && _slot is null)
+            while (capacity > initialLimit && capacity / 2 >= count)
+                capacity /= 2;
         while (capacity < count)
             capacity *= 2;
         return new T[Math.Min(capacity, RetainedLimit)];
