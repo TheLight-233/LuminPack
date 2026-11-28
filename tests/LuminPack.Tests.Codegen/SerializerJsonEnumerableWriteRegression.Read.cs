@@ -103,10 +103,52 @@ internal static partial class SerializerJsonEnumerableWriteRegression
         {
          private static readonly StringBuilder Transcript=new();
          public static void Main()=>Console.Write(Check());
-         public static string Check(){Transcript.Clear();Run<LuminPackUtf8LengthOptions>();Run<LuminPackUtf16LengthOptions>();Run<LuminPackUtf8TokenOptions>();Run<LuminPackUtf16TokenOptions>();Run<Strict8>();Run<Strict16>();return Transcript.ToString();}
+         public static string Check()
+         {
+          Transcript.Clear();
+          Run<LuminPackUtf8LengthOptions>();
+          Run<LuminPackUtf16LengthOptions>();
+          Run<LuminPackUtf8TokenOptions>();
+          Run<LuminPackUtf16TokenOptions>();
+          Run<Strict8>();
+          Run<Strict16>();
+          ReadComparerMutation<LuminPackUtf8LengthOptions>(Encoding.UTF8);
+          ReadComparerMutation<LuminPackUtf16LengthOptions>(Encoding.Unicode);
+          return Transcript.ToString();
+         }
          static void Run<P>()where P:struct,ILuminPackOptions
          {
           BODY
+         }
+         static void ReadComparerMutation<P>(Encoding encoding) where P : struct, ILuminPackOptions
+         {
+          const string prefix = "{\"Map\":[[0,7]";
+          const string suffix = "] ,\"Tail\":123}";
+          string extra = string.Concat(Enumerable.Range(1, 24).Select(index => $",[{index},{index + 120}]"));
+          byte[] expanded = encoding.GetBytes(prefix + extra + suffix);
+          byte[] input = encoding.GetBytes(prefix + new string(' ', extra.Length) + suffix);
+          var comparer = new ExpandingComparer();
+          var map = new Dictionary<int, int>(comparer);
+          for (int index = 0; index < 64; index++) map.Add(index, index + 35);
+          var model = new Model4_0 { Map = map };
+          var target = model;
+          comparer.Expand = () => expanded.CopyTo(input, 0);
+          int consumed = LuminPackSerializer.DeserializeJson<Model4_0, P>(input.AsSpan(), ref target);
+          if (consumed != input.Length || !ReferenceEquals(model, target) || !ReferenceEquals(map, target.Map) ||
+              target.Tail != 123 || map.Count != 25 || map[24] != 144)
+              throw new InvalidOperationException("The dictionary comparer lost its existing staging capacity.");
+         }
+         sealed class ExpandingComparer : IEqualityComparer<int>
+         {
+          internal Action Expand;
+          public bool Equals(int x, int y) => x == y;
+          public int GetHashCode(int value)
+          {
+           var expand = Expand;
+           Expand = null;
+           expand?.Invoke();
+           return value;
+          }
          }
          static string[] Inputs(int kind)
          {

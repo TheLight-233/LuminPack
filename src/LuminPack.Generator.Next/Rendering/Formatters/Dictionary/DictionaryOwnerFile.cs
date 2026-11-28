@@ -779,7 +779,10 @@ internal static class DictionaryOwnerFile
                     w.Blank();
                     w.Line("if (value is not null && value.GetType() != typeof(" + dictionary + "))");
                     w.Indented(() => w.Line("value = null;"));
-                    DictionaryJsonReuseEmitter.Emit(w, key, value, keyOwner, valueOwner, "value[key] = itemValue;", jsonReader, stringProperties: key == "string");
+                    DictionaryJsonReuseEmitter.Emit(w, key, value, keyOwner, valueOwner, "value[key] = itemValue;", jsonReader,
+                        stringProperties: key == "string",
+                        compactScalarLease: GenericIdentity.IsRaw(GenericFormatterReuse.Real(key)) &&
+                            GenericIdentity.IsRaw(GenericFormatterReuse.Real(value)));
                     w.Line("if (value is null)");
                     w.Indented(() => w.Line("value = new " + dictionary + "();"));
                     w.Line("else");

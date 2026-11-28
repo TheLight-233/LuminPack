@@ -17,9 +17,10 @@ internal static class DictionaryJsonReuseEmitter
     /// <param name="boundedSnapshot">Whether enumeration can observe later inserts or removals.</param>
     /// <param name="stringProperties">Whether this family accepts the object form for string keys.</param>
     /// <param name="stagedConcurrent">Whether the runtime can publish this concrete string-keyed concurrent dictionary.</param>
+    /// <param name="compactScalarLease">Whether built-in profiles and the default comparer can stage only incoming scalar entries.</param>
     internal static void Emit(CodeWriter w, string key, string value, string keyOwner, string valueOwner, string store, string jsonReader,
         string? sortedList = null, (string Type, string Source)? exactSnapshot = null,
-        bool boundedSnapshot = false, bool stringProperties = false, bool stagedConcurrent = false)
+        bool boundedSnapshot = false, bool stringProperties = false, bool stagedConcurrent = false, bool compactScalarLease = false)
     {
         string pair = "global::System.Collections.Generic.KeyValuePair<" + key + ", " + value + ">";
         string pool = "global::System.Buffers.ArrayPool<" + pair + ">.Shared";
@@ -52,8 +53,21 @@ internal static class DictionaryJsonReuseEmitter
         w.Close();
         if (stringProperties)
             w.Close();
-        w.Line("int oldCount = value.Count;");
-        w.Line("var entries = " + pool + ".Rent(global::System.Math.Max(length, oldCount));");
+        string capacity = "global::System.Math.Max(length, oldCount)";
+        if (compactScalarLease)
+        {
+            // A custom comparer or profile can extend the input after the count during decoding.
+            w.Line("int capacity = value.Count;");
+            w.Line("if (capacity <= length || (" + jsonReader + ".CanStageCollection<TLuminProfile>(includeTokens: true) &&");
+            w.Line("    global::System.Object.ReferenceEquals(value.Comparer, global::System.Collections.Generic.EqualityComparer<" + key + ">.Default)))");
+            w.Indented(() => w.Line("capacity = length;"));
+            capacity = "capacity";
+        }
+        else
+        {
+            w.Line("int oldCount = value.Count;");
+        }
+        w.Line("var entries = " + pool + ".Rent(" + capacity + ");");
         w.Line("int count = 0;");
         w.Line("try");
         w.Open();
