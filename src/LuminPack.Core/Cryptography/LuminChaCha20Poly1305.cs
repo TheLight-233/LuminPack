@@ -136,6 +136,7 @@ namespace LuminPack.Cryptography
         /// plaintext into <paramref name="plaintext"/>; returns <see langword="false"/> if the
         /// tag does not match, in which case the plaintext buffer is left unmodified.
         /// </summary>
+        /// <remarks>The ciphertext and plaintext spans may cover the same exact range.</remarks>
         /// <param name="key">The key used to identify the entry.</param>
         /// <param name="nonce">The nonce used by this operation.</param>
         /// <param name="aad">The aad used by this operation.</param>
@@ -293,43 +294,48 @@ namespace LuminPack.Cryptography
             ReadOnlyMemory<byte> aad,
             CancellationToken cancellationToken = default)
         {
-            ReadOnlyMemory<byte> sealedData = await ReadAllAsync(source, cancellationToken).ConfigureAwait(false);
+            Memory<byte> sealedData = await ReadAllAsync(source, cancellationToken).ConfigureAwait(false);
             if (sealedData.Length < TagSize)
                 return false;
 
             int cipherLength = sealedData.Length - TagSize;
-            byte[] plaintext = new byte[cipherLength];
+            var ciphertext = sealedData.Slice(0, cipherLength);
+            // The exact MemoryStream copies the supplied prefix. Other destinations keep an
+            // independent plaintext array, since their WriteAsync can see its backing storage.
+            bool reuseStaging = destination?.GetType() == typeof(MemoryStream);
+            Memory<byte> plaintext = reuseStaging ? ciphertext : new byte[cipherLength];
 
             bool ok = Decrypt(
                 key.Span,
                 nonce.Span,
                 aad.Span,
-                sealedData.Span.Slice(0, cipherLength),
+                ciphertext.Span,
                 sealedData.Span.Slice(cipherLength, TagSize),
-                plaintext);
+                plaintext.Span);
 
             if (!ok)
             {
-                CryptographicOperationsZeroize(plaintext);
+                if (!reuseStaging)
+                    plaintext.Span.Clear();
                 return false;
             }
 
-            await destination.WriteAsync(plaintext, cancellationToken).ConfigureAwait(false);
+            await destination!.WriteAsync(plaintext, cancellationToken).ConfigureAwait(false);
             return true;
         }
 
         /// <summary>Reads all async from the current input.</summary>
         /// <param name="source">The input data to process.</param>
         /// <param name="cancellationToken">The token used to cancel the asynchronous operation.</param>
-        /// <returns>The result of the operation.</returns>
-        private static async ValueTask<ReadOnlyMemory<byte>> ReadAllAsync(Stream source, CancellationToken cancellationToken)
+        /// <returns>The owned memory holding the complete stream content.</returns>
+        private static async ValueTask<Memory<byte>> ReadAllAsync(Stream source, CancellationToken cancellationToken)
         {
             if (!cancellationToken.CanBeCanceled && source is MemoryStream memory &&
                 memory.GetType() == typeof(MemoryStream) && memory.CanRead)
             {
                 int remaining = (int)(memory.Length - memory.Position);
                 if (remaining <= 0)
-                    return ReadOnlyMemory<byte>.Empty;
+                    return Memory<byte>.Empty;
 
                 // The exact stream reads synchronously. Take a private snapshot before any
                 // destination write, since the streams can share the same backing storage.
@@ -470,16 +476,6 @@ namespace LuminPack.Cryptography
             for (int i = 0; i < count; i++)
                 diff |= (uint)(left[i] ^ right[i]);
             return diff == 0;
-        }
-
-        /// <summary>Best-effort scrubbing of a temporary plaintext buffer on failed authentication.</summary>
-        /// <param name="data">The metadata describing the serializable type.</param>
-        private static void CryptographicOperationsZeroize(byte[] data)
-        {
-            if (data != null)
-            {
-                Array.Clear(data, 0, data.Length);
-            }
         }
     }
 }

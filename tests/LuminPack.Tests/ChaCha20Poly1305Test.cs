@@ -319,6 +319,38 @@ namespace LuminPackUnitTest
             }
         }
 
+        /// <summary>Verifies authentication precedes writes when ciphertext and plaintext share storage.</summary>
+        /// <param name="length">The plaintext length around an XOR kernel boundary.</param>
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(64)]
+        [InlineData(128)]
+        [InlineData(256)]
+        [InlineData(257)]
+        public void Decrypt_ExactAlias_PreservesCiphertextOnFailure(int length)
+        {
+            var key = new byte[LuminChaCha20Poly1305.KeySize];
+            var nonce = new byte[LuminChaCha20Poly1305.NonceSize];
+            var plaintext = new byte[length];
+            new Random(31).NextBytes(plaintext);
+            var staging = new byte[length + LuminChaCha20Poly1305.TagSize];
+            var ciphertext = staging.AsSpan(0, length);
+            var tag = staging.AsSpan(length);
+            LuminChaCha20Poly1305.Encrypt(key, nonce, ReadOnlySpan<byte>.Empty, plaintext, ciphertext, tag);
+
+            tag[^1] ^= 1;
+            byte[] tampered = staging.ToArray();
+            Assert.False(LuminChaCha20Poly1305.Decrypt(key, nonce, ReadOnlySpan<byte>.Empty, ciphertext, tag, ciphertext));
+            Assert.Equal(tampered, staging);
+
+            tag[^1] ^= 1;
+            byte[] authenticatedTag = tag.ToArray();
+            Assert.True(LuminChaCha20Poly1305.Decrypt(key, nonce, ReadOnlySpan<byte>.Empty, ciphertext, tag, ciphertext));
+            Assert.Equal(plaintext, ciphertext.ToArray());
+            Assert.Equal(authenticatedTag, tag.ToArray());
+        }
+
         /// <summary>Verifies async stream encrypt decrypt round trip.</summary>
         /// <returns>The result of the operation.</returns>
         [Fact]
