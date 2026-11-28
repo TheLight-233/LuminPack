@@ -911,7 +911,7 @@ namespace LuminPack.Core
                     if (sourceIndex == literalProbe && source.Length - sourceIndex >= 16 && source[sourceIndex] != '\\')
                     {
                         var remaining = source.Slice(sourceIndex);
-                        int runLength = remaining.IndexOfAny(NumberCharLookup.StringSpecialBytes);
+                        int runLength = remaining.IndexOfAny(NumberCharLookup.Utf8.StringSpecial);
                         if (runLength < 0)
                             runLength = remaining.Length;
                         // Public scratch can alias the input, so keep overlap-safe copying.
@@ -1022,7 +1022,7 @@ namespace LuminPack.Core
                     if (sourceIndex == literalProbe && source.Length - sourceIndex >= 16 && source[sourceIndex] != '\\')
                     {
                         var remaining = source.Slice(sourceIndex);
-                        int runLength = remaining.IndexOfAny(NumberCharLookup.StringSpecialChars);
+                        int runLength = remaining.IndexOfAny(NumberCharLookup.Utf16.StringSpecial);
                         if (runLength < 0)
                             runLength = remaining.Length;
                         // Public scratch can alias the input, so keep overlap-safe copying.
@@ -1327,7 +1327,7 @@ namespace LuminPack.Core
             int scan = Position;
 #if NET8_0_OR_GREATER
             var remaining = Buffer.Slice(Position);
-            int special = remaining.IndexOfAny(NumberCharLookup.StringSpecialBytes);
+            int special = remaining.IndexOfAny(NumberCharLookup.Utf8.StringSpecial);
             if (special >= 0 && remaining[special] == '"')
             {
                 default(TOptions).ValidateJsonUtf8(remaining.Slice(0, special));
@@ -1548,7 +1548,7 @@ namespace LuminPack.Core
             var charSpan = LuminPackMarshal.CreateReadOnlySpan(ref first, available);
             int special = unescape ? -1 : FindPlainUtf16Quote<TOptions>(charSpan);
             if (special < 0)
-                special = charSpan.IndexOfAny(NumberCharLookup.StringSpecialChars);
+                special = charSpan.IndexOfAny(NumberCharLookup.Utf16.StringSpecial);
             if (special >= 0 && charSpan[special] == '"')
             {
                 AdvanceFromPosition(start, (special + 1) * sizeof(char));
@@ -1665,10 +1665,10 @@ namespace LuminPack.Core
         {
             // Keep the bounded search setup outside the scalar loop used by dense escapes.
             if (default(TOptions).JsonByteCount(1) == 1)
-                return Buffer.Slice(scan).IndexOfAny(NumberCharLookup.StringSpecialBytes);
+                return Buffer.Slice(scan).IndexOfAny(NumberCharLookup.Utf8.StringSpecial);
             int available = (Buffer.Length - scan) & ~1;
             var remaining = MemoryMarshal.Cast<byte, char>(Buffer.Slice(scan, available));
-            int special = remaining.IndexOfAny(NumberCharLookup.StringSpecialChars);
+            int special = remaining.IndexOfAny(NumberCharLookup.Utf16.StringSpecial);
             return special < 0 ? -1 : special * sizeof(char);
         }
 #endif

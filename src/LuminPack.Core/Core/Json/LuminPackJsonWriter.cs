@@ -85,11 +85,11 @@ namespace LuminPack.Core
 #endif
 #if NET8_0_OR_GREATER
         /// <summary>The character search table for string escaping.</summary>
-        public static readonly SearchValues<char> StringEscapeCharacters = NumberCharLookup.StringSpecialChars;
+        public static readonly SearchValues<char> StringEscapeCharacters = NumberCharLookup.Utf16.StringSpecial;
 #endif
 #if NET8_0_OR_GREATER
         /// <summary>The UTF-8 byte search table for string escaping.</summary>
-        public static readonly SearchValues<byte> StringEscapeBytes = NumberCharLookup.StringSpecialBytes;
+        public static readonly SearchValues<byte> StringEscapeBytes = NumberCharLookup.Utf8.StringSpecial;
 #endif
 #region Constructors
         /// <summary>Initializes a new instance of <c>LuminPackJsonWriter</c>.</summary>

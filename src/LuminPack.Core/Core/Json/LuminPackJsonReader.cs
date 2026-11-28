@@ -14,12 +14,21 @@ namespace LuminPack.Core
     internal static class NumberCharLookup
     {
 #if NET8_0_OR_GREATER
-        /// <summary>The UTF-8 bytes requiring JSON string scanning or escaping.</summary>
-        public static readonly SearchValues<byte> StringSpecialBytes = SearchValues.Create(
-            "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000A\u000B\u000C\u000D\u000E\u000F"u8 +
-            "\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F\"\\"u8);
-        /// <summary>The characters requiring JSON string scanning.</summary>
-        public static readonly SearchValues<char> StringSpecialChars = SearchValues.Create(LuminPackJsonWriter.StringEscapeChars);
+        /// <summary>Owns the UTF-8 string search independently from UTF-16 readers.</summary>
+        internal static class Utf8
+        {
+            /// <summary>The UTF-8 bytes requiring JSON string scanning or escaping.</summary>
+            internal static readonly SearchValues<byte> StringSpecial = SearchValues.Create(
+                "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000A\u000B\u000C\u000D\u000E\u000F"u8 +
+                "\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F\"\\"u8);
+        }
+
+        /// <summary>Owns the UTF-16 string search independently from UTF-8 readers.</summary>
+        internal static class Utf16
+        {
+            /// <summary>The characters requiring JSON string scanning or escaping.</summary>
+            internal static readonly SearchValues<char> StringSpecial = SearchValues.Create(LuminPackJsonWriter.StringEscapeChars);
+        }
 #else
         /// <summary>Checks eight bytes for a quote, a backslash, or a JSON control byte.</summary>
         /// <param name="value">Eight bytes read as a native word.</param>
