@@ -263,11 +263,11 @@ namespace LuminPack.Cryptography
             ReadOnlyMemory<byte> aad,
             CancellationToken cancellationToken = default)
         {
-            byte[] plaintext = await ReadAllAsync(source, cancellationToken).ConfigureAwait(false);
+            ReadOnlyMemory<byte> plaintext = await ReadAllAsync(source, cancellationToken).ConfigureAwait(false);
             byte[] ciphertext = new byte[plaintext.Length];
             byte[] tag = new byte[TagSize];
 
-            Encrypt(key.Span, nonce.Span, aad.Span, plaintext, ciphertext, tag);
+            Encrypt(key.Span, nonce.Span, aad.Span, plaintext.Span, ciphertext, tag);
 
             await destination.WriteAsync(ciphertext, cancellationToken).ConfigureAwait(false);
             await destination.WriteAsync(tag, cancellationToken).ConfigureAwait(false);
@@ -293,7 +293,7 @@ namespace LuminPack.Cryptography
             ReadOnlyMemory<byte> aad,
             CancellationToken cancellationToken = default)
         {
-            byte[] sealedData = await ReadAllAsync(source, cancellationToken).ConfigureAwait(false);
+            ReadOnlyMemory<byte> sealedData = await ReadAllAsync(source, cancellationToken).ConfigureAwait(false);
             if (sealedData.Length < TagSize)
                 return false;
 
@@ -304,8 +304,8 @@ namespace LuminPack.Cryptography
                 key.Span,
                 nonce.Span,
                 aad.Span,
-                new ReadOnlySpan<byte>(sealedData, 0, cipherLength),
-                new ReadOnlySpan<byte>(sealedData, cipherLength, TagSize),
+                sealedData.Span.Slice(0, cipherLength),
+                sealedData.Span.Slice(cipherLength, TagSize),
                 plaintext);
 
             if (!ok)
@@ -322,14 +322,14 @@ namespace LuminPack.Cryptography
         /// <param name="source">The input data to process.</param>
         /// <param name="cancellationToken">The token used to cancel the asynchronous operation.</param>
         /// <returns>The result of the operation.</returns>
-        private static async ValueTask<byte[]> ReadAllAsync(Stream source, CancellationToken cancellationToken)
+        private static async ValueTask<ReadOnlyMemory<byte>> ReadAllAsync(Stream source, CancellationToken cancellationToken)
         {
             using var ms = new MemoryStream();
             byte[] buffer = new byte[81920];
             int read;
             while ((read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
                 ms.Write(buffer, 0, read);
-            return ms.ToArray();
+            return ms.GetBuffer().AsMemory(0, (int)ms.Length);
         }
 
         /// <summary>
