@@ -86,26 +86,20 @@ internal static class GeneratedNames
         return key.ToString();
     }
 
-    /// <summary>Handles canonical for <c>GeneratedNames</c>.</summary>
-    /// <param name="text">The text supplied to <c>Canonical</c>.</param>
-    /// <param name="index">The zero-based item index.</param>
-    /// <param name="key">The key identifying the entry.</param>
-    /// <param name="stop">The stop supplied to <c>Canonical</c>.</param>
+    /// <summary>Writes canonical type tokens through the current nesting level.</summary>
+    /// <param name="text">The normalized source spelling.</param>
+    /// <param name="index">The next character to consume.</param>
+    /// <param name="key">The key under construction.</param>
+    /// <param name="stop">The terminator for this nesting level.</param>
     private static void Canonical(string text, ref int index, StringBuilder key, char stop)
     {
-        var token = new StringBuilder();
-        void Flush()
-        {
-            string word = token.ToString();
-            key.Append(word == "nint" ? "System.IntPtr" : word == "nuint" ? "System.UIntPtr" : word);
-            token.Clear();
-        }
+        int tokenStart = index;
         while (index < text.Length && text[index] != stop)
         {
             char current = text[index];
             if (current == '(')
             {
-                Flush();
+                AppendCanonicalToken(text, tokenStart, index - tokenStart, key);
                 index++;
                 key.Append("System.ValueTuple<");
                 bool first = true;
@@ -115,19 +109,18 @@ internal static class GeneratedNames
                         key.Append(',');
                     first = false;
                     // One tuple element: its type, then an optional element name after a top-level space.
-                    var element = new StringBuilder();
-                    Canonical(text, ref index, element, stop: ',', tupleElement: true);
-                    key.Append(element);
+                    CanonicalTupleElement(text, ref index, key);
                     if (index < text.Length && text[index] == ',')
                         index++;
                 }
                 index++;
                 key.Append('>');
+                tokenStart = index;
                 continue;
             }
             if (current is '<' or '>' or ',' or '[' or ']')
             {
-                Flush();
+                AppendCanonicalToken(text, tokenStart, index - tokenStart, key);
                 key.Append(current);
                 index++;
                 if (current == '<')
@@ -139,24 +132,39 @@ internal static class GeneratedNames
                         index++;
                     }
                 }
+                tokenStart = index;
                 continue;
             }
-            if (current != ' ')
-                token.Append(current);
-            else
-                Flush();
+            if (current == ' ')
+            {
+                AppendCanonicalToken(text, tokenStart, index - tokenStart, key);
+                tokenStart = index + 1;
+            }
             index++;
         }
-        Flush();
+        AppendCanonicalToken(text, tokenStart, index - tokenStart, key);
     }
 
-    /// <summary>Handles canonical for <c>GeneratedNames</c>.</summary>
-    /// <param name="text">The text supplied to <c>Canonical</c>.</param>
-    /// <param name="index">The zero-based item index.</param>
-    /// <param name="key">The key identifying the entry.</param>
-    /// <param name="stop">The stop supplied to <c>Canonical</c>.</param>
-    /// <param name="tupleElement">Whether to enable tuple element for this operation.</param>
-    private static void Canonical(string text, ref int index, StringBuilder key, char stop, bool tupleElement)
+    /// <summary>Appends an identity token without copying it into an intermediate string.</summary>
+    /// <param name="text">The original type spelling.</param>
+    /// <param name="start">The start of the token.</param>
+    /// <param name="length">The length of the token.</param>
+    /// <param name="key">The key under construction.</param>
+    private static void AppendCanonicalToken(string text, int start, int length, StringBuilder key)
+    {
+        if (length == 4 && string.CompareOrdinal(text, start, "nint", 0, 4) == 0)
+            key.Append("System.IntPtr");
+        else if (length == 5 && string.CompareOrdinal(text, start, "nuint", 0, 5) == 0)
+            key.Append("System.UIntPtr");
+        else if (length != 0)
+            key.Append(text, start, length);
+    }
+
+    /// <summary>Writes a tuple element's type without its optional name.</summary>
+    /// <param name="text">The normalized source spelling.</param>
+    /// <param name="index">The start of the element, advanced to its separator.</param>
+    /// <param name="key">The key under construction.</param>
+    private static void CanonicalTupleElement(string text, ref int index, StringBuilder key)
     {
         // A tuple element ends at a top-level comma or at the closing parenthesis; a trailing name follows the last space.
         int depth = 0, start = index;
@@ -167,7 +175,7 @@ internal static class GeneratedNames
                 depth++;
             else if (current is '>' or ']' || current == ')' && depth > 0)
                 depth--;
-            else if (depth == 0 && (current == stop || current == ')'))
+            else if (depth == 0 && current is ',' or ')')
                 break;
             index++;
         }
