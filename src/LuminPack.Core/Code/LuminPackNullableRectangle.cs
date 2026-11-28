@@ -319,7 +319,7 @@ public static class LuminPackNullableRectangle
                         Vector256.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref start, 32))) |
                         Vector256.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref start, 64))) |
                         Vector256.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref start, 96)));
-                    if (!Vector256.EqualsAll(group & mask, Vector256<ulong>.Zero))
+                    if (!Avx.TestZ(group, mask))
                         goto InvalidStorage;
                 }
                 for (; offset <= bytes - 32; offset += 32)
