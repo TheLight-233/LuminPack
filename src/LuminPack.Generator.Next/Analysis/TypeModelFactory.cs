@@ -2474,13 +2474,6 @@ internal static partial class TypeModelFactory
                 .ToArray();
         }
 
-        /// <summary>Recognizes an assembly that carries only the public shape of its types.</summary>
-        /// <param name="assembly">The declaring assembly.</param>
-        /// <returns>Whether it is marked as a reference assembly.</returns>
-        private static bool IsReferenceAssembly(IAssemblySymbol assembly)
-            => assembly != null && assembly.GetAttributes().Any(attribute =>
-                attribute.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.ReferenceAssemblyAttribute");
-
         /// <summary>Recognizes volatile storage anywhere in an analyzed aggregate.</summary>
         /// <param name="plan">The analyzed storage.</param>
         /// <returns>Whether any expanded field is volatile.</returns>

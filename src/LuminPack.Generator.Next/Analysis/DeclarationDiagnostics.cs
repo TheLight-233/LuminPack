@@ -301,7 +301,7 @@ internal static partial class TypeModelFactory
                 return;
             foreach (INamedTypeSymbol level in Levels(type))
             {
-                if (!HasAttribute(level.ContainingAssembly, ReferenceAssemblyAttribute))
+                if (!IsReferenceAssembly(level.ContainingAssembly))
                     continue;
                 foreach (IPropertySymbol property in level.GetMembers().OfType<IPropertySymbol>())
                 {

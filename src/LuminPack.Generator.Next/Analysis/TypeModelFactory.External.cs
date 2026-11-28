@@ -21,6 +21,19 @@ internal static partial class TypeModelFactory
     private static readonly ConditionalWeakTable<Compilation, IReadOnlyList<INamedTypeSymbol>> ExternalMarkers = new();
     private const string ReferenceAssemblyAttribute = "System.Runtime.CompilerServices.ReferenceAssemblyAttribute";
 
+    /// <summary>Checks the reference assembly marker without formatting unrelated attribute names.</summary>
+    /// <param name="assembly">The declaring assembly, if known.</param>
+    /// <returns>Whether the assembly metadata is marked as a reference image.</returns>
+    private static bool IsReferenceAssembly(IAssemblySymbol? assembly)
+    {
+        if (assembly == null)
+            return false;
+        foreach (AttributeData attribute in assembly.GetAttributes())
+            if (attribute.AttributeClass is { Name: "ReferenceAssemblyAttribute" } marker && marker.ToDisplayString() == ReferenceAssemblyAttribute)
+                return true;
+        return false;
+    }
+
     /// <summary>Returns the compilation analysis runs on: itself, or its complete-metadata view when it declares external roots.</summary>
     /// <param name="compilation">The consuming compilation.</param>
     /// <returns>The analysis compilation.</returns>
@@ -93,7 +106,7 @@ internal static partial class TypeModelFactory
             }
             if (item is not INamedTypeSymbol { IsGenericType: true } named)
                 return;
-            if (HasAttribute(named.ContainingAssembly, ReferenceAssemblyAttribute))
+            if (IsReferenceAssembly(named.ContainingAssembly))
             {
                 bool open = false;
                 for (int index = 0; index < markers.Count; index++)
@@ -160,7 +173,7 @@ internal static partial class TypeModelFactory
         for (INamedTypeSymbol? current = type; current != null && current.SpecialType is not (SpecialType.System_Object or SpecialType.System_ValueType);
             current = current.BaseType)
         {
-            if (current.DeclaringSyntaxReferences.Length != 0 || !HasAttribute(current.ContainingAssembly, ReferenceAssemblyAttribute))
+            if (current.DeclaringSyntaxReferences.Length != 0 || !IsReferenceAssembly(current.ContainingAssembly))
                 continue;
             foreach (ISymbol member in current.GetMembers())
             {
