@@ -15,6 +15,55 @@ public sealed class FormatterRegistryInitializationTest
     /// <returns>A delegate that preserves the token.</returns>
     private static Delegate Callback(nint value) => (Func<nint>)(() => value);
 
+    /// <summary>Checks that a throwing runtime handle can be retried without exposing a partial registration.</summary>
+    [Fact]
+    public void FailedTypeHandleReleasesOnlyItsRegistration()
+    {
+        var table = new LuminPackFormatterTable();
+        var type = new RetriableType(typeof(Payload));
+        var formatter = new LuminPackFormatter { Tag = 7, ReadValue = Callback(1) };
+        var other = new LuminPackFormatter { Tag = 8, ReadValue = Callback(2) };
+        type.OnFirstRead = () =>
+        {
+            Assert.False(table.TryAdd(type, formatter));
+            Assert.True(table.TryAdd(typeof(int), other));
+        };
+        nint key = typeof(Payload).TypeHandle.Value;
+
+        Assert.Same(type.Failure, Assert.Throws<InvalidOperationException>(() => table.TryAdd(type, formatter)));
+        Assert.False(table.TryGetValue(key, out _));
+        Assert.False(table.TryGetTag(formatter.Tag, out _));
+        Assert.True(table.TryGetValue(typeof(int).TypeHandle.Value, out var nested));
+        Assert.Same(other.ReadValue, nested.ReadValue);
+        Assert.True(table.TryGetTag(other.Tag, out nested));
+        Assert.Same(other.ReadValue, nested.ReadValue);
+        Assert.True(table.TryAdd(type, formatter));
+        Assert.True(table.TryGetValue(key, out var byType));
+        Assert.Same(formatter.ReadValue, byType.ReadValue);
+        Assert.True(table.TryGetTag(formatter.Tag, out var byTag));
+        Assert.Same(formatter.ReadValue, byTag.ReadValue);
+        Assert.False(table.TryAdd(type, formatter));
+    }
+
+    private sealed class RetriableType(Type type) : TypeDelegator(type)
+    {
+        internal readonly InvalidOperationException Failure = new("The type handle is not ready.");
+        internal Action? OnFirstRead;
+
+        /// <inheritdoc/>
+        public override RuntimeTypeHandle TypeHandle
+        {
+            get
+            {
+                if (OnFirstRead is not { } callback)
+                    return base.TypeHandle;
+                OnFirstRead = null;
+                callback();
+                throw Failure;
+            }
+        }
+    }
+
     /// <summary>Runs the controlled constructor/register race in a disposable child process.</summary>
     [Fact]
     public void ConcurrentInitializationAndPublicationRemainConsistent()

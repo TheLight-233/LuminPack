@@ -83,8 +83,22 @@ public sealed class LuminPackFormatterTable
                 Volatile.Write(ref _entries, entries);
             }
             var entry = new Entry(formatter);
+            var weak = new WeakReference<Entry>(entry);
             owners.Add(type, entry);
-            entries[LuminPackMarshal.GetMethodTable(type)] = new WeakReference<Entry>(entry);
+            nint key = 0;
+            try
+            {
+                key = LuminPackMarshal.GetMethodTable(type);
+                entries[key] = weak;
+            }
+            catch (Exception error)
+            {
+                // A virtual TypeHandle getter can fail or reenter. Release only this registration's reservation.
+                if (entries.TryGetValue(key, out var published) && ReferenceEquals(published, weak))
+                    entries.TryRemove(key, out _);
+                owners.Remove(type);
+                LuminPackExceptionHelper.Rethrow(error);
+            }
             return true;
         }
     }
