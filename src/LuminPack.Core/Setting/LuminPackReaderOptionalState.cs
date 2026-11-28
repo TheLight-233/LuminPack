@@ -8,8 +8,6 @@ namespace LuminPack.Option
     /// <summary>Provides lumin pack reader optional state functionality.</summary>
     public sealed class LuminPackReaderOptionalState : IDisposable
     {
-        internal static readonly LuminPackReaderOptionalState NullOption = new LuminPackReaderOptionalState(true);
-
         private LuminCircleReferenceMap<uint, object>? refToObject;
         [Flags]
         private enum PopulatedTable : byte
@@ -47,12 +45,6 @@ namespace LuminPack.Option
 
         /// <summary>Initializes a new instance of <c>LuminPackReaderOptionalState</c>.</summary>
         public LuminPackReaderOptionalState()
-        {
-        }
-
-        /// <summary>Initializes a new instance of <c>LuminPackReaderOptionalState</c>.</summary>
-        /// <param name="_">The  used by this operation.</param>
-        private LuminPackReaderOptionalState(bool _)
         {
         }
 

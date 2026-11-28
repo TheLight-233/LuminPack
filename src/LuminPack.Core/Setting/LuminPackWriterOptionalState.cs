@@ -8,8 +8,6 @@ namespace LuminPack.Option
     /// <summary>Provides lumin pack writer optional state functionality.</summary>
     public sealed class LuminPackWriterOptionalState : IDisposable
     {
-        internal static readonly LuminPackWriterOptionalState NullOption = new LuminPackWriterOptionalState(true);
-
         private const int SmallReferences = 8;
         private uint _nextId;
         // The first objects of an operation are found by a reference scan, without hashing; their ids are their indices.
@@ -29,14 +27,6 @@ namespace LuminPack.Option
 
         /// <summary>Initializes a new instance of <c>LuminPackWriterOptionalState</c>.</summary>
         public LuminPackWriterOptionalState()
-        {
-            _nextId = 0;
-
-        }
-
-        /// <summary>Initializes a new instance of <c>LuminPackWriterOptionalState</c>.</summary>
-        /// <param name="_">The  used by this operation.</param>
-        private LuminPackWriterOptionalState(bool _)
         {
             _nextId = 0;
 
