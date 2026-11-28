@@ -227,7 +227,10 @@ internal static partial class SerializerIssueRegression
             output!.Cast<int?>().SequenceEqual(expected.Cast<int?>()) && input[0] == 49 && input[^1] == 255 &&
             input.AsSpan(1, wire.Length).SequenceEqual(wire),
             "The matrix entry changed its destination identity, values or consumed prefix.");
-        if (!reuse)
+        if (reuse)
+            RequireNullableWire(MatrixBytes(previous).SequenceEqual(wire.AsSpan(MatrixHeaderWidth)),
+                "The matching layout lost padding or bytes in an absent slot.");
+        else
             RequireNullableWire(previous.Cast<int?>().SequenceEqual(new int?[] { null, 17, 33, null }),
                 "Reading a replacement unexpectedly changed the previous matrix.");
     }
@@ -262,13 +265,15 @@ internal static partial class SerializerIssueRegression
             result.GetLength(0) == 1 && result.GetLength(1) == 2 && result[0, 0] == value && result[0, 1] is null,
             "The alternate Int64 nullable model was not converted correctly.");
         long?[,] reused = { { null, 42 } };
+        MatrixBytes(reused).Fill(0x55);
         long?[,]? destination = reused;
         RequireNullableWire(read(fixture, ref destination) == fixture.Length && ReferenceEquals(destination, reused) &&
-            reused[0, 0] == value && reused[0, 1] is null, "A different Tagged model did not overwrite the matching destination.");
+            reused[0, 0] == value && reused[0, 1] is null && MatrixBytes(reused).SequenceEqual(MatrixBytes(result!)),
+            "The Tagged read kept previous padding or bytes in an absent slot.");
         if (Unsafe.SizeOf<long?>() == 16)
         {
             var previous = new long?[1, 4];
-            Span<byte> input = MemoryMarshal.CreateSpan(ref MemoryMarshal.GetArrayDataReference((Array)previous), 64);
+            Span<byte> input = MatrixBytes(previous);
             fixture.CopyTo(input);
             BinaryPrimitives.WriteInt32LittleEndian(input.Slice(1 + sizeof(int)), 4);
             BinaryPrimitives.WriteInt32LittleEndian(input.Slice(MatrixCountOffset), 4);
@@ -294,6 +299,13 @@ internal static partial class SerializerIssueRegression
         fixture[MatrixHeaderWidth + 1 + 12] = 2;
         RejectNullableFrame(read, fixture, result!);
     }
+
+    /// <summary>Views the complete storage of the reference-free rectangular fixture.</summary>
+    /// <typeparam name="T">The underlying fixture element type.</typeparam>
+    /// <param name="array">The rectangular fixture.</param>
+    /// <returns>The bytes in the array's complete element storage.</returns>
+    private static Span<byte> MatrixBytes<T>(T?[,] array) where T : unmanaged =>
+        MemoryMarshal.CreateSpan(ref MemoryMarshal.GetArrayDataReference((Array)array), checked(array.Length * Unsafe.SizeOf<T?>()));
 
     /// <summary>Checks the independent presence and payload byte domains of a nullable Boolean matrix.</summary>
     /// <param name="consumer">The Native or Tagged generated consumer.</param>

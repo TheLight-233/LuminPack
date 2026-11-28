@@ -218,6 +218,30 @@ public static class LuminPackNullableRectangle
         reader.Read(ref Unsafe.As<T?, byte>(ref first), checked(values.Length * Unsafe.SizeOf<T?>()));
     }
 
+    /// <summary>Transfers a validated, disjoint Tagged block into an existing rectangle.</summary>
+    /// <typeparam name="T">The reference-free underlying nullable type.</typeparam>
+    /// <typeparam name="TLayout">The generated storage layout descriptor.</typeparam>
+    /// <param name="reader">The checked input after any tag.</param>
+    /// <param name="values">Existing rectangular storage disjoint from the full input span.</param>
+    /// <param name="tag">The validated or implicit Tagged model.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void ReadReusableTagged<T, TLayout>(scoped ref LuminPackReader reader, scoped Span<T?> values, byte tag)
+        where T : unmanaged
+        where TLayout : struct, ILuminNullableStorageLayout
+    {
+        if (values.IsEmpty)
+            return;
+        if (LuminStorageTag<T?, TLayout>.CanCopyNative(tag))
+        {
+            ref T? first = ref MemoryMarshal.GetReference(values);
+            reader.Read(ref Unsafe.As<T?, byte>(ref first), checked(values.Length * Unsafe.SizeOf<T?>()));
+            return;
+        }
+        // A conversion leaves local padding untouched. Give it the same starting bytes as a fresh rectangle.
+        values.Clear();
+        Read<T, TLayout>(ref reader, values, Tagged, tag);
+    }
+
     /// <summary>Transfers a validated collection block into writable storage that may alias the input.</summary>
     /// <typeparam name="T">The reference-free underlying nullable type.</typeparam>
     /// <typeparam name="TLayout">The generated storage layout descriptor.</typeparam>

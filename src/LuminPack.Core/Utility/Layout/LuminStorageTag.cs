@@ -147,6 +147,12 @@ public static class LuminStorageTag<T, TLayout>
         ToCanonical!.Convert(ref source, ref destination, count);
     }
 
+    /// <summary>Tests whether the tagged model matches the verified local stride and data offsets.</summary>
+    /// <param name="tag">The wire tag.</param>
+    /// <returns>Whether a complete native copy can replace the destination bytes.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool CanCopyNative(byte tag) => tag == Tag && Native;
+
     /// <summary>Reads elements written in the model named by a tag.</summary>
     /// <param name="tag">The validated wire tag.</param>
     /// <param name="source">The first source byte.</param>
@@ -157,7 +163,7 @@ public static class LuminStorageTag<T, TLayout>
         if (count == 0)
             return;
         ref byte destination = ref Unsafe.As<T, byte>(ref first);
-        bool native = tag == Tag && Native;
+        bool native = CanCopyNative(tag);
         long bytes = (long)count * WidthOf(tag);
         long offset = (long)Unsafe.ByteOffset(ref source, ref destination);
         if (offset < bytes && offset > -(long)count * LocalSize)

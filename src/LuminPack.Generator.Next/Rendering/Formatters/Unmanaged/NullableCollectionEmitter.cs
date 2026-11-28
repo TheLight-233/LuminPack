@@ -93,6 +93,13 @@ internal sealed class NullableCollectionEmitter
     /// <param name="items">The new array span expression.</param>
     internal void ReadPayload(CodeWriter w, string reader, string items) => Read(w, reader, items, "Read");
 
+    /// <summary>Transfers a validated Tagged block into an existing, disjoint rectangular destination.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="reader">The checked wire reader expression.</param>
+    /// <param name="items">The rectangular destination span expression.</param>
+    internal void ReadReusableTaggedPayload(CodeWriter w, string reader, string items) =>
+        w.Line(Core + ".ReadReusableTagged" + _arguments + "(ref " + reader + ", " + items + ", storageTag);");
+
     /// <summary>Renders the read using the runtime operation with the destination's aliasing contract.</summary>
     /// <param name="w">The generated source writer.</param>
     /// <param name="reader">The wire reader expression.</param>

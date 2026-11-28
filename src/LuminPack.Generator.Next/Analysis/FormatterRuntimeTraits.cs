@@ -177,6 +177,29 @@ internal static class FormatterRuntimeTraits
                 method.TypeParameters[0].HasUnmanagedTypeConstraint);
     }
 
+    /// <summary>Checks for the optional direct Tagged transfer into an existing rectangle.</summary>
+    /// <param name="compilation">The consumer's runtime and platform references.</param>
+    /// <returns>Whether generated reads can use the exact transfer signature.</returns>
+    internal static bool HasReusableTaggedRectangle(Compilation compilation)
+    {
+        var operations = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackNullableRectangle");
+        var layout = compilation.GetTypeByMetadataName("LuminPack.Utility.ILuminNullableStorageLayout");
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader");
+        var span = compilation.GetTypeByMetadataName("System.Span`1");
+        var nullable = compilation.GetSpecialType(SpecialType.System_Nullable_T);
+        return operations is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } &&
+            layout != null && reader != null && span != null &&
+            operations.GetMembers("ReadReusableTagged").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 2, ReturnsVoid: true } &&
+                method.Parameters.Length == 3 && method.TypeParameters[0].HasUnmanagedTypeConstraint &&
+                method.TypeParameters[1].HasValueTypeConstraint && method.TypeParameters[1].ConstraintTypes.Length == 1 &&
+                SymbolEqualityComparer.Default.Equals(method.TypeParameters[1].ConstraintTypes[0], layout) &&
+                method.Parameters[0].RefKind == RefKind.Ref && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, reader) &&
+                method.Parameters[1].RefKind == RefKind.None &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, span.Construct(nullable.Construct(method.TypeParameters[0]))) &&
+                method.Parameters[2].RefKind == RefKind.None && method.Parameters[2].Type.SpecialType == SpecialType.System_Byte);
+    }
+
     /// <summary>Checks the referenced runtime for the present nullable native-payload reader.</summary>
     /// <param name="compilation">The consuming compilation's runtime metadata.</param>
     /// <returns>Whether the exact advancing reader entry is available.</returns>

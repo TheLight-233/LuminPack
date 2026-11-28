@@ -361,10 +361,16 @@ internal static class RectangularArrayOwnerFile
             w.Line("if (global::System.MemoryExtensions.Overlaps(targetBytes, (global::System.ReadOnlySpan<byte>)reader.Buffer)) return false;");
             nullableBlock!.Validate(w, "reader", "length");
             w.Line("var slots = " + Marshal + ".CreateSpan(ref first, length);");
-            if (elementContract!.NullableEncoding == 1)
-                // A layout conversion leaves the destination padding untouched. Match a fresh destination's bytes.
-                w.Line("slots.Clear();");
-            nullableBlock.ReadPayload(w, "reader", "slots");
+            bool tagged = elementContract!.NullableEncoding == 1;
+            if (tagged && arrayContract?.Supports("ReadReusableTagged") == true)
+                nullableBlock.ReadReusableTaggedPayload(w, "reader", "slots");
+            else
+            {
+                if (tagged)
+                    // Older runtimes expose only the transfer, so clear padding in case a conversion is needed.
+                    w.Line("slots.Clear();");
+                nullableBlock.ReadPayload(w, "reader", "slots");
+            }
             w.Line("return true;");
             w.Close();
             w.Blank();
