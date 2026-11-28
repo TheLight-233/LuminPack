@@ -125,20 +125,21 @@ public static class LuminPackKnownFormatters
                 static (ref LuminPackJsonWriter writer, in TimeSpan value) => writer.Write<TOptions>(value),
                 static (ref LuminPackJsonReader reader, ref TimeSpan value) => value = TimeSpan.Parse(reader.Read<string, TOptions>()));
 #endif
-            RegisterValue<Complex>(table, WriteComplex<TOptions>, ReadComplex<TOptions>);
-            RegisterValue<Plane>(table, WritePlane<TOptions>, ReadPlane<TOptions>);
-            RegisterValue<Quaternion>(table, WriteQuaternion<TOptions>, ReadQuaternion<TOptions>);
-            RegisterValue<Matrix3x2>(table, WriteMatrix3x2<TOptions>, ReadMatrix3x2<TOptions>);
-            RegisterValue<Matrix4x4>(table, WriteMatrix4x4<TOptions>, ReadMatrix4x4<TOptions>);
-            RegisterValue<Vector2>(table, WriteVector2<TOptions>, ReadVector2<TOptions>);
-            RegisterValue<Vector3>(table, WriteVector3<TOptions>, ReadVector3<TOptions>);
-            RegisterValue<Vector4>(table, WriteVector4<TOptions>, ReadVector4<TOptions>);
-            table.RegisterGenerated<GCHandle>(WriteValue<GCHandle>, ReadValue<GCHandle>, null, null);
+            // The table owns these profile-specific delegates after construction.
+            RegisterValue<Complex>(table, new(WriteComplex<TOptions>), new(ReadComplex<TOptions>));
+            RegisterValue<Plane>(table, new(WritePlane<TOptions>), new(ReadPlane<TOptions>));
+            RegisterValue<Quaternion>(table, new(WriteQuaternion<TOptions>), new(ReadQuaternion<TOptions>));
+            RegisterValue<Matrix3x2>(table, new(WriteMatrix3x2<TOptions>), new(ReadMatrix3x2<TOptions>));
+            RegisterValue<Matrix4x4>(table, new(WriteMatrix4x4<TOptions>), new(ReadMatrix4x4<TOptions>));
+            RegisterValue<Vector2>(table, new(WriteVector2<TOptions>), new(ReadVector2<TOptions>));
+            RegisterValue<Vector3>(table, new(WriteVector3<TOptions>), new(ReadVector3<TOptions>));
+            RegisterValue<Vector4>(table, new(WriteVector4<TOptions>), new(ReadVector4<TOptions>));
+            RegisterValue<GCHandle>(table, null, null);
             table.RegisterGenerated<string?>(
                 static (ref LuminPackWriter writer, in string? value) => writer.Write<TOptions>(value),
                 static (ref LuminPackReader reader, ref string? value) => reader.Read<TOptions>(ref value),
                 static (ref LuminPackJsonWriter writer, in string? value) => writer.Write<TOptions>(value),
-                ReadString<TOptions>);
+                new(ReadString<TOptions>));
             return table;
         }
     }
@@ -148,7 +149,7 @@ public static class LuminPackKnownFormatters
     /// <param name="table">The built-in formatter table.</param>
     /// <param name="writeJson">The established JSON writer.</param>
     /// <param name="readJson">The established JSON reader.</param>
-    private static void RegisterValue<T>(LuminPackFormatterTable table, LuminPackJsonWriteDelegate<T> writeJson, LuminPackJsonReadDelegate<T> readJson)
+    private static void RegisterValue<T>(LuminPackFormatterTable table, LuminPackJsonWriteDelegate<T>? writeJson, LuminPackJsonReadDelegate<T>? readJson)
         where T : unmanaged => table.RegisterGenerated<T>(WriteValue<T>, ReadValue<T>, writeJson, readJson);
 
     /// <summary>Reserves and writes one built-in unmanaged value.</summary>
