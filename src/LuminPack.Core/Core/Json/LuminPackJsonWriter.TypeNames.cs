@@ -29,7 +29,16 @@ public ref partial struct LuminPackJsonWriter
             Write<TOptions>(fullName);
             return; }
         char[]? rented = null;
-        Span<char> scratch = fullName.Length <= 512 ? stackalloc char[fullName.Length] : (rented = ArrayPool<char>.Shared.Rent(fullName.Length));
+        scoped Span<char> scratch;
+        if (fullName.Length <= 512)
+            scratch = stackalloc char[fullName.Length];
+        else if (end == fullName.Length)
+        {
+            WriteStringSnapshot<TOptions>(fullName.AsSpan(0, start));
+            return;
+        }
+        else
+            scratch = rented = ArrayPool<char>.Shared.Rent(fullName.Length);
         try
         {
             int length = LuminPackTypeNameText.Compact(fullName.AsSpan(), scratch, start, end);
