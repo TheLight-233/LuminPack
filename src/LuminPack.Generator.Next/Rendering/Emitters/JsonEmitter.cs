@@ -948,8 +948,7 @@ internal static class JsonEmitter
             for (int index = 0; index < members.Length; index++)
             {
                 var name = names[index];
-                w.Line(model.Utf8Literals ? Utf16NameSpanEntry(name.Suffix, name.Name) :
-                    "internal static readonly char[] " + name.Suffix + " = new char[] { " + string.Join(", ", name.Name.Select(item => "'" + item + "'")) + " };");
+                w.Line(Utf16NameSpanEntry(name.Suffix, name.Name));
             }
             w.Close();
             w.Blank();
@@ -994,8 +993,7 @@ internal static class JsonEmitter
                     var alias = names[index];
                     w.Line(utf8
                         ? Utf8NameTableEntry(alias.Suffix, alias.Utf8, model.Utf8Literals)
-                        : model.Utf8Literals ? Utf16NameSpanEntry(alias.Suffix, alias.Name) :
-                            "internal static readonly char[] " + alias.Suffix + " = new char[] { " + string.Join(", ", alias.Name.Select(c => "(char)" + ((int)c).ToString(CultureInfo.InvariantCulture))) + " };");
+                        : Utf16NameSpanEntry(alias.Suffix, alias.Name));
                 }
                 w.Close();
                 if (utf8)
@@ -1034,7 +1032,7 @@ internal static class JsonEmitter
         var body = new List<string>
         {
             (model.Utf8Literals ? "global::System.ReadOnlySpan<byte> " : "byte[] ") + utf8Local + ";",
-            (model.Utf8Literals ? "global::System.ReadOnlySpan<char> " : "char[] ") + utf16Local + ";",
+            "global::System.ReadOnlySpan<char> " + utf16Local + ";",
             "switch (index)",
             "{",
         };
@@ -1100,7 +1098,7 @@ internal static class JsonEmitter
         return declaration + " new byte[] { " + bytes + " };";
     }
 
-    /// <summary>Spells a modern read-only UTF-16 property name.</summary>
+    /// <summary>Spells a read-only UTF-16 property name.</summary>
     /// <param name="field">The generated table member identifier.</param>
     /// <param name="name">The property name or accepted alias.</param>
     /// <returns>The complete span declaration.</returns>
