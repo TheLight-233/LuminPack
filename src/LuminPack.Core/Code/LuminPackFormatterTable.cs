@@ -9,16 +9,23 @@ namespace LuminPack.Code;
 [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public sealed class LuminPackFormatterTable
 {
-    private readonly ConditionalWeakTable<Type, Entry> _owners = new();
-    private readonly ConcurrentDictionary<nint, WeakReference<Entry>> _entries;
+    private ConditionalWeakTable<Type, Entry>? _owners;
+    private ConcurrentDictionary<nint, WeakReference<Entry>> _entries;
+
+    /// <summary>Shares an empty index until a table publishes its first registration.</summary>
+    private static class EmptyIndex
+    {
+        internal static readonly ConcurrentDictionary<nint, WeakReference<Entry>> Instance = new(concurrencyLevel: 1, capacity: 1);
+    }
 
     /// <summary>Creates an empty formatter table.</summary>
-    public LuminPackFormatterTable() => _entries = new();
+    public LuminPackFormatterTable() => _entries = EmptyIndex.Instance;
 
     /// <summary>Reserves room for a known set of operations.</summary>
     /// <param name="capacity">The expected number of formatters.</param>
     internal LuminPackFormatterTable(int capacity)
     {
+        _owners = new();
         // _owners already serializes all writes. Readers do not take the dictionary's write lock.
         _entries = new(concurrencyLevel: 1, capacity);
     }
@@ -58,13 +65,26 @@ public sealed class LuminPackFormatterTable
     /// <returns>False when this type already has a live registration.</returns>
     public bool TryAdd(Type type, LuminPackFormatter formatter)
     {
-        lock (_owners)
+        var owners = Volatile.Read(ref _owners);
+        if (owners is null)
         {
-            if (_owners.TryGetValue(type, out _))
+            // All first writers must lock the same owner table before publishing an index.
+            var first = new ConditionalWeakTable<Type, Entry>();
+            owners = Interlocked.CompareExchange(ref _owners, first, null) ?? first;
+        }
+        lock (owners)
+        {
+            if (owners.TryGetValue(type, out _))
                 return false;
+            var entries = _entries;
+            if (ReferenceEquals(entries, EmptyIndex.Instance))
+            {
+                entries = new();
+                Volatile.Write(ref _entries, entries);
+            }
             var entry = new Entry(formatter);
-            _owners.Add(type, entry);
-            _entries[LuminPackMarshal.GetMethodTable(type)] = new WeakReference<Entry>(entry);
+            owners.Add(type, entry);
+            entries[LuminPackMarshal.GetMethodTable(type)] = new WeakReference<Entry>(entry);
             return true;
         }
     }
@@ -75,7 +95,7 @@ public sealed class LuminPackFormatterTable
     /// <returns>Whether the payload still owns a registration.</returns>
     public bool TryGetValue(nint key, out LuminPackFormatter formatter)
     {
-        if (_entries.TryGetValue(key, out var weak) && weak.TryGetTarget(out var entry))
+        if (Volatile.Read(ref _entries).TryGetValue(key, out var weak) && weak.TryGetTarget(out var entry))
         {
             formatter = entry.Formatter;
             return true;
@@ -90,7 +110,7 @@ public sealed class LuminPackFormatterTable
     /// <returns>Whether a live case owns this tag.</returns>
     public bool TryGetTag(int tag, out LuminPackFormatter formatter)
     {
-        foreach (var pair in _entries)
+        foreach (var pair in Volatile.Read(ref _entries))
             if (pair.Value.TryGetTarget(out var entry) && entry.Formatter.Tag == tag)
             {
                 formatter = entry.Formatter;
@@ -103,7 +123,7 @@ public sealed class LuminPackFormatterTable
     /// <summary>Gets the weak index entry for a just-published registration.</summary>
     /// <param name="type">The registration's lifetime owner.</param>
     /// <returns>The weak reference stored in the method-table index.</returns>
-    internal WeakReference<Entry> GetEntryReference(Type type) => _entries[LuminPackMarshal.GetMethodTable(type)];
+    internal WeakReference<Entry> GetEntryReference(Type type) => Volatile.Read(ref _entries)[LuminPackMarshal.GetMethodTable(type)];
 
     /// <summary>Stores the complete value behind an ephemeron and weak indexes.</summary>
     internal sealed class Entry
