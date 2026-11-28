@@ -41,6 +41,7 @@ public static class LuminCompressor
     private const int MatchGuard = 12;
 
     private const int MinimumMatchInput = MinMatch + LastLiterals + MatchGuard;
+    private const int StackCompressionLimit = 32;
 
     // Knuth multiplicative hash — same constant as LZ4 / Snappy
     private const uint HashMul4 = 2654435761u;
@@ -112,6 +113,8 @@ public static class LuminCompressor
             return CompressLiteralFrame(source);
 
         int maxLen = GetMaxCompressedSize(source.Length);
+        if (source.Length <= StackCompressionLimit)
+            return CompressToSmallArray(source);
         byte[] tmp = ArrayPool<byte>.Shared.Rent(maxLen);
         try
         {
@@ -130,6 +133,26 @@ public static class LuminCompressor
         {
             ArrayPool<byte>.Shared.Return(tmp);
         }
+    }
+
+    /// <summary>Compresses a small matchable input using a bounded stack buffer.</summary>
+    /// <param name="source">The complete input whose length is already bounded.</param>
+    /// <returns>The independently owned frame at its exact compressed length.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+#if NET6_0_OR_GREATER
+    [SkipLocalsInit]
+#endif
+    private static byte[] CompressToSmallArray(ReadOnlySpan<byte> source)
+    {
+        Span<byte> scratch = stackalloc byte[GetMaxCompressedSize(StackCompressionLimit)];
+        int written = Compress(source, scratch);
+#if NET6_0_OR_GREATER
+        var result = GC.AllocateUninitializedArray<byte>(written);
+#else
+        var result = new byte[written];
+#endif
+        LuminPackMarshal.CopyBlockUnaligned(ref MemoryMarshal.GetReference(result.AsSpan()), ref MemoryMarshal.GetReference(scratch), (uint)written);
+        return result;
     }
 
     /// <summary>Restores the uncompressed bytes from a LuminPack compression frame.</summary>
