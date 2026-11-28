@@ -711,9 +711,10 @@ internal static class PairedDictionaryOwnerTemplate
     /// <param name="operations">The operations requested for this owner.</param>
     /// <param name="spec">The family algorithms.</param>
     /// <param name="checkedUnion">The fresh Union value operation under the enclosing input policy.</param>
+    /// <param name="retainStringKeys">Whether the binary read preserves existing equivalent key instances.</param>
     /// <returns>The complete source.</returns>
     internal static string Render(SharedFormatterSet set, DictionaryOwnerFact fact, GeneratedOperations operations, PairedDictionarySpec spec,
-        PayloadRenderModel? checkedUnion = null)
+        PayloadRenderModel? checkedUnion = null, bool retainStringKeys = false)
     {
         using var w = new CodeWriter(set.AvailableAliases);
         string serializer = w.A("LuminPackSerializer");
@@ -870,6 +871,12 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Line("operationState.CopyTo(ref reader);");
                     w.Close();
                     w.Blank();
+                    if (retainStringKeys && key == "string")
+                    {
+                        DictionarySlotReuseEmitter.EmitStringKeyRetention(w, dictionary, context.Pair,
+                            alternateLookup: set.Options?.CSharpVersion >= 1300);
+                        w.Blank();
+                    }
                     break;
                 case FormatterSection.Owner:
                     w.Line(inline);

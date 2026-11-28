@@ -33,8 +33,7 @@ internal sealed partial class PairedDictionaryContext
         W.Close();
         W.Line("while (++index < length);");
         if (Key == "string")
-            DictionarySlotReuseEmitter.PreserveStringKeys(W, Dictionary, Pair, "value", "pairs", "length",
-                alternateLookup: _set.Options?.CSharpVersion >= 1300);
+            DictionarySlotReuseEmitter.PreserveStringKeys(W, "value", "pairs", "length");
         W.Line("value.Clear();");
         W.Line("index = 0;");
         W.Line("do");

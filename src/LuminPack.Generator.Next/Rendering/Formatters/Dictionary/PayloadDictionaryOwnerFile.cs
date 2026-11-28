@@ -25,7 +25,7 @@ internal static class PayloadDictionaryOwnerFile
     /// <param name="checkedUnion">The checked union supplied to <c>Render</c>.</param>
     /// <returns>The generated C# source.</returns>
     internal static string Render(SharedFormatterSet set, DictionaryOwnerFact fact, GeneratedOperations operations,
-        PayloadRenderModel? checkedUnion) => PairedDictionaryOwnerTemplate.Render(set, fact, operations, Spec, checkedUnion);
+        PayloadRenderModel? checkedUnion) => PairedDictionaryOwnerTemplate.Render(set, fact, operations, Spec, checkedUnion, retainStringKeys: true);
 
     /// <summary>Handles read for <c>PayloadDictionaryOwnerFile</c>.</summary>
     /// <param name="c">The case or formatter context in scope.</param>

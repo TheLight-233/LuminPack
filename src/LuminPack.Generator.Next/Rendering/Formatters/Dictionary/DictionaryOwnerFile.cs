@@ -567,8 +567,7 @@ internal static class DictionaryOwnerFile
                     if (packedPairRead)
                         w.Close();
                     if (key == "string")
-                        DictionarySlotReuseEmitter.PreserveStringKeys(w, dictionary, entry, "destination", "items", "count",
-                            alternateLookup: set.Options?.CSharpVersion >= 1300);
+                        DictionarySlotReuseEmitter.PreserveStringKeys(w, "destination", "items", "count");
                     w.Line("destination.Clear();");
                     w.Line("slot = ref firstPair;");
                     w.Line("remaining = count;");
@@ -588,6 +587,12 @@ internal static class DictionaryOwnerFile
                         w.Line("operationState.CopyTo(ref target);");
                     w.Close();
                     w.Blank();
+                    if (key == "string")
+                    {
+                        DictionarySlotReuseEmitter.EmitStringKeyRetention(w, dictionary, entry,
+                            alternateLookup: set.Options?.CSharpVersion >= 1300);
+                        w.Blank();
+                    }
                     break;
                 case FormatterSection.Owner:
                     w.Line(inline);

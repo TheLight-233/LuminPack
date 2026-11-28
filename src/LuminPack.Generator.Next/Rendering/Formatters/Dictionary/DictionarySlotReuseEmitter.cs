@@ -11,21 +11,26 @@ internal static class DictionarySlotReuseEmitter
 {
     /// <summary>Retains existing string key instances before a staged dictionary refill publishes its entries.</summary>
     /// <param name="w">The generated source writer.</param>
-    /// <param name="dictionary">The exact binary dictionary type.</param>
-    /// <param name="pair">The type of a staged key and value pair.</param>
     /// <param name="destination">The destination whose comparer defines key equivalence.</param>
     /// <param name="items">The staged pair array.</param>
     /// <param name="length">The number of completed pairs in the array.</param>
-    /// <param name="alternateLookup">Whether the compiler accepts the .NET 9 alternate lookup's span type argument.</param>
-    internal static void PreserveStringKeys(CodeWriter w, string dictionary, string pair, string destination, string items, string length,
-        bool alternateLookup)
+    internal static void PreserveStringKeys(CodeWriter w, string destination, string items, string length)
     {
         w.Line("var keyComparer = " + destination + ".Comparer;");
         w.Line("if (!global::System.Object.ReferenceEquals(keyComparer, global::System.Collections.Generic.EqualityComparer<string>.Default) &&");
         w.Line("    !global::System.Object.ReferenceEquals(keyComparer, global::System.StringComparer.Ordinal) && " + destination + ".Count != 0)");
         w.Indented(() => w.Line("RetainExistingStringKeys(" + destination + ", " + items + ", " + length + ", keyComparer);"));
+    }
+
+    /// <summary>Emits the binary retained-key helper once for all profiles of the same dictionary.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="dictionary">The exact binary dictionary type.</param>
+    /// <param name="pair">The type of a staged key and value pair.</param>
+    /// <param name="alternateLookup">Whether the compiler accepts the .NET 9 alternate lookup's span type argument.</param>
+    internal static void EmitStringKeyRetention(CodeWriter w, string dictionary, string pair, bool alternateLookup)
+    {
         w.Line(w.MethodImpl("NoInlining"));
-        w.Line("static void RetainExistingStringKeys(" + dictionary + " existing, " + pair + "[] staged, int count,");
+        w.Line("private static void RetainExistingStringKeys(" + dictionary + " existing, " + pair + "[] staged, int count,");
         w.Line("    global::System.Collections.Generic.IEqualityComparer<string> comparer)");
         w.Open();
         w.Line("if (count == 1 || existing.Count == 1)");
