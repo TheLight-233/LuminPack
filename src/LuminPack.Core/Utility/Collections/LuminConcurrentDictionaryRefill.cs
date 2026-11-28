@@ -30,9 +30,10 @@ public static partial class LuminPackCollectionAccess
 /// reusing stage the matched pairs and every following pair, looking up existing values so they are still read in place;
 /// <see cref="Complete"/> then publishes the staged pairs in record order. Other values clear the
 /// dictionary right away, add back the matched pairs and add the following pairs as they are read, as a fresh refill does.
-/// Either way a repeated key keeps its first value. A failed read leaves the pairs updated so far.</remarks>
+/// Either way a repeated key keeps its first value. A failed read leaves the pairs updated so far.
+/// Call <see cref="Dispose"/> on failure to return any unpublished staging.</remarks>
 [EditorBrowsable(EditorBrowsableState.Never)]
-public struct ConcurrentDictionaryRefill<TKey, TValue> where TKey : notnull
+public struct ConcurrentDictionaryRefill<TKey, TValue> : IDisposable where TKey : notnull
 {
     private readonly ConcurrentDictionary<TKey, TValue> _map;
     private readonly int _count;
@@ -144,9 +145,18 @@ public struct ConcurrentDictionaryRefill<TKey, TValue> where TKey : notnull
         }
         finally
         {
-            _staged = null;
-            ArrayPool<KeyValuePair<TKey, TValue>>.Shared.Return(staged, RuntimeHelpers.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>());
+            Dispose();
         }
+    }
+
+    /// <summary>Returns staging without publishing it. Safe to call again after completion or cleanup.</summary>
+    public void Dispose()
+    {
+        if (_staged is not { } staged)
+            return;
+
+        _staged = null;
+        ArrayPool<KeyValuePair<TKey, TValue>>.Shared.Return(staged, RuntimeHelpers.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>());
     }
 
     /// <summary>Leaves the dictionary's order, keeping the pairs matched so far.</summary>

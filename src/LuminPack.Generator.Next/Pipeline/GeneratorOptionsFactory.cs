@@ -95,6 +95,7 @@ internal static class GeneratorOptionsFactory
             readOnlyCollectionRefill: FormatterConcurrentTraits.HasReadOnlyCollectionRefill(compilation),
             readOnlyDictionaryRefill: FormatterConcurrentTraits.HasReadOnlyDictionaryRefill(compilation),
             concurrentDictionaryRefill: FormatterConcurrentTraits.HasConcurrentDictionaryRefill(compilation),
+            concurrentDictionaryRefillCleanup: FormatterConcurrentTraits.HasConcurrentDictionaryRefillCleanup(compilation),
             concurrentStackSeed: FormatterConcurrentTraits.HasConcurrentStackSeed(compilation),
             binaryStringPairReader: net8 && !unity && HasBinaryStringPairReader(compilation),
             framedGroupings: AssemblySwitch(compilation, "FramedGroupings"), checkCultureInfo: HasCheckedCultureResolver(compilation),

@@ -1,4 +1,5 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
+using System.Buffers;
 using System.Collections.Concurrent;
 using LuminPack;
 using LuminPack.Attribute;
@@ -77,6 +78,128 @@ public sealed class ConcurrentDictionaryRefillReuseTest
         }
     }
 
+    /// <summary>Returns the staging lease after a user failure and preserves updates to existing values.</summary>
+    [Fact]
+    public void FailedObjectRefillReturnsStagingAndCanBeRetried()
+    {
+        byte[] wire = LuminPackSerializer.Serialize(CallbackMap(0, 1, 2, 3));
+        var target = CallbackMap(0, 2, 3, 9);
+        var original = target;
+        var first = target[0];
+        first.Id = -1;
+        var staged = target[2];
+        staged.Id = -2;
+        var failure = new InvalidOperationException("The last value rejected the read.");
+        var pool = ArrayPool<KeyValuePair<int, ConcurrentRefillCallbackItem>>.Shared;
+        var expected = pool.Rent(4);
+        pool.Return(expected, clearArray: true);
+        bool expectedReturned = true;
+        try
+        {
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                ConcurrentRefillCallbackItem.AfterRead = item => { if (item.Id == 3) throw failure; };
+                Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.Deserialize(wire, ref target)));
+                var returned = pool.Rent(4);
+                expectedReturned = ReferenceEquals(expected, returned);
+                try
+                {
+                    Assert.Same(expected, returned);
+                    Assert.All(returned, pair => Assert.Null(pair.Value));
+                }
+                finally
+                {
+                    pool.Return(returned, clearArray: true);
+                }
+                Assert.Same(original, target);
+                Assert.Same(first, target![0]);
+                Assert.Equal(0, first.Id);
+                Assert.Same(staged, target[2]);
+                Assert.Equal(2, staged.Id);
+                Assert.False(target.ContainsKey(1));
+                Assert.True(target.ContainsKey(9));
+            }
+
+            ConcurrentRefillCallbackItem.AfterRead = null;
+            LuminPackSerializer.Deserialize(wire, ref target);
+            Assert.Same(original, target);
+            Assert.Same(first, target![0]);
+            Assert.Same(staged, target[2]);
+            Assert.Equal(new[] { 0, 1, 2, 3 }, target.Keys.OrderBy(key => key));
+            var returnedOnSuccess = pool.Rent(4);
+            var simultaneous = pool.Rent(4);
+            try
+            {
+                Assert.Same(expected, returnedOnSuccess);
+                Assert.NotSame(returnedOnSuccess, simultaneous);
+            }
+            finally
+            {
+                if (!ReferenceEquals(returnedOnSuccess, simultaneous))
+                    pool.Return(simultaneous, clearArray: true);
+                pool.Return(returnedOnSuccess, clearArray: true);
+            }
+        }
+        finally
+        {
+            ConcurrentRefillCallbackItem.AfterRead = null;
+            if (!expectedReturned)
+                pool.Return(expected, clearArray: true);
+        }
+    }
+
+    /// <summary>Parallel reads can reenter the same generated formatter with independent staging.</summary>
+    [Fact]
+    public void ReentrantObjectRefillsKeepIndependentStaging()
+    {
+        byte[] outerWire = LuminPackSerializer.Serialize(CallbackMap(0, 1, 2, 3));
+        byte[] innerWire = LuminPackSerializer.Serialize(CallbackMap(10, 11));
+        using var overlap = new Barrier(2);
+        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, Refill, Refill);
+
+        void Refill()
+        {
+            var outer = CallbackMap(0, 2, 3, 9);
+            var inner = CallbackMap(10, 12, 13);
+            var retained = inner[10];
+            var failure = new InvalidOperationException("The nested value rejected the read.");
+            bool rejectNested = true;
+            ConcurrentRefillCallbackItem.AfterRead = item =>
+            {
+                if (item.Id == 11 && rejectNested)
+                    throw failure;
+                if (item.Id == 1)
+                {
+                    Assert.True(overlap.SignalAndWait(TimeSpan.FromSeconds(10)));
+                    Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.Deserialize(innerWire, ref inner)));
+                    Assert.True(inner.ContainsKey(12));
+                    Assert.False(inner.ContainsKey(11));
+                    rejectNested = false;
+                    LuminPackSerializer.Deserialize(innerWire, ref inner);
+                }
+            };
+            try
+            {
+                LuminPackSerializer.Deserialize(outerWire, ref outer);
+                Assert.Equal(new[] { 0, 1, 2, 3 }, outer!.Keys.OrderBy(key => key));
+                Assert.Equal(new[] { 10, 11 }, inner!.Keys.OrderBy(key => key));
+                Assert.Same(retained, inner[10]);
+            }
+            finally
+            {
+                ConcurrentRefillCallbackItem.AfterRead = null;
+            }
+        }
+    }
+
+    private static ConcurrentDictionary<int, ConcurrentRefillCallbackItem> CallbackMap(params int[] keys)
+    {
+        var map = new ConcurrentDictionary<int, ConcurrentRefillCallbackItem>(1, 31);
+        foreach (int key in keys)
+            map[key] = new ConcurrentRefillCallbackItem { Id = key };
+        return map;
+    }
+
     /// <summary>A truncated record throws and leaves a usable dictionary; an empty record clears it.</summary>
     [Fact]
     public void TruncatedAndEmptyRecords()
@@ -124,5 +247,20 @@ public partial class ConcurrentRefillItem
 {
     /// <summary>The identifier.</summary>
     public int Id;
+}
+
+/// <summary>A refill value that can run a caller-supplied callback after its fields are read.</summary>
+[LuminPackable]
+public sealed class ConcurrentRefillCallbackItem
+{
+    [ThreadStatic]
+    internal static Action<ConcurrentRefillCallbackItem>? AfterRead;
+
+    /// <summary>The identifier.</summary>
+    public int Id;
+
+    /// <summary>Invokes the registered callback for this read.</summary>
+    [LuminPackOnDeserialized]
+    public void OnRead() => AfterRead?.Invoke(this);
 }
 #endif

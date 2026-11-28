@@ -108,6 +108,9 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <summary>Whether the referenced Core can refill an existing concurrent dictionary in place.</summary>
     internal readonly bool ConcurrentDictionaryRefill;
 
+    /// <summary>Whether the referenced Core can return unpublished concurrent dictionary refill staging.</summary>
+    internal readonly bool ConcurrentDictionaryRefillCleanup;
+
     /// <summary>Whether the referenced Core can seed a concurrent stack read buffer with the existing items.</summary>
     internal readonly bool ConcurrentStackSeed;
 
@@ -137,6 +140,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <param name="readOnlyCollectionRefill">Whether the referenced Core exposes a read-only collection's backing array.</param>
     /// <param name="readOnlyDictionaryRefill">Whether the referenced Core exposes a read-only dictionary's backing dictionary.</param>
     /// <param name="concurrentDictionaryRefill">Whether the referenced Core exposes the in-place concurrent dictionary refill.</param>
+    /// <param name="concurrentDictionaryRefillCleanup">Whether the referenced Core can return unpublished concurrent dictionary refill staging.</param>
     /// <param name="concurrentStackSeed">Whether the referenced Core exposes the concurrent stack read seeding.</param>
     /// <param name="binaryStringPairReader">Whether the referenced Core exposes the two-field binary string reader.</param>
     /// <param name="framedGroupings">Whether the assembly opts in to explicit grouping presence markers.</param>
@@ -149,7 +153,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         bool generatedJsonPropertyWriter = false, bool generatedJsonInt32Reader = false, bool hashSetRefill = false,
         bool linkedListAppender = false, bool concurrentDictionaryBuilder = false,
         bool queueRefill = false, bool stackRefill = false, bool readOnlyCollectionRefill = false,
-        bool readOnlyDictionaryRefill = false, bool concurrentDictionaryRefill = false,
+        bool readOnlyDictionaryRefill = false, bool concurrentDictionaryRefill = false, bool concurrentDictionaryRefillCleanup = false,
         bool concurrentStackSeed = false, bool binaryStringPairReader = false, bool framedGroupings = false, bool checkCultureInfo = false,
         bool requireCompleteBinaryInput = false, bool compressedListReader = false)
     {
@@ -160,6 +164,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         BinaryStringPairReader = binaryStringPairReader;
         ConcurrentStackSeed = concurrentStackSeed;
         ConcurrentDictionaryRefill = concurrentDictionaryRefill;
+        ConcurrentDictionaryRefillCleanup = concurrentDictionaryRefillCleanup;
         ReadOnlyDictionaryRefill = readOnlyDictionaryRefill;
         ReadOnlyCollectionRefill = readOnlyCollectionRefill;
         StackRefill = stackRefill;
@@ -199,7 +204,8 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         ConcurrentDictionaryBuilder == other.ConcurrentDictionaryBuilder && QueueRefill == other.QueueRefill &&
         StackRefill == other.StackRefill && ReadOnlyCollectionRefill == other.ReadOnlyCollectionRefill &&
         ReadOnlyDictionaryRefill == other.ReadOnlyDictionaryRefill &&
-        ConcurrentDictionaryRefill == other.ConcurrentDictionaryRefill && ConcurrentStackSeed == other.ConcurrentStackSeed &&
+        ConcurrentDictionaryRefill == other.ConcurrentDictionaryRefill && ConcurrentDictionaryRefillCleanup == other.ConcurrentDictionaryRefillCleanup &&
+        ConcurrentStackSeed == other.ConcurrentStackSeed &&
         System.Linq.Enumerable.SequenceEqual(AmbiguousNames, other.AmbiguousNames);
 
     /// <inheritdoc/>

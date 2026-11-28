@@ -66,6 +66,9 @@ internal sealed partial class PairedDictionaryContext
 
     /// <summary>Gets whether the referenced Core can refill an existing concurrent dictionary in place.</summary>
     internal bool ConcurrentDictionaryRefill => _set.Options?.ConcurrentDictionaryRefill == true;
+
+    /// <summary>Gets whether a failed concurrent dictionary refill can return its unpublished staging.</summary>
+    internal bool ConcurrentDictionaryRefillCleanup => _set.Options?.ConcurrentDictionaryRefillCleanup == true;
     /// <summary>Whether both entry operations are raw unmanaged scalar stores.</summary>
     /// <summary>The Union root render model of the value, from the payload element or the closed contract, or null.</summary>
     internal PayloadRenderModel? UnionValue => _checkedUnion ?? (Payload is { UnionRoot: true } payload ? payload :

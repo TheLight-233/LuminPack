@@ -451,6 +451,14 @@ internal static class FormatterConcurrentTraits
                 state.GetMembers(name).Any(member => member.DeclaredAccessibility == Accessibility.Public));
     }
 
+    /// <summary>Checks whether the concurrent dictionary refill can return unpublished staging after a failed read.</summary>
+    /// <param name="compilation">The consumer's Core reference.</param>
+    /// <returns>Whether the referenced refill state exposes the cleanup method.</returns>
+    internal static bool HasConcurrentDictionaryRefillCleanup(Compilation compilation) =>
+        compilation.GetTypeByMetadataName("LuminPack.Code.ConcurrentDictionaryRefill`2") is { DeclaredAccessibility: Accessibility.Public, IsValueType: true } state &&
+        state.GetMembers("Dispose").OfType<IMethodSymbol>().Any(method =>
+            method is { IsStatic: false, DeclaredAccessibility: Accessibility.Public, Arity: 0, ReturnsVoid: true } && method.Parameters.Length == 0);
+
     /// <summary>Checks the optional seeding of a concurrent stack read buffer with the existing items.</summary>
     /// <param name="compilation">The consumer's Core and framework references.</param>
     /// <returns>Whether the referenced helper has the expected public signature.</returns>

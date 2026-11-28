@@ -161,6 +161,12 @@ internal static class ConcurrentDictionaryOwnerFile
             bool reuseValues = c.ReferenceValue && c.Value != "string";
             w.Line("var refill = global::LuminPack.Code.LuminPackCollectionAccess.BeginConcurrentDictionaryRefill(value, length, " +
                 (reuseValues ? "true" : "false") + ");");
+            bool cleanup = reuseValues && c.ConcurrentDictionaryRefillCleanup;
+            if (cleanup)
+            {
+                w.Line("try");
+                w.Open();
+            }
             // One loop keeps a single expansion of each member read; once the order no longer matches, the pairs are read
             // as the plain refill reads them.
             w.Line("bool ordered = refill.Ordered;");
@@ -200,6 +206,14 @@ internal static class ConcurrentDictionaryOwnerFile
             w.Close();
             w.Line("while (--refillRemaining != 0);");
             w.Line("refill.Complete();");
+            if (cleanup)
+            {
+                w.Close();
+                w.Line("finally");
+                w.Open();
+                w.Line("refill.Dispose();");
+                w.Close();
+            }
             return;
         }
         w.Line("value.Clear();");
