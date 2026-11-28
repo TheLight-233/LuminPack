@@ -517,10 +517,13 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
     {
         var length = CurrentIndex;
         if (length == 0)
+        {
+            ResetWrittenCount();
             return [];
+        }
 
         var result = AllocateUninitializedArray<byte>(length);
-        GetSpan().CopyTo(result);
+        Window.Slice(0, length).CopyTo(result);
         ResetWrittenCount();
         return result;
     }
@@ -626,12 +629,12 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
     public void WriteToAndReset(ref LuminPackWriter writer)
     {
         var length = CurrentIndex;
-        if (length == 0)
-            return;
-
-        writer.EnsureAdditionalCapacity(length);
-        CopyBlockUnaligned(ref writer.CurrentReference, ref Data, (uint)length);
-        writer.Advance(length);
+        if (length != 0)
+        {
+            writer.EnsureAdditionalCapacity(length);
+            CopyBlockUnaligned(ref writer.CurrentReference, ref Data, (uint)length);
+            writer.Advance(length);
+        }
         ResetWrittenCount();
     }
 
@@ -643,14 +646,14 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
     public async ValueTask WriteToAndResetAsync(Stream stream, CancellationToken cancellationToken)
     {
         var length = CurrentIndex;
-        if (length == 0)
-            return;
-
-        // Exact MemoryStream writes complete inline when cancellation cannot occur.
-        if (stream.GetType() == typeof(MemoryStream) && !cancellationToken.CanBeCanceled)
-            stream.Write(new ReadOnlySpan<byte>(_buffer, _offset, length));
-        else
-            await stream.WriteAsync(new ReadOnlyMemory<byte>(_buffer, _offset, length), cancellationToken).ConfigureAwait(false);
+        if (length != 0)
+        {
+            // Exact MemoryStream writes complete inline when cancellation cannot occur.
+            if (stream.GetType() == typeof(MemoryStream) && !cancellationToken.CanBeCanceled)
+                stream.Write(new ReadOnlySpan<byte>(_buffer, _offset, length));
+            else
+                await stream.WriteAsync(new ReadOnlyMemory<byte>(_buffer, _offset, length), cancellationToken).ConfigureAwait(false);
+        }
         ResetWrittenCount();
     }
 

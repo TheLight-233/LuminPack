@@ -68,6 +68,35 @@ public sealed class BufferAppendTest
         Assert.Equal(0, buffer.CurrentIndex);
     }
 
+    /// <summary>Completing an empty output operation detaches the source's external write cursor.</summary>
+    [Fact]
+    public void EmptyOutputDetachesExternalCursor()
+    {
+        using var buffer = new LuminBufferWriter(false);
+        int cursor = 0;
+        buffer.SetCurrentIndexPtr(ref cursor);
+        Assert.Empty(buffer.ToArrayAndReset());
+        cursor = 1;
+        Assert.Equal(0, buffer.CurrentIndex);
+
+        cursor = 0;
+        buffer.SetCurrentIndexPtr(ref cursor);
+        Span<byte> bytes = Span<byte>.Empty;
+        var destination = new LuminPackWriter(ref bytes);
+        buffer.WriteToAndReset(ref destination);
+        cursor = 2;
+        Assert.Equal(0, buffer.CurrentIndex);
+        Assert.Equal(0, destination.Position);
+
+        cursor = 0;
+        buffer.SetCurrentIndexPtr(ref cursor);
+        using var stream = new MemoryStream();
+        Assert.True(buffer.WriteToAndResetAsync(stream, default).IsCompletedSuccessfully);
+        cursor = 3;
+        Assert.Equal(0, buffer.CurrentIndex);
+        Assert.Equal(0L, stream.Length);
+    }
+
     /// <summary>Crosses several native segments with unchecked fixed records at append boundaries.</summary>
     [Fact]
     public void FixedRecordsAppendAcrossSegmentBoundaries()
