@@ -15,6 +15,7 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Emitters;
 internal static class JsonEmitter
 {
     private const string Profile = "TLuminProfile";
+    private const int MaximumLiteralBytes = 16;
     /// <summary>The local function for reading ordinary string members.</summary>
     internal const string ReadTextSlot = "luminReadJsonText";
 
@@ -186,7 +187,7 @@ internal static class JsonEmitter
     /// <summary>Encodes a little-endian 64-bit word of a literal's first or last eight bytes.</summary>
     /// <param name="bytes">The bytes supplied to <c>Words</c>.</param>
     /// <returns>The resulting <c>(string First, string Last)</c>.</returns>
-    private static (string First, string Last) Words(byte[] bytes)
+    private static (string First, string Last) Words(ReadOnlySpan<byte> bytes)
     {
         ulong first = 0, last = 0;
         for (int i = 0; i < 8; i++)
@@ -210,7 +211,7 @@ internal static class JsonEmitter
     /// <returns>Whether the managed UTF-8 branch uses the generated integer writer.</returns>
     private static bool UsesGeneratedInteger(PayloadRenderModel model, RenderMember member, int utf8Bytes) =>
         model.Net8 && !member.Mirrored && member.FieldType is ScalarKind.Int or ScalarKind.UInt or ScalarKind.Long or ScalarKind.ULong &&
-        utf8Bytes is >= 8 and <= 16;
+        utf8Bytes is >= 8 and <= MaximumLiteralBytes;
 
     /// <summary>Finds members whose managed UTF-8 branch combines the property head and integer.</summary>
     /// <param name="model">The normalized JSON render model.</param>
@@ -281,14 +282,16 @@ internal static class JsonEmitter
         body.Add("if (!writer.IsFirstElement)");
         body.Add("\twriter.WriteByteRaw<" + Profile + ">((byte)',');");
         body.Add("bool " + isUtf8 + " = default(" + Profile + ").JsonByteCount(1) == 1;");
+        byte[] literalBytes = null;
         for (int index = 0; index < model.Members.Length; index++)
         {
             var member = model.Members[index];
-            string head = Head(model, index);
+            // The braces or comma, quotes and colon add four ASCII code units to the name.
+            string head = model.Net8 && member.Name.Length <= MaximumLiteralBytes - 4 ? Head(model, index) : null;
             string utf8 = helper + ".Utf8Head." + Member(member), utf16 = helper + ".Utf16Head." + Member(member);
             body.Add("// Field: " + member.Name);
             string owner = member.Mirrored ? "local" : value;
-            byte[] utf8Bytes = Encoding.UTF8.GetBytes(head);
+            ReadOnlySpan<byte> utf8Bytes = EncodeLiteral(head, Encoding.UTF8, ref literalBytes);
             // The fused head-and-integer write applies to a directly named field only.
             if (UsesGeneratedInteger(model, member, utf8Bytes.Length))
             {
@@ -301,7 +304,7 @@ internal static class JsonEmitter
                 body.Add("if (" + isUtf8 + ")");
                 body.Add("\twriter.WriteRaw(" + utf8 + ");");
                 body.Add("else");
-                if (Literal(model, body, head, utf16, utf8: false))
+                if (Literal(body, utf16, EncodeLiteral(head, Encoding.Unicode, ref literalBytes)))
                     body.Add("");
                 body.Add("writer.SetFirstElement(true);");
                 body.Add("writer.Write<" + Profile + ">(" + owner + "." + member.Name + ");");
@@ -310,9 +313,9 @@ internal static class JsonEmitter
                 continue;
             }
             body.Add("if (" + isUtf8 + ")");
-            Literal(model, body, head, utf8, utf8: true);
+            Literal(body, utf8, utf8Bytes);
             body.Add("else");
-            bool block = Literal(model, body, head, utf16, utf8: false);
+            bool block = Literal(body, utf16, EncodeLiteral(head, Encoding.Unicode, ref literalBytes));
             if (block)
                 body.Add("");
             body.Add("writer.SetFirstElement(true);");
@@ -422,18 +425,29 @@ internal static class JsonEmitter
     /// <returns>The resulting text.</returns>
     private static string Value(PayloadRenderModel model) => model.IsStruct ? "value." : "value!.";
 
-    /// <summary>Writes a property head as a generated literal when it spans eight to sixteen bytes on .NET 8 or later, otherwise as
-    /// its raw span.</summary>
-    /// <returns>Whether the head was written as a braced block.</returns>
-    /// <param name="model">The normalized model for this contract.</param>
-    /// <param name="body">The statements in the generated operation body.</param>
-    /// <param name="head">The head supplied to <c>Literal</c>.</param>
-    /// <param name="raw">The raw supplied to <c>Literal</c>.</param>
-    /// <param name="utf8">Whether to enable utf8 for this operation.</param>
-    private static bool Literal(PayloadRenderModel model, List<string> body, string head, string raw, bool utf8)
+    /// <summary>Encodes a short property head into the body's reusable literal buffer when it fits the native stores.</summary>
+    /// <param name="head">The complete property head, or null when the raw span is used.</param>
+    /// <param name="encoding">The encoding for this branch.</param>
+    /// <param name="buffer">The reusable destination, allocated on the first eligible head.</param>
+    /// <returns>The encoded head, or an empty span when the raw span is used.</returns>
+    private static ReadOnlySpan<byte> EncodeLiteral(string head, Encoding encoding, ref byte[] buffer)
     {
-        byte[] bytes = (utf8 ? Encoding.UTF8 : Encoding.Unicode).GetBytes(head);
-        if (model.Net8 && bytes.Length >= 8 && bytes.Length <= 16)
+        if (head == null || encoding.GetByteCount(head) is < 8 or > MaximumLiteralBytes)
+            return default;
+
+        buffer ??= new byte[MaximumLiteralBytes];
+        int length = encoding.GetBytes(head, 0, head.Length, buffer, 0);
+        return buffer.AsSpan(0, length);
+    }
+
+    /// <summary>Writes a property head using native literal stores when available, with its raw span as fallback.</summary>
+    /// <param name="body">The statements in the generated operation body.</param>
+    /// <param name="raw">The raw span expression.</param>
+    /// <param name="bytes">The encoded head when it fits the native stores, otherwise empty.</param>
+    /// <returns>Whether the head was written as a braced block.</returns>
+    private static bool Literal(List<string> body, string raw, ReadOnlySpan<byte> bytes)
+    {
+        if (!bytes.IsEmpty)
         {
             var (first, last) = Words(bytes);
             body.Add("{");
