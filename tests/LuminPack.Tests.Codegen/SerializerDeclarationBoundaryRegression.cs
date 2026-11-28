@@ -118,8 +118,9 @@ internal static class SerializerDeclarationBoundaryRegression
             [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
             public sealed class Payload
             {
-                [LuminPackOldName("Unsafe.AsRef(in name)")]
+                [LuminPackOldName("Unsafe.AsRef(in name).class")]
                 public long Score { get; private set; } = 31;
+                [LuminPackOldName("ship.for")] public int @event;
                 public PackedCell? Optional;
             }
 
@@ -140,9 +141,19 @@ internal static class SerializerDeclarationBoundaryRegression
                     var value = new Payload { Optional = new PackedCell(5, 37) };
                     byte[] bytes = LuminPackSerializer.Serialize(value);
                     string json = LuminPackSerializer.SerializeJson(value);
-                    string aliased = json.Replace("\"Score\"", "\"Unsafe.AsRef(in name)\"", StringComparison.Ordinal);
+                    string aliased = json.Replace("\"Score\"", "\"Unsafe.AsRef(in name).class\"", StringComparison.Ordinal);
                     CheckValue(LuminPackSerializer.Deserialize<Payload>(bytes));
                     CheckValue(LuminPackSerializer.DeserializeJson<Payload>(aliased));
+                    Payload fromUtf16 = null;
+                    LuminPackSerializer.DeserializeJson<Payload, LuminPackUtf16LengthOptions>(
+                        System.Text.Encoding.Unicode.GetBytes(aliased), ref fromUtf16);
+                    CheckValue(fromUtf16);
+                    // Revision 1 stores the complete UTF-8 name before the fixed Int32 field.
+                    var oldName = Convert.FromHexString("FB01020108736869702E666F7201400431000000");
+                    var distinctName = Convert.FromHexString("FB01020109736869702E40666F7201400431000000");
+                    if (LuminPackSerializer.Deserialize<Payload>(oldName).@event != 49 ||
+                        LuminPackSerializer.Deserialize<Payload>(distinctName).@event != 0)
+                        throw new InvalidOperationException("A revision-1 alias changed spelling.");
                     byte[] packed = LuminPackSerializer.Serialize(value.Optional);
                     if (LuminPackSerializer.Deserialize<PackedCell?>(packed).GetValueOrDefault().Value != 37)
                         throw new InvalidOperationException("The nullable payload address changed.");

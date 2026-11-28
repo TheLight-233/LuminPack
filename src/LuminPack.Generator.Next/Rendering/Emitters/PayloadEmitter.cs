@@ -130,8 +130,7 @@ internal sealed class CodeWriter : IDisposable
     /// <summary>Escapes a member whose name is a reserved C# keyword where the line accesses it.</summary>
     /// <param name="text">The line.</param>
     /// <returns>The line with <c>@</c>-escaped keyword members.</returns>
-    /// <remarks>A reserved keyword never follows a member-access dot in valid source, so the escape cannot change other code;
-    /// JSON property names are string literals and keep the declared spelling.</remarks>
+    /// <remarks>String literals can contain the same spelling as a member access, including historical wire names.</remarks>
     internal static string EscapeKeywordMembers(string text)
     {
         List<int>? insertions = null;
@@ -172,6 +171,15 @@ internal sealed class CodeWriter : IDisposable
         }
         if (insertions == null)
             return text;
+        if (text.IndexOf('"') >= 0 || text.IndexOf("//", StringComparison.Ordinal) >= 0 ||
+            text.IndexOf("/*", StringComparison.Ordinal) >= 0)
+        {
+            // Only tokenize a line when a candidate escape could be inside a literal or comment.
+            var source = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(text).GetRoot();
+            insertions.RemoveAll(position => source.FindToken(position, findInsideTrivia: true).SpanStart != position);
+            if (insertions.Count == 0)
+                return text;
+        }
         insertions.Sort();
         var result = new StringBuilder(text.Length + insertions.Count);
         int copied = 0;
