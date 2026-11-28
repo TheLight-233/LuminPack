@@ -555,18 +555,23 @@ public static partial class StringSerializer
     }
 #endif
 
-    /// <summary>The shared one-character strings of every Latin-1 code unit.</summary>
-    private static readonly string[] Latin1Singles = CreateLatin1Singles();
-
-    /// <summary>Creates the shared one-character strings.</summary>
-    /// <returns>256 strings indexed by their code unit.</returns>
-    private static string[] CreateLatin1Singles()
+#if NET8_0_OR_GREATER
+    /// <summary>Owns the shared one-character strings for accelerated Latin-1 reads.</summary>
+    private static class Latin1SingleStrings
     {
-        var singles = new string[256];
-        for (int i = 0; i < singles.Length; i++)
-            singles[i] = ((char)i).ToString();
-        return singles;
+        /// <summary>The 256 strings indexed by their Latin-1 code units.</summary>
+        internal static readonly string[] Values;
+
+        /// <summary>Initializes the table when a one-character record needs a string.</summary>
+        static Latin1SingleStrings()
+        {
+            var values = new string[256];
+            for (int i = 0; i < values.Length; i++)
+                values[i] = ((char)i).ToString();
+            Values = values;
+        }
     }
+#endif
 
     /// <summary>Decodes or reuses a validated nonempty Latin-1 payload at an inlined record site.</summary>
     /// <param name="payload">The first payload byte.</param>
@@ -584,7 +589,7 @@ public static partial class StringSerializer
             // terminating null of a same-length string, so four or eight bytes compare and store whole.
             // A one-character record resolves to the shared immutable string of its code unit, as char.ToString does.
             if (length == 1)
-                return current is not null && current.Length == 1 && current[0] == payload ? current : Latin1Singles[payload];
+                return current is not null && current.Length == 1 && current[0] == payload ? current : Latin1SingleStrings.Values[payload];
             uint bytes = LuminPackReader.Read<ushort>(ref payload);
             if (length == 3)
                 bytes |= (uint)Unsafe.Add(ref payload, 2) << 16;
