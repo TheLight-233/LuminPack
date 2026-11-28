@@ -3,7 +3,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using System.Runtime.Intrinsics.Arm;
-using System.Runtime.InteropServices;
 
 namespace LuminPack.Utility;
 
@@ -40,7 +39,11 @@ internal sealed class LuminGroupedLayout
         Reserve = Math.Max(PerBlock, Math.Max((InputVectors * width + SourceStride - 1) / SourceStride, (OutputVectors * width + DestinationStride - 1) / DestinationStride));
         Mapping = new int[OutputVectors][];
         for (int v = 0; v < OutputVectors; v++)
-            Mapping[v] = Enumerable.Repeat(-1, width).ToArray();
+        {
+            var map = new int[width];
+            Array.Fill(map, -1);
+            Mapping[v] = map;
+        }
         for (int e = 0; e < PerBlock; e++)
             for (int j = 0; j < sourceOffsets.Length; j++)
             {
@@ -48,10 +51,17 @@ internal sealed class LuminGroupedLayout
                 int to = e * DestinationStride + destinationOffsets[j];
                 Mapping[to / width][to % width] = from; // Later overlapping fields retain their established precedence.
             }
-        HasPadding = Mapping.Any(m => m.Any(i => i < 0));
-        DwordEligible = Mapping.All(m => Enumerable.Range(0, width / 4).All(d =>
-            Enumerable.Range(0, 4).All(b => m[d * 4 + b] < 0) ||
-            (m[d * 4] >= 0 && m[d * 4] % 4 == 0 && Enumerable.Range(0, 4).All(b => m[d * 4 + b] == m[d * 4] + b))));
+        DwordEligible = true;
+        foreach (var map in Mapping)
+            for (int offset = 0; offset < map.Length; offset += 4)
+            {
+                int first = map[offset], second = map[offset + 1];
+                int third = map[offset + 2], fourth = map[offset + 3];
+                HasPadding |= first < 0 || second < 0 || third < 0 || fourth < 0;
+                DwordEligible &= first < 0
+                    ? second < 0 && third < 0 && fourth < 0
+                    : first % 4 == 0 && second == first + 1 && third == first + 2 && fourth == first + 3;
+            }
         _kind = width == 64 ? (Avx512Vbmi.IsSupported ? 3 : 4) : width == 16 ? 5 : DwordEligible ? 2 : 1;
         Banks = new int[OutputVectors];
         Masks256 = new Vector256<byte>[OutputVectors, 4];
@@ -66,36 +76,80 @@ internal sealed class LuminGroupedLayout
         {
             var map = Mapping[v];
             if (width == 16)
-                Indices128[v] = Vector128.LoadUnsafe(ref MemoryMarshal.GetArrayDataReference(map.Select(i => i < 0 ? (byte)255 : (byte)i).ToArray()));
-            if (width == 32)
-            {
-                for (int bank = 0; bank < 4; bank++)
-                {
-                    byte[] mask = Enumerable.Repeat((byte)255, 32).ToArray();
-                    for (int j = 0; j < 32; j++)
-                    {
-                        int from = map[j];
-                        if (from < 0)
-                            continue;
-                        int which = (from / 32) * 2 + ((from / 16 % 2) ^ (j / 16));
-                        if (which != bank)
-                            continue;
-                        mask[j] = (byte)(from % 16);
-                        Banks[v] |= 1 << bank;
-                    }
-                    Masks256[v, bank] = Vector256.LoadUnsafe(ref MemoryMarshal.GetArrayDataReference(mask));
-                }
-                Dwords256[v] = Vector256.LoadUnsafe(ref MemoryMarshal.GetArrayDataReference(Enumerable.Range(0, 8).Select(d => Math.Max(0, map[d * 4]) / 4).ToArray()));
-                Select256[v] = Vector256.LoadUnsafe(ref MemoryMarshal.GetArrayDataReference(map.Select(i => i >= 32 ? (byte)255 : (byte)0).ToArray()));
-                Valid256[v] = Vector256.LoadUnsafe(ref MemoryMarshal.GetArrayDataReference(map.Select(i => i >= 0 ? (byte)255 : (byte)0).ToArray()));
-            }
-            if (width == 64)
-            {
-                Indices512[v] = Vector512.LoadUnsafe(ref MemoryMarshal.GetArrayDataReference(map.Select(i => (byte)Math.Max(0, i)).ToArray()));
-                Valid512[v] = Vector512.LoadUnsafe(ref MemoryMarshal.GetArrayDataReference(map.Select(i => i >= 0 ? (byte)255 : (byte)0).ToArray()));
-                Dwords512[v] = Vector512.LoadUnsafe(ref MemoryMarshal.GetArrayDataReference(Enumerable.Range(0, 16).Select(d => Math.Max(0, map[d * 4]) / 4).ToArray()));
-            }
+                Indices128[v] = Table128(map);
+            else if (width == 32)
+                Build256(v, map);
+            else if (width == 64)
+                Build512(v, map);
         }
+    }
+
+    /// <summary>Builds the ARM64 byte-table indices.</summary>
+    /// <param name="map">The source byte offset or padding marker for every output lane.</param>
+    /// <returns>The table indices with padding lanes outside the table.</returns>
+    private static Vector128<byte> Table128(int[] map)
+    {
+        Span<byte> indices = stackalloc byte[16];
+        for (int lane = 0; lane < indices.Length; lane++)
+        {
+            int from = map[lane];
+            indices[lane] = from < 0 ? byte.MaxValue : (byte)from;
+        }
+        return Vector128.Create<byte>(indices);
+    }
+
+    /// <summary>Fills the AVX2 byte banks, dword indices and selection masks from the same mapping.</summary>
+    /// <param name="vector">The output vector index.</param>
+    /// <param name="map">The source byte offset or padding marker for every output lane.</param>
+    private void Build256(int vector, int[] map)
+    {
+        Span<byte> masks = stackalloc byte[4 * 32];
+        Span<byte> select = stackalloc byte[32];
+        Span<byte> valid = stackalloc byte[32];
+        Span<int> dwords = stackalloc int[8];
+        masks.Fill(byte.MaxValue);
+        int banks = 0;
+        for (int lane = 0; lane < select.Length; lane++)
+        {
+            int from = map[lane];
+            if (lane % 4 == 0)
+                dwords[lane / 4] = Math.Max(0, from) / 4;
+            select[lane] = from >= 32 ? byte.MaxValue : (byte)0;
+            valid[lane] = from >= 0 ? byte.MaxValue : (byte)0;
+            if (from < 0)
+                continue;
+            int bank = (from / 32) * 2 + ((from / 16 % 2) ^ (lane / 16));
+            masks[bank * 32 + lane] = (byte)(from % 16);
+            banks |= 1 << bank;
+        }
+        for (int bank = 0; bank < 4; bank++)
+            Masks256[vector, bank] = Vector256.Create<byte>(masks.Slice(bank * 32, 32));
+        Banks[vector] = banks;
+        Dwords256[vector] = Vector256.Create<int>(dwords);
+        Select256[vector] = Vector256.Create<byte>(select);
+        Valid256[vector] = Vector256.Create<byte>(valid);
+    }
+
+    /// <summary>Fills the AVX-512 byte indices, dword indices and validity mask from the same mapping.</summary>
+    /// <param name="vector">The output vector index.</param>
+    /// <param name="map">The source byte offset or padding marker for every output lane.</param>
+    private void Build512(int vector, int[] map)
+    {
+        Span<byte> indices = stackalloc byte[64];
+        Span<byte> valid = stackalloc byte[64];
+        Span<int> dwords = stackalloc int[16];
+        for (int lane = 0; lane < indices.Length; lane++)
+        {
+            int from = map[lane];
+            int index = Math.Max(0, from);
+            if (lane % 4 == 0)
+                dwords[lane / 4] = index / 4;
+            indices[lane] = (byte)index;
+            valid[lane] = from >= 0 ? byte.MaxValue : (byte)0;
+        }
+        Indices512[vector] = Vector512.Create<byte>(indices);
+        Valid512[vector] = Vector512.Create<byte>(valid);
+        Dwords512[vector] = Vector512.Create<int>(dwords);
     }
 
     /// <summary>Selects a grouped plan while retaining the original path for unsupported shapes and hardware.</summary>
