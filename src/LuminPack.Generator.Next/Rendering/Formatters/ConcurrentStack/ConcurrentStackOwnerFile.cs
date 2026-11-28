@@ -157,8 +157,12 @@ internal static class ConcurrentStackOwnerFile
                     w.Line("else");
                     w.Indented(() => w.Line("value.Clear();"));
                     w.Blank();
-                    w.Line("if (length == 0)");
-                    w.Indented(() => w.Line("return;"));
+                    w.Line("if (length <= 1)");
+                    w.Open();
+                    w.Line("if (length != 0)");
+                    w.Indented(() => w.Line("PushSingle(ref reader, value);"));
+                    w.Line("return;");
+                    w.Close();
                     w.Blank();
                     w.Line("var pooled = global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Rent(length);");
                     w.Line("try");
@@ -176,6 +180,9 @@ internal static class ConcurrentStackOwnerFile
                     w.Open();
                     w.Line("global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Return(pooled, false);");
                     w.Close();
+                    w.Blank();
+                    w.Line(w.MethodImpl("NoInlining"));
+                    w.Line("static void PushSingle(scoped ref " + reader + " reader, " + stack + " stack) => stack.Push(reader.Read<" + scalar + ">());");
                     w.Close();
                     w.Blank();
                     break;

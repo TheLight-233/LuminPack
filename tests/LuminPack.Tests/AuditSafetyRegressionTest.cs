@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using LuminPack.Option;
 using LuminPack;
@@ -88,6 +89,27 @@ public class AuditSafetyRegressionTest
         Assert.Equal(-1, owner.DangerousGetBuffer()[length..].IndexOfAnyExcept((byte)0));
         Assert.Same(state, owner.ReaderState.GetObjectReference(0));
         Assert.Equal(~0, owner.WriterState.TrackReference(state));
+    }
+
+    /// <summary>Checks a single wide stack item from a sliced input and preserves the reused stack on a partial read.</summary>
+    [Fact]
+    public void RawSingletonConcurrentStackKeepsWideValueAndCursor()
+    {
+        var item = new Guid("506f350a-5081-4421-89d8-82f34467dc63");
+        var source = new ConcurrentStack<Guid>(new[] { item });
+        byte[] encoded = LuminPackSerializer.Serialize(source);
+        byte[] sliced = new byte[encoded.Length + 4];
+        encoded.CopyTo(sliced, 3);
+        var target = new ConcurrentStack<Guid>(new[] { Guid.Empty, Guid.Empty });
+        var original = target;
+
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(sliced.AsSpan(3, encoded.Length - 1), ref target));
+        Assert.Same(original, target);
+        Assert.Equal(new[] { Guid.Empty, Guid.Empty }, target!.ToArray());
+
+        Assert.Equal(encoded.Length, LuminPackSerializer.Deserialize(sliced.AsSpan(3), ref target));
+        Assert.Same(original, target);
+        Assert.Equal(new[] { item }, target!.ToArray());
     }
 
     /// <summary>Preserves the cursor and published prefix across each owned writer threshold check.</summary>
