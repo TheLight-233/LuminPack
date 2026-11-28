@@ -6,7 +6,7 @@ namespace LuminPack.SourceGenerator.Next.Rendering;
 /// <summary>Spaces generated declarations without reparsing or normalizing their algorithm text.</summary>
 internal static class SourcePresentation
 {
-    private static readonly Regex Declarations = new(@"(?m)(?<prior>[^\r\n])\r?\n(?<indent>[ \t]*)(?=(?:\[|///|(?:public|internal|private|protected) static))", RegexOptions.Compiled);
+    private static readonly Regex Declarations = new(@"(?<=[;}])\r?\n(?=[ \t]*(?:\[|///|(?:public|internal|private|protected) static))", RegexOptions.Compiled);
     private static readonly Regex Blanks = new(@"(?:\r?\n)(?:[ \t]*\r?\n){2,}", RegexOptions.Compiled);
 
     /// <summary>Separates methods and their documentation while keeping related attribute and documentation lines together.</summary>
@@ -14,9 +14,9 @@ internal static class SourcePresentation
     /// <returns>The source with readable method separation.</returns>
     internal static string Apply(string source)
     {
-        source = Declarations.Replace(source, match => match.Groups["prior"].Value is ";" or "}" ?
-            match.Groups["prior"].Value + Environment.NewLine + Environment.NewLine + match.Groups["indent"].Value : match.Value);
-        return Blanks.Replace(source, Environment.NewLine + Environment.NewLine).TrimEnd() + Environment.NewLine;
+        string separator = Environment.NewLine + Environment.NewLine;
+        source = Declarations.Replace(source, separator);
+        return Blanks.Replace(source, separator).TrimEnd() + Environment.NewLine;
     }
     /// <summary>Reconstructs one file while collapsing only redundant blank lines.</summary>
     internal sealed class Builder : IDisposable
