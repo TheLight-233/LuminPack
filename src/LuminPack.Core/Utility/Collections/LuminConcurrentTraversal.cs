@@ -65,7 +65,25 @@ public static partial class LuminPackCollectionAccess
                 }
                 if (node is null)
                 {
-                    MemoryExtensions.Reverse(LuminPackMarshal.CreateSpan(ref items, count));
+                    // The framework already uses a scalar reverse for uncommon widths.
+                    if (Unsafe.SizeOf<T>() is 1 or 2 or 4 && (uint)(count - 2) <= 6u)
+                    {
+                        ref T front = ref items;
+                        ref T back = ref Unsafe.Add(ref items, count - 1);
+                        for (int pairs = count >> 1; pairs != 0; pairs--)
+                        {
+                            T first = LuminPackReader.Read<T>(ref Unsafe.As<T, byte>(ref front));
+                            T last = LuminPackReader.Read<T>(ref Unsafe.As<T, byte>(ref back));
+                            LuminPackWriter.Write(ref Unsafe.As<T, byte>(ref front), in last);
+                            LuminPackWriter.Write(ref Unsafe.As<T, byte>(ref back), in first);
+                            front = ref Unsafe.Add(ref front, 1);
+                            back = ref Unsafe.Subtract(ref back, 1);
+                        }
+                    }
+                    else
+                    {
+                        MemoryExtensions.Reverse(LuminPackMarshal.CreateSpan(ref items, count));
+                    }
                     LuminPackWriter.Write(ref writer.CurrentReference, count);
                     writer.CompleteRun(sizeof(int) + count * Unsafe.SizeOf<T>());
                     return;
