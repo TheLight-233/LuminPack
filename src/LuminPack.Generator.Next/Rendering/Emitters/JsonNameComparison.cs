@@ -1,3 +1,4 @@
+using System;
 using System.Globalization;
 using System.Text;
 
@@ -14,10 +15,10 @@ internal static class JsonNameComparison
     /// <summary>Builds the exact comparison for one candidate name.</summary>
     /// <param name="utf8">Whether the input contains UTF-8 bytes.</param>
     /// <param name="name">The accepted property name.</param>
-    /// <param name="bytes">Its UTF-8 representation.</param>
+    /// <param name="bytes">Its UTF-8 representation, or an empty span for UTF-16.</param>
     /// <param name="table">The existing name table used for the portable comparison.</param>
     /// <returns>The condition for this dispatch case.</returns>
-    internal static string Condition(bool utf8, string name, byte[] bytes, string table)
+    internal static string Condition(bool utf8, string name, ReadOnlySpan<byte> bytes, string table)
     {
         string element = utf8 ? "byte" : "char";
         string fallback = "global::System.MemoryExtensions.SequenceEqual<" + element + ">(name, " + table + ")";

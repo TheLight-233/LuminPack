@@ -1087,29 +1087,8 @@ internal static class JsonEmitter
         {
             // Former names follow the members as extra candidates of the same lookup.
             var candidates = members.Select((member, index) => (Name: member.Name, Index: index, Table: (utf8 ? "Utf8." : "Utf16.") + Member(member)))
-                .Concat(OldNames(model).Select(alias => (alias.Name, alias.Index, Table: "LuminPackOldNames." + (utf8 ? "Utf8." : "Utf16.") + alias.Suffix))).ToArray();
-            bool small = candidates.Length <= 8 || JsonNameDispatch.HasSmallBuckets(
-                candidates.Select(item => utf8 ? Encoding.UTF8.GetByteCount(item.Name) : item.Name.Length));
-            var groups = candidates.Select(item => (item.Name, item.Index, item.Table, Bytes: Encoding.UTF8.GetBytes(item.Name)))
-                .GroupBy(item => small ? (ulong)(utf8 ? item.Bytes.Length : item.Name.Length)
-                    : utf8 ? JsonNames.ComputeUtf8BytesHash(item.Bytes) : JsonNames.ComputeUtf16Hash(item.Name));
-            w.Line(small ? "switch (name.Length)" : "switch (" + JsonNameDispatch.HashExpression(utf8) + ")");
-            w.Open();
-            foreach (var group in groups)
-            {
-                w.Line("case " + group.Key.ToString(CultureInfo.InvariantCulture) + (small ? ":" : "UL:"));
-                w.Indented(() =>
-                {
-                    foreach (var item in group)
-                    {
-                        string condition = JsonNameComparison.Condition(utf8, item.Name, item.Bytes, item.Table);
-                        w.Line("if (" + condition + ")");
-                        w.IndentedLine("return " + item.Index.ToString(CultureInfo.InvariantCulture) + ";");
-                    }
-                    w.Line("break;");
-                });
-            }
-            w.Close();
+                .Concat(OldNames(model).Select(alias => (alias.Name, alias.Index, Table: "LuminPackOldNames." + (utf8 ? "Utf8." : "Utf16.") + alias.Suffix)));
+            JsonNames.WriteLookupSwitch(w, candidates, utf8);
             w.Blank();
         }
         w.Line("return -1;");

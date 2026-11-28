@@ -514,38 +514,20 @@ internal static class CircleJsonEmitter
     /// <param name="utf8">Whether to enable utf8 for this operation.</param>
     private static void Lookup(PayloadRenderModel model, CodeWriter w, bool utf8)
     {
+        if (w.Suppressed)
+            return;
+
         var names = MemberNames(model)
             .Concat(new[] { (Name: "$id", Index: -2, Member: IdName), (Name: "$ref", Index: -3, Member: ReferenceName) });
         if (model.SequenceBase != null)
             names = names.Append((Name: "$value", Index: -4, Member: SequenceName));
-        var candidates = names.Select(item => (item.Name, item.Index, Table: (utf8 ? "Utf8." : "Utf16.") + item.Member)).ToArray();
-        bool small = candidates.Length <= 8 || JsonNameDispatch.HasSmallBuckets(
-            candidates.Select(item => utf8 ? Encoding.UTF8.GetByteCount(item.Name) : item.Name.Length));
+        var candidates = names.Select(item => (item.Name, item.Index, Table: (utf8 ? "Utf8." : "Utf16.") + item.Member));
         string element = utf8 ? "byte" : "char";
         w.Line("internal static int GetJsonPropertyIndex" + (utf8 ? "Utf8" : "Utf16") + "(global::System.ReadOnlySpan<" + element + "> name)");
-        var body = new List<string>();
-        body.Add(small ? "switch (name.Length)" : "switch (" + JsonNameDispatch.HashExpression(utf8) + ")");
-        body.Add("{");
-        var groups = candidates.Select(item => (item.Name, item.Index, item.Table, Bytes: Encoding.UTF8.GetBytes(item.Name)))
-            .GroupBy(item => small ? (ulong)(utf8 ? item.Bytes.Length : item.Name.Length)
-                : utf8 ? JsonNames.ComputeUtf8BytesHash(item.Bytes) : JsonNames.ComputeUtf16Hash(item.Name));
-        foreach (var group in groups)
-        {
-            body.Add("case " + group.Key.ToString(CultureInfo.InvariantCulture) + (small ? ":" : "UL:"));
-            foreach (var item in group)
-            {
-                string condition = JsonNameComparison.Condition(utf8, item.Name, item.Bytes, item.Table);
-                string index = item.Index.ToString(CultureInfo.InvariantCulture);
-                body.Add("\tif (" + condition + ")");
-                body.Add("\t\treturn " + index + ";");
-            }
-            body.Add("\tbreak;");
-        }
-        body.Add("}");
-        body.Add("");
-        body.Add("return -1;");
         w.Open();
-        JsonEmitter.Lines(w, body);
+        JsonNames.WriteLookupSwitch(w, candidates, utf8, tabbedReturn: true);
+        w.Blank();
+        w.Line("return -1;");
         w.Close();
     }
 }
