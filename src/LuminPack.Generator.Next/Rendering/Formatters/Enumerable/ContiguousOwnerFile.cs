@@ -452,11 +452,16 @@ internal static class ContiguousOwnerFile
             w.Line("    " + profile + " == typeof(" + options + "LuminPackFixedOptions<" + options + "LuminPackUtf16LengthOptions>) ||");
             w.Line("    " + profile + " == typeof(" + options + "LuminPackFixedOptions<" + options + "LuminPackDefaultOptions>)) &&");
             if (shape == ContiguousShape.ReadOnlyMemory)
+            {
+                w.Line("    value.Length == length &&");
                 w.Line("    !" + MemoryMarshal + ".TryGetMemoryManager<string, global::System.Buffers.MemoryManager<string>>(value, out _) && " +
-                    MemoryMarshal + ".TryGetArray(value, out var previous) &&");
+                    MemoryMarshal + ".TryGetArray(value, out var previous))");
+            }
             else
+            {
                 w.Line("    global::System.Runtime.InteropServices.SequenceMarshal.TryGetArray(value, out var previous) &&");
-            w.Line("    previous.Count == length)");
+                w.Line("    previous.Count == length)");
+            }
             w.Open();
             w.Line("string? firstPrevious = previous.Array![previous.Offset];");
             w.Line("string? firstValue = firstPrevious;");
