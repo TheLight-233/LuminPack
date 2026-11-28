@@ -28,8 +28,8 @@ namespace LuminPack.Core
                 LuminPackExceptionHelper.ThrowFormatException("The version-tolerant binary string profile does not match the input.");
             AdvanceValidated(4);
 
-            var slots = new byte[count];
-            var lengths = new int[count];
+            var slots = count == 0 ? Array.Empty<byte>() : new byte[count];
+            var lengths = count == 0 ? Array.Empty<int>() : new int[count];
             var present = new VersionPresence();
             for (int i = 0; i < count; i++)
             {

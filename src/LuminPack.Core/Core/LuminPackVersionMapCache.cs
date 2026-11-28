@@ -53,7 +53,11 @@ public sealed class LuminPackVersionMapCache
         if (LuminPackVersionRecord.ComputeSchema(descriptors) != schema)
             LuminPackExceptionHelper.ThrowFormatException("Invalid version-tolerant schema identity.");
 
-        var entry = new Entry(schema, descriptors.ToArray(), BuildMap(descriptors));
+        var owned = descriptors.ToArray();
+        var map = descriptors.IsEmpty
+            ? new LuminPackDescriptorMap(Array.Empty<byte>(), Array.Empty<byte>(), default)
+            : BuildMap(descriptors);
+        var entry = new Entry(schema, owned, map);
         while ((entries?.Length ?? 0) < MaximumMaps)
         {
             int count = entries?.Length ?? 0;
