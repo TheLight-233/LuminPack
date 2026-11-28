@@ -3349,10 +3349,15 @@ internal static partial class TypeModelFactory
                 legacyContracts[index] = legacyContract;
                 uint hash = legacyContract == null ? 0 : WireNameHash(legacyContract, Encoding.UTF8) & 0xFFFFFFu;
                 descriptors[index] = nameKeys[index][0] | (ulong)hash << 32 | (ulong)widths[index] << 56;
-                string[] aliasLiterals = new[] { members[index].Name }.Concat(oldNames[index]).Where(alias => alias != serialized)
-                    .Select(VersionLiteral).ToArray();
-                entries[index] = "new global::LuminPack.Core.LuminPackVersionField(" + VersionLiteral(serialized) + ", new string[] " +
-                    (aliasLiterals.Length == 0 ? "{ }" : "{ " + string.Join(", ", aliasLiterals) + " }") + ", typeof(" +
+                string aliasExpression = "global::System.Array.Empty<string>()";
+                if (oldNames[index].Length != 0)
+                {
+                    string[] aliasLiterals = new[] { members[index].Name }.Concat(oldNames[index]).Where(alias => alias != serialized)
+                        .Select(VersionLiteral).ToArray();
+                    aliasExpression = "new string[] { " + string.Join(", ", aliasLiterals) + " }";
+                }
+                entries[index] = "new global::LuminPack.Core.LuminPackVersionField(" + VersionLiteral(serialized) + ", " +
+                    aliasExpression + ", typeof(" +
                     memberType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + "), " + VersionLiteral(representation) + "),";
                 var local = locals.FirstOrDefault(candidate => candidate.Name == members[index].Name);
                 if (local.Name == null)
