@@ -854,7 +854,11 @@ namespace LuminPack
                 SerializeJsonCore<T, TLuminProfile>(writerBuffer, in value);
                 return FormatterDispatch.LuminPackJsonEncoding<T, TLuminProfile>() is LuminPackStringEncoding.UTF8
                     ? Encoding.UTF8.GetString(writerBuffer.GetSpan())
+#if NET8_0_OR_GREATER
+                    : FormatterDispatch.DecodeWrittenUtf16Json(writerBuffer.GetSpan());
+#else
                     : Encoding.Unicode.GetString(writerBuffer.GetSpan());
+#endif
             }
             finally
             {
@@ -1480,7 +1484,48 @@ namespace LuminPack
                 where TLuminProfile : struct, ILuminPackOptions
                 => default(TLuminProfile).JsonByteCount(1) == 1
                     ? global::System.Text.Encoding.UTF8.GetString(writer.GetSpan())
+#if NET8_0_OR_GREATER
+                    : DecodeWrittenUtf16Json(writer.GetSpan());
+#else
                     : global::System.Text.Encoding.Unicode.GetString(writer.GetSpan());
+#endif
+
+#if NET8_0_OR_GREATER
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            internal static string DecodeWrittenUtf16Json(ReadOnlySpan<byte> bytes)
+            {
+                if (global::System.BitConverter.IsLittleEndian && (bytes.Length & 1) == 0)
+                {
+                    // The byte buffer belongs to the active writer until the result string is created.
+                    var text = global::System.Runtime.InteropServices.MemoryMarshal.Cast<byte, char>(bytes);
+                    int surrogate = global::System.MemoryExtensions.IndexOfAnyInRange(text, '\uD800', '\uDFFF');
+                    if (surrogate < 0 || ValidSurrogates(text, surrogate))
+                        return new string(text);
+                }
+                return global::System.Text.Encoding.Unicode.GetString(bytes);
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static bool ValidSurrogates(ReadOnlySpan<char> text, int first)
+            {
+                do
+                {
+                    // Keep adjacent pairs together and search once for the next run.
+                    do
+                    {
+                        if (text.Length - first < 2 || !char.IsSurrogatePair(text[first], text[first + 1]))
+                            return false;
+                        first += 2;
+                    }
+                    while (first < text.Length && char.IsHighSurrogate(text[first]));
+
+                    text = text.Slice(first);
+                    first = global::System.MemoryExtensions.IndexOfAnyInRange(text, '\uD800', '\uDFFF');
+                }
+                while (first >= 0);
+                return true;
+            }
+#endif
 
             [MethodImpl(MethodImplOptions.NoInlining)]
             internal static void ThrowUnknownUnionHash(uint tag)

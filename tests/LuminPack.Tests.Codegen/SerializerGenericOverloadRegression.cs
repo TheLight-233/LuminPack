@@ -22,8 +22,20 @@ internal static class SerializerGenericOverloadRegression
             [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.Light)]
             [LuminPackable] public sealed class GenericPayload { public int Value; public string Text = ""; }
             [LuminPackable] public sealed class UnusedPayload { public long Value; }
+            public sealed class RawJsonPayload { public byte[] Bytes = System.Array.Empty<byte>(); }
             public static class GenericRegistration
             {
+                public static void RegisterRawJson() =>
+                    LuminPack.LuminPackSerializer.Register<RawJsonPayload, LuminPack.Option.LuminPackUtf16LengthOptions>(
+                        RawWrite, RawRead, RawJsonWrite, RawJsonRead);
+                public static string WriteRawJsonThroughFacade(byte[] bytes) => RawJsonDocument(new RawJsonPayload { Bytes = bytes });
+                private static string RawJsonDocument<T>(T value) =>
+                    LuminPack.LuminPackSerializer.SerializeJson<T, LuminPack.Option.LuminPackUtf16LengthOptions>(value);
+                private static void RawWrite(ref LuminPack.Core.LuminPackWriter writer, in RawJsonPayload value) => throw new System.NotSupportedException();
+                private static void RawRead(ref LuminPack.Core.LuminPackReader reader, ref RawJsonPayload value) => throw new System.NotSupportedException();
+                private static void RawJsonWrite(ref LuminPack.Core.LuminPackJsonWriter writer, in RawJsonPayload value) => writer.WriteRaw(value.Bytes);
+                private static void RawJsonRead(ref LuminPack.Core.LuminPackJsonReader reader, ref RawJsonPayload value) => throw new System.NotSupportedException();
+
                 public static unsafe void Register<TProfile>() where TProfile : struct, LuminPack.Option.ILuminPackOptions
                     => LuminPack.LuminPackSerializer.Register<GenericPayload, TProfile>(Write<TProfile>, Read<TProfile>, WriteJson<TProfile>, ReadJson<TProfile>);
                 private static void Write<TProfile>(ref LuminPack.Core.LuminPackWriter writer, in GenericPayload value) where TProfile : struct, LuminPack.Option.ILuminPackOptions
@@ -55,6 +67,17 @@ internal static class SerializerGenericOverloadRegression
             {
                 public static int Check()
                 {
+                    GenericRegistration.RegisterRawJson();
+                    foreach (var bytes in new byte[][]
+                    {
+                        Array.Empty<byte>(),
+                        new byte[] { 0x61 },
+                        new byte[] { 0x00, 0xD8, 0x61, 0x00, 0x00, 0xDC },
+                        new byte[] { 0x00, 0xD8, 0x00, 0xDC, 0xFF },
+                        Encoding.Unicode.GetBytes(new string('a', 129) + "\uD834\uDD1E\uD83D\uDE80" + new string('\u4E2D', 65)),
+                    })
+                        if (GenericRegistration.WriteRawJsonThroughFacade(bytes) != Encoding.Unicode.GetString(bytes))
+                            throw new Exception("UTF-16 JSON string materialization changed raw decoder fallback.");
                     int cases = 0;
                     foreach (var encoding in new[] { LuminPackStringEncoding.UTF8, LuminPackStringEncoding.UTF16 })
             {
