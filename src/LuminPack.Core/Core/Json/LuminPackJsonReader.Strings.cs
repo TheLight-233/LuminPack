@@ -772,9 +772,11 @@ namespace LuminPack.Core
         /// <param name = "source">The input data to process.</param>
         private static void ValidateStringEscapes(ReadOnlySpan<byte> source)
         {
-            int index;
-            while ((index = source.IndexOf((byte)'\\')) >= 0)
+            while (!source.IsEmpty)
             {
+                int index = source[0] == '\\' ? 0 : source.IndexOf((byte)'\\');
+                if (index < 0)
+                    return;
                 source = source.Slice(index + 1);
                 if (source.IsEmpty)
                     LuminPackExceptionHelper.ThrowFormatException("Unterminated JSON escape sequence");
@@ -820,9 +822,11 @@ namespace LuminPack.Core
         /// <param name = "source">The input data to process.</param>
         private static void ValidateStringEscapes(ReadOnlySpan<char> source)
         {
-            int index;
-            while ((index = source.IndexOf('\\')) >= 0)
+            while (!source.IsEmpty)
             {
+                int index = source[0] == '\\' ? 0 : source.IndexOf('\\');
+                if (index < 0)
+                    return;
                 source = source.Slice(index + 1);
                 if (source.IsEmpty)
                     LuminPackExceptionHelper.ThrowFormatException("Unterminated JSON escape sequence");
