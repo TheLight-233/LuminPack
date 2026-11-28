@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Text;
 using System.Collections.Generic;
 using LuminPack.SourceGenerator.Next.Model;
 using LuminPack.SourceGenerator.Next.Rendering.Emitters;
@@ -46,249 +45,175 @@ internal static class FrameworkScalarBody
     /// <param name="quotedScalarReader">Whether the referenced Core exposes the shared parser.</param>
     internal static void Emit(CodeWriter writer, FormatterModel model, bool write, bool quotedScalarReader = false)
     {
-        var body = new StringBuilder();
         if (write)
-            GenerateJsonSerializeCode(model, body);
+            EmitWrite(model, writer);
         else
-            GenerateJsonDeserializeCode(model, body, quotedScalarReader);
-        string text = body.ToString();
-        var methods = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["SByte"] = "sbyte",
-            ["Byte"] = "byte",
-            ["Short"] = "short",
-            ["UShort"] = "ushort",
-            ["Int"] = "int",
-            ["UInt"] = "uint",
-            ["Long"] = "long",
-            ["ULong"] = "ulong",
-            ["Float"] = "float",
-            ["Double"] = "double",
-            ["Decimal"] = "decimal",
-            ["Char"] = "char",
-            ["Bool"] = "bool",
-        };
-        foreach (var method in methods)
-        {
-            text = text.Replace("writer.Write" + method.Key + "(", "writer.Write<TLuminProfile>(");
-            text = text.Replace("reader.Read" + method.Key + "()", "reader.Read<" + method.Value + ", TLuminProfile>()");
-        }
-
-        text = text.Replace("reader.GetBoolean()", "reader.Read<bool, global::LuminPack.Option.LuminPackDefaultOptions>()");
-        foreach (string method in new[]
-        {
-            "WriteGuid",
-            "WriteDateTime",
-            "WriteDateTimeOffset",
-            "WriteTimeSpan"
-        }
-
-        )
-            text = text.Replace("writer." + method + "(", "writer.Write<TLuminProfile>(");
-        string[] writes =
-        {
-            "WriteObjectStart",
-            "WriteObjectEnd",
-            "WriteArrayStart",
-            "WriteArrayEnd",
-            "WritePropertyName",
-            "WriteString",
-            "WriteFormattedValue"
-        };
-        foreach (string method in writes)
-            text = text.Replace("writer." + method + "(", "writer." + (method is "WriteString" or "WriteFormattedValue" ? "Write" : method) + "<TLuminProfile>(");
-        string[] reads =
-        {
-            "Read",
-            "Skip",
-            "TryConsumeObjectStart",
-            "TryConsumeArrayStart",
-            "ConsumeArrayEnd",
-            "ReadStringUtf8",
-            "ReadStringUtf16",
-            "ReadStringLength",
-            "ReadNextFloatValue"
-        };
-        foreach (string method in reads)
-            text = text.Replace("reader." + method + "(", "reader." + method + "<TLuminProfile>(");
-        text = text.Replace("reader.ReadString()", "reader.Read<string, TLuminProfile>()");
-        text = text.Replace("reader.Option.JsonByteCount(1)", "default(TLuminProfile).JsonByteCount(1)");
-        foreach (string line in text.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None))
-            if (line.Length != 0)
-                writer.Line(line.TrimStart());
+            EmitRead(model, writer, quotedScalarReader);
     }
 
     /// <summary>Matches fixed property names from their decoded token storage.</summary>
     /// <param name="data">The formatter's runtime capabilities.</param>
-    /// <param name="sb">The output receiving generated statements.</param>
+    /// <param name="writer">The output receiving generated statements.</param>
     /// <param name="first">The first ASCII property name.</param>
     /// <param name="second">The second ASCII property name.</param>
-    private static void AppendPropertyChoice(FormatterModel data, StringBuilder sb, string first, string second)
+    private static void AppendPropertyChoice(FormatterModel data, CodeWriter writer, string first, string second)
     {
         if (data.Supports("CanReadJsonStringChoice"))
         {
             // The span conversion of a constant byte array is emitted as static data by Roslyn.
             string Bytes(string name) => "new byte[] { " + string.Join(", ", name.Select(character =>
                 ((int)character).ToString(System.Globalization.CultureInfo.InvariantCulture))) + " }";
-            sb.AppendLine("int propertyChoice = reader.ReadStringChoice<TLuminProfile>(" + Bytes(first) + ", \"" + first + "\".AsSpan(), " +
+            writer.Line("int propertyChoice = reader.ReadStringChoice<TLuminProfile>(" + Bytes(first) + ", \"" + first + "\".AsSpan(), " +
                 Bytes(second) + ", \"" + second + "\".AsSpan());");
-            sb.AppendLine("reader.CompleteValue();");
+            writer.Line("reader.CompleteValue();");
             return;
         }
 
-        sb.AppendLine("string propertyName = reader.Read<string, TLuminProfile>();");
-        sb.AppendLine("int propertyChoice = propertyName == \"" + first + "\" ? 1 : propertyName == \"" + second + "\" ? 2 : 0;");
+        writer.Line("string propertyName = reader.Read<string, TLuminProfile>();");
+        writer.Line("int propertyChoice = propertyName == \"" + first + "\" ? 1 : propertyName == \"" + second + "\" ? 2 : 0;");
     }
 
     /// <summary>Appends JSON writing statements for unmanaged values.</summary>
     /// <param name = "data">The metadata describing the serializable type.</param>
-    /// <param name = "sb">The builder receiving generated source code.</param>
-    public static void GenerateJsonSerializeCode(FormatterModel data, StringBuilder sb)
+    /// <param name = "writer">The builder receiving generated source code.</param>
+    private static void EmitWrite(FormatterModel data, CodeWriter writer)
     {
-        string write = data.Type switch
-        {
-            "sbyte" or "global::System.SByte" => "WriteSByte",
-            "byte" or "global::System.Byte" => "WriteByte",
-            "short" or "global::System.Int16" => "WriteShort",
-            "ushort" or "global::System.UInt16" => "WriteUShort",
-            "int" or "global::System.Int32" => "WriteInt",
-            "uint" or "global::System.UInt32" => "WriteUInt",
-            "long" or "global::System.Int64" => "WriteLong",
-            "ulong" or "global::System.UInt64" => "WriteULong",
-            "float" or "global::System.Single" => "WriteFloat",
-            "double" or "global::System.Double" => "WriteDouble",
-            "decimal" or "global::System.Decimal" => "WriteDecimal",
-            "char" or "global::System.Char" => "WriteChar",
-            "bool" or "global::System.Boolean" => "WriteBool",
-            "nint" or "global::System.IntPtr" => "WriteLong",
-            "nuint" or "global::System.UIntPtr" => "WriteULong",
-            _ => null
-        };
-        if (write is not null)
-        {
-            string value = data.Type is "nint" or "global::System.IntPtr" ? "value.ToInt64()" : data.Type is "nuint" or "global::System.UIntPtr" ? "value.ToUInt64()" : "value";
-            sb.AppendLine("            writer." + write + "(" + value + ");");
-            return;
-        }
-
         switch (data.Type)
         {
+            case "sbyte" or "global::System.SByte":
+            case "byte" or "global::System.Byte":
+            case "short" or "global::System.Int16":
+            case "ushort" or "global::System.UInt16":
+            case "int" or "global::System.Int32":
+            case "uint" or "global::System.UInt32":
+            case "long" or "global::System.Int64":
+            case "ulong" or "global::System.UInt64":
+            case "float" or "global::System.Single":
+            case "double" or "global::System.Double":
+            case "decimal" or "global::System.Decimal":
+            case "char" or "global::System.Char":
+            case "bool" or "global::System.Boolean":
             case "global::System.Guid":
-                sb.AppendLine("            writer.WriteGuid(value);");
-                break;
             case "global::System.DateTime":
-                sb.AppendLine("            writer.WriteDateTime(value);");
-                break;
             case "global::System.DateTimeOffset":
-                sb.AppendLine("            writer.WriteDateTimeOffset(value);");
-                break;
             case "global::System.TimeSpan":
-                sb.AppendLine("            writer.WriteTimeSpan(value);");
+                writer.Line("writer.Write<TLuminProfile>(value);");
+                break;
+            case "nint" or "global::System.IntPtr":
+                writer.Line("writer.Write<TLuminProfile>(value.ToInt64());");
+                break;
+            case "nuint" or "global::System.UIntPtr":
+                writer.Line("writer.Write<TLuminProfile>(value.ToUInt64());");
                 break;
             case "global::System.Index":
-                sb.AppendLine("            writer.WriteInt(value.IsFromEnd ? ~value.Value : value.Value);");
+                writer.Line("writer.Write<TLuminProfile>(value.IsFromEnd ? ~value.Value : value.Value);");
                 break;
             case "global::System.Range":
-                sb.AppendLine("            var start = value.Start;");
-                sb.AppendLine("            var end = value.End;");
-                sb.AppendLine("            writer.WriteArrayStart();");
-                sb.AppendLine("            writer.WriteInt(start.IsFromEnd ? ~start.Value : start.Value);");
-                sb.AppendLine("            writer.WriteInt(end.IsFromEnd ? ~end.Value : end.Value);");
-                sb.AppendLine("            writer.WriteArrayEnd();");
+                writer.Line("var start = value.Start;");
+                writer.Line("var end = value.End;");
+                writer.Line("writer.WriteArrayStart<TLuminProfile>();");
+                writer.Line("writer.Write<TLuminProfile>(start.IsFromEnd ? ~start.Value : start.Value);");
+                writer.Line("writer.Write<TLuminProfile>(end.IsFromEnd ? ~end.Value : end.Value);");
+                writer.Line("writer.WriteArrayEnd<TLuminProfile>();");
                 break;
             // The referenced Core asset, not the consumer's framework symbols, selects these overloads.
             case "global::System.DateOnly":
             case "global::System.TimeOnly":
-                sb.AppendLine(data.FormattedJson ? "            writer.WriteFormattedValue(value);" : "            writer.WriteString(value.ToString(\"O\"));");
+                writer.Line(data.FormattedJson ? "writer.Write<TLuminProfile>(value);" : "writer.Write<TLuminProfile>(value.ToString(\"O\"));");
                 break;
             case "global::System.Int128":
             case "global::System.UInt128":
-                sb.AppendLine(data.FormattedJson ? "            writer.WriteFormattedValue(value);" : "            writer.WriteString(value.ToString(global::System.Globalization.CultureInfo.InvariantCulture));");
+                writer.Line(data.FormattedJson ? "writer.Write<TLuminProfile>(value);" : "writer.Write<TLuminProfile>(value.ToString(global::System.Globalization.CultureInfo.InvariantCulture));");
                 break;
             case "global::System.Half":
-                sb.AppendLine("            writer.WriteFloat((float)value);");
+                writer.Line("writer.Write<TLuminProfile>((float)value);");
                 break;
             case "global::System.Text.Rune":
-                sb.AppendLine("            writer.WriteInt(value.Value);");
+                writer.Line("writer.Write<TLuminProfile>(value.Value);");
                 break;
             case "global::System.Numerics.Complex":
-                sb.AppendLine("            writer.WriteObjectStart();");
-                sb.AppendLine("            writer.WritePropertyName(\"Real\");");
-                sb.AppendLine("            writer.WriteDouble(value.Real);");
-                sb.AppendLine("            writer.WritePropertyName(\"Imaginary\");");
-                sb.AppendLine("            writer.WriteDouble(value.Imaginary);");
-                sb.AppendLine("            writer.WriteObjectEnd();");
+                writer.Line("writer.WriteObjectStart<TLuminProfile>();");
+                writer.Line("writer.WritePropertyName<TLuminProfile>(\"Real\");");
+                writer.Line("writer.Write<TLuminProfile>(value.Real);");
+                writer.Line("writer.WritePropertyName<TLuminProfile>(\"Imaginary\");");
+                writer.Line("writer.Write<TLuminProfile>(value.Imaginary);");
+                writer.Line("writer.WriteObjectEnd<TLuminProfile>();");
                 break;
             case "global::System.Numerics.Plane":
-                sb.AppendLine("            writer.WriteObjectStart();");
-                sb.AppendLine("            writer.WritePropertyName(\"Normal\");");
-                sb.AppendLine("            writer.WriteArrayStart();");
-                sb.AppendLine("            writer.WriteFloat(value.Normal.X);");
-                sb.AppendLine("            writer.WriteFloat(value.Normal.Y);");
-                sb.AppendLine("            writer.WriteFloat(value.Normal.Z);");
-                sb.AppendLine("            writer.WriteArrayEnd();");
-                sb.AppendLine("            writer.WritePropertyName(\"D\");");
-                sb.AppendLine("            writer.WriteFloat(value.D);");
-                sb.AppendLine("            writer.WriteObjectEnd();");
+                writer.Line("writer.WriteObjectStart<TLuminProfile>();");
+                writer.Line("writer.WritePropertyName<TLuminProfile>(\"Normal\");");
+                writer.Line("writer.WriteArrayStart<TLuminProfile>();");
+                writer.Line("writer.Write<TLuminProfile>(value.Normal.X);");
+                writer.Line("writer.Write<TLuminProfile>(value.Normal.Y);");
+                writer.Line("writer.Write<TLuminProfile>(value.Normal.Z);");
+                writer.Line("writer.WriteArrayEnd<TLuminProfile>();");
+                writer.Line("writer.WritePropertyName<TLuminProfile>(\"D\");");
+                writer.Line("writer.Write<TLuminProfile>(value.D);");
+                writer.Line("writer.WriteObjectEnd<TLuminProfile>();");
                 break;
             case "global::System.Numerics.Quaternion":
-                AppendQuaternionWrite(sb);
+                AppendQuaternionWrite(writer);
                 break;
             case "global::System.Numerics.Matrix3x2":
-                AppendFloatArrayWrite(sb, "value.M11", "value.M12", "value.M21", "value.M22", "value.M31", "value.M32");
+                AppendFloatArrayWrite(writer, "value.M11", "value.M12", "value.M21", "value.M22", "value.M31", "value.M32");
                 break;
             case "global::System.Numerics.Matrix4x4":
-                AppendFloatArrayWrite(sb, "value.M11", "value.M12", "value.M13", "value.M14", "value.M21", "value.M22", "value.M23", "value.M24", "value.M31", "value.M32", "value.M33", "value.M34", "value.M41", "value.M42", "value.M43", "value.M44");
+                AppendFloatArrayWrite(writer, "value.M11", "value.M12", "value.M13", "value.M14", "value.M21", "value.M22", "value.M23", "value.M24", "value.M31", "value.M32", "value.M33", "value.M34", "value.M41", "value.M42", "value.M43", "value.M44");
                 break;
             case "global::System.Numerics.Vector2":
-                AppendFloatArrayWrite(sb, "value.X", "value.Y");
+                AppendFloatArrayWrite(writer, "value.X", "value.Y");
                 break;
             case "global::System.Numerics.Vector3":
-                AppendFloatArrayWrite(sb, "value.X", "value.Y", "value.Z");
+                AppendFloatArrayWrite(writer, "value.X", "value.Y", "value.Z");
                 break;
             case "global::System.Numerics.Vector4":
-                AppendFloatArrayWrite(sb, "value.X", "value.Y", "value.Z", "value.W");
+                AppendFloatArrayWrite(writer, "value.X", "value.Y", "value.Z", "value.W");
                 break;
             default:
-                sb.AppendLine("            global::LuminPack.Code.LuminPackExceptionHelper.ThrowNotSupportedException(\"No JSON formatter is available for " + data.Type + "\");");
+                writer.Line("global::LuminPack.Code.LuminPackExceptionHelper.ThrowNotSupportedException(\"No JSON formatter is available for " + data.Type + "\");");
                 break;
         }
     }
 
     /// <summary>Appends JSON reading statements for unmanaged values.</summary>
     /// <param name = "data">The metadata describing the serializable type.</param>
-    /// <param name = "sb">The builder receiving generated source code.</param>
+    /// <param name = "writer">The builder receiving generated source code.</param>
     /// <param name="quotedScalarReader">Whether the referenced Core exposes the shared parser.</param>
-    public static void GenerateJsonDeserializeCode(FormatterModel data, StringBuilder sb, bool quotedScalarReader = false)
+    private static void EmitRead(FormatterModel data, CodeWriter writer, bool quotedScalarReader)
     {
-        string read = data.Type switch
+        string? primitive = data.Type switch
         {
-            "sbyte" or "global::System.SByte" => "ReadSByte",
-            "byte" or "global::System.Byte" => "ReadByte",
-            "short" or "global::System.Int16" => "ReadShort",
-            "ushort" or "global::System.UInt16" => "ReadUShort",
-            "int" or "global::System.Int32" => "ReadInt",
-            "uint" or "global::System.UInt32" => "ReadUInt",
-            "long" or "global::System.Int64" => "ReadLong",
-            "ulong" or "global::System.UInt64" => "ReadULong",
-            "float" or "global::System.Single" => "ReadFloat",
-            "double" or "global::System.Double" => "ReadDouble",
-            "decimal" or "global::System.Decimal" => "ReadDecimal",
-            "char" or "global::System.Char" => "ReadChar",
-            "bool" or "global::System.Boolean" => "GetBoolean",
-            "nint" or "global::System.IntPtr" => "ReadLong",
-            "nuint" or "global::System.UIntPtr" => "ReadULong",
+            "sbyte" or "global::System.SByte" => "sbyte",
+            "byte" or "global::System.Byte" => "byte",
+            "short" or "global::System.Int16" => "short",
+            "ushort" or "global::System.UInt16" => "ushort",
+            "int" or "global::System.Int32" => "int",
+            "uint" or "global::System.UInt32" => "uint",
+            "long" or "global::System.Int64" => "long",
+            "ulong" or "global::System.UInt64" => "ulong",
+            "float" or "global::System.Single" => "float",
+            "double" or "global::System.Double" => "double",
+            "decimal" or "global::System.Decimal" => "decimal",
+            "char" or "global::System.Char" => "char",
             _ => null
         };
-        if (read is not null)
+        if (primitive is not null)
         {
-            string cast = data.Type is "nint" or "global::System.IntPtr" ? "(global::System.IntPtr)" : data.Type is "nuint" or "global::System.UIntPtr" ? "(global::System.UIntPtr)" : string.Empty;
-            sb.AppendLine("            value = " + cast + "reader." + read + "();");
+            writer.Line("value = reader.Read<" + primitive + ", TLuminProfile>();");
             return;
         }
 
         switch (data.Type)
         {
+            case "bool" or "global::System.Boolean":
+                writer.Line("value = reader.Read<bool, global::LuminPack.Option.LuminPackDefaultOptions>();");
+                break;
+            case "nint" or "global::System.IntPtr":
+                writer.Line("value = (global::System.IntPtr)reader.Read<long, TLuminProfile>();");
+                break;
+            case "nuint" or "global::System.UIntPtr":
+                writer.Line("value = (global::System.UIntPtr)reader.Read<ulong, TLuminProfile>();");
+                break;
             case "global::System.Guid":
             case "global::System.DateTime":
             case "global::System.DateTimeOffset":
@@ -296,87 +221,87 @@ internal static class FrameworkScalarBody
             case "global::System.TimeOnly":
             case "global::System.Int128":
             case "global::System.UInt128":
-                sb.AppendLine("            value = " + QuotedScalarRead(data.Type, quotedScalarReader) + ";");
+                writer.Line("value = " + QuotedScalarRead(data.Type, quotedScalarReader) + ";");
                 break;
             case "global::System.Half":
-                sb.AppendLine("            value = (global::System.Half)reader.ReadFloat();");
+                writer.Line("value = (global::System.Half)reader.Read<float, TLuminProfile>();");
                 break;
             case "global::System.DateOnly":
-                AppendDateOnlyRead(sb, data.Supports("ParseRoundTripDate"));
+                AppendDateOnlyRead(writer, data.Supports("ParseRoundTripDate"));
                 break;
             case "global::System.Text.Rune":
-                sb.AppendLine("            value = new global::System.Text.Rune(reader.ReadInt());");
+                writer.Line("value = new global::System.Text.Rune(reader.Read<int, TLuminProfile>());");
                 break;
             case "global::System.Index":
-                sb.AppendLine("            int index = reader.ReadInt();");
-                sb.AppendLine("            value = new global::System.Index(index < 0 ? ~index : index, index < 0);");
+                writer.Line("int index = reader.Read<int, TLuminProfile>();");
+                writer.Line("value = new global::System.Index(index < 0 ? ~index : index, index < 0);");
                 break;
             case "global::System.Range":
-                sb.AppendLine("            reader.TryConsumeArrayStart();");
-                sb.AppendLine("            int start = reader.ReadInt();");
-                sb.AppendLine("            int end = reader.ReadInt();");
-                sb.AppendLine("            reader.ConsumeArrayEnd();");
-                sb.AppendLine("            value = new global::System.Range(new global::System.Index(start < 0 ? ~start : start, start < 0),");
-                sb.AppendLine("                new global::System.Index(end < 0 ? ~end : end, end < 0));");
+                writer.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
+                writer.Line("int start = reader.Read<int, TLuminProfile>();");
+                writer.Line("int end = reader.Read<int, TLuminProfile>();");
+                writer.Line("reader.ConsumeArrayEnd<TLuminProfile>();");
+                writer.Line("value = new global::System.Range(new global::System.Index(start < 0 ? ~start : start, start < 0),");
+                writer.Line("new global::System.Index(end < 0 ? ~end : end, end < 0));");
                 break;
             case "global::System.Numerics.Complex":
-                sb.AppendLine("            reader.TryConsumeObjectStart();");
-                sb.AppendLine("            double real = 0, imaginary = 0;");
-                sb.AppendLine("            while (reader.Read() && reader.CurrentTokenType != global::LuminPack.Core.LuminPackJsonReader.JsonTokenType.ObjectEnd)");
-                sb.AppendLine("            {");
-                sb.AppendLine("                if (reader.CurrentTokenType == global::LuminPack.Core.LuminPackJsonReader.JsonTokenType.String)");
-                sb.AppendLine("                {");
-                AppendPropertyChoice(data, sb, "Real", "Imaginary");
-                sb.AppendLine("                    reader.Read();");
-                sb.AppendLine("                    if (propertyChoice == 1) real = reader.ReadDouble();");
-                sb.AppendLine("                    else if (propertyChoice == 2) imaginary = reader.ReadDouble();");
-                sb.AppendLine("                    else reader.Skip();");
-                sb.AppendLine("                }");
-                sb.AppendLine("            }");
-                sb.AppendLine("            value = new global::System.Numerics.Complex(real, imaginary);");
+                writer.Line("reader.TryConsumeObjectStart<TLuminProfile>();");
+                writer.Line("double real = 0, imaginary = 0;");
+                writer.Line("while (reader.Read<TLuminProfile>() && reader.CurrentTokenType != global::LuminPack.Core.LuminPackJsonReader.JsonTokenType.ObjectEnd)");
+                writer.Line("{");
+                writer.Line("if (reader.CurrentTokenType == global::LuminPack.Core.LuminPackJsonReader.JsonTokenType.String)");
+                writer.Line("{");
+                AppendPropertyChoice(data, writer, "Real", "Imaginary");
+                writer.Line("reader.Read<TLuminProfile>();");
+                writer.Line("if (propertyChoice == 1) real = reader.Read<double, TLuminProfile>();");
+                writer.Line("else if (propertyChoice == 2) imaginary = reader.Read<double, TLuminProfile>();");
+                writer.Line("else reader.Skip<TLuminProfile>();");
+                writer.Line("}");
+                writer.Line("}");
+                writer.Line("value = new global::System.Numerics.Complex(real, imaginary);");
                 break;
             case "global::System.Numerics.Plane":
-                sb.AppendLine("            reader.TryConsumeObjectStart();");
-                sb.AppendLine("            global::System.Numerics.Vector3 normal = default;");
-                sb.AppendLine("            float d = 0;");
-                sb.AppendLine("            while (reader.Read() && reader.CurrentTokenType != global::LuminPack.Core.LuminPackJsonReader.JsonTokenType.ObjectEnd)");
-                sb.AppendLine("            {");
-                sb.AppendLine("                if (reader.CurrentTokenType == global::LuminPack.Core.LuminPackJsonReader.JsonTokenType.String)");
-                sb.AppendLine("                {");
-                AppendPropertyChoice(data, sb, "Normal", "D");
-                sb.AppendLine("                    reader.Read();");
-                sb.AppendLine("                    if (propertyChoice == 1)");
-                sb.AppendLine("                    {");
-                sb.AppendLine("                        reader.TryConsumeArrayStart();");
-                sb.AppendLine("                        normal = new global::System.Numerics.Vector3(reader.ReadNextFloatValue(), reader.ReadNextFloatValue(), reader.ReadNextFloatValue());");
-                sb.AppendLine("                        reader.ConsumeArrayEnd();");
-                sb.AppendLine("                    }");
-                sb.AppendLine("                    else if (propertyChoice == 2) d = reader.ReadFloat();");
-                sb.AppendLine("                    else reader.Skip();");
-                sb.AppendLine("                }");
-                sb.AppendLine("            }");
-                sb.AppendLine("            value = new global::System.Numerics.Plane(normal, d);");
+                writer.Line("reader.TryConsumeObjectStart<TLuminProfile>();");
+                writer.Line("global::System.Numerics.Vector3 normal = default;");
+                writer.Line("float d = 0;");
+                writer.Line("while (reader.Read<TLuminProfile>() && reader.CurrentTokenType != global::LuminPack.Core.LuminPackJsonReader.JsonTokenType.ObjectEnd)");
+                writer.Line("{");
+                writer.Line("if (reader.CurrentTokenType == global::LuminPack.Core.LuminPackJsonReader.JsonTokenType.String)");
+                writer.Line("{");
+                AppendPropertyChoice(data, writer, "Normal", "D");
+                writer.Line("reader.Read<TLuminProfile>();");
+                writer.Line("if (propertyChoice == 1)");
+                writer.Line("{");
+                writer.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
+                writer.Line("normal = new global::System.Numerics.Vector3(reader.ReadNextFloatValue<TLuminProfile>(), reader.ReadNextFloatValue<TLuminProfile>(), reader.ReadNextFloatValue<TLuminProfile>());");
+                writer.Line("reader.ConsumeArrayEnd<TLuminProfile>();");
+                writer.Line("}");
+                writer.Line("else if (propertyChoice == 2) d = reader.Read<float, TLuminProfile>();");
+                writer.Line("else reader.Skip<TLuminProfile>();");
+                writer.Line("}");
+                writer.Line("}");
+                writer.Line("value = new global::System.Numerics.Plane(normal, d);");
                 break;
             case "global::System.Numerics.Quaternion":
-                AppendQuaternionRead(sb);
+                AppendQuaternionRead(writer);
                 break;
             case "global::System.Numerics.Matrix3x2":
-                AppendFloatArrayRead(sb, "global::System.Numerics.Matrix3x2", 6);
+                AppendFloatArrayRead(writer, "global::System.Numerics.Matrix3x2", 6);
                 break;
             case "global::System.Numerics.Matrix4x4":
-                AppendFloatArrayRead(sb, "global::System.Numerics.Matrix4x4", 16);
+                AppendFloatArrayRead(writer, "global::System.Numerics.Matrix4x4", 16);
                 break;
             case "global::System.Numerics.Vector2":
-                AppendFloatArrayRead(sb, "global::System.Numerics.Vector2", 2);
+                AppendFloatArrayRead(writer, "global::System.Numerics.Vector2", 2);
                 break;
             case "global::System.Numerics.Vector3":
-                AppendFloatArrayRead(sb, "global::System.Numerics.Vector3", 3);
+                AppendFloatArrayRead(writer, "global::System.Numerics.Vector3", 3);
                 break;
             case "global::System.Numerics.Vector4":
-                AppendFloatArrayRead(sb, "global::System.Numerics.Vector4", 4);
+                AppendFloatArrayRead(writer, "global::System.Numerics.Vector4", 4);
                 break;
             default:
-                sb.AppendLine("            global::LuminPack.Code.LuminPackExceptionHelper.ThrowNotSupportedException(\"No JSON formatter is available for " + data.Type + "\");");
+                writer.Line("global::LuminPack.Code.LuminPackExceptionHelper.ThrowNotSupportedException(\"No JSON formatter is available for " + data.Type + "\");");
                 break;
         }
     }
@@ -406,114 +331,114 @@ internal static class FrameworkScalarBody
     }
 
     /// <summary>Parses a canonical date directly from token storage, retaining the platform parser and its fallback.</summary>
-    /// <param name = "sb">The generated JSON statements.</param>
+    /// <param name = "writer">The generated JSON statements.</param>
     /// <param name="sharedParser">Whether the referenced Core exposes the bounded date parser.</param>
-    private static void AppendDateOnlyRead(StringBuilder sb, bool sharedParser)
+    private static void AppendDateOnlyRead(CodeWriter writer, bool sharedParser)
     {
         const string parser = "global::LuminPack.Core.LuminPackJsonReader.ParseRoundTripDate";
-        sb.AppendLine("            if (reader.CurrentTokenType != global::LuminPack.Core.LuminPackJsonReader.JsonTokenType.String)");
-        sb.AppendLine("            {");
-        sb.AppendLine("                value = global::System.DateOnly.ParseExact(reader.ReadString(), \"O\", global::System.Globalization.CultureInfo.InvariantCulture);");
-        sb.AppendLine("                return;");
-        sb.AppendLine("            }");
-        sb.AppendLine("            if (reader.Option.JsonByteCount(1) == sizeof(char))");
-        sb.AppendLine("            {");
-        sb.AppendLine("                var text = reader.ReadStringUtf16();");
-        sb.AppendLine("                reader.CompleteValue();");
-        sb.AppendLine(sharedParser ? "                value = " + parser + "(text);" :
-            "                value = global::System.DateOnly.ParseExact(text, \"O\", global::System.Globalization.CultureInfo.InvariantCulture);");
-        sb.AppendLine("            }");
-        sb.AppendLine("            else");
-        sb.AppendLine("            {");
-        sb.AppendLine("                var text = reader.ReadStringUtf8();");
-        sb.AppendLine("                reader.CompleteValue();");
-        sb.AppendLine("                if (text.Length == 10 && (text[0] | text[1] | text[2] | text[3] | text[4] | text[5] | text[6] | text[7] | text[8] | text[9]) <= 127)");
-        sb.AppendLine("                {");
-        sb.AppendLine("                    global::System.Span<char> characters = stackalloc char[10];");
-        sb.AppendLine("                    for (int i = 0; i < characters.Length; i++) characters[i] = (char)text[i];");
-        sb.AppendLine(sharedParser ? "                    value = " + parser + "(characters);" :
-            "                    value = global::System.DateOnly.ParseExact(characters, \"O\", global::System.Globalization.CultureInfo.InvariantCulture);");
-        sb.AppendLine("                }");
-        sb.AppendLine("                else value = global::System.DateOnly.ParseExact(global::System.Text.Encoding.UTF8.GetString(text), \"O\", global::System.Globalization.CultureInfo.InvariantCulture);");
-        sb.AppendLine("            }");
+        writer.Line("if (reader.CurrentTokenType != global::LuminPack.Core.LuminPackJsonReader.JsonTokenType.String)");
+        writer.Line("{");
+        writer.Line("value = global::System.DateOnly.ParseExact(reader.Read<string, TLuminProfile>(), \"O\", global::System.Globalization.CultureInfo.InvariantCulture);");
+        writer.Line("return;");
+        writer.Line("}");
+        writer.Line("if (default(TLuminProfile).JsonByteCount(1) == sizeof(char))");
+        writer.Line("{");
+        writer.Line("var text = reader.ReadStringUtf16<TLuminProfile>();");
+        writer.Line("reader.CompleteValue();");
+        writer.Line(sharedParser ? "value = " + parser + "(text);" :
+            "value = global::System.DateOnly.ParseExact(text, \"O\", global::System.Globalization.CultureInfo.InvariantCulture);");
+        writer.Line("}");
+        writer.Line("else");
+        writer.Line("{");
+        writer.Line("var text = reader.ReadStringUtf8<TLuminProfile>();");
+        writer.Line("reader.CompleteValue();");
+        writer.Line("if (text.Length == 10 && (text[0] | text[1] | text[2] | text[3] | text[4] | text[5] | text[6] | text[7] | text[8] | text[9]) <= 127)");
+        writer.Line("{");
+        writer.Line("global::System.Span<char> characters = stackalloc char[10];");
+        writer.Line("for (int i = 0; i < characters.Length; i++) characters[i] = (char)text[i];");
+        writer.Line(sharedParser ? "value = " + parser + "(characters);" :
+            "value = global::System.DateOnly.ParseExact(characters, \"O\", global::System.Globalization.CultureInfo.InvariantCulture);");
+        writer.Line("}");
+        writer.Line("else value = global::System.DateOnly.ParseExact(global::System.Text.Encoding.UTF8.GetString(text), \"O\", global::System.Globalization.CultureInfo.InvariantCulture);");
+        writer.Line("}");
     }
 
-    /// <summary>Appends binary writing statements for unmanaged values.</summary>
-    /// <param name = "sb">The builder receiving generated source code.</param>
-    private static void AppendQuaternionWrite(StringBuilder sb)
+    /// <summary>Appends JSON writing statements for unmanaged values.</summary>
+    /// <param name = "writer">The builder receiving generated source code.</param>
+    private static void AppendQuaternionWrite(CodeWriter writer)
     {
-        sb.AppendLine("            writer.WriteObjectStart();");
-        sb.AppendLine("            writer.WritePropertyName(\"X\");");
-        sb.AppendLine("            writer.WriteFloat(value.X);");
-        sb.AppendLine("            writer.WritePropertyName(\"Y\");");
-        sb.AppendLine("            writer.WriteFloat(value.Y);");
-        sb.AppendLine("            writer.WritePropertyName(\"Z\");");
-        sb.AppendLine("            writer.WriteFloat(value.Z);");
-        sb.AppendLine("            writer.WritePropertyName(\"W\");");
-        sb.AppendLine("            writer.WriteFloat(value.W);");
-        sb.AppendLine("            writer.WriteObjectEnd();");
+        writer.Line("writer.WriteObjectStart<TLuminProfile>();");
+        writer.Line("writer.WritePropertyName<TLuminProfile>(\"X\");");
+        writer.Line("writer.Write<TLuminProfile>(value.X);");
+        writer.Line("writer.WritePropertyName<TLuminProfile>(\"Y\");");
+        writer.Line("writer.Write<TLuminProfile>(value.Y);");
+        writer.Line("writer.WritePropertyName<TLuminProfile>(\"Z\");");
+        writer.Line("writer.Write<TLuminProfile>(value.Z);");
+        writer.Line("writer.WritePropertyName<TLuminProfile>(\"W\");");
+        writer.Line("writer.Write<TLuminProfile>(value.W);");
+        writer.Line("writer.WriteObjectEnd<TLuminProfile>();");
     }
 
-    /// <summary>Appends binary writing statements for unmanaged values.</summary>
-    /// <param name = "sb">The builder receiving generated source code.</param>
+    /// <summary>Appends JSON writing statements for unmanaged values.</summary>
+    /// <param name = "writer">The builder receiving generated source code.</param>
     /// <param name = "expressions">The expressions used by this operation.</param>
-    private static void AppendFloatArrayWrite(StringBuilder sb, params string[] expressions)
+    private static void AppendFloatArrayWrite(CodeWriter writer, params string[] expressions)
     {
-        sb.AppendLine("            writer.WriteArrayStart();");
+        writer.Line("writer.WriteArrayStart<TLuminProfile>();");
         foreach (string expression in expressions)
         {
-            sb.AppendLine("            writer.WriteFloat(" + expression + ");");
+            writer.Line("writer.Write<TLuminProfile>(" + expression + ");");
         }
 
-        sb.AppendLine("            writer.WriteArrayEnd();");
+        writer.Line("writer.WriteArrayEnd<TLuminProfile>();");
     }
 
-    /// <summary>Appends binary reading statements for unmanaged values.</summary>
-    /// <param name = "sb">The builder receiving generated source code.</param>
-    private static void AppendQuaternionRead(StringBuilder sb)
+    /// <summary>Appends JSON reading statements for unmanaged values.</summary>
+    /// <param name = "writer">The builder receiving generated source code.</param>
+    private static void AppendQuaternionRead(CodeWriter writer)
     {
-        sb.AppendLine("            reader.TryConsumeObjectStart();");
-        sb.AppendLine("            float x = 0, y = 0, z = 0, w = 0;");
-        sb.AppendLine("            while (reader.Read() && reader.CurrentTokenType != global::LuminPack.Core.LuminPackJsonReader.JsonTokenType.ObjectEnd)");
-        sb.AppendLine("            {");
-        sb.AppendLine("                if (reader.CurrentTokenType == global::LuminPack.Core.LuminPackJsonReader.JsonTokenType.String)");
-        sb.AppendLine("                {");
-        sb.AppendLine("                    char propertyName;");
-        sb.AppendLine("                    if (reader.Option.JsonByteCount(1) == 1)");
-        sb.AppendLine("                    {");
-        sb.AppendLine("                        var name = reader.ReadStringUtf8();");
-        sb.AppendLine("                        propertyName = name.Length == 1 ? (char)name[0] : default(char);");
-        sb.AppendLine("                    }");
-        sb.AppendLine("                    else");
-        sb.AppendLine("                    {");
-        sb.AppendLine("                        var name = reader.ReadStringUtf16();");
-        sb.AppendLine("                        propertyName = name.Length == 1 ? name[0] : default(char);");
-        sb.AppendLine("                    }");
-        sb.AppendLine("                    reader.CompleteValue();");
-        sb.AppendLine("                    reader.Read();");
-        sb.AppendLine("                    if (propertyName == 'X') x = reader.ReadFloat();");
-        sb.AppendLine("                    else if (propertyName == 'Y') y = reader.ReadFloat();");
-        sb.AppendLine("                    else if (propertyName == 'Z') z = reader.ReadFloat();");
-        sb.AppendLine("                    else if (propertyName == 'W') w = reader.ReadFloat();");
-        sb.AppendLine("                    else reader.Skip();");
-        sb.AppendLine("                }");
-        sb.AppendLine("            }");
-        sb.AppendLine("            value = new global::System.Numerics.Quaternion(x, y, z, w);");
+        writer.Line("reader.TryConsumeObjectStart<TLuminProfile>();");
+        writer.Line("float x = 0, y = 0, z = 0, w = 0;");
+        writer.Line("while (reader.Read<TLuminProfile>() && reader.CurrentTokenType != global::LuminPack.Core.LuminPackJsonReader.JsonTokenType.ObjectEnd)");
+        writer.Line("{");
+        writer.Line("if (reader.CurrentTokenType == global::LuminPack.Core.LuminPackJsonReader.JsonTokenType.String)");
+        writer.Line("{");
+        writer.Line("char propertyName;");
+        writer.Line("if (default(TLuminProfile).JsonByteCount(1) == 1)");
+        writer.Line("{");
+        writer.Line("var name = reader.ReadStringUtf8<TLuminProfile>();");
+        writer.Line("propertyName = name.Length == 1 ? (char)name[0] : default(char);");
+        writer.Line("}");
+        writer.Line("else");
+        writer.Line("{");
+        writer.Line("var name = reader.ReadStringUtf16<TLuminProfile>();");
+        writer.Line("propertyName = name.Length == 1 ? name[0] : default(char);");
+        writer.Line("}");
+        writer.Line("reader.CompleteValue();");
+        writer.Line("reader.Read<TLuminProfile>();");
+        writer.Line("if (propertyName == 'X') x = reader.Read<float, TLuminProfile>();");
+        writer.Line("else if (propertyName == 'Y') y = reader.Read<float, TLuminProfile>();");
+        writer.Line("else if (propertyName == 'Z') z = reader.Read<float, TLuminProfile>();");
+        writer.Line("else if (propertyName == 'W') w = reader.Read<float, TLuminProfile>();");
+        writer.Line("else reader.Skip<TLuminProfile>();");
+        writer.Line("}");
+        writer.Line("}");
+        writer.Line("value = new global::System.Numerics.Quaternion(x, y, z, w);");
     }
 
-    /// <summary>Appends binary reading statements for unmanaged values.</summary>
-    /// <param name = "sb">The builder receiving generated source code.</param>
+    /// <summary>Appends JSON reading statements for unmanaged values.</summary>
+    /// <param name = "writer">The builder receiving generated source code.</param>
     /// <param name = "typeName">The C# type name to use in generated source.</param>
     /// <param name = "count">The number of entries involved in the operation.</param>
-    private static void AppendFloatArrayRead(StringBuilder sb, string typeName, int count)
+    private static void AppendFloatArrayRead(CodeWriter writer, string typeName, int count)
     {
-        sb.AppendLine("            reader.TryConsumeArrayStart();");
+        writer.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
         for (int i = 0; i < count; i++)
         {
-            sb.AppendLine("            var v" + i + " = reader.ReadNextFloatValue();");
+            writer.Line("var v" + i + " = reader.ReadNextFloatValue<TLuminProfile>();");
         }
 
-        sb.AppendLine("            reader.ConsumeArrayEnd();");
-        sb.AppendLine("            value = new " + typeName + "(" + string.Join(", ", Enumerable.Range(0, count).Select(i => "v" + i)) + ");");
+        writer.Line("reader.ConsumeArrayEnd<TLuminProfile>();");
+        writer.Line("value = new " + typeName + "(" + string.Join(", ", Enumerable.Range(0, count).Select(i => "v" + i)) + ");");
     }
 }
