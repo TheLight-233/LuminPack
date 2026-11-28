@@ -34,15 +34,17 @@ public static class LuminPackCultureInfoInput
 
     private static class PlatformNames
     {
-        internal static readonly Dictionary<string, string> Allowed = GetNames();
+        internal static readonly HashSet<string> Allowed = GetNames();
 
         /// <summary>Captures platform names and supported compatibility aliases independently of input.</summary>
         /// <returns>The fixed set of allowed culture names.</returns>
-        private static Dictionary<string, string> GetNames()
+        private static HashSet<string> GetNames()
         {
-            var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (CultureInfo culture in CultureInfo.GetCultures(CultureTypes.AllCultures))
-                names[culture.Name] = culture.Name;
+            var cultures = CultureInfo.GetCultures(CultureTypes.AllCultures);
+            var names = new HashSet<string>(cultures.Length, StringComparer.OrdinalIgnoreCase);
+            // On a name collision retain the last platform spelling, including its casing.
+            for (int i = cultures.Length - 1; i >= 0; i--)
+                names.Add(cultures[i].Name);
             AddAlias("zh-CN", "zh-Hans");
             AddAlias("zh-CHS", "zh-Hans");
             AddAlias("zh-TW", "zh-Hant");
@@ -51,12 +53,12 @@ public static class LuminPackCultureInfoInput
 
             void AddAlias(string name, string culture)
             {
-                if (names.ContainsKey(name) || !names.ContainsKey(culture))
+                if (names.Contains(name) || !names.Contains(culture))
                     return;
                 try
                 {
                     _ = CultureInfo.GetCultureInfo(name);
-                    names.Add(name, name);
+                    names.Add(name);
                 }
                 catch (CultureNotFoundException)
                 {
