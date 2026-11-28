@@ -1914,6 +1914,8 @@ public static partial class LuminTreeStorage
             return false; }
     }
 
+    // These families validate fixed Int32 fixtures. Each closed type locates its own fields first.
+    // During Int32 initialization Available is still false, so its probe runs before the result can be reused.
     private static class SortedSetLayout<T>
     {
         internal static readonly int Root = ObjectField(typeof(SortedSet<T>), "root");
@@ -1921,7 +1923,8 @@ public static partial class LuminTreeStorage
         internal static readonly int Version = ObjectField(typeof(SortedSet<T>), "version");
         internal static readonly NodeOffsets Nodes = new(FieldType(typeof(SortedSet<T>), "root"),
             "<Item>k__BackingField", null, "<Left>k__BackingField", "<Right>k__BackingField", null, null, "<Color>k__BackingField");
-        internal static readonly bool Available = (Root | Count | Version) >= 0 && Nodes.Located && Check(Probe);
+        internal static readonly bool Available = (Root | Count | Version) >= 0 && Nodes.Located &&
+            (SortedSetLayout<int>.Available || Check(SortedSetLayout<int>.Probe));
 
         /// <summary>Checks this family's storage through its public API.</summary>
         /// <returns>Whether the storage behaves as the public API does.</returns>
@@ -1941,7 +1944,8 @@ public static partial class LuminTreeStorage
     {
         internal static readonly int Set = ObjectField(typeof(SortedDictionary<TKey, TValue>), "_set");
         internal static readonly bool Available = Set >= 0 && SortedSetLayout<KeyValuePair<TKey, TValue>>.Available &&
-            FieldType(typeof(SortedDictionary<TKey, TValue>), "_set")?.BaseType == typeof(SortedSet<KeyValuePair<TKey, TValue>>) && Check(Probe);
+            FieldType(typeof(SortedDictionary<TKey, TValue>), "_set")?.BaseType == typeof(SortedSet<KeyValuePair<TKey, TValue>>) &&
+            (SortedDictionaryLayout<int, int>.Available || Check(SortedDictionaryLayout<int, int>.Probe));
 
         /// <summary>Checks this family's storage through its public API.</summary>
         /// <returns>Whether the storage behaves as the public API does.</returns>
@@ -2004,7 +2008,8 @@ public static partial class LuminTreeStorage
     {
         internal static readonly int Root = ObjectField(typeof(ImmutableSortedSet<T>), "_root");
         internal static readonly NodeOffsets Nodes = AvlList(FieldType(typeof(ImmutableSortedSet<T>), "_root"), null);
-        internal static readonly bool Available = Root >= 0 && Nodes.Located && Check(Probe);
+        internal static readonly bool Available = Root >= 0 && Nodes.Located &&
+            (ImmutableSortedSetLayout<int>.Available || Check(ImmutableSortedSetLayout<int>.Probe));
 
         /// <summary>Checks this family's storage through its public API.</summary>
         /// <returns>Whether the storage behaves as the public API does.</returns>
@@ -2036,7 +2041,8 @@ public static partial class LuminTreeStorage
         internal static readonly int Count = ObjectField(typeof(ImmutableSortedDictionary<TKey, TValue>), "_count");
         internal static readonly NodeOffsets Nodes = new(FieldType(typeof(ImmutableSortedDictionary<TKey, TValue>), "_root"),
             "_key", "_value", "_left", "_right", "_height", "_frozen", null);
-        internal static readonly bool Available = (Root | Count) >= 0 && Nodes.Located && Check(Probe);
+        internal static readonly bool Available = (Root | Count) >= 0 && Nodes.Located &&
+            (ImmutableSortedDictionaryLayout<int, int>.Available || Check(ImmutableSortedDictionaryLayout<int, int>.Probe));
 
         /// <summary>Checks this family's storage through its public API.</summary>
         /// <returns>Whether the storage behaves as the public API does.</returns>
@@ -2067,7 +2073,8 @@ public static partial class LuminTreeStorage
 #else
         internal static readonly HashOffsets Hash = new(typeof(ImmutableHashSet<T>), null, null);
 #endif
-        internal static readonly bool Available = (Root | Count) >= 0 && Hash.Located && Check(Probe);
+        internal static readonly bool Available = (Root | Count) >= 0 && Hash.Located &&
+            (ImmutableHashSetLayout<int>.Available || Check(ImmutableHashSetLayout<int>.Probe));
 
         /// <summary>Checks this family's storage through its public API.</summary>
         /// <returns>Whether the storage behaves as the public API does.</returns>
@@ -2115,7 +2122,8 @@ public static partial class LuminTreeStorage
 #else
         internal static readonly HashOffsets Hash = new(typeof(ImmutableDictionary<TKey, TValue>), null, null);
 #endif
-        internal static readonly bool Available = (Root | Count) >= 0 && Hash.Located && Check(Probe);
+        internal static readonly bool Available = (Root | Count) >= 0 && Hash.Located &&
+            (ImmutableDictionaryLayout<int, int>.Available || Check(ImmutableDictionaryLayout<int, int>.Probe));
 
         /// <summary>Checks this family's storage through its public API.</summary>
         /// <returns>Whether the storage behaves as the public API does.</returns>
