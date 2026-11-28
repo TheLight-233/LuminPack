@@ -50,6 +50,7 @@ public ref partial struct LuminPackReader
     /// <param name="found">Whether the key matched.</param>
     /// <param name="value">The existing value when the key matched.</param>
     /// <returns>The matching key or a newly decoded key.</returns>
+    [SkipLocalsInit]
     private static string LookupLatin1ConcurrentDictionaryKey<TValue>(
         ConcurrentDictionary<string, TValue>.AlternateLookup<ReadOnlySpan<char>> lookup, ReadOnlySpan<byte> payload,
         out bool found, out TValue value)
@@ -58,6 +59,7 @@ public ref partial struct LuminPackReader
         if (payload.Length <= stackLimit)
         {
             Span<char> text = stackalloc char[stackLimit];
+            // Latin-1 produces one character per byte and fills the entire lookup span.
             text = text[..payload.Length];
             Encoding.Latin1.GetChars(payload, text);
             return LookupConcurrentDictionaryKey(lookup, text, out found, out value);
