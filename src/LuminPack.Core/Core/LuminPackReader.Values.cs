@@ -96,6 +96,7 @@ namespace LuminPack.Core
         /// <summary>Reads a contiguous payload directly into its selected destination storage.</summary>
         /// <typeparam name = "T">The reference-free element storage type.</typeparam>
         /// <param name = "value">The complete destination span.</param>
+        /// <remarks>The destination may overlap the payload being read.</remarks>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Read<T>(scoped Span<T> value)
             where T : unmanaged
@@ -104,7 +105,7 @@ namespace LuminPack.Core
             ref byte input = ref Current;
             ValidateCurrentCollectionPayload(ref input, bytes);
             if (bytes != 0)
-                LuminPackMarshal.CopyBlockUnaligned(ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(value)), ref input, (uint)bytes);
+                CopyValidatedPayload(ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(value)), ref input, bytes, destinationIsNew: false);
             AdvanceValidated(bytes);
         }
 
@@ -505,6 +506,7 @@ namespace LuminPack.Core
         /// <param name = "header">Whether the record includes its count.</param>
         /// <param name = "compressed">Whether the payload uses LuminZ compression.</param>
         /// <returns>The actual complete byte width.</returns>
+        /// <remarks>The destination may overlap an uncompressed payload.</remarks>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int Read<T>(scoped ReadOnlySpan<byte> source, ref Span<T> value, int count, bool header, bool compressed)
         {
@@ -624,7 +626,29 @@ namespace LuminPack.Core
             if (compressed)
                 LuminCompressor.Decompress(source, LuminPackMarshal.CreateSpan(ref destination, bytes));
             else
-                LuminPackMarshal.CopyBlockUnaligned(ref destination, ref MemoryMarshal.GetReference(source), (uint)bytes, destinationIsNew);
+                CopyValidatedPayload(ref destination, ref MemoryMarshal.GetReference(source), bytes, destinationIsNew);
+        }
+
+        /// <summary>Transfers a complete validated payload into the chosen storage.</summary>
+        /// <param name="destination">The first writable byte of the complete destination range.</param>
+        /// <param name="source">The first readable byte of the complete source range.</param>
+        /// <param name="bytes">The positive byte width shared by the two ranges.</param>
+        /// <param name="destinationIsNew">Whether the destination was allocated by this read.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CopyValidatedPayload(ref byte destination, ref byte source, int bytes, bool destinationIsNew)
+        {
+            if (!destinationIsNew)
+            {
+                nint displacement = Unsafe.ByteOffset(ref source, ref destination);
+                // The two ranges overlap only at displacements from 1 - bytes through bytes - 1.
+                if (unchecked((nuint)displacement + (uint)bytes - 1) < (uint)bytes * 2 - 1)
+                {
+                    LuminPackMarshal.CreateReadOnlySpan(ref source, bytes).CopyTo(LuminPackMarshal.CreateSpan(ref destination, bytes));
+                    return;
+                }
+            }
+
+            LuminPackMarshal.CopyBlockUnaligned(ref destination, ref source, (uint)bytes, destinationIsNew);
         }
 
         /// <summary>Processes a fixed storage batch without introducing a Release bounds check.</summary>
