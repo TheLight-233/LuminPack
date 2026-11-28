@@ -10,6 +10,7 @@ namespace LuminPackUnitTest;
 public class Utf8StringKernelTest
 {
     /// <summary>Checks retained text equality when a multi-byte scalar falls on either side of a chunk boundary.</summary>
+    /// <param name="prefixBytes">The ASCII byte count before the four-byte scalar.</param>
     [Theory]
     [InlineData(509)]
     [InlineData(510)]
