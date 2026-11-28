@@ -162,11 +162,7 @@ public static partial class StringSerializer
         if (first >= 0x80)
             return null;
         if (length == 1)
-        {
-            string single = FastString.Allocate(1);
-            Unsafe.AsRef(in single.GetPinnableReference()) = (char)first;
-            return single;
-        }
+            return char.ToString((char)first);
         uint last = Unsafe.Add(ref source, (nint)(uint)(length - 1));
         uint middle = length == 3 ? Unsafe.Add(ref source, 1) : 0u;
         if ((last | middle) >= 0x80)
