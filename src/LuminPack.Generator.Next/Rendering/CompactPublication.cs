@@ -116,17 +116,20 @@ internal static partial class CompactPublication
     [MethodImpl((MethodImplOptions)512)]
     internal static GeneratedSource[] Create(List<GeneratedSource> sources, CancellationToken token, Cache cache)
     {
-        var retained = new HashSet<SourceKey>();
-        foreach (GeneratedSource source in sources)
-            retained.Add(source.Key);
-        var obsolete = new List<SourceKey>();
-        foreach (var key in cache.Documents.Keys)
-            if (!retained.Contains(key))
-                obsolete.Add(key);
-        foreach (var key in obsolete)
+        if (cache.Documents.Count != 0)
         {
-            cache.Documents.Remove(key);
-            cache.Outputs.Remove(key);
+            var retained = new HashSet<SourceKey>();
+            foreach (GeneratedSource source in sources)
+                retained.Add(source.Key);
+            var obsolete = new List<SourceKey>();
+            foreach (var key in cache.Documents.Keys)
+                if (!retained.Contains(key))
+                    obsolete.Add(key);
+            foreach (var key in obsolete)
+            {
+                cache.Documents.Remove(key);
+                cache.Outputs.Remove(key);
+            }
         }
         var documents = new Document[sources.Count];
         for (int index = 0; index < sources.Count; index++)
@@ -142,38 +145,34 @@ internal static partial class CompactPublication
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
         var rootSet = new HashSet<string>(StringComparer.Ordinal);
         foreach (Document document in documents)
-            foreach (GeneratedText.Method method in document.Methods)
-                if (method.Owner.StartsWith("LuminRoots_", StringComparison.Ordinal))
-                    rootSet.Add(method.Owner.Substring(11));
-        var stateNames = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var owner in document.Owners)
+                if (owner.Key.StartsWith("LuminRoots_", StringComparison.Ordinal) && !names.ContainsKey(owner.Key))
+                {
+                    string suffix = owner.Key.Substring(11);
+                    rootSet.Add(suffix);
+                    names.Add(owner.Key, suffix + "Formatter");
+                }
+        var stateOwners = new HashSet<string>(StringComparer.Ordinal);
         foreach (Document document in documents)
             foreach (GeneratedText.Method method in document.Methods)
             {
                 string owner = method.Owner;
-                if (owner.StartsWith("LuminRoots_", StringComparison.Ordinal))
+                if (owner.StartsWith("Binary_", StringComparison.Ordinal))
                 {
-                    if (!names.ContainsKey(owner))
-                        names.Add(owner, owner.Substring(11) + "Formatter");
-                }
-                else if (owner.StartsWith("Binary_", StringComparison.Ordinal))
-                {
-                    if (!stateNames.TryGetValue(owner, out string? state))
+                    if (stateOwners.Add(owner))
                     {
                         for (int separator = owner.IndexOf('_', 7); separator >= 0; separator = owner.IndexOf('_', separator + 1))
                         {
                             string suffix = owner.Substring(separator + 1);
                             if (rootSet.Contains(suffix))
                             {
-                                state = suffix + "State";
+                                names.Add(owner, suffix + "State");
                                 break;
                             }
                         }
-                        stateNames.Add(owner, state ?? string.Empty);
-                        if (state != null)
-                            names.Add(owner, state);
                     }
                 }
-                else if (owner != "LuminPackSerializer")
+                else if (owner != "LuminPackSerializer" && !owner.StartsWith("LuminRoots_", StringComparison.Ordinal))
                     continue;
                 OperationKey key = Key(owner, method.Name, method.Generics.Length, method.Json);
                 if (catalog.TryGetValue(key, out Operation? duplicate))
