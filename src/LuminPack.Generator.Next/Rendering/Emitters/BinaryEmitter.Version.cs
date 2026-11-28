@@ -519,12 +519,20 @@ internal static partial class BinaryEmitter
     private static void VersionSchemaClass(PayloadRenderModel model, CodeWriter w, bool reads)
     {
         var schema = model.Version;
+        bool mixedContracts = schema.Dynamic && Array.IndexOf(schema.RuntimeContracts, false) >= 0;
+        static string RuntimeField(int index) => "RuntimeField" + VersionNumber(index);
         w.Line("internal static class " + schema.Name);
         if (model.TypeConstraintText.Length != 0)
             w.Indented(() => w.Line(model.TypeConstraintText));
         w.Open();
         if (schema.Dynamic)
         {
+            // Construct only the metadata needed for closed generic descriptors before initializing their bytes.
+            if (mixedContracts)
+                for (int index = 0; index < schema.RuntimeContracts.Length; index++)
+                    if (schema.RuntimeContracts[index])
+                        w.Line("private static readonly " + VersionCore + "LuminPackVersionField " + RuntimeField(index) +
+                            " = " + schema.FieldEntries[index] + ";");
             w.Line("private static readonly byte[] DescriptorBytes = CreateDescriptors();");
             w.Line("internal static global::System.ReadOnlySpan<byte> Descriptors => DescriptorBytes;");
             w.Line("internal static readonly ulong Schema = " + VersionCore + "LuminPackVersionRecord.ComputeSchema(Descriptors);");
@@ -536,8 +544,10 @@ internal static partial class BinaryEmitter
             {
                 string descriptor = VersionDescriptor(schema.Descriptors[index]);
                 if (schema.RuntimeContracts[index])
-                    descriptor = "Legacy.Fields[" + VersionNumber(index) + "].Describe(" +
-                        VersionKey(schema.NameKeys[index][0]) + ", " + VersionNumber(schema.Width(index)) + ")";
+                {
+                    string field = mixedContracts ? RuntimeField(index) : "Legacy.Fields[" + VersionNumber(index) + "]";
+                    descriptor = field + ".Describe(" + VersionKey(schema.NameKeys[index][0]) + ", " + VersionNumber(schema.Width(index)) + ")";
+                }
                 w.Line("global::System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(global::System.MemoryExtensions.AsSpan(bytes, " +
                     VersionNumber(index * 8) + "), " + descriptor + ");");
             }
@@ -601,15 +611,15 @@ internal static partial class BinaryEmitter
                 w.Line("internal " + schema.TempTypes[index] + " F" + VersionNumber(index) + ";");
             w.Close();
         }
-        if (reads || schema.Dynamic)
+        if (reads || (schema.Dynamic && !mixedContracts))
         {
             w.Blank();
             w.Line("internal static class Legacy");
             w.Open();
             w.Line("internal static readonly " + VersionCore + "LuminPackVersionField[] Fields = new " + VersionCore + "LuminPackVersionField[]");
             w.Open();
-            foreach (string entry in schema.FieldEntries)
-                w.Line(entry);
+            for (int index = 0; index < schema.FieldEntries.Length; index++)
+                w.Line((mixedContracts && schema.RuntimeContracts[index] ? RuntimeField(index) : schema.FieldEntries[index]) + ",");
             w.Close(";");
             w.Close();
         }

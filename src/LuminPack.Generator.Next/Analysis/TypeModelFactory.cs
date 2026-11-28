@@ -3358,7 +3358,7 @@ internal static partial class TypeModelFactory
                 }
                 entries[index] = "new global::LuminPack.Core.LuminPackVersionField(" + VersionLiteral(serialized) + ", " +
                     aliasExpression + ", typeof(" +
-                    memberType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + "), " + VersionLiteral(representation) + "),";
+                    memberType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + "), " + VersionLiteral(representation) + ")";
                 var local = locals.FirstOrDefault(candidate => candidate.Name == members[index].Name);
                 if (local.Name == null)
                 {

@@ -25,7 +25,7 @@ internal static class SerializerNamedVersionRegression
             namespace VersionModels;
             [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)] public class Child { CHILD }
             [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)] public class Root { ROOT }
-            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)] public class Envelope<T> { public T Value; }
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)] public class Envelope<T> { public T Value; public int Sequence; }
             [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)] public class TypeShapes
             {
                 public Guid Id; public DateTime Date; public DateTimeOffset Offset; public TimeSpan Duration;
@@ -35,6 +35,7 @@ internal static class SerializerNamedVersionRegression
             }
             public static class Entry
             {
+                public static void WriteEnvelope<T>(ref global::LuminPack.Core.LuminPackWriter writer, Envelope<T> value) => writer.Write(in value);
                 public static byte[] WriteShapes() => LuminPackSerializer.Serialize(new TypeShapes());
                 public static byte[] Write() => LuminPackSerializer.Serialize(new Envelope<Root> { Value = new Root
                 {
@@ -130,6 +131,12 @@ internal static class SerializerNamedVersionRegression
     private static void VerifyGeneratedDescriptors(GeneratorDriver driver)
     {
         var sources = driver.GetRunResult().Results.SelectMany(result => result.GeneratedSources).ToArray();
+        var envelopeTables = sources.SelectMany(source => source.SyntaxTree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>())
+            .Where(type => type.Identifier.ValueText.Contains("Envelope", StringComparison.Ordinal) && type.TypeParameterList != null)
+            .SelectMany(type => type.Members.OfType<MethodDeclarationSyntax>())
+            .Where(method => method.Identifier.ValueText == "CreateDescriptors").ToArray();
+        Require(envelopeTables.Length != 0 && envelopeTables.All(method => !method.ToString().Contains("Legacy.Fields", StringComparison.Ordinal)),
+            "A mixed generic envelope initialized the complete legacy field table for a current descriptor.");
         string[] versioned = sources.SelectMany(source => source.SyntaxTree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>())
             .Select(method => method.ToString()).Where(method => method.Contains("ReadVersionRecord", StringComparison.Ordinal) ||
                 method.Contains("WriteVersionRecord", StringComparison.Ordinal)).ToArray();
