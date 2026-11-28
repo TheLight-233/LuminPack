@@ -99,7 +99,92 @@ internal static class SerializerDeclarationBoundaryRegression
                 throw new InvalidOperationException("Missing formatter for " + supported + ".");
         VerifyKeywordIdentifiers(references, parse);
         VerifyFileLocalCalls(references, parse);
+        VerifyReadOnlyReferenceCompatibility(references);
         Console.WriteLine("Passed declaration diagnostics and supported constructor, callback and pool signatures.");
+    }
+
+    /// <summary>Compiles generated layout views against the modern framework's read-only references in C# 11 and 13.</summary>
+    /// <param name="references">The modern framework and Core references.</param>
+    private static void VerifyReadOnlyReferenceCompatibility(MetadataReference[] references)
+    {
+        const string source = """
+            using System;
+            using System.Collections;
+            using System.Runtime.InteropServices;
+            using LuminPack;
+            using LuminPack.Attribute;
+            using LuminPack.Option;
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
+            public sealed class Payload
+            {
+                [LuminPackOldName("Unsafe.AsRef(in name)")]
+                public long Score { get; private set; } = 31;
+                public PackedCell? Optional;
+            }
+
+            [LuminPackable, LuminPackOption(StructLayout = LuminPackStructLayout.Packed)]
+            [StructLayout(LayoutKind.Explicit, Size = 16)]
+            public struct PackedCell
+            {
+                [FieldOffset(0)] public byte Kind;
+                [FieldOffset(8), LuminPackInclude] private readonly long _value;
+                public PackedCell(byte kind, long _value) { Kind = kind; this._value = _value; }
+                public long Value => _value;
+            }
+
+            public static class Entry
+            {
+                public static string Check()
+                {
+                    var value = new Payload { Optional = new PackedCell(5, 37) };
+                    byte[] bytes = LuminPackSerializer.Serialize(value);
+                    string json = LuminPackSerializer.SerializeJson(value);
+                    string aliased = json.Replace("\"Score\"", "\"Unsafe.AsRef(in name)\"", StringComparison.Ordinal);
+                    CheckValue(LuminPackSerializer.Deserialize<Payload>(bytes));
+                    CheckValue(LuminPackSerializer.DeserializeJson<Payload>(aliased));
+                    byte[] packed = LuminPackSerializer.Serialize(value.Optional);
+                    if (LuminPackSerializer.Deserialize<PackedCell?>(packed).GetValueOrDefault().Value != 37)
+                        throw new InvalidOperationException("The nullable payload address changed.");
+                    var bits = new BitArray(new[] { true, false });
+                    if (!LuminPackSerializer.Deserialize<BitArray>(LuminPackSerializer.Serialize(bits))[0])
+                        throw new InvalidOperationException("The conditional formatter path changed.");
+                    return Convert.ToHexString(bytes) + json + Convert.ToHexString(packed);
+                }
+
+                private static void CheckValue(Payload actual)
+                {
+                    if (actual.Score != 31 || actual.Optional is not { Kind: 5, Value: 37 })
+                        throw new InvalidOperationException("The mirror or former JSON name changed.");
+                }
+            }
+            """;
+        string? previous = null;
+        foreach (var language in new[] { LanguageVersion.CSharp11, LanguageVersion.CSharp13 })
+        {
+            var parse = new CSharpParseOptions(language,
+                preprocessorSymbols: ["NET8_0_OR_GREATER", "NET9_0_OR_GREATER", "NET10_0_OR_GREATER", "NET11_0_OR_GREATER"])
+                .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
+            var tree = CSharpSyntaxTree.ParseText(source, parse, "LayoutReferences.cs");
+            var input = TestCompilation.Create("LayoutReferences" + language, [tree], references,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
+            var driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse)
+                .RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
+            using var image = new MemoryStream();
+            var emitted = output.Emit(image);
+            var errors = emitted.Diagnostics.Concat(diagnostics).Where(item => item.Severity == DiagnosticSeverity.Error).ToArray();
+            if (errors.Length != 0 || driver.GetRunResult().Results.Any(result => result.Exception != null))
+                throw new InvalidOperationException(string.Join(Environment.NewLine, errors.Select(item => item.ToString())));
+            bool bridge = language == LanguageVersion.CSharp11;
+            var sources = driver.GetRunResult().Results.SelectMany(result => result.GeneratedSources).Select(file => file.SourceText.ToString()).ToArray();
+            if (sources.Any(text => text.Contains("LuminPackMarshal.AsRef(", StringComparison.Ordinal)) != bridge ||
+                sources.Any(text => text.Contains("LuminPackMarshal.GetNullableValueRef(", StringComparison.Ordinal)) != bridge)
+                throw new InvalidOperationException("Read-only references selected the wrong language path.");
+            var observed = (string)System.Reflection.Assembly.Load(image.ToArray()).GetType("Entry")!.GetMethod("Check")!.Invoke(null, null)!;
+            if (previous != null && previous != observed)
+                throw new InvalidOperationException("The C# 11 layout bridge changed the wire bytes.");
+            previous = observed;
+        }
     }
 
     /// <summary>Verifies that facade calls for file-local payloads can use their explicitly registered formatter.</summary>

@@ -21,6 +21,9 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <summary>The C# language version number, such as 1200 for C# 12.</summary>
     internal readonly int CSharpVersion;
 
+    /// <summary>The target's conditional symbols when generated read-only reference calls need Core's C# bridge.</summary>
+    internal readonly string[]? ReadOnlyReferenceBridgeSymbols;
+
     /// <summary>Whether unsafe code is allowed.</summary>
     internal readonly bool Unsafe;
 
@@ -146,6 +149,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <param name="checkCultureInfo">Whether the referenced Core can restrict culture names before resolving them.</param>
     /// <param name="requireCompleteBinaryInput">Whether the assembly requires complete binary document input.</param>
     /// <param name="compressedListReader">Whether the referenced Core exposes the compressed List reader.</param>
+    /// <param name="readOnlyReferenceBridgeSymbols">The conditional symbols if the current references support the C# bridge.</param>
     internal GeneratorOptions(bool net8, int csharpVersion, bool @unsafe, bool unity, RegisterMode registerMode, int availableAliases,
         string assemblyName, bool interceptors, bool ilRewrite = false, bool pointerCursor = false, TypeNameAmbiguities? ambiguousNames = null,
         int formatterInterfaces = 0, bool knownFormatters = false, bool quotedScalarReader = false, bool spanCursor = false,
@@ -154,8 +158,9 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         bool queueRefill = false, bool stackRefill = false, bool readOnlyCollectionRefill = false,
         bool readOnlyDictionaryRefill = false, bool concurrentDictionaryRefill = false, bool concurrentDictionaryRefillCleanup = false,
         bool concurrentStackSeed = false, bool binaryStringPairReader = false, bool framedGroupings = false, bool checkCultureInfo = false,
-        bool requireCompleteBinaryInput = false, bool compressedListReader = false)
+        bool requireCompleteBinaryInput = false, bool compressedListReader = false, string[]? readOnlyReferenceBridgeSymbols = null)
     {
+        ReadOnlyReferenceBridgeSymbols = readOnlyReferenceBridgeSymbols;
         CompressedListReader = compressedListReader;
         RequireCompleteBinaryInput = requireCompleteBinaryInput;
         CheckCultureInfo = checkCultureInfo;
@@ -205,6 +210,9 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         ReadOnlyDictionaryRefill == other.ReadOnlyDictionaryRefill &&
         ConcurrentDictionaryRefill == other.ConcurrentDictionaryRefill && ConcurrentDictionaryRefillCleanup == other.ConcurrentDictionaryRefillCleanup &&
         ConcurrentStackSeed == other.ConcurrentStackSeed &&
+        (ReferenceEquals(ReadOnlyReferenceBridgeSymbols, other.ReadOnlyReferenceBridgeSymbols) ||
+            ReadOnlyReferenceBridgeSymbols != null && other.ReadOnlyReferenceBridgeSymbols != null &&
+            System.Linq.Enumerable.SequenceEqual(ReadOnlyReferenceBridgeSymbols, other.ReadOnlyReferenceBridgeSymbols)) &&
         AmbiguousNames.Equals(other.AmbiguousNames);
 
     /// <inheritdoc/>

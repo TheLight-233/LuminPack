@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace LuminPack.SourceGenerator.Next.Rendering;
 
-/// <summary>Projects generated cursor references onto the selected compatibility asset.</summary>
+/// <summary>Adapts generated cursor and by-reference calls to the selected compatibility asset.</summary>
 internal static class CompatibleCursorProjection
 {
     private const string Unsafe = "global::System.Runtime.CompilerServices.Unsafe";
@@ -34,6 +34,43 @@ internal static class CompatibleCursorProjection
         if (pin)
             projected = new PinnedReaders().Visit(projected);
         return ReferenceEquals(projected, root) ? source : projected.ToFullString();
+    }
+
+    /// <summary>Selects Core's compatible read-only reference signatures without changing cursor or layout code.</summary>
+    /// <param name="source">The generated source.</param>
+    /// <param name="options">The consuming target's conditional compilation options.</param>
+    /// <returns>The source with generated read-only reference calls adapted where needed.</returns>
+    internal static string BridgeReadOnlyReferences(string source, CSharpParseOptions options)
+    {
+        if (source.IndexOf("Unsafe.AsRef(", StringComparison.Ordinal) < 0 &&
+            source.IndexOf("Nullable.GetValueRefOrDefaultRef(", StringComparison.Ordinal) < 0)
+            return source;
+        SyntaxNode root = CSharpSyntaxTree.ParseText(source, options).GetRoot();
+        SyntaxNode projected = new ReadOnlyReferences().Visit(root);
+        return ReferenceEquals(projected, root) ? source : projected.ToFullString();
+    }
+
+    /// <summary>Binds generated calls to Core's equivalent managed-reference operations for older language modes.</summary>
+    private sealed class ReadOnlyReferences : CSharpSyntaxRewriter
+    {
+        private static readonly ExpressionSyntax Bridge = SyntaxFactory.ParseExpression("global::LuminPack.Code.LuminPackMarshal");
+
+        /// <inheritdoc />
+        public override SyntaxNode? VisitInvocationExpression(InvocationExpressionSyntax node)
+        {
+            node = (InvocationExpressionSyntax)base.VisitInvocationExpression(node)!;
+            if (node.Expression is not MemberAccessExpressionSyntax member ||
+                node.ArgumentList.Arguments.Count != 1 || !node.ArgumentList.Arguments[0].RefKindKeyword.IsKind(SyntaxKind.InKeyword))
+                return node;
+
+            string name = member.Name.Identifier.ValueText;
+            if (name == "AsRef" && member.Expression.ToString() is "Unsafe" or Unsafe)
+                return node.WithExpression(member.WithExpression(Bridge.WithTriviaFrom(member.Expression)));
+            if (name == "GetValueRefOrDefaultRef" && member.Expression.ToString() == "global::System.Nullable")
+                return node.WithExpression(member.WithExpression(Bridge.WithTriviaFrom(member.Expression))
+                    .WithName(SyntaxFactory.IdentifierName("GetNullableValueRef").WithTriviaFrom(member.Name)));
+            return node;
+        }
     }
 
     /// <summary>Retains facade signatures during call discovery and defers reader bodies until the Core reference is known.</summary>

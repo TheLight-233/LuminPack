@@ -15,6 +15,7 @@ using LuminPack.SourceGenerator.Next.Rendering.Formatters;
 using LuminPack.SourceGenerator.Next.Rendering.Json;
 using LuminPack.SourceGenerator.Next.Rendering.Union;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace LuminPack.SourceGenerator.Next.Pipeline;
 
@@ -179,15 +180,20 @@ internal static partial class NextPipeline
                 }
                 token.ThrowIfCancellationRequested();
                 _sources = CompactPublication.Create(sources, token, snapshot.Compact);
-                // Adapt cursor expressions to the Core asset selected by the consumer.
-                if (_options.SpanCursor || _options.PointerCursor)
+                // Adapt generated references to the Core asset and language mode selected by the consumer.
+                bool compatibleCursor = _options.SpanCursor || _options.PointerCursor;
+                var referenceOptions = _options.ReadOnlyReferenceBridgeSymbols is { } symbols
+                    ? new CSharpParseOptions(LanguageVersion.Latest, preprocessorSymbols: symbols) : null;
+                if (compatibleCursor || referenceOptions != null)
                 {
                     // Modern compilers check scoped modifiers on the span asset's formatter interfaces.
                     bool preserveScoped = _options.SpanCursor && _options.CSharpVersion >= 1100;
                     for (int index = 0; index < _sources.Length; index++)
                     {
                         GeneratedSource source = _sources[index];
-                        string projected = CompatibleCursorProjection.Apply(source.Text, _options.PointerCursor, preserveScoped);
+                        string projected = compatibleCursor ? CompatibleCursorProjection.Apply(source.Text, _options.PointerCursor, preserveScoped) : source.Text;
+                        if (referenceOptions != null)
+                            projected = CompatibleCursorProjection.BridgeReadOnlyReferences(projected, referenceOptions);
                         if (!ReferenceEquals(projected, source.Text))
                             _sources[index] = new GeneratedSource(source.Hint, projected, source.Kind);
                     }

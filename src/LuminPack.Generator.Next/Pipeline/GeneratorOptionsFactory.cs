@@ -82,7 +82,8 @@ internal static class GeneratorOptionsFactory
         // Without compiler interception, the installed IL rewriter binds the same static entries after compilation.
         bool ilRewrite = !interceptors && symbols.Contains("LUMINPACK_IL_REWRITE");
         var cursor = CursorType(compilation);
-        return new GeneratorOptions(net8, csharp == null ? 0 : (int)csharp.LanguageVersion, csharp?.Options.AllowUnsafe ?? false, unity,
+        int language = csharp == null ? 0 : (int)csharp.LanguageVersion;
+        return new GeneratorOptions(net8, language, csharp?.Options.AllowUnsafe ?? false, unity,
             Registration(compilation), availableAliases: -1, compilation.AssemblyName ?? "Assembly", interceptors || ilRewrite, ilRewrite,
             cursor is IPointerTypeSymbol || cursor == null && !net8, AmbiguousNames(compilation), FormatterInterfaces(compilation),
             compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackKnownFormatters") != null,
@@ -103,7 +104,33 @@ internal static class GeneratorOptionsFactory
             binaryStringPairReader: net8 && !unity && HasBinaryStringPairReader(compilation),
             framedGroupings: AssemblySwitch(compilation, "FramedGroupings"), checkCultureInfo: HasCheckedCultureResolver(compilation),
             requireCompleteBinaryInput: AssemblySwitch(compilation, "RequireCompleteBinaryInput"),
-            compressedListReader: HasCompressedListReader(compilation));
+            compressedListReader: HasCompressedListReader(compilation),
+            readOnlyReferenceBridgeSymbols: language == 1100 && HasReadOnlyReferenceBridge(compilation)
+                ? symbols.OrderBy(symbol => symbol, StringComparer.Ordinal).ToArray() : null);
+    }
+
+    /// <summary>Checks whether Core can bridge the framework's ref-readonly parameters for older compiler modes.</summary>
+    /// <param name="compilation">The compilation binding the framework and Core references.</param>
+    /// <returns>Whether the framework requires the bridge and the expected Core methods are available.</returns>
+    private static bool HasReadOnlyReferenceBridge(Compilation compilation)
+    {
+        // The Roslyn 4.3 build reference does not declare RefKind.RefReadOnlyParameter.
+        var unsafeType = compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe");
+        if (unsafeType?.GetMembers("AsRef").OfType<IMethodSymbol>().Any(method => method.IsStatic && method.Arity == 1 &&
+                method.ReturnsByRef && method.Parameters.Length == 1 && method.Parameters[0].RefKind.ToString() == "RefReadOnlyParameter") != true)
+            return false;
+
+        var marshal = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
+        return marshal?.GetMembers("AsRef").OfType<IMethodSymbol>().Any(method =>
+                BridgeSignature(method) && method.ReturnsByRef && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, method.TypeParameters[0])) == true &&
+            marshal.GetMembers("GetNullableValueRef").OfType<IMethodSymbol>().Any(method =>
+                BridgeSignature(method) && method.ReturnsByRefReadonly && method.TypeParameters[0].HasValueTypeConstraint &&
+                method.Parameters[0].Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable &&
+                SymbolEqualityComparer.Default.Equals(nullable.TypeArguments[0], method.TypeParameters[0]));
+
+        static bool BridgeSignature(IMethodSymbol method) => method.IsStatic && method.Arity == 1 && method.Parameters.Length == 1 &&
+            method.DeclaredAccessibility == Accessibility.Public && method.Parameters[0].RefKind == RefKind.In &&
+            SymbolEqualityComparer.Default.Equals(method.ReturnType, method.TypeParameters[0]);
     }
 
     /// <summary>Checks the optional compressed List reader on the selected Core asset.</summary>

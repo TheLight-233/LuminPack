@@ -1065,6 +1065,24 @@ public static partial class LuminPackMarshal
         return ref Unsafe.As<TForm, TTo>(ref form);
     }
 
+#if NET8_0_OR_GREATER
+    /// <summary>Gets the existing storage address for generated layout views in older C# consumers.</summary>
+    /// <typeparam name="T">The type of the addressed value.</typeparam>
+    /// <param name="value">The value whose storage is addressed.</param>
+    /// <returns>A managed reference to the value's storage.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ref T AsRef<T>(scoped in T value) => ref Unsafe.AsRef(in value);
+
+    /// <summary>Gets the existing nullable payload address for generated layouts in older C# consumers.</summary>
+    /// <typeparam name="T">The nullable value's payload type.</typeparam>
+    /// <param name="value">The nullable storage.</param>
+    /// <returns>A read-only managed reference to the nullable payload.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ref readonly T GetNullableValueRef<T>(in T? value) where T : struct => ref Nullable.GetValueRefOrDefaultRef(in value);
+#endif
+
     /// <summary>Performs the as memory step for the current operation.</summary>
     /// <param name="memory">The memory used by this operation.</param>
     /// <typeparam name="T">The type represented by <c>T</c>.</typeparam>
