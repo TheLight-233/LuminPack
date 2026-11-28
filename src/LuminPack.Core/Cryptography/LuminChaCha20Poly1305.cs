@@ -324,6 +324,20 @@ namespace LuminPack.Cryptography
         /// <returns>The result of the operation.</returns>
         private static async ValueTask<ReadOnlyMemory<byte>> ReadAllAsync(Stream source, CancellationToken cancellationToken)
         {
+            if (!cancellationToken.CanBeCanceled && source is MemoryStream memory &&
+                memory.GetType() == typeof(MemoryStream) && memory.CanRead)
+            {
+                int remaining = (int)(memory.Length - memory.Position);
+                if (remaining <= 0)
+                    return ReadOnlyMemory<byte>.Empty;
+
+                // The exact stream reads synchronously. Take a private snapshot before any
+                // destination write, since the streams can share the same backing storage.
+                byte[] data = new byte[remaining];
+                int count = memory.Read(data, 0, remaining);
+                return data.AsMemory(0, count);
+            }
+
             using var ms = new MemoryStream();
             byte[] buffer = new byte[81920];
             int read;
