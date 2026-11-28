@@ -870,8 +870,7 @@ internal static class JsonEmitter
             w.Line("internal static class Utf8");
             w.Open();
             foreach (var member in members)
-                w.Line("internal static readonly byte[] " + Member(member) + " = new byte[] { " + string.Join(", ", Encoding.UTF8.GetBytes(member.Name)
-                    .Select(item => item.ToString(CultureInfo.InvariantCulture))) + " };");
+                w.Line(Utf8NameTableEntry(Member(member), member.Name, model.Utf8Literals));
             w.Close();
             w.Blank();
             w.Line("internal static class Utf16");
@@ -918,7 +917,7 @@ internal static class JsonEmitter
                 w.Open();
                 foreach (var alias in oldNames)
                     w.Line(utf8
-                        ? "internal static readonly byte[] " + alias.Suffix + " = new byte[] { " + string.Join(", ", Encoding.UTF8.GetBytes(alias.Name)) + " };"
+                        ? Utf8NameTableEntry(alias.Suffix, alias.Name, model.Utf8Literals)
                         : "internal static readonly char[] " + alias.Suffix + " = new char[] { " + string.Join(", ", alias.Name.Select(c => "(char)" + ((int)c).ToString(CultureInfo.InvariantCulture))) + " };");
                 w.Close();
                 if (utf8)
@@ -956,7 +955,7 @@ internal static class JsonEmitter
             utf16Local += "_";
         var body = new List<string>
         {
-            "byte[] " + utf8Local + ";",
+            (model.Utf8Literals ? "global::System.ReadOnlySpan<byte> " : "byte[] ") + utf8Local + ";",
             "char[] " + utf16Local + ";",
             "switch (index)",
             "{",
@@ -977,6 +976,20 @@ internal static class JsonEmitter
         Lines(w, body);
         w.Close();
         w.Suppressed = false;
+    }
+
+    /// <summary>Spells one UTF-8 name constant with the same encoded contents on every target.</summary>
+    /// <param name="field">The generated table member identifier.</param>
+    /// <param name="name">The property name or accepted alias.</param>
+    /// <param name="span">Whether the consumer uses the modern literal representation.</param>
+    /// <returns>The complete declaration of the name.</returns>
+    internal static string Utf8NameTableEntry(string field, string name, bool span)
+    {
+        string declaration = span
+            ? "internal static global::System.ReadOnlySpan<byte> " + field + " =>"
+            : "internal static readonly byte[] " + field + " =";
+        string bytes = string.Join(", ", Encoding.UTF8.GetBytes(name).Select(value => value.ToString(CultureInfo.InvariantCulture)));
+        return declaration + " new byte[] { " + bytes + " };";
     }
 
     /// <summary>Writes a length switch for small tables or sparse length buckets, otherwise a hash switch.</summary>
