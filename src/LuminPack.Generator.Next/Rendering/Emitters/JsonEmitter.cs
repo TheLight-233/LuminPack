@@ -282,13 +282,34 @@ internal static class JsonEmitter
         body.Add("if (!writer.IsFirstElement)");
         body.Add("\twriter.WriteByteRaw<" + Profile + ">((byte)',');");
         body.Add("bool " + isUtf8 + " = default(" + Profile + ").JsonByteCount(1) == 1;");
+        string utf16Heads = null;
+        int utf16Offset = 0;
+        if (!model.Utf8Literals && model.Members.Length != 0)
+        {
+            do
+                utf16Heads = names.Next("utf16Heads");
+            while (model.TypeParameters.Any(parameter => parameter.TrimStart('@') == utf16Heads));
+
+            // The generated offsets cover the exact concatenation of complete property heads.
+            string mergedHeads = string.Concat(Enumerable.Range(0, model.Members.Length).Select(i => Head(model, i)));
+            body.Add("global::System.ReadOnlySpan<char> " + utf16Heads + " = " + isUtf8 +
+                " ? default : global::System.MemoryExtensions.AsSpan(" + SymbolDisplay.FormatLiteral(mergedHeads, true) + ");");
+        }
         byte[] literalBytes = null;
         for (int index = 0; index < model.Members.Length; index++)
         {
             var member = model.Members[index];
             // The braces or comma, quotes and colon add four ASCII code units to the name.
             string head = model.Net8 && member.Name.Length <= MaximumLiteralBytes - 4 ? Head(model, index) : null;
-            string utf8 = helper + ".Utf8Head." + Member(member), utf16 = helper + ".Utf16Head." + Member(member);
+            string utf8 = helper + ".Utf8Head." + Member(member);
+            string utf16 = helper + ".Utf16Head." + Member(member);
+            if (utf16Heads != null)
+            {
+                int length = member.Name.Length + 4;
+                utf16 = utf16Heads + ".Slice(" + utf16Offset.ToString(CultureInfo.InvariantCulture) + ", " +
+                    length.ToString(CultureInfo.InvariantCulture) + ")";
+                utf16Offset += length;
+            }
             body.Add("// Field: " + member.Name);
             string owner = member.Mirrored ? "local" : value;
             ReadOnlySpan<byte> utf8Bytes = EncodeLiteral(head, Encoding.UTF8, ref literalBytes);
@@ -943,19 +964,19 @@ internal static class JsonEmitter
         }
         foreach (bool utf8 in members.Length == 0 ? new bool[0] : new[] { true, false })
         {
+            if (!utf8 && !model.Utf8Literals)
+                continue;
+
             w.Line("internal static class " + (utf8 ? "Utf8Head" : "Utf16Head"));
             w.Open();
             for (int index = 0; index < members.Length; index++)
             {
-                if (!model.Utf8Literals)
+                if (utf8 && !model.Utf8Literals)
                 {
-                    // Without UTF-8 string literals the heads are arrays of the punctuation and the name's units.
+                    // Without UTF-8 string literals the heads are arrays of the punctuation and the name's bytes.
                     string first = index == 0 ? "'{'" : "','";
-                    w.Line(utf8
-                        ? "internal static readonly byte[] " + Member(members[index]) + " = new byte[] { (byte)" + first + ", (byte)'\"', " +
-                            string.Join(", ", Encoding.UTF8.GetBytes(members[index].Name).Select(item => item.ToString(CultureInfo.InvariantCulture))) + ", (byte)'\"', (byte)':' };"
-                        : "internal static readonly char[] " + Member(members[index]) + " = new char[] { (char)" + first + ", (char)'\"', " +
-                            string.Join(", ", members[index].Name.Select(item => "(char)'" + item + "'")) + ", (char)'\"', (char)':' };");
+                    w.Line("internal static readonly byte[] " + Member(members[index]) + " = new byte[] { (byte)" + first + ", (byte)'\"', " +
+                        string.Join(", ", Encoding.UTF8.GetBytes(members[index].Name).Select(item => item.ToString(CultureInfo.InvariantCulture))) + ", (byte)'\"', (byte)':' };");
                     continue;
                 }
                 string literal = SymbolDisplay.FormatLiteral(Head(model, index), true);
