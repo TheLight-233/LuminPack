@@ -45,8 +45,8 @@ public struct LuminPackStreamInput : IDisposable
             // The exact framework stream consumes its known remainder inline.
             useSynchronousMemoryRead = streamType == typeof(MemoryStream) &&
                 !cancellationToken.CanBeCanceled;
-            // Virtual reads still need room to observe EOF without growing a full lease.
-            if (!useSynchronousMemoryRead && capacity < MaxArrayLength)
+            // Allow virtual streams with an uncertain extent to observe EOF without growing a full lease.
+            if (streamType != typeof(MemoryStream) && capacity < MaxArrayLength)
                 capacity++;
 
             // Other implementations can report a length unrelated to what their ReadAsync supplies.
@@ -64,17 +64,23 @@ public struct LuminPackStreamInput : IDisposable
             {
                 if (length == array.Length)
                 {
-                    // Recheck EOF because the stream can grow after its initial length hint.
-                    if (useSynchronousMemoryRead && length < MaxArrayLength && stream.Position >= stream.Length)
-                        break;
                     if (length >= MaxArrayLength)
                         global::LuminPack.Security.LuminPackInputPolicy.CheckInput((long)length + 1, MaxArrayLength);
-                    // Past the first rental, size near a plausible hint to avoid repeated copies of a growing payload.
-                    long nextCapacity = Math.Max((long)length * 2, Math.Min(capacityHint, (long)length * 4 + 1));
-                    byte[] grown = ArrayPool<byte>.Shared.Rent((int)Math.Min(Math.Min(nextCapacity, ceiling), MaxArrayLength));
-                    Buffer.BlockCopy(array, 0, grown, 0, length);
-                    ArrayPool<byte>.Shared.Return(array);
-                    array = grown;
+                    if (stream.GetType() == typeof(MemoryStream) && stream.Position >= stream.Length)
+                    {
+                        // A cancellable read must still observe the token at EOF.
+                        if (useSynchronousMemoryRead)
+                            break;
+                    }
+                    else
+                    {
+                        // Past the first rental, size near a plausible hint to avoid repeated copies of a growing payload.
+                        long nextCapacity = Math.Max((long)length * 2, Math.Min(capacityHint, (long)length * 4 + 1));
+                        byte[] grown = ArrayPool<byte>.Shared.Rent((int)Math.Min(Math.Min(nextCapacity, ceiling), MaxArrayLength));
+                        Buffer.BlockCopy(array, 0, grown, 0, length);
+                        ArrayPool<byte>.Shared.Return(array);
+                        array = grown;
+                    }
                 }
                 int request = (int)Math.Min(array.Length - length, ceiling - length);
                 int read = useSynchronousMemoryRead
