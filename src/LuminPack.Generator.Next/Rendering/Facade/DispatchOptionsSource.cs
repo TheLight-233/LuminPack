@@ -1,3 +1,4 @@
+using System;
 using System.Globalization;
 
 namespace LuminPack.SourceGenerator.Next.Rendering.Facade;
@@ -21,11 +22,47 @@ internal static partial class DispatchOptionsSource
         bool requireCompleteBinaryInput = false)
     {
         string cap = (untrusted ? limit : int.MaxValue).ToString(CultureInfo.InvariantCulture);
-        string check = untrusted ? "                LuminPackInputPolicy.CheckInput(reader.Buffer.Length, " + cap + ");\n" : string.Empty;
-        string source = (registration ? Template : DisabledRegistration.Source).Replace("%PROFILE%", profile).Replace("%ENCODING%", encoding.ToString(CultureInfo.InvariantCulture))
-            .Replace("%CHECK%", check).Replace("%LIMIT%", cap).Replace("%JSON_PROFILE%", jsonProfile ?? profile)
-            .Replace("%COMPLETE_BINARY_INPUT%", requireCompleteBinaryInput ? "true" : "false");
-        return requireCompleteBinaryInput ? source + "\n" + CompleteBinaryInput : source;
+        string template = registration ? Template : DisabledRegistration.Source;
+        string encodingLiteral = encoding.ToString(CultureInfo.InvariantCulture);
+        using var source = new PooledTextBuffer(template.Length);
+        int start = 0;
+        for (int marker = template.IndexOf('%'); marker >= 0; marker = template.IndexOf('%', start))
+        {
+            int end = template.IndexOf('%', marker + 1);
+            if (end < 0)
+                break;
+            source.Append(template, start, marker - start);
+            switch (template.AsSpan(marker + 1, end - marker - 1))
+            {
+                case "PROFILE":
+                    source.Append(profile);
+                    break;
+                case "JSON_PROFILE":
+                    source.Append(jsonProfile ?? profile);
+                    break;
+                case "ENCODING":
+                    source.Append(encodingLiteral);
+                    break;
+                case "CHECK":
+                    if (untrusted)
+                        source.Append("                LuminPackInputPolicy.CheckInput(reader.Buffer.Length, ").Append(cap).Append(");\n");
+                    break;
+                case "LIMIT":
+                    source.Append(cap);
+                    break;
+                case "COMPLETE_BINARY_INPUT":
+                    source.Append(requireCompleteBinaryInput ? "true" : "false");
+                    break;
+                default:
+                    source.Append(template, marker, end - marker + 1);
+                    break;
+            }
+            start = end + 1;
+        }
+        source.Append(template, start, template.Length - start);
+        if (requireCompleteBinaryInput)
+            source.Append('\n').Append(CompleteBinaryInput);
+        return source.ToString();
     }
 
     private const string CompleteBinaryInput = """
