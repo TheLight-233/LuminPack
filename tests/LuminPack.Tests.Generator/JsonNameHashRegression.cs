@@ -59,9 +59,10 @@ internal static class JsonNameHashRegression
         MetadataReference[] references = CompatibilityCompilationReferences.Create();
         string runtime = references.OfType<PortableExecutableReference>().Single(r => Path.GetFileName(r.FilePath) == "LuminPack.Core.dll").FilePath!;
         var parse = new CSharpParseOptions(LanguageVersion.CSharp10).WithPreprocessorSymbols("LUMINPACK_IL_REWRITE");
-        foreach (string shape in new[] { "Sparse", "Widths", "FourPerLength", "FivePerLength", "Encoding", "Dense", "Circle", "Aliases" })
+        foreach (string shape in new[] { "Empty", "CollectionBase", "Sparse", "Widths", "FourPerLength", "FivePerLength", "Encoding", "Dense", "Circle", "Aliases" })
         {
-            string[] names = Enumerable.Range(0, 16).Select(i => shape switch
+            bool noMembers = shape is "Empty" or "CollectionBase";
+            string[] names = Enumerable.Range(0, noMembers ? 0 : 16).Select(i => shape switch
             {
                 "Widths" => "A" + new string('x', i),
                 "Sparse" => "Name" + new string('x', i),
@@ -73,8 +74,9 @@ internal static class JsonNameHashRegression
             var source = new StringBuilder("using LuminPack; using LuminPack.Attribute; using LuminPack.Option;\n");
             source.AppendLine("[assembly: LuminPackGeneratorOptions(LuminPackRegisterMode.Auto, ForceGenerateDeserializeJson = true)]");
             source.AppendLine(shape == "Circle" ? "[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true)]" :
-                shape == "Aliases" ? "[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]" : "[LuminPackable]");
-            source.AppendLine("public partial class Payload {");
+                shape == "Aliases" ? "[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]" :
+                shape == "CollectionBase" ? "[LuminPackable, LuminPackOption(IncludeCollectionBase = true)]" : "[LuminPackable]");
+            source.AppendLine(shape == "CollectionBase" ? "public partial class Payload : System.Collections.Generic.List<int> {" : "public partial class Payload {");
             string alias = new string('a', 257) + "\u540d\u79f0";
             for (int i = 0; i < names.Length; i++)
             {
@@ -87,13 +89,19 @@ internal static class JsonNameHashRegression
             source.AppendLine("}");
             if (shape != "Circle")
             {
-                string json = "{\"unknown\":{\"nested\":[1]}," + string.Join(",", names.Select((name, index) =>
-                    "\"" + (shape == "Aliases" && index == 0 ? alias : index == 1 ? "\\u" + ((int)name[0]).ToString("X4") + name.Substring(1) : name) + "\":\"value" + index + "\"").Reverse()) + "}";
+                var properties = names.Select((name, index) =>
+                    "\"" + (shape == "Aliases" && index == 0 ? alias : index == 1 ? "\\u" + ((int)name[0]).ToString("X4") + name.Substring(1) : name) + "\":\"value" + index + "\"").Reverse();
+                if (shape == "CollectionBase")
+                    properties = properties.Append("\"$items\":[7]");
+                string json = "{" + string.Join(",", properties.Prepend("\"unknown\":{\"nested\":[1]}")) + "}";
                 source.AppendLine("public static class Entry { public static void Main() => Exercise(); public static bool Exercise() {");
                 source.AppendLine("string json = " + SymbolDisplay.FormatLiteral(json, true) + ";");
                 foreach (string encoding in new[] { "Utf8", "Utf16" })
                 {
                     source.AppendLine("var result" + encoding + " = LuminPackSerializer.DeserializeJson<Payload, LuminPack" + encoding + "LengthOptions>(json);");
+                    if (noMembers)
+                        source.AppendLine(shape == "CollectionBase" ? "if (result" + encoding + ".Count != 1 || result" + encoding + "[0] != 7) return false;" :
+                            "if (result" + encoding + " is null) return false;");
                     for (int i = 0; i < names.Length; i++)
                         source.AppendLine("if (result" + encoding + "." + names[i] + " != \"value" + i + "\") return false;");
                 }
@@ -111,12 +119,12 @@ internal static class JsonNameHashRegression
                 .Where(m => m.Identifier.ValueText.StartsWith("GetJsonPropertyIndex", StringComparison.Ordinal)).ToArray();
             bool hash8 = UsesReferenceHash(lookups.Single(m => m.Identifier.ValueText == "GetJsonPropertyIndexUtf8"));
             bool hash16 = UsesReferenceHash(lookups.Single(m => m.Identifier.ValueText == "GetJsonPropertyIndexUtf16"));
-            Require(hash8 == (shape is not ("Sparse" or "Widths" or "FourPerLength" or "Encoding")), "UTF-8 dispatch " + assemblyName, names.Length, 0);
-            Require(hash16 == (shape is not ("Sparse" or "Widths" or "FourPerLength")), "UTF-16 dispatch " + assemblyName, names.Length, 0);
+            Require(hash8 == (!noMembers && shape is not ("Sparse" or "Widths" or "FourPerLength" or "Encoding")), "UTF-8 dispatch " + assemblyName, names.Length, 0);
+            Require(hash16 == (!noMembers && shape is not ("Sparse" or "Widths" or "FourPerLength")), "UTF-16 dispatch " + assemblyName, names.Length, 0);
             using var pe = new MemoryStream();
             using var pdb = new MemoryStream();
             var result = output.Emit(pe, pdb, options: new EmitOptions(debugInformationFormat: DebugInformationFormat.PortablePdb));
-            if (!result.Success)
+            if (!result.Success || result.Diagnostics.Any(diagnostic => diagnostic.Id == "CS1522"))
                 throw new InvalidOperationException(assemblyName + ": " + string.Join("\n", result.Diagnostics));
             byte[] image = pe.ToArray();
             var rewritten = StaticCallAssembly.Rewrite(image, pdb.ToArray(), references.OfType<PortableExecutableReference>().Select(r => r.FilePath!).ToArray());

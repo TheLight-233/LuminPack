@@ -1068,62 +1068,51 @@ internal static class JsonEmitter
     /// <param name="utf8">Whether to enable utf8 for this operation.</param>
     private static void Lookup(PayloadRenderModel model, CodeWriter w, bool utf8)
     {
+        if (w.Suppressed)
+            return;
+
         var members = model.Members;
-        // Former names follow the members as extra candidates of the same lookup.
-        var candidates = members.Select((member, index) => (Name: member.Name, Index: index, Table: (utf8 ? "Utf8." : "Utf16.") + Member(member)))
-            .Concat(OldNames(model).Select(alias => (alias.Name, alias.Index, Table: "LuminPackOldNames." + (utf8 ? "Utf8." : "Utf16.") + alias.Suffix))).ToArray();
-        bool small = candidates.Length <= 8 || JsonNameDispatch.HasSmallBuckets(
-            candidates.Select(item => utf8 ? Encoding.UTF8.GetByteCount(item.Name) : item.Name.Length));
         string element = utf8 ? "byte" : "char";
         w.Line("internal static int GetJsonPropertyIndex" + (utf8 ? "Utf8" : "Utf16") + "(global::System.ReadOnlySpan<" + element + "> name)");
-        var body = new List<string>();
+        w.Open();
         if (model.CollectionBase != null)
         {
             const string items = "$items";
-            body.Add("if (name.Length == " + items.Length.ToString(CultureInfo.InvariantCulture) + " && " +
+            w.Line("if (name.Length == " + items.Length.ToString(CultureInfo.InvariantCulture) + " && " +
                 string.Join(" && ", items.Select((unit, index) => "name[" + index.ToString(CultureInfo.InvariantCulture) + "] == " +
                     (utf8 ? "(byte)" : string.Empty) + "'" + unit + "'")) + ")");
-            body.Add("\treturn " + members.Length.ToString(CultureInfo.InvariantCulture) + ";");
+            w.IndentedLine("return " + members.Length.ToString(CultureInfo.InvariantCulture) + ";");
         }
-        body.Add(small ? "switch (name.Length)" : "switch (" + JsonNameDispatch.HashExpression(utf8) + ")");
-        body.Add("{");
-        var groups = candidates.Select(item => (item.Name, item.Index, item.Table, Bytes: Encoding.UTF8.GetBytes(item.Name)))
-            .GroupBy(item => small ? (ulong)(utf8 ? item.Bytes.Length : item.Name.Length)
-                : utf8 ? JsonNames.ComputeUtf8BytesHash(item.Bytes) : JsonNames.ComputeUtf16Hash(item.Name));
-        foreach (var group in groups)
+        if (members.Length != 0)
         {
-            body.Add("case " + group.Key.ToString(CultureInfo.InvariantCulture) + (small ? ":" : "UL:"));
-            foreach (var item in group)
+            // Former names follow the members as extra candidates of the same lookup.
+            var candidates = members.Select((member, index) => (Name: member.Name, Index: index, Table: (utf8 ? "Utf8." : "Utf16.") + Member(member)))
+                .Concat(OldNames(model).Select(alias => (alias.Name, alias.Index, Table: "LuminPackOldNames." + (utf8 ? "Utf8." : "Utf16.") + alias.Suffix))).ToArray();
+            bool small = candidates.Length <= 8 || JsonNameDispatch.HasSmallBuckets(
+                candidates.Select(item => utf8 ? Encoding.UTF8.GetByteCount(item.Name) : item.Name.Length));
+            var groups = candidates.Select(item => (item.Name, item.Index, item.Table, Bytes: Encoding.UTF8.GetBytes(item.Name)))
+                .GroupBy(item => small ? (ulong)(utf8 ? item.Bytes.Length : item.Name.Length)
+                    : utf8 ? JsonNames.ComputeUtf8BytesHash(item.Bytes) : JsonNames.ComputeUtf16Hash(item.Name));
+            w.Line(small ? "switch (name.Length)" : "switch (" + JsonNameDispatch.HashExpression(utf8) + ")");
+            w.Open();
+            foreach (var group in groups)
             {
-                string condition = JsonNameComparison.Condition(utf8, item.Name, item.Bytes, item.Table);
-                string index = item.Index.ToString(CultureInfo.InvariantCulture);
-                body.Add("\tif (" + condition + ")");
-                body.Add("\t\treturn " + index + ";");
+                w.Line("case " + group.Key.ToString(CultureInfo.InvariantCulture) + (small ? ":" : "UL:"));
+                w.Indented(() =>
+                {
+                    foreach (var item in group)
+                    {
+                        string condition = JsonNameComparison.Condition(utf8, item.Name, item.Bytes, item.Table);
+                        w.Line("if (" + condition + ")");
+                        w.IndentedLine("return " + item.Index.ToString(CultureInfo.InvariantCulture) + ";");
+                    }
+                    w.Line("break;");
+                });
             }
-            body.Add("\tbreak;");
+            w.Close();
+            w.Blank();
         }
-        body.Add("}");
-        body.Add("");
-        body.Add("return -1;");
-        w.Open();
-        foreach (string line in body)
-        {
-            int tabs = 0;
-            while (tabs < line.Length && line[tabs] == '\t')
-                tabs++;
-            if (line.Length == 0)
-                w.Blank();
-            else if (line == "{")
-                w.Open();
-            else if (line == "}")
-                w.Close();
-            else if (tabs == 0)
-                w.Line(line);
-            else if (tabs == 1)
-                w.Indented(() => w.Line(line.Substring(1)));
-            else
-                w.Indented(() => w.Indented(() => w.Line(line.Substring(2))));
-        }
+        w.Line("return -1;");
         w.Close();
     }
 }
