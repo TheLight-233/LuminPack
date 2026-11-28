@@ -21,7 +21,8 @@ public static partial class LuminPackMarshal
     {
         if (set.GetType() != typeof(HashSet<string>) || !writer.UsesUtf16LengthRecords<TOptions>())
             return false;
-        if (!TryWriteDenseStringSet<TOptions>(ref writer, set))
+        int count = set.Count;
+        if (IntPtr.Size != 8 || count < 16 || !TryWriteDenseStringSet<TOptions>(ref writer, set, count))
             WriteEnumeratedStringSet<TOptions>(ref writer, set);
         return true;
     }
@@ -30,14 +31,13 @@ public static partial class LuminPackMarshal
     /// <typeparam name="TOptions">The built-in UTF-16 length profile.</typeparam>
     /// <param name="writer">The output state before the header.</param>
     /// <param name="set">The exact framework set.</param>
+    /// <param name="count">The captured element count used to validate the entry range.</param>
     /// <returns>Whether the dense layout and entry range were proved and written.</returns>
     [MethodImpl(global::LuminPack.Utility.LuminPackJit.Optimized)]
-    private static bool TryWriteDenseStringSet<TOptions>(ref LuminPackWriter writer, HashSet<string?> set)
+    private static bool TryWriteDenseStringSet<TOptions>(ref LuminPackWriter writer, HashSet<string?> set, int count)
         where TOptions : struct, ILuminPackOptions
     {
-        int count = set.Count;
-        if (IntPtr.Size != 8 || count < 16 ||
-            (LuminCollectionLayouts.HashSetLayout.Count | LuminCollectionLayouts.HashSetLayout.FreeCount | LuminCollectionLayouts.HashSetLayout.Version) < 0 ||
+        if ((LuminCollectionLayouts.HashSetLayout.Count | LuminCollectionLayouts.HashSetLayout.FreeCount | LuminCollectionLayouts.HashSetLayout.Version) < 0 ||
             !HashSetView<string?>.Recognized)
             return false;
         var view = new HashSetView<string?>(set);
