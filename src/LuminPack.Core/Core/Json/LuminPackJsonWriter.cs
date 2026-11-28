@@ -239,7 +239,12 @@ namespace LuminPack.Core
             if (Output is null)
                 LuminPackExceptionHelper.ThrowInvalidOperationException("This JSON writer has no external output");
             int count = Position;
+#if NET8_0_OR_GREATER
+            if (!Buffer.Slice(0, count).IsEmpty)
+                Output.Advance(count);
+#else
             CommitOutput(Output, Buffer.Slice(0, count));
+#endif
             CommittedBytes += count;
             Dispose();
             Buffer = default;
@@ -301,10 +306,19 @@ namespace LuminPack.Core
             Span<byte> buffer;
             if (Output is not null)
             {
-#if !NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
+                int completed = Buffer.Slice(0, position).Length;
+                // An acquired chunk is committed, possibly empty, before the next one is requested.
+                if (Buffer.Length != 0)
+                    Output.Advance(completed);
+                int sizeHint = Math.Max(4096, count);
+                buffer = Output.GetSpan(sizeHint);
+                if (buffer.Length < sizeHint)
+                    LuminPackExceptionHelper.ThrowInvalidOperationException("IBufferWriter returned a span smaller than sizeHint");
+#else
                 Owner ??= LuminBufferWriterPool.Rent();
+                buffer = GrowOutput(Output, Owner, Buffer.Slice(0, position), count);
 #endif
-                buffer = GrowOutput(Output, Owner, Buffer.Slice(0, position), Buffer.Length != 0, count);
                 CommittedBytes += position;
                 position = 0;
             }
@@ -327,42 +341,28 @@ namespace LuminPack.Core
             return owner.GetFullSpan();
         }
 
-        /// <summary>Commits one chunk and acquires the next without exposing the writer's address.</summary>
+#if !NET8_0_OR_GREATER
+        /// <summary>Commits one staged chunk and grows the stationary storage.</summary>
         /// <param name = "output">The external managed destination.</param>
         /// <param name = "owner">The compatibility target's stationary staging lease.</param>
         /// <param name = "payload">The completed bytes of the previous chunk.</param>
-        /// <param name = "acquired">Whether the previous chunk was obtained from the external writer and not yet committed.</param>
         /// <param name = "required">The next complete dynamic write capacity.</param>
-        /// <returns>The next tracked or stationary chunk.</returns>
+        /// <returns>The next stationary chunk.</returns>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Span<byte> GrowOutput(IBufferWriter<byte> output, LuminBufferWriter? owner, ReadOnlySpan<byte> payload, bool acquired, int required)
+        private static Span<byte> GrowOutput(IBufferWriter<byte> output, LuminBufferWriter? owner, ReadOnlySpan<byte> payload, int required)
         {
             int sizeHint = Math.Max(4096, required);
-#if NET8_0_OR_GREATER
-            // An acquired chunk is committed, possibly empty, before the next one is requested.
-            if (acquired)
-                output.Advance(payload.Length);
-            var span = output.GetSpan(sizeHint);
-            if (span.Length < sizeHint)
-                LuminPackExceptionHelper.ThrowInvalidOperationException("IBufferWriter returned a span smaller than sizeHint");
-            return span;
-#else
             CommitOutput(output, payload);
             owner!.EnsureCapacity(sizeHint);
             return owner.GetFullSpan().Slice(0, sizeHint);
-#endif
         }
 
-        /// <summary>Publishes a complete tracked or stationary chunk through the external writer contract.</summary>
+        /// <summary>Publishes a complete stationary chunk through the external writer contract.</summary>
         /// <param name = "output">The destination receiving the completed bytes.</param>
         /// <param name = "payload">The current completed chunk.</param>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void CommitOutput(IBufferWriter<byte> output, ReadOnlySpan<byte> payload)
         {
-#if NET8_0_OR_GREATER
-            if (!payload.IsEmpty)
-                output.Advance(payload.Length);
-#else
             while (!payload.IsEmpty)
             {
                 int count = Math.Min(4096, payload.Length);
@@ -373,8 +373,8 @@ namespace LuminPack.Core
                 output.Advance(count);
                 payload = payload.Slice(count);
             }
-#endif
         }
+#endif
 
         /// <summary>Updates the span used by the current operation.</summary>
         /// <param name = "span">The buffer used by this operation.</param>
