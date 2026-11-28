@@ -9,6 +9,26 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Emitters;
 
 internal static partial class BinaryEmitter
 {
+    /// <summary>Shares the cold slot delegate among writer-only version owners in one assembly.</summary>
+    internal const string WriteOnlyVersionSlot = """
+        namespace LuminPack
+        {
+            public static partial class LuminPackSerializer
+            {
+                internal static class VersionWriter
+                {
+                    internal static readonly global::LuminPack.Core.LuminPackVersionSlot Slot = RefuseRead;
+
+                    private static int RefuseRead(uint nameKey, out ulong descriptor)
+                    {
+                        descriptor = 0;
+                        return global::LuminPack.Code.LuminPackExceptionHelper.ThrowInvalidOperationException<int>("The model was generated for writing only.");
+                    }
+                }
+            }
+        }
+        """;
+
     private const string VersionCore = "global::LuminPack.Core.";
 
     /// <summary>Emits the scoped descriptor header and one operation per member.</summary>
@@ -552,8 +572,9 @@ internal static partial class BinaryEmitter
     /// <summary>Emits the descriptor table, slot lookup, staged read state and cold revision-1 schema.</summary>
     /// <param name="model">The version-tolerant payload.</param>
     /// <param name="w">The source writer.</param>
+    /// <param name="writes">Whether the owner retains binary writing.</param>
     /// <param name="reads">Whether compatibility and staging are required.</param>
-    private static void VersionSchemaClass(PayloadRenderModel model, CodeWriter w, bool reads)
+    private static void VersionSchemaClass(PayloadRenderModel model, CodeWriter w, bool writes, bool reads)
     {
         var schema = model.Version;
         bool mixedContracts = schema.Dynamic && Array.IndexOf(schema.RuntimeContracts, false) >= 0;
@@ -609,38 +630,44 @@ internal static partial class BinaryEmitter
                 : "internal static readonly byte[] Descriptors = new byte[] { " + values + " };");
         }
 
-        w.Line("internal static readonly " + VersionCore + "LuminPackVersionMapCache Cache = new " +
-            VersionCore + "LuminPackVersionMapCache(SlotOf);");
-        if (reads && GeneratedVersionPairs.For(model.GlobalName) is { } pair)
-            EmitVersionPairCache(model, w, pair, qualifiedSchema);
-        w.Blank();
-        w.Line("private static int SlotOf(uint nameKey, out ulong descriptor)");
-        w.Open();
-        if (schema.Descriptors.Length == 0)
-        {
-            w.Line("descriptor = 0;");
-            w.Line("return -1;");
-        }
+        if (writes && !reads)
+            w.Line("internal static readonly " + VersionCore + "LuminPackVersionMapCache Cache = new " +
+                VersionCore + "LuminPackVersionMapCache(global::LuminPack.LuminPackSerializer.VersionWriter.Slot);");
         else
         {
-            w.Line("var (slot, typeWidth) = nameKey switch");
+            w.Line("internal static readonly " + VersionCore + "LuminPackVersionMapCache Cache = new " +
+                VersionCore + "LuminPackVersionMapCache(SlotOf);");
+            if (reads && GeneratedVersionPairs.For(model.GlobalName) is { } pair)
+                EmitVersionPairCache(model, w, pair, qualifiedSchema);
+            w.Blank();
+            w.Line("private static int SlotOf(uint nameKey, out ulong descriptor)");
             w.Open();
-            for (int index = 0; index < schema.Descriptors.Length; index++)
+            if (schema.Descriptors.Length == 0)
             {
-                ulong upper = schema.Descriptors[index] & 0xFFFFFFFF00000000UL;
-                string expected = schema.RuntimeContracts[index]
-                    ? "global::System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(Descriptors.Slice(" +
-                        VersionNumber(index * 8) + ")) & 0xFFFFFFFF00000000UL"
-                    : VersionDescriptor(upper);
-                foreach (uint key in schema.NameKeys[index])
-                    w.Line(VersionKey(key) + " => (" + VersionNumber(index) + ", " + expected + "),");
+                w.Line("descriptor = 0;");
+                w.Line("return -1;");
             }
-            w.Line("_ => (-1, 0UL),");
-            w.Close(";");
-            w.Line("descriptor = typeWidth | nameKey;");
-            w.Line("return slot;");
+            else
+            {
+                w.Line("var (slot, typeWidth) = nameKey switch");
+                w.Open();
+                for (int index = 0; index < schema.Descriptors.Length; index++)
+                {
+                    ulong upper = schema.Descriptors[index] & 0xFFFFFFFF00000000UL;
+                    string expected = schema.RuntimeContracts[index]
+                        ? "global::System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(Descriptors.Slice(" +
+                            VersionNumber(index * 8) + ")) & 0xFFFFFFFF00000000UL"
+                        : VersionDescriptor(upper);
+                    foreach (uint key in schema.NameKeys[index])
+                        w.Line(VersionKey(key) + " => (" + VersionNumber(index) + ", " + expected + "),");
+                }
+                w.Line("_ => (-1, 0UL),");
+                w.Close(";");
+                w.Line("descriptor = typeWidth | nameKey;");
+                w.Line("return slot;");
+            }
+            w.Close();
         }
-        w.Close();
 
         if (reads)
         {

@@ -362,7 +362,9 @@ internal static partial class NextPipeline
                     pending.Push(nested);
                 }
         }
-        var helperNames = GeneratedHelperNames.Create(HelperClaims(), options, ref snapshot.DistinctHelperClaims);
+        var helperNames = GeneratedHelperNames.Create(HelperClaims(), options, ref snapshot.DistinctHelperClaims, out bool writerSlot);
+        if (writerSlot)
+            sources.Add(new GeneratedSource("LuminPackGen.VersionWriter.g.cs", BinaryEmitter.WriteOnlyVersionSlot, GenerationKind.Binary));
         bool helperNamesChanged = !GeneratedHelperNames.Same(snapshot.HelperNames, helperNames);
         if (helperNamesChanged)
         {

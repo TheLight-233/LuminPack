@@ -198,7 +198,88 @@ internal static class SerializerGenericVersionPairRegression
             [CSharpSyntaxTree.ParseText(Source, portableParse, "VersionPairPortable.cs")], CompatibilityCompilationReferences.Create(), compiler);
         _ = Verify(CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: portableParse),
             portable, compatible: true, execute: false);
-        Console.WriteLine("Passed exact closed/open generic version wire, interchangeable reads, incremental pair removal and older Core fallback.");
+        VerifyWriteOnly(references, parse);
+        Console.WriteLine("Passed exact closed/open generic version wire, writer-only slots, incremental reader changes and older Core fallback.");
+    }
+
+    /// <summary>Checks shared writer slots, scoped ordinals and restoration of an indirect reader on the retained driver.</summary>
+    /// <param name="references">The reference assemblies and Core.</param>
+    /// <param name="parse">The generator's SDK parser options.</param>
+    private static void VerifyWriteOnly(MetadataReference[] references, CSharpParseOptions parse)
+    {
+        const string write = """
+            public static class Entry
+            {
+                public static void Main() { }
+                private static void Write<T>(ref LuminPackWriter writer, Bundle<T> value) => writer.Write(in value);
+
+                public static byte[] Verify()
+                {
+                    var item = new Bundle<OldSlot> { Id = 17, Payload = new OldSlot { Count = 31 } };
+                    var bytes = new byte[128];
+                    Span<byte> span = bytes;
+                    using var state = new LuminPackWriterOptionalState();
+                    var writer = new LuminPackWriter(ref span, state);
+                    Write(ref writer, item);
+                    int second = writer.Position;
+                    Write(ref writer, item);
+                    if (span[0] != 251 || span[1] >> 4 != 4 || span[second] != 251 || span[second + 1] >> 4 != 5 || span[second + 2] != 0)
+                        throw new InvalidOperationException("The scoped schema lost its ordinal.");
+                    return span.Slice(0, writer.Position).ToArray();
+                }
+            }
+            """;
+        const string read = """
+                public static void VerifyRead(byte[] wire)
+                {
+                    using var state = new LuminPackReaderOptionalState();
+                    ReadOnlySpan<byte> source = wire;
+                    var reader = new LuminPackReader(ref source, state);
+                    Bundle<OldSlot> value = null!;
+                    Read(ref reader, ref value);
+                    var original = value;
+                    Read(ref reader, ref value);
+                    if (!ReferenceEquals(original, value) || value.Id != 17 || value.Payload.Count != 31 || reader.Position != wire.Length)
+                        throw new InvalidOperationException("The indirect reader lost the scoped record.");
+                }
+                private static void Read<T>(ref LuminPackReader reader, ref Bundle<T> item) => reader.Read(ref item);
+
+            """;
+        string source = "using LuminPack.Core; using LuminPack.Option;\n" +
+            Source.Substring(0, Source.IndexOf("public static class Entry", StringComparison.Ordinal)) + write;
+        var tree = CSharpSyntaxTree.ParseText(source, parse, "VersionWriter.cs");
+        var input = CSharpCompilation.Create("VersionWriter", [tree], references,
+            new CSharpCompilationOptions(OutputKind.ConsoleApplication, allowUnsafe: true));
+        var readerTree = CSharpSyntaxTree.ParseText(source.Insert(source.LastIndexOf('}'), read), parse, tree.FilePath);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
+        byte[]? priorWire = null;
+        Verify(input, emitsWriterSlot: true);
+        Verify(input.ReplaceSyntaxTree(tree, readerTree), emitsWriterSlot: false);
+        Verify(input, emitsWriterSlot: true);
+        Verify(input.WithAssemblyName("OtherVersionWriter"), emitsWriterSlot: true);
+
+        void Verify(CSharpCompilation compilation, bool emitsWriterSlot)
+        {
+            driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
+            var shared = output.GetTypeByMetadataName("LuminPack.LuminPackSerializer+VersionWriter");
+            var trees = driver.GetRunResult().GeneratedTrees;
+            int writers = trees.Count(item => item.ToString().Contains("VersionWriter.Slot", StringComparison.Ordinal));
+            int readerSlots = trees.Count(item => item.ToString().Contains("int SlotOf", StringComparison.Ordinal));
+            if (emitsWriterSlot ? shared == null || writers < 2 || readerSlots != 0 : shared != null || writers != 0 || readerSlots < 2)
+                throw new InvalidOperationException("The shared version writer slot disagrees with the inferred binary operations.");
+
+            using var image = new MemoryStream();
+            var emitted = output.Emit(image);
+            if (!emitted.Success)
+                throw new InvalidOperationException(string.Join(Environment.NewLine, emitted.Diagnostics));
+            var entry = Assembly.Load(image.ToArray()).GetType("Entry")!;
+            var wire = (byte[])entry.GetMethod("Verify")!.Invoke(null, null)!;
+            if (priorWire != null && !wire.AsSpan().SequenceEqual(priorWire))
+                throw new InvalidOperationException("Changing the retained operations changed the version record bytes.");
+            priorWire = wire;
+            if (!emitsWriterSlot)
+                entry.GetMethod("VerifyRead")!.Invoke(null, [wire]);
+        }
     }
 
     /// <summary>Checks source selection and executes the fixture's public facade.</summary>

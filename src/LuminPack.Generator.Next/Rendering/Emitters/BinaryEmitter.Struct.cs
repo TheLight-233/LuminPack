@@ -232,7 +232,7 @@ internal static partial class BinaryEmitter
         if (model.Version != null)
         {
             w.Blank();
-            VersionSchemaClass(model, w, reads);
+            VersionSchemaClass(model, w, writes, reads);
         }
         w.Close();
         w.Close();

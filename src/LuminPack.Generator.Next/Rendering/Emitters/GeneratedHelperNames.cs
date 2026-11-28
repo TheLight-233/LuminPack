@@ -18,12 +18,14 @@ internal sealed class GeneratedHelperNames
     /// <param name="payloads">The payloads and their retained operations.</param>
     /// <param name="options">The consuming project's rendering capabilities.</param>
     /// <param name="distinctClaims">The preceding set of claims whose legacy names were all distinct.</param>
+    /// <param name="writerSlot">Whether a retained writer has no binary read operation.</param>
     /// <returns>The replacement names, or null when all helpers can keep their original names.</returns>
     internal static GeneratedHelperNames? Create(IEnumerable<(TypeModel Model, GeneratedOperations Operations)> payloads,
-        GeneratorOptions options, ref IReadOnlyList<ClaimSignature>? distinctClaims)
+        GeneratorOptions options, ref IReadOnlyList<ClaimSignature>? distinctClaims, out bool writerSlot)
     {
-        if (distinctClaims != null && SameClaims(payloads, distinctClaims))
+        if (distinctClaims != null && SameClaims(payloads, distinctClaims, out writerSlot))
             return null;
+        writerSlot = false;
         List<ClaimSignature>? checkedClaims = new();
         var claimed = new Dictionary<(string Name, int Arity), ((string Payload, string Original) Identity, TypeModel Model)>();
         Dictionary<(string Payload, string Original), (string Name, int Arity)>? conflicts = null;
@@ -31,6 +33,7 @@ internal sealed class GeneratedHelperNames
         {
             if (!ClaimSignature.TryCreate(model, operations, out var signature))
                 continue;
+            writerSlot |= signature.NeedsWriterSlot(operations);
             checkedClaims?.Add(signature);
             string payload = signature.Identity.GlobalName;
             if (signature.JsonArity >= 0)
@@ -98,15 +101,18 @@ internal sealed class GeneratedHelperNames
     /// <summary>Checks whether the declarations would claim the same names as in the preceding publication.</summary>
     /// <param name="payloads">The compiler-independent models and retained operations.</param>
     /// <param name="prior">The preceding ordered claims with distinct names.</param>
+    /// <param name="writerSlot">Whether a current writer has no binary read operation.</param>
     /// <returns>Whether the previous check for distinct names still applies.</returns>
     private static bool SameClaims(IEnumerable<(TypeModel Model, GeneratedOperations Operations)> payloads,
-        IReadOnlyList<ClaimSignature> prior)
+        IReadOnlyList<ClaimSignature> prior, out bool writerSlot)
     {
+        writerSlot = false;
         int index = 0;
         foreach (var (model, operations) in payloads)
         {
             if (!ClaimSignature.TryCreate(model, operations, out var current))
                 continue;
+            writerSlot |= current.NeedsWriterSlot(operations);
             if (index >= prior.Count || !prior[index++].Equals(current))
                 return false;
         }
@@ -156,6 +162,12 @@ internal sealed class GeneratedHelperNames
         /// <param name="other">The corresponding claim from the preceding publication.</param>
         /// <returns>Whether the name and arity of each helper are unchanged.</returns>
         internal bool Equals(ClaimSignature other) => JsonArity == other.JsonArity && Schema == other.Schema && Identity.Equals(other.Identity);
+
+        /// <summary>Checks whether the version schema only needs the binary writer's registration owner.</summary>
+        /// <param name="operations">The current operations retained by the payload.</param>
+        /// <returns>True when the slot mapping is unreachable and the existing writer still needs a cache.</returns>
+        internal bool NeedsWriterSlot(GeneratedOperations operations) => Schema != null &&
+            (operations & (GeneratedOperations.BinaryWrite | GeneratedOperations.BinaryRead)) == GeneratedOperations.BinaryWrite;
     }
 
     /// <summary>Checks whether both publications use the same replacement names.</summary>
