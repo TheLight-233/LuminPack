@@ -55,7 +55,7 @@ internal static partial class Program
         CheckRootHint("ListOfStringFormatter", "Write", "NoInlining");
         CheckRootHint("ListOfStringFormatter", "Read", "NoInlining");
         CheckRootHint("SortedSetOfStringFormatter", "Read", "NoInlining");
-        CheckRootHint("IListOfIntFormatter", "Read", null);
+        CheckRootHint("IListOfIntFormatter", "Read", "NoInlining");
         CheckRootHint("IListOfIntFormatter", "Write", "NoInlining");
         VerifyPublicationLayout(formatter.GeneratedSources);
         var plainParse = parse.WithFeatures(Array.Empty<KeyValuePair<string, string>>());
@@ -84,6 +84,10 @@ internal static partial class Program
         Assembly assembly = Assembly.Load(stream.ToArray());
         Check(HasNoInlining("ListOfStringFormatter", "Write") && HasNoInlining("ListOfStringFormatter", "Read") &&
             HasNoInlining("SortedSetOfStringFormatter", "Read"), "Runtime no-inlining flags");
+        const MethodImplAttributes optimizationHints = MethodImplAttributes.NoInlining | MethodImplAttributes.AggressiveInlining |
+            MethodImplAttributes.NoOptimization | MethodImplAttributes.AggressiveOptimization;
+        Check((RootImplementationFlags("IListOfIntFormatter", "Read") & optimizationHints) == MethodImplAttributes.NoInlining,
+            "IList<int> read stays out of its caller and remains eligible for tiering");
         foreach (string owner in new[] { "ConcurrentQueueOfStringFormatter", "ConcurrentStackOfStringFormatter",
                      "ConcurrentBagOfStringFormatter", "ConcurrentDictionaryOfStringAndStringFormatter",
                      "BlockingCollectionOfStringFormatter" })
@@ -113,20 +117,22 @@ internal static partial class Program
         }
         Console.WriteLine("Source shape, compilation, wire profiles, reuse, registration, concurrency and incremental contracts passed.");
         return 0;
-        bool HasNoInlining(string owner, string operation)
+        bool HasNoInlining(string owner, string operation) =>
+            (RootImplementationFlags(owner, operation) & MethodImplAttributes.NoInlining) != 0;
+
+        MethodImplAttributes RootImplementationFlags(string owner, string operation)
         {
             var method = assembly.GetType("LuminPack.LuminPackSerializer+" + owner)!
                 .GetMethod(operation, BindingFlags.Static | BindingFlags.NonPublic)!;
-            return (method.GetMethodImplementationFlags() & MethodImplAttributes.NoInlining) != 0;
+            return method.GetMethodImplementationFlags();
         }
 
-        void CheckRootHint(string owner, string operation, string? hint)
+        void CheckRootHint(string owner, string operation, string hint)
         {
             var method = roots.GetTypeMembers(owner).Single().GetMembers(operation).OfType<IMethodSymbol>().Single();
             var attributes = method.DeclaringSyntaxReferences.Single().GetSyntax() is MethodDeclarationSyntax declaration
                 ? declaration.AttributeLists.ToString() : string.Empty;
-            Check(hint == null ? !attributes.Contains("MethodImpl", StringComparison.Ordinal) :
-                attributes.Contains("MethodImplOptions." + hint, StringComparison.Ordinal), owner + "." + operation + " inlining policy");
+            Check(attributes.Contains("MethodImplOptions." + hint, StringComparison.Ordinal), owner + "." + operation + " inlining policy");
         }
         static string[] Snapshot(GeneratorDriver current) => current.GetRunResult().Results.SelectMany(result => result.GeneratedSources)
             .Select(file => file.HintName + "\n" + file.SourceText).Order(StringComparer.Ordinal).ToArray();
@@ -211,6 +217,9 @@ internal static partial class Program
                     Check(declaration.Members.Count != 0, "No empty extension carrier: " + file.HintName);
             foreach (NamespaceDeclarationSyntax declaration in syntax.DescendantNodes().OfType<NamespaceDeclarationSyntax>())
                 Check(declaration.Members.Count != 0, "No empty payload namespace: " + file.HintName);
+            // Conditional contributions keep their methods in the original preprocessor scope.
+            if (syntax.DescendantTrivia().Any(trivia => trivia.IsKind(SyntaxKind.IfDirectiveTrivia)))
+                continue;
             foreach (MethodDeclarationSyntax method in syntax.DescendantNodes().OfType<MethodDeclarationSyntax>())
             {
                 string name = method.Identifier.ValueText;
