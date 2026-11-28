@@ -643,7 +643,7 @@ namespace LuminPack.Core
                 return;
             }
             var utf8 = ReadStringUtf8<TOptions>();
-            using var buffer = new Utf8TextBuffer(utf8.Length, stackalloc char[256]);
+            using var buffer = new Utf8TextBuffer(utf8.Length, stackalloc char[384]);
             var decoded = buffer.Decode(utf8);
             CompleteValue();
             PopulateStringBuilder(ref value, decoded);

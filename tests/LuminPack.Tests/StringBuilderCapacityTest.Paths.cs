@@ -98,6 +98,9 @@ public partial class StringBuilderCapacityTest
             CheckFreshAllocation<LuminPackUtf8LengthOptions>(text, Encoding.UTF8);
             CheckFreshAllocation<LuminPackUtf16LengthOptions>(text, Encoding.Unicode);
         }
+        // These token byte counts straddle the complete UTF-8 decode's stack limit.
+        CheckFreshAllocation<LuminPackUtf8LengthOptions>(new string('\u4e2d', 128), Encoding.UTF8);
+        CheckFreshAllocation<LuminPackUtf8LengthOptions>(new string('a', 385), Encoding.UTF8);
     }
 
     /// <summary>Compares result allocations with the established BCL string constructor after pool warmup.</summary>
