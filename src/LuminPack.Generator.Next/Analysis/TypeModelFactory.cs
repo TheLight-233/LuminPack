@@ -3022,41 +3022,45 @@ internal static partial class TypeModelFactory
         /// change the record's rendering.</remarks>
         private CallbackModel? SerializationCallbacks(INamedTypeSymbol type, string globalName)
         {
-            var writeBefore = new List<(bool Static, string Call)>();
-            var writeAfter = new List<(bool Static, string Call)>();
-            var readBefore = new List<(bool Static, string Call)>();
-            var readAfter = new List<(bool Static, string Call)>();
+            const int WriteBefore = 0, WriteAfter = 1, ReadBefore = 2, ReadAfter = 3;
+            List<(bool Static, string Call)>?[]? phases = null;
             foreach (INamedTypeSymbol level in Levels(type))
             {
                 bool declared = SymbolEqualityComparer.Default.Equals(type, level);
-                string declaringName = declared ? globalName : level.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-                foreach (IMethodSymbol method in level.GetMembers().OfType<IMethodSymbol>())
+                string? declaringName = declared ? globalName : null;
+                foreach (ISymbol member in level.GetMembers())
                 {
-                    var attributes = method.GetAttributes();
-                    if (attributes.IsEmpty || !Accessible(method))
+                    if (member is not IMethodSymbol method)
                         continue;
-                    string receiver = method.IsStatic ? declaringName + "." : type.IsValueType ? "value." :
-                        declared ? "value?." : "((" + declaringName + "?)value)?.";
-                    var callback = (method.IsStatic, receiver + Identifier(method.Name) + "();");
-                    foreach (AttributeData attribute in attributes)
+                    string? call = null;
+                    foreach (AttributeData attribute in method.GetAttributes())
                     {
                         string? name = attribute.AttributeClass?.Name;
-                        List<(bool Static, string Call)>? phase = name switch
+                        int phase = name switch
                         {
-                            OnSerializingAttribute => writeBefore,
-                            OnSerializedAttribute => writeAfter,
-                            OnDeserializingAttribute => readBefore,
-                            OnDeserializedAttribute => readAfter,
-                            _ => null,
+                            OnSerializingAttribute => WriteBefore,
+                            OnSerializedAttribute => WriteAfter,
+                            OnDeserializingAttribute => ReadBefore,
+                            OnDeserializedAttribute => ReadAfter,
+                            _ => -1,
                         };
-                        if (phase != null && !HasEarlierVirtualCallback(method, name!))
-                            phase.Add(callback);
+                        if (phase < 0 || (call == null && !Accessible(method)) || HasEarlierVirtualCallback(method, name!))
+                            continue;
+
+                        if (call == null)
+                        {
+                            declaringName ??= level.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                            string receiver = method.IsStatic ? declaringName + "." : type.IsValueType ? "value." :
+                                declared ? "value?." : "((" + declaringName + "?)value)?.";
+                            call = receiver + Identifier(method.Name) + "();";
+                        }
+                        phases ??= new List<(bool Static, string Call)>?[4];
+                        (phases[phase] ??= new List<(bool Static, string Call)>()).Add((method.IsStatic, call));
                     }
                 }
             }
-            if (writeBefore.Count == 0 && writeAfter.Count == 0 && readBefore.Count == 0 && readAfter.Count == 0)
-                return null;
-            return new CallbackModel(Ordered(writeBefore), Ordered(writeAfter), Ordered(readBefore), Ordered(readAfter));
+            return phases == null ? null : new CallbackModel(Ordered(phases[WriteBefore]), Ordered(phases[WriteAfter]),
+                Ordered(phases[ReadBefore]), Ordered(phases[ReadAfter]));
 
             bool Accessible(IMethodSymbol method) => ValidCallback(type, method) &&
                 _compilation.IsSymbolAccessibleWithin(method, _compilation.Assembly);
@@ -3070,7 +3074,7 @@ internal static partial class TypeModelFactory
                 return false;
             }
 
-            static string[] Ordered(List<(bool Static, string Call)> phase) =>
+            static string[] Ordered(List<(bool Static, string Call)>? phase) => phase == null ? Array.Empty<string>() :
                 phase.OrderByDescending(callback => callback.Static).Select(callback => callback.Call).ToArray();
         }
 
