@@ -359,8 +359,11 @@ internal static class ContiguousOwnerFile
                 w.Line("return;");
                 w.Close();
                 w.Line("var array = " + Marshal + ".AllocateUninitializedArray<" + t + ">(length);");
+                string firstElement = set.Options?.Net8 == true
+                    ? MemoryMarshal + ".GetArrayDataReference(array)"
+                    : Marshal + ".GetNotNullArrayReference(array)";
                 w.Line("if (length != 0)");
-                w.Line("    reader.Read(ref " + Unsafe + ".As<" + t + ", byte>(ref " + MemoryMarshal + ".GetArrayDataReference(array)), unchecked(length * " +
+                w.Line("    reader.Read(ref " + Unsafe + ".As<" + t + ", byte>(ref " + firstElement + "), unchecked(length * " +
                     Unsafe + ".SizeOf<" + t + ">()));");
                 w.Line("value = new " + model.Type + "(array);");
                 return;

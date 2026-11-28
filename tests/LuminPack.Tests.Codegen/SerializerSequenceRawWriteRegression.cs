@@ -1,8 +1,11 @@
+extern alias ModelBasedAnalyzer;
+
 using System.Reflection;
 using LuminPack.SourceGenerator;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using NextGenerator = ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator;
 
 /// <summary>Protects exact scalar sequence writes without broadening readers or other formatter contracts.</summary>
 internal static class SerializerSequenceRawWriteRegression
@@ -59,7 +62,40 @@ internal static class SerializerSequenceRawWriteRegression
             CheckSelection(driver, scalar: true);
             Execute(output);
         }
+        CheckPortableRead();
         Console.WriteLine("Passed raw sequence write boundaries, exclusions, four tiers and retained/fresh portable edits.");
+    }
+
+    /// <summary>Compiles a raw sequence read against the actual C# 9 portable runtime and reference pack.</summary>
+    private static void CheckPortableRead()
+    {
+        const string source = """
+            using System;
+            using System.Buffers;
+            using LuminPack;
+            using LuminPack.Option;
+
+            public static class PortableSequenceEntry
+            {
+                public static int ReadBinary(ReadOnlySpan<byte> bytes, ref ReadOnlySequence<long> value) =>
+                    LuminPackSerializer.Deserialize(bytes, ref value);
+
+                public static int ReadJson(ReadOnlySpan<byte> bytes, ref ReadOnlySequence<int> value) =>
+                    LuminPackSerializer.DeserializeJson<ReadOnlySequence<int>, LuminPackUtf8LengthOptions>(bytes, ref value);
+            }
+            """;
+        var parse = new CSharpParseOptions(LanguageVersion.CSharp9, preprocessorSymbols: ["NETSTANDARD2_1", "UNITY", "UNITY_2022_3_OR_NEWER"]);
+        var compilation = CSharpCompilation.Create("PortableRawSequenceRead", [CSharpSyntaxTree.ParseText(source, parse)],
+            CompatibilityCompilationReferences.Create(), new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
+        var driver = CSharpGeneratorDriver.Create([new NextGenerator().AsSourceGenerator()], parseOptions: parse)
+            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
+        using var image = new MemoryStream();
+        var emitted = output.Emit(image);
+        var errors = diagnostics.Concat(emitted.Diagnostics).Where(item => item.Severity == DiagnosticSeverity.Error);
+        Require(emitted.Success && !errors.Any(), string.Join(Environment.NewLine, errors));
+        Require(Trees(driver).Any(text => text.Contains(".GetNotNullArrayReference(array)", StringComparison.Ordinal)),
+            "The portable raw sequence reader must keep its bulk copy through the existing runtime helper.");
+        Console.WriteLine("Passed C# 9 binary and JSON raw sequence reads against the real netstandard2.1 references.");
     }
 
     /// <summary>Checks segment bulk writes and the separate allocating-write qualification.</summary>
