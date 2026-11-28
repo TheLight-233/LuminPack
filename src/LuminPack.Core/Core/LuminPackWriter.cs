@@ -191,12 +191,7 @@ namespace LuminPack.Core
         public LuminPackWriterOptionalState OptionState
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get
-            {
-                if (Options is null)
-                    Options = CreateReferenceState();
-                return Options;
-            }
+            get => Options ?? (Options = CreateReferenceState());
         }
 
         /// <summary>Creates reference storage outside the hot cursor operation.</summary>
