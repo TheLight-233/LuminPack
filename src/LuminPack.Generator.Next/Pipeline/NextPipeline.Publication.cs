@@ -81,7 +81,7 @@ internal static partial class NextPipeline
     /// <returns>The facade for discovery and the separate compatibility reader bodies.</returns>
     private static (SourceText Declarations, string Readers) FacadeForTarget(string text)
     {
-        var portable = CompatibleCursorProjection.SplitFacade(ScopedModifier.Replace(text, string.Empty));
+        var portable = CompatibleCursorProjection.SplitFacade(CompatibleCursorProjection.RemoveScopedModifiers(text));
         return (SourceText.From("#if NET8_0_OR_GREATER\n" + text + "\n#else\n" + portable.Declarations + "\n#endif\n", Encoding.UTF8), portable.Readers);
     }
 
@@ -90,12 +90,10 @@ internal static partial class NextPipeline
     /// <returns>The facade with a spelling for targets that omit scoped parameters.</returns>
     private static string ScopedForTarget(string text)
     {
-        string compatible = ScopedModifier.Replace(text, string.Empty);
+        string compatible = CompatibleCursorProjection.RemoveScopedModifiers(text);
         return string.Equals(compatible, text, StringComparison.Ordinal) ? text :
             "#if NET8_0_OR_GREATER\n" + text + "\n#else\n" + compatible + "\n#endif\n";
     }
-
-    private static readonly Regex ScopedModifier = new(@"\bscoped\s+(?=(?:ref|in)\b)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>A value-equal publication input containing only normalized analysis facts.</summary>
     private sealed class PublicationRequest : IEquatable<PublicationRequest>
