@@ -205,8 +205,22 @@ internal sealed class VersionSchemaModel : IEquatable<VersionSchemaModel>
         FixedNullable.SequenceEqual(other.FixedNullable) && FieldEntries.SequenceEqual(other.FieldEntries) &&
         LegacyContracts.SequenceEqual(other.LegacyContracts) &&
         TempTypes.SequenceEqual(other.TempTypes) && LayoutFields.SequenceEqual(other.LayoutFields) &&
-        NameKeys.Length == other.NameKeys.Length && NameKeys.Zip(other.NameKeys, (left, right) => left.SequenceEqual(right)).All(same => same) &&
-        OldNames.Length == other.OldNames.Length && OldNames.Zip(other.OldNames, (left, right) => left.SequenceEqual(right)).All(same => same);
+        SameGroups(NameKeys, other.NameKeys) && SameGroups(OldNames, other.OldNames);
+
+    /// <summary>Compares the member's keyed or old-name groups in declaration order.</summary>
+    /// <typeparam name="T">The name key or old name.</typeparam>
+    /// <param name="left">The previously analyzed groups.</param>
+    /// <param name="right">The current groups.</param>
+    /// <returns>Whether every member and every alias match in order.</returns>
+    private static bool SameGroups<T>(T[][] left, T[][] right)
+    {
+        if (left.Length != right.Length)
+            return false;
+        for (int index = 0; index < left.Length; index++)
+            if (!left[index].SequenceEqual(right[index]))
+                return false;
+        return true;
+    }
 
     /// <inheritdoc/>
     public override bool Equals(object? obj) => Equals(obj as VersionSchemaModel);
