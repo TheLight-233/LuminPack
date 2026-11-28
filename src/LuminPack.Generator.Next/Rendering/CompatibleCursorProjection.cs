@@ -149,7 +149,7 @@ internal static class CompatibleCursorProjection
     /// <returns>The facade declarations and their Core-dependent reader implementations.</returns>
     internal static (string Declarations, string Readers) SplitFacade(string source)
     {
-        var root = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest)).GetCompilationUnitRoot();
+        var root = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest, DocumentationMode.None)).GetCompilationUnitRoot();
         if (root.Members.Count != 1 || root.Members[0] is not NamespaceDeclarationSyntax scope ||
             scope.Members.Count != 1 || scope.Members[0] is not ClassDeclarationSyntax facade)
             return (source, string.Empty);
@@ -167,7 +167,9 @@ internal static class CompatibleCursorProjection
 
             var partial = method.WithModifiers(method.Modifiers.Add(SyntaxFactory.Token(SyntaxKind.PartialKeyword).WithTrailingTrivia(SyntaxFactory.Space)));
             declarations.Add(partial.WithBody(null).WithSemicolonToken(SyntaxFactory.Token(SyntaxKind.SemicolonToken).WithTrailingTrivia(method.GetTrailingTrivia())));
-            readers.Add(partial.WithLeadingTrivia(method.GetLeadingTrivia().Where(trivia => !trivia.HasStructure)));
+            // Only the split implementations discard documentation and directives from their leading trivia.
+            var leading = SyntaxFactory.ParseLeadingTrivia(method.GetLeadingTrivia().ToFullString());
+            readers.Add(partial.WithLeadingTrivia(leading.Where(trivia => !trivia.HasStructure)));
         }
 
         if (readers.Count == 0)
