@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using LuminPack.SourceGenerator.Next.Model;
@@ -13,9 +14,6 @@ namespace LuminPack.SourceGenerator.Next.Pipeline;
 
 internal static partial class NextPipeline
 {
-    private static readonly Regex NamedStateEntry = new(
-        @"(?m)^[ \t]*internal static void (Serialize|Deserialize|SerializeJson|DeserializeJson)(_\w+)<", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
     /// <summary>Binds the already selected concrete operations to typed registration delegates.</summary>
     /// <param name="sources">The raw contributions before state forwarding is compacted.</param>
     /// <param name="payloads">The modeled declarations and Custom registrations.</param>
@@ -32,21 +30,7 @@ internal static partial class NextPipeline
     {
         var custom = new List<string>();
         var generated = new SortedDictionary<string, (string Type, string BinarySuffix, string JsonSuffix, string Arguments, GeneratedOperations Operations, bool CheckedFrameworkRead)>(StringComparer.Ordinal);
-        var entries = new Dictionary<string, GeneratedOperations>(StringComparer.Ordinal);
-        foreach (GeneratedSource source in sources)
-            foreach (Match match in NamedStateEntry.Matches(source.Text))
-            {
-                GeneratedOperations operation = match.Groups[1].Value switch
-                {
-                    "Serialize" => GeneratedOperations.BinaryWrite,
-                    "Deserialize" => GeneratedOperations.BinaryRead,
-                    "SerializeJson" => GeneratedOperations.JsonWrite,
-                    _ => GeneratedOperations.JsonRead,
-                };
-                string suffix = match.Groups[2].Value;
-                entries.TryGetValue(suffix, out GeneratedOperations existing);
-                entries[suffix] = existing | operation;
-            }
+        Dictionary<string, GeneratedOperations>? entries = null;
         var openUnionTags = new List<(string Definition, string Tags)>();
         var open = new Dictionary<string, TypeModel>(StringComparer.Ordinal);
         foreach (ModeledPayload payload in payloads)
@@ -140,12 +124,15 @@ internal static partial class NextPipeline
         void AddOwner(string type)
         {
             string key = GeneratedNames.PayloadKey(type);
-            string suffix = "_" + ReadableTypeName.Of(key);
-            if (!shared.Contains(key) || options.KnownFormatters && IsKnown(key, options.PointerCursor || options.SpanCursor) ||
-                !entries.TryGetValue(suffix, out GeneratedOperations emitted))
+            if (!shared.Contains(key) || options.KnownFormatters && IsKnown(key, options.PointerCursor || options.SpanCursor))
+                return;
+            string readable = ReadableTypeName.Of(key);
+            string suffix = "_" + readable;
+            entries ??= CollectNamedStateEntries(sources);
+            if (!entries.TryGetValue(suffix, out GeneratedOperations emitted))
                 return;
             string spelling = key.IndexOf('.') >= 0 && !type.StartsWith("global::", StringComparison.Ordinal) ? "global::" + type : type;
-            Add(spelling, suffix, "", plan.Owners.For(key) & emitted, checkedFrameworkRead: checkedFrameworkReads?.Contains(suffix.Substring(1)) == true);
+            Add(spelling, suffix, "", plan.Owners.For(key) & emitted, checkedFrameworkRead: checkedFrameworkReads?.Contains(readable) == true);
         }
 
         void Add(string type, string suffix, string arguments, GeneratedOperations operations, string? jsonSuffix = null,
@@ -157,6 +144,68 @@ internal static partial class NextPipeline
             if (!generated.ContainsKey(key))
                 generated.Add(key, (type, suffix, jsonSuffix ?? suffix, arguments, operations, checkedFrameworkRead));
         }
+    }
+
+    /// <summary>Finds the emitted operation names of generic state entry points.</summary>
+    /// <param name="sources">The raw contributions before state forwarding is compacted.</param>
+    /// <returns>The operation flags keyed by the exact emitted suffix.</returns>
+    private static Dictionary<string, GeneratedOperations> CollectNamedStateEntries(List<GeneratedSource> sources)
+    {
+        const string declaration = "internal static void ";
+        var entries = new Dictionary<string, GeneratedOperations>(StringComparer.Ordinal);
+        foreach (GeneratedSource source in sources)
+        {
+            string text = source.Text;
+            int position = 0;
+            while ((position = text.IndexOf(declaration, position, StringComparison.Ordinal)) >= 0)
+            {
+                // Generated declarations start at a line boundary after spaces or tabs.
+                int before = position - 1;
+                position += declaration.Length;
+                while (before >= 0 && text[before] is (' ' or '\t'))
+                    before--;
+                if (before >= 0 && text[before] != '\n')
+                    continue;
+
+                var name = text.AsSpan(position);
+                GeneratedOperations operation;
+                if (name.StartsWith("Serialize_".AsSpan(), StringComparison.Ordinal))
+                    operation = GeneratedOperations.BinaryWrite;
+                else if (name.StartsWith("Deserialize_".AsSpan(), StringComparison.Ordinal))
+                    operation = GeneratedOperations.BinaryRead;
+                else if (name.StartsWith("SerializeJson_".AsSpan(), StringComparison.Ordinal))
+                    operation = GeneratedOperations.JsonWrite;
+                else if (name.StartsWith("DeserializeJson_".AsSpan(), StringComparison.Ordinal))
+                    operation = GeneratedOperations.JsonRead;
+                else
+                    continue;
+
+                int start = position + name.IndexOf('_');
+                int end = start + 1;
+                while (end < text.Length && IsStateIdentifierCharacter(text[end]))
+                    end++;
+                if (end == start + 1 || end == text.Length || text[end] != '<')
+                    continue;
+
+                string suffix = text.Substring(start, end - start);
+                entries.TryGetValue(suffix, out GeneratedOperations existing);
+                entries[suffix] = existing | operation;
+            }
+        }
+        return entries;
+    }
+
+    /// <summary>Recognizes the identifier characters used by the existing state entry pattern.</summary>
+    /// <param name="character">The UTF-16 code unit in an emitted name.</param>
+    /// <returns>Whether the name can include the code unit.</returns>
+    private static bool IsStateIdentifierCharacter(char character)
+    {
+        if (character <= 127)
+            return character is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '_';
+        // Match the Unicode categories accepted by the previous word-character pattern.
+        return char.GetUnicodeCategory(character) is UnicodeCategory.UppercaseLetter or UnicodeCategory.LowercaseLetter or
+            UnicodeCategory.TitlecaseLetter or UnicodeCategory.ModifierLetter or UnicodeCategory.OtherLetter or
+            UnicodeCategory.NonSpacingMark or UnicodeCategory.DecimalDigitNumber or UnicodeCategory.ConnectorPunctuation;
     }
 
     /// <summary>Matches the fixed scalar types registered by Core.</summary>
