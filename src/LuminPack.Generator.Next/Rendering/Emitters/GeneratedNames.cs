@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text;
 
 namespace LuminPack.SourceGenerator.Next.Rendering.Emitters;
@@ -48,14 +47,17 @@ internal static class GeneratedNames
     }
 
     /// <summary>Names the JSON name-table helper class.</summary>
-    /// <param name="name">The unsanitized helper identity, such as <c>Json_global_N_Model</c>.</param>
+    /// <param name="payload">The fully qualified payload type.</param>
     /// <returns>The helper class name.</returns>
-    internal static string JsonHelperName(string name)
+    internal static string JsonHelperName(string payload)
     {
-        string type = name.Substring("Json_".Length);
-        if (type.StartsWith("global_", StringComparison.Ordinal))
-            type = type.Substring("global_".Length);
-        return "Json" + new string(type.Where(char.IsLetterOrDigit).ToArray());
+        int start = payload.StartsWith("global::", StringComparison.Ordinal) ? "global::".Length : 0;
+        var name = new StringBuilder(payload.Length - start + 4);
+        name.Append("Json");
+        for (int index = start; index < payload.Length; index++)
+            if (char.IsLetterOrDigit(payload[index]))
+                name.Append(payload[index]);
+        return name.ToString();
     }
 
     /// <summary>Names the binary formatter owner of a payload.</summary>

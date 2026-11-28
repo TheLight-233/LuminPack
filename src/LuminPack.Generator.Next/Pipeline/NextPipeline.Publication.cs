@@ -268,6 +268,7 @@ internal static partial class NextPipeline
         internal SharedFormatterInputs? SharedInputs;
         internal SharedFormatterSet? SharedSet;
         internal OwnerOperations? SharedOperations;
+        internal GeneratedHelperNames? HelperNames;
         internal DocumentStrategies? DocumentStrategies;
         internal KeyValuePair<string, string>[] SharedSources;
 
@@ -280,6 +281,7 @@ internal static partial class NextPipeline
             SharedInputs = prior?.SharedInputs;
             SharedSet = prior?.SharedSet;
             SharedOperations = prior?.SharedOperations;
+            HelperNames = prior?.HelperNames;
             DocumentStrategies = prior?.DocumentStrategies;
             SharedSources = prior?.SharedSources ?? Array.Empty<KeyValuePair<string, string>>();
         }
@@ -346,7 +348,16 @@ internal static partial class NextPipeline
                     pending.Push(nested);
                 }
         }
-        if (!snapshot.SharedSet.HasValue || !plan.Owners.Equals(snapshot.SharedOperations) || !snapshot.SharedSet.Value.Equals(set))
+        var helperNames = GeneratedHelperNames.Create(HelperClaims(), options);
+        bool helperNamesChanged = !GeneratedHelperNames.Same(snapshot.HelperNames, helperNames);
+        if (helperNamesChanged)
+        {
+            // A helper reference can also be in a different payload or a shared collection body.
+            snapshot.Payloads.Clear();
+            snapshot.HelperNames = helperNames;
+        }
+        using var helperScope = GeneratedHelperNames.Use(snapshot.HelperNames);
+        if (helperNamesChanged || !snapshot.SharedSet.HasValue || !plan.Owners.Equals(snapshot.SharedOperations) || !snapshot.SharedSet.Value.Equals(set))
         {
             snapshot.DocumentStrategies = options.FormatterInterfaces != 0 && options.Interceptors ? new DocumentStrategies() : null;
             snapshot.SharedSources = SharedFormatterPublisher.Render(set, plan.Owners, snapshot.DocumentStrategies).ToArray();
@@ -473,6 +484,15 @@ internal static partial class NextPipeline
                 sources.CopyTo(first, emitted, 0, emitted.Length);
                 snapshot.Payloads[model.Identity.GlobalName] = new CachedPayload(model, options, operations, emitted);
             }
+        }
+
+        IEnumerable<(TypeModel Model, GeneratedOperations Operations)> HelperClaims()
+        {
+            foreach (TypeModel model in retained)
+                yield return (model, plan.For(model));
+            foreach (FormatterModel owner in set.GeneralOwners ?? Array.Empty<FormatterModel>())
+                if (owner.PublishPayload && owner.Payload is { } model)
+                    yield return (model, plan.Owners.For(GeneratedNames.PayloadKey(owner.Type)));
         }
 
         bool NeedsInputScope(TypeModel model) => model.Policy.Input == InputPolicy.Untrusted &&

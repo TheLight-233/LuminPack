@@ -127,8 +127,10 @@ internal sealed class VersionSchemaModel : IEquatable<VersionSchemaModel>
     /// <summary>The qualified schema class.</summary>
     internal readonly string Schema;
 
-    /// <summary>The schema class's unqualified name.</summary>
-    internal string Name => Schema.Substring(Schema.LastIndexOf(".Version_", StringComparison.Ordinal) + 1);
+    /// <summary>Returns the schema class's unqualified name and open type parameters.</summary>
+    /// <param name="schema">The fully qualified schema class.</param>
+    /// <returns>The generated declaration name.</returns>
+    internal static string UnqualifiedName(string schema) => schema.Substring(schema.LastIndexOf('.') + 1);
 
     /// <summary>The descriptor words in wire order, with an empty type hash for runtime contracts.</summary>
     internal readonly ulong[] Descriptors;

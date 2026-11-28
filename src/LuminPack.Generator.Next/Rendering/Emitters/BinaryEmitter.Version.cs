@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using LuminPack.SourceGenerator.Next.Model;
 
 namespace LuminPack.SourceGenerator.Next.Rendering.Emitters;
 
@@ -30,8 +31,9 @@ internal static partial class BinaryEmitter
         }
         var schema = model.Version;
         string profile = VersionProfile(model, w);
-        body.Add("writer.WriteVersionRecord<" + profile + ">(" + schema.Schema + ".Schema, " +
-            schema.Schema + ".Descriptors, " + schema.Schema + ".Cache);");
+        string qualifiedSchema = GeneratedHelperNames.Resolve(model.GlobalName, schema.Schema);
+        body.Add("writer.WriteVersionRecord<" + profile + ">(" + qualifiedSchema + ".Schema, " +
+            qualifiedSchema + ".Descriptors, " + qualifiedSchema + ".Cache);");
         bool[] scoped = model.Members.Select((member, index) => schema.Width(index) == 255 && NeedsVersionWriteScope(member)).ToArray();
         if (schema.Descriptors.Any(word => word >> 56 == 255))
             body.Add("int length;");
@@ -182,7 +184,7 @@ internal static partial class BinaryEmitter
         var members = model.Members;
         var schema = model.Version;
         string profile = VersionProfile(model, w);
-        string qualifiedSchema = schema.Schema;
+        string qualifiedSchema = GeneratedHelperNames.Resolve(model.GlobalName, schema.Schema);
         string fieldsType = qualifiedSchema + ".Fields";
         var temps = Enumerable.Range(0, members.Length).Select(index => "fields.F" + VersionNumber(index)).ToArray();
         var body = new List<string>
@@ -521,7 +523,8 @@ internal static partial class BinaryEmitter
         var schema = model.Version;
         bool mixedContracts = schema.Dynamic && Array.IndexOf(schema.RuntimeContracts, false) >= 0;
         static string RuntimeField(int index) => "RuntimeField" + VersionNumber(index);
-        w.Line("internal static class " + schema.Name);
+        string qualifiedSchema = GeneratedHelperNames.Resolve(model.GlobalName, schema.Schema);
+        w.Line("internal static class " + VersionSchemaModel.UnqualifiedName(qualifiedSchema));
         if (model.TypeConstraintText.Length != 0)
             w.Indented(() => w.Line(model.TypeConstraintText));
         w.Open();

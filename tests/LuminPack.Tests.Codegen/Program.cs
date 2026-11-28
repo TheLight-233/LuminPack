@@ -333,6 +333,7 @@ try
     if (args is ["--verify-named-versions"])
     {
         SerializerNamedVersionRegression.Run(references);
+        SerializerVersionHelperCollisionRegression.Run(references);
         return 0;
     }
     if (args is ["--verify-dictionary-slots"])

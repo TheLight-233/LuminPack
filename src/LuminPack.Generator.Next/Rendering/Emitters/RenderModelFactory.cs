@@ -89,7 +89,7 @@ internal static class RenderModelFactory
         bool viewElided = portableView != null && Enumerable.Range(0, members.Length)
             .All(index => names.Contains("F" + index.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         return new PayloadRenderModel(globalName, ReadableTypeName.Of(GeneratedNames.PayloadKey(globalName)), extension,
-            GeneratedNames.JsonHelperName("Json_" + GeneratedNames.Sanitize(globalName)),
+            GeneratedHelperNames.Resolve(globalName, GeneratedNames.JsonHelperName(globalName)),
             freshResult: isStruct || model is RecordModel { FreshResult: true },
             uniqueEntries: options.Interceptors, members, proven, mirror: mirror!, mirrorFields: record?.MirrorFields ?? structure?.MirrorFields ?? null!,
             derived: model is RecordModel { Derived: true },
@@ -156,7 +156,7 @@ internal static class RenderModelFactory
         }
         string globalName = model.Identity.GlobalName;
         return new PayloadRenderModel(globalName, ReadableTypeName.Of(GeneratedNames.PayloadKey(globalName)),
-            GeneratedNames.Extension(options.AssemblyName), GeneratedNames.JsonHelperName("Json_" + GeneratedNames.Sanitize(globalName)),
+            GeneratedNames.Extension(options.AssemblyName), GeneratedNames.JsonHelperName(globalName),
             freshResult: false, uniqueEntries: options.Interceptors, System.Array.Empty<RenderMember>(), proven: false,
             mirror: null!, mirrorFields: null!, derived: false, isStruct: false, view: null!, viewElided: false,
             fixedUnionCase: false, measureRecord: false, constructorArguments: null, constructorMembers: null, memberWrite: false,
