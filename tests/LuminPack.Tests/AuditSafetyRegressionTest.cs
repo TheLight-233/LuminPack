@@ -112,6 +112,36 @@ public class AuditSafetyRegressionTest
         Assert.Equal(new[] { item }, target!.ToArray());
     }
 
+    /// <summary>Preserves the existing wide node and validates a sliced input before changing any nodes.</summary>
+    [Fact]
+    public void RawLinkedListReuseChecksWindowBeforeResizing()
+    {
+        var firstValue = new Guid("29f887ef-5741-42f9-8c56-cca5963dcac9");
+        var secondValue = new Guid("6e35ab18-b09d-49cc-81c0-53597aeb6e8e");
+        var target = new LinkedList<Guid>(new[] { Guid.Empty });
+        var original = target;
+        var firstNode = target.First;
+        byte[] encoded = LuminPackSerializer.Serialize(new LinkedList<Guid>(new[] { firstValue, secondValue }));
+        byte[] sliced = new byte[encoded.Length + 4];
+        encoded.CopyTo(sliced, 3);
+
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(sliced.AsSpan(3, encoded.Length - 1), ref target));
+        Assert.Same(original, target);
+        Assert.Equal(new[] { Guid.Empty }, target!.ToArray());
+
+        Assert.Equal(encoded.Length, LuminPackSerializer.Deserialize(sliced.AsSpan(3), ref target));
+        Assert.Same(original, target);
+        Assert.Same(firstNode, target!.First);
+        Assert.Equal(new[] { firstValue, secondValue }, target.ToArray());
+
+        var surplus = target.Last;
+        byte[] shorter = LuminPackSerializer.Serialize(new LinkedList<Guid>(new[] { secondValue }));
+        Assert.Equal(shorter.Length, LuminPackSerializer.Deserialize(shorter, ref target));
+        Assert.Same(firstNode, target!.First);
+        Assert.Null(surplus!.List);
+        Assert.Equal(new[] { secondValue }, target.ToArray());
+    }
+
     /// <summary>Preserves the cursor and published prefix across each owned writer threshold check.</summary>
     /// <param name="entry">The current-cursor check, explicit-index check or safe advance.</param>
     [Theory]

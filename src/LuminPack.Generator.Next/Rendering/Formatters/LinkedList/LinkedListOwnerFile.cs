@@ -100,6 +100,8 @@ internal static class LinkedListOwnerFile
         w.Open();
         if (outline)
             w.Line("ReadExisting(ref operationState, value, reuseNode, length);");
+        else if (c.LinkedListAppender && !c.Counted && c.Scalar != "bool")
+            ReadExistingRaw(c);
         else
             ReadExisting(c);
         w.Line("goto operationComplete_RootRead;");
@@ -120,11 +122,7 @@ internal static class LinkedListOwnerFile
             w.Line("if (appender.Direct)");
             w.Open();
             if (!c.Counted)
-            {
-                w.Line("int width = " + c.Memory + ".SizeOf<" + c.Scalar + ">();");
-                w.Line("ref byte input = ref operationState.PeekInput(0, out _);");
-                w.Line("operationState.Advance(checked(length * width));");
-            }
+                ReadRawWindow(c);
             w.Line("int remaining = length;");
             w.Line("do");
             w.Open();
@@ -167,6 +165,38 @@ internal static class LinkedListOwnerFile
         w.Open();
         ReadStaged(c);
         w.Close();
+    }
+
+    /// <summary>Refills native nodes from one checked input range before applying the existing tail resize.</summary>
+    /// <param name="c">The linked-list formatter context.</param>
+    private static void ReadExistingRaw(EnumerableOwnerContext c)
+    {
+        var w = c.W;
+        ReadRawWindow(c);
+        w.Line("int reuseIndex = 0;");
+        w.Line("do");
+        w.Open();
+        w.Line("reuseNode.Value = global::LuminPack.Core.LuminPackReader.Read<" + c.Scalar + ">(ref input);");
+        w.Line("input = ref " + c.Memory + ".Add(ref input, (nint)(uint)width);");
+        w.Line("reuseNode = reuseNode.Next!;");
+        w.Close();
+        w.Line("while (++reuseIndex < length && reuseNode is not null);");
+        w.Line("for (; reuseIndex < length; reuseIndex++)");
+        w.Open();
+        w.Line("value.AddLast(global::LuminPack.Core.LuminPackReader.Read<" + c.Scalar + ">(ref input));");
+        w.Line("input = ref " + c.Memory + ".Add(ref input, (nint)(uint)width);");
+        w.Close();
+        RemoveUnusedNodes(w);
+    }
+
+    /// <summary>Captures and checks the complete native input window before publishing decoded values.</summary>
+    /// <param name="c">The linked-list formatter context.</param>
+    private static void ReadRawWindow(EnumerableOwnerContext c)
+    {
+        var w = c.W;
+        w.Line("int width = " + c.Memory + ".SizeOf<" + c.Scalar + ">();");
+        w.Line("ref byte input = ref operationState.PeekInput(0, out _);");
+        w.Line("operationState.Advance(checked(length * width));");
     }
 
     /// <summary>Emits the existing-node read, including adding and removing nodes to match the input length.</summary>
