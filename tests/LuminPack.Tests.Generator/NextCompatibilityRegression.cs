@@ -104,6 +104,7 @@ internal static class NextCompatibilityRegression
 
     private const string Fixture = """
         using System;
+        using System.Buffers.Binary;
         using System.Linq;
         using LuminPack;
         using LuminPack.Attribute;
@@ -148,7 +149,8 @@ internal static class NextCompatibilityRegression
                         return false;
                 }
                 byte[] unionBytes = WriteUnion(new KnownCase { Number = 41 });
-                if (unionBytes[0] != 1 ||
+                const uint knownCaseHash = 0xBBC92100u; // FNV-1a of the canonical name KnownCase.
+                if (BinaryPrimitives.ReadUInt32LittleEndian(unionBytes) != knownCaseHash ||
                     LuminPackSerializer.Deserialize<UnionRoot, LuminPackUtf8VarIntOptions>(unionBytes) is not KnownCase { Number: 41 })
                     return false;
                 try
