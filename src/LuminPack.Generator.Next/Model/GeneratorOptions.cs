@@ -12,6 +12,19 @@ internal enum RegisterMode
     Disabled,
 }
 
+/// <summary>The framework scalars the runtime can parse through a shared quoted reader.</summary>
+internal enum QuotedScalarSupport
+{
+    /// <summary>The runtime uses the original string parsers.</summary>
+    None,
+
+    /// <summary>The runtime shares the Guid, DateTime, DateTimeOffset, and TimeSpan parsers.</summary>
+    Common,
+
+    /// <summary>The runtime also shares the modern quoted scalar parsers.</summary>
+    All,
+}
+
 /// <summary>The project-level facts a payload model and its renderer depend on.</summary>
 internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
 {
@@ -62,8 +75,8 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <summary>Whether the referenced Core supplies the built-in formatter table.</summary>
     internal readonly bool KnownFormatters;
 
-    /// <summary>Whether the referenced Core exposes a shared reader for quoted framework scalars.</summary>
-    internal readonly bool QuotedScalarReader;
+    /// <summary>The quoted framework scalars the referenced Core can read through a shared operation.</summary>
+    internal readonly QuotedScalarSupport QuotedScalarReader;
 
     /// <summary>Whether the referenced Core supplies the generated JSON property-head writer.</summary>
     internal readonly bool GeneratedJsonPropertyWriter;
@@ -133,7 +146,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <param name="ambiguousNames">The ambiguous names supplied to <c>GeneratorOptions</c>.</param>
     /// <param name="formatterInterfaces">The formatter interfaces supplied to <c>GeneratorOptions</c>.</param>
     /// <param name="knownFormatters">Whether to enable known formatters for this operation.</param>
-    /// <param name="quotedScalarReader">Whether to enable quoted scalar reader for this operation.</param>
+    /// <param name="quotedScalarReader">The quoted framework scalars the referenced Core can read through a shared operation.</param>
     /// <param name="spanCursor">Whether to enable span cursor for this operation.</param>
     /// <param name="generatedJsonPropertyWriter">Whether the referenced Core exposes the generated property-head writer.</param>
     /// <param name="generatedJsonInt32Reader">Whether the referenced Core exposes the generated integer-run reader.</param>
@@ -156,7 +169,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <param name="sequenceStagingCapacity">Whether Core can rent a sized sequence staging lease.</param>
     internal GeneratorOptions(bool net8, int csharpVersion, bool @unsafe, bool unity, RegisterMode registerMode, int availableAliases,
         string assemblyName, bool interceptors, bool ilRewrite = false, bool pointerCursor = false, TypeNameAmbiguities? ambiguousNames = null,
-        int formatterInterfaces = 0, bool knownFormatters = false, bool quotedScalarReader = false, bool spanCursor = false,
+        int formatterInterfaces = 0, bool knownFormatters = false, QuotedScalarSupport quotedScalarReader = QuotedScalarSupport.None, bool spanCursor = false,
         bool generatedJsonPropertyWriter = false, bool generatedJsonInt32Reader = false, bool hashSetRefill = false,
         bool linkedListAppender = false, bool concurrentDictionaryBuilder = false,
         bool queueRefill = false, bool stackRefill = false, bool readOnlyCollectionRefill = false,

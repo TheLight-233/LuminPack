@@ -18,6 +18,26 @@ namespace LuminPack.Core
 {
     public ref partial struct LuminPackJsonReader
     {
+        /// <summary>Reads a quoted Guid, DateTime, DateTimeOffset, or TimeSpan through its framework parser.</summary>
+        /// <typeparam name="T">The requested framework scalar type.</typeparam>
+        /// <typeparam name="TOptions">The compiled document profile.</typeparam>
+        /// <returns>The parsed scalar.</returns>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public T ReadCommonQuotedScalar<T, TOptions>() where T : struct where TOptions : struct, ILuminPackOptions
+        {
+            if (typeof(T) != typeof(DateTime) && typeof(T) != typeof(DateTimeOffset) &&
+                typeof(T) != typeof(TimeSpan) && typeof(T) != typeof(Guid))
+            {
+                LuminPackExceptionHelper.ThrowNoSourceGeneratedFormatter(typeof(T));
+                return default;
+            }
+
+            return CanReadQuotedScalarToken<TOptions>()
+                ? default(TOptions).ReadJsonValue<ReadQuotedScalarOperation<T, TOptions>, T>(ref this)
+                : ParseQuotedScalar<T>(Read<string, TOptions>());
+        }
+
 #if NET8_0_OR_GREATER
         /// <summary>Reads a quoted framework value through its original parser.</summary>
         /// <typeparam name="T">The requested framework scalar type.</typeparam>
@@ -29,6 +49,8 @@ namespace LuminPack.Core
         {
             return default(TOptions).ReadJsonValue<ReadQuotedScalarOperation<T, TOptions>, T>(ref this);
         }
+
+#endif
 
         /// <summary>Runs the scalar kernel with the document codec's concrete code unit.</summary>
         /// <typeparam name="T">The requested scalar type.</typeparam>
@@ -49,6 +71,7 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private T ReadQuotedScalarEncoded<T, TOptions, TCodeUnit>() where T : struct where TOptions : struct, ILuminPackOptions where TCodeUnit : unmanaged
         {
+#if NET8_0_OR_GREATER
             if (typeof(T) != typeof(DateTime) && typeof(T) != typeof(DateTimeOffset) &&
                 typeof(T) != typeof(TimeSpan) && typeof(T) != typeof(Guid) &&
                 typeof(T) != typeof(TimeOnly) && typeof(T) != typeof(Int128) && typeof(T) != typeof(UInt128))
@@ -56,6 +79,7 @@ namespace LuminPack.Core
                 LuminPackExceptionHelper.ThrowNoSourceGeneratedFormatter(typeof(T));
                 return default;
             }
+#endif
 
             if (CurrentTokenType == JsonTokenType.String && CanReadQuotedScalarToken<TOptions>())
             {
@@ -63,6 +87,15 @@ namespace LuminPack.Core
                 if (Unsafe.SizeOf<TCodeUnit>() == 1)
                 {
                     var utf8 = ReadSelectedStringUtf8<TOptions>(true);
+#if !NET8_0_OR_GREATER
+                    const int DashedGuidLength = 36;
+                    if (typeof(T) == typeof(Guid) && utf8.Length == DashedGuidLength &&
+                        Utf8Parser.TryParse(utf8, out Guid guid, out int consumed) && consumed == utf8.Length)
+                    {
+                        CompleteValue();
+                        return Unsafe.As<Guid, T>(ref guid);
+                    }
+#endif
                     if (utf8.Length <= StackTokenLimit)
                     {
                         Span<char> decoded = stackalloc char[utf8.Length];
@@ -83,6 +116,7 @@ namespace LuminPack.Core
                     Span<char> text = stackalloc char[token.Length];
                     token.CopyTo(text);
                     CompleteValue();
+#if NET8_0_OR_GREATER
                     if (typeof(TOptions) == typeof(LuminPackUtf16LengthOptions) &&
                         (typeof(T) == typeof(DateTime) || typeof(T) == typeof(DateTimeOffset)) &&
                         TryParseCanonicalTimestamp(text, out T timestamp))
@@ -99,6 +133,7 @@ namespace LuminPack.Core
                         var duration = new TimeSpan(ticks);
                         return Unsafe.As<TimeSpan, T>(ref duration);
                     }
+#endif
                     return ParseQuotedScalar<T>(text);
                 }
 
@@ -109,6 +144,7 @@ namespace LuminPack.Core
             return ParseQuotedScalar<T>(Read<string, TOptions>());
         }
 
+#if NET8_0_OR_GREATER
         /// <summary>Parses a complete invariant timestamp with an explicit UTC marker or numeric offset.</summary>
         /// <typeparam name="T">DateTime or DateTimeOffset.</typeparam>
         /// <param name="text">The complete private token.</param>
@@ -209,6 +245,8 @@ namespace LuminPack.Core
             return DateOnly.ParseExact(text, "O", CultureInfo.InvariantCulture);
         }
 
+#endif
+
         /// <summary>Recognizes built-in profiles whose encoding and token rules have no user callbacks.</summary>
         /// <typeparam name="TOptions">The compiled document profile.</typeparam>
         /// <returns>Whether token reads use only built-in option getters.</returns>
@@ -242,6 +280,7 @@ namespace LuminPack.Core
                 TimeSpan value = TimeSpan.Parse(text);
                 return Unsafe.As<TimeSpan, T>(ref value);
             }
+#if NET8_0_OR_GREATER
             if (typeof(T) == typeof(TimeOnly))
             {
                 TimeOnly value = TimeOnly.Parse(text);
@@ -257,6 +296,7 @@ namespace LuminPack.Core
                 UInt128 value = UInt128.Parse(text, CultureInfo.InvariantCulture);
                 return Unsafe.As<UInt128, T>(ref value);
             }
+#endif
             Guid guid = Guid.Parse(text);
             return Unsafe.As<Guid, T>(ref guid);
         }
@@ -283,6 +323,7 @@ namespace LuminPack.Core
                 TimeSpan value = TimeSpan.Parse(text);
                 return Unsafe.As<TimeSpan, T>(ref value);
             }
+#if NET8_0_OR_GREATER
             if (typeof(T) == typeof(TimeOnly))
             {
                 TimeOnly value = TimeOnly.Parse(text);
@@ -298,10 +339,10 @@ namespace LuminPack.Core
                 UInt128 value = UInt128.Parse(text, CultureInfo.InvariantCulture);
                 return Unsafe.As<UInt128, T>(ref value);
             }
+#endif
             Guid guid = Guid.Parse(text);
             return Unsafe.As<Guid, T>(ref guid);
         }
-#endif
 
         /// <summary>Reads an invariant quoted decimal integer with the library default profile.</summary>
         /// <returns>The parsed arbitrary-precision integer.</returns>

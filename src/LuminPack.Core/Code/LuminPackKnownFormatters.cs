@@ -114,16 +114,16 @@ public static class LuminPackKnownFormatters
 #else
             RegisterValue<Guid>(table,
                 static (ref LuminPackJsonWriter writer, in Guid value) => writer.Write<TOptions>(value),
-                static (ref LuminPackJsonReader reader, ref Guid value) => value = Guid.Parse(reader.Read<string, TOptions>()));
+                static (ref LuminPackJsonReader reader, ref Guid value) => value = reader.ReadCommonQuotedScalar<Guid, TOptions>());
             RegisterValue<DateTime>(table,
                 static (ref LuminPackJsonWriter writer, in DateTime value) => writer.Write<TOptions>(value),
-                static (ref LuminPackJsonReader reader, ref DateTime value) => value = DateTime.Parse(reader.Read<string, TOptions>(), null, DateTimeStyles.RoundtripKind));
+                static (ref LuminPackJsonReader reader, ref DateTime value) => value = reader.ReadCommonQuotedScalar<DateTime, TOptions>());
             RegisterValue<DateTimeOffset>(table,
                 static (ref LuminPackJsonWriter writer, in DateTimeOffset value) => writer.Write<TOptions>(value),
-                static (ref LuminPackJsonReader reader, ref DateTimeOffset value) => value = DateTimeOffset.Parse(reader.Read<string, TOptions>(), null, DateTimeStyles.RoundtripKind));
+                static (ref LuminPackJsonReader reader, ref DateTimeOffset value) => value = reader.ReadCommonQuotedScalar<DateTimeOffset, TOptions>());
             RegisterValue<TimeSpan>(table,
                 static (ref LuminPackJsonWriter writer, in TimeSpan value) => writer.Write<TOptions>(value),
-                static (ref LuminPackJsonReader reader, ref TimeSpan value) => value = TimeSpan.Parse(reader.Read<string, TOptions>()));
+                static (ref LuminPackJsonReader reader, ref TimeSpan value) => value = reader.ReadCommonQuotedScalar<TimeSpan, TOptions>());
 #endif
             // The table owns these profile-specific delegates after construction.
             RegisterValue<Complex>(table, new(WriteComplex<TOptions>), new(ReadComplex<TOptions>));

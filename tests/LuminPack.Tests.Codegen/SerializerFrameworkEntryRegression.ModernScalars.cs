@@ -1,3 +1,5 @@
+extern alias ModelBasedAnalyzer;
+
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -132,6 +134,7 @@ internal static partial class SerializerFrameworkEntryRegression
         var original = references.Single(reference => string.Equals(reference.Display, runtime, StringComparison.OrdinalIgnoreCase));
         var compatibility = compilation.WithReferences(references.Where(reference => !ReferenceEquals(reference, original))
             .Append(MetadataReference.CreateFromFile(portable)));
+        VerifyQuotedScalarCapability(compilation, compatibility, parse);
         foreach (var target in new[] { compatibility, compilation })
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(target, out var output, out var diagnostics);
@@ -141,6 +144,74 @@ internal static partial class SerializerFrameworkEntryRegression
             using var image = new MemoryStream();
             var result = output.Emit(image);
             Require(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Where(item => item.Severity == DiagnosticSeverity.Error)));
+        }
+    }
+
+    /// <summary>Exercises each quoted scalar with the real portable and modern runtime references.</summary>
+    /// <param name="modern">The modern consumer compilation.</param>
+    /// <param name="portable">The compilation referencing the portable runtime.</param>
+    /// <param name="parse">The consumer language and conditional symbols.</param>
+    private static void VerifyQuotedScalarCapability(CSharpCompilation modern, CSharpCompilation portable, CSharpParseOptions parse)
+    {
+        const string source = """
+            using System;
+            using LuminPack;
+            using LuminPack.Attribute;
+            using LuminPack.Option;
+
+            [LuminPackable]
+            public class Quoted
+            {
+                public Guid Trace;
+                public DateTime Start;
+                public DateTimeOffset End;
+                public TimeSpan Duration;
+                public TimeOnly Clock;
+                public Int128 Signed;
+                public UInt128 Unsigned;
+            }
+
+            public static class FrameworkEntry
+            {
+                public static int Read(ReadOnlySpan<byte> bytes, ref Quoted value) =>
+                    LuminPackSerializer.DeserializeJson<Quoted, LuminPackUtf8LengthOptions>(bytes, ref value);
+            }
+            """;
+        var tree = CSharpSyntaxTree.ParseText(source, parse, "Quoted.cs");
+        GeneratorDriver driver = CreateNext();
+        foreach (var reference in new[] { modern, portable, modern })
+        {
+            var target = reference.RemoveAllSyntaxTrees().AddSyntaxTrees(tree);
+            driver = driver.RunGeneratorsAndUpdateCompilation(target, out var output, out var diagnostics);
+            Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
+            Require(Trees(driver).SequenceEqual(Trees(CreateNext().RunGenerators(target))), "A quoted scalar runtime reference change retained stale output.");
+            CheckQuotedScalarReaders(driver, ReferenceEquals(reference, modern));
+            using var image = new MemoryStream();
+            var result = output.Emit(image);
+            Require(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Where(item => item.Severity == DiagnosticSeverity.Error)));
+        }
+
+        GeneratorDriver CreateNext() => CSharpGeneratorDriver.Create(
+            [new ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator().AsSourceGenerator()], parseOptions: parse);
+    }
+
+    /// <summary>Checks separate capabilities for the portable and modern quoted scalar types.</summary>
+    /// <param name="driver">The completed generation.</param>
+    /// <param name="modern">Whether the referenced runtime supplies all quoted scalar readers.</param>
+    private static void CheckQuotedScalarReaders(GeneratorDriver driver, bool modern)
+    {
+        string text = string.Join("\n", Trees(driver));
+        string method = modern ? "ReadQuotedScalar" : "ReadCommonQuotedScalar";
+        foreach (string type in new[] { "Guid", "DateTime", "DateTimeOffset", "TimeSpan" })
+            Require(text.Contains($"reader.{method}<global::System.{type}, TLuminProfile>()", StringComparison.Ordinal),
+                "The common quoted scalar reader was not selected for " + type);
+        foreach (string type in new[] { "TimeOnly", "Int128", "UInt128" })
+        {
+            string call = modern
+                ? $"reader.ReadQuotedScalar<global::System.{type}, TLuminProfile>()"
+                : $"global::System.{type}.Parse(reader.Read<string, TLuminProfile>()!";
+            Require(text.Contains(call, StringComparison.Ordinal),
+                "An incompatible quoted scalar reader was selected for " + type);
         }
     }
 

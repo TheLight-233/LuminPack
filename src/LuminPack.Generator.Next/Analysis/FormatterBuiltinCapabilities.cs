@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using LuminPack.SourceGenerator.Next.Model;
 using Microsoft.CodeAnalysis;
 
 namespace LuminPack.SourceGenerator.Next.Analysis;
@@ -50,18 +51,33 @@ internal static class FormatterBuiltinCapabilities
 
     /// <summary>Checks the exact optional shared quoted scalar operation.</summary>
     /// <param name="compilation">The consuming compilation and runtime references.</param>
-    /// <returns>Whether both type arguments and the return value match the generated call.</returns>
-    internal static bool HasQuotedScalarReader(Compilation compilation)
+    /// <returns>The types the referenced reader supports with the exact generated signature.</returns>
+    internal static QuotedScalarSupport GetQuotedScalarSupport(Compilation compilation)
     {
         var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
         var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
-        return options is not null && reader?.GetMembers("ReadQuotedScalar").OfType<IMethodSymbol>().Any(method =>
-            method is { IsStatic: false, Arity: 2, DeclaredAccessibility: Accessibility.Public, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
-            method.Parameters.IsEmpty && SymbolEqualityComparer.Default.Equals(method.ReturnType, method.TypeParameters[0]) &&
-            method.TypeParameters[0].HasValueTypeConstraint && !method.TypeParameters[0].HasUnmanagedTypeConstraint &&
-            method.TypeParameters[0].ConstraintTypes.IsEmpty && method.TypeParameters[1].HasValueTypeConstraint &&
-            !method.TypeParameters[1].HasUnmanagedTypeConstraint && method.TypeParameters[1].ConstraintTypes.Length == 1 &&
-            SymbolEqualityComparer.Default.Equals(method.TypeParameters[1].ConstraintTypes[0], options)) == true;
+        if (reader is null || options is null)
+            return QuotedScalarSupport.None;
+        if (HasOperation("ReadQuotedScalar"))
+            return QuotedScalarSupport.All;
+        return HasOperation("ReadCommonQuotedScalar") ? QuotedScalarSupport.Common : QuotedScalarSupport.None;
+
+        bool HasOperation(string name)
+        {
+            foreach (var member in reader.GetMembers(name))
+                if (member is IMethodSymbol
+                    {
+                        IsStatic: false, Arity: 2, DeclaredAccessibility: Accessibility.Public,
+                        ReturnsByRef: false, ReturnsByRefReadonly: false
+                    } method && method.Parameters.IsEmpty &&
+                    SymbolEqualityComparer.Default.Equals(method.ReturnType, method.TypeParameters[0]) &&
+                    method.TypeParameters[0].HasValueTypeConstraint && !method.TypeParameters[0].HasUnmanagedTypeConstraint &&
+                    method.TypeParameters[0].ConstraintTypes.IsEmpty && method.TypeParameters[1].HasValueTypeConstraint &&
+                    !method.TypeParameters[1].HasUnmanagedTypeConstraint && method.TypeParameters[1].ConstraintTypes.Length == 1 &&
+                    SymbolEqualityComparer.Default.Equals(method.TypeParameters[1].ConstraintTypes[0], options))
+                    return true;
+            return false;
+        }
     }
 
     /// <summary>Checks the public signed little-endian BigInteger writer used by generated binary entries.</summary>

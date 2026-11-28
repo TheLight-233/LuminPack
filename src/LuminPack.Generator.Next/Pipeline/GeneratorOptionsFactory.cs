@@ -87,7 +87,7 @@ internal static class GeneratorOptionsFactory
             Registration(compilation), availableAliases: -1, compilation.AssemblyName ?? "Assembly", interceptors || ilRewrite, ilRewrite,
             cursor is IPointerTypeSymbol || cursor == null && !net8, AmbiguousNames(compilation), FormatterInterfaces(compilation),
             compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackKnownFormatters") != null,
-            FormatterBuiltinCapabilities.HasQuotedScalarReader(compilation),
+            FormatterBuiltinCapabilities.GetQuotedScalarSupport(compilation),
             cursor is INamedTypeSymbol { Name: "Span", Arity: 1 },
             generatedJsonPropertyWriter: net8 && !unity && GeneratedJsonProperty.Available(compilation),
             generatedJsonInt32Reader: net8 && !unity && GeneratedJsonInt32Runs.Available(compilation),

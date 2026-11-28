@@ -42,8 +42,8 @@ internal static class FrameworkScalarBody
     /// <param name = "writer">The source writer or operation writer.</param>
     /// <param name = "model">The normalized formatter or storage contract.</param>
     /// <param name = "write">Whether to emit the write operation.</param>
-    /// <param name="quotedScalarReader">Whether the referenced Core exposes the shared parser.</param>
-    internal static void Emit(CodeWriter writer, FormatterModel model, bool write, bool quotedScalarReader = false)
+    /// <param name="quotedScalarReader">The quoted scalar types the referenced Core can read directly.</param>
+    internal static void Emit(CodeWriter writer, FormatterModel model, bool write, QuotedScalarSupport quotedScalarReader = QuotedScalarSupport.None)
     {
         if (write)
             EmitWrite(model, writer);
@@ -178,8 +178,8 @@ internal static class FrameworkScalarBody
     /// <summary>Appends JSON reading statements for unmanaged values.</summary>
     /// <param name = "data">The metadata describing the serializable type.</param>
     /// <param name = "writer">The builder receiving generated source code.</param>
-    /// <param name="quotedScalarReader">Whether the referenced Core exposes the shared parser.</param>
-    private static void EmitRead(FormatterModel data, CodeWriter writer, bool quotedScalarReader)
+    /// <param name="quotedScalarReader">The quoted scalar types the referenced Core can read directly.</param>
+    private static void EmitRead(FormatterModel data, CodeWriter writer, QuotedScalarSupport quotedScalarReader)
     {
         string? primitive = data.Type switch
         {
@@ -309,18 +309,25 @@ internal static class FrameworkScalarBody
     /// <summary>Checks which scalar types use the shared quoted text reader.</summary>
     /// <param name="type">The emitted framework type.</param>
     /// <returns>Whether the type has a shared parser.</returns>
-    internal static bool IsQuotedScalar(string type) => type is
-        "global::System.Guid" or "global::System.TimeSpan" or "global::System.DateTime" or "global::System.DateTimeOffset" or
-        "global::System.TimeOnly" or "global::System.Int128" or "global::System.UInt128";
+    internal static bool IsQuotedScalar(string type) => IsCommonQuotedScalar(type) ||
+        type is "global::System.TimeOnly" or "global::System.Int128" or "global::System.UInt128";
+
+    /// <summary>Recognizes quoted framework scalars present on portable targets.</summary>
+    /// <param name="type">The emitted framework type.</param>
+    /// <returns>Whether the common reader can parse the type.</returns>
+    private static bool IsCommonQuotedScalar(string type) => type is
+        "global::System.Guid" or "global::System.TimeSpan" or "global::System.DateTime" or "global::System.DateTimeOffset";
 
     /// <summary>Selects the shared parser or the original string parser for older runtime references.</summary>
     /// <param name="type">The framework type with equivalent string and span parsers.</param>
-    /// <param name="shared">Whether the shared runtime method is available.</param>
+    /// <param name="support">The quoted scalar types the referenced Core can read directly.</param>
     /// <returns>The generated read expression.</returns>
-    internal static string QuotedScalarRead(string type, bool shared)
+    internal static string QuotedScalarRead(string type, QuotedScalarSupport support)
     {
-        if (shared)
+        if (support == QuotedScalarSupport.All)
             return "reader.ReadQuotedScalar<" + type + ", TLuminProfile>()";
+        if (support == QuotedScalarSupport.Common && IsCommonQuotedScalar(type))
+            return "reader.ReadCommonQuotedScalar<" + type + ", TLuminProfile>()";
         string arguments = type switch
         {
             "global::System.DateTime" or "global::System.DateTimeOffset" => ", null, global::System.Globalization.DateTimeStyles.RoundtripKind",

@@ -1,3 +1,4 @@
+using LuminPack.SourceGenerator.Next.Model;
 using LuminPack.SourceGenerator.Next.Rendering.Emitters;
 
 namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
@@ -197,7 +198,7 @@ internal static class ScalarOwnerFile
                     w.Line("internal static void RootReadJson<TLuminProfile>(scoped ref " + jsonReader + " reader, scoped ref " + scalar +
                         " value)");
                     string read = underlying != null ? "(" + scalar + ")reader.Read<" + underlying + ", " + readJson + ">()" :
-                        FrameworkScalarBody.IsQuotedScalar(scalar) ? FrameworkScalarBody.QuotedScalarRead(scalar, set.Options?.QuotedScalarReader == true) :
+                        FrameworkScalarBody.IsQuotedScalar(scalar) ? FrameworkScalarBody.QuotedScalarRead(scalar, set.Options?.QuotedScalarReader ?? QuotedScalarSupport.None) :
                         "reader.Read<" + scalar + ", " + readJson + ">()";
                     w.Line("    where TLuminProfile : struct, " + options + " => value = " + read + ";");
                     w.Blank();
