@@ -11,6 +11,8 @@ namespace LuminPack.Code;
 
 public static partial class LuminPackCollectionAccess
 {
+    private const int ConcurrentBagSegmentCopyMinimumCount = 16;
+
     /// <summary>Copies one frozen bag snapshot into a native shared-pool lease before invoking any formatter.</summary>
     /// <typeparam name="T">The stored element type.</typeparam>
     /// <param name="bag">The source bag.</param>
@@ -40,6 +42,15 @@ public static partial class LuminPackCollectionAccess
                 T[] items = LuminFieldLayout.Field<T[]>(queue, ConcurrentBagStorage<T>.Array);
                 int size = QueueCount<T>(queue), mask = LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.Mask);
                 int head = LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.HeadIndex);
+                if (size >= ConcurrentBagSegmentCopyMinimumCount &&
+                    TryGetBagSegments(items, size, mask, head, out var first, out var second))
+                {
+                    Span<T> target = result.AsSpan(index, size);
+                    CopyBagSegmentReverse(second, target);
+                    CopyBagSegmentReverse(first, target.Slice(second.Length));
+                    index += size;
+                    continue;
+                }
                 for (int offset = size - 1; offset >= 0; offset--)
                     result[index++] = items[unchecked(head + offset) & mask];
             }
@@ -75,6 +86,15 @@ public static partial class LuminPackCollectionAccess
             T[] items = LuminFieldLayout.Field<T[]>(queue, ConcurrentBagStorage<T>.Array);
             int size = QueueCount<T>(queue), mask = LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.Mask);
             int head = LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.HeadIndex);
+            if (size >= ConcurrentBagSegmentCopyMinimumCount &&
+                TryGetBagSegments(items, size, mask, head, out var first, out var second))
+            {
+                ref byte target = ref Unsafe.Add(ref destination, (nint)(uint)written);
+                WriteBagSegmentReverse(second, ref target, width);
+                WriteBagSegmentReverse(first, ref Unsafe.Add(ref target, (nint)(uint)(second.Length * width)), width);
+                written += size * width;
+                continue;
+            }
             for (int offset = size - 1; offset >= 0; offset--)
             {
                 ref T item = ref items[unchecked(head + offset) & mask];
@@ -85,6 +105,66 @@ public static partial class LuminPackCollectionAccess
         writer.Advance(bytes);
         writer.CheckBuffer();
         return true;
+    }
+
+    /// <summary>Proves the frozen ring's active elements occupy at most two contiguous spans.</summary>
+    /// <typeparam name="T">The stored element type.</typeparam>
+    /// <param name="items">The frozen queue's backing array.</param>
+    /// <param name="size">The stable number of elements.</param>
+    /// <param name="mask">The queue's index mask.</param>
+    /// <param name="head">The logical index of the first element.</param>
+    /// <param name="first">Receives the active span starting at the head.</param>
+    /// <param name="second">Receives the active span that wraps to the start of the array.</param>
+    /// <returns>Whether the range and mask prove both spans.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryGetBagSegments<T>(T[] items, int size, int mask, int head, out ReadOnlySpan<T> first, out ReadOnlySpan<T> second)
+    {
+        int length = items.Length;
+        if ((uint)size > (uint)length || mask != length - 1 || (length & mask) != 0)
+        {
+            first = second = default;
+            return false;
+        }
+
+        int start = head & mask;
+        int contiguous = Math.Min(length - start, size);
+        first = items.AsSpan(start, contiguous);
+        second = items.AsSpan(0, size - contiguous);
+        return true;
+    }
+
+    /// <summary>Copies one frozen source span into the pooled snapshot in reverse order.</summary>
+    /// <typeparam name="T">The stored element type.</typeparam>
+    /// <param name="source">One validated active span.</param>
+    /// <param name="target">A snapshot region at least as long as the source.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void CopyBagSegmentReverse<T>(ReadOnlySpan<T> source, Span<T> target)
+    {
+        ref T from = ref MemoryMarshal.GetReference(source);
+        ref T to = ref MemoryMarshal.GetReference(target);
+        for (int remaining = source.Length; remaining > 0; remaining--)
+        {
+            to = Unsafe.Add(ref from, (nint)(uint)(remaining - 1));
+            to = ref Unsafe.Add(ref to, 1);
+        }
+    }
+
+    /// <summary>Writes one active span in reverse order with the original per-element byte copy.</summary>
+    /// <typeparam name="T">The stored element type.</typeparam>
+    /// <param name="source">One validated active span.</param>
+    /// <param name="target">The start of the reserved output region.</param>
+    /// <param name="width">The exact unmanaged storage width, including padding.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void WriteBagSegmentReverse<T>(ReadOnlySpan<T> source, ref byte target, int width)
+        where T : unmanaged
+    {
+        ref T from = ref MemoryMarshal.GetReference(source);
+        for (int remaining = source.Length; remaining > 0; remaining--)
+        {
+            ref T item = ref Unsafe.Add(ref from, (nint)(uint)(remaining - 1));
+            LuminPackMarshal.CopyBlockUnaligned(ref target, ref Unsafe.As<T, byte>(ref item), (uint)width);
+            target = ref Unsafe.Add(ref target, (nint)(uint)width);
+        }
     }
 
     /// <summary>Uses the stable counters rather than a tail index temporarily changed by a peek.</summary>

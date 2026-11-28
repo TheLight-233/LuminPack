@@ -11,6 +11,7 @@ internal static partial class SerializerImmutableListWriteRegression
     private static void VerifyConcurrentRuntime()
     {
         VerifyConcurrentBags();
+        VerifyWrappedBagQueues();
         VerifyConcurrentDictionaryConstruction();
         foreach (int count in new[] { 0, 1, 2, 17, 257 })
         {
@@ -109,6 +110,65 @@ internal static partial class SerializerImmutableListWriteRegression
             if (bytes.Length != 4 + expected.Length * 24 || BitConverter.ToInt32(bytes, 0) != expected.Length) throw new Exception("Raw bag frame changed");
             for (int i = 0; i < expected.Length; i++) for (int offset = 0; offset < 24; offset += 8)
                 if (BitConverter.ToInt64(bytes, 4 + i * 24 + offset) != expected[i].A) throw new Exception("Raw bag value changed");
+        }
+    }
+
+    /// <summary>Checks order in both paths with three work queues that wrap after foreign steals.</summary>
+    private static void VerifyWrappedBagQueues()
+    {
+        var bag = new ConcurrentBag<int>();
+        for (int round = 0; round < 3; round++)
+        {
+            int first = round * 1000;
+            using var added = new ManualResetEventSlim();
+            using var stolen = new ManualResetEventSlim();
+            var worker = new Thread(() =>
+            {
+                for (int index = 0; index < 24; index++)
+                    bag.Add(first + index);
+                added.Set();
+                stolen.Wait();
+                for (int index = 24; index < 41; index++)
+                    bag.Add(first + index);
+            });
+            worker.Start();
+            try
+            {
+                added.Wait();
+                for (int index = 0; index < 17; index++)
+                    if (!bag.TryTake(out int item) || item != first + index)
+                        throw new InvalidOperationException("The foreign queue did not advance its head in order.");
+            }
+            finally
+            {
+                stolen.Set();
+                worker.Join();
+            }
+        }
+
+        int[] expected = bag.ToArray();
+        if (expected.Length != 72)
+            throw new InvalidOperationException("The wrapped fixture did not retain all three queues.");
+        int[] snapshot = LuminPackCollectionAccess.RentConcurrentBagSnapshot(bag, out int count, out bool pooled);
+        try
+        {
+            if (count != expected.Length || !snapshot.AsSpan(0, count).SequenceEqual(expected))
+                throw new InvalidOperationException("The wrapped bag snapshot changed order.");
+        }
+        finally
+        {
+            if (pooled)
+                System.Buffers.ArrayPool<int>.Shared.Return(snapshot);
+        }
+
+        using var output = new LuminPack.Utility.LuminBufferWriter(true);
+        var writer = new LuminPack.Core.LuminPackWriter(output);
+        if (LuminPackCollectionAccess.TryWriteConcurrentBagRaw(ref writer, bag))
+        {
+            Span<byte> bytes = writer.GetSpan();
+            if (BitConverter.ToInt32(bytes) != expected.Length ||
+                !bytes.Slice(sizeof(int)).SequenceEqual(System.Runtime.InteropServices.MemoryMarshal.AsBytes(expected.AsSpan())))
+                throw new InvalidOperationException("The wrapped raw bag payload changed order.");
         }
     }
 
