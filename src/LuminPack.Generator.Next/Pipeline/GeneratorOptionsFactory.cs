@@ -106,8 +106,19 @@ internal static class GeneratorOptionsFactory
             requireCompleteBinaryInput: AssemblySwitch(compilation, "RequireCompleteBinaryInput"),
             compressedListReader: HasCompressedListReader(compilation),
             readOnlyReferenceBridgeSymbols: language == 1100 && HasReadOnlyReferenceBridge(compilation)
-                ? symbols.OrderBy(symbol => symbol, StringComparer.Ordinal).ToArray() : null);
+                ? symbols.OrderBy(symbol => symbol, StringComparer.Ordinal).ToArray() : null,
+            sequenceStagingCapacity: HasSequenceStagingCapacity(compilation));
     }
+
+    /// <summary>Checks the exact public API used by the generated binary sequence reader.</summary>
+    /// <param name="compilation">The consuming compilation.</param>
+    /// <returns>Whether Core supports sizing new staging leases.</returns>
+    private static bool HasSequenceStagingCapacity(Compilation compilation) =>
+        compilation.GetTypeByMetadataName("LuminPack.Utility.LuminBufferWriterPool")?.GetMembers("RentSequenceStaging")
+            .OfType<IMethodSymbol>().Any(static method => method.IsStatic && method.DeclaredAccessibility == Accessibility.Public &&
+                method.Arity == 0 && method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.In &&
+                method.Parameters[0].Type.ToDisplayString() == "System.Buffers.ReadOnlySequence<byte>" &&
+                !method.ReturnsByRef && !method.ReturnsByRefReadonly && method.ReturnType.ToDisplayString() == "LuminPack.Utility.LuminBufferWriter") == true;
 
     /// <summary>Checks whether Core can bridge the framework's ref-readonly parameters for older compiler modes.</summary>
     /// <param name="compilation">The compilation binding the framework and Core references.</param>

@@ -50,6 +50,31 @@ public static class LuminBufferWriterPool
         return RentSlow();
     }
 
+    /// <summary>Rents an empty staging lease for a validated sequence.</summary>
+    /// <param name="source">The sequence to load into the lease.</param>
+    /// <returns>The exclusively held staging writer.</returns>
+    /// <remarks>The caller must validate the input length, load its payload, and return the lease through <see cref="Return"/>.</remarks>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static LuminBufferWriter RentSequenceStaging(in ReadOnlySequence<byte> source)
+    {
+        var writer = t_first;
+        if (writer is not null && !Volatile.Read(ref writer._rented))
+        {
+            writer._rented = true;
+            return writer;
+        }
+
+        return RentSequenceStagingSlow(in source);
+    }
+
+    /// <summary>Sizes the first sequence rental only when the thread-local slot is empty.</summary>
+    /// <param name="source">The sequence whose length supplies the hint.</param>
+    /// <returns>The exclusively held staging writer.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static LuminBufferWriter RentSequenceStagingSlow(in ReadOnlySequence<byte> source) =>
+        t_first is null ? RentSlow(InitialStagingCapacity(source.Length)) : RentSlow();
+
 #if !NET8_0_OR_GREATER
     /// <summary>Rents an empty staging lease without initializing storage that a large hint would immediately replace.</summary>
     /// <param name="capacity">The first requested JSON chunk size.</param>
@@ -70,17 +95,26 @@ public static class LuminBufferWriterPool
             return RentSlow();
         }
 
+        return RentSlow(InitialStagingCapacity(capacity));
+    }
+#endif
+
+    /// <summary>Computes the first logical capacity for an empty thread-local slot.</summary>
+    /// <param name="capacity">The validated input size or the first requested output chunk size.</param>
+    /// <returns>The existing initial or expanded logical capacity.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int InitialStagingCapacity(long capacity)
+    {
         int initial = LuminBufferWriter.InitialBufferSize;
         if (capacity > initial && capacity <= LuminBufferWriter.MaxArrayLength)
         {
             // Bypass the first rental only when the expanded window exceeds its entire array bucket.
-            int expanded = LuminBufferWriter.CalculateExpandedCapacity(initial, capacity, reserveWriteHeadroom: true);
+            int expanded = LuminBufferWriter.CalculateExpandedCapacity(initial, (int)capacity, reserveWriteHeadroom: true);
             if (expanded > 2 * initial)
                 initial = expanded;
         }
-        return RentSlow(initial);
+        return initial;
     }
-#endif
 
     /// <summary>Obtains a reusable instance when the thread's writer is absent, disposed, or already rented.</summary>
     /// <param name="initialCapacity">The logical capacity when creating a new writer.</param>

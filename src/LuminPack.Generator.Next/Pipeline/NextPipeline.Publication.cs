@@ -663,7 +663,8 @@ internal static partial class NextPipeline
         Add("LuminPackGen.Registration.g.cs", SerializerRegistrationSource.Render(options), GenerationKind.Formatter);
         Add("LuminPackGen.FormatterDispatch.Options.g.cs", DispatchOptionsSource.Render(ProfileNames.Type(policy.Strings),
             policy.Strings.Encoding == StringEncoding.Utf8 ? 0 : 1, policy.Input == InputPolicy.Untrusted, policy.Limits.Input,
-            options.RegisterMode != RegisterMode.Disabled, ProfileNames.Type(policy.JsonInput), options.RequireCompleteBinaryInput), GenerationKind.Formatter);
+            options.RegisterMode != RegisterMode.Disabled, ProfileNames.Type(policy.JsonInput), options.RequireCompleteBinaryInput,
+            options.SequenceStagingCapacity), GenerationKind.Formatter);
         Add("LuminPackGen.Options.g.cs", ProfileSource.Render(retained, policy), GenerationKind.Formatter);
         return sources;
 

@@ -988,7 +988,7 @@ namespace System.Runtime.CompilerServices
                         LuminPackInputPolicy.CheckInput(buffer.Length, %LIMIT%);
                         if (!buffer.IsSingleSegment)
                         {
-                            var staging = LuminBufferWriterPool.Rent();
+                            var staging = RentSequenceStaging(in buffer);
                             try
                             {
                                 staging.LoadSequence(in buffer);

@@ -17,9 +17,10 @@ internal static partial class DispatchOptionsSource
     /// <param name="registration">Whether this assembly permits registered fallback operations.</param>
     /// <param name="jsonProfile">The assembly's JSON input policy, including explicit hostile-input grammar and depth.</param>
     /// <param name="requireCompleteBinaryInput">Whether binary document reads returning a value must consume all input.</param>
+    /// <param name="sequenceStagingCapacity">Whether the referenced runtime can size a new binary staging lease.</param>
     /// <returns>The complete source file.</returns>
     internal static string Render(string profile, int encoding, bool untrusted, int limit, bool registration = true, string? jsonProfile = null,
-        bool requireCompleteBinaryInput = false)
+        bool requireCompleteBinaryInput = false, bool sequenceStagingCapacity = false)
     {
         string cap = (untrusted ? limit : int.MaxValue).ToString(CultureInfo.InvariantCulture);
         string template = registration ? Template : DisabledRegistration.Source;
@@ -62,8 +63,20 @@ internal static partial class DispatchOptionsSource
         source.Append(template, start, template.Length - start);
         if (requireCompleteBinaryInput)
             source.Append('\n').Append(CompleteBinaryInput);
+        source.Append('\n').Append(SequenceStaging).Append(sequenceStagingCapacity ? "RentSequenceStaging(in buffer);" : "Rent();")
+            .Append("\n    }\n}\n");
         return source.ToString();
     }
+
+    private const string SequenceStaging = """
+        namespace LuminPack
+        {
+            public static partial class LuminPackSerializer
+            {
+                [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+                private static global::LuminPack.Utility.LuminBufferWriter RentSequenceStaging(in global::System.Buffers.ReadOnlySequence<byte> buffer) =>
+                    global::LuminPack.Utility.LuminBufferWriterPool.
+        """;
 
     private const string CompleteBinaryInput = """
         namespace LuminPack

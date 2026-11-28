@@ -420,7 +420,7 @@ namespace LuminPack
             LuminPackInputPolicy.CheckInput(buffer.Length, LuminPackSerializer.FormatterDispatch.LuminPackInputLimit<T>());
             if (!buffer.IsSingleSegment)
             {
-                var staging = LuminBufferWriterPool.Rent();
+                var staging = RentSequenceStaging(in buffer);
                 try
                 {
                     staging.LoadSequence(in buffer);
