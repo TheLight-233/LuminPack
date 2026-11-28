@@ -51,7 +51,7 @@ internal static partial class InterceptorRenderer
             if (arguments == null)
                 return false;
             DocumentFamily family = call.Json ? _json : _binary;
-            string method = family.Entry(call, root, body);
+            string method = family.Entry(call.Api, call.Writes, root, body);
             string target = Target(call, root, "TOptions");
             string? formatter = _strategies.Find(target, call.Json);
             if (formatter == null)
@@ -87,6 +87,8 @@ internal static partial class InterceptorRenderer
     /// <summary>Owns the document methods and the stateless formatter bindings used in one format.</summary>
     private sealed class DocumentFamily
     {
+        private static readonly string CharacterRead = DocumentBody(SerializerApi.DeserializeJsonChars, EntryShape.Pooled, false, false);
+        private static readonly string CharacterReadRef = DocumentBody(SerializerApi.DeserializeJsonCharsRef, EntryShape.Pooled, false, false);
         private readonly bool _json;
         private readonly Dictionary<(SerializerApi Api, string Body, bool FrameworkLimit, int? Limit), string> _entries = new();
         private readonly SortedDictionary<string, (string Type, string? Read, string? Write)> _bindings = new(StringComparer.Ordinal);
@@ -97,26 +99,42 @@ internal static partial class InterceptorRenderer
         internal DocumentFamily(bool json) => _json = json;
 
         /// <summary>Interns a boundary with its frozen input policy.</summary>
-        /// <param name="call">The intercepted facade overload.</param>
+        /// <param name="api">The intercepted facade overload.</param>
+        /// <param name="writes">Whether the operation writes the document.</param>
         /// <param name="root">The payload policy and operation.</param>
         /// <param name="body">The generated boundary template.</param>
         /// <returns>The generic entry method name.</returns>
-        internal string Entry(SerializerCallModel call, RootEntry root, string body)
+        internal string Entry(SerializerApi api, bool writes, RootEntry root, string body)
         {
             bool checksInput = body.IndexOf("%LIMIT%", StringComparison.Ordinal) >= 0;
-            var key = (call.Api, body, checksInput && root.Owner != null, checksInput && root.Owner == null ? root.Limit : null);
+            var key = (api, body, checksInput && root.Owner != null, checksInput && root.Owner == null ? root.Limit : null);
             if (_entries.TryGetValue(key, out string name))
                 return name;
-            name = "Document" + call.Api + _entries.Count.ToString(CultureInfo.InvariantCulture);
+            name = "Document" + api + _entries.Count.ToString(CultureInfo.InvariantCulture);
             _entries.Add(key, name);
-            string contract = Contract(call.Writes);
+            string? characters = api switch
+            {
+                SerializerApi.DeserializeJsonString => Entry(SerializerApi.DeserializeJsonChars, false, root, CharacterRead),
+                SerializerApi.DeserializeJsonStringRef => Entry(SerializerApi.DeserializeJsonCharsRef, false, root, CharacterReadRef),
+                _ => null,
+            };
+            string contract = Contract(writes);
             _methods.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n        private static ")
-                .Append(Signature(call.Api, "TValue", name + "<TValue, TFormatter, TLuminProfile>")).Append('\n')
+                .Append(Signature(api, "TValue", name + "<TValue, TFormatter, TLuminProfile>")).Append('\n')
                 .Append("            where TFormatter : struct, ").Append(contract).Append("<TValue>\n")
                 .Append("            where TLuminProfile : struct, ILuminPackOptions\n");
-            string operation = call.Writes ? "Write" : "Read";
-            AppendBody(_methods, Limits(body, "TValue", root), "TValue", "TLuminProfile", string.Empty,
-                "default(TFormatter)." + operation + "<TLuminProfile>", string.Empty, null);
+            if (characters != null)
+            {
+                _methods.Append("        {\n            if (buffer is null)\n                LuminPackExceptionHelper.ThrowArgumentNullException(nameof(buffer));\n")
+                    .Append("            return ").Append(characters).Append("<TValue, TFormatter, TLuminProfile>(buffer.AsSpan()")
+                    .Append(api == SerializerApi.DeserializeJsonStringRef ? ", ref value);\n" : ");\n").Append("        }\n");
+            }
+            else
+            {
+                string operation = writes ? "Write" : "Read";
+                AppendBody(_methods, Limits(body, "TValue", root), "TValue", "TLuminProfile", string.Empty,
+                    "default(TFormatter)." + operation + "<TLuminProfile>", string.Empty, null);
+            }
             _methods.Append('\n');
             return name;
         }
