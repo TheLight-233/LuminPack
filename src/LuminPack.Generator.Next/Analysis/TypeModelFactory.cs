@@ -3278,14 +3278,16 @@ internal static partial class TypeModelFactory
                     issues.Add("version tolerant: member options '" + declared.Name + "'");
                     return null;
                 }
-                string?[] aliases = declared.GetAttributes()
-                    .Where(attribute => attribute.AttributeClass?.ToDisplayString() == "LuminPack.Attribute.LuminPackOldNameAttribute")
-                    .Select(attribute => attribute.ConstructorArguments.FirstOrDefault().Value as string)
-                    .ToArray();
+                List<string?>? formerNames = null;
+                foreach (AttributeData attribute in declared.GetAttributes())
+                    if (attribute.AttributeClass?.ToDisplayString() == "LuminPack.Attribute.LuminPackOldNameAttribute")
+                        (formerNames ??= new()).Add(attribute.ConstructorArguments.FirstOrDefault().Value as string);
+                string?[] aliases = formerNames?.ToArray() ?? Array.Empty<string?>();
                 // The oldest name is the first key and remains the written identity.
-                var orderedKeys = new List<uint>(aliases.Length + 1);
-                foreach (string? name in aliases.Concat(new[] { declared.Name }))
+                var orderedKeys = new uint[aliases.Length + 1];
+                for (int nameIndex = 0; nameIndex < orderedKeys.Length; nameIndex++)
                 {
+                    string? name = nameIndex == aliases.Length ? declared.Name : aliases[nameIndex];
                     if (string.IsNullOrEmpty(name))
                     {
                         issues.Add("version tolerant: member names");
@@ -3299,7 +3301,7 @@ internal static partial class TypeModelFactory
                             issues.Add("version tolerant: member name keys");
                             return null;
                         }
-                        orderedKeys.Add(key);
+                        orderedKeys[nameIndex] = key;
                     }
                     catch (EncoderFallbackException)
                     {
@@ -3316,7 +3318,7 @@ internal static partial class TypeModelFactory
                     issues.Add("version tolerant: members '" + declared.Name + "'");
                     return null;
                 }
-                nameKeys[index] = orderedKeys.ToArray();
+                nameKeys[index] = orderedKeys;
                 oldNames[index] = aliases!;
                 fields[index] = (fieldType.Value, members[index].Compressed || ownFormatter && HasAttribute(declared, CompressAttribute));
                 if (ownFormatter || fields[index].Compressed)
@@ -3349,7 +3351,9 @@ internal static partial class TypeModelFactory
             for (int index = 0; index < members.Length; index++)
             {
                 ITypeSymbol memberType = memberTypes[index];
-                string serialized = oldNames[index].Length == 0 ? members[index].Name : oldNames[index][0];
+                string[] aliases = oldNames[index];
+                string name = members[index].Name;
+                string serialized = aliases.Length == 0 ? name : aliases[0];
                 var (fieldType, compressed) = fields[index];
                 string representation = VersionRepresentation(fieldType, members[index].Policy, compressed);
                 string? typeIdentity = VersionIsDirectPrimitive(fieldType, memberType) ? string.Empty : VersionTypeIdentity(memberType);
@@ -3359,21 +3363,27 @@ internal static partial class TypeModelFactory
                 uint hash = legacyContract == null ? 0 : WireNameHash(legacyContract, Encoding.UTF8) & 0xFFFFFFu;
                 descriptors[index] = nameKeys[index][0] | (ulong)hash << 32 | (ulong)widths[index] << 56;
                 string aliasExpression = "global::System.Array.Empty<string>()";
-                if (oldNames[index].Length != 0)
+                if (aliases.Length != 0)
                 {
-                    string[] aliasLiterals = new[] { members[index].Name }.Concat(oldNames[index]).Where(alias => alias != serialized)
-                        .Select(VersionLiteral).ToArray();
+                    // Key validation has already rejected duplicates. The first old name is written, and the current name is the first alias.
+                    var aliasLiterals = new string[aliases.Length];
+                    aliasLiterals[0] = VersionLiteral(name);
+                    for (int alias = 1; alias < aliases.Length; alias++)
+                        aliasLiterals[alias] = VersionLiteral(aliases[alias]);
                     aliasExpression = "new string[] { " + string.Join(", ", aliasLiterals) + " }";
                 }
                 entries[index] = "new global::LuminPack.Core.LuminPackVersionField(" + VersionLiteral(serialized) + ", " +
                     aliasExpression + ", typeof(" +
                     memberType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + "), " + VersionLiteral(representation) + ")";
-                var local = locals.FirstOrDefault(candidate => candidate.Name == members[index].Name);
-                if (local.Name == null)
+                int localIndex = 0;
+                while (localIndex < locals.Count && locals[localIndex].Name != name)
+                    localIndex++;
+                if (localIndex == locals.Count)
                 {
                     issues.Add("version tolerant: shape");
                     return null;
                 }
+                var local = locals[localIndex];
                 tempTypes[index] = local.TypeName + (local.IsValue ? string.Empty : "?");
             }
             string globalName = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
