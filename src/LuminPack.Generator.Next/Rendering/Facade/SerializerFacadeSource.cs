@@ -1242,17 +1242,25 @@ namespace LuminPack
                 return DeserializeJson<T, TLuminProfile>(MemoryMarshal.AsBytes(buffer), ref value);
             if (buffer.Length <= 1024)
                 return DeserializeSmallUtf8Json<T, TLuminProfile>(buffer, ref value);
-            int byteCount = Encoding.UTF8.GetByteCount(buffer);
-            byte[] rented = ArrayPool<byte>.Shared.Rent(byteCount);
+            byte[]? rented = null;
             try
             {
-                int written = Encoding.UTF8.GetBytes(buffer, rented);
+                int written = TranscodeJsonUtf8(buffer, out rented);
                 return DeserializeJson<T, TLuminProfile>(rented.AsSpan(0, written), ref value);
             }
             finally
             {
-                ArrayPool<byte>.Shared.Return(rented);
+                if (rented is not null)
+                    ArrayPool<byte>.Shared.Return(rented);
             }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int TranscodeJsonUtf8(ReadOnlySpan<char> buffer, out byte[] rented)
+        {
+            // Publish the lease before encoding so the calling read boundary also returns it on encoding failure.
+            rented = ArrayPool<byte>.Shared.Rent(Encoding.UTF8.GetByteCount(buffer));
+            return Encoding.UTF8.GetBytes(buffer, rented);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

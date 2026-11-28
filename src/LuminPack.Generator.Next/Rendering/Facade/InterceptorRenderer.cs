@@ -1117,16 +1117,16 @@ namespace System.Runtime.CompilerServices
                             int length = Encoding.UTF8.GetBytes(buffer, span);
                             return ReadBytes(span.Slice(0, length), ref value);
                         }
-                        int byteCount = Encoding.UTF8.GetByteCount(buffer);
-                        byte[] rented = ArrayPool<byte>.Shared.Rent(byteCount);
+                        byte[]? rented = null;
                         try
                         {
-                            int written = Encoding.UTF8.GetBytes(buffer, rented);
+                            int written = TranscodeJsonUtf8(buffer, out rented);
                             return ReadBytes(rented.AsSpan(0, written), ref value);
                         }
                         finally
                         {
-                            ArrayPool<byte>.Shared.Return(rented);
+                            if (rented is not null)
+                                ArrayPool<byte>.Shared.Return(rented);
                         }
         """ + "\n";
 
