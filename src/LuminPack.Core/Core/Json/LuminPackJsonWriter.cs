@@ -2,7 +2,6 @@ using System.Buffers;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Text;
 using LuminPack.Code;
 using LuminPack.Option;
 using LuminPack.Utility;
@@ -86,11 +85,11 @@ namespace LuminPack.Core
 #endif
 #if NET8_0_OR_GREATER
         /// <summary>The character search table for string escaping.</summary>
-        public static readonly SearchValues<char> StringEscapeCharacters = SearchValues.Create(StringEscapeChars);
+        public static readonly SearchValues<char> StringEscapeCharacters = NumberCharLookup.StringSpecialChars;
 #endif
 #if NET8_0_OR_GREATER
         /// <summary>The UTF-8 byte search table for string escaping.</summary>
-        public static readonly SearchValues<byte> StringEscapeBytes = SearchValues.Create(Encoding.UTF8.GetBytes(StringEscapeChars));
+        public static readonly SearchValues<byte> StringEscapeBytes = NumberCharLookup.StringSpecialBytes;
 #endif
 #region Constructors
         /// <summary>Initializes a new instance of <c>LuminPackJsonWriter</c>.</summary>
