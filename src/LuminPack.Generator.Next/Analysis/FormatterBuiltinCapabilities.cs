@@ -64,6 +64,34 @@ internal static class FormatterBuiltinCapabilities
             SymbolEqualityComparer.Default.Equals(method.TypeParameters[1].ConstraintTypes[0], options)) == true;
     }
 
+    /// <summary>Checks the public signed little-endian BigInteger writer used by generated binary entries.</summary>
+    /// <param name="compilation">The consumer's framework references.</param>
+    /// <param name="type">The BigInteger type in that compilation.</param>
+    /// <returns>Whether both measurement and writing can use the existing span path.</returns>
+    internal static bool CanWriteBinaryBigInteger(Compilation compilation, ITypeSymbol type)
+    {
+        if (type is not INamedTypeSymbol integer || compilation.GetTypeByMetadataName("System.Span`1") is not { } span)
+            return false;
+
+        ITypeSymbol bytes = span.Construct(compilation.GetSpecialType(SpecialType.System_Byte));
+        return integer.GetMembers("GetByteCount").OfType<IMethodSymbol>().Any(method =>
+                   IsMethod(method, SpecialType.System_Int32, 1) && IsSignedDefault(method.Parameters[0])) &&
+               integer.GetMembers("TryWriteBytes").OfType<IMethodSymbol>().Any(method =>
+                   IsMethod(method, SpecialType.System_Boolean, 4) &&
+                   method.Parameters[0].RefKind == RefKind.None &&
+                   SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, bytes) &&
+                   method.Parameters[1] is { RefKind: RefKind.Out, Type.SpecialType: SpecialType.System_Int32 } &&
+                   IsSignedDefault(method.Parameters[2]) && IsSignedDefault(method.Parameters[3]));
+
+        static bool IsMethod(IMethodSymbol method, SpecialType result, int parameters) =>
+            method is { IsStatic: false, DeclaredAccessibility: Accessibility.Public, Arity: 0, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
+            method.ReturnType.SpecialType == result && method.Parameters.Length == parameters;
+
+        static bool IsSignedDefault(IParameterSymbol parameter) =>
+            parameter is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Boolean, IsOptional: true,
+                HasExplicitDefaultValue: true, ExplicitDefaultValue: false };
+    }
+
     /// <summary>Captures optional built-in operations from the exact consumer metadata.</summary>
     /// <param name = "compilation">The consuming compilation and its runtime references.</param>
     /// <param name = "type">The declared type or its source-ready spelling.</param>
@@ -98,6 +126,8 @@ internal static class FormatterBuiltinCapabilities
 
         if (display == "global::System.Numerics.BigInteger")
         {
+            if (CanWriteBinaryBigInteger(compilation, type))
+                result.Add("CanWriteBinaryBigInteger");
             var bytes = compilation.GetTypeByMetadataName("System.ReadOnlySpan`1")?.Construct(compilation.GetSpecialType(SpecialType.System_Byte));
             if (compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal")?.GetMembers("ReadBigInteger").OfType<IMethodSymbol>().Any(method => method.IsStatic && method.ReturnsVoid && method.Arity == 0 && method.DeclaredAccessibility == Accessibility.Public && method.Parameters.Length == 2 && method.Parameters[0].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, bytes) && method.Parameters[1].RefKind == RefKind.Out && SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, type)) == true)
                 result.Add("CanReadBinaryBigInteger");

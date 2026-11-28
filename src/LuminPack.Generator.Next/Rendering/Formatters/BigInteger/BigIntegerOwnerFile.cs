@@ -20,17 +20,20 @@ internal static class BigIntegerOwnerFile
     /// <param name="context">The context in scope for the operation.</param>
     private static void BinaryWrite(CodeWriter w, SpecialOwnerContext context)
     {
-        w.Line("#if !UNITY_2021_2_OR_NEWER");
-        w.Line("int byteCount = value.GetByteCount();");
-        w.Line("var record = writer.Reserve(writer.Position, checked(sizeof(int) + byteCount));");
-        w.Line("global::LuminPack.Core.LuminPackWriter.Write(ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(record), byteCount);");
-        w.Line("value.TryWriteBytes(record.Slice(sizeof(int)), out _);");
-        w.Line("writer.Advance(sizeof(int) + byteCount);");
-        w.Line("writer.CheckBuffer();");
-        w.Line("#else");
-        w.Line("var payload = value.ToByteArray();");
-        w.Line("writer.Write<byte>(payload, payload.Length);");
-        w.Line("#endif");
+        if (context.Supports("CanWriteBinaryBigInteger"))
+        {
+            w.Line("int byteCount = value.GetByteCount();");
+            w.Line("var record = writer.Reserve(writer.Position, checked(sizeof(int) + byteCount));");
+            w.Line("global::LuminPack.Core.LuminPackWriter.Write(ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(record), byteCount);");
+            w.Line("value.TryWriteBytes(record.Slice(sizeof(int)), out _);");
+            w.Line("writer.Advance(sizeof(int) + byteCount);");
+            w.Line("writer.CheckBuffer();");
+        }
+        else
+        {
+            w.Line("var payload = value.ToByteArray();");
+            w.Line("writer.Write<byte>(payload, payload.Length);");
+        }
     }
 
     /// <summary>Handles binary read for <c>BigIntegerOwnerFile</c>.</summary>

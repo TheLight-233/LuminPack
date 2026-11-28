@@ -1,3 +1,5 @@
+extern alias ModelBasedAnalyzer;
+
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -79,7 +81,52 @@ internal static partial class SerializerFrameworkEntryRegression
                 Require(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics.Where(item => item.Severity == DiagnosticSeverity.Error)));
             }
         }
+        VerifyBinaryBigIntegerWriteBinding(references, parse);
         Console.WriteLine("Passed BigInteger binary/JSON roots and graphs, four modes and retained/fresh runtime API changes.");
+    }
+
+    /// <summary>Checks that the shared and direct writers can fall back without a framework span API.</summary>
+    /// <param name="references">The modern framework and runtime references.</param>
+    /// <param name="parse">The modern compiler's parse options.</param>
+    private static void VerifyBinaryBigIntegerWriteBinding(MetadataReference[] references, CSharpParseOptions parse)
+    {
+        const string source = """
+            using System.Numerics;
+            using LuminPack;
+            using LuminPack.Core;
+            public static class BinaryBigIntegerCalls
+            {
+                public static byte[] Allocate(BigInteger value) => LuminPackSerializer.Serialize(value);
+                public static void Append(ref LuminPackWriter output, BigInteger value) =>
+                    LuminPackSerializer.Serialize<BigInteger>(ref output, in value);
+            }
+            """;
+        var tree = CSharpSyntaxTree.ParseText(source, parse, "BinaryBigIntegerCalls.cs");
+        var baseCompilation = CSharpCompilation.Create("BigIntegerBinaryBinding", [tree], references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
+        var original = references.Single(reference => reference.Display == typeof(System.Numerics.BigInteger).Assembly.Location);
+        var withoutSpan = MetadataReference.CreateFromImage(
+            FrameworkRuntimeMetadata.WithoutMethods(original.Display!, "BigInteger.TryWriteBytes"),
+            filePath: "NumericsWithoutBigIntegerSpan.dll");
+        var fallback = baseCompilation.ReplaceReference(original, withoutSpan);
+        GeneratorDriver Fresh() => CSharpGeneratorDriver.Create(
+            [new ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator().AsSourceGenerator()], parseOptions: parse);
+        var driver = Fresh();
+        foreach (var compilation in new[] { baseCompilation, fallback, baseCompilation })
+        {
+            driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
+            bool span = ReferenceEquals(compilation, baseCompilation);
+            var files = Trees(driver);
+            Require(files.SequenceEqual(Trees(Fresh().RunGenerators(compilation))),
+                "A BigInteger span factory reference change retained stale output.");
+            Require(files.Any(text => text.Contains("value.TryWriteBytes(", StringComparison.Ordinal)) == span &&
+                files.Any(text => text.Contains("var payload = value.ToByteArray();", StringComparison.Ordinal)) == !span,
+                "BigInteger binary writing ignored the actual framework reference.");
+            using var pe = new MemoryStream();
+            var emitted = output.Emit(pe);
+            Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error) && emitted.Success,
+                string.Join(Environment.NewLine, emitted.Diagnostics.Where(item => item.Severity == DiagnosticSeverity.Error)));
+        }
     }
 
     /// <summary>Checks calls follow the actual runtime API without depending on forwarding-root retention.</summary>

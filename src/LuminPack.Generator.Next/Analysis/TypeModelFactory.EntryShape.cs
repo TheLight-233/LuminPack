@@ -212,7 +212,9 @@ internal static partial class TypeModelFactory
                     IsFrameworkCollection(bitArray, "System.Collections.BitArray") && CanWriteReservedBits(bitArray))
                     return new EntryShape(EntryKind.BitArray);
                 if (name == "global::System.Numerics.BigInteger")
-                    return new EntryShape(EntryKind.BigInteger);
+                    return FormatterBuiltinCapabilities.CanWriteBinaryBigInteger(_compilation, type)
+                        ? new EntryShape(EntryKind.BigInteger)
+                        : EntryShape.Pooled;
                 if (!fixedRecord && type is INamedTypeSymbol compound)
                 {
                     string definition = compound.OriginalDefinition.ContainingNamespace.ToDisplayString() + "." + compound.Name;
