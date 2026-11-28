@@ -89,8 +89,13 @@ public sealed class LuminPackFormatterTable
         return false;
     }
 
+    /// <summary>Gets the weak index entry for a just-published registration.</summary>
+    /// <param name="type">The registration's lifetime owner.</param>
+    /// <returns>The weak reference stored in the method-table index.</returns>
+    internal WeakReference<Entry> GetEntryReference(Type type) => _entries[LuminPackMarshal.GetMethodTable(type)];
+
     /// <summary>Stores the complete value behind an ephemeron and weak indexes.</summary>
-    private sealed class Entry
+    internal sealed class Entry
     {
         internal readonly LuminPackFormatter Formatter;
 

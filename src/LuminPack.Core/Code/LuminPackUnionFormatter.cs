@@ -11,6 +11,7 @@ public static class LuminPackUnionFormatter<TUnion>
     private static readonly LuminPackFormatterTable s_entries = new();
     private static readonly HashSet<int> s_generatedTags = new();
 
+    private static Dictionary<int, WeakReference<LuminPackFormatterTable.Entry>>? s_tags;
     private static volatile bool s_initialized;
 
     /// <summary>Reserves the wire tags emitted by the generator.</summary>
@@ -22,7 +23,7 @@ public static class LuminPackUnionFormatter<TUnion>
         {
             foreach (int tag in tags)
             {
-                if (s_entries.TryGetTag(tag, out _))
+                if (TryGetTag(tag, out _))
                     LuminPackExceptionHelper.ThrowArgumentException("This Union tag is already registered.");
                 s_generatedTags.Add(tag);
             }
@@ -57,9 +58,14 @@ public static class LuminPackUnionFormatter<TUnion>
         {
             if (s_generatedTags.Contains(tag))
                 LuminPackExceptionHelper.ThrowArgumentException("This Union tag belongs to a generated case.");
-            if (s_entries.TryGetTag(tag, out _))
+            if (TryGetTag(tag, out _))
                 LuminPackExceptionHelper.ThrowArgumentException("This Union tag is already registered.");
-            if (!s_entries.TryAdd(typeof(TMember), new LuminPackFormatter
+
+            var tags = s_tags ??= new();
+            // Grow the index before publishing to the type table. Both lookups use the same lock.
+            tags.EnsureCapacity(tags.Count + 1);
+            var type = typeof(TMember);
+            if (!s_entries.TryAdd(type, new LuminPackFormatter
                 {
                     Tag = tag,
                     WriteValue = writeValue,
@@ -68,6 +74,7 @@ public static class LuminPackUnionFormatter<TUnion>
                     ReadValueJson = readValueJson,
                 }))
                 LuminPackExceptionHelper.ThrowArgumentException("A formatter for this union member is already registered.");
+            tags[tag] = s_entries.GetEntryReference(type);
         }
     }
 
@@ -78,7 +85,22 @@ public static class LuminPackUnionFormatter<TUnion>
     public static bool TryGetFormatter(int tag, out LuminPackFormatter formatter)
     {
         lock (s_entries)
-            return s_entries.TryGetTag(tag, out formatter);
+            return TryGetTag(tag, out formatter);
+    }
+
+    /// <summary>Finds the tag while the caller holds the lock on the Union's registrations.</summary>
+    /// <param name="tag">The wire tag.</param>
+    /// <param name="formatter">Receives the registered operations.</param>
+    /// <returns>Whether this tag has a live registration.</returns>
+    private static bool TryGetTag(int tag, out LuminPackFormatter formatter)
+    {
+        if (s_tags is { } tags && tags.TryGetValue(tag, out var weak) && weak.TryGetTarget(out var entry))
+        {
+            formatter = entry.Formatter;
+            return true;
+        }
+        formatter = default;
+        return false;
     }
 
     /// <summary>Finds a registered case by its concrete runtime type.</summary>
