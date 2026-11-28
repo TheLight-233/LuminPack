@@ -293,10 +293,12 @@ internal static partial class BinaryEmitter
         body.Add("for (int index = 0; index < map.Count; index++)");
         body.Add("{");
         body.Add("int slot = map.GetSlot(index);");
-        body.Add("byte width = map.GetWidth(index);");
-        body.Add("if (slot < 0)");
-        body.Add("\treader.SkipVersionField<" + profile + ">(width" + stringLimit + ");");
         bool framed = schema.Descriptors.Any(word => word >> 56 == 255);
+        string width = framed ? "width" : "map.GetWidth(index)";
+        if (framed)
+            body.Add("byte width = map.GetWidth(index);");
+        body.Add("if (slot < 0)");
+        body.Add("\treader.SkipVersionField<" + profile + ">(" + width + stringLimit + ");");
         if (framed)
         {
             body.Add("else if (width == 255)");
