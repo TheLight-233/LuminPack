@@ -11,11 +11,18 @@ internal static class CustomRegistrationSource
     /// <param name="type">The fully qualified Custom type.</param>
     /// <param name="json">Whether both JSON operations are available.</param>
     /// <returns>The registration statement.</returns>
-    internal static string Block(string type, bool json) =>
-        "global::LuminPack.LuminPackSerializer.Register<" + type + ">(\n" +
-        "    " + type + ".Serialize,\n" +
-        "    " + type + ".Deserialize" +
-        (json ? ",\n    " + type + ".SerializeJson,\n    " + type + ".DeserializeJson" : string.Empty) + ");";
+    internal static string Block(string type, bool json)
+    {
+        using var block = new PooledTextBuffer();
+        block.Append("global::LuminPack.LuminPackSerializer.Register<").Append(type).Append(">(\n");
+        // The registration table owns the delegates, so a separate compiler cache would retain the same operations twice.
+        block.Append("    new(").Append(type).Append(".Serialize),\n")
+            .Append("    new(").Append(type).Append(".Deserialize)");
+        if (json)
+            block.Append(",\n    new(").Append(type).Append(".SerializeJson),\n")
+                .Append("    new(").Append(type).Append(".DeserializeJson)");
+        return block.Append(");").ToString();
+    }
 
     /// <summary>Renders the facade's first-use initializer and its generated delegate tables.</summary>
     /// <param name="custom">The Custom registrations and Union tag reservations.</param>
@@ -225,8 +232,13 @@ internal static class CustomRegistrationSource
         file.Append(indent).Append("    internal static void RegisterFormatters()\n").Append(indent).Append("    {\n");
         foreach (string block in custom)
         {
-            foreach (string line in block.Split('\n'))
-                file.Append(indent).Append("        ").Append(line).Append('\n');
+            int start = 0;
+            for (int end = block.IndexOf('\n'); end >= 0; end = block.IndexOf('\n', start))
+            {
+                file.Append(indent).Append("        ").Append(block, start, end - start).Append('\n');
+                start = end + 1;
+            }
+            file.Append(indent).Append("        ").Append(block, start, block.Length - start).Append('\n');
         }
         file.Append(indent).Append("    }\n").Append(indent).Append("}\n");
         if (registryNamespace != null)
