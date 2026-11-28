@@ -2,16 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text.RegularExpressions;
-using LuminPack.SourceGenerator.Next.Rendering.Facade;
 
 namespace LuminPack.SourceGenerator.Next.Rendering;
 
 /// <summary>Completes caller-facing XML with text edits that leave executable tokens unchanged.</summary>
 internal static class SerializerDocumentation
 {
-    internal static readonly string BinaryFacade = SourcePresentation.Apply(Facade(SerializerFacadeSource.Binary, typeSummary: true));
-    internal static readonly string JsonFacade = SourcePresentation.Apply(Facade(SerializerFacadeSource.Json, typeSummary: false));
-
     /// <summary>Documents the fixed facade once without retaining compiler state.</summary>
     /// <param name="source">The post-initialization facade.</param>
     /// <param name="typeSummary">Whether this contribution owns the facade's type summary.</param>

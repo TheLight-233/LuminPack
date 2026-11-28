@@ -69,8 +69,8 @@ internal static partial class NextPipeline
     /// <summary>Retains compiler-independent target spellings across drivers in the same host.</summary>
     private static class FixedSources
     {
-        internal static readonly (SourceText Declarations, string Readers) Binary = FacadeForTarget(SerializerDocumentation.BinaryFacade);
-        internal static readonly (SourceText Declarations, string Readers) Json = FacadeForTarget(SerializerDocumentation.JsonFacade);
+        internal static readonly (SourceText Declarations, string Readers) Binary = FacadeForTarget(SerializerFacadeSource.Binary, typeSummary: true);
+        internal static readonly (SourceText Declarations, string Readers) Json = FacadeForTarget(SerializerFacadeSource.Json, typeSummary: false);
         // The parser keeps the SourceText supplied by post-initialization, independent of the generated file path.
         internal static readonly SourceText Dispatch = SourceText.From(ScopedForTarget(SerializerFacadeSource.Dispatch), Encoding.UTF8);
         internal static readonly SourceText Namespace = SourceText.From(GeneratedNamespace, Encoding.UTF8);
@@ -99,10 +99,12 @@ internal static partial class NextPipeline
     }
 
     /// <summary>Separates compatibility facade readers so their input lifetime can follow the referenced Core.</summary>
-    /// <param name="text">The compiler-independent facade text.</param>
+    /// <param name="source">The original facade declarations.</param>
+    /// <param name="typeSummary">Whether this contribution owns the facade type documentation.</param>
     /// <returns>The facade for discovery and the separate compatibility reader bodies.</returns>
-    private static (SourceText Declarations, string Readers) FacadeForTarget(string text)
+    private static (SourceText Declarations, string Readers) FacadeForTarget(string source, bool typeSummary)
     {
+        string text = SourcePresentation.Apply(SerializerDocumentation.Facade(source, typeSummary));
         var portable = CompatibleCursorProjection.SplitFacade(CompatibleCursorProjection.RemoveScopedModifiers(text));
         return (SourceText.From("#if NET8_0_OR_GREATER\n" + text + "\n#else\n" + portable.Declarations + "\n#endif\n", Encoding.UTF8), portable.Readers);
     }
