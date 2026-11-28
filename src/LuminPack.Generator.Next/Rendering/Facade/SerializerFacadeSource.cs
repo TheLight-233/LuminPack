@@ -1240,6 +1240,8 @@ namespace LuminPack
                 LuminPackSerializer.FormatterDispatch.LuminPackInputLimit<T>());
             if (encoding is LuminPackStringEncoding.UTF16)
                 return DeserializeJson<T, TLuminProfile>(MemoryMarshal.AsBytes(buffer), ref value);
+            if (buffer.Length <= 1024)
+                return DeserializeSmallUtf8Json<T, TLuminProfile>(buffer, ref value);
             int byteCount = Encoding.UTF8.GetByteCount(buffer);
             byte[] rented = ArrayPool<byte>.Shared.Rent(byteCount);
             try
@@ -1251,6 +1253,15 @@ namespace LuminPack
             {
                 ArrayPool<byte>.Shared.Return(rented);
             }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int DeserializeSmallUtf8Json<T, TLuminProfile>(ReadOnlySpan<char> buffer, ref T value)
+            where TLuminProfile : struct, ILuminPackOptions
+        {
+            Span<byte> bytes = stackalloc byte[buffer.Length * 3];
+            int written = Encoding.UTF8.GetBytes(buffer, bytes);
+            return DeserializeJson<T, TLuminProfile>(bytes.Slice(0, written), ref value);
         }
 
         /// <summary>Reads JSON using the exclusive buffer's reader context.</summary>
