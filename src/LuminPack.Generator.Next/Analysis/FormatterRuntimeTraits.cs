@@ -7,6 +7,23 @@ namespace LuminPack.SourceGenerator.Next.Analysis;
 /// <summary>Checks optional formatter runtime APIs against the consumer metadata.</summary>
 internal static class FormatterRuntimeTraits
 {
+    /// <summary>Checks whether the referenced version cache can publish an exact alternate table marker.</summary>
+    /// <param name="compilation">The consumer's referenced Core metadata.</param>
+    /// <returns>Whether the paired cache and its mapped result are available.</returns>
+    internal static bool HasVersionPair(Compilation compilation)
+    {
+        var cache = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackVersionMapCache");
+        var slot = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackVersionSlot");
+        var match = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackVersionMatch");
+        var map = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackDescriptorMap");
+        return slot is { TypeKind: TypeKind.Delegate } && match is { TypeKind: TypeKind.Delegate } &&
+            cache?.InstanceConstructors.Any(ctor => ctor.DeclaredAccessibility == Accessibility.Public && ctor.Parameters.Length == 2 &&
+                SymbolEqualityComparer.Default.Equals(ctor.Parameters[0].Type, slot) &&
+                SymbolEqualityComparer.Default.Equals(ctor.Parameters[1].Type, match)) == true &&
+            map?.GetMembers("IsExactAlternate").OfType<IPropertySymbol>().Any(property => !property.IsStatic &&
+                property.Type.SpecialType == SpecialType.System_Boolean && property.GetMethod?.DeclaredAccessibility == Accessibility.Public) == true;
+    }
+
     /// <summary>Checks the optional collection builder traversal and its element capture operation.</summary>
     /// <param name="compilation">The consumer's runtime references.</param>
     /// <param name="builder">The closed framework builder.</param>

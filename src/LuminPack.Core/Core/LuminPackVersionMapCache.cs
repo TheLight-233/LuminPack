@@ -11,13 +11,19 @@ namespace LuminPack.Core;
 public sealed class LuminPackVersionMapCache
 {
     private const int MaximumMaps = 8;
-    private readonly LuminPackVersionSlot _slotOf;
+    private readonly object _lookup;
     private Entry[]? _entries;
     private byte[]? _modelDescriptors;
 
     /// <summary>Creates the descriptor cache for one model.</summary>
     /// <param name="slotOf">The generated exact descriptor lookup.</param>
-    public LuminPackVersionMapCache(LuminPackVersionSlot slotOf) => _slotOf = slotOf;
+    public LuminPackVersionMapCache(LuminPackVersionSlot slotOf) => _lookup = slotOf;
+
+    /// <summary>Creates a descriptor cache that also accepts one exact emitted alternate contract.</summary>
+    /// <param name="slotOf">The generated exact primary descriptor lookup.</param>
+    /// <param name="alternate">The optional exact alternate descriptor match.</param>
+    public LuminPackVersionMapCache(LuminPackVersionSlot slotOf, LuminPackVersionMatch? alternate) =>
+        _lookup = alternate is null ? slotOf : new PairedLookup(slotOf, alternate);
 
     /// <summary>Retains a stable copy of the owner model's immutable table for ordinal lookups.</summary>
     /// <param name="descriptors">The receiving model's descriptor bytes.</param>
@@ -55,9 +61,12 @@ public sealed class LuminPackVersionMapCache
             LuminPackExceptionHelper.ThrowFormatException("Invalid version-tolerant schema identity.");
 
         var owned = descriptors.ToArray();
-        var map = descriptors.IsEmpty
-            ? new LuminPackDescriptorMap(Array.Empty<byte>(), Array.Empty<byte>(), default)
-            : BuildMap(descriptors);
+        var pair = _lookup as PairedLookup;
+        var map = pair?.Alternate(schema, descriptors) == true
+            ? LuminPackDescriptorMap.ExactAlternate
+            : descriptors.IsEmpty
+                ? new LuminPackDescriptorMap(Array.Empty<byte>(), Array.Empty<byte>(), default)
+                : BuildMap(descriptors, pair?.SlotOf ?? (LuminPackVersionSlot)_lookup);
         Entry? entry = null;
         while ((entries?.Length ?? 0) < MaximumMaps)
         {
@@ -93,7 +102,8 @@ public sealed class LuminPackVersionMapCache
     /// <summary>Validates incoming names and widths and resolves their receiving slots.</summary>
     /// <param name="descriptors">The complete incoming descriptor bytes.</param>
     /// <returns>The map and presence mask for this receiving model.</returns>
-    private LuminPackDescriptorMap BuildMap(ReadOnlySpan<byte> descriptors)
+    /// <param name="slotOf">The generated primary descriptor lookup.</param>
+    private static LuminPackDescriptorMap BuildMap(ReadOnlySpan<byte> descriptors, LuminPackVersionSlot slotOf)
     {
         int count = descriptors.Length / sizeof(ulong);
         var widths = new byte[count];
@@ -122,7 +132,7 @@ public sealed class LuminPackVersionMapCache
             }
             ordinals[bucket] = (byte)(index + 1);
 
-            int slot = _slotOf(nameKey, out ulong expected);
+            int slot = slotOf(nameKey, out ulong expected);
             if (slot >= 0)
             {
                 if (descriptor != expected)
@@ -134,6 +144,12 @@ public sealed class LuminPackVersionMapCache
             widths[index] = width;
         }
         return new LuminPackDescriptorMap(slots, widths, present);
+    }
+
+    private sealed class PairedLookup(LuminPackVersionSlot slotOf, LuminPackVersionMatch alternate)
+    {
+        internal readonly LuminPackVersionSlot SlotOf = slotOf;
+        internal readonly LuminPackVersionMatch Alternate = alternate;
     }
 
     internal sealed class Entry(ulong schema, byte[] descriptors, LuminPackDescriptorMap map)

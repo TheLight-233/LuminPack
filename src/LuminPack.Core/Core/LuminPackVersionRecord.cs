@@ -55,6 +55,13 @@ public readonly struct LuminPackVersionRecord
 [EditorBrowsable(EditorBrowsableState.Never)]
 public delegate int LuminPackVersionSlot(uint nameKey, out ulong expectedDescriptor);
 
+/// <summary>Checks whether the exact incoming contract uses a second generated payload codec.</summary>
+/// <param name="schema">The validated incoming schema identity.</param>
+/// <param name="descriptors">The complete incoming descriptor table.</param>
+/// <returns>Whether this is the exact alternate emitted contract.</returns>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public delegate bool LuminPackVersionMatch(ulong schema, ReadOnlySpan<byte> descriptors);
+
 /// <summary>Maps the descriptors of an incoming record to the receiving model.</summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class LuminPackDescriptorMap
@@ -63,6 +70,18 @@ public sealed class LuminPackDescriptorMap
     private readonly byte[]? _widths;
     private readonly int[]? _legacyLengths;
     private readonly VersionPresence _present;
+
+    /// <summary>Gets whether the table selects the exact alternate generated payload codec.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public bool IsExactAlternate => ReferenceEquals(this, Alternate.Map);
+
+    /// <summary>Gets the marker used only for a proven alternate table.</summary>
+    internal static LuminPackDescriptorMap ExactAlternate => Alternate.Map;
+
+    private static class Alternate
+    {
+        internal static readonly LuminPackDescriptorMap Map = new(Array.Empty<byte>(), Array.Empty<byte>(), default);
+    }
 
     /// <summary>Captures the validated widths and receiving slots for a descriptor table.</summary>
     /// <param name="slots">The receiving slots in wire order.</param>

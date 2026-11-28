@@ -59,6 +59,12 @@ The schema is the 64-bit FNV-1a hash of the count byte and descriptor bytes in w
 
 The reader checks a full record's descriptor count, widths and unique name keys. It compares the complete descriptor bytes before selecting a positional path or reusing a cached member map. A schema hash alone cannot establish that two tables match. The individual name and type fields are finite hashes, so independently defined contracts can still collide.
 
+### Generic Binary records
+
+For the same closed model, such as `Bundle<int>`, a statically bound call and a call through the registered open generic formatter can write different descriptor tables and field framing. Each writer keeps its existing bytes. When Next emits both readers in the receiving assembly and proves that their tables differ, either reader can consume both exact revision 4 tables and their revision 5 short records. The binary profile must match, and a short record must resolve to the complete table in its active scope.
+
+This applies to eligible top-level `Version` classes with one type parameter used directly as a serialized member type. Both generated codecs must be available in the receiving assembly. Models with callbacks, reference tracking, derived storage, pooled or selected constructors, or separately checked input readers keep their existing compatibility rules. Changed tables use the receiving codec's ordinary evolution rules. Revision 1 keeps its existing full-name and type-contract checks.
+
 ### Schema registration and scope
 
 Each read or write operation keeps an ordered table of the complete schemas visible at the current position. A full record appends an entry. A short record uses its zero-based ordinal. The first record of a schema that is absent from the active table carries the full table. Subsequent records can use the ordinal.

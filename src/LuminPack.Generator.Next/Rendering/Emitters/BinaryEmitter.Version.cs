@@ -178,8 +178,11 @@ internal static partial class BinaryEmitter
     /// <param name="model">The version-tolerant payload.</param>
     /// <param name="w">The source writer.</param>
     /// <param name="withNull">Whether this body accepts the null marker.</param>
+    /// <param name="pair">The known exact alternate family of an ordinary receiver.</param>
+    /// <param name="exact">Whether a validated header has already selected this payload.</param>
     /// <returns>The generated read statements.</returns>
-    internal static List<string> VersionReadBody(PayloadRenderModel model, CodeWriter w, bool withNull = true)
+    internal static List<string> VersionReadBody(PayloadRenderModel model, CodeWriter w, bool withNull = true,
+        GeneratedVersionPairs.Family pair = null, bool exact = false)
     {
         var members = model.Members;
         var schema = model.Version;
@@ -187,22 +190,23 @@ internal static partial class BinaryEmitter
         string qualifiedSchema = GeneratedHelperNames.Resolve(model.GlobalName, schema.Schema);
         string fieldsType = qualifiedSchema + ".Fields";
         var temps = Enumerable.Range(0, members.Length).Select(index => "fields.F" + VersionNumber(index)).ToArray();
-        var body = new List<string>
+        var body = new List<string>();
+        if (!exact)
         {
-            "var record = reader.ReadVersionRecord<" + profile + ">(" + qualifiedSchema + ".Schema, " +
-                qualifiedSchema + ".Descriptors, " + qualifiedSchema + ".Cache);",
-            "if (record.IsNull)",
-            "{",
-        };
-        if (withNull)
-        {
-            body.Add("value = default;");
-            body.Add("return;");
+            body.Add("var record = reader.ReadVersionRecord<" + profile + ">(" + qualifiedSchema + ".Schema, " +
+                qualifiedSchema + ".Descriptors, " + qualifiedSchema + (pair == null ? ".Cache);" : ".Compatible.Cache);"));
+            body.Add("if (record.IsNull)");
+            body.Add("{");
+            if (withNull)
+            {
+                body.Add("value = default;");
+                body.Add("return;");
+            }
+            else
+                body.Add(w.A("LuminPackExceptionHelper") + ".ThrowInvalidDataException(\"A tracked record body cannot be null.\");");
+            body.Add("}");
+            body.Add("");
         }
-        else
-            body.Add(w.A("LuminPackExceptionHelper") + ".ThrowInvalidDataException(\"A tracked record body cannot be null.\");");
-        body.Add("}");
-        body.Add("");
         bool prepareReceiver = withNull && !model.IsStruct && model.ConstructorArguments == null && model.Rent == null &&
             Array.Exists(model.ReadBefore, IsInstanceCallback);
         if (prepareReceiver)
@@ -233,15 +237,29 @@ internal static partial class BinaryEmitter
                 body.Add("}");
         }
 
-        body.Add("if (record.Map is { } map)");
-        body.Add("	ReadMapped(ref reader, ref fields, map, legacy: false);");
-        body.Add("else if (record.IsLegacy)");
-        body.Add("	ReadMapped(ref reader, ref fields, reader.ReadLegacyVersionRecord<" + profile + ">(" +
-            qualifiedSchema + ".Legacy.Fields), legacy: true);");
+        if (!exact)
+        {
+            body.Add("if (record.Map is { } map)");
+            if (pair != null)
+            {
+                body.Add("{");
+                AppendAlternateVersionRead(model, w, pair, body);
+                body.Add("ReadMapped(ref reader, ref fields, map, legacy: false);");
+                body.Add("}");
+            }
+            else
+                body.Add("	ReadMapped(ref reader, ref fields, map, legacy: false);");
+            body.Add("else if (record.IsLegacy)");
+            body.Add("	ReadMapped(ref reader, ref fields, reader.ReadLegacyVersionRecord<" + profile + ">(" +
+                qualifiedSchema + ".Legacy.Fields), legacy: true);");
+        }
         if (members.Length != 0)
         {
-            body.Add("else");
-            body.Add("{");
+            if (!exact)
+            {
+                body.Add("else");
+                body.Add("{");
+            }
             for (int index = 0; index < members.Length; index++)
             {
                 if (schema.Width(index) == 255)
@@ -250,11 +268,15 @@ internal static partial class BinaryEmitter
                     body.Add("Read" + VersionMemberName(members[index]) + "(ref reader, ref fields" +
                         (schema.FixedNullable[index] ? ", legacy: false);" : ");"));
             }
-            body.Add("}");
+            if (!exact)
+                body.Add("}");
         }
         body.Add("");
         AddVersionPublication(model, body, temps, registered: !withNull, prepareReceiver);
-        AppendMappedRead(model, w, body, fieldsType, profile, temps);
+        if (!exact)
+            AppendMappedRead(model, w, body, fieldsType, profile, temps);
+        else if (schema.Descriptors.Any(word => word >> 56 == 255))
+            AppendVersionReadSlots(model, w, body, fieldsType, framed: true);
         if (members.Length != 0)
             body.Add("");
         bool outlineStrings = OutlineVersionStrings(model);
@@ -332,6 +354,19 @@ internal static partial class BinaryEmitter
         body.Add("\tReadScopedSlot(ref reader, ref fields, slot, reader.EnterLegacyVersionField(length), legacy: true);");
         body.Add("}");
         body.Add("}");
+        AppendVersionReadSlots(model, w, body, fieldsType, framed);
+    }
+
+    /// <summary>Emits the checked field dispatcher for scoped reads.</summary>
+    /// <param name="model">The receiving root.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="body">The root's generated body.</param>
+    /// <param name="fieldsType">The typed receiving field state.</param>
+    /// <param name="framed">Whether the root has a framed field.</param>
+    private static void AppendVersionReadSlots(PayloadRenderModel model, CodeWriter w, List<string> body, string fieldsType, bool framed)
+    {
+        var schema = model.Version;
+        string signature = "(scoped ref " + w.A("LuminPackReader") + " reader, scoped ref " + fieldsType + " fields";
         if (framed)
         {
             body.Add("");
@@ -576,6 +611,8 @@ internal static partial class BinaryEmitter
 
         w.Line("internal static readonly " + VersionCore + "LuminPackVersionMapCache Cache = new " +
             VersionCore + "LuminPackVersionMapCache(SlotOf);");
+        if (reads && GeneratedVersionPairs.For(model.GlobalName) is { } pair)
+            EmitVersionPairCache(model, w, pair, qualifiedSchema);
         w.Blank();
         w.Line("private static int SlotOf(uint nameKey, out ulong descriptor)");
         w.Open();

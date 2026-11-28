@@ -3392,8 +3392,49 @@ internal static partial class TypeModelFactory
                     "<" + string.Join(", ", identity.TypeParameters) + ">");
             var layoutFields = locals.Select(local => local.TypeName +
                 (IsUnmanagedKeyword(local.TypeName) || local.IsValue ? string.Empty : "?") + " " + Identifier(local.Name)).ToArray();
+            var pair = !derived && type.TypeKind == TypeKind.Class && type.Arity == 1 && type.ContainingType == null &&
+                !ContainsTypeParameter(type) && SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, _compilation.Assembly) &&
+                FormatterRuntimeTraits.HasVersionPair(_compilation)
+                ? TryVersionPair(type, storage, memberTypes, members, fields, descriptors, runtimeContracts)
+                : null;
             return new VersionSchemaModel(schema, descriptors, runtimeContracts, nameKeys, entries, legacyContracts, tempTypes,
-                VersionLayout(type), layoutFields, oldNames, fixedNullable);
+                VersionLayout(type), layoutFields, oldNames, fixedNullable, pair);
+        }
+
+        /// <summary>Proves the open table for a common closed generic record without changing either writer.</summary>
+        /// <param name="type">The source-owned closed construction.</param>
+        /// <param name="storage">The declared storage in wire order.</param>
+        /// <param name="memberTypes">The substituted member types.</param>
+        /// <param name="members">The resolved member policies.</param>
+        /// <param name="fields">The existing representation classifications.</param>
+        /// <param name="descriptors">The closed descriptor table.</param>
+        /// <param name="runtimeContracts">Any closed contracts that could not be proved.</param>
+        /// <returns>The exact substituted open table when it differs from the closed table.</returns>
+        private VersionPairCandidate? TryVersionPair(INamedTypeSymbol type, ISymbol[] storage, ITypeSymbol[] memberTypes,
+            MemberModel[] members, (int Type, bool Compressed)[] fields, ulong[] descriptors, bool[] runtimeContracts)
+        {
+            var definition = type.OriginalDefinition;
+            ulong[]? open = null;
+            for (int index = 0; index < storage.Length; index++)
+            {
+                if (runtimeContracts[index])
+                    return null;
+                ITypeSymbol original = storage[index].OriginalDefinition is IFieldSymbol field ? field.Type :
+                    ((IPropertySymbol)storage[index].OriginalDefinition).Type;
+                if (SymbolEqualityComparer.Default.Equals(original, memberTypes[index]))
+                    continue;
+                if (!SymbolEqualityComparer.Default.Equals(original, definition.TypeParameters[0]) || fields[index].Compressed ||
+                    HasAttribute(storage[index], PackableObjectAttribute) || VersionTypeIdentity(memberTypes[index]) is not { } identity)
+                    return null;
+
+                int classification = VersionFieldType(original)!.Value;
+                string contract = VersionRepresentation(classification, members[index].Policy, compressed: false) + identity;
+                ulong hash = WireNameHash(contract, Encoding.UTF8) & 0xFFFFFFu;
+                (open ??= (ulong[])descriptors.Clone())[index] = (uint)descriptors[index] | (hash << 32) | (255UL << 56);
+            }
+            return open == null || open.SequenceEqual(descriptors) ? null :
+                new VersionPairCandidate(definition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                    type.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), open);
         }
 
         /// <summary>Builds the layout mirror a version-tolerant record declares for auto-property and included storage.</summary>

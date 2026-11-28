@@ -279,6 +279,7 @@ internal static partial class NextPipeline
         internal SharedFormatterSet? SharedSet;
         internal OwnerOperations? SharedOperations;
         internal GeneratedHelperNames? HelperNames;
+        internal GeneratedVersionPairs? VersionPairs;
         internal IReadOnlyList<GeneratedHelperNames.ClaimSignature>? DistinctHelperClaims;
         internal DocumentStrategies? DocumentStrategies;
         internal KeyValuePair<string, string>[] SharedSources;
@@ -293,6 +294,7 @@ internal static partial class NextPipeline
             SharedSet = prior?.SharedSet;
             SharedOperations = prior?.SharedOperations;
             HelperNames = prior?.HelperNames;
+            VersionPairs = prior?.VersionPairs;
             DistinctHelperClaims = prior?.DistinctHelperClaims;
             DocumentStrategies = prior?.DocumentStrategies;
             SharedSources = prior?.SharedSources ?? Array.Empty<KeyValuePair<string, string>>();
@@ -369,7 +371,20 @@ internal static partial class NextPipeline
             snapshot.HelperNames = helperNames;
         }
         using var helperScope = GeneratedHelperNames.Use(snapshot.HelperNames);
-        if (helperNamesChanged || !snapshot.SharedSet.HasValue || !plan.Owners.Equals(snapshot.SharedOperations) || !snapshot.SharedSet.Value.Equals(set))
+        bool checkCultureInfo = options.CheckCultureInfo &&
+            (Array.IndexOf(set.Owners ?? Array.Empty<string>(), FormatterRegistry.CultureInfo) >= 0 ||
+                set.FindFormatter(FormatterRegistry.CultureInfo) != null);
+        var trustedReads = TrustedReadReach.Create(retained, checkCultureInfo);
+        var versionPairs = FindVersionPairs();
+        bool versionPairsChanged = !GeneratedVersionPairs.Same(snapshot.VersionPairs, versionPairs);
+        if (versionPairsChanged)
+        {
+            // An open owner's output also depends on the closed receiver operations retained by publication.
+            snapshot.Payloads.Clear();
+            snapshot.VersionPairs = versionPairs;
+        }
+        using var versionPairScope = GeneratedVersionPairs.Use(snapshot.VersionPairs);
+        if (helperNamesChanged || versionPairsChanged || !snapshot.SharedSet.HasValue || !plan.Owners.Equals(snapshot.SharedOperations) || !snapshot.SharedSet.Value.Equals(set))
         {
             snapshot.DocumentStrategies = options.FormatterInterfaces != 0 && options.Interceptors ? new DocumentStrategies() : null;
             snapshot.SharedSources = SharedFormatterPublisher.Render(set, plan.Owners, snapshot.DocumentStrategies).ToArray();
@@ -382,10 +397,6 @@ internal static partial class NextPipeline
         List<string>? sharedInputSources = null;
         Dictionary<string, string>? compressedChildren = null;
         HashSet<string>? unchangedUnboundedReads = null;
-        bool checkCultureInfo = options.CheckCultureInfo &&
-            (Array.IndexOf(set.Owners ?? Array.Empty<string>(), FormatterRegistry.CultureInfo) >= 0 ||
-                set.FindFormatter(FormatterRegistry.CultureInfo) != null);
-        var trustedReads = TrustedReadReach.Create(retained, checkCultureInfo);
         Dictionary<string, (TypeModel Payload, GeneratedOperations Operations)>? checkedOwners = null;
         foreach (FormatterModel owner in set.GeneralOwners ?? Array.Empty<FormatterModel>())
         {
@@ -509,6 +520,45 @@ internal static partial class NextPipeline
 
         bool NeedsInputScope(TypeModel model) => model.Policy.Input == InputPolicy.Untrusted &&
             (model.Policy.Limits.Bounded || trustedReads?.Reaches(model) == true);
+
+        GeneratedVersionPairs? FindVersionPairs()
+        {
+            GeneratedVersionPairs? result = null;
+            foreach (FormatterModel owner in set.GeneralOwners ?? Array.Empty<FormatterModel>())
+            {
+                if (owner.Definition != FormatterDefinitions.PayloadReference || !owner.PublishPayload ||
+                    owner.Payload is not RecordModel { Derived: false, Recursive: false, Version: { Pair: { } candidate } } closed ||
+                    (plan.Owners.For(GeneratedNames.PayloadKey(owner.Type)) & GeneratedOperations.BinaryRead) == 0 || NeedsInputScope(closed))
+                    continue;
+
+                if (retained.Find(item => item.Identity.GlobalName == candidate.Definition) is not
+                    RecordModel { Derived: false, Recursive: false, Version: { Dynamic: true } } open ||
+                    (plan.For(open) & GeneratedOperations.BinaryRead) == 0 || NeedsInputScope(open) ||
+                    !MatchesOpenContract(open, closed, candidate) ||
+                    RenderModelFactory.Create(open, options) is not { } openReceiver || !GeneratedVersionPairs.IsSupported(openReceiver) ||
+                    RenderModelFactory.Create(closed, options) is not { } closedReceiver || !GeneratedVersionPairs.IsSupported(closedReceiver))
+                    continue;
+
+                (result ??= new GeneratedVersionPairs()).Add(openReceiver, closedReceiver, candidate);
+            }
+            return result;
+        }
+
+        static bool MatchesOpenContract(RecordModel open, RecordModel closed, VersionPairCandidate candidate)
+        {
+            var contract = open.Version!;
+            if (contract.Descriptors.Length != candidate.Descriptors.Length)
+                return false;
+            for (int index = 0; index < contract.Descriptors.Length; index++)
+            {
+                // The closed model supplied the missing type bits of every direct generic parameter.
+                ulong mask = contract.RuntimeContracts[index] ? 0xFF000000FFFFFFFFUL : ulong.MaxValue;
+                if ((contract.Descriptors[index] & mask) != (candidate.Descriptors[index] & mask) ||
+                    !open.Members[index].Policy.Strings.Equals(closed.Members[index].Policy.Strings))
+                    return false;
+            }
+            return true;
+        }
 
         InputRedirect CreateRedirect(string readable, InputLimits limits, bool framework = false)
         {

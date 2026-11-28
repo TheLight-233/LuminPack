@@ -334,6 +334,7 @@ try
     {
         SerializerNamedVersionRegression.Run(references);
         SerializerVersionHelperCollisionRegression.Run(references);
+        SerializerGenericVersionPairRegression.Run(references);
         return 0;
     }
     if (args is ["--verify-dictionary-slots"])
@@ -557,6 +558,7 @@ try
     SerializerInterceptorRegression.Run(references);
     SerializerSpecialModeBoundaryRegression.Run(references);
     SerializerNamedVersionRegression.Run(references);
+    SerializerGenericVersionPairRegression.Run(references);
     SerializerDictionarySlotRegression.Run(references);
     SerializerDictionaryUnionSlotRegression.Run(references);
     SerializerDictionaryScalarSlotRegression.Run(references);

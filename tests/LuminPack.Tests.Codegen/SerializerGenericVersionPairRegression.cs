@@ -1,0 +1,198 @@
+extern alias ModelBasedAnalyzer;
+
+using System.Reflection;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using ModelBasedGenerator = ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator;
+
+/// <summary>Checks compatibility between the original closed and registered open generic version writers.</summary>
+internal static class SerializerGenericVersionPairRegression
+{
+    private const string Source = """
+        using System;
+        using System.Collections.Generic;
+        using LuminPack;
+        using LuminPack.Attribute;
+
+        [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
+        public sealed class OldSlot { public int Count; }
+
+        [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
+        public sealed class Bundle<T>
+        {
+            public int Id;
+            public T Payload = default!;
+        }
+
+        public static class Entry
+        {
+            private delegate int Read<T>(byte[] bytes, ref Bundle<T> value);
+            private static byte[] WriteRegistered<T>(T value) => LuminPackSerializer.Serialize(value);
+            private static int ReadRegistered<T>(byte[] bytes, ref T value) =>
+                LuminPackSerializer.Deserialize(bytes.AsSpan(), ref value);
+
+            public static void Verify(bool compatible)
+            {
+                Check(new Bundle<List<OldSlot>> { Id = 17, Payload = new List<OldSlot> { new() { Count = 31 }, new() { Count = 47 } } },
+                    static value => LuminPackSerializer.Serialize(value),
+                    static (byte[] bytes, ref Bundle<List<OldSlot>> value) => LuminPackSerializer.Deserialize(bytes.AsSpan(), ref value),
+                    static value => value.Count == 2 && value[0].Count == 31 && value[1].Count == 47,
+                    "FB4202C2961172693045F400B9E8365FF80B04459763A0B2EA98FF110000002200000002000000FB42016488DDA2C4A09F3294B8E7E15FF80B041F000000FB52012F000000",
+                    "FB42025FFA5821CBEE777400B9E8365FF80B04459763A098611EFF110000002200000002000000FB42016488DDA2C4A09F3294B8E7E15FF80B041F000000FB52012F000000");
+                Check(new Bundle<int> { Id = 17, Payload = 31 },
+                    static value => LuminPackSerializer.Serialize(value),
+                    static (byte[] bytes, ref Bundle<int> value) => LuminPackSerializer.Deserialize(bytes.AsSpan(), ref value),
+                    static value => value == 31,
+                    "FB42027BD76EA8E79EDBAB00B9E8365FF80B04459763A05FF80B04110000001F000000",
+                    "FB42029BF6876540E035E400B9E8365FF80B04459763A0CEC9B8FF11000000040000001F000000");
+                Check(new Bundle<int?> { Id = 17, Payload = 31 },
+                    static value => LuminPackSerializer.Serialize(value),
+                    static (byte[] bytes, ref Bundle<int?> value) => LuminPackSerializer.Deserialize(bytes.AsSpan(), ref value),
+                    static value => value == 31,
+                    "FB4202B1B6B342D968C41500B9E8365FF80B04459763A0DCEB680511000000001F000000",
+                    "FB4202833DB542D94EC51500B9E8365FF80B04459763A0DCEB68FF1100000005000000001F000000");
+                Check(new Bundle<int?> { Id = 17, Payload = null },
+                    static value => LuminPackSerializer.Serialize(value),
+                    static (byte[] bytes, ref Bundle<int?> value) => LuminPackSerializer.Deserialize(bytes.AsSpan(), ref value),
+                    static value => value == null,
+                    "FB4202B1B6B342D968C41500B9E8365FF80B04459763A0DCEB680511000000FF00000000",
+                    "FB4202833DB542D94EC51500B9E8365FF80B04459763A0DCEB68FF1100000001000000FF");
+
+                void Check<T>(Bundle<T> value, Func<Bundle<T>, byte[]> writeClosed,
+                    Read<T> readClosed, Func<T, bool> matches, string expectedClosed, string expectedOpen)
+                {
+                    Func<Bundle<T>, byte[]> writeOpen = WriteRegistered;
+                    Read<T> readOpen = ReadRegistered;
+                    byte[] closed = writeClosed(value), open = writeOpen(value);
+                    if (BitConverter.ToString(closed).Replace("-", "") != expectedClosed ||
+                        BitConverter.ToString(open).Replace("-", "") != expectedOpen)
+                        throw new InvalidOperationException("An established writer changed its exact bytes.");
+
+                    VerifyRead(closed, readClosed);
+                    VerifyRead(open, readOpen);
+                    if (compatible)
+                    {
+                        VerifyRead(open, readClosed);
+                        VerifyRead(closed, readOpen);
+                    }
+                    else
+                    {
+                        Reject(open, readClosed);
+                        Reject(closed, readOpen);
+                    }
+
+                    byte[] wrongProfile = (byte[])open.Clone();
+                    wrongProfile[1] = 0x43;
+                    Reject(wrongProfile, readClosed);
+                    byte[] changedTable = (byte[])open.Clone();
+                    changedTable[19] ^= 1;
+                    Reject(changedTable, readClosed);
+
+                    void VerifyRead(byte[] bytes, Read<T> read)
+                    {
+                        var retained = new Bundle<T> { Id = -1 };
+                        var target = retained;
+                        if (read(bytes, ref target) != bytes.Length || target.Id != 17 ||
+                            !ReferenceEquals(target, retained) || !matches(target.Payload))
+                            throw new InvalidOperationException("The selected decoder changed data, cursor or retention.");
+
+                        target = null!;
+                        if (read(bytes, ref target) != bytes.Length || target.Id != 17 || !matches(target.Payload))
+                            throw new InvalidOperationException("The selected decoder failed for a fresh receiver.");
+                    }
+
+                    static void Reject(byte[] bytes, Read<T> read)
+                    {
+                        var retained = new Bundle<T> { Id = -1 };
+                        var target = retained;
+                        try
+                        {
+                            read(bytes, ref target);
+                        }
+                        catch (FormatException)
+                        {
+                            if (ReferenceEquals(target, retained) && target.Id == -1) return;
+                            throw new InvalidOperationException("Header rejection changed the receiver.");
+                        }
+                        throw new InvalidOperationException("Unexpected acceptance of a version table.");
+                    }
+                }
+            }
+        }
+        """;
+
+    /// <summary>Executes current SDK publication and checks compilation against the older cache surface.</summary>
+    /// <param name="references">The reference assemblies and unmodified Core.</param>
+    internal static void Run(MetadataReference[] references)
+    {
+        var parse = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: ["NET8_0_OR_GREATER",
+            "NET9_0_OR_GREATER", "NET10_0_OR_GREATER"]).WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
+        var tree = CSharpSyntaxTree.ParseText(Source, parse, "VersionPair.cs");
+        var compiler = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true);
+        var full = CSharpCompilation.Create("VersionPair", [tree], references, compiler);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
+        driver = Verify(driver, full, compatible: true);
+        var openOnlySource = Source.Substring(0, Source.IndexOf("public static class Entry", StringComparison.Ordinal)) + """
+            public static class Entry
+            {
+                public static byte[] Write<T>(Bundle<T> value) => LuminPackSerializer.Serialize(value);
+                public static int Read<T>(byte[] input, ref Bundle<T> value) =>
+                    LuminPackSerializer.Deserialize(input.AsSpan(), ref value);
+            }
+            """;
+        const string closedReader = """
+                public static int ReadClosed(byte[] input, ref Bundle<int> value) =>
+                    LuminPackSerializer.Deserialize(input.AsSpan(), ref value);
+
+            """;
+        var lastClosedTree = tree.WithChangedText(Microsoft.CodeAnalysis.Text.SourceText.From(
+            openOnlySource.Insert(openOnlySource.LastIndexOf('}'), closedReader)));
+        driver = Verify(driver, full.ReplaceSyntaxTree(tree, lastClosedTree), compatible: true, execute: false);
+        var openOnlyTree = tree.WithChangedText(Microsoft.CodeAnalysis.Text.SourceText.From(openOnlySource));
+        driver = Verify(driver, full.ReplaceSyntaxTree(tree, openOnlyTree), compatible: false, execute: false);
+        driver = Verify(driver, full.ReplaceSyntaxTree(tree, lastClosedTree), compatible: true, execute: false);
+        driver = Verify(driver, full, compatible: true, execute: false);
+
+        var core = references.Single(reference => Path.GetFileName(reference.Display) == "LuminPack.Core.dll");
+        using var assembly = Mono.Cecil.AssemblyDefinition.ReadAssembly(core.Display!);
+        var cache = assembly.MainModule.GetType("LuminPack.Core.LuminPackVersionMapCache");
+        cache.Methods.Remove(cache.Methods.Single(method => method.IsConstructor && method.Parameters.Count == 2));
+        assembly.MainModule.Mvid = Guid.NewGuid();
+        using var image = new MemoryStream();
+        assembly.Write(image);
+        var old = MetadataReference.CreateFromImage(image.ToArray(), filePath: "CoreWithoutVersionPair.dll");
+        var fallback = full.ReplaceReference(core, old);
+        driver = Verify(driver, fallback, compatible: false);
+        _ = Verify(driver, full, compatible: true, execute: false);
+
+        var portableParse = new CSharpParseOptions(LanguageVersion.CSharp9, preprocessorSymbols: ["NETSTANDARD2_1", "UNITY_2022_3_OR_NEWER"]);
+        var portable = CSharpCompilation.Create("VersionPairPortable",
+            [CSharpSyntaxTree.ParseText(Source, portableParse, "VersionPairPortable.cs")], CompatibilityCompilationReferences.Create(), compiler);
+        _ = Verify(CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: portableParse),
+            portable, compatible: true, execute: false);
+        Console.WriteLine("Passed exact closed/open generic version wire, interchangeable reads, incremental pair removal and older Core fallback.");
+    }
+
+    /// <summary>Checks source selection and executes the fixture's public facade.</summary>
+    /// <param name="driver">The actual incremental driver.</param>
+    /// <param name="input">The real consumer compilation.</param>
+    /// <param name="compatible">Whether this Core exposes the paired cache constructor.</param>
+    /// <param name="execute">Whether this fixture has native compiler interception and runs on the test host.</param>
+    /// <returns>The completed driver for an incremental reference update.</returns>
+    private static GeneratorDriver Verify(GeneratorDriver driver, CSharpCompilation input, bool compatible, bool execute = true)
+    {
+        driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
+        using var bytes = new MemoryStream();
+        var emit = output.Emit(bytes);
+        if (!emit.Success || diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
+            throw new InvalidOperationException(string.Join(Environment.NewLine, diagnostics.Concat(emit.Diagnostics)));
+
+        var generated = driver.GetRunResult().GeneratedTrees;
+        if (generated.Any(tree => tree.ToString().Contains("IsExactAlternate", StringComparison.Ordinal)) != compatible ||
+            generated.Any(tree => tree.ToString().Contains("ReadExactVersion", StringComparison.Ordinal)) != compatible)
+            throw new InvalidOperationException("The alternate read was emitted for the wrong Core scope.");
+        if (execute)
+            Assembly.Load(bytes.ToArray()).GetType("Entry")!.GetMethod("Verify")!.Invoke(null, [compatible]);
+        return driver;
+    }
+}

@@ -628,8 +628,14 @@ internal static partial class BinaryEmitter
                 Method(write, "RootWrite", true, writeParameters, writeHint);
             w.Blank();
             w.Suppressed = !reads;
-            Method(AddReadCallbacks(model, VersionReadBody(model, w)), "RootRead", true,
-                "(scoped ref " + reader + " reader, scoped ref " + value + " value)", null);
+            string readParameters = "(scoped ref " + reader + " reader, scoped ref " + value + " value)";
+            var pair = reads ? GeneratedVersionPairs.For(model.GlobalName) : null;
+            Method(AddReadCallbacks(model, VersionReadBody(model, w, pair: pair)), "RootRead", true, readParameters, null);
+            if (pair != null)
+            {
+                w.Blank();
+                Method(VersionReadBody(model, w, exact: true), "ReadExactVersion", true, readParameters, w.MethodImpl("NoInlining"));
+            }
             w.Blank();
             w.Suppressed = !writes;
             if (model.Mirror == null || model.WriteBefore.Length == 0 && model.WriteAfter.Length == 0)

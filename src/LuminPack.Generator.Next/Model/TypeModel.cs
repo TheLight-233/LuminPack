@@ -162,6 +162,9 @@ internal sealed class VersionSchemaModel : IEquatable<VersionSchemaModel>
     /// <summary>Whether each fixed-width field uses a padded nullable payload.</summary>
     internal readonly bool[] FixedNullable;
 
+    /// <summary>The proven open declaration contract for this observed closed specialization.</summary>
+    internal readonly VersionPairCandidate? Pair;
+
     /// <summary>Whether the descriptor table depends on a closed generic construction.</summary>
     internal bool Dynamic => Array.IndexOf(RuntimeContracts, true) >= 0;
 
@@ -182,9 +185,10 @@ internal sealed class VersionSchemaModel : IEquatable<VersionSchemaModel>
     /// <param name="layoutFields">The storage mirror field declarations.</param>
     /// <param name="oldNames">The former member names.</param>
     /// <param name="fixedNullable">The members with a fixed-width nullable representation.</param>
+    /// <param name="pair">The proven open contract for a distinct closed specialization.</param>
     internal VersionSchemaModel(string schema, ulong[] descriptors, bool[] runtimeContracts, uint[][] nameKeys,
         string[] fieldEntries, string?[] legacyContracts, string[] tempTypes, string layout, string[] layoutFields,
-        string[][] oldNames, bool[] fixedNullable)
+        string[][] oldNames, bool[] fixedNullable, VersionPairCandidate? pair = null)
     {
         Schema = schema;
         Descriptors = descriptors;
@@ -197,6 +201,7 @@ internal sealed class VersionSchemaModel : IEquatable<VersionSchemaModel>
         LayoutFields = layoutFields;
         OldNames = oldNames;
         FixedNullable = fixedNullable;
+        Pair = pair;
     }
 
     /// <inheritdoc/>
@@ -205,7 +210,7 @@ internal sealed class VersionSchemaModel : IEquatable<VersionSchemaModel>
         FixedNullable.SequenceEqual(other.FixedNullable) && FieldEntries.SequenceEqual(other.FieldEntries) &&
         LegacyContracts.SequenceEqual(other.LegacyContracts) &&
         TempTypes.SequenceEqual(other.TempTypes) && LayoutFields.SequenceEqual(other.LayoutFields) &&
-        SameGroups(NameKeys, other.NameKeys) && SameGroups(OldNames, other.OldNames);
+        Equals(Pair, other.Pair) && SameGroups(NameKeys, other.NameKeys) && SameGroups(OldNames, other.OldNames);
 
     /// <summary>Compares the member's keyed or old-name groups in declaration order.</summary>
     /// <typeparam name="T">The name key or old name.</typeparam>
