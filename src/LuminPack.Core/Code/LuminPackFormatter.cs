@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using LuminPack.Option;
@@ -143,7 +143,6 @@ public static partial class LuminPackFormatterRegistry<TOptions> where TOptions 
 internal static class LuminPackCompiledFormatterTables
 {
     internal static long Revision;
-    private static readonly ConcurrentDictionary<Profile, LuminPackFormatterTable> Tables = new();
 
     /// <summary>Resolves a profile's shared table once at closed generic type initialization.</summary>
     /// <typeparam name="TOptions">The stateless profile whose properties are constant.</typeparam>
@@ -152,7 +151,23 @@ internal static class LuminPackCompiledFormatterTables
     {
         var value = default(TOptions);
         var key = new Profile(value.StringEncoding, value.StringRecording, value.StandardFormat, value.MaxJsonDepth, value.ValidateJsonSyntax);
-        return Tables.GetOrAdd(key, static _ => new());
+        // Only closed-profile initialization reaches this lock, after evaluating the option getters.
+        var tables = ProfileIndex.Tables;
+        lock (tables)
+        {
+            if (!tables.TryGetValue(key, out var table))
+            {
+                table = new LuminPackFormatterTable();
+                tables.Add(key, table);
+            }
+            return table;
+        }
+    }
+
+    /// <summary>Initializes the profile index independently of the global registration revision.</summary>
+    private static class ProfileIndex
+    {
+        internal static readonly Dictionary<Profile, LuminPackFormatterTable> Tables = new();
     }
 
     /// <summary>Identifies the complete wire and JSON policy using scalar values rather than a CLR type identity.</summary>
