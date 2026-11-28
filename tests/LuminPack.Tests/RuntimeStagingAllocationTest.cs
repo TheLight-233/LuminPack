@@ -146,6 +146,31 @@ public class RuntimeStagingAllocationTest
         Assert.Equal(10, stream.Position);
     }
 
+    /// <summary>Exact memory stream writes reset the published payload only after success.</summary>
+    /// <returns>The asynchronous stream verification.</returns>
+    [Fact]
+    public async Task ExactMemoryStreamWriteRetainsPayloadOnFailure()
+    {
+        byte[] payload = [1, 2, 3, 4];
+        using var buffer = new global::LuminPack.Utility.LuminBufferWriter(true);
+        buffer.LoadSpan(payload);
+
+        using var readOnly = new MemoryStream(new byte[payload.Length], writable: false);
+        await Assert.ThrowsAsync<NotSupportedException>(async () => await buffer.WriteToAndResetAsync(readOnly, default));
+        Assert.Equal(payload, buffer.GetSpan().ToArray());
+
+        using var output = new MemoryStream();
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAsync<TaskCanceledException>(async () => await buffer.WriteToAndResetAsync(output, cancellation.Token));
+        Assert.Equal(0, output.Position);
+        Assert.Equal(payload, buffer.GetSpan().ToArray());
+
+        await buffer.WriteToAndResetAsync(output, default);
+        Assert.Equal(payload, output.ToArray());
+        Assert.Equal(0, buffer.CurrentIndex);
+    }
+
     /// <summary>Known-length input retains its first lease through the required EOF read at pool boundaries.</summary>
     /// <returns>The asynchronous boundary and limit verification.</returns>
     [Fact]

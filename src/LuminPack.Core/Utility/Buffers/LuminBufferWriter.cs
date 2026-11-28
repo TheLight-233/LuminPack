@@ -646,7 +646,11 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
         if (length == 0)
             return;
 
-        await stream.WriteAsync(new ReadOnlyMemory<byte>(_buffer, _offset, length), cancellationToken).ConfigureAwait(false);
+        // Exact MemoryStream writes complete inline when cancellation cannot occur.
+        if (stream.GetType() == typeof(MemoryStream) && !cancellationToken.CanBeCanceled)
+            stream.Write(new ReadOnlySpan<byte>(_buffer, _offset, length));
+        else
+            await stream.WriteAsync(new ReadOnlyMemory<byte>(_buffer, _offset, length), cancellationToken).ConfigureAwait(false);
         ResetWrittenCount();
     }
 
