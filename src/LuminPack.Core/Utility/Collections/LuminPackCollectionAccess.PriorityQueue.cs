@@ -222,9 +222,9 @@ public static partial class LuminPackCollectionAccess
                 var high = Vector256.LoadUnsafe(ref children, 32);
                 // The shuffle works independently in each 128-bit lane: two priorities from each parent.
                 var priorities = Avx.Shuffle(low.AsSingle(), high.AsSingle(), 0b11_01_11_01).AsInt32();
-                int first = Unsafe.ReadUnaligned<int>(ref parentPriority);
-                int second = Unsafe.ReadUnaligned<int>(ref Unsafe.Add(ref parentPriority, 8));
-                var parents = Vector128.Create(first, first, second, second);
+                // Eight children have two complete parent pairs in the checked input.
+                var parentPairs = Vector128.LoadUnsafe(ref Unsafe.Subtract(ref parentPriority, 4)).AsSingle();
+                var parents = Sse.Shuffle(parentPairs, parentPairs, 0b11_11_01_01).AsInt32();
                 if (Avx2.MoveMask(Avx2.CompareGreaterThan(Vector256.Create(parents, parents), priorities).AsByte()) != 0)
                     break;
                 low.StoreUnsafe(ref destination);
