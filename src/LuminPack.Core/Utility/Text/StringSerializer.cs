@@ -1450,7 +1450,7 @@ public static partial class StringSerializer
             index += 4;
         }
         for (; index < length; index++)
-            Unsafe.Add(ref output, (nint)(uint)(index * 2)) = Unsafe.Add(ref source, (nint)(uint)index);
+            Unsafe.Add(ref Unsafe.As<byte, char>(ref output), (nint)(uint)index) = (char)Unsafe.Add(ref source, (nint)(uint)index);
         return result;
     }
     /// <summary>Portable UTF-8 encoder; no SIMD dispatch inside this hot loop.</summary>
