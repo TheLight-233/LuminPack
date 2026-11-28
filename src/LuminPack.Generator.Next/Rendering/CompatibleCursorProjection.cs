@@ -19,10 +19,12 @@ internal static class CompatibleCursorProjection
     /// <summary>Adapts generated cursor references, ref assignments and native offsets for compatibility targets.</summary>
     /// <param name="source">The generated text.</param>
     /// <param name="legacyPointer">Whether the referenced Core predates span cursors.</param>
+    /// <param name="preserveScoped">Whether the consumer can implement the span asset's scoped formatter contracts directly.</param>
     /// <returns>The projected generated file.</returns>
-    internal static string Apply(string source, bool legacyPointer)
+    internal static string Apply(string source, bool legacyPointer, bool preserveScoped)
     {
-        source = ScopedModifier.Replace(source, string.Empty);
+        if (!preserveScoped)
+            source = ScopedModifier.Replace(source, string.Empty);
         bool pin = legacyPointer && source.IndexOf("Reader(ref ", StringComparison.Ordinal) >= 0;
         if (!pin && source.IndexOf(".Cursor", StringComparison.Ordinal) < 0 &&
             source.IndexOf("ByteOffset(", StringComparison.Ordinal) < 0)

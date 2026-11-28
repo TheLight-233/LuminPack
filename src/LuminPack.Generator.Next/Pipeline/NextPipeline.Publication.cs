@@ -181,13 +181,17 @@ internal static partial class NextPipeline
                 _sources = CompactPublication.Create(sources, token, snapshot.Compact);
                 // Adapt cursor expressions to the Core asset selected by the consumer.
                 if (_options.SpanCursor || _options.PointerCursor)
+                {
+                    // Modern compilers check scoped modifiers on the span asset's formatter interfaces.
+                    bool preserveScoped = _options.SpanCursor && _options.CSharpVersion >= 1100;
                     for (int index = 0; index < _sources.Length; index++)
                     {
                         GeneratedSource source = _sources[index];
-                        string projected = CompatibleCursorProjection.Apply(source.Text, _options.PointerCursor);
+                        string projected = CompatibleCursorProjection.Apply(source.Text, _options.PointerCursor, preserveScoped);
                         if (!ReferenceEquals(projected, source.Text))
                             _sources[index] = new GeneratedSource(source.Hint, projected, source.Kind);
                     }
+                }
                 if (!_options.Net8)
                 {
                     const string readers = "LuminPackGen.LuminPackSerializer.Readers.g.cs";

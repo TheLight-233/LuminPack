@@ -342,6 +342,11 @@ try
         SerializerPortableStructRegression.Run(references);
         return 0;
     }
+    if (args is ["--verify-portable-scopes"])
+    {
+        SerializerPortableScopeRegression.Run();
+        return 0;
+    }
     if (args is ["--verify-audit-layouts"])
     {
         SerializerAuditLayoutRegression.Run(references);
@@ -549,6 +554,7 @@ try
     SerializerDictionaryUnionSlotRegression.Run(references);
     SerializerDictionaryScalarSlotRegression.Run(references);
     SerializerPortableStructRegression.Run(references);
+    SerializerPortableScopeRegression.Run();
     SerializerAuditLayoutRegression.Run(references);
     MetadataReference[]? compatibilityReferences = args.Length == 2
         ? Directory.GetFiles(args[0], "*.dll").Select(path => MetadataReference.CreateFromFile(path)).Append(MetadataReference.CreateFromFile(args[1])).ToArray()
