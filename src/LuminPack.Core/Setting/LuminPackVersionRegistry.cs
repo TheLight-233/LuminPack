@@ -41,17 +41,25 @@ internal struct LuminPackVersionRegistry
         return _entries![ordinal];
     }
 
-    /// <summary>Checks whether a short record names a live positional registration for the receiving model.</summary>
+    /// <summary>Resolves a short record registered for the receiving model in the active scope.</summary>
     /// <param name="ordinal">The ordinal recorded in the short header.</param>
     /// <param name="owner">The receiving model's generated descriptor owner.</param>
-    /// <returns>Whether the record can use the positional member reader.</returns>
+    /// <param name="map">The registered map, or null for a positional record.</param>
+    /// <returns>Whether the ordinal belongs to the receiving model.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal readonly bool IsPositional(uint ordinal, LuminPackVersionMapCache owner)
+    internal readonly bool TryGetOwnerMap(uint ordinal, LuminPackVersionMapCache owner, out LuminPackDescriptorMap? map)
     {
-        if (ordinal >= (uint)_count)
-            return false;
-        ref var entry = ref _entries![ordinal];
-        return ReferenceEquals(entry.Owner, owner) && entry.Map is null;
+        if (ordinal < (uint)_count)
+        {
+            ref var entry = ref _entries![ordinal];
+            if (ReferenceEquals(entry.Owner, owner))
+            {
+                map = entry.Map;
+                return true;
+            }
+        }
+        map = null;
+        return false;
     }
 
     /// <summary>Finds an active registration by exact schema and table.</summary>

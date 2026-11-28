@@ -291,6 +291,50 @@ LuminPackSerializer.Deserialize(bytes, ref target);
         Assert.Throws<FormatException>(() => global::LuminPackUnitTest.ConcreteReads.Read<Generic<string>>(bytes, static (global::System.ReadOnlySpan<byte> concreteReadInput, ref Generic<string> concreteReadTarget) => LuminPackSerializer.Deserialize(concreteReadInput, ref concreteReadTarget)));
     }
 
+    /// <summary>Resolves repeated short headers against their active receiving model and scope.</summary>
+    [Fact]
+    public void ShortRecordsUseTheActiveReceivingMap()
+    {
+        byte[] full = LuminPackSerializer.Serialize(new Earliest { A = 5 });
+        byte[] header = [251, (byte)(0x50 | default(LuminPackDefaultOptions).BinaryProfile), 0];
+        byte[] bytes = [.. full, .. header, .. header, .. header, .. header];
+        ReadOnlySpan<byte> input = bytes;
+        using var state = new LuminPackReaderOptionalState();
+        var reader = new LuminPackReader(ref input, state);
+        var owner = new LuminPackVersionMapCache(UnknownSlot);
+        var other = new LuminPackVersionMapCache(UnknownSlot);
+        var emptySchema = LuminPackVersionRecord.ComputeSchema(default);
+        var incoming = full.AsSpan(11, sizeof(ulong));
+        var schema = LuminPackVersionRecord.ComputeSchema(incoming);
+        var map = reader.ReadVersionRecord<LuminPackDefaultOptions>(emptySchema, default, owner).Map;
+        Assert.NotNull(map);
+        Assert.Equal(-1, map!.GetSlot(0));
+        reader.Advance(sizeof(int));
+        Assert.Same(map, reader.ReadVersionRecord<LuminPackDefaultOptions>(emptySchema, default, owner).Map);
+        Assert.Null(reader.ReadVersionRecord<LuminPackDefaultOptions>(schema, incoming, other).Map);
+        var otherMap = reader.ReadVersionRecord<LuminPackDefaultOptions>(emptySchema, default, other).Map;
+        Assert.NotNull(otherMap);
+        Assert.NotSame(map, otherMap);
+
+        reader.RollbackVersionScope(0);
+        int start = reader.Position;
+        try
+        {
+            reader.ReadVersionRecord<LuminPackDefaultOptions>(emptySchema, default, owner);
+            Assert.Fail("A discarded registration was still visible.");
+        }
+        catch (FormatException)
+        {
+            Assert.Equal(start, reader.Position);
+        }
+
+        static int UnknownSlot(uint nameKey, out ulong descriptor)
+        {
+            descriptor = 0;
+            return -1;
+        }
+    }
+
     /// <summary>Rejects invalid forms, ordinals, widths and duplicate keys before publishing a fresh root.</summary>
     [Fact]
     public void MalformedRecordsAreRejected()

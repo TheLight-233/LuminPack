@@ -49,10 +49,10 @@ public ref partial struct LuminPackReader
                 if (form != (byte)(LuminPackVersionRecord.Short | default(TOptions).BinaryProfile))
                     ThrowVersionHeader();
                 uint ordinal = Unsafe.Add(ref Current, 2);
-                if (ordinal < 128 && _options is { } state && state.VersionRegistry.IsPositional(ordinal, cache))
+                if (ordinal < 128 && _options is { } state && state.VersionRegistry.TryGetOwnerMap(ordinal, cache, out var map))
                 {
                     AdvanceValidated(3);
-                    return default;
+                    return new LuminPackVersionRecord(map);
                 }
                 return ReadShortVersionRecord(schema, descriptors, cache);
             }
