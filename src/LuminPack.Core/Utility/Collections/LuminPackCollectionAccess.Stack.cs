@@ -94,7 +94,7 @@ public static partial class LuminPackCollectionAccess
     {
         if (stack.Count != 0 || count <= 0 || !StackStorage.Available || stack.GetType() != typeof(Stack<T>))
             return false;
-        var array = LuminFieldLayout.Field<T[]>(stack, LuminCollectionLayouts.StackArray);
+        var array = LuminFieldLayout.Field<T[]>(stack, LuminCollectionLayouts.StackLayout.Array);
         if ((uint)count > (uint)array.Length)
             return false;
         var payload = MemoryMarshal.AsBytes(LuminPackMarshal.CreateSpan(
@@ -119,7 +119,7 @@ public static partial class LuminPackCollectionAccess
     {
         if (stack.Count != 0 || count <= 0 || !StackStorage.Available || stack.GetType() != typeof(Stack<string?>))
             return false;
-        var array = LuminFieldLayout.Field<string?[]>(stack, LuminCollectionLayouts.StackArray);
+        var array = LuminFieldLayout.Field<string?[]>(stack, LuminCollectionLayouts.StackLayout.Array);
         if ((uint)count > (uint)array.Length)
             return false;
         var slots = LuminPackMarshal.CreateSpan(ref LuminPackMarshal.GetNotNullArrayReference(array), count);
@@ -171,7 +171,7 @@ public static partial class LuminPackCollectionAccess
 
         if (StackStorage.Available && stack.GetType() == typeof(Stack<T>) && stack.Count == 0)
         {
-            var array = LuminFieldLayout.Field<T[]>(stack, LuminCollectionLayouts.StackArray);
+            var array = LuminFieldLayout.Field<T[]>(stack, LuminCollectionLayouts.StackLayout.Array);
             if (items.Length <= array.Length)
             {
                 items.CopyTo(array);
@@ -198,7 +198,7 @@ public static partial class LuminPackCollectionAccess
         int count = items.Length;
         if (StackStorage.Available && stack.GetType() == typeof(Stack<T>) && stack.Count == 0)
         {
-            var array = LuminFieldLayout.Field<T[]>(stack, LuminCollectionLayouts.StackArray);
+            var array = LuminFieldLayout.Field<T[]>(stack, LuminCollectionLayouts.StackLayout.Array);
             if (count <= array.Length && !items.Overlaps(new ReadOnlySpan<T>(array)))
             {
                 ref T target = ref LuminPackMarshal.GetNotNullArrayReference(array);
@@ -231,8 +231,8 @@ public static partial class LuminPackCollectionAccess
     {
         if (count <= 0 || !StackStorage.Available || stack.GetType() != typeof(Stack<T>))
             return default;
-        ref int size = ref LuminFieldLayout.Field<int>(stack, LuminCollectionLayouts.StackSize);
-        ref T[] array = ref LuminFieldLayout.Field<T[]>(stack, LuminCollectionLayouts.StackArray);
+        ref int size = ref LuminFieldLayout.Field<int>(stack, LuminCollectionLayouts.StackLayout.Size);
+        ref T[] array = ref LuminFieldLayout.Field<T[]>(stack, LuminCollectionLayouts.StackLayout.Array);
         int live = size;
         var items = array;
         if ((uint)live > (uint)items.Length)
@@ -247,7 +247,7 @@ public static partial class LuminPackCollectionAccess
         else if (live > count)
             Array.Clear(items, count, live - count);
         size = 0;
-        LuminFieldLayout.Field<int>(stack, LuminCollectionLayouts.StackVersion)++;
+        LuminFieldLayout.Field<int>(stack, LuminCollectionLayouts.StackLayout.Version)++;
         return new Span<T>(items, 0, count);
     }
 
@@ -265,8 +265,8 @@ public static partial class LuminPackCollectionAccess
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void PublishStackSize<T>(Stack<T> stack, int count)
     {
-        LuminFieldLayout.Field<int>(stack, LuminCollectionLayouts.StackSize) = count;
-        ref int version = ref LuminFieldLayout.Field<int>(stack, LuminCollectionLayouts.StackVersion);
+        LuminFieldLayout.Field<int>(stack, LuminCollectionLayouts.StackLayout.Size) = count;
+        ref int version = ref LuminFieldLayout.Field<int>(stack, LuminCollectionLayouts.StackLayout.Version);
         version = unchecked(version + count);
     }
 
@@ -287,7 +287,7 @@ public static partial class LuminPackCollectionAccess
         int count = stack.Count;
         if (!TryGetStackArray(stack, count, out var array))
             return false;
-        ref int version = ref LuminFieldLayout.Field<int>(stack, LuminCollectionLayouts.StackVersion);
+        ref int version = ref LuminFieldLayout.Field<int>(stack, LuminCollectionLayouts.StackLayout.Version);
         var items = LuminPackMarshal.CreateReadOnlySpan(ref LuminPackMarshal.GetNotNullArrayReference(array), count);
         WriteOrderedIntegerItems<TOptions, T>(ref writer, items, ref version, version, reverse: true);
         return true;
@@ -307,7 +307,7 @@ public static partial class LuminPackCollectionAccess
             array = Array.Empty<T>();
             return false;
         }
-        array = LuminFieldLayout.Field<T[]>(stack, LuminCollectionLayouts.StackArray);
+        array = LuminFieldLayout.Field<T[]>(stack, LuminCollectionLayouts.StackLayout.Array);
         return (uint)count <= (uint)array.Length;
     }
 
@@ -320,7 +320,7 @@ public static partial class LuminPackCollectionAccess
         /// <returns>Whether the input satisfies the check check.</returns>
         private static bool Check()
         {
-            if ((LuminCollectionLayouts.StackArray | LuminCollectionLayouts.StackSize | LuminCollectionLayouts.StackVersion) < 0)
+            if ((LuminCollectionLayouts.StackLayout.Array | LuminCollectionLayouts.StackLayout.Size | LuminCollectionLayouts.StackLayout.Version) < 0)
                 return false;
             try
             {
@@ -340,12 +340,12 @@ public static partial class LuminPackCollectionAccess
         private static bool Check<T>(T bottom, T top)
         {
             var stack = new Stack<T>(4);
-            ref int size = ref LuminFieldLayout.Field<int>(stack, LuminCollectionLayouts.StackSize);
-            ref int version = ref LuminFieldLayout.Field<int>(stack, LuminCollectionLayouts.StackVersion);
+            ref int size = ref LuminFieldLayout.Field<int>(stack, LuminCollectionLayouts.StackLayout.Size);
+            ref int version = ref LuminFieldLayout.Field<int>(stack, LuminCollectionLayouts.StackLayout.Version);
             int original = version;
             stack.Push(bottom);
             stack.Push(top);
-            var items = LuminFieldLayout.Field<T[]>(stack, LuminCollectionLayouts.StackArray);
+            var items = LuminFieldLayout.Field<T[]>(stack, LuminCollectionLayouts.StackLayout.Array);
             var comparer = EqualityComparer<T>.Default;
             if (items.Length != 4 || size != 2 || version != unchecked(original + 2) ||
                 !comparer.Equals(items[0], bottom) || !comparer.Equals(items[1], top))

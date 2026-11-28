@@ -171,15 +171,15 @@ public class CollectionStorageLayoutTest
     {
         foreach (int offset in new[]
                  {
-                     LuminCollectionLayouts.ListItems, LuminCollectionLayouts.ListSize, LuminCollectionLayouts.StackArray, LuminCollectionLayouts.StackSize,
-                     LuminCollectionLayouts.QueueArray, LuminCollectionLayouts.QueueHead, LuminCollectionLayouts.QueueTail, LuminCollectionLayouts.QueueSize,
-                     LuminCollectionLayouts.HashSetBuckets, LuminCollectionLayouts.HashSetEntries, LuminCollectionLayouts.HashSetCount,
-                     LuminCollectionLayouts.HashSetFreeList, LuminCollectionLayouts.HashSetVersion, LuminCollectionLayouts.HashSetComparer,
-                     LuminCollectionLayouts.DictionaryBuckets, LuminCollectionLayouts.DictionaryEntries, LuminCollectionLayouts.DictionaryCount,
-                     LuminCollectionLayouts.DictionaryFreeCount, LuminCollectionLayouts.DictionaryVersion, LuminCollectionLayouts.DictionaryComparer,
-                     LuminCollectionLayouts.BitArrayArray, LuminCollectionLayouts.BitArrayLength, LuminCollectionLayouts.CollectionItems,
-                     LuminCollectionLayouts.ObservableCollectionItems, LuminCollectionLayouts.ReadOnlyCollectionList,
-                     LuminCollectionLayouts.ReadOnlyObservableCollectionList, LuminCollectionLayouts.BuilderItems, LuminCollectionLayouts.BuilderSize
+                     LuminCollectionLayouts.ListLayout.Items, LuminCollectionLayouts.ListLayout.Size, LuminCollectionLayouts.StackLayout.Array, LuminCollectionLayouts.StackLayout.Size,
+                     LuminCollectionLayouts.QueueLayout.Array, LuminCollectionLayouts.QueueLayout.Head, LuminCollectionLayouts.QueueLayout.Tail, LuminCollectionLayouts.QueueLayout.Size,
+                     LuminCollectionLayouts.HashSetLayout.Buckets, LuminCollectionLayouts.HashSetLayout.Entries, LuminCollectionLayouts.HashSetLayout.Count,
+                     LuminCollectionLayouts.HashSetLayout.FreeList, LuminCollectionLayouts.HashSetLayout.Version, LuminCollectionLayouts.HashSetLayout.Comparer,
+                     LuminCollectionLayouts.DictionaryLayout.Buckets, LuminCollectionLayouts.DictionaryLayout.Entries, LuminCollectionLayouts.DictionaryLayout.Count,
+                     LuminCollectionLayouts.DictionaryLayout.FreeCount, LuminCollectionLayouts.DictionaryLayout.Version, LuminCollectionLayouts.DictionaryLayout.Comparer,
+                     LuminCollectionLayouts.BitArrayLayout.Array, LuminCollectionLayouts.BitArrayLayout.Length, LuminCollectionLayouts.CollectionLayout.Items,
+                     LuminCollectionLayouts.ObservableLayout.Items, LuminCollectionLayouts.ReadOnlyLayout.List,
+                     LuminCollectionLayouts.ReadOnlyObservableLayout.List, LuminCollectionLayouts.BuilderLayout.Items, LuminCollectionLayouts.BuilderLayout.Size
                  })
             Assert.True(offset >= 0);
         Assert.True(LuminPackMarshal.HashSetView<int>.Recognized);
@@ -193,11 +193,11 @@ public class CollectionStorageLayoutTest
     public void ProbedFieldsHoldThePublicState()
     {
         var list = new List<int> { 1, 2, 3 };
-        Assert.Equal(3, LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.ListSize));
+        Assert.Equal(3, LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.ListLayout.Size));
         var queue = new Queue<int>(new[] { 4, 5 });
         queue.Dequeue();
-        Assert.Equal(1, LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueSize));
-        Assert.Equal(1, LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueHead));
+        Assert.Equal(1, LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Size));
+        Assert.Equal(1, LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Head));
         var set = new HashSet<string> { "a", "b" };
         var view = LuminPackMarshal.GetHashSetView(set);
         Assert.Equal(2, view._count);

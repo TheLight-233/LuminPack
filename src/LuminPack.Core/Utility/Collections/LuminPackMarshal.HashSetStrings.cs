@@ -37,7 +37,7 @@ public static partial class LuminPackMarshal
     {
         int count = set.Count;
         if (IntPtr.Size != 8 || count < 16 ||
-            (LuminCollectionLayouts.HashSetCount | LuminCollectionLayouts.HashSetFreeCount | LuminCollectionLayouts.HashSetVersion) < 0 ||
+            (LuminCollectionLayouts.HashSetLayout.Count | LuminCollectionLayouts.HashSetLayout.FreeCount | LuminCollectionLayouts.HashSetLayout.Version) < 0 ||
             !HashSetView<string?>.Recognized)
             return false;
         var view = new HashSetView<string?>(set);

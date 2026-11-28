@@ -97,7 +97,7 @@ public static partial class LuminPackCollectionAccess
 
         bool utf8 = encoding == LuminPackStringEncoding.UTF8;
         int maximum = (isInt ? 12 : 21) * (utf8 ? 1 : 2);
-        ref int version = ref LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.LinkedListVersion);
+        ref int version = ref LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.LinkedListLayout.Version);
         int captured = version;
         int remaining = list.Count;
         Span<T> staged = stackalloc T[256];
@@ -142,7 +142,7 @@ public static partial class LuminPackCollectionAccess
     /// <returns>The next node, which may point back to the head.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static LinkedListNode<T>? NextNode<T>(LinkedListNode<T> node) =>
-        LuminFieldLayout.Field<LinkedListNode<T>?>(node, LuminCollectionLayouts.LinkedNodeNext);
+        LuminFieldLayout.Field<LinkedListNode<T>?>(node, LuminCollectionLayouts.LinkedListLayout.NodeNext);
 
     /// <summary>Starts linking decoded items into an empty linked list as they are read.</summary>
     /// <typeparam name="T">The element type.</typeparam>
@@ -170,12 +170,12 @@ public static partial class LuminPackCollectionAccess
                 return false;
             var list = typeof(LinkedList<T>);
             var node = typeof(LinkedListNode<T>);
-            return LuminFieldLayout.ObjectField(list, "head") == LuminCollectionLayouts.LinkedListHead &&
-                   LuminFieldLayout.ObjectField(list, "count") == LuminCollectionLayouts.LinkedListCount &&
-                   LuminFieldLayout.ObjectField(list, "version") == LuminCollectionLayouts.LinkedListVersion &&
-                   LuminFieldLayout.ObjectField(node, "list") == LuminCollectionLayouts.LinkedNodeList &&
-                   LuminFieldLayout.ObjectField(node, "next") == LuminCollectionLayouts.LinkedNodeNext &&
-                   LuminFieldLayout.ObjectField(node, "prev") == LuminCollectionLayouts.LinkedNodePrevious;
+            return LuminFieldLayout.ObjectField(list, "head") == LuminCollectionLayouts.LinkedListLayout.Head &&
+                   LuminFieldLayout.ObjectField(list, "count") == LuminCollectionLayouts.LinkedListLayout.Count &&
+                   LuminFieldLayout.ObjectField(list, "version") == LuminCollectionLayouts.LinkedListLayout.Version &&
+                   LuminFieldLayout.ObjectField(node, "list") == LuminCollectionLayouts.LinkedListLayout.NodeList &&
+                   LuminFieldLayout.ObjectField(node, "next") == LuminCollectionLayouts.LinkedListLayout.NodeNext &&
+                   LuminFieldLayout.ObjectField(node, "prev") == LuminCollectionLayouts.LinkedListLayout.NodePrevious;
         }
     }
 }
@@ -229,9 +229,9 @@ public struct LinkedListAppender<T>
             return;
         Unsafe.As<LinkedNodeView<T>>(_last).Next = _first;
         Unsafe.As<LinkedNodeView<T>>(_first).Previous = _last;
-        LuminFieldLayout.Field<object?>(_list!, LuminCollectionLayouts.LinkedListHead) = _first;
-        LuminFieldLayout.Field<int>(_list!, LuminCollectionLayouts.LinkedListCount) = count;
-        LuminFieldLayout.Field<int>(_list!, LuminCollectionLayouts.LinkedListVersion)++;
+        LuminFieldLayout.Field<object?>(_list!, LuminCollectionLayouts.LinkedListLayout.Head) = _first;
+        LuminFieldLayout.Field<int>(_list!, LuminCollectionLayouts.LinkedListLayout.Count) = count;
+        LuminFieldLayout.Field<int>(_list!, LuminCollectionLayouts.LinkedListLayout.Version)++;
     }
 }
 
@@ -250,8 +250,8 @@ internal sealed class LinkedNodeView<T>
     internal static bool MatchesOffsets()
     {
         var view = new LinkedNodeView<T>();
-        return LuminFieldLayout.OffsetOf(view, ref Unsafe.As<LinkedList<T>?, byte>(ref view.List)) == LuminCollectionLayouts.LinkedNodeList &&
-               LuminFieldLayout.OffsetOf(view, ref Unsafe.As<LinkedListNode<T>?, byte>(ref view.Next)) == LuminCollectionLayouts.LinkedNodeNext &&
-               LuminFieldLayout.OffsetOf(view, ref Unsafe.As<LinkedListNode<T>?, byte>(ref view.Previous)) == LuminCollectionLayouts.LinkedNodePrevious;
+        return LuminFieldLayout.OffsetOf(view, ref Unsafe.As<LinkedList<T>?, byte>(ref view.List)) == LuminCollectionLayouts.LinkedListLayout.NodeList &&
+               LuminFieldLayout.OffsetOf(view, ref Unsafe.As<LinkedListNode<T>?, byte>(ref view.Next)) == LuminCollectionLayouts.LinkedListLayout.NodeNext &&
+               LuminFieldLayout.OffsetOf(view, ref Unsafe.As<LinkedListNode<T>?, byte>(ref view.Previous)) == LuminCollectionLayouts.LinkedListLayout.NodePrevious;
     }
 }

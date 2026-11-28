@@ -130,15 +130,15 @@ public static partial class LuminPackCollectionAccess
     private static List<string?>? GetObservableStringList(IEnumerable<string?>? wrapper)
     {
         var type = wrapper?.GetType();
-        if (type == typeof(ReadOnlyObservableCollection<string?>) && LuminCollectionLayouts.ReadOnlyObservableCollectionList >= 0)
+        if (type == typeof(ReadOnlyObservableCollection<string?>) && LuminCollectionLayouts.ReadOnlyObservableLayout.List >= 0)
         {
-            wrapper = LuminFieldLayout.Field<IList<string?>?>(wrapper!, LuminCollectionLayouts.ReadOnlyObservableCollectionList);
+            wrapper = LuminFieldLayout.Field<IList<string?>?>(wrapper!, LuminCollectionLayouts.ReadOnlyObservableLayout.List);
             type = wrapper?.GetType();
         }
-        if (type != typeof(ObservableCollection<string?>) || LuminCollectionLayouts.ObservableCollectionItems < 0)
+        if (type != typeof(ObservableCollection<string?>) || LuminCollectionLayouts.ObservableLayout.Items < 0)
             return null;
 
-        var items = LuminFieldLayout.Field<IList<string?>?>(wrapper!, LuminCollectionLayouts.ObservableCollectionItems);
+        var items = LuminFieldLayout.Field<IList<string?>?>(wrapper!, LuminCollectionLayouts.ObservableLayout.Items);
         return items?.GetType() == typeof(List<string?>) ? Unsafe.As<List<string?>>(items!) : null;
     }
 
@@ -161,7 +161,7 @@ public static partial class LuminPackCollectionAccess
 
         if (wrapper is ReadOnlyCollectionBuilder<T> builder)
         {
-            int builderItemsOffset = LuminCollectionLayouts.BuilderItems;
+            int builderItemsOffset = LuminCollectionLayouts.BuilderLayout.Items;
             int builderVersionOffset = BuilderVersion<T>.Offset;
             if ((builderItemsOffset | builderVersionOffset) < 0)
                 return false;
@@ -247,12 +247,12 @@ public static partial class LuminPackCollectionAccess
     {
         if (storage is List<T>)
         {
-            itemsOffset = LuminCollectionLayouts.ListItems;
-            versionOffset = LuminCollectionLayouts.ListVersion;
+            itemsOffset = LuminCollectionLayouts.ListLayout.Items;
+            versionOffset = LuminCollectionLayouts.ListLayout.Version;
         }
         else if (storage is ReadOnlyCollectionBuilder<T>)
         {
-            itemsOffset = LuminCollectionLayouts.BuilderItems;
+            itemsOffset = LuminCollectionLayouts.BuilderLayout.Items;
             versionOffset = BuilderVersion<T>.Offset;
         }
         else
@@ -274,14 +274,14 @@ public static partial class LuminPackCollectionAccess
             try
             {
                 int offset = LuminFieldLayout.ObjectField(typeof(ReadOnlyCollectionBuilder<T>), "_version", 0x65A2);
-                if (offset < 0 || LuminCollectionLayouts.BuilderItems < 0)
+                if (offset < 0 || LuminCollectionLayouts.BuilderLayout.Items < 0)
                     return -1;
 
                 var builder = new ReadOnlyCollectionBuilder<T>();
                 ref int version = ref LuminFieldLayout.Field<int>(builder, offset);
                 int initial = version;
                 builder.Add(default!);
-                var items = LuminFieldLayout.Field<T[]>(builder, LuminCollectionLayouts.BuilderItems);
+                var items = LuminFieldLayout.Field<T[]>(builder, LuminCollectionLayouts.BuilderLayout.Items);
                 if (version == initial || items.Length != builder.Capacity)
                     return -1;
 

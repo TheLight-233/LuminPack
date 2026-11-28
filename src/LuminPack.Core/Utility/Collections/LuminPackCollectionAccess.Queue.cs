@@ -62,7 +62,7 @@ public static partial class LuminPackCollectionAccess
         int count = queue.Count;
         if (!writer.UsesUtf16LengthRecords<TOptions>() || !TryGetQueueArray(queue, count, out var array, out int head))
             return false;
-        ref int version = ref LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueVersion);
+        ref int version = ref LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Version);
         int captured = version;
         int header = writer.BeginCollection();
         writer.EnsureAdditionalCapacity(3 * sizeof(int));
@@ -119,7 +119,7 @@ public static partial class LuminPackCollectionAccess
         int count = queue.Count;
         if (!TryGetQueueArray(queue, count, out var array, out int head))
             return false;
-        ref int version = ref LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueVersion);
+        ref int version = ref LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Version);
         int captured = version;
         int first = Math.Min(count, array.Length - head);
         ref T start = ref LuminPackMarshal.GetNotNullArrayReference(array);
@@ -141,13 +141,13 @@ public static partial class LuminPackCollectionAccess
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static Span<T> PrepareQueueRefill<T>(Queue<T> queue, int count)
     {
-        if (count <= 0 || !QueueStorage.Available || (LuminCollectionLayouts.QueueTail | LuminCollectionLayouts.QueueSize) < 0 ||
+        if (count <= 0 || !QueueStorage.Available || (LuminCollectionLayouts.QueueLayout.Tail | LuminCollectionLayouts.QueueLayout.Size) < 0 ||
             queue.GetType() != typeof(Queue<T>))
             return default;
-        ref int size = ref LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueSize);
-        ref int head = ref LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueHead);
-        ref int tail = ref LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueTail);
-        ref T[] array = ref LuminFieldLayout.Field<T[]>(queue, LuminCollectionLayouts.QueueArray);
+        ref int size = ref LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Size);
+        ref int head = ref LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Head);
+        ref int tail = ref LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Tail);
+        ref T[] array = ref LuminFieldLayout.Field<T[]>(queue, LuminCollectionLayouts.QueueLayout.Array);
         int live = size;
         var items = array;
         if ((uint)live > (uint)items.Length || live != 0 && (uint)head >= (uint)items.Length)
@@ -180,7 +180,7 @@ public static partial class LuminPackCollectionAccess
         head = 0;
         tail = 0;
         size = 0;
-        LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueVersion)++;
+        LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Version)++;
         return new Span<T>(items, 0, count);
     }
 
@@ -191,11 +191,11 @@ public static partial class LuminPackCollectionAccess
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static void CompleteQueueRefill<T>(Queue<T> queue, int count)
     {
-        var items = LuminFieldLayout.Field<T[]>(queue, LuminCollectionLayouts.QueueArray);
-        LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueHead) = 0;
-        LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueTail) = count == items.Length ? 0 : count;
-        LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueSize) = count;
-        LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueVersion)++;
+        var items = LuminFieldLayout.Field<T[]>(queue, LuminCollectionLayouts.QueueLayout.Array);
+        LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Head) = 0;
+        LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Tail) = count == items.Length ? 0 : count;
+        LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Size) = count;
+        LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Version)++;
     }
 
     /// <summary>Captures the two live segments of a recognized queue in dequeue order.</summary>
@@ -214,7 +214,7 @@ public static partial class LuminPackCollectionAccess
         version = 0;
         if (!TryGetQueueArray(queue, count, out var items, out int head))
             return false;
-        version = LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueVersion);
+        version = LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Version);
         int length = Math.Min(count, items.Length - head);
         first = items.AsSpan(head, length);
         second = items.AsSpan(0, count - length);
@@ -229,7 +229,7 @@ public static partial class LuminPackCollectionAccess
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void CheckQueueTraversalVersion<T>(Queue<T> queue, int version)
     {
-        if (LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueVersion) != version)
+        if (LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Version) != version)
             LuminPackExceptionHelper.ThrowCollectionModifiedDuringSerialization();
     }
 
@@ -249,8 +249,8 @@ public static partial class LuminPackCollectionAccess
             head = 0;
             return false;
         }
-        array = LuminFieldLayout.Field<T[]>(queue, LuminCollectionLayouts.QueueArray);
-        head = LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueHead);
+        array = LuminFieldLayout.Field<T[]>(queue, LuminCollectionLayouts.QueueLayout.Array);
+        head = LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Head);
         return (uint)count <= (uint)array.Length && (uint)head < (uint)array.Length;
     }
 
@@ -322,7 +322,7 @@ public static partial class LuminPackCollectionAccess
         /// <returns>Whether the input satisfies the check check.</returns>
         private static bool Check()
         {
-            if ((LuminCollectionLayouts.QueueArray | LuminCollectionLayouts.QueueHead | LuminCollectionLayouts.QueueVersion) < 0)
+            if ((LuminCollectionLayouts.QueueLayout.Array | LuminCollectionLayouts.QueueLayout.Head | LuminCollectionLayouts.QueueLayout.Version) < 0)
                 return false;
             try
             {
@@ -342,14 +342,14 @@ public static partial class LuminPackCollectionAccess
         private static bool Check<T>(T first, T second)
         {
             var queue = new Queue<T>(2);
-            ref int version = ref LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueVersion);
+            ref int version = ref LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Version);
             int initial = version;
             queue.Enqueue(first);
             queue.Enqueue(second);
             queue.Dequeue();
             queue.Enqueue(first);
-            int head = LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueHead);
-            var array = LuminFieldLayout.Field<T[]>(queue, LuminCollectionLayouts.QueueArray);
+            int head = LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Head);
+            var array = LuminFieldLayout.Field<T[]>(queue, LuminCollectionLayouts.QueueLayout.Array);
             var comparer = EqualityComparer<T>.Default;
             return head == 1 && array.Length == 2 && version == unchecked(initial + 4) &&
                 comparer.Equals(array[0], first) && comparer.Equals(array[1], second);

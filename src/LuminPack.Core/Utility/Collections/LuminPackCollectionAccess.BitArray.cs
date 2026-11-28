@@ -16,9 +16,9 @@ public static partial class LuminPackCollectionAccess
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void MarkBitArrayRefilled(BitArray value)
     {
-        if (LuminCollectionLayouts.BitArrayVersion >= 0)
+        if (LuminCollectionLayouts.BitArrayLayout.Version >= 0)
         {
-            ref int version = ref LuminFieldLayout.Field<int>(value, LuminCollectionLayouts.BitArrayVersion);
+            ref int version = ref LuminFieldLayout.Field<int>(value, LuminCollectionLayouts.BitArrayLayout.Version);
             version = unchecked(version + 1);
         }
         else
@@ -107,7 +107,7 @@ public static partial class LuminPackCollectionAccess
         /// <returns>The byte projection of its actual primitive array, or an empty span for an unknown representation.</returns>
         internal static Span<byte> Bytes(BitArray value)
         {
-            object array = LuminFieldLayout.Field<object>(value, LuminCollectionLayouts.BitArrayArray);
+            object array = LuminFieldLayout.Field<object>(value, LuminCollectionLayouts.BitArrayLayout.Array);
             if (array is int[] words)
                 return MemoryMarshal.AsBytes(words.AsSpan());
             return array is byte[] bytes ? bytes.AsSpan() : default;
@@ -119,7 +119,7 @@ public static partial class LuminPackCollectionAccess
         {
             try
             {
-                if (LuminCollectionLayouts.BitArrayArray < 0)
+                if (LuminCollectionLayouts.BitArrayLayout.Array < 0)
                     return false;
                 const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
                 var field = typeof(BitArray).GetField("_array", flags) ?? typeof(BitArray).GetField("m_array", flags);

@@ -25,11 +25,11 @@ public readonly struct BitArrayView
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get
         {
-            LuminCollectionLayouts.Require(LuminCollectionLayouts.BitArrayArray, "BitArray");
+            LuminCollectionLayouts.Require(LuminCollectionLayouts.BitArrayLayout.Array, "BitArray");
 #if NET10_0_OR_GREATER
-            return ref LuminFieldLayout.Field<byte[]>(_owner, LuminCollectionLayouts.BitArrayArray);
+            return ref LuminFieldLayout.Field<byte[]>(_owner, LuminCollectionLayouts.BitArrayLayout.Array);
 #else
-            return ref LuminFieldLayout.Field<int[]>(_owner, LuminCollectionLayouts.BitArrayArray);
+            return ref LuminFieldLayout.Field<int[]>(_owner, LuminCollectionLayouts.BitArrayLayout.Array);
 #endif
         }
     }
@@ -40,8 +40,8 @@ public readonly struct BitArrayView
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get
         {
-            LuminCollectionLayouts.Require(LuminCollectionLayouts.BitArrayLength, "BitArray");
-            return ref LuminFieldLayout.Field<int>(_owner, LuminCollectionLayouts.BitArrayLength);
+            LuminCollectionLayouts.Require(LuminCollectionLayouts.BitArrayLayout.Length, "BitArray");
+            return ref LuminFieldLayout.Field<int>(_owner, LuminCollectionLayouts.BitArrayLayout.Length);
         }
     }
 }
@@ -70,8 +70,8 @@ public readonly struct CollectionIListView<TValue>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get
         {
-            LuminCollectionLayouts.Require(LuminCollectionLayouts.CollectionItems, "Collection<T>");
-            return ref LuminFieldLayout.Field<IList<TValue>>(_owner, LuminCollectionLayouts.CollectionItems);
+            LuminCollectionLayouts.Require(LuminCollectionLayouts.CollectionLayout.Items, "Collection<T>");
+            return ref LuminFieldLayout.Field<IList<TValue>>(_owner, LuminCollectionLayouts.CollectionLayout.Items);
         }
     }
 }
@@ -90,8 +90,8 @@ public readonly struct CollectionView<TValue>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get
         {
-            LuminCollectionLayouts.Require(LuminCollectionLayouts.CollectionItems, "Collection<T>");
-            return ref LuminFieldLayout.Field<List<TValue>>(_owner, LuminCollectionLayouts.CollectionItems);
+            LuminCollectionLayouts.Require(LuminCollectionLayouts.CollectionLayout.Items, "Collection<T>");
+            return ref LuminFieldLayout.Field<List<TValue>>(_owner, LuminCollectionLayouts.CollectionLayout.Items);
         }
     }
 }
@@ -110,8 +110,8 @@ public readonly struct ObservableCollectionView<TValue>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get
         {
-            LuminCollectionLayouts.Require(LuminCollectionLayouts.ObservableCollectionItems, "ObservableCollection<T>");
-            return ref LuminFieldLayout.Field<List<TValue>>(_owner, LuminCollectionLayouts.ObservableCollectionItems);
+            LuminCollectionLayouts.Require(LuminCollectionLayouts.ObservableLayout.Items, "ObservableCollection<T>");
+            return ref LuminFieldLayout.Field<List<TValue>>(_owner, LuminCollectionLayouts.ObservableLayout.Items);
         }
     }
 }
@@ -130,8 +130,8 @@ public readonly struct ObservableCollectionIListView<TValue>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get
         {
-            LuminCollectionLayouts.Require(LuminCollectionLayouts.ObservableCollectionItems, "ObservableCollection<T>");
-            return ref LuminFieldLayout.Field<IList<TValue>>(_owner, LuminCollectionLayouts.ObservableCollectionItems);
+            LuminCollectionLayouts.Require(LuminCollectionLayouts.ObservableLayout.Items, "ObservableCollection<T>");
+            return ref LuminFieldLayout.Field<IList<TValue>>(_owner, LuminCollectionLayouts.ObservableLayout.Items);
         }
     }
 }
@@ -150,8 +150,8 @@ public readonly struct ReadOnlyCollectionView<TValue>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get
         {
-            LuminCollectionLayouts.Require(LuminCollectionLayouts.ReadOnlyCollectionList, "ReadOnlyCollection<T>");
-            return ref LuminFieldLayout.Field<List<TValue>>(_owner, LuminCollectionLayouts.ReadOnlyCollectionList);
+            LuminCollectionLayouts.Require(LuminCollectionLayouts.ReadOnlyLayout.List, "ReadOnlyCollection<T>");
+            return ref LuminFieldLayout.Field<List<TValue>>(_owner, LuminCollectionLayouts.ReadOnlyLayout.List);
         }
     }
 }
@@ -170,8 +170,8 @@ public readonly struct ReadOnlyCollectionIListView<TValue>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get
         {
-            LuminCollectionLayouts.Require(LuminCollectionLayouts.ReadOnlyCollectionList, "ReadOnlyCollection<T>");
-            return ref LuminFieldLayout.Field<IList<TValue>>(_owner, LuminCollectionLayouts.ReadOnlyCollectionList);
+            LuminCollectionLayouts.Require(LuminCollectionLayouts.ReadOnlyLayout.List, "ReadOnlyCollection<T>");
+            return ref LuminFieldLayout.Field<IList<TValue>>(_owner, LuminCollectionLayouts.ReadOnlyLayout.List);
         }
     }
 }
@@ -190,8 +190,8 @@ public readonly struct ReadOnlyObservableCollectionView<TCollection>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get
         {
-            LuminCollectionLayouts.Require(LuminCollectionLayouts.ReadOnlyObservableCollectionList, "ReadOnlyObservableCollection<T>");
-            return ref LuminFieldLayout.Field<ObservableCollection<TCollection>>(_owner, LuminCollectionLayouts.ReadOnlyObservableCollectionList);
+            LuminCollectionLayouts.Require(LuminCollectionLayouts.ReadOnlyObservableLayout.List, "ReadOnlyObservableCollection<T>");
+            return ref LuminFieldLayout.Field<ObservableCollection<TCollection>>(_owner, LuminCollectionLayouts.ReadOnlyObservableLayout.List);
         }
     }
 }
@@ -209,8 +209,8 @@ public readonly struct ReadOnlyCollectionBuilderView<TValue>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get
         {
-            LuminCollectionLayouts.Require(LuminCollectionLayouts.BuilderItems, "ReadOnlyCollectionBuilder<T>");
-            return ref LuminFieldLayout.Field<TValue[]>(_owner, LuminCollectionLayouts.BuilderItems);
+            LuminCollectionLayouts.Require(LuminCollectionLayouts.BuilderLayout.Items, "ReadOnlyCollectionBuilder<T>");
+            return ref LuminFieldLayout.Field<TValue[]>(_owner, LuminCollectionLayouts.BuilderLayout.Items);
         }
     }
 
@@ -220,8 +220,8 @@ public readonly struct ReadOnlyCollectionBuilderView<TValue>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get
         {
-            LuminCollectionLayouts.Require(LuminCollectionLayouts.BuilderSize, "ReadOnlyCollectionBuilder<T>");
-            return ref LuminFieldLayout.Field<int>(_owner, LuminCollectionLayouts.BuilderSize);
+            LuminCollectionLayouts.Require(LuminCollectionLayouts.BuilderLayout.Size, "ReadOnlyCollectionBuilder<T>");
+            return ref LuminFieldLayout.Field<int>(_owner, LuminCollectionLayouts.BuilderLayout.Size);
         }
     }
 }
@@ -407,14 +407,14 @@ public static partial class LuminPackCollectionAccess
     public static bool TryGetSortedListStorage<TKey, TValue>(SortedList<TKey, TValue> list,
         out TKey[]? keys, out TValue[]? values) where TKey : notnull
     {
-        if ((LuminCollectionLayouts.SortedListKeys | LuminCollectionLayouts.SortedListValues) < 0 || !SortedListStorage.Available)
+        if ((LuminCollectionLayouts.SortedListLayout.Keys | LuminCollectionLayouts.SortedListLayout.Values) < 0 || !SortedListStorage.Available)
         {
             keys = null;
             values = null;
             return false;
         }
-        keys = LuminFieldLayout.Field<TKey[]>(list, LuminCollectionLayouts.SortedListKeys);
-        values = LuminFieldLayout.Field<TValue[]>(list, LuminCollectionLayouts.SortedListValues);
+        keys = LuminFieldLayout.Field<TKey[]>(list, LuminCollectionLayouts.SortedListLayout.Keys);
+        values = LuminFieldLayout.Field<TValue[]>(list, LuminCollectionLayouts.SortedListLayout.Values);
         // A storage array shorter than the count cannot belong to the list; the public path reports any inconsistency.
         return keys.Length >= list.Count && values.Length >= list.Count;
     }
@@ -603,15 +603,15 @@ public static partial class LuminPackCollectionAccess
         if ((!validatedDestination && !CanAppendSortedListOrdered(list)) || key is null)
             return false;
         int count = list.Count;
-        var keys = LuminFieldLayout.Field<TKey[]>(list, LuminCollectionLayouts.SortedListKeys);
-        var values = LuminFieldLayout.Field<TValue[]>(list, LuminCollectionLayouts.SortedListValues);
+        var keys = LuminFieldLayout.Field<TKey[]>(list, LuminCollectionLayouts.SortedListLayout.Keys);
+        var values = LuminFieldLayout.Field<TValue[]>(list, LuminCollectionLayouts.SortedListLayout.Values);
         if ((uint)count >= (uint)keys.Length || (uint)count >= (uint)values.Length)
             return false;
         if (count != 0 && Comparer<TKey>.Default.Compare(keys[count - 1], key) >= 0)
             return false;
         keys[count] = key;
         values[count] = value;
-        LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.SortedListSize) = count + 1;
+        LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.SortedListLayout.Size) = count + 1;
         ref int version = ref LuminFieldLayout.Field<int>(list, SortedListAppendStorage.Version);
         version = unchecked(version + 1);
         return true;
@@ -656,7 +656,7 @@ public static partial class LuminPackCollectionAccess
     public static bool TryFillSortedList<TKey, TValue>(SortedList<TKey, TValue> list, TKey[] keys, TValue[] values, int count)
         where TKey : notnull
     {
-        if (LuminCollectionLayouts.SortedListSize < 0 || !SortedListStorage.Available || list.Count != 0 || list.Capacity < count ||
+        if (LuminCollectionLayouts.SortedListLayout.Size < 0 || !SortedListStorage.Available || list.Count != 0 || list.Capacity < count ||
             !ReferenceEquals(list.Comparer, Comparer<TKey>.Default))
             return false;
         var comparer = Comparer<TKey>.Default;
@@ -665,9 +665,9 @@ public static partial class LuminPackCollectionAccess
         for (int i = 1; i < count; i++)
             if (keys[i] is null || comparer.Compare(keys[i - 1], keys[i]) >= 0)
                 return false;
-        global::System.Array.Copy(keys, LuminFieldLayout.Field<TKey[]>(list, LuminCollectionLayouts.SortedListKeys), count);
-        global::System.Array.Copy(values, LuminFieldLayout.Field<TValue[]>(list, LuminCollectionLayouts.SortedListValues), count);
-        LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.SortedListSize) = count;
+        global::System.Array.Copy(keys, LuminFieldLayout.Field<TKey[]>(list, LuminCollectionLayouts.SortedListLayout.Keys), count);
+        global::System.Array.Copy(values, LuminFieldLayout.Field<TValue[]>(list, LuminCollectionLayouts.SortedListLayout.Values), count);
+        LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.SortedListLayout.Size) = count;
         // Enumerators observe the same version advance as one Add per pair.
         if (SortedListAppendStorage.Version >= 0)
         {
@@ -689,12 +689,12 @@ public static partial class LuminPackCollectionAccess
         out (TElement Element, TPriority Priority)[]? nodes, out int count)
     {
         count = queue.Count;
-        if ((LuminCollectionLayouts.PriorityQueueNodes | LuminCollectionLayouts.PriorityQueueSize) < 0 || !PriorityQueueStorage.Available)
+        if ((LuminCollectionLayouts.PriorityQueueLayout.Nodes | LuminCollectionLayouts.PriorityQueueLayout.Size) < 0 || !PriorityQueueStorage.Available)
         {
             nodes = null;
             return false;
         }
-        nodes = LuminFieldLayout.Field<(TElement, TPriority)[]>(queue, LuminCollectionLayouts.PriorityQueueNodes);
+        nodes = LuminFieldLayout.Field<(TElement, TPriority)[]>(queue, LuminCollectionLayouts.PriorityQueueLayout.Nodes);
         return nodes.Length >= count;
     }
 
@@ -714,7 +714,7 @@ public static partial class LuminPackCollectionAccess
         if (!PriorityQueueTraversal.Available || !TryGetPriorityQueueNodes(queue, out var storage, out int count))
             return false;
         nodes = new global::System.ReadOnlySpan<(TElement, TPriority)>(storage, 0, count);
-        version = LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.PriorityQueueVersion);
+        version = LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.PriorityQueueLayout.Version);
         return true;
     }
 
@@ -727,7 +727,7 @@ public static partial class LuminPackCollectionAccess
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void CheckPriorityQueueTraversalVersion<TElement, TPriority>(PriorityQueue<TElement, TPriority> queue, int version)
     {
-        if (LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.PriorityQueueVersion) != version)
+        if (LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.PriorityQueueLayout.Version) != version)
             LuminPackExceptionHelper.ThrowCollectionModifiedDuringSerialization();
     }
 
@@ -742,7 +742,7 @@ public static partial class LuminPackCollectionAccess
         {
             try
             {
-                return LuminCollectionLayouts.PriorityQueueVersion >= 0 && Check<int, int>() && Check<object, object>(); }
+                return LuminCollectionLayouts.PriorityQueueLayout.Version >= 0 && Check<int, int>() && Check<object, object>(); }
             catch
             {
                 return false; }
@@ -755,7 +755,7 @@ public static partial class LuminPackCollectionAccess
         private static bool Check<TElement, TPriority>()
         {
             var queue = new PriorityQueue<TElement, TPriority>();
-            ref int version = ref LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.PriorityQueueVersion);
+            ref int version = ref LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.PriorityQueueLayout.Version);
             int before = version;
             queue.Enqueue(default!, default!);
             if (version == before)
@@ -784,18 +784,18 @@ public static partial class LuminPackCollectionAccess
         {
             try
             {
-                if ((LuminCollectionLayouts.PriorityQueueNodes | LuminCollectionLayouts.PriorityQueueSize) < 0)
+                if ((LuminCollectionLayouts.PriorityQueueLayout.Nodes | LuminCollectionLayouts.PriorityQueueLayout.Size) < 0)
                     return false;
                 var queue = new PriorityQueue<string, int>();
                 queue.Enqueue("c", 3);
                 queue.Enqueue("a", 1);
                 queue.Enqueue("b", 2);
-                var nodes = LuminFieldLayout.Field<(string, int)[]>(queue, LuminCollectionLayouts.PriorityQueueNodes);
+                var nodes = LuminFieldLayout.Field<(string, int)[]>(queue, LuminCollectionLayouts.PriorityQueueLayout.Nodes);
                 int index = 0;
                 foreach (var item in queue.UnorderedItems)
                     if (nodes[index++] != item)
                         return false;
-                return index == 3 && LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.PriorityQueueSize) == 3;
+                return index == 3 && LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.PriorityQueueLayout.Size) == 3;
             }
             catch
             {
@@ -816,18 +816,18 @@ public static partial class LuminPackCollectionAccess
         {
             try
             {
-                if ((LuminCollectionLayouts.SortedListKeys | LuminCollectionLayouts.SortedListValues | LuminCollectionLayouts.SortedListSize) < 0)
+                if ((LuminCollectionLayouts.SortedListLayout.Keys | LuminCollectionLayouts.SortedListLayout.Values | LuminCollectionLayouts.SortedListLayout.Size) < 0)
                     return false;
                 var list = new SortedList<int, string> { [3] = "c", [1] = "a", [2] = "b" };
-                var keys = LuminFieldLayout.Field<int[]>(list, LuminCollectionLayouts.SortedListKeys);
-                var values = LuminFieldLayout.Field<string[]>(list, LuminCollectionLayouts.SortedListValues);
+                var keys = LuminFieldLayout.Field<int[]>(list, LuminCollectionLayouts.SortedListLayout.Keys);
+                var values = LuminFieldLayout.Field<string[]>(list, LuminCollectionLayouts.SortedListLayout.Values);
                 if (keys.Length < 3 || keys[0] != 1 || keys[2] != 3 || values[0] != "a" || values[2] != "c" ||
-                    LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.SortedListSize) != 3)
+                    LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.SortedListLayout.Size) != 3)
                     return false;
                 var filled = new SortedList<int, string>(4);
-                global::System.Array.Copy(new[] { 1, 5, 9 }, LuminFieldLayout.Field<int[]>(filled, LuminCollectionLayouts.SortedListKeys), 3);
-                global::System.Array.Copy(new[] { "x", "y", "z" }, LuminFieldLayout.Field<string[]>(filled, LuminCollectionLayouts.SortedListValues), 3);
-                LuminFieldLayout.Field<int>(filled, LuminCollectionLayouts.SortedListSize) = 3;
+                global::System.Array.Copy(new[] { 1, 5, 9 }, LuminFieldLayout.Field<int[]>(filled, LuminCollectionLayouts.SortedListLayout.Keys), 3);
+                global::System.Array.Copy(new[] { "x", "y", "z" }, LuminFieldLayout.Field<string[]>(filled, LuminCollectionLayouts.SortedListLayout.Values), 3);
+                LuminFieldLayout.Field<int>(filled, LuminCollectionLayouts.SortedListLayout.Size) = 3;
                 filled.Add(7, "w");
                 return filled.Count == 4 && filled.IndexOfKey(7) == 2 && filled[9] == "z" && filled.Keys[3] == 9 && filled.Remove(1) && filled.Values[0] == "y";
             }
@@ -869,21 +869,21 @@ public static partial class LuminPackCollectionAccess
         _ = items[count > 0 ? count - 1 : 0];
         ref T source = ref LuminPackMarshal.GetNotNullArrayReference(items);
         var first = new LinkedListNode<T>(source);
-        LuminFieldLayout.Field<object>(first, LuminCollectionLayouts.LinkedNodeList) = list;
+        LuminFieldLayout.Field<object>(first, LuminCollectionLayouts.LinkedListLayout.NodeList) = list;
         var previous = first;
         for (int i = 1; i < count; i++)
         {
             var node = new LinkedListNode<T>(Unsafe.Add(ref source, (nint)(uint)i));
-            LuminFieldLayout.Field<object>(node, LuminCollectionLayouts.LinkedNodeList) = list;
-            LuminFieldLayout.Field<object>(node, LuminCollectionLayouts.LinkedNodePrevious) = previous;
-            LuminFieldLayout.Field<object>(previous, LuminCollectionLayouts.LinkedNodeNext) = node;
+            LuminFieldLayout.Field<object>(node, LuminCollectionLayouts.LinkedListLayout.NodeList) = list;
+            LuminFieldLayout.Field<object>(node, LuminCollectionLayouts.LinkedListLayout.NodePrevious) = previous;
+            LuminFieldLayout.Field<object>(previous, LuminCollectionLayouts.LinkedListLayout.NodeNext) = node;
             previous = node;
         }
-        LuminFieldLayout.Field<object>(previous, LuminCollectionLayouts.LinkedNodeNext) = first;
-        LuminFieldLayout.Field<object>(first, LuminCollectionLayouts.LinkedNodePrevious) = previous;
-        LuminFieldLayout.Field<object>(list, LuminCollectionLayouts.LinkedListHead) = first;
-        LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.LinkedListCount) = count;
-        LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.LinkedListVersion)++;
+        LuminFieldLayout.Field<object>(previous, LuminCollectionLayouts.LinkedListLayout.NodeNext) = first;
+        LuminFieldLayout.Field<object>(first, LuminCollectionLayouts.LinkedListLayout.NodePrevious) = previous;
+        LuminFieldLayout.Field<object>(list, LuminCollectionLayouts.LinkedListLayout.Head) = first;
+        LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.LinkedListLayout.Count) = count;
+        LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.LinkedListLayout.Version)++;
     }
 
     /// <summary>Holds the one-time check of direct linked-list construction.</summary>
@@ -897,8 +897,8 @@ public static partial class LuminPackCollectionAccess
         {
             try
             {
-                if ((LuminCollectionLayouts.LinkedListHead | LuminCollectionLayouts.LinkedListCount | LuminCollectionLayouts.LinkedListVersion |
-                     LuminCollectionLayouts.LinkedNodeList | LuminCollectionLayouts.LinkedNodeNext | LuminCollectionLayouts.LinkedNodePrevious) < 0)
+                if ((LuminCollectionLayouts.LinkedListLayout.Head | LuminCollectionLayouts.LinkedListLayout.Count | LuminCollectionLayouts.LinkedListLayout.Version |
+                     LuminCollectionLayouts.LinkedListLayout.NodeList | LuminCollectionLayouts.LinkedListLayout.NodeNext | LuminCollectionLayouts.LinkedListLayout.NodePrevious) < 0)
                     return false;
                 var list = new LinkedList<int>();
                 Link(list, new[] { 1, 2, 3, 4 }, 4);

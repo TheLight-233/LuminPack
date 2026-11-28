@@ -141,7 +141,7 @@ public static partial class LuminPackCollectionAccess
             !ReferenceEquals(queue.Comparer, Comparer<TPriority>.Default) || !PriorityQueueTraversal.Available ||
             !PriorityQueueStorage.Available || !PriorityQueueParents.Available)
             return false;
-        var nodes = LuminFieldLayout.Field<(TElement Element, TPriority Priority)[]>(queue, LuminCollectionLayouts.PriorityQueueNodes);
+        var nodes = LuminFieldLayout.Field<(TElement Element, TPriority Priority)[]>(queue, LuminCollectionLayouts.PriorityQueueLayout.Nodes);
         if (count > nodes.Length)
             return false;
         ref var first = ref LuminPackMarshal.GetNotNullArrayReference(nodes);
@@ -185,8 +185,8 @@ public static partial class LuminPackCollectionAccess
         // The complete input proof bounds this prefix of accepted pairs. A non-heap suffix still uses Enqueue.
         int index = acceptedChildren + 1;
         reader.Cursor = ref input;
-        LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.PriorityQueueSize) = index;
-        ref int version = ref LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.PriorityQueueVersion);
+        LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.PriorityQueueLayout.Size) = index;
+        ref int version = ref LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.PriorityQueueLayout.Version);
         version = unchecked(version + index);
         if (index == count)
             return true;

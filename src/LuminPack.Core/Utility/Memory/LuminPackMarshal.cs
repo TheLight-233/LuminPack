@@ -195,7 +195,7 @@ public static partial class LuminPackMarshal
         }
 
 #if NET8_0_OR_GREATER
-        if (LuminCollectionLayouts.ListVersion >= 0)
+        if (LuminCollectionLayouts.ListLayout.Version >= 0)
             SetListSize(list, length);
         else
             ResizeList(list, length);
@@ -244,8 +244,8 @@ public static partial class LuminPackMarshal
         {
             // SetCount still invalidates enumerators when the size is unchanged.
             // A valid List already has sufficient capacity for its current count.
-            LuminCollectionLayouts.Require(LuminCollectionLayouts.ListVersion, "List<T>");
-            LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.ListVersion)++;
+            LuminCollectionLayouts.Require(LuminCollectionLayouts.ListLayout.Version, "List<T>");
+            LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.ListLayout.Version)++;
             return;
         }
 
@@ -261,7 +261,7 @@ public static partial class LuminPackMarshal
         if (size < current && RuntimeHelpers.IsReferenceOrContainsReferences<T?>())
             Array.Clear(ListItems(list)!, size, current - size);
         current = size;
-        LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.ListVersion)++;
+        LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.ListLayout.Version)++;
 #endif
     }
 
@@ -288,8 +288,8 @@ public static partial class LuminPackMarshal
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static ref T[]? ListItems<T>(List<T> list)
     {
-        LuminCollectionLayouts.Require(LuminCollectionLayouts.ListItems, "List<T>");
-        return ref LuminFieldLayout.Field<T[]?>(list, LuminCollectionLayouts.ListItems);
+        LuminCollectionLayouts.Require(LuminCollectionLayouts.ListLayout.Items, "List<T>");
+        return ref LuminFieldLayout.Field<T[]?>(list, LuminCollectionLayouts.ListLayout.Items);
     }
 
     /// <summary>Gets the size of a list.</summary>
@@ -299,8 +299,8 @@ public static partial class LuminPackMarshal
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static ref int ListSize<T>(List<T> list)
     {
-        LuminCollectionLayouts.Require(LuminCollectionLayouts.ListSize, "List<T>");
-        return ref LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.ListSize);
+        LuminCollectionLayouts.Require(LuminCollectionLayouts.ListLayout.Size, "List<T>");
+        return ref LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.ListLayout.Size);
     }
 
     /// <summary>Obtains the stack span for the supplied input.</summary>
@@ -349,8 +349,8 @@ public static partial class LuminPackMarshal
         ref T?[] items = ref StackArray(stack);
         if (items.Length < size)
             items = new T?[size];
-        LuminCollectionLayouts.Require(LuminCollectionLayouts.StackSize, "Stack<T>");
-        LuminFieldLayout.Field<int>(stack, LuminCollectionLayouts.StackSize) = size;
+        LuminCollectionLayouts.Require(LuminCollectionLayouts.StackLayout.Size, "Stack<T>");
+        LuminFieldLayout.Field<int>(stack, LuminCollectionLayouts.StackLayout.Size) = size;
     }
 
     /// <summary>Gets the backing array of a stack.</summary>
@@ -360,8 +360,8 @@ public static partial class LuminPackMarshal
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static ref T[] StackArray<T>(Stack<T> stack)
     {
-        LuminCollectionLayouts.Require(LuminCollectionLayouts.StackArray, "Stack<T>");
-        return ref LuminFieldLayout.Field<T[]>(stack, LuminCollectionLayouts.StackArray);
+        LuminCollectionLayouts.Require(LuminCollectionLayouts.StackLayout.Array, "Stack<T>");
+        return ref LuminFieldLayout.Field<T[]>(stack, LuminCollectionLayouts.StackLayout.Array);
     }
 
     /// <summary>Obtains the queue span for the supplied input.</summary>
@@ -416,10 +416,10 @@ public static partial class LuminPackMarshal
             return;
         }
 
-        LuminCollectionLayouts.Require(LuminCollectionLayouts.QueueSize, "Queue<T>");
-        head = LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueHead);
-        tail = LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueTail);
-        size = LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueSize);
+        LuminCollectionLayouts.Require(LuminCollectionLayouts.QueueLayout.Size, "Queue<T>");
+        head = LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Head);
+        tail = LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Tail);
+        size = LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Size);
 
     }
 
@@ -443,10 +443,10 @@ public static partial class LuminPackMarshal
         }
 
 
-        LuminCollectionLayouts.Require(LuminCollectionLayouts.QueueSize, "Queue<T>");
-        LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueHead) = head;
-        LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueTail) = tail;
-        LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueSize) = size;
+        LuminCollectionLayouts.Require(LuminCollectionLayouts.QueueLayout.Size, "Queue<T>");
+        LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Head) = head;
+        LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Tail) = tail;
+        LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Size) = size;
 
     }
 
@@ -457,8 +457,8 @@ public static partial class LuminPackMarshal
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static ref T[] QueueArray<T>(Queue<T> queue)
     {
-        LuminCollectionLayouts.Require(LuminCollectionLayouts.QueueArray, "Queue<T>");
-        return ref LuminFieldLayout.Field<T[]>(queue, LuminCollectionLayouts.QueueArray);
+        LuminCollectionLayouts.Require(LuminCollectionLayouts.QueueLayout.Array, "Queue<T>");
+        return ref LuminFieldLayout.Field<T[]>(queue, LuminCollectionLayouts.QueueLayout.Array);
     }
 
     /// <summary>Obtains the dictionary view for the supplied input.</summary>
@@ -2080,7 +2080,7 @@ public static partial class LuminPackMarshal
         private readonly object _dictionary;
 
         /// <summary>Whether the runtime's entry storage matches <see cref="Entry"/>.</summary>
-        internal static readonly bool Recognized = LuminCollectionLayouts.DictionaryEntries >= 0 && CheckEntries();
+        internal static readonly bool Recognized = LuminCollectionLayouts.DictionaryLayout.Entries >= 0 && CheckEntries();
 
         /// <summary>Creates a view of a dictionary.</summary>
         /// <param name="dictionary">The dictionary.</param>
@@ -2090,14 +2090,14 @@ public static partial class LuminPackMarshal
         public ref int[] _buckets
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => ref LuminFieldLayout.Field<int[]>(_dictionary, LuminCollectionLayouts.DictionaryBuckets);
+            get => ref LuminFieldLayout.Field<int[]>(_dictionary, LuminCollectionLayouts.DictionaryLayout.Buckets);
         }
 
         /// <summary>Gets the entries, viewed as <see cref="Entry"/> storage.</summary>
         public ref Entry[] _entries
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => ref LuminFieldLayout.Field<Entry[]>(_dictionary, LuminCollectionLayouts.DictionaryEntries);
+            get => ref LuminFieldLayout.Field<Entry[]>(_dictionary, LuminCollectionLayouts.DictionaryLayout.Entries);
         }
 
         /// <summary>Gets the cached bucket multiplier, which modern 64-bit runtimes store.</summary>
@@ -2106,8 +2106,8 @@ public static partial class LuminPackMarshal
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
-                LuminCollectionLayouts.Require(LuminCollectionLayouts.DictionaryFastMod, "Dictionary<TKey, TValue>");
-                return ref LuminFieldLayout.Field<ulong>(_dictionary, LuminCollectionLayouts.DictionaryFastMod);
+                LuminCollectionLayouts.Require(LuminCollectionLayouts.DictionaryLayout.FastMod, "Dictionary<TKey, TValue>");
+                return ref LuminFieldLayout.Field<ulong>(_dictionary, LuminCollectionLayouts.DictionaryLayout.FastMod);
             }
         }
 
@@ -2115,35 +2115,35 @@ public static partial class LuminPackMarshal
         public ref int _count
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => ref LuminFieldLayout.Field<int>(_dictionary, LuminCollectionLayouts.DictionaryCount);
+            get => ref LuminFieldLayout.Field<int>(_dictionary, LuminCollectionLayouts.DictionaryLayout.Count);
         }
 
         /// <summary>Gets the free-list head.</summary>
         public ref int _freeList
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => ref LuminFieldLayout.Field<int>(_dictionary, LuminCollectionLayouts.DictionaryFreeList);
+            get => ref LuminFieldLayout.Field<int>(_dictionary, LuminCollectionLayouts.DictionaryLayout.FreeList);
         }
 
         /// <summary>Gets the free count.</summary>
         public ref int _freeCount
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => ref LuminFieldLayout.Field<int>(_dictionary, LuminCollectionLayouts.DictionaryFreeCount);
+            get => ref LuminFieldLayout.Field<int>(_dictionary, LuminCollectionLayouts.DictionaryLayout.FreeCount);
         }
 
         /// <summary>Gets the version.</summary>
         public ref int _version
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => ref LuminFieldLayout.Field<int>(_dictionary, LuminCollectionLayouts.DictionaryVersion);
+            get => ref LuminFieldLayout.Field<int>(_dictionary, LuminCollectionLayouts.DictionaryLayout.Version);
         }
 
         /// <summary>Gets the comparer.</summary>
         public ref IEqualityComparer<TKey> _comparer
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => ref LuminFieldLayout.Field<IEqualityComparer<TKey>>(_dictionary, LuminCollectionLayouts.DictionaryComparer);
+            get => ref LuminFieldLayout.Field<IEqualityComparer<TKey>>(_dictionary, LuminCollectionLayouts.DictionaryLayout.Comparer);
         }
 
         /// <summary>Checks the probed entry fields and stride against <see cref="Entry"/>.</summary>
@@ -2182,7 +2182,7 @@ public static partial class LuminPackMarshal
         private readonly object _set;
 
         /// <summary>Whether the runtime's entry storage matches <see cref="Entry"/>.</summary>
-        internal static readonly bool Recognized = LuminCollectionLayouts.HashSetEntries >= 0 && CheckEntries();
+        internal static readonly bool Recognized = LuminCollectionLayouts.HashSetLayout.Entries >= 0 && CheckEntries();
 
         /// <summary>Creates a view of a set.</summary>
         /// <param name="set">The set.</param>
@@ -2192,28 +2192,28 @@ public static partial class LuminPackMarshal
         public ref int[] _buckets
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => ref LuminFieldLayout.Field<int[]>(_set, LuminCollectionLayouts.HashSetBuckets);
+            get => ref LuminFieldLayout.Field<int[]>(_set, LuminCollectionLayouts.HashSetLayout.Buckets);
         }
 
         /// <summary>Gets the entries, viewed as <see cref="Entry"/> storage.</summary>
         public ref Entry[] _entries
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => ref LuminFieldLayout.Field<Entry[]>(_set, LuminCollectionLayouts.HashSetEntries);
+            get => ref LuminFieldLayout.Field<Entry[]>(_set, LuminCollectionLayouts.HashSetLayout.Entries);
         }
 
         /// <summary>Gets the number of used entry slots.</summary>
         public ref int _count
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => ref LuminFieldLayout.Field<int>(_set, LuminCollectionLayouts.HashSetCount);
+            get => ref LuminFieldLayout.Field<int>(_set, LuminCollectionLayouts.HashSetLayout.Count);
         }
 
         /// <summary>Gets the free-list head.</summary>
         public ref int _freeList
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => ref LuminFieldLayout.Field<int>(_set, LuminCollectionLayouts.HashSetFreeList);
+            get => ref LuminFieldLayout.Field<int>(_set, LuminCollectionLayouts.HashSetLayout.FreeList);
         }
 
         /// <summary>Gets the free count, which modern runtimes store.</summary>
@@ -2222,8 +2222,8 @@ public static partial class LuminPackMarshal
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
-                LuminCollectionLayouts.Require(LuminCollectionLayouts.HashSetFreeCount, "HashSet<T>");
-                return ref LuminFieldLayout.Field<int>(_set, LuminCollectionLayouts.HashSetFreeCount);
+                LuminCollectionLayouts.Require(LuminCollectionLayouts.HashSetLayout.FreeCount, "HashSet<T>");
+                return ref LuminFieldLayout.Field<int>(_set, LuminCollectionLayouts.HashSetLayout.FreeCount);
             }
         }
 
@@ -2233,8 +2233,8 @@ public static partial class LuminPackMarshal
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
-                LuminCollectionLayouts.Require(LuminCollectionLayouts.HashSetLastIndex, "HashSet<T>");
-                return ref LuminFieldLayout.Field<int>(_set, LuminCollectionLayouts.HashSetLastIndex);
+                LuminCollectionLayouts.Require(LuminCollectionLayouts.HashSetLayout.LastIndex, "HashSet<T>");
+                return ref LuminFieldLayout.Field<int>(_set, LuminCollectionLayouts.HashSetLayout.LastIndex);
             }
         }
 
@@ -2242,14 +2242,14 @@ public static partial class LuminPackMarshal
         public ref int _version
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => ref LuminFieldLayout.Field<int>(_set, LuminCollectionLayouts.HashSetVersion);
+            get => ref LuminFieldLayout.Field<int>(_set, LuminCollectionLayouts.HashSetLayout.Version);
         }
 
         /// <summary>Gets the comparer.</summary>
         public ref IEqualityComparer<T> _comparer
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => ref LuminFieldLayout.Field<IEqualityComparer<T>>(_set, LuminCollectionLayouts.HashSetComparer);
+            get => ref LuminFieldLayout.Field<IEqualityComparer<T>>(_set, LuminCollectionLayouts.HashSetLayout.Comparer);
         }
 
         /// <summary>Checks the probed entry fields and stride against <see cref="Entry"/>.</summary>
@@ -2296,7 +2296,7 @@ public static partial class LuminPackMarshal
     {
         view = new HashSetView<T>(set);
         return set.GetType() == typeof(HashSet<T>) && HashSetView<T>.Recognized &&
-            (LuminCollectionLayouts.HashSetCount | LuminCollectionLayouts.HashSetFreeCount | LuminCollectionLayouts.HashSetVersion) >= 0 &&
+            (LuminCollectionLayouts.HashSetLayout.Count | LuminCollectionLayouts.HashSetLayout.FreeCount | LuminCollectionLayouts.HashSetLayout.Version) >= 0 &&
             view._entries is { } entries && (uint)view._count <= (uint)entries.Length;
     }
 

@@ -28,13 +28,13 @@ public static partial class LuminPackCollectionAccess
                 return null;
             int offset;
             if (type == typeof(Collection<T>))
-                offset = LuminCollectionLayouts.CollectionItems;
+                offset = LuminCollectionLayouts.CollectionLayout.Items;
             else if (type == typeof(ObservableCollection<T>))
-                offset = LuminCollectionLayouts.ObservableCollectionItems;
+                offset = LuminCollectionLayouts.ObservableLayout.Items;
             else if (type == typeof(ReadOnlyCollection<T>))
-                offset = LuminCollectionLayouts.ReadOnlyCollectionList;
+                offset = LuminCollectionLayouts.ReadOnlyLayout.List;
             else if (type == typeof(ReadOnlyObservableCollection<T>))
-                offset = LuminCollectionLayouts.ReadOnlyObservableCollectionList;
+                offset = LuminCollectionLayouts.ReadOnlyObservableLayout.List;
             else
                 return null;
             if (offset < 0)
@@ -108,12 +108,12 @@ public static partial class LuminPackCollectionAccess
     public static List<T>? GetUnobservedObservableList<T>(ObservableCollection<T> collection)
     {
         if (collection.GetType() != typeof(ObservableCollection<T>) || !ObservableListeners.Available ||
-            LuminCollectionLayouts.ObservableCollectionItems < 0 ||
+            LuminCollectionLayouts.ObservableLayout.Items < 0 ||
             LuminFieldLayout.Field<object?>(collection, ObservableListeners.CollectionChanged) is not null ||
             LuminFieldLayout.Field<object?>(collection, ObservableListeners.PropertyChanged) is not null)
             return null;
 
-        var items = LuminFieldLayout.Field<IList<T>>(collection, LuminCollectionLayouts.ObservableCollectionItems);
+        var items = LuminFieldLayout.Field<IList<T>>(collection, LuminCollectionLayouts.ObservableLayout.Items);
         return items.GetType() == typeof(List<T>) ? Unsafe.As<List<T>>(items) : null;
     }
 

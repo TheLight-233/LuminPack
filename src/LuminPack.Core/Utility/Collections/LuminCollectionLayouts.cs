@@ -13,145 +13,195 @@ namespace LuminPack.Code;
 /// order is still read correctly. When it is unavailable, for example after trimming, the offsets of the compiled views of
 /// the expected layout are used, which is the established behavior. A family whose probe contradicts itself is unavailable,
 /// and its accessors throw <see cref="PlatformNotSupportedException"/> instead of reading other storage.</para>
-/// <para>The offsets are <see langword="static readonly"/> fields of this non-generic class, so optimized code, including shared
-/// generic code, addresses each field with a constant displacement, as a field of a declared type does.</para>
+/// <para>Each family initializes its own non-generic holder on first use. Offsets remain <see langword="static readonly"/> fields,
+/// so optimized code, including shared generic code, can address the storage with a constant displacement.</para>
 /// </remarks>
 internal static class LuminCollectionLayouts
 {
-    // List<T>
-    private static readonly int[] s_list = Family(typeof(List<int>), typeof(List<object>), CompiledList(), "_items", "_size", "_version");
-    /// <summary>Gets the offset of <c>List&lt;T&gt;._items</c>.</summary>
-    public static readonly int ListItems = s_list[0];
-    /// <summary>Gets the offset of <c>List&lt;T&gt;._size</c>.</summary>
-    public static readonly int ListSize = s_list[1];
-    /// <summary>Gets the offset of <c>List&lt;T&gt;._version</c>.</summary>
-    public static readonly int ListVersion = s_list[2];
+    /// <summary>Holds the offsets for the list storage.</summary>
+    internal static class ListLayout
+    {
+        private static readonly int[] s_offsets = Family(typeof(List<int>), typeof(List<object>), CompiledList(), "_items", "_size", "_version");
+        /// <summary>Gets the offset of <c>List&lt;T&gt;._items</c>.</summary>
+        public static readonly int Items = s_offsets[0];
+        /// <summary>Gets the offset of <c>List&lt;T&gt;._size</c>.</summary>
+        public static readonly int Size = s_offsets[1];
+        /// <summary>Gets the offset of <c>List&lt;T&gt;._version</c>.</summary>
+        public static readonly int Version = s_offsets[2];
+    }
 
-    // Stack<T>
-    private static readonly int[] s_stack = Family(typeof(Stack<int>), typeof(Stack<object>), CompiledStack(), "_array|_items", "_size", "_version");
-    /// <summary>Gets the offset of the backing array of <c>Stack&lt;T&gt;</c>.</summary>
-    public static readonly int StackArray = s_stack[0];
-    /// <summary>Gets the offset of the size of <c>Stack&lt;T&gt;</c>.</summary>
-    public static readonly int StackSize = s_stack[1];
-    internal static readonly int StackVersion = s_stack[2];
+    /// <summary>Holds the offsets for the stack storage.</summary>
+    internal static class StackLayout
+    {
+        private static readonly int[] s_offsets = Family(typeof(Stack<int>), typeof(Stack<object>), CompiledStack(), "_array|_items", "_size", "_version");
+        /// <summary>Gets the offset of the backing array of <c>Stack&lt;T&gt;</c>.</summary>
+        public static readonly int Array = s_offsets[0];
+        /// <summary>Gets the offset of the size of <c>Stack&lt;T&gt;</c>.</summary>
+        public static readonly int Size = s_offsets[1];
+        internal static readonly int Version = s_offsets[2];
+    }
 
-    // Queue<T>
-    private static readonly int[] s_queue = Family(typeof(Queue<int>), typeof(Queue<object>), CompiledQueue(), "_array|_items", "_head", "_tail", "_size", "_version");
-    /// <summary>Gets the offset of the backing array of <c>Queue&lt;T&gt;</c>.</summary>
-    public static readonly int QueueArray = s_queue[0];
-    /// <summary>Gets the offset of the head index of <c>Queue&lt;T&gt;</c>.</summary>
-    public static readonly int QueueHead = s_queue[1];
-    /// <summary>Gets the offset of the tail index of <c>Queue&lt;T&gt;</c>.</summary>
-    public static readonly int QueueTail = s_queue[2];
-    /// <summary>Gets the offset of the size of <c>Queue&lt;T&gt;</c>.</summary>
-    public static readonly int QueueSize = s_queue[3];
-    internal static readonly int QueueVersion = s_queue[4];
+    /// <summary>Holds the offsets for the queue storage.</summary>
+    internal static class QueueLayout
+    {
+        private static readonly int[] s_offsets = Family(typeof(Queue<int>), typeof(Queue<object>), CompiledQueue(), "_array|_items", "_head", "_tail", "_size", "_version");
+        /// <summary>Gets the offset of the backing array of <c>Queue&lt;T&gt;</c>.</summary>
+        public static readonly int Array = s_offsets[0];
+        /// <summary>Gets the offset of the head index of <c>Queue&lt;T&gt;</c>.</summary>
+        public static readonly int Head = s_offsets[1];
+        /// <summary>Gets the offset of the tail index of <c>Queue&lt;T&gt;</c>.</summary>
+        public static readonly int Tail = s_offsets[2];
+        /// <summary>Gets the offset of the size of <c>Queue&lt;T&gt;</c>.</summary>
+        public static readonly int Size = s_offsets[3];
+        internal static readonly int Version = s_offsets[4];
+    }
 
-    // HashSet<T>
-    private static readonly int[] s_hashSet = Family(typeof(HashSet<int>), typeof(HashSet<object>), CompiledHashSet(),
-        "_buckets", "_entries|_slots", "_count", "_freeList", "?_freeCount", "_version", "_comparer", "?_fastModMultiplier", "?_lastIndex");
-    /// <summary>Gets the offset of the buckets of <c>HashSet&lt;T&gt;</c>.</summary>
-    public static readonly int HashSetBuckets = s_hashSet[0];
-    /// <summary>Gets the offset of the entries of <c>HashSet&lt;T&gt;</c>.</summary>
-    public static readonly int HashSetEntries = s_hashSet[1];
-    /// <summary>Gets the offset of the entry count of <c>HashSet&lt;T&gt;</c>.</summary>
-    public static readonly int HashSetCount = s_hashSet[2];
-    /// <summary>Gets the offset of the free-list head of <c>HashSet&lt;T&gt;</c>.</summary>
-    public static readonly int HashSetFreeList = s_hashSet[3];
-    /// <summary>Gets the offset of the free count of <c>HashSet&lt;T&gt;</c>, or <see cref="LuminFieldLayout.Unavailable"/>.</summary>
-    public static readonly int HashSetFreeCount = s_hashSet[4];
-    /// <summary>Gets the offset of the version of <c>HashSet&lt;T&gt;</c>.</summary>
-    public static readonly int HashSetVersion = s_hashSet[5];
-    /// <summary>Gets the offset of the comparer of <c>HashSet&lt;T&gt;</c>.</summary>
-    public static readonly int HashSetComparer = s_hashSet[6];
-    /// <summary>Gets the offset of the cached bucket multiplier of <c>HashSet&lt;T&gt;</c>, or <see cref="LuminFieldLayout.Unavailable"/>.</summary>
-    public static readonly int HashSetFastMod = s_hashSet[7];
-    /// <summary>Gets the offset of the last index of the legacy <c>HashSet&lt;T&gt;</c>, or <see cref="LuminFieldLayout.Unavailable"/>.</summary>
-    public static readonly int HashSetLastIndex = s_hashSet[8];
+    /// <summary>Holds the offsets for the hash-set storage.</summary>
+    internal static class HashSetLayout
+    {
+        private static readonly int[] s_offsets = Family(typeof(HashSet<int>), typeof(HashSet<object>), CompiledHashSet(),
+            "_buckets", "_entries|_slots", "_count", "_freeList", "?_freeCount", "_version", "_comparer", "?_fastModMultiplier", "?_lastIndex");
+        /// <summary>Gets the offset of the buckets of <c>HashSet&lt;T&gt;</c>.</summary>
+        public static readonly int Buckets = s_offsets[0];
+        /// <summary>Gets the offset of the entries of <c>HashSet&lt;T&gt;</c>.</summary>
+        public static readonly int Entries = s_offsets[1];
+        /// <summary>Gets the offset of the entry count of <c>HashSet&lt;T&gt;</c>.</summary>
+        public static readonly int Count = s_offsets[2];
+        /// <summary>Gets the offset of the free-list head of <c>HashSet&lt;T&gt;</c>.</summary>
+        public static readonly int FreeList = s_offsets[3];
+        /// <summary>Gets the offset of the free count of <c>HashSet&lt;T&gt;</c>, or <see cref="LuminFieldLayout.Unavailable"/>.</summary>
+        public static readonly int FreeCount = s_offsets[4];
+        /// <summary>Gets the offset of the version of <c>HashSet&lt;T&gt;</c>.</summary>
+        public static readonly int Version = s_offsets[5];
+        /// <summary>Gets the offset of the comparer of <c>HashSet&lt;T&gt;</c>.</summary>
+        public static readonly int Comparer = s_offsets[6];
+        /// <summary>Gets the offset of the cached bucket multiplier of <c>HashSet&lt;T&gt;</c>, or <see cref="LuminFieldLayout.Unavailable"/>.</summary>
+        public static readonly int FastMod = s_offsets[7];
+        /// <summary>Gets the offset of the last index of the legacy <c>HashSet&lt;T&gt;</c>, or <see cref="LuminFieldLayout.Unavailable"/>.</summary>
+        public static readonly int LastIndex = s_offsets[8];
+    }
 
-    // Dictionary<TKey, TValue>
-    private static readonly int[] s_dictionary = Family(typeof(Dictionary<int, int>), typeof(Dictionary<object, object>), CompiledDictionary(),
-        "_buckets", "_entries", "_count", "_freeList", "_freeCount", "_version", "_comparer", "?_fastModMultiplier");
-    /// <summary>Gets the offset of the buckets of <c>Dictionary&lt;TKey, TValue&gt;</c>.</summary>
-    public static readonly int DictionaryBuckets = s_dictionary[0];
-    /// <summary>Gets the offset of the entries of <c>Dictionary&lt;TKey, TValue&gt;</c>.</summary>
-    public static readonly int DictionaryEntries = s_dictionary[1];
-    /// <summary>Gets the offset of the entry count of <c>Dictionary&lt;TKey, TValue&gt;</c>.</summary>
-    public static readonly int DictionaryCount = s_dictionary[2];
-    /// <summary>Gets the offset of the free-list head of <c>Dictionary&lt;TKey, TValue&gt;</c>.</summary>
-    public static readonly int DictionaryFreeList = s_dictionary[3];
-    /// <summary>Gets the offset of the free count of <c>Dictionary&lt;TKey, TValue&gt;</c>.</summary>
-    public static readonly int DictionaryFreeCount = s_dictionary[4];
-    /// <summary>Gets the offset of the version of <c>Dictionary&lt;TKey, TValue&gt;</c>.</summary>
-    public static readonly int DictionaryVersion = s_dictionary[5];
-    /// <summary>Gets the offset of the comparer of <c>Dictionary&lt;TKey, TValue&gt;</c>.</summary>
-    public static readonly int DictionaryComparer = s_dictionary[6];
-    /// <summary>Gets the offset of the cached bucket multiplier of <c>Dictionary&lt;TKey, TValue&gt;</c>, or <see cref="LuminFieldLayout.Unavailable"/>.</summary>
-    public static readonly int DictionaryFastMod = s_dictionary[7];
+    /// <summary>Holds the offsets for the dictionary storage.</summary>
+    internal static class DictionaryLayout
+    {
+        private static readonly int[] s_offsets = Family(typeof(Dictionary<int, int>), typeof(Dictionary<object, object>), CompiledDictionary(),
+            "_buckets", "_entries", "_count", "_freeList", "_freeCount", "_version", "_comparer", "?_fastModMultiplier");
+        /// <summary>Gets the offset of the buckets of <c>Dictionary&lt;TKey, TValue&gt;</c>.</summary>
+        public static readonly int Buckets = s_offsets[0];
+        /// <summary>Gets the offset of the entries of <c>Dictionary&lt;TKey, TValue&gt;</c>.</summary>
+        public static readonly int Entries = s_offsets[1];
+        /// <summary>Gets the offset of the entry count of <c>Dictionary&lt;TKey, TValue&gt;</c>.</summary>
+        public static readonly int Count = s_offsets[2];
+        /// <summary>Gets the offset of the free-list head of <c>Dictionary&lt;TKey, TValue&gt;</c>.</summary>
+        public static readonly int FreeList = s_offsets[3];
+        /// <summary>Gets the offset of the free count of <c>Dictionary&lt;TKey, TValue&gt;</c>.</summary>
+        public static readonly int FreeCount = s_offsets[4];
+        /// <summary>Gets the offset of the version of <c>Dictionary&lt;TKey, TValue&gt;</c>.</summary>
+        public static readonly int Version = s_offsets[5];
+        /// <summary>Gets the offset of the comparer of <c>Dictionary&lt;TKey, TValue&gt;</c>.</summary>
+        public static readonly int Comparer = s_offsets[6];
+        /// <summary>Gets the offset of the cached bucket multiplier of <c>Dictionary&lt;TKey, TValue&gt;</c>, or <see cref="LuminFieldLayout.Unavailable"/>.</summary>
+        public static readonly int FastMod = s_offsets[7];
+    }
 
-    // LinkedList<T> and LinkedListNode<T>
-    private static readonly int[] s_linkedList = Family(typeof(LinkedList<int>), typeof(LinkedList<object>), Unknown(3), "head", "count", "version");
-    private static readonly int[] s_linkedNode = Family(typeof(LinkedListNode<int>), typeof(LinkedListNode<object>), Unknown(3), "list", "next", "prev");
-    /// <summary>Gets the offset of the head of <c>LinkedList&lt;T&gt;</c>.</summary>
-    public static readonly int LinkedListHead = s_linkedList[0];
-    /// <summary>Gets the offset of the count of <c>LinkedList&lt;T&gt;</c>.</summary>
-    public static readonly int LinkedListCount = s_linkedList[1];
-    /// <summary>Gets the offset of the version of <c>LinkedList&lt;T&gt;</c>.</summary>
-    public static readonly int LinkedListVersion = s_linkedList[2];
-    /// <summary>Gets the offset of the owning list of <c>LinkedListNode&lt;T&gt;</c>.</summary>
-    public static readonly int LinkedNodeList = s_linkedNode[0];
-    /// <summary>Gets the offset of the next node of <c>LinkedListNode&lt;T&gt;</c>.</summary>
-    public static readonly int LinkedNodeNext = s_linkedNode[1];
-    /// <summary>Gets the offset of the previous node of <c>LinkedListNode&lt;T&gt;</c>.</summary>
-    public static readonly int LinkedNodePrevious = s_linkedNode[2];
+    /// <summary>Holds the offsets for the linked list and its nodes.</summary>
+    internal static class LinkedListLayout
+    {
+        private static readonly int[] s_linkedList = Family(typeof(LinkedList<int>), typeof(LinkedList<object>), Unknown(3), "head", "count", "version");
+        private static readonly int[] s_linkedNode = Family(typeof(LinkedListNode<int>), typeof(LinkedListNode<object>), Unknown(3), "list", "next", "prev");
+        /// <summary>Gets the offset of the head of <c>LinkedList&lt;T&gt;</c>.</summary>
+        public static readonly int Head = s_linkedList[0];
+        /// <summary>Gets the offset of the count of <c>LinkedList&lt;T&gt;</c>.</summary>
+        public static readonly int Count = s_linkedList[1];
+        /// <summary>Gets the offset of the version of <c>LinkedList&lt;T&gt;</c>.</summary>
+        public static readonly int Version = s_linkedList[2];
+        /// <summary>Gets the offset of the owning list of <c>LinkedListNode&lt;T&gt;</c>.</summary>
+        public static readonly int NodeList = s_linkedNode[0];
+        /// <summary>Gets the offset of the next node of <c>LinkedListNode&lt;T&gt;</c>.</summary>
+        public static readonly int NodeNext = s_linkedNode[1];
+        /// <summary>Gets the offset of the previous node of <c>LinkedListNode&lt;T&gt;</c>.</summary>
+        public static readonly int NodePrevious = s_linkedNode[2];
+    }
 
-    // SortedList<TKey, TValue>
-    private static readonly int[] s_sortedList = Family(typeof(SortedList<int, int>), typeof(SortedList<object, object>), Unknown(3), "keys", "values", "_size");
-    /// <summary>Gets the offset of the sorted key array of <c>SortedList&lt;TKey, TValue&gt;</c>.</summary>
-    public static readonly int SortedListKeys = s_sortedList[0];
-    /// <summary>Gets the offset of the value array of <c>SortedList&lt;TKey, TValue&gt;</c>.</summary>
-    public static readonly int SortedListValues = s_sortedList[1];
-    /// <summary>Gets the offset of the size of <c>SortedList&lt;TKey, TValue&gt;</c>.</summary>
-    public static readonly int SortedListSize = s_sortedList[2];
+    /// <summary>Holds the offsets for the sorted-list storage.</summary>
+    internal static class SortedListLayout
+    {
+        private static readonly int[] s_offsets = Family(typeof(SortedList<int, int>), typeof(SortedList<object, object>), Unknown(3), "keys", "values", "_size");
+        /// <summary>Gets the offset of the sorted key array of <c>SortedList&lt;TKey, TValue&gt;</c>.</summary>
+        public static readonly int Keys = s_offsets[0];
+        /// <summary>Gets the offset of the value array of <c>SortedList&lt;TKey, TValue&gt;</c>.</summary>
+        public static readonly int Values = s_offsets[1];
+        /// <summary>Gets the offset of the size of <c>SortedList&lt;TKey, TValue&gt;</c>.</summary>
+        public static readonly int Size = s_offsets[2];
+    }
 
 #if !NETSTANDARD2_1
-    // PriorityQueue<TElement, TPriority>
-    private static readonly int[] s_priorityQueue = Family(typeof(PriorityQueue<int, int>), typeof(PriorityQueue<object, object>), Unknown(2), "_nodes", "_size");
-    /// <summary>Gets the offset of the heap array of <c>PriorityQueue&lt;TElement, TPriority&gt;</c>.</summary>
-    public static readonly int PriorityQueueNodes = s_priorityQueue[0];
-    /// <summary>Gets the offset of the size of <c>PriorityQueue&lt;TElement, TPriority&gt;</c>.</summary>
-    public static readonly int PriorityQueueSize = s_priorityQueue[1];
-    /// <summary>Gets the separately probed mutation version, or an unavailable marker.</summary>
-    public static readonly int PriorityQueueVersion = Family(typeof(PriorityQueue<int, int>), typeof(PriorityQueue<object, object>), Unknown(1), "_version")[0];
-
+    /// <summary>Holds the offsets for the priority-queue storage.</summary>
+    internal static class PriorityQueueLayout
+    {
+        private static readonly int[] s_priorityQueue = Family(typeof(PriorityQueue<int, int>), typeof(PriorityQueue<object, object>), Unknown(2), "_nodes", "_size");
+        /// <summary>Gets the offset of the heap array of <c>PriorityQueue&lt;TElement, TPriority&gt;</c>.</summary>
+        public static readonly int Nodes = s_priorityQueue[0];
+        /// <summary>Gets the offset of the size of <c>PriorityQueue&lt;TElement, TPriority&gt;</c>.</summary>
+        public static readonly int Size = s_priorityQueue[1];
+        /// <summary>Gets the separately probed mutation version, or an unavailable marker.</summary>
+        public static readonly int Version = Family(typeof(PriorityQueue<int, int>), typeof(PriorityQueue<object, object>), Unknown(1), "_version")[0];
+    }
 #endif
-    // BitArray
-    private static readonly int[] s_bitArray = Family(typeof(BitArray), typeof(BitArray), CompiledBitArray(), "_array|m_array", "_bitLength|m_length", "_version");
-    /// <summary>Gets the offset of the word storage of <see cref="BitArray"/>.</summary>
-    public static readonly int BitArrayArray = s_bitArray[0];
-    /// <summary>Gets the offset of the bit length of <see cref="BitArray"/>.</summary>
-    public static readonly int BitArrayLength = s_bitArray[1];
-    internal static readonly int BitArrayVersion = s_bitArray[2];
 
-    // ObjectModel wrappers and ReadOnlyCollectionBuilder<T>
-    private static readonly int[] s_collection = Family(typeof(Collection<int>), typeof(Collection<object>), CompiledSingle(), "items");
-    /// <summary>Gets the offset of <c>Collection&lt;T&gt;.items</c>, inherited by <see cref="ObservableCollection{T}"/>.</summary>
-    public static readonly int CollectionItems = s_collection[0];
-    private static readonly int[] s_observable = Family(typeof(ObservableCollection<int>), typeof(ObservableCollection<object>), new[] { CollectionItems }, "items");
-    /// <summary>Gets the offset of the inherited item list of <see cref="ObservableCollection{T}"/>.</summary>
-    public static readonly int ObservableCollectionItems = s_observable[0];
-    private static readonly int[] s_readOnly = Family(typeof(ReadOnlyCollection<int>), typeof(ReadOnlyCollection<object>), CompiledSingle(), "list");
-    /// <summary>Gets the offset of <c>ReadOnlyCollection&lt;T&gt;.list</c>.</summary>
-    public static readonly int ReadOnlyCollectionList = s_readOnly[0];
-    private static readonly int[] s_readOnlyObservable = Family(typeof(ReadOnlyObservableCollection<int>), typeof(ReadOnlyObservableCollection<object>),
-        new[] { ReadOnlyCollectionList }, "list");
-    /// <summary>Gets the offset of the inherited list of <see cref="ReadOnlyObservableCollection{T}"/>.</summary>
-    public static readonly int ReadOnlyObservableCollectionList = s_readOnlyObservable[0];
-    private static readonly int[] s_builder = Family(typeof(System.Runtime.CompilerServices.ReadOnlyCollectionBuilder<int>), typeof(System.Runtime.CompilerServices.ReadOnlyCollectionBuilder<object>), CompiledBuilder(), "_items", "_size");
-    /// <summary>Gets the offset of the backing array of <c>ReadOnlyCollectionBuilder&lt;T&gt;</c>.</summary>
-    public static readonly int BuilderItems = s_builder[0];
-    /// <summary>Gets the offset of the size of <c>ReadOnlyCollectionBuilder&lt;T&gt;</c>.</summary>
-    public static readonly int BuilderSize = s_builder[1];
+    /// <summary>Holds the offsets for the bit array storage.</summary>
+    internal static class BitArrayLayout
+    {
+        private static readonly int[] s_offsets = Family(typeof(BitArray), typeof(BitArray), CompiledBitArray(), "_array|m_array", "_bitLength|m_length", "_version");
+        /// <summary>Gets the offset of the word storage of <see cref="BitArray"/>.</summary>
+        public static readonly int Array = s_offsets[0];
+        /// <summary>Gets the offset of the bit length of <see cref="BitArray"/>.</summary>
+        public static readonly int Length = s_offsets[1];
+        internal static readonly int Version = s_offsets[2];
+    }
+
+    /// <summary>Holds the offsets for the mutable wrapper.</summary>
+    internal static class CollectionLayout
+    {
+        private static readonly int[] s_offsets = Family(typeof(Collection<int>), typeof(Collection<object>), CompiledSingle(), "items");
+        /// <summary>Gets the offset of <c>Collection&lt;T&gt;.items</c>, inherited by <see cref="ObservableCollection{T}"/>.</summary>
+        public static readonly int Items = s_offsets[0];
+    }
+
+    /// <summary>Holds the offsets for the observable wrapper.</summary>
+    internal static class ObservableLayout
+    {
+        private static readonly int[] s_offsets = Family(typeof(ObservableCollection<int>), typeof(ObservableCollection<object>), new[] { CollectionLayout.Items }, "items");
+        /// <summary>Gets the offset of the inherited item list of <see cref="ObservableCollection{T}"/>.</summary>
+        public static readonly int Items = s_offsets[0];
+    }
+
+    /// <summary>Holds the offsets for the read-only wrapper.</summary>
+    internal static class ReadOnlyLayout
+    {
+        private static readonly int[] s_offsets = Family(typeof(ReadOnlyCollection<int>), typeof(ReadOnlyCollection<object>), CompiledSingle(), "list");
+        /// <summary>Gets the offset of <c>ReadOnlyCollection&lt;T&gt;.list</c>.</summary>
+        public static readonly int List = s_offsets[0];
+    }
+
+    /// <summary>Holds the offsets for the read-only observable wrapper.</summary>
+    internal static class ReadOnlyObservableLayout
+    {
+        private static readonly int[] s_offsets = Family(typeof(ReadOnlyObservableCollection<int>), typeof(ReadOnlyObservableCollection<object>),
+            new[] { ReadOnlyLayout.List }, "list");
+        /// <summary>Gets the offset of the inherited list of <see cref="ReadOnlyObservableCollection{T}"/>.</summary>
+        public static readonly int List = s_offsets[0];
+    }
+
+    /// <summary>Holds the offsets for the read-only collection builder.</summary>
+    internal static class BuilderLayout
+    {
+        private static readonly int[] s_offsets = Family(typeof(System.Runtime.CompilerServices.ReadOnlyCollectionBuilder<int>), typeof(System.Runtime.CompilerServices.ReadOnlyCollectionBuilder<object>), CompiledBuilder(), "_items", "_size");
+        /// <summary>Gets the offset of the backing array of <c>ReadOnlyCollectionBuilder&lt;T&gt;</c>.</summary>
+        public static readonly int Items = s_offsets[0];
+        /// <summary>Gets the offset of the size of <c>ReadOnlyCollectionBuilder&lt;T&gt;</c>.</summary>
+        public static readonly int Size = s_offsets[1];
+    }
 
     /// <summary>Throws when a family's offsets contradict each other on this runtime.</summary>
     /// <param name="offset">An offset of the family.</param>

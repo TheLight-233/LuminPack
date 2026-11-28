@@ -25,15 +25,28 @@ internal static partial class SerializerImmutableListWriteRegression
             """;
         var cases = new[]
         {
-            (Family: "SortedListStorage", Offset: "SortedListKeys"),
-            (Family: "SortedListStorage", Offset: "SortedListValues"),
-            (Family: "SortedListStorage", Offset: "SortedListSize"),
-            (Family: "PriorityQueueStorage", Offset: "PriorityQueueNodes"),
-            (Family: "PriorityQueueStorage", Offset: "PriorityQueueSize")
+            (Family: "SortedListStorage", Offset: "SortedListLayout.Keys"),
+            (Family: "SortedListStorage", Offset: "SortedListLayout.Values"),
+            (Family: "SortedListStorage", Offset: "SortedListLayout.Size"),
+            (Family: "PriorityQueueStorage", Offset: "PriorityQueueLayout.Nodes"),
+            (Family: "PriorityQueueStorage", Offset: "PriorityQueueLayout.Size")
         };
         // These probes verify the unavailable-offset guard before any storage access.
-        string offsets = string.Join("\n", cases.Select(test => $"internal static readonly int {test.Offset} = 0;"));
-        source += "\ninternal static class LuminCollectionLayouts {\n" + offsets + "\n}";
+        source += """
+
+            internal static class LuminCollectionLayouts
+            {
+                internal static class SortedListLayout
+                {
+                    internal static readonly int Keys = 0, Values = 0, Size = 0;
+                }
+
+                internal static class PriorityQueueLayout
+                {
+                    internal static readonly int Nodes = 0, Size = 0;
+                }
+            }
+            """;
         var failures = new List<string>();
         foreach (var test in cases)
         {
