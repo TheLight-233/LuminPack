@@ -205,13 +205,7 @@ internal static class ScalarOwnerFile
                 }
                 case FormatterSection.Owner:
                     w.Line(inline);
-                    w.Line("internal static void Read(this ref " + jsonReader + " state, ref " + scalar + " value)");
-                    w.Open();
-                    w.Line("if (state.CurrentTokenType == " + jsonReader + ".JsonTokenType.None && !state.Read<" + utf16 + ">())");
-                    w.Line("    " + exception + ".ThrowFormatException(\"JSON input does not contain a value.\");");
-                    w.Line(serializer + "." + roots + ".RootReadJson<" + utf16 + ">(ref state, ref value);");
-                    w.Line("state.CompleteValue();");
-                    w.Close();
+                    w.Line("internal static void Read(this ref " + jsonReader + " state, ref " + scalar + " value) => Read<" + utf16 + ">(ref state, ref value);");
                     w.Blank();
                     w.Line(inline);
                     w.Line("internal static void Read<TOptions>(this ref " + jsonReader + " state, ref " + scalar + " value)");
