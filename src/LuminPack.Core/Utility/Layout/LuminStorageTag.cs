@@ -66,8 +66,9 @@ public static class LuminStorageTag<T, TLayout>
     private static readonly bool Native;
     private static readonly int LocalSize;
     private static readonly int[] ModelWidths;
-    private static readonly LuminLayout[] FromModel;
-    private static readonly LuminLayout ToCanonical;
+    // Only the selected native tag has no converter. Both read routes copy its bytes directly.
+    private static readonly LuminLayout?[] FromModel;
+    private static readonly LuminLayout? ToCanonical;
 
     /// <summary>Verifies the models against the running layout once per closed type.</summary>
     static LuminStorageTag()
@@ -78,21 +79,23 @@ public static class LuminStorageTag<T, TLayout>
             LuminPackExceptionHelper.ThrowInvalidDataException("The generated storage layout of " + typeof(T) + " is invalid.");
         var local = new int[data];
         layout.Describe(local);
-        var offsets = new int[models + 1][];
         ModelWidths = new int[models + 1];
-        FromModel = new LuminLayout[models + 1];
+        FromModel = new LuminLayout?[models + 1];
+        var canonical = new int[data];
         byte tag = 0;
         int widest = 0, narrowest = int.MaxValue;
         for (int model = 1; model <= models; model++)
         {
-            offsets[model] = new int[data];
-            layout.DescribeModel(model, offsets[model]);
-            ModelWidths[model] = layout.ModelSize(model);
-            widest = Math.Max(widest, ModelWidths[model]);
-            narrowest = Math.Min(narrowest, ModelWidths[model]);
-            FromModel[model] = new LuminLayout(offsets[model], ModelWidths[model], local, size);
-            if (tag == 0 && ModelWidths[model] == size && offsets[model].AsSpan().SequenceEqual(local))
+            var offsets = model == 1 ? canonical : new int[data];
+            layout.DescribeModel(model, offsets);
+            int width = layout.ModelSize(model);
+            ModelWidths[model] = width;
+            widest = Math.Max(widest, width);
+            narrowest = Math.Min(narrowest, width);
+            if (tag == 0 && width == size && offsets.AsSpan().SequenceEqual(local))
                 tag = (byte)model;
+            else
+                FromModel[model] = new LuminLayout(offsets, width, local, size);
         }
         Native = tag != 0;
         Tag = Native ? tag : (byte)1;
@@ -100,7 +103,7 @@ public static class LuminStorageTag<T, TLayout>
         MaxWidth = widest;
         MinWidth = narrowest;
         LocalSize = size;
-        ToCanonical = Native ? null : new LuminLayout(local, size, offsets[Tag], Width);
+        ToCanonical = Native ? null : new LuminLayout(local, size, canonical, Width);
     }
 
     /// <summary>Gets the element width of a tag read from untrusted input.</summary>
@@ -141,7 +144,7 @@ public static class LuminStorageTag<T, TLayout>
         }
         // Padding in the canonical form is zeroed so the output does not depend on the buffer's previous contents.
         Unsafe.InitBlockUnaligned(ref destination, 0, checked((uint)count * (uint)Width));
-        ToCanonical.Convert(ref source, ref destination, count);
+        ToCanonical!.Convert(ref source, ref destination, count);
     }
 
     /// <summary>Reads elements written in the model named by a tag.</summary>
@@ -168,7 +171,7 @@ public static class LuminStorageTag<T, TLayout>
             return;
         }
         // Local padding keeps its previous content: only data bytes are meaningful to either side.
-        FromModel[tag].Convert(ref source, ref destination, count);
+        FromModel[tag]!.Convert(ref source, ref destination, count);
     }
 
     /// <summary>Transfers an aliased input while keeping conversion reads disjoint from destination writes.</summary>
@@ -192,7 +195,7 @@ public static class LuminStorageTag<T, TLayout>
         try
         {
             input.CopyTo(scratch);
-            FromModel[tag].Convert(ref scratch[0], ref destination, count);
+            FromModel[tag]!.Convert(ref scratch[0], ref destination, count);
         }
         finally
         {

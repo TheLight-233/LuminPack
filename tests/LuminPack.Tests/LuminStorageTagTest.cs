@@ -77,6 +77,31 @@ public class LuminStorageTagTest
         Assert.Equal(expected, destination.ToArray());
     }
 
+    /// <summary>Uses the first matching tag for direct copies and keeps later matching tags readable.</summary>
+    /// <param name="overlap">Whether the source shares the destination storage.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DuplicateMatchingModelsKeepTheirTags(bool overlap)
+    {
+        var expected = Elements(17);
+        var restored = new TagSample[expected.Length];
+        var wire = MemoryMarshal.AsBytes(expected.AsSpan());
+        Assert.Equal((byte)2, LuminStorageTag<TagSample, DuplicateNativeLayout>.Tag);
+        foreach (byte tag in new byte[] { 2, 3 })
+        {
+            Span<byte> source = wire;
+            if (overlap)
+            {
+                source = MemoryMarshal.AsBytes(restored.AsSpan());
+                wire.CopyTo(source);
+            }
+            LuminStorageTag<TagSample, DuplicateNativeLayout>.Unpack(tag, ref source[0], expected.Length, ref restored[0]);
+            Assert.Equal(expected, restored);
+            Array.Clear(restored);
+        }
+    }
+
     /// <summary>Checks that a layout matching no model is converted to the canonical model on write and back on read.</summary>
     [Fact]
     public void UnknownLocalLayoutUsesTheCanonicalModel()
@@ -118,6 +143,40 @@ public class LuminStorageTagTest
         for (int index = 0; index < count; index++)
             elements[index] = new TagSample { A = (byte)(index + 1), B = 0x0102030405060708L * (index + 1) };
         return elements;
+    }
+
+    /// <summary>Supplies a foreign model followed by two matching models with distinct tags.</summary>
+    private struct DuplicateNativeLayout : ILuminStorageLayout
+    {
+        private int _lastDescribed;
+
+        /// <inheritdoc/>
+        public int WireSize => 9;
+
+        /// <inheritdoc/>
+        public int ModelCount => 3;
+
+        /// <inheritdoc/>
+        public int ModelSize(int tag)
+        {
+            Assert.Equal(_lastDescribed, tag);
+            return Unsafe.SizeOf<TagSample>();
+        }
+
+        /// <inheritdoc/>
+        public void Describe(Span<int> storageOffsets) => default(TagSampleLayout).Describe(storageOffsets);
+
+        /// <inheritdoc/>
+        public void DescribeModel(int tag, Span<int> storageOffsets)
+        {
+            Assert.Equal(_lastDescribed + 1, tag);
+            foreach (int offset in storageOffsets)
+                Assert.Equal(0, offset);
+            default(TagSampleLayout).Describe(storageOffsets);
+            if (tag == 1)
+                (storageOffsets[0], storageOffsets[1]) = (storageOffsets[1], storageOffsets[0]);
+            _lastDescribed = tag;
+        }
     }
 }
 
