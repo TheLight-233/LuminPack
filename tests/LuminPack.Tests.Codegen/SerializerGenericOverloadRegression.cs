@@ -16,6 +16,7 @@ internal static class SerializerGenericOverloadRegression
     internal static void Run(MetadataReference[] references)
     {
         VerifyRegisteredOnly(references);
+        SerializerReadableOwnerRegression.Run(references);
         const string models = """
             using LuminPack.Attribute;
             [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.Light)]

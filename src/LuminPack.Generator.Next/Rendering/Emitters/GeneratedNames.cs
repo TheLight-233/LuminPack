@@ -1,6 +1,6 @@
 using System;
-using System.Collections.Generic;
 using System.Text;
+using LuminPack.SourceGenerator.Next.Model;
 
 namespace LuminPack.SourceGenerator.Next.Rendering.Emitters;
 
@@ -210,26 +210,26 @@ internal static class GeneratedNames
 internal static class ReadableTypeName
 {
     [ThreadStatic]
-    private static HashSet<string>? _ambiguous;
+    private static TypeNameAmbiguities? _ambiguous;
 
     /// <summary>Installs the compilation's ambiguous simple type names for the current thread until the scope is disposed.</summary>
-    /// <param name="names">The ambiguous names, or an empty array.</param>
+    /// <param name="names">The compilation's ambiguous type names and qualifications.</param>
     /// <returns>The scope that restores the previous names.</returns>
-    internal static Scope Use(string[] names)
+    internal static Scope Use(TypeNameAmbiguities names)
     {
-        HashSet<string>? previous = _ambiguous;
-        _ambiguous = names.Length == 0 ? null : new HashSet<string>(names, StringComparer.Ordinal);
+        TypeNameAmbiguities? previous = _ambiguous;
+        _ambiguous = ReferenceEquals(names, TypeNameAmbiguities.Empty) ? null : names;
         return new Scope(previous);
     }
 
     /// <summary>Restores the ambiguous names that were installed before a <see cref="Use"/> call.</summary>
     internal readonly struct Scope : IDisposable
     {
-        private readonly HashSet<string>? _previous;
+        private readonly TypeNameAmbiguities? _previous;
 
         /// <summary>Initializes a <c>Scope</c> from the supplied data.</summary>
         /// <param name="previous">The previous supplied to <c>Scope</c>.</param>
-        internal Scope(HashSet<string>? previous) => _previous = previous;
+        internal Scope(TypeNameAmbiguities? previous) => _previous = previous;
 
         /// <inheritdoc/>
         public void Dispose() => _ambiguous = _previous;
@@ -266,6 +266,7 @@ internal static class ReadableTypeName
         {
             var segment = new StringBuilder();
             var qualifier = new StringBuilder();
+            int qualificationStart = index;
             bool escaped = false;
             while (index < text.Length && (char.IsLetterOrDigit(text[index]) || text[index] is '_' or '.' or ':' or '@'))
             {
@@ -277,6 +278,7 @@ internal static class ReadableTypeName
                 }
                 else if (text[index] == ':')
                 {
+                    qualificationStart = index + 1;
                     qualifier.Clear();
                     segment.Clear();
                     escaped = false;
@@ -293,8 +295,14 @@ internal static class ReadableTypeName
             }
             string simple = segment.ToString();
             // A simple name the compilation declares in several namespaces keeps its namespace and containing types.
-            if (_ambiguous != null && qualifier.Length != 0 && _ambiguous.Contains(simple))
-                part.Append(qualifier).Append(simple);
+            if (qualifier.Length != 0 && _ambiguous?.Qualify(simple) == true)
+            {
+                string? replacement = _ambiguous.Replacement(text, qualificationStart, index - qualificationStart);
+                if (replacement != null)
+                    part.Append(replacement);
+                else
+                    part.Append(qualifier).Append(simple);
+            }
             // Verbatim identifiers such as @int name declarations rather than the built-in scalar.
             else if (escaped)
                 part.Append("Verbatim").Append(simple);

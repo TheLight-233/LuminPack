@@ -48,9 +48,8 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <summary>Whether the referenced runtime uses a one-element span cursor.</summary>
     internal readonly bool SpanCursor;
 
-    /// <summary>The simple type names the compilation declares in more than one namespace, or beside a common framework type,
-    /// in ordinal order; generated names keep the namespace of these types.</summary>
-    internal readonly string[] AmbiguousNames;
+    /// <summary>The simple names and flattened qualifications that need disambiguation in generated owner names.</summary>
+    internal readonly TypeNameAmbiguities AmbiguousNames;
 
     /// <summary>Whether the referenced runtime declares the formatter interfaces: 1 when shared generic formatters can call
     /// owners through <c>default(T)</c>, 2 when laid-out elements can transfer contiguous blocks through them too, 0 when closed
@@ -148,7 +147,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <param name="requireCompleteBinaryInput">Whether the assembly requires complete binary document input.</param>
     /// <param name="compressedListReader">Whether the referenced Core exposes the compressed List reader.</param>
     internal GeneratorOptions(bool net8, int csharpVersion, bool @unsafe, bool unity, RegisterMode registerMode, int availableAliases,
-        string assemblyName, bool interceptors, bool ilRewrite = false, bool pointerCursor = false, string[]? ambiguousNames = null,
+        string assemblyName, bool interceptors, bool ilRewrite = false, bool pointerCursor = false, TypeNameAmbiguities? ambiguousNames = null,
         int formatterInterfaces = 0, bool knownFormatters = false, bool quotedScalarReader = false, bool spanCursor = false,
         bool generatedJsonPropertyWriter = false, bool generatedJsonInt32Reader = false, bool hashSetRefill = false,
         bool linkedListAppender = false, bool concurrentDictionaryBuilder = false,
@@ -177,7 +176,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         QuotedScalarReader = quotedScalarReader;
         KnownFormatters = knownFormatters;
         FormatterInterfaces = formatterInterfaces;
-        AmbiguousNames = ambiguousNames ?? Array.Empty<string>();
+        AmbiguousNames = ambiguousNames ?? TypeNameAmbiguities.Empty;
         PointerCursor = pointerCursor;
         SpanCursor = spanCursor;
         IlRewrite = ilRewrite;
@@ -206,7 +205,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         ReadOnlyDictionaryRefill == other.ReadOnlyDictionaryRefill &&
         ConcurrentDictionaryRefill == other.ConcurrentDictionaryRefill && ConcurrentDictionaryRefillCleanup == other.ConcurrentDictionaryRefillCleanup &&
         ConcurrentStackSeed == other.ConcurrentStackSeed &&
-        System.Linq.Enumerable.SequenceEqual(AmbiguousNames, other.AmbiguousNames);
+        AmbiguousNames.Equals(other.AmbiguousNames);
 
     /// <inheritdoc/>
     public override bool Equals(object? obj) => Equals(obj as GeneratorOptions);

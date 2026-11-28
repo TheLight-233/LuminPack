@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text;
 using LuminPack.SourceGenerator.Next.Analysis;
 using LuminPack.SourceGenerator.Next.Model;
+using LuminPack.SourceGenerator.Next.Rendering.Emitters;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
@@ -188,11 +191,13 @@ internal static class GeneratorOptionsFactory
     /// <summary>Finds the simple type names that the compilation's own declarations share across namespaces or with a common
     /// framework type, so generated names spelled from them would collide without their namespace.</summary>
     /// <param name="compilation">The consuming compilation.</param>
-    /// <returns>The ambiguous names in ordinal order.</returns>
-    private static string[] AmbiguousNames(Compilation compilation)
+    /// <returns>The immutable simple-name and qualification facts.</returns>
+    private static TypeNameAmbiguities AmbiguousNames(Compilation compilation)
     {
         var paths = new Dictionary<string, string>(StringComparer.Ordinal);
-        var ambiguous = new SortedSet<string>(StringComparer.Ordinal);
+        HashSet<string>? ambiguous = null;
+        Dictionary<string, string>? qualifications = null;
+        Dictionary<string, string>? collisions = null;
         var pending = new Stack<INamespaceOrTypeSymbol>();
         INamespaceSymbol?[]? frameworkScopes = null;
         pending.Push(compilation.Assembly.GlobalNamespace);
@@ -214,7 +219,11 @@ internal static class GeneratorOptionsFactory
                 if (paths.TryGetValue(type.Name, out string? seen))
                 {
                     if (!string.Equals(seen, path, StringComparison.Ordinal))
-                        ambiguous.Add(type.Name);
+                    {
+                        (ambiguous ??= new(StringComparer.Ordinal)).Add(type.Name);
+                        ClaimQualification(type.Name, seen);
+                        ClaimQualification(type.Name, path);
+                    }
                 }
                 else
                 {
@@ -233,16 +242,51 @@ internal static class GeneratorOptionsFactory
                             continue;
                         if (compilation.GetTypeByMetadataName(framework + "." + metadataName) != null)
                         {
-                            ambiguous.Add(type.Name);
+                            (ambiguous ??= new(StringComparer.Ordinal)).Add(type.Name);
                             break;
                         }
                     }
                 }
             }
         }
-        var names = new string[ambiguous.Count];
-        ambiguous.CopyTo(names);
-        return names;
+        if (ambiguous == null)
+            return TypeNameAmbiguities.Empty;
+
+        Dictionary<string, string>? replacements = null;
+        if (collisions != null)
+        {
+            var used = new HashSet<string>(qualifications!.Keys, StringComparer.Ordinal);
+            replacements = new Dictionary<string, string>(collisions.Count, StringComparer.Ordinal);
+            foreach (string identity in collisions.Keys.OrderBy(name => name, StringComparer.Ordinal))
+            {
+                string stem = collisions[identity] + "_" + JsonNames.ComputeUtf8BytesHash(Encoding.UTF8.GetBytes(identity))
+                    .ToString("X16", CultureInfo.InvariantCulture);
+                string name = stem;
+                for (int suffix = 2; !used.Add(name); suffix++)
+                    name = stem + "_" + suffix.ToString(CultureInfo.InvariantCulture);
+                replacements.Add(identity, name);
+            }
+        }
+        return new TypeNameAmbiguities(ambiguous, replacements);
+
+        void ClaimQualification(string name, string container)
+        {
+            // Open containing types are spelled with their arguments before the nested name.
+            if (container.Length == 0 || container.IndexOf('<') >= 0)
+                return;
+            string path = container.Replace("@", string.Empty);
+            string flat = path.Replace(".", string.Empty) + name;
+            string identity = path + "." + name;
+            qualifications ??= new(StringComparer.Ordinal);
+            if (!qualifications.TryGetValue(flat, out string? prior))
+                qualifications.Add(flat, identity);
+            else if (prior != identity)
+            {
+                collisions ??= new(StringComparer.Ordinal);
+                collisions[prior] = flat;
+                collisions[identity] = flat;
+            }
+        }
     }
 
     /// <summary>Finds candidate namespaces for negative checks before resolving exact metadata names.</summary>
