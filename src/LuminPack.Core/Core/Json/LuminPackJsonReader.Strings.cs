@@ -11,6 +11,7 @@ using LuminPack.Utility;
 #if NET8_0_OR_GREATER
 using System.Numerics;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 #endif
 
 namespace LuminPack.Core
@@ -1331,7 +1332,9 @@ namespace LuminPack.Core
             int scan = Position;
 #if NET8_0_OR_GREATER
             var remaining = Buffer.Slice(Position);
-            int special = remaining.IndexOfAny(NumberCharLookup.Utf8.StringSpecial);
+            int special = !unescape && Unsafe.SizeOf<IntPtr>() == 8 && Sse2.IsSupported
+                ? FindUtf8SkipSpecial(remaining)
+                : remaining.IndexOfAny(NumberCharLookup.Utf8.StringSpecial);
             if (special >= 0 && remaining[special] == '"')
             {
                 default(TOptions).ValidateJsonUtf8(remaining.Slice(0, special));
@@ -1633,6 +1636,31 @@ namespace LuminPack.Core
         }
 
 #if NET8_0_OR_GREATER
+        /// <summary>Finds the first byte that requires handling when scanning a skipped UTF-8 string.</summary>
+        /// <param name="source">The remaining bytes after the opening quote.</param>
+        /// <returns>The offset of the first special byte, or minus one.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int FindUtf8SkipSpecial(ReadOnlySpan<byte> source)
+        {
+            int offset = 0;
+            if (source.Length >= Vector128<byte>.Count)
+            {
+                var window = Vector128.LoadUnsafe(ref MemoryMarshal.GetReference(source));
+                var quote = Vector128.Equals(window, Vector128.Create((byte)'"'));
+                var slash = Vector128.Equals(window, Vector128.Create((byte)'\\'));
+                var control = Vector128.Equals(window & Vector128.Create((byte)0xe0), Vector128<byte>.Zero);
+                uint special = Vector128.ExtractMostSignificantBits(quote | slash | control);
+                if (special != 0)
+                    return BitOperations.TrailingZeroCount(special);
+
+                // The entire first window is literal data.
+                offset = Vector128<byte>.Count;
+            }
+
+            int next = source.Slice(offset).IndexOfAny(NumberCharLookup.Utf8.StringSpecial);
+            return next < 0 ? -1 : offset + next;
+        }
+
         /// <summary>Finds a closing quote in the first vector when no preceding character needs validation.</summary>
         /// <typeparam name="TOptions">The compiled document profile.</typeparam>
         /// <param name="characters">The complete UTF-16 code units inside the current input window.</param>
