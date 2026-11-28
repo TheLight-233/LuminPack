@@ -1656,13 +1656,31 @@ namespace LuminPack.Core
         private bool TrySkipPlainNumber(int step)
         {
             long remaining = (long)Remaining;
-            if ((ulong)remaining > (uint)Buffer.Length || remaining < step)
+            if ((ulong)remaining > (uint)Buffer.Length)
                 return false;
 
             ref byte start = ref Current;
-            int limit = (int)remaining - step;
+            if (!TryScanPlainNumber(ref start, (int)remaining, step, out int offset))
+                return false;
+            Cursor = ref Unsafe.Add(ref start, (nint)(uint)offset);
+            return true;
+        }
+
+        /// <summary>Finds the end of a plain integer token inside a bounded window.</summary>
+        /// <param name="start">The first byte of the candidate token.</param>
+        /// <param name="remaining">The complete available byte count.</param>
+        /// <param name="step">The code-unit width of the selected JSON profile.</param>
+        /// <param name="offset">The checked byte offset after the token.</param>
+        /// <returns>Whether the checked prefix is a complete plain integer.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool TryScanPlainNumber(ref byte start, int remaining, int step, out int offset)
+        {
+            offset = 0;
+            int limit = remaining - step;
+            if (limit < 0)
+                return false;
+
             int code = LoadPlainNumberCodeUnit(ref start, 0, step);
-            int offset = 0;
             if (code == '-')
             {
                 offset = step;
@@ -1692,7 +1710,6 @@ namespace LuminPack.Core
 
             // The last inspected code unit fit entirely in the validated window.
             // Fractions, exponents and malformed tokens reach the full scanner at their original cursor.
-            Cursor = ref Unsafe.Add(ref start, (nint)(uint)offset);
             return true;
         }
 

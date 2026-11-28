@@ -24,6 +24,27 @@ namespace LuminPack.Core
         {
             if (LuminPackMarshal.ConstantStringProfile<TOptions>() && !default(TOptions).TracksJsonGrammar())
             {
+#if NET8_0_OR_GREATER
+                if (CurrentTokenType == JsonTokenType.ArrayStart && TryReadCurrentChar<TOptions>(out char head))
+                {
+                    if (head == ']')
+                        return 0;
+                    if ((uint)(head - '0') <= 9u || head == '-')
+                    {
+                        if (TryCountPlainIntegerArray(default(TOptions).JsonByteCount(1), out int count, out int next))
+                            return count;
+                        if (count != 0)
+                        {
+                            // The trusted tokenizer would be at the end of the last number.
+                            // Resume there on a local reader without scanning the prefix again.
+                            var tail = this;
+                            tail.Position = next;
+                            tail.CurrentTokenType = JsonTokenType.Number;
+                            return tail.CountArrayTail<TOptions>(count);
+                        }
+                    }
+                }
+#endif
                 var scan = this;
                 return scan.CountArrayElementsCore<TOptions>();
             }
@@ -64,7 +85,16 @@ namespace LuminPack.Core
         private int CountArrayElementsCore<TOptions>() where TOptions : struct, ILuminPackOptions
         {
             TryConsumeArrayStart<TOptions>();
-            int count = 0;
+            return CountArrayTail<TOptions>(0);
+        }
+
+        /// <summary>Counts complete values after the verified prefix.</summary>
+        /// <typeparam name="TOptions">The original document profile.</typeparam>
+        /// <param name="count">The number of values already counted.</param>
+        /// <returns>The complete array length.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private int CountArrayTail<TOptions>(int count) where TOptions : struct, ILuminPackOptions
+        {
             while (Read<TOptions>())
             {
                 JsonTokenType token = CurrentTokenType;
@@ -81,6 +111,58 @@ namespace LuminPack.Core
             LuminPackExceptionHelper.ThrowFormatException("Unterminated JSON array");
             return 0;
         }
+
+#if NET8_0_OR_GREATER
+        /// <summary>Counts a plain integer prefix without copying the reader.</summary>
+        /// <param name="step">The selected code-unit width.</param>
+        /// <param name="count">The number of verified integer tokens.</param>
+        /// <param name="next">The cursor just after the last verified integer.</param>
+        /// <returns>Whether a closing bracket follows the verified prefix.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private readonly bool TryCountPlainIntegerArray(int step, out int count, out int next)
+        {
+            int position = Position;
+            int limit = Buffer.Length - step;
+            count = 0;
+            next = position;
+
+            ref byte source = ref MemoryMarshal.GetReference(Buffer);
+            while ((uint)position <= (uint)limit && limit >= 0 &&
+                TryScanPlainNumber(ref Unsafe.Add(ref source, (nint)(uint)position), Buffer.Length - position, step, out int width))
+            {
+                count++;
+                next = position + width;
+                position = next;
+                int delimiter = ReadNonWhitespaceCodeUnit(ref source, ref position, limit, step);
+                if (delimiter == ']')
+                    return true;
+                if (delimiter != ',')
+                    return false;
+                position += step;
+                _ = ReadNonWhitespaceCodeUnit(ref source, ref position, limit, step);
+            }
+            return false;
+        }
+
+        /// <summary>Peeks past JSON whitespace inside the checked input range.</summary>
+        /// <param name="source">The complete input window.</param>
+        /// <param name="position">The absolute byte offset.</param>
+        /// <param name="limit">The last complete code-unit position.</param>
+        /// <param name="step">The code-unit width.</param>
+        /// <returns>The next code unit, or minus one if exhausted.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int ReadNonWhitespaceCodeUnit(ref byte source, ref int position, int limit, int step)
+        {
+            while (position <= limit)
+            {
+                int unit = LoadPlainNumberCodeUnit(ref source, position, step);
+                if (unit is not (' ' or '\t' or '\r' or '\n'))
+                    return unit;
+                position += step;
+            }
+            return -1;
+        }
+#endif
 
         /// <summary>Attempts to consume array start and reports whether it succeeded.</summary>
         /// <returns>Whether the requested condition or operation succeeded.</returns>

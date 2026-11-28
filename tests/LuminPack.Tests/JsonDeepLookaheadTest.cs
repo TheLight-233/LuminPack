@@ -71,6 +71,11 @@ public sealed unsafe class JsonDeepLookaheadTest
         static void Check<TOptions>(Encoding encoding) where TOptions : struct, ILuminPackOptions
         {
             CheckCount<TOptions>(encoding, "[0,-0,9999999999999999999999999999,1.25,1e+4,[12],{\"number\":-42}]", 7);
+            CheckCount<TOptions>(encoding, "[]true", 0);
+            CheckCount<TOptions>(encoding, "[1 , -5,\t17 ,\r\n0]true", 4);
+            CheckCount<TOptions>(encoding, "[1, 2,\"x\", [3], null, 4]true", 6);
+            CheckCount<TOptions>(encoding, "[1, 2,3e+]", null);
+            CheckCount<TOptions>(encoding, "[1, 2, [3],", null);
             // The trusted grammar treats adjacent numbers after a leading zero as separate tokens.
             int? leadingZeroCount = default(TOptions).TracksJsonGrammar() ? null : 4;
             CheckCount<TOptions>(encoding, "[1,01,2]", leadingZeroCount);
