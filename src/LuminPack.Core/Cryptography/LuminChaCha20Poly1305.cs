@@ -264,13 +264,17 @@ namespace LuminPack.Cryptography
             ReadOnlyMemory<byte> aad,
             CancellationToken cancellationToken = default)
         {
-            ReadOnlyMemory<byte> plaintext = await ReadAllAsync(source, cancellationToken).ConfigureAwait(false);
-            byte[] ciphertext = new byte[plaintext.Length];
+            Memory<byte> plaintext = await ReadAllAsync(source, cancellationToken).ConfigureAwait(false);
+            // A virtual destination can retain and inspect the entire ciphertext array.
+            bool reuseStaging = destination?.GetType() == typeof(MemoryStream) ||
+                !plaintext.IsEmpty && MemoryMarshal.TryGetArray((ReadOnlyMemory<byte>)plaintext, out var segment) &&
+                segment.Array!.Length == plaintext.Length;
+            Memory<byte> ciphertext = reuseStaging ? plaintext : new byte[plaintext.Length];
             byte[] tag = new byte[TagSize];
 
-            Encrypt(key.Span, nonce.Span, aad.Span, plaintext.Span, ciphertext, tag);
+            Encrypt(key.Span, nonce.Span, aad.Span, plaintext.Span, ciphertext.Span, tag);
 
-            await destination.WriteAsync(ciphertext, cancellationToken).ConfigureAwait(false);
+            await destination!.WriteAsync(ciphertext, cancellationToken).ConfigureAwait(false);
             await destination.WriteAsync(tag, cancellationToken).ConfigureAwait(false);
         }
 

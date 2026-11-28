@@ -351,6 +351,53 @@ namespace LuminPackUnitTest
             Assert.Equal(authenticatedTag, tag.ToArray());
         }
 
+        /// <summary>Verifies virtual writes receive separate ciphertext and tag arrays of the exact published lengths.</summary>
+        /// <param name="length">The plaintext length.</param>
+        /// <returns>The pending stream operation.</returns>
+        [Theory]
+        [InlineData(0)]
+        [InlineData(257)]
+        [InlineData(4096)]
+        public async Task EncryptAsync_VirtualDestinationOwnsExactArrays(int length)
+        {
+            byte[] input = new byte[length];
+            new Random(45).NextBytes(input);
+            var key = new byte[LuminChaCha20Poly1305.KeySize];
+            var nonce = new byte[LuminChaCha20Poly1305.NonceSize];
+            var expected = new byte[length];
+            var tag = new byte[LuminChaCha20Poly1305.TagSize];
+            LuminChaCha20Poly1305.Encrypt(key, nonce, ReadOnlySpan<byte>.Empty, input, expected, tag);
+
+            using var first = new MemoryStream(input);
+            using var second = new BufferedStream(new MemoryStream(input));
+            using var destination = new CapturingStream();
+            await LuminChaCha20Poly1305.EncryptAsync(first, destination, key, nonce, ReadOnlyMemory<byte>.Empty);
+            await LuminChaCha20Poly1305.EncryptAsync(second, destination, key, nonce, ReadOnlyMemory<byte>.Empty);
+            Assert.Equal(4, destination.Buffers.Count);
+            Assert.NotSame(input, destination.Buffers[0]);
+            Assert.NotSame(destination.Buffers[0], destination.Buffers[2]);
+            Assert.NotSame(destination.Buffers[1], destination.Buffers[3]);
+            Assert.Equal(expected, destination.Buffers[0]);
+            Assert.Equal(expected, destination.Buffers[2]);
+            Assert.Equal(tag, destination.Buffers[1]);
+            Assert.Equal(tag, destination.Buffers[3]);
+        }
+
+        private sealed class CapturingStream : MemoryStream
+        {
+            internal readonly List<byte[]> Buffers = new();
+
+            /// <inheritdoc/>
+            public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                Assert.True(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(buffer, out var segment));
+                Assert.Equal(0, segment.Offset);
+                Assert.Equal(buffer.Length, segment.Array!.Length);
+                Buffers.Add(segment.Array);
+                return default;
+            }
+        }
+
         /// <summary>Verifies async stream encrypt decrypt round trip.</summary>
         /// <returns>The result of the operation.</returns>
         [Fact]
