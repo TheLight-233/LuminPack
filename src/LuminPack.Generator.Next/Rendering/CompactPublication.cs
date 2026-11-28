@@ -116,15 +116,21 @@ internal static partial class CompactPublication
     [MethodImpl((MethodImplOptions)512)]
     internal static GeneratedSource[] Create(List<GeneratedSource> sources, CancellationToken token, Cache cache)
     {
+        // An interrupted publication can leave this working cache partially updated.
+        int catalogCapacity = cache.OperationCount;
+        cache.OperationCount = 0;
         if (cache.Documents.Count != 0)
         {
             var retained = new HashSet<SourceKey>();
             foreach (GeneratedSource source in sources)
                 retained.Add(source.Key);
             var obsolete = new List<SourceKey>();
-            foreach (var key in cache.Documents.Keys)
-                if (!retained.Contains(key))
-                    obsolete.Add(key);
+            foreach (var entry in cache.Documents)
+                if (!retained.Contains(entry.Key))
+                {
+                    catalogCapacity = Math.Max(0, catalogCapacity - entry.Value.Methods.Count);
+                    obsolete.Add(entry.Key);
+                }
             foreach (var key in obsolete)
             {
                 cache.Documents.Remove(key);
@@ -139,9 +145,13 @@ internal static partial class CompactPublication
             if (cache.Documents.TryGetValue(key, out Document? prior) && prior.Source.Text == source.Text)
                 documents[index] = prior;
             else
+            {
+                if (prior != null)
+                    catalogCapacity = Math.Max(0, catalogCapacity - prior.Methods.Count);
                 cache.Documents[key] = documents[index] = new Document(source);
+            }
         }
-        var catalog = new Dictionary<OperationKey, Operation>();
+        var catalog = new Dictionary<OperationKey, Operation>(catalogCapacity);
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
         var rootSet = new HashSet<string>(StringComparer.Ordinal);
         foreach (Document document in documents)
@@ -385,6 +395,9 @@ internal static partial class CompactPublication
             return family != 0 ? family : string.CompareOrdinal(left.Hint, right.Hint);
         });
         cache.JoinedGroups = joinedGroups;
+        // A duplicate source key leaves only its last document in the index.
+        if (sources.Count == cache.Documents.Count)
+            cache.OperationCount = catalog.Count;
         return result;
         void Add(string hint, string output, GenerationKind kind)
         {
@@ -773,6 +786,8 @@ internal static partial class CompactPublication
     /// <summary>Retains text-only declaration and output snapshots between incremental edits.</summary>
     internal sealed class Cache
     {
+        /// <summary>The distinct operation count from a completed publication with unique source keys.</summary>
+        internal int OperationCount;
         internal readonly Dictionary<SourceKey, Document> Documents;
         internal readonly Dictionary<SourceKey, CachedOutput> Outputs;
         internal Dictionary<SourceKey, JoinedGroup> JoinedGroups;
@@ -781,6 +796,7 @@ internal static partial class CompactPublication
         /// <param name="prior">The preceding publication or operation contract.</param>
         internal Cache(Cache? prior)
         {
+            OperationCount = prior?.OperationCount ?? 0;
             Documents = prior == null ? new() : new(prior.Documents);
             Outputs = prior == null ? new() : new(prior.Outputs);
             JoinedGroups = prior?.JoinedGroups ?? new();
