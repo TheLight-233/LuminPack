@@ -29,6 +29,9 @@ public static partial class LuminPackCollectionAccess
     {
         ArgumentNullException.ThrowIfNull(items);
         ArgumentOutOfRangeException.ThrowIfGreaterThan((uint)count, (uint)items.Length, nameof(count));
+        if (count == 0)
+            return new ConcurrentQueue<T>();
+
 #if NET10_0_OR_GREATER
         // Both framework constructors use the default 32-item segment for a small source.
         if ((uint)(count - 1) < 32)
@@ -45,7 +48,7 @@ public static partial class LuminPackCollectionAccess
             return queue;
         }
 #endif
-        IEnumerable<T> source = count == items.Length ? items : count == 0 ? Array.Empty<T>() : new QueueCopySource<T>(items, count);
+        IEnumerable<T> source = count == items.Length ? items : new QueueCopySource<T>(items, count);
         return new ConcurrentQueue<T>(source);
     }
 
