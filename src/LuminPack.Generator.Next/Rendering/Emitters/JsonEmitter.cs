@@ -876,7 +876,8 @@ internal static class JsonEmitter
             w.Line("internal static class Utf16");
             w.Open();
             foreach (var member in members)
-                w.Line("internal static readonly char[] " + Member(member) + " = new char[] { " + string.Join(", ", member.Name.Select(item => "'" + item + "'")) + " };");
+                w.Line(model.Utf8Literals ? Utf16NameSpanEntry(Member(member), member.Name) :
+                    "internal static readonly char[] " + Member(member) + " = new char[] { " + string.Join(", ", member.Name.Select(item => "'" + item + "'")) + " };");
             w.Close();
             w.Blank();
         }
@@ -918,7 +919,8 @@ internal static class JsonEmitter
                 foreach (var alias in oldNames)
                     w.Line(utf8
                         ? Utf8NameTableEntry(alias.Suffix, alias.Name, model.Utf8Literals)
-                        : "internal static readonly char[] " + alias.Suffix + " = new char[] { " + string.Join(", ", alias.Name.Select(c => "(char)" + ((int)c).ToString(CultureInfo.InvariantCulture))) + " };");
+                        : model.Utf8Literals ? Utf16NameSpanEntry(alias.Suffix, alias.Name) :
+                            "internal static readonly char[] " + alias.Suffix + " = new char[] { " + string.Join(", ", alias.Name.Select(c => "(char)" + ((int)c).ToString(CultureInfo.InvariantCulture))) + " };");
                 w.Close();
                 if (utf8)
                     w.Blank();
@@ -956,7 +958,7 @@ internal static class JsonEmitter
         var body = new List<string>
         {
             (model.Utf8Literals ? "global::System.ReadOnlySpan<byte> " : "byte[] ") + utf8Local + ";",
-            "char[] " + utf16Local + ";",
+            (model.Utf8Literals ? "global::System.ReadOnlySpan<char> " : "char[] ") + utf16Local + ";",
             "switch (index)",
             "{",
         };
@@ -991,6 +993,14 @@ internal static class JsonEmitter
         string bytes = string.Join(", ", Encoding.UTF8.GetBytes(name).Select(value => value.ToString(CultureInfo.InvariantCulture)));
         return declaration + " new byte[] { " + bytes + " };";
     }
+
+    /// <summary>Spells a modern read-only UTF-16 property name.</summary>
+    /// <param name="field">The generated table member identifier.</param>
+    /// <param name="name">The property name or accepted alias.</param>
+    /// <returns>The complete span declaration.</returns>
+    internal static string Utf16NameSpanEntry(string field, string name) =>
+        "internal static global::System.ReadOnlySpan<char> " + field + " => " +
+        "global::System.MemoryExtensions.AsSpan(" + SymbolDisplay.FormatLiteral(name, true) + ");";
 
     /// <summary>Writes a length switch for small tables or sparse length buckets, otherwise a hash switch.</summary>
     /// <param name="model">The normalized model for this contract.</param>

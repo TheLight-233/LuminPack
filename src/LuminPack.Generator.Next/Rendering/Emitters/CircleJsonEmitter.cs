@@ -441,7 +441,8 @@ internal static class CircleJsonEmitter
 
             void WriteName(string name, string field) => w.Line(utf8
                 ? JsonEmitter.Utf8NameTableEntry(field, name, model.Utf8Literals)
-                : "internal static readonly char[] " + field + " = new char[] { " + string.Join(", ", name.Select(item =>
+                : model.Utf8Literals ? JsonEmitter.Utf16NameSpanEntry(field, name) :
+                    "internal static readonly char[] " + field + " = new char[] { " + string.Join(", ", name.Select(item =>
                     Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(item, true))) + " };");
             w.Close();
             w.Blank();
@@ -461,7 +462,7 @@ internal static class CircleJsonEmitter
         var body = new List<string>
         {
             (model.Utf8Literals ? "global::System.ReadOnlySpan<byte>" : "byte[]") + " luminOrderedNameUtf8;",
-            "char[] luminOrderedNameUtf16;",
+            (model.Utf8Literals ? "global::System.ReadOnlySpan<char>" : "char[]") + " luminOrderedNameUtf16;",
             "switch (index)",
             "{",
         };
