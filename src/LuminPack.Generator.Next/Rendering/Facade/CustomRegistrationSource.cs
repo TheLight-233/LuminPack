@@ -90,7 +90,17 @@ internal static class CustomRegistrationSource
                     private static class GeneratedFormatters<TOptions>
                         where TOptions : struct, global::LuminPack.Option.ILuminPackOptions
                     {
-                        internal static readonly global::System.Collections.Generic.Dictionary<nint, global::LuminPack.Code.LuminPackFormatter> Table = RegisterGeneratedFormatters<TOptions, TOptions>();
+                        internal static readonly global::System.Collections.Generic.Dictionary<nint, global::LuminPack.Code.LuminPackFormatter> Table =
+            """).Append('\n');
+        if (profile == jsonReadProfile)
+        {
+            // Custom registration can reenter with an explicit profile before the default table is initialized.
+            file.Append("                typeof(TOptions) == typeof(").Append(profile).Append(") && DefaultGeneratedFormatters is { } existing\n")
+                .Append("                    ? existing : RegisterGeneratedFormatters<TOptions, TOptions>();\n");
+        }
+        else
+            file.Append("                RegisterGeneratedFormatters<TOptions, TOptions>();\n");
+        file.Append("""
                     }
 
                     private static global::System.Collections.Generic.Dictionary<nint, global::LuminPack.Code.LuminPackFormatter> RegisterGeneratedFormatters<TOptions, TJsonReadOptions>()
@@ -112,9 +122,10 @@ internal static class CustomRegistrationSource
             void AppendOperation(string name, string suffix, GeneratedOperations operation, string options, string end)
             {
                 file.Append("                ");
+                // The table owns each delegate. A method group would add a second compiler-generated static cache.
                 if ((entry.Operations & operation) != 0)
-                    file.Append("global::LuminPack.LuminPackSerializer.").Append(name).Append(suffix)
-                        .Append('<').Append(entry.Arguments).Append(options).Append('>');
+                    file.Append("new(global::LuminPack.LuminPackSerializer.").Append(name).Append(suffix)
+                        .Append('<').Append(entry.Arguments).Append(options).Append(">)");
                 else
                     file.Append("null");
                 file.Append(end).Append('\n');
@@ -129,8 +140,8 @@ internal static class CustomRegistrationSource
                     file.Append("            var known = global::LuminPack.Code.LuminPackKnownFormatters.Register<TJsonReadOptions>();\n");
                     emitKnownReadRegistration = true;
                 }
-                file.Append("            RegisterKnownFrameworkRead<").Append(type).Append(">(table, known, ")
-                    .Append(InputRedirect.FrameworkHelper).Append(".Read_").Append(readable).Append("<TOptions>);\n");
+                file.Append("            RegisterKnownFrameworkRead<").Append(type).Append(">(table, known, new(")
+                    .Append(InputRedirect.FrameworkHelper).Append(".Read_").Append(readable).Append("<TOptions>));\n");
             }
         file.Append("            return table;\n        }\n");
         if (emitKnownReadRegistration)

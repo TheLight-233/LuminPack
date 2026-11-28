@@ -1,5 +1,7 @@
 extern alias ModelBasedAnalyzer;
 
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -147,7 +149,66 @@ internal static class SerializerAssemblyOptionsRegression
         var invalidDiagnostics = Driver().RunGenerators(invalidInput).GetRunResult().Diagnostics;
         Require(invalidDiagnostics.Count(item => item.Id == "LuminPack123" && item.Location.IsInSource) == 6,
             "Invalid targeted scopes, stray options or duplicate defaults were not diagnosed.\n" + string.Join(Environment.NewLine, invalidDiagnostics));
+        VerifyRegistrationTables(references);
         Console.WriteLine("Passed targeted assembly profiles, mode and layout selection, registration, incremental edits and option target diagnostics.");
+    }
+
+    /// <summary>Checks that each matching profile can use the initialized table without duplicate delegate cache fields.</summary>
+    /// <param name="references">The framework and runtime metadata references.</param>
+    private static void VerifyRegistrationTables(MetadataReference[] references)
+    {
+        const string source = """
+            using System;
+            using LuminPack;
+            using LuminPack.Attribute;
+            using LuminPack.Option;
+            ASSEMBLY_OPTIONS
+            [LuminPackable] public sealed class Item { public int Value; }
+            public static class Entry
+            {
+                public static void Check(bool split)
+                {
+                    if (LuminPackSerializer.SharesTable<LuminPackUtf16LengthOptions>() == split ||
+                        LuminPackSerializer.SharesTable<LuminPackUtf8LengthOptions>())
+                        throw new InvalidOperationException("A mismatched registration table was reused or the matching table was duplicated.");
+                    CheckBinaryAndJson(new Item { Value = 17 });
+                }
+
+                private static void CheckBinaryAndJson<T>(T value) where T : class
+                {
+                    var bytes = LuminPackSerializer.Serialize<T>(value);
+                    var copy = LuminPackSerializer.Deserialize<T>(bytes);
+                    var json = LuminPackSerializer.SerializeJson<T, LuminPackUtf16LengthOptions>(copy);
+                    LuminPackSerializer.DeserializeJson<T>(json, ref copy);
+                    if (((Item)(object)copy).Value != 17) throw new InvalidOperationException("Generated delegates did not round-trip the record.");
+                }
+            }
+
+            namespace LuminPack
+            {
+                public static partial class LuminPackSerializer
+                {
+                    internal static bool SharesTable<T>() where T : struct, ILuminPackOptions =>
+                        ReferenceEquals(DefaultGeneratedFormatters, GeneratedFormatters<T>.Table);
+                }
+            }
+            """;
+        foreach (bool split in new[] { false, true })
+        {
+            string fixture = source.Replace("ASSEMBLY_OPTIONS", split ? "[assembly: LuminPackOption(MaxDepth = 32)]" : "", StringComparison.Ordinal);
+            var input = Create("RegistryProfiles" + split, fixture, references);
+            Driver().RunGeneratorsAndUpdateCompilation(input, out var output, out _);
+            using var image = new MemoryStream(Emit(output));
+            using var pe = new PEReader(image, PEStreamOptions.LeaveOpen);
+            var metadata = pe.GetMetadataReader();
+            Require(!metadata.TypeDefinitions.Any(handle => metadata.GetString(metadata.GetTypeDefinition(handle).Name)
+                .StartsWith("<RegisterGeneratedFormatters>O__", StringComparison.Ordinal)),
+                "Generated registration still emits a separate compiler delegate cache.");
+            image.Position = 0;
+            var context = new AssemblyLoadContext("RegistryProfiles" + split, isCollectible: true);
+            try { context.LoadFromStream(image).GetType("Entry")!.GetMethod("Check")!.Invoke(null, [split]); }
+            finally { context.Unload(); }
+        }
     }
 
     /// <summary>Captures generated file identities and text in stable order.</summary>
