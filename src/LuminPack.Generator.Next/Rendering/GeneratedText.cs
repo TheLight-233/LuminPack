@@ -136,6 +136,15 @@ internal static class GeneratedText
     /// <returns>The trailing parameter identifier.</returns>
     internal static string ParameterName(string parameter)
     {
+        ReadOnlySpan<char> name = ParameterName(parameter.AsSpan());
+        return name.Length == parameter.Length ? parameter : name.ToString();
+    }
+
+    /// <summary>Reads the trailing declared parameter identifier as a range of its declaration.</summary>
+    /// <param name="parameter">The generated parameter declaration.</param>
+    /// <returns>The trailing parameter identifier.</returns>
+    private static ReadOnlySpan<char> ParameterName(ReadOnlySpan<char> parameter)
+    {
         int end = parameter.IndexOf('=');
         if (end < 0)
             end = parameter.Length;
@@ -144,7 +153,7 @@ internal static class GeneratedText
         int start = end;
         while (start > 0 && (char.IsLetterOrDigit(parameter[start - 1]) || parameter[start - 1] is '_' or '@'))
             start--;
-        return parameter.Substring(start, end - start);
+        return parameter.Slice(start, end - start);
     }
 
     /// <summary>Reads the source writer's class and static method boundaries.</summary>
@@ -500,6 +509,53 @@ internal static class GeneratedText
         return ReadCall(source, start, length);
     }
 
+    /// <summary>Keeps a forwarding call only when each parameter occurs once in it.</summary>
+    /// <param name="parameters">The method parameter declarations.</param>
+    /// <param name="forward">The optional forwarding call.</param>
+    /// <returns>The forwarding call that met the parameter rule, or null.</returns>
+    private static Call? SingleUseForward(string[] parameters, Call? forward)
+    {
+        if (forward == null)
+            return null;
+
+        // Parentheses and argument separators delimit identifiers in the emitted call.
+        foreach (string parameter in parameters)
+        {
+            ReadOnlySpan<char> name = ParameterName(parameter.AsSpan());
+            int count = Occurrences(forward.Target, name);
+            foreach (string argument in forward.Arguments)
+            {
+                count += Occurrences(argument, name);
+                if (count > 1)
+                    break;
+            }
+            if (count != 1)
+                return null;
+        }
+        return forward;
+    }
+
+    /// <summary>Counts parameter references without treating member names as parameters.</summary>
+    /// <param name="name">The declared parameter name.</param>
+    /// <param name="text">The original generated text.</param>
+    /// <returns>The number of standalone parameter references.</returns>
+    private static int Occurrences(string text, ReadOnlySpan<char> name)
+    {
+        if (name.IsEmpty)
+            return 0;
+        int count = 0, position = 0, match;
+        while ((match = text.AsSpan(position).IndexOf(name)) >= 0)
+        {
+            position += match;
+            int end = position + name.Length;
+            if ((position == 0 || !(char.IsLetterOrDigit(text[position - 1]) || text[position - 1] is '_' or '.' or ':')) &&
+                (end == text.Length || !(char.IsLetterOrDigit(text[end]) || text[end] == '_')))
+                count++;
+            position = end;
+        }
+        return count;
+    }
+
     /// <summary>A source-writer method boundary and its explicit operation contract.</summary>
     internal sealed class Method
     {
@@ -507,6 +563,8 @@ internal static class GeneratedText
         internal readonly string Owner, Name, Signature, Indent;
         internal readonly string[] Generics, Parameters;
         internal readonly bool Json;
+
+        /// <summary>A forwarding call that uses every declaration parameter once.</summary>
         internal readonly Call? Forward;
 
         /// <summary>Captures a generated method without syntax trees or symbols.</summary>
@@ -529,7 +587,7 @@ internal static class GeneratedText
             Owner = owner;
             Name = name;
             Signature = signature;
-            Forward = forward;
+            Forward = SingleUseForward(parameters, forward);
             Indent = indent;
             Generics = generic;
             Parameters = parameters;

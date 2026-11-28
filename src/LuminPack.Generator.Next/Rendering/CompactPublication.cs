@@ -914,28 +914,7 @@ internal static partial class CompactPublication
                 method.Name.StartsWith("LuminIntercept", StringComparison.Ordinal) ||
                 document.Text.IndexOf("InterceptsLocation", method.Start, attributeLength, StringComparison.Ordinal) >= 0 ||
                 document.Text.IndexOf("ModuleInitializer", method.Start, attributeLength, StringComparison.Ordinal) >= 0)
-            {
                 Forward = null;
-                return;
-            }
-
-            // Parentheses and argument separators delimit identifiers in the emitted call.
-            foreach (string parameter in method.Parameters)
-            {
-                string name = GeneratedText.ParameterName(parameter);
-                int count = Occurrences(Forward.Target, name);
-                foreach (string argument in Forward.Arguments)
-                {
-                    count += Occurrences(argument, name);
-                    if (count > 1)
-                        break;
-                }
-                if (count != 1)
-                {
-                    Forward = null;
-                    break;
-                }
-            }
         }
 
         /// <summary>Compares only the signature and adapter target that can affect another generated file.</summary>
@@ -945,25 +924,5 @@ internal static partial class CompactPublication
             (ReferenceEquals(Forward, prior.Forward) || Forward != null && prior.Forward != null &&
                 Forward.Target == prior.Forward.Target && Forward.Generics.SequenceEqual(prior.Forward.Generics) &&
                 Forward.Arguments.SequenceEqual(prior.Forward.Arguments));
-
-        /// <summary>Counts parameter references without treating member names as parameters.</summary>
-        /// <param name="name">The unqualified operation or parameter name.</param>
-        /// <param name="text">The original generated text.</param>
-        /// <returns>The number of standalone parameter references.</returns>
-        private static int Occurrences(string text, string name)
-        {
-            if (name.Length == 0)
-                return 0;
-            int count = 0, position = 0;
-            while ((position = text.IndexOf(name, position, StringComparison.Ordinal)) >= 0)
-            {
-                int end = position + name.Length;
-                if ((position == 0 || !(char.IsLetterOrDigit(text[position - 1]) || text[position - 1] is '_' or '.' or ':')) &&
-                    (end == text.Length || !(char.IsLetterOrDigit(text[end]) || text[end] == '_')))
-                    count++;
-                position = end;
-            }
-            return count;
-        }
     }
 }
