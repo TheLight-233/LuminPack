@@ -27,6 +27,31 @@ public sealed class WrapperRefillReuseTest
         AssertStableReuse(LuminPackSerializer.Serialize(new ReadOnlyCollectionBuilder<string>(items)), ref builder, items);
     }
 
+    /// <summary>Keeps exact empty wrappers of strings and objects and replaces other backing shapes.</summary>
+    [Fact]
+    public void EmptyArrayBackedReadOnlyWrappersKeepIdentity()
+    {
+        var text = new ReadOnlyCollection<string>(Array.Empty<string>());
+        byte[] textWire = LuminPackSerializer.Serialize(text);
+        var originalText = text;
+        Assert.Equal(textWire.Length, LuminPackSerializer.Deserialize(textWire.AsSpan(), ref text));
+        Assert.Same(originalText, text);
+        Assert.Empty(text);
+
+        var objects = new ReadOnlyCollection<WrapperRefillItem>(Array.Empty<WrapperRefillItem>());
+        byte[] objectWire = LuminPackSerializer.Serialize(objects);
+        var originalObjects = objects;
+        Assert.Equal(objectWire.Length, LuminPackSerializer.Deserialize(objectWire.AsSpan(), ref objects));
+        Assert.Same(originalObjects, objects);
+        Assert.Empty(objects);
+
+        text = new ReadOnlyCollection<string>(new List<string>());
+        originalText = text;
+        Assert.Equal(textWire.Length, LuminPackSerializer.Deserialize(textWire.AsSpan(), ref text));
+        Assert.NotSame(originalText, text);
+        Assert.Empty(text);
+    }
+
     /// <summary>Grows and shrinks reused wrappers, reusing object elements and invalidating builder enumerators.</summary>
     [Fact]
     public void ObjectElementsAreReusedAcrossLengthChanges()

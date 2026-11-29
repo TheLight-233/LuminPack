@@ -34,11 +34,12 @@ internal static class ReadOnlyCollectionOwnerFile
         else if (c.Counted && c.ReadOnlyCollectionRefill)
         {
             // Counted elements are read in place over the existing wrapper's equally long array, reusing its items.
-            w.Line("if (value is not null && length != 0)");
+            w.Line("if (value is not null)");
             w.Open();
             w.Line("var reusedArray = global::LuminPack.Code.LuminPackCollectionAccess.GetArrayBackedWrapperItems(value, length);");
             w.Line("if (reusedArray is not null)");
             w.Open();
+            w.Line("if (length == 0) goto operationComplete_RootRead;");
             w.Line("var reusedSpan = global::System.Runtime.InteropServices.MemoryMarshal.CreateSpan(ref global::LuminPack.Code.LuminPackMarshal.GetArrayReference(reusedArray), length);");
             c.ReadBlockInPlace("reusedSpan");
             w.Line("goto operationComplete_RootRead;");
