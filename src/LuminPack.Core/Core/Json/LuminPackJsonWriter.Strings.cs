@@ -759,7 +759,7 @@ namespace LuminPack.Core
             int skip = separate ? 1 : 0;
             ref char output = ref Unsafe.As<byte, char>(ref Current);
             output = ',';
-            value.TryFormat(MemoryMarshal.CreateSpan(ref Unsafe.Add(ref output, (nint)(uint)skip), 11), out int written);
+            int written = FormatUtf16Int32(MemoryMarshal.CreateSpan(ref Unsafe.Add(ref output, (nint)(uint)skip), 11), value);
             Advance((skip + written) << 1);
             IsFirstElement = false;
             return true;

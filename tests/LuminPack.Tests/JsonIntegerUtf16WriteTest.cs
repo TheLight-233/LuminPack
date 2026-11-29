@@ -173,7 +173,7 @@ public sealed unsafe class JsonIntegerUtf16WriteTest
             string error = "OK";
             try
             {
-                foreach (long number in new[] { 0L, -1, int.MinValue, int.MaxValue, long.MinValue, long.MaxValue })
+                foreach (long number in new[] { 0L, 9, 10, 99, 100, -1, int.MinValue, int.MaxValue, long.MinValue, long.MaxValue })
                 {
                     int key = (int)number;
                     if (fused)

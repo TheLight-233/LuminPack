@@ -1600,9 +1600,33 @@ namespace LuminPack.Core
             else
             {
                 var charSpan = MemoryMarshal.Cast<byte, char>(ReserveCheckedDestination(22));
-                value.TryFormat(charSpan, out int written);
-                Advance(written << 1);
+                Advance(FormatUtf16Int32(charSpan, value) << 1);
             }
+        }
+
+        /// <summary>Formats an Int32 into a reserved UTF-16 window.</summary>
+        /// <param name="destination">The reserved eleven-character output window.</param>
+        /// <param name="value">The value to format.</param>
+        /// <returns>The number of characters written.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int FormatUtf16Int32(Span<char> destination, int value)
+        {
+            if ((uint)value < 100)
+            {
+                if (value < 10)
+                {
+                    destination[0] = (char)('0' + value);
+                    return 1;
+                }
+
+                int tens = value / 10;
+                destination[0] = (char)('0' + tens);
+                destination[1] = (char)('0' + value - tens * 10);
+                return 2;
+            }
+
+            value.TryFormat(destination, out int written);
+            return written;
         }
 
         /// <summary>Writes u int to the current output.</summary>

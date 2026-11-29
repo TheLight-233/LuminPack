@@ -161,7 +161,7 @@ public ref partial struct LuminPackJsonWriter
         var characters = MemoryMarshal.CreateSpan(ref Unsafe.As<byte, char>(ref output), digits);
         int length;
         if (typeof(T) == typeof(int))
-            Unsafe.As<T, int>(ref item).TryFormat(characters, out length);
+            length = FormatUtf16Int32(characters, Unsafe.As<T, int>(ref item));
         else
             Unsafe.As<T, long>(ref item).TryFormat(characters, out length);
         return length * sizeof(char);
