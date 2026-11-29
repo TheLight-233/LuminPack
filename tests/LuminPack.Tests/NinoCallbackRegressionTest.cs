@@ -85,6 +85,21 @@ public class NinoCallbackRegressionTest
         Assert.Equal(new[] { "Constructed static read", "Constructed read old", "Constructed read done encoded" }, TakeLog());
     }
 
+    /// <summary>Seeds a mirrored managed struct member and retains the list seen by its read callback.</summary>
+    [Fact]
+    public void ManagedStructPropertyReusesItsMembers()
+    {
+        var source = new NestedStructProperty { Inner = new NestedStructValue { Items = new List<int> { 17, 19 } } };
+        byte[] bytes = LuminPackSerializer.Serialize(source);
+        var existing = new List<int> { 3, 5 };
+        var target = new NestedStructProperty { Inner = new NestedStructValue { Items = existing } };
+
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes.AsSpan(), ref target));
+        Assert.Same(existing, target.Inner.Items);
+        Assert.Equal(new[] { 17, 19 }, existing);
+        Assert.Equal(new[] { "Nested before 3", "Nested after 17" }, TakeLog());
+    }
+
     /// <summary>Records a callback on the test thread.</summary>
     /// <param name="entry">The observed callback and value.</param>
     private static void AddLog(string entry) => (log ??= new()).Add(entry);
@@ -219,6 +234,30 @@ public class NinoCallbackRegressionTest
 
         [LuminPackOnDeserialized]
         public void AfterRead() => AddLog("Constructed read done " + Text);
+    }
+
+    /// <summary>Stores a reusable managed struct behind an auto-property.</summary>
+    [LuminPackable]
+    public partial struct NestedStructProperty
+    {
+        /// <summary>Gets or sets the nested value.</summary>
+        public NestedStructValue Inner { get; set; }
+    }
+
+    /// <summary>Records the reused list at the original read boundaries.</summary>
+    [LuminPackable]
+    public partial struct NestedStructValue
+    {
+        /// <summary>The list held by the nested value.</summary>
+        public List<int> Items;
+
+        /// <summary>Records the original list contents before refill.</summary>
+        [LuminPackOnDeserializing]
+        public void BeforeRead() => AddLog("Nested before " + (Items is { Count: > 0 } ? Items[0] : -1));
+
+        /// <summary>Records the newly decoded contents after refill.</summary>
+        [LuminPackOnDeserialized]
+        public void AfterRead() => AddLog("Nested after " + Items[0]);
     }
 }
 #endif

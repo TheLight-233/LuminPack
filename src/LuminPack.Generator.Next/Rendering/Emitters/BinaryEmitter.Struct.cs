@@ -350,6 +350,12 @@ internal static partial class BinaryEmitter
         body.Add("var result = " + PayloadEmitter.ParameterlessConstruction(model) + ";");
         if (seedExisting)
         {
+            if (model.Members.Any(member => member.SeedExisting && member.Mirrored))
+            {
+                body.Add("ref var seed = ref LuminPackMarshal.As<" + model.GlobalName + ", " + model.Mirror + ">(ref value);");
+                foreach (var member in model.Members.Where(item => item.SeedExisting && item.Mirrored))
+                    body.Add(locals[member.Name] + "Temp = seed." + member.Name + ";");
+            }
             foreach (var member in model.Members.Where(item => item.SeedExisting && !item.Mirrored))
                 body.Add("result." + member.Name + " = value." + member.Name + ";");
         }
