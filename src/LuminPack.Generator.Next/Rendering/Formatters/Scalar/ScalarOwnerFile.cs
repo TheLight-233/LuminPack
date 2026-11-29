@@ -35,7 +35,6 @@ internal static class ScalarOwnerFile
         string readable = ReadableTypeName.Of(scalar);
         string roots = "LuminRoots_" + readable;
         string owner = "Binary_" + extension + "_" + readable;
-        string readJson = scalar == "bool" ? w.A("LuminPackDefaultOptions") : "TLuminProfile";
 
         return FormatterOwnerFile.Render(w, operations, "internal static partial class " + roots, "internal static partial class " + owner,
             null, EmitBinaryWrite, EmitBinaryRead, EmitJsonWrite, EmitJsonRead);
@@ -197,9 +196,9 @@ internal static class ScalarOwnerFile
                     w.Line(inline);
                     w.Line("internal static void RootReadJson<TLuminProfile>(scoped ref " + jsonReader + " reader, scoped ref " + scalar +
                         " value)");
-                    string read = underlying != null ? "(" + scalar + ")reader.Read<" + underlying + ", " + readJson + ">()" :
+                    string read = underlying != null ? "(" + scalar + ")reader.Read<" + underlying + ", TLuminProfile>()" :
                         FrameworkScalarBody.IsQuotedScalar(scalar) ? FrameworkScalarBody.QuotedScalarRead(scalar, set.Options?.QuotedScalarReader ?? QuotedScalarSupport.None) :
-                        "reader.Read<" + scalar + ", " + readJson + ">()";
+                        "reader.Read<" + scalar + ", TLuminProfile>()";
                     w.Line("    where TLuminProfile : struct, " + options + " => value = " + read + ";");
                     w.Blank();
                     break;

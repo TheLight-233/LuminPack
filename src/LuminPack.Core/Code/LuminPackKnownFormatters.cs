@@ -73,7 +73,7 @@ public static class LuminPackKnownFormatters
                 static (ref LuminPackJsonReader reader, ref char value) => value = reader.Read<char, TOptions>());
             RegisterValue<bool>(table,
                 static (ref LuminPackJsonWriter writer, in bool value) => writer.Write<TOptions>(value),
-                static (ref LuminPackJsonReader reader, ref bool value) => value = reader.Read<bool, LuminPackDefaultOptions>());
+                static (ref LuminPackJsonReader reader, ref bool value) => value = reader.Read<bool, TOptions>());
             RegisterValue<nint>(table,
                 static (ref LuminPackJsonWriter writer, in nint value) => writer.Write<TOptions>((long)value),
                 static (ref LuminPackJsonReader reader, ref nint value) => value = (nint)reader.Read<long, TOptions>());
