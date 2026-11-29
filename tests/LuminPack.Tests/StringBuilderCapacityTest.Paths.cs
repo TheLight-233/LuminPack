@@ -46,6 +46,23 @@ public partial class StringBuilderCapacityTest
         Assert.Equal(new byte[] { 255, 255, 255, 255 }, LuminPackSerializer.Serialize(absent));
     }
 
+#if LUMINPACK_NEXT_GENERATOR
+    /// <summary>Keeps the old text when complete binary input exceeds the builder's available and maximum capacity.</summary>
+    [Fact]
+    public void BinaryOversizedRefillKeepsBoundedBuilder()
+    {
+        var original = new StringBuilder(8, 12).Append("previous");
+        StringBuilder? target = original;
+        byte[] input = LuminPackSerializer.Serialize(new StringBuilder("This text exceeds the builder's capacity."));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => LuminPackSerializer.Deserialize(input.AsSpan(), ref target));
+        Assert.Same(original, target);
+        Assert.Equal("previous", original.ToString());
+        Assert.Equal(8, original.Capacity);
+        Assert.Equal(12, original.MaxCapacity);
+    }
+#endif
+
     /// <summary>Checks quoted text, both encodings, fresh capacity and existing identity across all snapshot sizes.</summary>
     [Fact]
     public void JsonPathsKeepFormatsConstructionAndReuse()

@@ -86,6 +86,9 @@ internal static class StringBuilderOwnerFile
         w.Close();
         w.Line("else");
         w.Open();
+        // Let the framework reject impossible growth before erasing the caller's text.
+        w.Line("if (length > value.MaxCapacity && length > value.Capacity)");
+        w.Indented(() => w.Line("value.EnsureCapacity(length);"));
         w.Line("value.Clear();");
         w.Line("value.EnsureCapacity(length);");
         w.Close();
