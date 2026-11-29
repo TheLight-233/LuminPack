@@ -32,6 +32,12 @@ public static partial class LuminPackMarshal
     private static BigInteger ReadNegativeBigInteger(ReadOnlySpan<byte> source)
     {
         int length = source.Length;
+        if (length == sizeof(uint) + sizeof(byte))
+        {
+            // The fifth byte is the known negative sign byte. Sign-extend it above the low word.
+            uint low = BinaryPrimitives.ReadUInt32LittleEndian(source);
+            return new BigInteger((long)low - (1L << 32));
+        }
         // Span construction can accept magnitudes beyond the bit-operation limits enforced by negation or shifts.
         // Preserve that constructor's behavior near the signed bit-count limit, including its allocation failures.
         if (length >= int.MaxValue / 8 - 32)
