@@ -12,6 +12,7 @@ internal static partial class SerializerIssueRegression
     {
         const string source = """
             using System;
+            using System.Collections.Generic;
             using System.Diagnostics.CodeAnalysis;
             using LuminPack;
             using LuminPack.Attribute;
@@ -64,6 +65,21 @@ internal static partial class SerializerIssueRegression
                     Tail = -1;
                     ApplicationState = 100 + sequence;
                 }
+            }
+
+            [LuminPackable]
+            public struct NullableContents
+            {
+                public string Text { get; set; }
+                public List<int> Items;
+                public Pooled Child;
+            }
+
+            [LuminPackable]
+            public sealed class NullableEnvelope
+            {
+                public NullableContents? Contents;
+                public int End;
             }
 
             [LuminPackable]
@@ -185,6 +201,37 @@ internal static partial class SerializerIssueRegression
                     LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(pooled), ref pooledCopy);
                     if (pooledCopy is not { Count: 29, ApplicationState: "rent" } || Pooled.Rentals != 1)
                         throw new Exception("Required initialization bypassed or overwrote the rental.");
+
+                    NullableContents? contents = new NullableContents
+                    {
+                        Text = "nullable",
+                        Items = new List<int> { 31, 37 },
+                        Child = new Pooled { Count = 41, ApplicationState = "source" }
+                    };
+                    var payload = new NullableEnvelope { Contents = contents, End = 43 };
+                    string nullableJson = LuminPackSerializer.SerializeJson(payload);
+                    string retainedText = new string("nullable".ToCharArray());
+                    var items = new List<int> { 1, 2, 3 };
+                    var existingChild = new Pooled { Count = 0, ApplicationState = "existing" };
+                    var nullableCopy = new NullableEnvelope
+                    {
+                        Contents = new NullableContents { Text = retainedText, Items = items, Child = existingChild }
+                    };
+                    LuminPackSerializer.DeserializeJson(nullableJson, ref nullableCopy);
+                    if (nullableCopy.Contents is not { } existing || !ReferenceEquals(existing.Text, retainedText) ||
+                        !ReferenceEquals(existing.Items, items) ||
+                        items.Count != 2 || items[0] != 31 || items[1] != 37 || !ReferenceEquals(existing.Child, existingChild) ||
+                        existingChild.Count != 41 || existingChild.ApplicationState != "existing" || nullableCopy.End != 43 || Pooled.Rentals != 1)
+                        throw new Exception("Retained JSON nullable dropped its nested reuse values.");
+
+                    string plainNullableJson = LuminPackSerializer.SerializeJson<NullableContents?>(contents);
+                    NullableContents? nullableValue = LuminPackSerializer.DeserializeJson<NullableContents?>(plainNullableJson);
+                    if (nullableValue is not { Child.Count: 41, Child.ApplicationState: "rent" } || Pooled.Rentals != 2)
+                        throw new Exception("Fresh JSON nullable changed its nested rental.");
+                    string nullJson = LuminPackSerializer.SerializeJson<NullableContents?>(null);
+                    LuminPackSerializer.DeserializeJson(nullJson, ref nullableValue);
+                    if (nullableValue.HasValue || Pooled.Rentals != 2)
+                        throw new Exception("Null JSON nullable did not clear the destination.");
 
                     var tracked = new Tracked { Label = "cycle" };
                     tracked.Next = tracked;

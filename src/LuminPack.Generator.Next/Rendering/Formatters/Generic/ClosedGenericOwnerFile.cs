@@ -308,8 +308,11 @@ internal static class ClosedGenericOwnerFile
                 w.Close();
             }
 
+            // Present managed records can refill their existing members through the ordinary JSON read.
+            bool reuseNullable = nullable && !model.UnmanagedNullablePayload &&
+                model.Arguments[0].Payload is StructModel { Storage: StructStorage.ManagedRecord };
             for (int i = 0; i < model.Arguments.Length; i++)
-                w.Line(model.Arguments[i].Type + " item" + i + " = default!;");
+                w.Line(model.Arguments[i].Type + " item" + i + " = " + (reuseNullable ? "value.GetValueOrDefault()" : "default!") + ";");
             if (lazy)
             {
                 w.Line("reader.TryConsumeObjectStart<TLuminProfile>();");
