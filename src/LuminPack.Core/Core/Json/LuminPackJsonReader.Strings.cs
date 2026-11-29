@@ -386,6 +386,11 @@ namespace LuminPack.Core
             {
                 var utf8 = ReadStringUtf8<TOptions>();
                 CompleteValue();
+#if NET10_0_OR_GREATER
+                // The integer parser can stop at a suffix; a complete signed decimal is required.
+                if (utf8.Length <= 20 && Utf8Parser.TryParse(utf8, out long small, out int consumed) && consumed == utf8.Length)
+                    return new System.Numerics.BigInteger(small);
+#endif
                 return ParseBigIntegerUtf8(utf8);
             }
             var text = ReadStringUtf16<TOptions>();
