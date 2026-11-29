@@ -552,9 +552,7 @@ internal static partial class BinaryEmitter
     /// <param name="temps">The temporary local of each member.</param>
     private static void AddVersionConstruction(PayloadRenderModel model, List<string> body, string[] temps)
     {
-        string arguments = model.ConstructorArguments == null ? string.Empty : string.Join(", ", model.ConstructorArguments.Select(name =>
-            name == null ? "default" : temps[Array.FindIndex(model.Members, member => member.Name == name)] + "!"));
-        PayloadEmitter.AddStagedConstruction(body, model, arguments, member => temps[Array.IndexOf(model.Members, member)] + "!");
+        PayloadEmitter.AddStagedConstruction(body, model, member => temps[Array.IndexOf(model.Members, member)] + "!");
     }
 
     /// <summary>Emits version-tolerant value roots through their non-nullable state and schema contracts.</summary>

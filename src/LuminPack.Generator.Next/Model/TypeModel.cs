@@ -234,13 +234,47 @@ internal sealed class VersionSchemaModel : IEquatable<VersionSchemaModel>
     public override int GetHashCode() => Schema.GetHashCode();
 }
 
+/// <summary>The member and formal binding for one selected constructor parameter.</summary>
+internal readonly struct ConstructorArgumentModel : IEquatable<ConstructorArgumentModel>
+{
+    /// <summary>The decoded member name, or null when the parameter gets a default value.</summary>
+    internal readonly string? Member;
+
+    /// <summary>The formal type when the invocation must bind an exact overload.</summary>
+    internal readonly string? BindingType;
+
+    /// <summary>Whether to pass the typed argument by readonly reference.</summary>
+    internal readonly bool ByReference;
+
+    /// <summary>Captures the decoded argument and its formal binding.</summary>
+    /// <param name="member">The decoded member name, if any.</param>
+    /// <param name="bindingType">The formal type used to bind the overload, if needed.</param>
+    /// <param name="byReference">Whether to pass a readonly reference.</param>
+    internal ConstructorArgumentModel(string? member, string? bindingType, bool byReference)
+    {
+        Member = member;
+        BindingType = bindingType;
+        ByReference = byReference;
+    }
+
+    /// <inheritdoc/>
+    public bool Equals(ConstructorArgumentModel other) => Member == other.Member &&
+        BindingType == other.BindingType && ByReference == other.ByReference;
+
+    /// <inheritdoc/>
+    public override bool Equals(object? obj) => obj is ConstructorArgumentModel other && Equals(other);
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => (Member?.GetHashCode() ?? 0) ^ (BindingType?.GetHashCode() ?? 0) ^ ByReference.GetHashCode();
+}
+
 /// <summary>The selected constructor of a record: the member per parameter, the members it sets and the storage-order
 /// temporaries its read declares.</summary>
 internal sealed class ConstructorModel : IEquatable<ConstructorModel>
 {
     /// <summary>The matched member name per constructor parameter, <c>null</c> for a <c>default</c> argument, or null when a
     /// pool rent supplies the instance instead of the selected constructor.</summary>
-    internal readonly string?[]? Arguments;
+    internal readonly ConstructorArgumentModel[]? Arguments;
 
     /// <summary>The members the selected constructor sets, or null when a pool rent supplies the instance.</summary>
     internal readonly string[]? Members;
@@ -252,7 +286,7 @@ internal sealed class ConstructorModel : IEquatable<ConstructorModel>
     /// <param name="arguments">The arguments supplied to <c>ConstructorModel</c>.</param>
     /// <param name="members">The members supplied to <c>ConstructorModel</c>.</param>
     /// <param name="declaredOrder">The declared order supplied to <c>ConstructorModel</c>.</param>
-    internal ConstructorModel(string?[]? arguments, string[]? members, string[] declaredOrder)
+    internal ConstructorModel(ConstructorArgumentModel[]? arguments, string[]? members, string[] declaredOrder)
     {
         DeclaredOrder = declaredOrder;
         Members = members;
@@ -265,27 +299,11 @@ internal sealed class ConstructorModel : IEquatable<ConstructorModel>
 
     /// <inheritdoc/>
     public bool Equals(ConstructorModel? other) => ReferenceEquals(this, other) ||
-        other != null && SameArguments(Arguments, other.Arguments) && Same(Members, other.Members) &&
+        other != null && Same(Arguments, other.Arguments) && Same(Members, other.Members) &&
         Same(DeclaredOrder, other.DeclaredOrder);
 
     /// <inheritdoc/>
     public override bool Equals(object? obj) => Equals(obj as ConstructorModel);
-
-    /// <summary>Handles same arguments for <c>ConstructorModel</c>.</summary>
-    /// <param name="left">The first input or comparison operand.</param>
-    /// <param name="right">The second input or comparison operand.</param>
-    /// <returns>Whether the input satisfies the same arguments check.</returns>
-    private static bool SameArguments(string?[]? left, string?[]? right)
-    {
-        if (ReferenceEquals(left, right))
-            return true;
-        if (left == null || right == null || left.Length != right.Length)
-            return false;
-        for (int index = 0; index < left.Length; index++)
-            if (!string.Equals(left[index], right[index], StringComparison.Ordinal))
-                return false;
-        return true;
-    }
 
     /// <summary>Handles same for <c>ConstructorModel</c>.</summary>
     /// <typeparam name="T">The value type processed by the operation.</typeparam>

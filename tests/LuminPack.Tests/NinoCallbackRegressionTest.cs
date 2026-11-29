@@ -104,6 +104,27 @@ public class NinoCallbackRegressionTest
         Assert.Equal(new[] { "Constructed static read", "Constructed read old", "Constructed read done encoded" }, TakeLog());
     }
 
+    /// <summary>Invokes the marked constructor when a decoded member matches an unmarked overload more closely.</summary>
+    [Fact]
+    public void VersionedRecordUsesTheSelectedConstructorOverload()
+    {
+        var source = new OverloadedVersionRecord(73L);
+        byte[] bytes = LuminPackSerializer.Serialize(source);
+        OverloadedVersionRecord fresh = LuminPackSerializer.Deserialize<OverloadedVersionRecord>(bytes);
+        Assert.Equal(73, fresh.Number);
+        Assert.True(fresh.UsedSelectedConstructor);
+
+        string json = LuminPackSerializer.SerializeJson(source);
+        Assert.True(LuminPackSerializer.DeserializeJson<OverloadedVersionRecord>(json).UsedSelectedConstructor);
+
+        var existing = new OverloadedVersionRecord(3);
+        OverloadedVersionRecord target = existing;
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes.AsSpan(), ref target));
+        Assert.Same(existing, target);
+        Assert.Equal(73, target.Number);
+        Assert.False(target.UsedSelectedConstructor);
+    }
+
     /// <summary>Invokes the completion callback on the filled instance if a recursive field aliases the target slot.</summary>
     [Fact]
     public void PositionalReadCompletesOnTheInstanceItFilled()
@@ -213,6 +234,31 @@ public class NinoCallbackRegressionTest
         /// <summary>Observes the new scalar after the recursive slot was cleared.</summary>
         [LuminPackOnDeserialized]
         public void AfterRead() => AddLog("Self slot read done " + Tail);
+    }
+
+    /// <summary>Exposes which public constructor populated the decoded immutable member.</summary>
+    [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
+    public sealed partial class OverloadedVersionRecord
+    {
+        /// <summary>Gets the value to deserialize.</summary>
+        public int Number { get; }
+
+        /// <summary>Gets whether the opted-in constructor was selected.</summary>
+        [LuminPackIgnore]
+        public bool UsedSelectedConstructor { get; }
+
+        /// <summary>Receives the decoded value through its implicit widening conversion.</summary>
+        /// <param name="number">The decoded value.</param>
+        [LuminPackConstructor]
+        public OverloadedVersionRecord(long number)
+        {
+            Number = checked((int)number);
+            UsedSelectedConstructor = true;
+        }
+
+        /// <summary>Provides another public overload with a better conversion from the wire member.</summary>
+        /// <param name="number">The supplied value.</param>
+        public OverloadedVersionRecord(int number) => Number = number;
     }
 
     private static class ApplicationCallbacks

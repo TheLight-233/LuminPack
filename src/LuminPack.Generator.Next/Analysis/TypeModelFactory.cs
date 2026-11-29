@@ -2914,10 +2914,25 @@ internal static partial class TypeModelFactory
                     issues.Add("constructor: no public parameterless constructor and no selected parameterized constructor");
                 return null;
             }
-            string?[] arguments = selected.Parameters.Select(parameter => MatchConstructorParameter(members, parameter.Name)).ToArray();
-            string[] constructed = arguments.Where(name => name != null).Select(name => name!).ToArray();
+            bool bindOverload = type.InstanceConstructors.Length > 1 || selected.Parameters.Any(IsReadonlyConstructorParameter);
+            var arguments = selected.Parameters.Select(parameter => new ConstructorArgumentModel(
+                MatchConstructorParameter(members, parameter.Name), bindOverload ? ConstructorParameterType(parameter) : null,
+                IsReadonlyConstructorParameter(parameter))).ToArray();
+            string[] constructed = arguments.Where(argument => argument.Member != null).Select(argument => argument.Member!).ToArray();
             return new ConstructorModel(arguments, constructed, StorageOrder(type));
         }
+
+        /// <summary>Spells a formal parameter type without enabling dynamic overload resolution.</summary>
+        /// <param name="parameter">The selected constructor's parameter.</param>
+        /// <returns>The source spelling used for implicit argument conversion.</returns>
+        private static string ConstructorParameterType(IParameterSymbol parameter) => parameter.Type.TypeKind == TypeKind.Dynamic
+            ? "object" : parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+
+        /// <summary>Recognizes the supported readonly passing modes, including ref readonly on newer compilers.</summary>
+        /// <param name="parameter">The selected constructor's parameter.</param>
+        /// <returns>Whether the invocation must pass this parameter with <c>in</c>.</returns>
+        private static bool IsReadonlyConstructorParameter(IParameterSymbol parameter) =>
+            parameter.RefKind is not (RefKind.None or RefKind.Ref or RefKind.Out);
 
         /// <summary>Creates an instance before its payload is available, using the selected constructor with typed defaults.</summary>
         /// <param name="type">The class declaration whose instance must exist before its members are read.</param>

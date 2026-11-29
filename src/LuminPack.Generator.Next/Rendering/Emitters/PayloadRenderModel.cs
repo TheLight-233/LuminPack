@@ -461,9 +461,8 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
     /// <summary>Whether the type has the record measurement entry <c>MeasureRecord</c>, which the original selection gives only to
     /// supported fixed records.</summary>
     internal readonly bool MeasureRecord;
-    /// <summary>The arguments of a raw struct's selected constructor, which its JSON read constructs a fresh value with: a member's
-    /// name, or null for <c>default</c>, per parameter; null when the value is created by its parameterless constructor.</summary>
-    internal readonly string[] ConstructorArguments;
+    /// <summary>The decoded members and formal bindings of the selected constructor, or null for parameterless creation.</summary>
+    internal readonly ConstructorArgumentModel[] ConstructorArguments;
     /// <summary>The members the selected constructor sets, which the object initializer leaves out.</summary>
     internal readonly string[] ConstructorMembers;
     /// <summary>The member names in declaration order, which the constructed read declares its temporaries in, or null.</summary>
@@ -700,7 +699,7 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
     /// <param name="requiredConstruction">The required initialization facts.</param>
     internal PayloadRenderModel(string globalName, string readable, string extension, string jsonHelper, bool freshResult, bool uniqueEntries,
         RenderMember[] members, bool proven, string mirror, string[] mirrorFields, bool derived, bool isStruct, string view, bool viewElided,
-        bool fixedUnionCase, bool measureRecord, string[] constructorArguments, string[] constructorMembers, bool memberWrite, bool net8, bool utf8Literals,
+        bool fixedUnionCase, bool measureRecord, ConstructorArgumentModel[] constructorArguments, string[] constructorMembers, bool memberWrite, bool net8, bool utf8Literals,
         VersionSchemaModel version, bool referencePayload, string layoutAttribute, string rent = null, string[] writeBefore = null,
         string[] writeAfter = null, string[] readBefore = null, string[] readAfter = null, string[] declaredOrder = null, int? bounded = null,
         bool unionRoot = false, bool unionInterface = false, string unionSuffix = null, UnionRenderCase[] unionCases = null,

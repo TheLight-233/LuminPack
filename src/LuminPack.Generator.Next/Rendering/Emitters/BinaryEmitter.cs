@@ -2882,9 +2882,7 @@ internal static partial class BinaryEmitter
         foreach (var member in members)
             AddMemberRead(body, model, member, w, "reader", locals[member.Name] + "Temp", fresh: true);
         body.Add("// Construct the object and populate its members.");
-        string arguments = string.Join(", ", model.ConstructorArguments.Select(name =>
-            name == null ? "default" : locals[name] + "Temp!"));
-        PayloadEmitter.AddStagedConstruction(body, model, arguments, member => locals[member.Name] + "Temp!");
+        PayloadEmitter.AddStagedConstruction(body, model, member => locals[member.Name] + "Temp!");
         var mirrored = model.Mirror == null ? Array.Empty<RenderMember>() : members.Where(member => member.Mirrored &&
             (model.ConstructorMembers == null || !model.ConstructorMembers.Contains(member.Name))).ToArray();
         if (mirrored.Length != 0)

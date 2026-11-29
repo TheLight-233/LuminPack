@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using LuminPack.SourceGenerator.Next.Model;
 using Microsoft.CodeAnalysis.CSharp;
 
 namespace LuminPack.SourceGenerator.Next.Rendering.Emitters;
@@ -27,11 +28,27 @@ internal static class PayloadEmitter
     /// <summary>Creates a fresh payload from decoded members using the selected constructor and its initializer.</summary>
     /// <param name="body">The receiving operation.</param>
     /// <param name="model">The payload to construct.</param>
-    /// <param name="arguments">The selected constructor's staged arguments.</param>
     /// <param name="decoded">The staged expression for each initialized member.</param>
-    internal static void AddStagedConstruction(List<string> body, PayloadRenderModel model, string arguments, Func<RenderMember, string> decoded)
+    internal static void AddStagedConstruction(List<string> body, PayloadRenderModel model, Func<RenderMember, string> decoded)
     {
-        string construction = "value = new " + model.GlobalName + "(" + arguments + ")";
+        ConstructorArgumentModel[] arguments = model.ConstructorArguments;
+        var expressions = new string[arguments?.Length ?? 0];
+        for (int index = 0; index < expressions.Length; index++)
+        {
+            ConstructorArgumentModel argument = arguments![index];
+            string expression = argument.Member == null ? "default" : decoded(Array.Find(model.Members, member => member.Name == argument.Member)!);
+            if (argument.BindingType != null)
+            {
+                // Implicit assignments preserve the selected constructor's conversions and their left-to-right order.
+                string local = "luminConstructorArgument" + index.ToString(CultureInfo.InvariantCulture);
+                while (Array.IndexOf(model.TypeParameters, local) >= 0)
+                    local += "_";
+                body.Add(argument.BindingType + " " + local + " = " + expression + ";");
+                expression = (argument.ByReference ? "in " : string.Empty) + local;
+            }
+            expressions[index] = expression;
+        }
+        string construction = "value = new " + model.GlobalName + "(" + string.Join(", ", expressions) + ")";
         string[] required = model.RequiredConstruction?.Decoded;
         var initialized = model.Members.Where(member =>
             (!member.Mirrored || required != null && Array.IndexOf(required, member.Name.TrimStart('@')) >= 0) &&

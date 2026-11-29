@@ -780,11 +780,7 @@ internal static class JsonEmitter
                     body.Add((mirroredStorage && member.Mirrored ? "local." : Value(model)) + member.Name + " = " + locals[member.Name] + "Temp!;");
             }
             else
-            {
-                string arguments = model.ConstructorArguments == null ? string.Empty : string.Join(", ",
-                    model.ConstructorArguments.Select(name => name == null ? "default" : locals[name] + "Temp!"));
-                PayloadEmitter.AddStagedConstruction(body, model, arguments, member => locals[member.Name] + "Temp!");
-            }
+                PayloadEmitter.AddStagedConstruction(body, model, member => locals[member.Name] + "Temp!");
             if (model.Rent == null && model.Mirror != null && members.Any(member => member.Mirrored))
             {
                 // A selected constructor already set its own mirrored members, so only the rest are assigned afterwards.
