@@ -52,7 +52,7 @@ public static partial class LuminPackCollectionAccess
     public static T[] RentImmutableQueueReversal<T>(ImmutableStack<T> stack, out int count)
     {
         count = 0;
-        foreach (T item in stack)
+        for (var remaining = stack; !remaining.IsEmpty; remaining = remaining.Pop())
             count = checked(count + 1);
         T[] items = ArrayPool<T>.Shared.Rent(count);
         try
