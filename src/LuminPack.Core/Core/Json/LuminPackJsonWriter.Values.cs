@@ -1055,6 +1055,12 @@ namespace LuminPack.Core
                 WriteFormattedValue<TOptions>(digits.Slice(0, length));
                 return;
             }
+#if NET8_0_OR_GREATER
+            // A signed record of at most 16 bytes fits Int128 and needs at most 40 ASCII units.
+            if (byteCount <= 16 && HasConstantGeneratedPropertyEncoding<TOptions>() && default(TOptions).JsonByteCount(1) == 1 &&
+                TryWriteBigIntegerInt128Window((Int128)value))
+                return;
+#endif
             // log10(256) < 2.5; ten spare characters also cover a padded decimal group and its sign.
             long capacity = (long)byteCount * 5 / 2 + 10;
             if (capacity > int.MaxValue)
@@ -1082,6 +1088,35 @@ namespace LuminPack.Core
                     ArrayPool<char>.Shared.Return(rented);
             }
         }
+
+#if NET8_0_OR_GREATER
+        /// <summary>Formats bounded invariant digits into the existing UTF-8 window.</summary>
+        /// <param name="value">The integer to format.</param>
+        /// <returns>Whether the entire quoted token was written.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private bool TryWriteBigIntegerInt128Window(Int128 value)
+        {
+            const int MaxLength = 40;
+            int separator = IsFirstElement ? 0 : 1;
+            int capacity = separator + MaxLength + 2;
+            nuint offset = (nuint)Unsafe.ByteOffset(ref MemoryMarshal.GetReference(Buffer), ref Current);
+            if (Buffer.Length < capacity || offset > (uint)(Buffer.Length - capacity))
+                return false;
+
+            Span<byte> destination = Buffer.Slice((int)offset, capacity);
+            if (!value.TryFormat(destination.Slice(separator + 1, MaxLength), out int length, default,
+                System.Globalization.CultureInfo.InvariantCulture))
+                return false;
+
+            if (separator != 0)
+                destination[0] = Comma;
+            destination[separator] = Quote;
+            destination[separator + 1 + length] = Quote;
+            Advance(separator + 2 + length);
+            IsFirstElement = false;
+            return true;
+        }
+#endif
 
 #if !NET10_0_OR_GREATER
         /// <summary>Converts public magnitude bytes into decimal groups without older BCL formatter allocations.</summary>
