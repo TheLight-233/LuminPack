@@ -43,10 +43,27 @@ public sealed class LuminPackVersionMapCache
     /// <returns>The validated map and its owned descriptor bytes.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal (LuminPackDescriptorMap Map, byte[] Descriptors) Resolve(ulong schema, ReadOnlySpan<byte> descriptors)
+        => ResolveCore(schema, descriptors, null);
+
+    /// <summary>Resolves a schema from a descriptor snapshot already owned by the active registry.</summary>
+    /// <param name="schema">The incoming schema identity.</param>
+    /// <param name="descriptors">The earlier immutable descriptor snapshot.</param>
+    /// <returns>The validated map and the retained descriptor snapshot.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal (LuminPackDescriptorMap Map, byte[] Descriptors) ResolveOwned(ulong schema, byte[] descriptors)
+        => ResolveCore(schema, descriptors, descriptors);
+
+    /// <summary>Looks up a validated map and resolves new schemas with optional owned descriptors.</summary>
+    /// <param name="schema">The incoming schema identity.</param>
+    /// <param name="descriptors">The incoming descriptor bytes.</param>
+    /// <param name="owned">The same bytes when the operation already owns an immutable array.</param>
+    /// <returns>The validated map and its owned descriptor bytes.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private (LuminPackDescriptorMap Map, byte[] Descriptors) ResolveCore(ulong schema, ReadOnlySpan<byte> descriptors, byte[]? owned)
     {
         var entries = Volatile.Read(ref _entries);
         var match = Find(entries, schema, descriptors);
-        return match is null ? ResolveMissing(entries, schema, descriptors) : (match.Map, match.Descriptors);
+        return match is null ? ResolveMissing(entries, schema, descriptors, owned) : (match.Map, match.Descriptors);
     }
 
     /// <summary>Validates an uncached table and publishes its entry if the cache has space.</summary>
@@ -54,13 +71,15 @@ public sealed class LuminPackVersionMapCache
     /// <param name="schema">The incoming schema identity.</param>
     /// <param name="descriptors">The incoming descriptor bytes.</param>
     /// <returns>The published or newly computed map and its owned descriptor bytes.</returns>
+    /// <param name="owned">The immutable array when the operation already owns these bytes.</param>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private (LuminPackDescriptorMap Map, byte[] Descriptors) ResolveMissing(Entry[]? entries, ulong schema, ReadOnlySpan<byte> descriptors)
+    private (LuminPackDescriptorMap Map, byte[] Descriptors) ResolveMissing(Entry[]? entries, ulong schema,
+        ReadOnlySpan<byte> descriptors, byte[]? owned)
     {
         if (LuminPackVersionRecord.ComputeSchema(descriptors) != schema)
             LuminPackExceptionHelper.ThrowFormatException("Invalid version-tolerant schema identity.");
 
-        var owned = descriptors.ToArray();
+        owned ??= descriptors.ToArray();
         var pair = _lookup as PairedLookup;
         var map = pair?.Alternate(schema, descriptors) == true
             ? LuminPackDescriptorMap.ExactAlternate

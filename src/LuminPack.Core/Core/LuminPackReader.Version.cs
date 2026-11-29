@@ -158,7 +158,7 @@ public ref partial struct LuminPackReader
         else if (entry.Schema == schema && descriptors.SequenceEqual(entry.Descriptors))
             map = null;
         else
-            map = cache.Resolve(entry.Schema, entry.Descriptors).Map;
+            map = cache.ResolveOwned(entry.Schema, entry.Descriptors).Map;
 
         AdvanceValidated(consumed);
         return new LuminPackVersionRecord(map);
