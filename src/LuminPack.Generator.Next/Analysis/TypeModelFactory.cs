@@ -34,10 +34,10 @@ internal static partial class TypeModelFactory
     private const string OrderAttribute = "LuminPack.Attribute.LuminPackOrderAttribute";
     private const string ConstructorAttribute = "LuminPack.Attribute.LuminPackConstructorAttribute";
     private const string PoolRentAttribute = "LuminPack.Attribute.LuminPackPoolRentAttribute";
-    private const string OnSerializingAttribute = "LuminPackOnSerializingAttribute";
-    private const string OnSerializedAttribute = "LuminPackOnSerializedAttribute";
-    private const string OnDeserializingAttribute = "LuminPackOnDeserializingAttribute";
-    private const string OnDeserializedAttribute = "LuminPackOnDeserializedAttribute";
+    private const string OnSerializingAttribute = "LuminPack.Attribute.LuminPackOnSerializingAttribute";
+    private const string OnSerializedAttribute = "LuminPack.Attribute.LuminPackOnSerializedAttribute";
+    private const string OnDeserializingAttribute = "LuminPack.Attribute.LuminPackOnDeserializingAttribute";
+    private const string OnDeserializedAttribute = "LuminPack.Attribute.LuminPackOnDeserializedAttribute";
     private const string StructLayoutAttribute = "System.Runtime.InteropServices.StructLayoutAttribute";
     private const string FieldOffsetAttribute = "System.Runtime.InteropServices.FieldOffsetAttribute";
 
@@ -1651,8 +1651,7 @@ internal static partial class TypeModelFactory
                 foreach (var member in level.GetMembers())
                 {
                     if (member is IMethodSymbol method && method.GetAttributes().Any(attribute =>
-                            attribute.AttributeClass?.ToDisplayString() is "LuminPack.Attribute.LuminPackOnSerializingAttribute" or
-                                "LuminPack.Attribute.LuminPackOnSerializedAttribute"))
+                            attribute.AttributeClass?.ToDisplayString() is OnSerializingAttribute or OnSerializedAttribute))
                         return false;
                     if (member.IsStatic || member.IsImplicitlyDeclared)
                         continue;
@@ -2886,10 +2885,8 @@ internal static partial class TypeModelFactory
         /// <returns>Whether a callback method exists.</returns>
         private static bool Callbacks(INamedTypeSymbol type)
             => type.GetMembers().OfType<IMethodSymbol>().Any(method => method.GetAttributes().Any(attribute =>
-                attribute.AttributeClass?.ToDisplayString() is "LuminPack.Attribute.LuminPackOnSerializingAttribute"
-                    or "LuminPack.Attribute.LuminPackOnSerializedAttribute"
-                    or "LuminPack.Attribute.LuminPackOnDeserializingAttribute"
-                    or "LuminPack.Attribute.LuminPackOnDeserializedAttribute"));
+                attribute.AttributeClass?.ToDisplayString() is OnSerializingAttribute or OnSerializedAttribute
+                    or OnDeserializingAttribute or OnDeserializedAttribute));
 
         /// <summary>Models the constructor the legacy analysis selects for a record's reads.</summary>
         /// <param name="type">The declared payload.</param>
@@ -3032,7 +3029,7 @@ internal static partial class TypeModelFactory
                     string? call = null;
                     foreach (AttributeData attribute in method.GetAttributes())
                     {
-                        string? name = attribute.AttributeClass?.Name;
+                        string? name = attribute.AttributeClass?.ToDisplayString();
                         int phase = name switch
                         {
                             OnSerializingAttribute => WriteBefore,
@@ -3066,7 +3063,7 @@ internal static partial class TypeModelFactory
             {
                 // Calling an attributed base method already invokes the most-derived virtual override.
                 for (IMethodSymbol? ancestor = method.OverriddenMethod; ancestor != null; ancestor = ancestor.OverriddenMethod)
-                    if (Accessible(ancestor) && ancestor.GetAttributes().Any(attribute => attribute.AttributeClass?.Name == name))
+                    if (Accessible(ancestor) && HasAttribute(ancestor, name))
                         return true;
                 return false;
             }

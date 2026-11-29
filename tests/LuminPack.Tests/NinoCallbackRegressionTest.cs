@@ -3,6 +3,7 @@ using LuminPack;
 using LuminPack.Attribute;
 using LuminPack.Option;
 using Xunit;
+using ReadCompletion = LuminPack.Attribute.LuminPackOnDeserializedAttribute;
 
 namespace LuminPackUnitTest;
 
@@ -37,6 +38,23 @@ public class NinoCallbackRegressionTest
         byte[] bytes = LuminPackSerializer.Serialize(new CallbackVirtualDerived { Number = 12 });
         Assert.Equal(new[] { "Virtual derived" }, TakeLog());
         Assert.Equal(12, LuminPackSerializer.Deserialize<CallbackVirtualDerived>(bytes).Number);
+    }
+
+    /// <summary>Recognizes only the LuminPack namespace in callback discovery and virtual deduplication.</summary>
+    [Fact]
+    public void CallbackDiscoveryUsesQualifiedAttributeNames()
+    {
+        byte[] bytes = LuminPackSerializer.Serialize(new QualifiedCallbackRecord { Number = 73 });
+        var existing = new QualifiedCallbackRecord { Number = 3 };
+        QualifiedCallbackRecord target = existing;
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes.AsSpan(), ref target));
+        Assert.Same(existing, target);
+        Assert.Equal(73, target.Number);
+        Assert.Equal(new[] { "Qualified callback 73" }, TakeLog());
+
+        QualifiedCallbackRecord fresh = LuminPackSerializer.Deserialize<QualifiedCallbackRecord>(bytes);
+        Assert.Equal(73, fresh.Number);
+        Assert.Equal(new[] { "Qualified callback 73" }, TakeLog());
     }
 
     /// <summary>A tracked cycle invokes each callback only for the complete first occurrence of an instance.</summary>
@@ -195,6 +213,40 @@ public class NinoCallbackRegressionTest
         /// <summary>Observes the new scalar after the recursive slot was cleared.</summary>
         [LuminPackOnDeserialized]
         public void AfterRead() => AddLog("Self slot read done " + Tail);
+    }
+
+    private static class ApplicationCallbacks
+    {
+        [AttributeUsage(AttributeTargets.Method)]
+        public sealed class LuminPackOnDeserializingAttribute : System.Attribute;
+
+        [AttributeUsage(AttributeTargets.Method)]
+        public sealed class LuminPackOnDeserializedAttribute : System.Attribute;
+    }
+
+    /// <summary>Declares a virtual method carrying an unrelated lifecycle attribute.</summary>
+    [LuminPackable]
+    public partial class QualifiedCallbackBase
+    {
+        /// <summary>Records the application lifecycle event.</summary>
+        [ApplicationCallbacks.LuminPackOnDeserialized]
+        public virtual void AfterRead() => AddLog("Application base callback");
+    }
+
+    /// <summary>Combines an application lifecycle and a LuminPack completion callback.</summary>
+    [LuminPackable]
+    public sealed partial class QualifiedCallbackRecord : QualifiedCallbackBase
+    {
+        /// <summary>The integer observed by the completion callback.</summary>
+        public int Number;
+
+        /// <summary>Records an event belonging to the application lifecycle.</summary>
+        [ApplicationCallbacks.LuminPackOnDeserializing]
+        public void BeforeApplicationRead() => AddLog("Application before callback");
+
+        /// <summary>Records the legitimate LuminPack completion event.</summary>
+        [ReadCompletion]
+        public override void AfterRead() => AddLog("Qualified callback " + Number);
     }
 
     [LuminPackable]
