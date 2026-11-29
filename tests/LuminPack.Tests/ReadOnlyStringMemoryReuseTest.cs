@@ -1,8 +1,10 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
 using System.Buffers;
 using System.IO;
+using System.Text;
 using LuminPack;
 using LuminPack.Attribute;
+using LuminPack.Option;
 using Xunit;
 
 namespace LuminPackUnitTest;
@@ -48,6 +50,56 @@ public sealed class ReadOnlyStringMemoryReuseTest
         Assert.Same(second, target.FirstSpan[1]);
         backing[2] = "changed";
         Assert.Same(second, target.FirstSpan[1]);
+    }
+
+    /// <summary>Reuses matching UTF-16 JSON strings in a new read-only backing with one changed element.</summary>
+    /// <param name="utf8">Whether the JSON document uses UTF-8.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void JsonReadOnlySlicesReuseMatchingStringsInDetachedStorage(bool utf8)
+    {
+        string first = new string('a', 12);
+        string second = new string('\u65E5', 13);
+        string?[] backing = ["prefix", first, second, "previous", "suffix"];
+        ReadOnlyMemory<string?> memory = backing.AsMemory(1, 3);
+        ReadOnlySequence<string?> sequence = new(backing, 1, 3);
+        string json = $"[\"{first}\",\"{second}\",\"replacement\"]";
+        int memoryBytes;
+        int sequenceBytes;
+        byte[] document = (utf8 ? Encoding.UTF8 : Encoding.Unicode).GetBytes(json);
+        if (utf8)
+        {
+            memoryBytes = LuminPackSerializer.DeserializeJson<ReadOnlyMemory<string?>, LuminPackUtf8LengthOptions>(document, ref memory);
+            sequenceBytes = LuminPackSerializer.DeserializeJson<ReadOnlySequence<string?>, LuminPackUtf8LengthOptions>(document, ref sequence);
+        }
+        else
+        {
+            memoryBytes = LuminPackSerializer.DeserializeJson<ReadOnlyMemory<string?>, LuminPackUtf16LengthOptions>(document, ref memory);
+            sequenceBytes = LuminPackSerializer.DeserializeJson<ReadOnlySequence<string?>, LuminPackUtf16LengthOptions>(document, ref sequence);
+        }
+
+        Assert.Equal(document.Length, memoryBytes);
+        Assert.Equal(document.Length, sequenceBytes);
+        Assert.Equal("previous", backing[3]);
+        backing[1] = backing[2] = backing[3] = "overwritten";
+        if (utf8)
+        {
+            Assert.NotSame(first, memory.Span[0]);
+            Assert.NotSame(second, memory.Span[1]);
+            Assert.NotSame(first, sequence.FirstSpan[0]);
+            Assert.NotSame(second, sequence.FirstSpan[1]);
+        }
+        else
+        {
+            Assert.Same(first, memory.Span[0]);
+            Assert.Same(second, memory.Span[1]);
+            Assert.Same(first, sequence.FirstSpan[0]);
+            Assert.Same(second, sequence.FirstSpan[1]);
+        }
+
+        Assert.Equal(new string?[] { first, second, "replacement" }, memory.ToArray());
+        Assert.Equal(new string?[] { first, second, "replacement" }, sequence.FirstSpan.ToArray());
     }
 
     /// <summary>Enforces the enclosing string quota even when a prior value is available.</summary>

@@ -465,15 +465,25 @@ internal static class ContiguousOwnerFile
             Publish(w);
         }
 
-        void ReadReadOnlyStringPrefix(CodeWriter w)
+        void ReadReadOnlyStringPrefix(CodeWriter w, bool json = false)
         {
             // A checked first read cheaply rejects changing inputs before populating the remaining fresh slots.
             const string options = "global::LuminPack.Option.";
             const string profile = "typeof(TLuminProfile)";
-            w.Line("if (length != 0 && (" + profile + " == typeof(" + options + "LuminPackUtf16LengthOptions) ||");
-            w.Line("    " + profile + " == typeof(" + options + "LuminPackDefaultOptions) ||");
-            w.Line("    " + profile + " == typeof(" + options + "LuminPackFixedOptions<" + options + "LuminPackUtf16LengthOptions>) ||");
-            w.Line("    " + profile + " == typeof(" + options + "LuminPackFixedOptions<" + options + "LuminPackDefaultOptions>)) &&");
+            if (json)
+            {
+                // Comparing the UTF-8 suffix with prior strings slows reads when those strings change.
+                w.Line("if (length != 0 && (" + profile + " == typeof(" + options + "LuminPackUtf16LengthOptions) ||");
+                w.Line("    " + profile + " == typeof(" + options + "LuminPackDefaultOptions) ||");
+                w.Line("    " + profile + " == typeof(" + options + "LuminPackUtf16TokenOptions)) &&");
+            }
+            else
+            {
+                w.Line("if (length != 0 && (" + profile + " == typeof(" + options + "LuminPackUtf16LengthOptions) ||");
+                w.Line("    " + profile + " == typeof(" + options + "LuminPackDefaultOptions) ||");
+                w.Line("    " + profile + " == typeof(" + options + "LuminPackFixedOptions<" + options + "LuminPackUtf16LengthOptions>) ||");
+                w.Line("    " + profile + " == typeof(" + options + "LuminPackFixedOptions<" + options + "LuminPackDefaultOptions>)) &&");
+            }
             if (shape == ContiguousShape.ReadOnlyMemory)
             {
                 w.Line("    value.Length == length &&");
@@ -488,11 +498,19 @@ internal static class ContiguousOwnerFile
             w.Open();
             w.Line("string? firstPrevious = previous.Array![previous.Offset];");
             w.Line("string? firstValue = firstPrevious;");
-            w.Line("reader.Read<TLuminProfile>(ref firstValue);");
+            if (json)
+            {
+                w.Line("reader.Read<TLuminProfile>();");
+                w.Line(FormatterElementEmitter.Owner(set, element) + ".Read<TLuminProfile>(ref reader, ref firstValue);");
+            }
+            else
+                w.Line("reader.Read<TLuminProfile>(ref firstValue);");
             w.Line("items[0] = firstValue!;");
             w.Line("items = items.Slice(1);");
             w.Line("if (global::System.Object.ReferenceEquals(firstValue, firstPrevious) && length > 1)");
             w.Indented(() => w.Line("new global::System.ReadOnlySpan<string>(previous.Array, previous.Offset + 1, length - 1).CopyTo(items);"));
+            if (json)
+                w.Line("length--;");
             w.Close();
         }
 
@@ -677,6 +695,9 @@ internal static class ContiguousOwnerFile
             }
             w.Line("int length = reader.CountArrayElements<TLuminProfile>();");
             Prepare(w);
+            if (set.Options?.Net8 == true && element.Type == "string" &&
+                shape is ContiguousShape.ReadOnlyMemory or ContiguousShape.ReadOnlySequence)
+                ReadReadOnlyStringPrefix(w, json: true);
             ReadSlots(w, json: true);
             w.Line("reader.ConsumeArrayEnd<TLuminProfile>();");
             Publish(w);
