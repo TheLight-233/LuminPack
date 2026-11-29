@@ -376,6 +376,24 @@ LuminPackSerializer.Deserialize<List<KeyValuePair<string, int>>, LuminPackUtf16L
         static T ReadRegistered<T>(string text) => LuminPackSerializer.DeserializeJson<T, StrictUtf16>(text);
     }
 
+    /// <summary>Checks that selected date tokens use the profile's DateOnly operation in both reader paths.</summary>
+    [Fact]
+    public void DateOnlyUsesCustomScalarCodec()
+    {
+        var value = new DateOnly(2024, 3, 1);
+        string json = LuminPackSerializer.SerializeJson<DateOnly, StrictUtf16>(value);
+        Assert.Equal("\"2024-02-29\"", json);
+        Assert.Equal(value, LuminPackSerializer.DeserializeJson<DateOnly, StrictUtf16>(json));
+        Assert.Equal(value, ReadRegistered<DateOnly>(json));
+
+        const string array = """["2024-02-\u00329","2000-01-01"]""";
+        Assert.Equal(new[] { value, new DateOnly(2000, 1, 2) },
+            LuminPackSerializer.DeserializeJson<DateOnly[], StrictUtf16>(array));
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static T ReadRegistered<T>(string text) => LuminPackSerializer.DeserializeJson<T, StrictUtf16>(text);
+    }
+
     /// <summary>Checks complete wrapper and shape grammar under strict UTF-16 profiles.</summary>
     [Fact]
     public void JsonBoundaryRepairsSupportStrictUtf16()
@@ -408,13 +426,19 @@ LuminPackSerializer.Deserialize<List<KeyValuePair<string, int>>, LuminPackUtf16L
             where TOperation : struct, global::LuminPack.Option.ILuminPackJsonReadOperation<TResult>
         {
             TResult value = default(global::LuminPack.Option.LuminPackUtf16LengthStrings).ReadJsonValue<TOperation, TResult>(ref reader);
+            if (value is DateOnly date)
+                return (TResult)(object)date.AddDays(1);
             return value is string name && name == "quaternion-x" ? (TResult)(object)"X" : value;
         }
 
         /// <inheritdoc/>
         public void WriteJsonValue<TOperation, TValue>(scoped ref global::LuminPack.Core.LuminPackJsonWriter writer, TValue value)
-            where TOperation : struct, global::LuminPack.Option.ILuminPackJsonWriteOperation<TValue> =>
+            where TOperation : struct, global::LuminPack.Option.ILuminPackJsonWriteOperation<TValue>
+        {
+            if (value is DateOnly date)
+                value = (TValue)(object)date.AddDays(-1);
             default(global::LuminPack.Option.LuminPackUtf16LengthStrings).WriteJsonValue<TOperation, TValue>(ref writer, value);
+        }
 
         /// <inheritdoc/>
         public int JsonByteCount(int units) =>

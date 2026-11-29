@@ -227,7 +227,7 @@ internal static class FrameworkScalarBody
                 writer.Line(data.Supports("CanReadJsonHalf") ? "value = reader.ReadHalf<TLuminProfile>();" : "value = (global::System.Half)reader.Read<float, TLuminProfile>();");
                 break;
             case "global::System.DateOnly":
-                AppendDateOnlyRead(writer, data.Supports("ParseRoundTripDate"));
+                AppendDateOnlyRead(writer, data);
                 break;
             case "global::System.Text.Rune":
                 writer.Line("value = new global::System.Text.Rune(reader.Read<int, TLuminProfile>());");
@@ -337,37 +337,66 @@ internal static class FrameworkScalarBody
         return type + ".Parse(reader.Read<string, TLuminProfile>()!" + arguments + ")";
     }
 
-    /// <summary>Parses a canonical date directly from token storage, retaining the platform parser and its fallback.</summary>
-    /// <param name = "writer">The generated JSON statements.</param>
-    /// <param name="sharedParser">Whether the referenced Core exposes the bounded date parser.</param>
-    private static void AppendDateOnlyRead(CodeWriter writer, bool sharedParser)
+    /// <summary>Dispatches a selected date through the profile's scalar operation.</summary>
+    /// <param name="writer">The generated JSON statements.</param>
+    /// <param name="data">The formatter's runtime capabilities.</param>
+    private static void AppendDateOnlyRead(CodeWriter writer, FormatterModel data)
     {
-        const string parser = "global::LuminPack.Core.LuminPackJsonReader.ParseRoundTripDate";
         writer.Line("if (reader.CurrentTokenType != global::LuminPack.Core.LuminPackJsonReader.JsonTokenType.String)");
         writer.Line("{");
         writer.Line("value = global::System.DateOnly.ParseExact(reader.Read<string, TLuminProfile>(), \"O\", global::System.Globalization.CultureInfo.InvariantCulture);");
         writer.Line("return;");
         writer.Line("}");
+        if (data.FormattedJson)
+            writer.Line("value = default(TLuminProfile).ReadJsonValue<ReadDateOnlyOperation<TLuminProfile>, global::System.DateOnly>(ref reader);");
+        else
+            AppendSelectedDateOnlyParse(writer, data.Supports("ParseRoundTripDate"), returnResult: false);
+    }
+
+    /// <summary>Parses the selected date directly from decoded token storage.</summary>
+    /// <param name="writer">The generated support declarations.</param>
+    /// <param name="sharedParser">Whether the referenced Core exposes the bounded date parser.</param>
+    internal static void EmitDateOnlyReadOperation(CodeWriter writer, bool sharedParser)
+    {
+        writer.Line("private readonly struct ReadDateOnlyOperation<TLuminProfile> : global::LuminPack.Option.ILuminPackJsonReadOperation<global::System.DateOnly>");
+        writer.Line("    where TLuminProfile : struct, global::LuminPack.Option.ILuminPackOptions");
+        writer.Open();
+        writer.Line("public global::System.DateOnly Read<TCodeUnit>(scoped ref global::LuminPack.Core.LuminPackJsonReader reader) where TCodeUnit : unmanaged");
+        writer.Open();
+        AppendSelectedDateOnlyParse(writer, sharedParser, returnResult: true);
+        writer.Close();
+        writer.Close();
+    }
+
+    /// <summary>Emits the existing invariant span parser for a selected date token.</summary>
+    /// <param name="writer">The generated JSON statements.</param>
+    /// <param name="sharedParser">Whether the referenced Core exposes the bounded date parser.</param>
+    /// <param name="returnResult">Whether to return the value or assign the formatter's target.</param>
+    private static void AppendSelectedDateOnlyParse(CodeWriter writer, bool sharedParser, bool returnResult)
+    {
+        const string parser = "global::LuminPack.Core.LuminPackJsonReader.ParseRoundTripDate";
+        string result = returnResult ? "return " : "value = ";
         writer.Line("if (default(TLuminProfile).JsonByteCount(1) == sizeof(char))");
         writer.Line("{");
         writer.Line("var text = reader.ReadStringUtf16<TLuminProfile>();");
         writer.Line("reader.CompleteValue();");
-        writer.Line(sharedParser ? "value = " + parser + "(text);" :
-            "value = global::System.DateOnly.ParseExact(text, \"O\", global::System.Globalization.CultureInfo.InvariantCulture);");
+        writer.Line(result + (sharedParser ? parser + "(text);" :
+            "global::System.DateOnly.ParseExact(text, \"O\", global::System.Globalization.CultureInfo.InvariantCulture);"));
+        if (!returnResult)
+            writer.Line("return;");
         writer.Line("}");
-        writer.Line("else");
-        writer.Line("{");
-        writer.Line("var text = reader.ReadStringUtf8<TLuminProfile>();");
+        writer.Line("var utf8 = reader.ReadStringUtf8<TLuminProfile>();");
         writer.Line("reader.CompleteValue();");
-        writer.Line("if (text.Length == 10 && (text[0] | text[1] | text[2] | text[3] | text[4] | text[5] | text[6] | text[7] | text[8] | text[9]) <= 127)");
+        writer.Line("if (utf8.Length == 10 && (utf8[0] | utf8[1] | utf8[2] | utf8[3] | utf8[4] | utf8[5] | utf8[6] | utf8[7] | utf8[8] | utf8[9]) <= 127)");
         writer.Line("{");
         writer.Line("global::System.Span<char> characters = stackalloc char[10];");
-        writer.Line("for (int i = 0; i < characters.Length; i++) characters[i] = (char)text[i];");
-        writer.Line(sharedParser ? "value = " + parser + "(characters);" :
-            "value = global::System.DateOnly.ParseExact(characters, \"O\", global::System.Globalization.CultureInfo.InvariantCulture);");
+        writer.Line("for (int i = 0; i < characters.Length; i++) characters[i] = (char)utf8[i];");
+        writer.Line(result + (sharedParser ? parser + "(characters);" :
+            "global::System.DateOnly.ParseExact(characters, \"O\", global::System.Globalization.CultureInfo.InvariantCulture);"));
+        if (!returnResult)
+            writer.Line("return;");
         writer.Line("}");
-        writer.Line("else value = global::System.DateOnly.ParseExact(global::System.Text.Encoding.UTF8.GetString(text), \"O\", global::System.Globalization.CultureInfo.InvariantCulture);");
-        writer.Line("}");
+        writer.Line(result + "global::System.DateOnly.ParseExact(global::System.Text.Encoding.UTF8.GetString(utf8), \"O\", global::System.Globalization.CultureInfo.InvariantCulture);");
     }
 
     /// <summary>Appends JSON writing statements for unmanaged values.</summary>

@@ -76,6 +76,9 @@ internal static class DefaultFormatterOwnerFile
         }, (w, _) => w.Line("reader.Read(ref value);"), (w, _) => FrameworkScalarBody.Emit(w, model, true),
             (w, _) => FrameworkScalarBody.Emit(w, model, false, set.Options?.QuotedScalarReader ?? QuotedScalarSupport.None), w =>
         {
+            if (model.Type == "global::System.DateOnly" && model.FormattedJson && (operations & GeneratedOperations.JsonRead) != 0)
+                FrameworkScalarBody.EmitDateOnlyReadOperation(w, model.Supports("ParseRoundTripDate"));
+
             w.Line("private static string ReadText<TOptions>(ref global::LuminPack.Core.LuminPackJsonReader reader)");
             w.Line("    where TOptions : struct, global::LuminPack.Option.ILuminPackOptions");
             w.Open();

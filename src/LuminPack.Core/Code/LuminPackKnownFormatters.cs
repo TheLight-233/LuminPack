@@ -208,23 +208,35 @@ public static class LuminPackKnownFormatters
     {
         if (reader.CurrentTokenType != LuminPackJsonReader.JsonTokenType.String)
             return DateOnly.ParseExact(reader.Read<string, TOptions>(), "O", CultureInfo.InvariantCulture);
-        if (default(TOptions).JsonByteCount(1) == sizeof(char))
-        {
-            var text = reader.ReadStringUtf16<TOptions>();
-            reader.CompleteValue();
-            return LuminPackJsonReader.ParseRoundTripDate(text);
-        }
+        return default(TOptions).ReadJsonValue<ReadDateOnlyOperation<TOptions>, DateOnly>(ref reader);
+    }
 
-        var utf8 = reader.ReadStringUtf8<TOptions>();
-        reader.CompleteValue();
-        if (utf8.Length == 10 && (utf8[0] | utf8[1] | utf8[2] | utf8[3] | utf8[4] | utf8[5] | utf8[6] | utf8[7] | utf8[8] | utf8[9]) <= 127)
+    /// <summary>Parses the selected date through the document codec's scalar operation.</summary>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    private readonly struct ReadDateOnlyOperation<TOptions> : ILuminPackJsonReadOperation<DateOnly>
+        where TOptions : struct, ILuminPackOptions
+    {
+        /// <inheritdoc/>
+        public DateOnly Read<TCodeUnit>(scoped ref LuminPackJsonReader reader) where TCodeUnit : unmanaged
         {
-            Span<char> text = stackalloc char[10];
-            for (int index = 0; index < text.Length; index++)
-                text[index] = (char)utf8[index];
-            return LuminPackJsonReader.ParseRoundTripDate(text);
+            if (default(TOptions).JsonByteCount(1) == sizeof(char))
+            {
+                var text = reader.ReadStringUtf16<TOptions>();
+                reader.CompleteValue();
+                return LuminPackJsonReader.ParseRoundTripDate(text);
+            }
+
+            var utf8 = reader.ReadStringUtf8<TOptions>();
+            reader.CompleteValue();
+            if (utf8.Length == 10 && (utf8[0] | utf8[1] | utf8[2] | utf8[3] | utf8[4] | utf8[5] | utf8[6] | utf8[7] | utf8[8] | utf8[9]) <= 127)
+            {
+                Span<char> text = stackalloc char[10];
+                for (int index = 0; index < text.Length; index++)
+                    text[index] = (char)utf8[index];
+                return LuminPackJsonReader.ParseRoundTripDate(text);
+            }
+            return DateOnly.ParseExact(Encoding.UTF8.GetString(utf8), "O", CultureInfo.InvariantCulture);
         }
-        return DateOnly.ParseExact(Encoding.UTF8.GetString(utf8), "O", CultureInfo.InvariantCulture);
     }
 #endif
 
