@@ -1,6 +1,7 @@
 #if LUMINPACK_NEXT_GENERATOR
 using LuminPack;
 using LuminPack.Attribute;
+using LuminPack.Option;
 using Xunit;
 
 namespace LuminPackUnitTest;
@@ -98,6 +99,28 @@ public class NinoCallbackRegressionTest
         Assert.Same(existing, target.Inner.Items);
         Assert.Equal(new[] { 17, 19 }, existing);
         Assert.Equal(new[] { "Nested before 3", "Nested after 17" }, TakeLog());
+    }
+
+    /// <summary>Uses the member's compiled codec when reusing an ordinary managed struct.</summary>
+    [Fact]
+    public void ManagedStructReuseKeepsMemberStringProfiles()
+    {
+        const string text = "water-\u6c34-\U0001f600";
+        var source = new ScopedManagedStruct { Field = text, Property = text, Tail = 73 };
+        byte[] bytes = LuminPackSerializer.Serialize<ScopedManagedStruct, LuminPackUtf16LengthOptions>(source);
+        var fresh = default(ScopedManagedStruct);
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize<ScopedManagedStruct, LuminPackUtf16LengthOptions>(bytes.AsSpan(), ref fresh));
+        Assert.Equal(text, fresh.Field);
+        Assert.Equal(text, fresh.Property);
+        Assert.Equal(73, fresh.Tail);
+
+        var field = new string(text.ToCharArray());
+        var property = new string(text.ToCharArray());
+        var reused = new ScopedManagedStruct { Field = field, Property = property };
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize<ScopedManagedStruct, LuminPackUtf16LengthOptions>(bytes.AsSpan(), ref reused));
+        Assert.Same(field, reused.Field);
+        Assert.Same(property, reused.Property);
+        Assert.Equal(73, reused.Tail);
     }
 
     /// <summary>Records a callback on the test thread.</summary>
@@ -258,6 +281,22 @@ public class NinoCallbackRegressionTest
         /// <summary>Records the newly decoded contents after refill.</summary>
         [LuminPackOnDeserialized]
         public void AfterRead() => AddLog("Nested after " + Items[0]);
+    }
+
+    /// <summary>Provides both direct and mirrored member scopes within a managed struct.</summary>
+    [LuminPackable]
+    public partial struct ScopedManagedStruct
+    {
+        /// <summary>The direct string field in a different encoding.</summary>
+        [LuminPackOption(StringEncoding = LuminPackStringEncoding.UTF8, StringRecording = LuminPackStringRecording.Token)]
+        public string Field;
+
+        /// <summary>Gets or sets the scoped string property.</summary>
+        [LuminPackOption(StringEncoding = LuminPackStringEncoding.UTF8, StringRecording = LuminPackStringRecording.Token)]
+        public string Property { get; set; }
+
+        /// <summary>The field following the scoped strings.</summary>
+        public int Tail;
     }
 }
 #endif
