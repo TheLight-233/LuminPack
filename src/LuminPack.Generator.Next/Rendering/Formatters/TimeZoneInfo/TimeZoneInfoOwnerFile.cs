@@ -46,7 +46,10 @@ internal static class TimeZoneInfoOwnerFile
         {
             w.Line("if (marker == " + Cache + ".SystemTimeZoneMarker)");
             w.Open();
-            w.Line("var id = reader.Read<" + context.Profile + ">(global::System.TimeZoneInfo.Utc.Id);");
+            string seed = context.Supports("CanSeedBinaryTimeZoneIdentifier")
+                ? Cache + ".GetCatalogIdentifierSeed<" + context.Profile + ">(ref reader, value)"
+                : "global::System.TimeZoneInfo.Utc.Id";
+            w.Line("var id = reader.Read<" + context.Profile + ">(" + seed + ");");
             w.Line("value = " + Cache + ".ResolveSystemTimeZone(id);");
             w.Line("return;");
             w.Close();

@@ -132,9 +132,26 @@ internal static class FormatterBuiltinCapabilities
 
         if (display == "global::System.TimeZoneInfo")
         {
-            if (HasBinaryTimeZoneCatalog(compilation, type))
-                result.Add("BinaryTimeZoneCatalog");
             var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+            if (HasBinaryTimeZoneCatalog(compilation, type))
+            {
+                result.Add("BinaryTimeZoneCatalog");
+                var binary = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader");
+                var cache = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackTimeZoneInfoCache");
+                if (binary is not null && options is not null &&
+                    cache?.GetMembers("GetCatalogIdentifierSeed").OfType<IMethodSymbol>().Any(method =>
+                        method is { IsStatic: true, Arity: 1, DeclaredAccessibility: Accessibility.Public, ReturnsByRef: false,
+                            ReturnsByRefReadonly: false, ReturnType.SpecialType: SpecialType.System_String } &&
+                        method.Parameters.Length == 2 &&
+                        method.Parameters[0].RefKind == RefKind.Ref &&
+                        SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, binary) &&
+                        method.Parameters[1].RefKind == RefKind.None &&
+                        SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, type) &&
+                        method.TypeParameters[0].HasValueTypeConstraint && !method.TypeParameters[0].HasUnmanagedTypeConstraint &&
+                        method.TypeParameters[0].ConstraintTypes.Length == 1 &&
+                        SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options)) == true)
+                    result.Add("CanSeedBinaryTimeZoneIdentifier");
+            }
             var methods = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader")?.GetMembers("ReadTimeZoneInfo").OfType<IMethodSymbol>().Where(method => !method.IsStatic && method.DeclaredAccessibility == Accessibility.Public && method.Parameters.Length == 0 && !method.ReturnsByRef && !method.ReturnsByRefReadonly && SymbolEqualityComparer.Default.Equals(method.ReturnType, type) && (method.Arity == 0 || method.Arity == 1 && method.TypeParameters[0].HasValueTypeConstraint && !method.TypeParameters[0].HasUnmanagedTypeConstraint && method.TypeParameters[0].ConstraintTypes.Length == 1 && SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options))).ToArray();
             if (methods != null && methods.Any(method => method.Arity == 0) && methods.Any(method => method.Arity == 1))
                 result.Add("CanReadJsonTimeZoneInfo");

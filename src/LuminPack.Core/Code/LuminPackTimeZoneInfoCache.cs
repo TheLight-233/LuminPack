@@ -170,6 +170,26 @@ public static class LuminPackTimeZoneInfoCache
         writer.WriteTimeZoneText<TOptions>(text, marker);
     }
 
+    /// <summary>Selects an existing catalog identifier only when it can match the fixed-width prefix.</summary>
+    /// <typeparam name="TOptions">The stateless binary profile.</typeparam>
+    /// <param name="reader">The input state positioned at the identifier.</param>
+    /// <param name="current">The zone already stored by the caller.</param>
+    /// <returns>A string candidate whose full content remains checked by the selected codec.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static string GetCatalogIdentifierSeed<TOptions>(scoped ref LuminPackReader reader, TimeZoneInfo? current)
+        where TOptions : struct, ILuminPackOptions
+    {
+        TimeZoneInfo utc = TimeZoneInfo.Utc;
+        if (current is null || ReferenceEquals(utc, current) ||
+            (typeof(TOptions) != typeof(LuminPackUtf16LengthOptions) && typeof(TOptions) != typeof(LuminPackDefaultOptions)))
+            return utc.Id;
+        string fallback = utc.Id;
+        if (!reader.TryPeekCharacterCount<char>(out int length) || length == fallback.Length)
+            return fallback;
+        string id = current.Id;
+        return length == id.Length ? id : fallback;
+    }
+
     /// <summary>Selects a reuse hint from a complete string-length prefix without changing the input cursor.</summary>
     /// <typeparam name="TOptions">The stateless binary profile.</typeparam>
     /// <param name="reader">The input state positioned at the snapshot string.</param>
