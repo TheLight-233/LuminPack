@@ -205,7 +205,11 @@ internal struct LuminPackVersionRegistry
             for (int ordinal = _count - 1; ordinal >= end; ordinal--)
                 Remove(_index, _entries![ordinal].Schema, ordinal);
         }
-        Array.Clear(_entries!, count, _count - count);
+        int removed = _count - count;
+        if (removed == 1)
+            _entries![count] = default;
+        else
+            Array.Clear(_entries!, count, removed);
         _count = count;
         if (_lastWriterMatch > count)
             _lastWriterMatch = 0;
