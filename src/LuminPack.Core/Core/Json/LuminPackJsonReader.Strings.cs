@@ -1522,13 +1522,12 @@ namespace LuminPack.Core
                 var tinyAscii = StringSerializer.ReadTinyAsciiString(ref MemoryMarshal.GetReference(utf8), utf8.Length);
                 if (tinyAscii is not null)
                     return tinyAscii;
-                return DecodeTinyNonAscii(utf8);
+                return DecodeShortUtf8(utf8);
             }
             if ((uint)(utf8.Length - 17) <= 15)
             {
                 var ascii = global::LuminPack.Internal.ShortAsciiTranscoder.TryDecodeMedium(ref MemoryMarshal.GetReference(utf8), utf8.Length);
-                if (ascii is not null)
-                    return ascii;
+                return ascii ?? DecodeShortUtf8(utf8);
             }
 
 #endif
@@ -1538,23 +1537,22 @@ namespace LuminPack.Core
                 if (ascii is not null)
                     return ascii;
 #if NET8_0_OR_GREATER
-                if (utf8.Length == 4)
-                    return DecodeTinyNonAscii(utf8);
+                return DecodeShortUtf8(utf8);
 #endif
             }
             return Encoding.UTF8.GetString(utf8);
         }
 
 #if NET8_0_OR_GREATER
-        /// <summary>Materializes a one-to-four-byte token without a separate character count.</summary>
+        /// <summary>Materializes a token of at most 32 bytes without a separate character count.</summary>
         /// <param name="utf8">The complete bounded token.</param>
         /// <returns>The decoded token with the platform's UTF-8 replacement behavior.</returns>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static string DecodeTinyNonAscii(ReadOnlySpan<byte> utf8)
+        private static string DecodeShortUtf8(ReadOnlySpan<byte> utf8)
         {
-            // UTF-8 replacement writes one character per invalid sequence, so four bytes can
-            // produce at most four UTF-16 code units, including supplementary scalars.
-            Span<char> chars = stackalloc char[4];
+            // The platform decoder produces at most one UTF-16 code unit per input byte,
+            // including the single-character replacement for an invalid sequence.
+            Span<char> chars = stackalloc char[32];
             int written = Encoding.UTF8.GetChars(utf8, chars);
             return written == 1 ? char.ToString(chars[0]) : new string(chars.Slice(0, written));
         }
