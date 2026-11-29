@@ -1212,6 +1212,13 @@ internal static class EnumerableOwnerTemplate
                     }
                     if (linkedListReuse)
                         LinkedListOwnerFile.SelectJsonReuse(context);
+                    bool retainedWrapperStrings = context.Supports("ReadOnlyCollectionJsonStringSeed");
+                    if (retainedWrapperStrings)
+                    {
+                        w.Line("if (value is not null && (typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackDefaultOptions) ||");
+                        w.Line("    typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf16LengthOptions)) && TryReadRetainedStrings<TLuminProfile>(ref reader, ref value))");
+                        w.Indented(() => w.Line("return;"));
+                    }
                     if (spec.JsonBefore != null)
                         spec.JsonBefore(context);
                     else
@@ -1239,6 +1246,29 @@ internal static class EnumerableOwnerTemplate
                     spec.JsonAfter?.Invoke(context);
                     w.Close();
                     w.Blank();
+                    if (retainedWrapperStrings)
+                    {
+                        w.Line(w.MethodImpl("NoInlining"));
+                        w.Line("private static bool TryReadRetainedStrings<TLuminProfile>(scoped ref " + jsonReader + " reader, scoped ref " + sequence + " value)");
+                        w.Line("    where TLuminProfile : struct, " + options);
+                        w.Open();
+                        w.Line("if (value.GetType() != typeof(" + sequence + ")) return false;");
+                        w.Line("var storage = global::LuminPack.Code.LuminPackCollectionAccess.GetSequenceStorage<string>(value);");
+                        w.Line("global::System.ReadOnlySpan<string> previous = storage is string[] array ? array :");
+                        w.Line("    storage is global::System.Collections.Generic.List<string> list ? global::LuminPack.Code.LuminPackMarshal.GetListSpan(list) : default;");
+                        w.Line("if (previous.IsEmpty) return false;");
+                        spec.JsonBefore!(context);
+                        ReadJsonItems(() =>
+                        {
+                            // A first mismatch drops the suffix seeds to avoid comparing every item of a replaced collection.
+                            w.Line("if (staged.Count == 0 && !object.ReferenceEquals(item, previous[0])) previous = default;");
+                            AppendJsonItem();
+                        }, false, "staged.Count < previous.Length ? previous[staged.Count] : default!");
+                        spec.JsonAfter!(context);
+                        w.Line("return true;");
+                        w.Close();
+                        w.Blank();
+                    }
                     if (linkedListReuse)
                         LinkedListOwnerFile.ReadExistingJson(context, jsonReader, options,
                             (append, seed) => ReadJsonItems(append, false, seed));

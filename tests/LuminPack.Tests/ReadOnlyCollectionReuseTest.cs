@@ -2,16 +2,47 @@
 using System.Buffers.Binary;
 using System.Collections.ObjectModel;
 using System.Runtime.InteropServices;
+using System.Text;
 using LuminPack;
 using LuminPack.Code;
 using LuminPack.Core;
+using LuminPack.Option;
 using Xunit;
 
 namespace LuminPackUnitTest;
 
-/// <summary>Checks the publication and fallback rules of array-backed binary wrapper reuse.</summary>
+/// <summary>Checks the publication and fallback rules of read-only wrapper reuse.</summary>
 public sealed class ReadOnlyCollectionReuseTest
 {
+#if NET8_0_OR_GREATER && !LUMINPACK_TEST_NETSTANDARD_CORE
+    /// <summary>Reuses matching string references in an independently backed JSON result.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void JsonStringReuseKeepsIndependentBacking(bool arrayBacked)
+    {
+        string first = new('a', 12);
+        string second = new('b', 12);
+        string third = new('c', 12);
+        IList<string> backing = arrayBacked ? new[] { first, second, third } : new List<string> { first, second, third };
+        var prior = new ReadOnlyCollection<string>(backing);
+        var target = prior;
+        byte[] json = Encoding.Unicode.GetBytes("[\"aaaaaaaaaaaa\",\"changed\",\"cccccccccccc\"]");
+
+        Assert.Equal(json.Length, LuminPackSerializer.DeserializeJson<ReadOnlyCollection<string>, LuminPackUtf16LengthOptions>(json, ref target));
+        Assert.NotSame(prior, target);
+        Assert.Equal(new[] { first, "changed", third }, target.ToArray());
+        Assert.Equal(new[] { first, second, third }, prior.ToArray());
+        if (LuminPackCollectionAccess.GetSequenceStorage(prior) is not null)
+        {
+            Assert.Same(first, target[0]);
+            Assert.Same(third, target[2]);
+        }
+        backing[0] = "changed original";
+        Assert.Equal(first, target[0]);
+    }
+#endif
+
     /// <summary>Refills an eligible wrapper only after the complete raw payload has been checked.</summary>
     [Fact]
     public void ExactArrayWrapperRefillsACompletePayload()

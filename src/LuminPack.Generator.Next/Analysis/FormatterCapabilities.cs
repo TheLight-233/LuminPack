@@ -96,6 +96,9 @@ internal static class FormatterCapabilities
                 FormatterRuntimeTraits.HasSequenceStorage(compilation))
             {
                 result.Add("WrapperJsonStorage");
+                if (definition == "System.Collections.ObjectModel.ReadOnlyCollection" && modern && !unity &&
+                    element.SpecialType == SpecialType.System_String)
+                    result.Add("ReadOnlyCollectionJsonStringSeed");
                 if (FormatterConcurrentTraits.HasBinaryRawPairWriter(compilation))
                     result.Add("WrapperArrayWrite");
             }
