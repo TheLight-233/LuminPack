@@ -208,13 +208,18 @@ namespace System.Runtime.CompilerServices
                 ? streamLimit.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 : "LuminPackSerializer.FormatterDispatch.LuminPackInputLimit<" + type + ">()");
         }
-        if (text.IndexOf("%LIMIT%", StringComparison.Ordinal) < 0)
+        if (text.IndexOf("%LIMIT", StringComparison.Ordinal) < 0)
             return text;
-        if (root.Owner != null)
-            return text.Replace("%LIMIT%", "LuminPackSerializer.FormatterDispatch.LuminPackInputLimit<" + type + ">()");
-        if (root.Limit is not { } limit)
-            return string.Join("\n", text.Split('\n').Where(line => line.IndexOf("%LIMIT%", StringComparison.Ordinal) < 0));
-        return text.Replace("%LIMIT%", limit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        string? limit = root.Owner != null
+            ? "LuminPackSerializer.FormatterDispatch.LuminPackInputLimit<" + type + ">()"
+            : root.Limit?.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (limit == null)
+        {
+            // A transcoder still needs an input limit argument when the standalone checks are omitted.
+            return string.Join("\n", text.Split('\n').Where(line => line.IndexOf("%LIMIT%", StringComparison.Ordinal) < 0))
+                .Replace("%LIMIT_VALUE%", "int.MaxValue");
+        }
+        return text.Replace("%LIMIT%", limit).Replace("%LIMIT_VALUE%", limit);
     }
 
     /// <summary>Writes an interceptor with the facade signature and its root invocation.</summary>
@@ -1134,7 +1139,7 @@ namespace System.Runtime.CompilerServices
                         byte[]? rented = null;
                         try
                         {
-                            int written = TranscodeJsonUtf8(buffer, %LIMIT%, out rented);
+                            int written = TranscodeJsonUtf8(buffer, %LIMIT_VALUE%, out rented);
                             return ReadBytes(rented.AsSpan(0, written), ref value);
                         }
                         finally

@@ -249,6 +249,7 @@ internal static partial class Program
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Text;
 using LuminPack;
 using LuminPack.Attribute;
 using LuminPack.Code;
@@ -290,6 +291,10 @@ public sealed class ExternalShape : IShape { public int Number; }
 public sealed class PublishedTrustedFlag { public bool Flag; }
 [LuminPackable, LuminPackOption(UntrustedData = false)]
 public sealed class PublishedTrustedFlagHolder { public PublishedTrustedFlag Child; public bool Flag; }
+[LuminPackable, LuminPackOption(UntrustedData = false)]
+public sealed class TrustedJsonText { public string Text; }
+[LuminPackable, LuminPackOption(MaxInputBytes = 2048)]
+public sealed class LimitedJsonText { public string Text; }
 [LuminPackable]
 public sealed partial class ConcurrentRecord
 {
@@ -309,6 +314,7 @@ public static class PublicationFixture
         Profile<LuminPackUtf16LengthOptions>(); Profile<LuminPackUtf16TokenOptions>(); Profile<LuminPackUtf16VarIntOptions>();
         CheckAllocatingEntries();
         CheckConcurrentCollections();
+        CheckJsonCharacterInput();
         var ordinary = new Ordinary { Number = 7, Name = "value", Values = new[] { 1, 2 }, Items = new List<int> { 3, 4 }, Longs = new List<long> { 5 }, @event = 42 };
         byte[] bytes = LuminPackSerializer.Serialize(ordinary);
         Ordinary read = null;
@@ -378,6 +384,26 @@ public static class PublicationFixture
         byte[] holderBytes = LuminPackSerializer.Serialize(flags);
         Check(LuminPackSerializer.Deserialize(holderBytes, ref holderRead) == holderBytes.Length && holderRead.Child.Flag && holderRead.Flag);
         return s_checks;
+    }
+
+    private static void CheckJsonCharacterInput()
+    {
+        string text = new string('\u00e9', 1025);
+        string json = "{\"Text\":\"" + text + "\"}";
+        var fresh = LuminPackSerializer.DeserializeJson<TrustedJsonText, LuminPackUtf8LengthOptions>(json);
+        Check(fresh.Text == text);
+        var existing = new TrustedJsonText();
+        var target = existing;
+        int consumed = LuminPackSerializer.DeserializeJson<TrustedJsonText, LuminPackUtf8LengthOptions>(json.AsSpan(), ref target);
+        Check(ReferenceEquals(existing, target) && target.Text == text && consumed == Encoding.UTF8.GetByteCount(json));
+
+        string allowed = new string('a', 1025);
+        var bounded = LuminPackSerializer.DeserializeJson<LimitedJsonText, LuminPackUtf8LengthOptions>("{\"Text\":\"" + allowed + "\"}");
+        Check(bounded.Text == allowed);
+        bool rejected = false;
+        try { LuminPackSerializer.DeserializeJson<LimitedJsonText, LuminPackUtf8LengthOptions>(json, ref bounded); }
+        catch (System.IO.InvalidDataException) { rejected = true; }
+        Check(rejected && bounded.Text == allowed);
     }
 
     private static void CheckAllocatingEntries()

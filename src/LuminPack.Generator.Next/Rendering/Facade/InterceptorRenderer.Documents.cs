@@ -148,7 +148,7 @@ internal static partial class InterceptorRenderer
         /// <returns>The generic entry method name.</returns>
         internal string Entry(SerializerApi api, bool writes, RootEntry root, string body)
         {
-            bool checksInput = body.IndexOf("%LIMIT%", StringComparison.Ordinal) >= 0;
+            bool checksInput = body.IndexOf("%LIMIT", StringComparison.Ordinal) >= 0;
             var key = (api, body, checksInput && root.Owner != null, checksInput && root.Owner == null ? root.Limit : null);
             if (_entries.TryGetValue(key, out string name))
                 return name;
