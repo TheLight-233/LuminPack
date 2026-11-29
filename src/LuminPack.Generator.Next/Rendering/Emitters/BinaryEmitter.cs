@@ -1316,8 +1316,12 @@ internal static partial class BinaryEmitter
         // A version-tolerant read commits through the receiver it captured before the commit, which an aliased member may
         // replace in the destination; the original raised the after-read callbacks on that receiver.
         bool captured = model.Version != null && body.Any(line => line.StartsWith("var completedInstance = ", StringComparison.Ordinal));
+        string receiver = captured ? "completedInstance" : "value";
+        // Positional fields can change the destination through an alias. Send completion to the instance that was filled.
+        if (!model.IsStruct && model.Version == null && !model.TrackReferences && model.SequenceBase == null)
+            receiver = ReadInstanceName(model);
         foreach (string line in model.ReadAfter)
-            result.Add(captured ? CallbackReceiver(line, "completedInstance") : line);
+            result.Add(CallbackReceiver(line, receiver));
         return result;
     }
 
@@ -3163,14 +3167,19 @@ internal static partial class BinaryEmitter
         body.Add("}");
     }
 
+    /// <summary>Gets the name of the instance local in the generated positional read body.</summary>
+    /// <param name="model">The normalized model for this contract.</param>
+    /// <returns>The local that holds the receiving instance.</returns>
+    private static string ReadInstanceName(PayloadRenderModel model) => model.BooleanCollection && !model.Trusted ? "lp0_v2" : "instance";
+
     /// <summary>Gives both checked framing bodies the same instance local before sharing their statements.</summary>
     /// <param name="body">The statements in the generated operation body.</param>
     /// <param name="model">The normalized model for this contract.</param>
     private static void RenameCheckedReadInstance(List<string> body, PayloadRenderModel model)
     {
-        if (!model.BooleanCollection || model.Trusted)
+        string name = ReadInstanceName(model);
+        if (name == "instance")
             return;
-        const string name = "lp0_v2";
         var pattern = new System.Text.RegularExpressions.Regex(@"\binstance\b");
         for (int index = 0; index < body.Count; index++)
             body[index] = pattern.Replace(body[index], name);

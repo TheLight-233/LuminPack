@@ -86,6 +86,20 @@ public class NinoCallbackRegressionTest
         Assert.Equal(new[] { "Constructed static read", "Constructed read old", "Constructed read done encoded" }, TakeLog());
     }
 
+    /// <summary>Invokes the completion callback on the filled instance if a recursive field aliases the target slot.</summary>
+    [Fact]
+    public void PositionalReadCompletesOnTheInstanceItFilled()
+    {
+        byte[] bytes = LuminPackSerializer.Serialize(new CallbackSelfSlot { Tail = 73 });
+        var existing = new CallbackSelfSlot { Tail = 3 };
+        existing.Next = existing;
+
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes.AsSpan(), ref existing.Next));
+        Assert.Null(existing.Next);
+        Assert.Equal(73, existing.Tail);
+        Assert.Equal(new[] { "Self slot read 3", "Self slot read done 73" }, TakeLog());
+    }
+
     /// <summary>Seeds a mirrored managed struct member and retains the list seen by its read callback.</summary>
     [Fact]
     public void ManagedStructPropertyReusesItsMembers()
@@ -162,6 +176,25 @@ public class NinoCallbackRegressionTest
         string[] result = entries.ToArray();
         entries.Clear();
         return result;
+    }
+
+    /// <summary>Lets a nested storage field alias the instance that owns it.</summary>
+    [LuminPackable]
+    public sealed partial class CallbackSelfSlot
+    {
+        /// <summary>The potentially self-referencing destination slot.</summary>
+        public CallbackSelfSlot? Next;
+
+        /// <summary>The scalar following the recursive member.</summary>
+        public int Tail;
+
+        /// <summary>Observes the original scalar on the selected receiver.</summary>
+        [LuminPackOnDeserializing]
+        public void BeforeRead() => AddLog("Self slot read " + Tail);
+
+        /// <summary>Observes the new scalar after the recursive slot was cleared.</summary>
+        [LuminPackOnDeserialized]
+        public void AfterRead() => AddLog("Self slot read done " + Tail);
     }
 
     [LuminPackable]
