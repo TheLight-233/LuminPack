@@ -131,7 +131,8 @@ namespace LuminPack.Option
             {
                 var small = _small ??= new ReferenceSlot[SmallReferences];
                 int count = (int)_nextId;
-                for (int i = 0; i < small.Length && i < count; i++)
+                int limit = Math.Min(small.Length, count);
+                for (int i = 0; i < limit; i++)
                     if (ReferenceEquals(small[i].Value, value))
                         return ~i;
                 if ((uint)count < (uint)small.Length)
