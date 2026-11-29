@@ -176,16 +176,20 @@ public static class LuminPackKnownFormatters
     /// <param name="value">The destination value.</param>
     private static void ReadValue<T>(ref LuminPackReader reader, ref T value) where T : unmanaged => reader.Read(ref value);
 
-    /// <summary>Reads an already selected JSON string or null token.</summary>
+    /// <summary>Reads a JSON string or null using the registered document profile.</summary>
     /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
     /// <param name="reader">The advancing JSON reader.</param>
     /// <param name="value">The destination string, which may be reused.</param>
     private static void ReadString<TOptions>(ref LuminPackJsonReader reader, ref string? value)
         where TOptions : struct, ILuminPackOptions
     {
+        if (reader.CurrentTokenType == LuminPackJsonReader.JsonTokenType.None && !reader.Read<TOptions>())
+            LuminPackExceptionHelper.ThrowFormatException("JSON input does not contain a value.");
+
         if (reader.CurrentTokenType == LuminPackJsonReader.JsonTokenType.Null)
         {
             value = null;
+            reader.CompleteValue();
             return;
         }
 
