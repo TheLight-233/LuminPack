@@ -69,6 +69,22 @@ internal static class UriOwnerFile
         w.Line("return;");
         w.Close();
         w.Blank();
-        w.Line("value = new global::System.Uri(reader.Read<string, " + context.Profile + ">() ?? string.Empty, global::System.UriKind.RelativeOrAbsolute);");
+        const string options = "global::LuminPack.Option.";
+        w.Line("string text;");
+        w.Line("if ((typeof(" + context.Profile + ") == typeof(" + options + "LuminPackUtf16LengthOptions) ||");
+        w.Line("    typeof(" + context.Profile + ") == typeof(" + options + "LuminPackDefaultOptions)) &&");
+        w.Line("    value?.GetType() == typeof(global::System.Uri) && reader.CurrentTokenType == " +
+            context.JsonReader + ".JsonTokenType.String)");
+        w.Indented(() => w.Line("text = ReadRetainedUriText(ref reader, value.OriginalString);"));
+        w.Line("else");
+        w.Indented(() => w.Line("text = reader.Read<string, " + context.Profile + ">() ?? string.Empty;"));
+        w.Line("value = new global::System.Uri(text, global::System.UriKind.RelativeOrAbsolute);");
+        w.Blank();
+        w.Line(w.MethodImpl("NoInlining"));
+        w.Line("static string ReadRetainedUriText(scoped ref " + context.JsonReader + " reader, string text)");
+        w.Open();
+        w.Line("reader.Read<" + context.Profile + ">(ref text);");
+        w.Line("return text;");
+        w.Close();
     }
 }
