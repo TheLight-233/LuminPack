@@ -47,12 +47,27 @@ internal static partial class Program
                 .Select(static file => file.SourceText.ToString()));
             if (!generated.Contains("LuminInputReads_", StringComparison.Ordinal))
                 return LuminPackExceptionHelper.ThrowInvalidOperation("The fixture did not exercise a root-owned checked copy.");
-            string versionWrite = driver.GetRunResult().Results.Single().GeneratedSources.Single(file =>
+            string versioned = driver.GetRunResult().Results.Single().GeneratedSources.Single(file =>
                 file.HintName == BinaryFolder + "LuminPackGen.VersionedRuns.g.cs").SourceText.ToString();
-            RequireIncremental(versionWrite.Contains(".ByteOffset(", StringComparison.Ordinal) &&
-                versionWrite.Contains(".SizeOf<global::System.IntPtr>() == 8", StringComparison.Ordinal) &&
-                versionWrite.Contains(".WriteReservedBlock(", StringComparison.Ordinal) &&
-                versionWrite.Contains(".CompleteVersionLength(", StringComparison.Ordinal), "Versioned runs must retain guarded stores across variable slots.");
+            int descriptors = versioned.IndexOf("writer.WriteVersionRecord<", StringComparison.Ordinal);
+            int firstCapacity = versioned.IndexOf("writer.EnsureAdditionalCapacity(8);", StringComparison.Ordinal);
+            int firstStore = versioned.IndexOf("WriteMemberFirst(ref writer, value.First);", StringComparison.Ordinal);
+            int reserveLength = versioned.IndexOf("writer.ReserveVersionLength();", StringComparison.Ordinal);
+            int variableStore = versioned.IndexOf("WriteMemberItems(ref writer, value.Items);", StringComparison.Ordinal);
+            int completeLength = versioned.IndexOf("writer.CompleteVersionLength(length);", StringComparison.Ordinal);
+            int lastCapacity = versioned.IndexOf("writer.EnsureAdditionalCapacity(9);", StringComparison.Ordinal);
+            int lastStore = versioned.IndexOf("WriteMemberLast(ref writer, value.Last);", StringComparison.Ordinal);
+            RequireIncremental(descriptors >= 0 && versioned.Contains("Version_global_VersionedRuns.Descriptors", StringComparison.Ordinal) &&
+                descriptors < firstCapacity && firstCapacity < firstStore && firstStore < reserveLength && reserveLength < variableStore &&
+                variableStore < completeLength && completeLength < lastCapacity && lastCapacity < lastStore,
+                "Versioned writes must emit descriptors, reserve both fixed runs, and backpatch the variable field length.");
+
+            int enterField = versioned.IndexOf("reader.EnterVersionField()", StringComparison.Ordinal);
+            int validateField = versioned.IndexOf("reader.ValidateVersionFieldEnd(scope);", StringComparison.Ordinal);
+            int exitField = versioned.IndexOf("reader.ExitVersionField(scope);", StringComparison.Ordinal);
+            RequireIncremental(versioned.Contains("reader.ReadVersionRecord<", StringComparison.Ordinal) && enterField >= 0 &&
+                enterField < validateField && validateField < exitField,
+                "Versioned reads must resolve descriptors and validate and restore the variable field scope.");
         }
         using var image = new MemoryStream();
         var emitted = output.Emit(image);
@@ -100,6 +115,7 @@ internal static partial class Program
 
     private const string InputLimitFixture = """
         using System;
+        using System.Buffers.Binary;
         using System.Collections.Generic;
         using System.IO;
         using LuminPack;
@@ -455,7 +471,23 @@ internal static partial class Program
                     LuminPackSerializer.Serialize(new VersionedVolatile { First = 37, Middle = 41, Last = 43 }));
                 if (snapshot.First != 37 || snapshot.Middle != 41 || snapshot.Last != 43)
                     throw new Exception("The versioned volatile member lost its scalar snapshot.");
-                return 2;
+                byte[] nullRecord = LuminPackSerializer.Serialize<VersionedRuns>(null);
+                if (nullRecord.Length != 1 || nullRecord[0] != 255 || LuminPackSerializer.Deserialize<VersionedRuns>(nullRecord) != null)
+                    throw new Exception("The versioned null record changed.");
+
+                // The full header holds the marker, form, field count, schema hash and one descriptor per field.
+                const int fieldCount = 5;
+                int lengthOffset = 3 + sizeof(ulong) + fieldCount * sizeof(ulong) + 2 * sizeof(int);
+                if (versioned[2] != fieldCount || BinaryPrimitives.ReadInt32LittleEndian(versioned.AsSpan(lengthOffset)) != sizeof(int) * (runs.Items.Length + 1))
+                    throw new Exception("The variable member lost its exact encoded length.");
+                BinaryPrimitives.WriteInt32LittleEndian(versioned.AsSpan(lengthOffset), int.MaxValue);
+                bool rejected = false;
+                try { LuminPackSerializer.Deserialize(versioned, ref retained); }
+                catch (FormatException error) when (error.Message == "Version-tolerant payload exceeds the input.") { rejected = true; }
+                if (!rejected || !ReferenceEquals(prior, retained) || retained.First != 7 || retained.Second != 19 ||
+                    retained.Items[^1] != 31 || retained.Flag != 3 || retained.Last != 29)
+                    throw new Exception("An oversized version field was accepted or changed the existing value.");
+                return 5;
             }
 
             private static int CheckAdditionalRoots()
