@@ -87,7 +87,15 @@ namespace LuminPack.Core
                 if (Unsafe.SizeOf<TCodeUnit>() == 1)
                 {
                     var utf8 = ReadSelectedStringUtf8<TOptions>(true);
-#if !NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER
+                    if (typeof(TOptions) == typeof(LuminPackUtf8LengthOptions) &&
+                        (typeof(T) == typeof(DateTime) || typeof(T) == typeof(DateTimeOffset)) &&
+                        TryParseCanonicalTimestamp(utf8, out T timestamp))
+                    {
+                        CompleteValue();
+                        return timestamp;
+                    }
+#else
                     const int DashedGuidLength = 36;
                     if (typeof(T) == typeof(Guid) && utf8.Length == DashedGuidLength &&
                         Utf8Parser.TryParse(utf8, out Guid guid, out int consumed) && consumed == utf8.Length)
@@ -163,7 +171,39 @@ namespace LuminPack.Core
             Span<byte> bytes = stackalloc byte[width];
             if (Ascii.FromUtf16(text, bytes, out _) != OperationStatus.Done)
                 return false;
+            return TryParseCanonicalTimestampBytes(bytes, utc, out value);
+        }
 
+        /// <summary>Checks a complete UTF-8 round-trip timestamp before bypassing general parsing.</summary>
+        /// <typeparam name="T">The requested timestamp type.</typeparam>
+        /// <param name="text">The validated, complete byte token.</param>
+        /// <param name="value">The parsed value when the exact format is recognized.</param>
+        /// <returns>Whether the complete token matched the invariant timestamp form.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool TryParseCanonicalTimestamp<T>(scoped ReadOnlySpan<byte> text, out T value) where T : struct
+        {
+            bool utc = typeof(T) == typeof(DateTime);
+            int width = utc ? 28 : 33;
+            if (text.Length != width || (utc ? text[27] != 'Z' : text[27] is not ((byte)'+' or (byte)'-')) ||
+                !ReferenceEquals(CultureInfo.CurrentCulture, CultureInfo.InvariantCulture))
+            {
+                value = default;
+                return false;
+            }
+            return TryParseCanonicalTimestampBytes(text, utc, out value);
+        }
+
+        /// <summary>Parses an exact complete round-trip timestamp through the framework byte parser.</summary>
+        /// <typeparam name="T">The requested timestamp type.</typeparam>
+        /// <param name="bytes">The token with verified UTC or offset width and marker.</param>
+        /// <param name="utc">Whether the requested result is UTC DateTime.</param>
+        /// <param name="value">The parsed timestamp.</param>
+        /// <returns>Whether the parser consumed the whole token.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool TryParseCanonicalTimestampBytes<T>(scoped ReadOnlySpan<byte> bytes, bool utc, out T value) where T : struct
+        {
+            value = default;
+            int width = bytes.Length;
             if (utc)
             {
                 if (!Utf8Parser.TryParse(bytes, out DateTime time, out int consumed, 'O') || consumed != width ||
