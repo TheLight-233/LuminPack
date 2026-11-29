@@ -31,9 +31,14 @@ namespace LuminPack.Core
                 {
                     if (head == ']')
                         return 0;
-                    if (((uint)(head - '0') <= 9u || head == '-') &&
-                        TryCountPlainIntegerArray(default(TOptions).JsonByteCount(1), out count, out next))
-                        return count;
+                    if ((uint)(head - '0') <= 9u || head == '-')
+                    {
+                        bool complete = default(TOptions).JsonByteCount(1) == 1
+                            ? TryCountPlainIntegerArray<byte>(out count, out next)
+                            : TryCountPlainIntegerArray<char>(out count, out next);
+                        if (complete)
+                            return count;
+                    }
                 }
 #endif
                 var scan = this;
@@ -106,13 +111,15 @@ namespace LuminPack.Core
 
 #if NET8_0_OR_GREATER
         /// <summary>Counts a plain integer prefix without copying the reader.</summary>
-        /// <param name="step">The selected code-unit width.</param>
+        /// <typeparam name="TCodeUnit">The UTF-8 byte or UTF-16 character.</typeparam>
         /// <param name="count">The number of verified integer tokens.</param>
         /// <param name="next">The cursor just after the last verified integer.</param>
         /// <returns>Whether a closing bracket follows the verified prefix.</returns>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private readonly bool TryCountPlainIntegerArray(int step, out int count, out int next)
+        private readonly bool TryCountPlainIntegerArray<TCodeUnit>(out int count, out int next)
+            where TCodeUnit : unmanaged
         {
+            int step = Unsafe.SizeOf<TCodeUnit>();
             int position = Position;
             int limit = Buffer.Length - step;
             count = 0;
