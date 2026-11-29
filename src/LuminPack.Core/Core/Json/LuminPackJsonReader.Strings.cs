@@ -451,6 +451,13 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static System.Numerics.BigInteger ParseBigIntegerUtf8(ReadOnlySpan<byte> utf8)
         {
+#if NET10_0_OR_GREATER
+            // The Int64 path runs first. Int128 covers up to 39 digits plus a sign before widening is needed.
+            if ((uint)(utf8.Length - 19) <= 21 &&
+                Int128.TryParse(utf8, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out Int128 wide))
+                return wide;
+#endif
+
             char[]? rented = null;
             Span<char> text = utf8.Length <= 256 ? stackalloc char[256] : (rented = ArrayPool<char>.Shared.Rent(utf8.Length));
             try
