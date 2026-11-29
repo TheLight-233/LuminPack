@@ -184,6 +184,27 @@ public class NinoCallbackRegressionTest
         Assert.Equal(new[] { "Nested before 3", "Nested after 17" }, TakeLog());
     }
 
+    /// <summary>Reuses a pooled child when it is the only reference in a JSON struct.</summary>
+    [Fact]
+    public void ManagedJsonStructReusesItsPooledChild()
+    {
+        var source = new JsonPooledRecord(new CallbackPooled { Number = 41 }) { End = 43 };
+        string json = LuminPackSerializer.SerializeJson(source);
+        var child = new CallbackPooled { Number = -1 };
+        var existing = new JsonPooledRecord(child);
+        LuminPackSerializer.DeserializeJson(json, ref existing);
+        Assert.Same(child, existing.Child);
+        Assert.Equal(41, child.Number);
+        Assert.Equal(43, existing.End);
+        Assert.Empty(TakeLog());
+
+        var fresh = LuminPackSerializer.DeserializeJson<JsonPooledRecord>(json);
+        Assert.Equal(41, fresh.Child.Number);
+        Assert.Equal(43, fresh.End);
+        Assert.Equal(137, fresh.Constructed);
+        Assert.Equal(new[] { "Rented" }, TakeLog());
+    }
+
     /// <summary>Uses the member's compiled codec when reusing an ordinary managed struct.</summary>
     [Fact]
     public void ManagedStructReuseKeepsMemberStringProfiles()
@@ -505,6 +526,23 @@ public class NinoCallbackRegressionTest
         /// <summary>Records the newly decoded contents after refill.</summary>
         [LuminPackOnDeserialized]
         public void AfterRead() => AddLog("Nested after " + Items[0]);
+    }
+
+    /// <summary>Contains a pooled reference and an observed selected constructor.</summary>
+    [LuminPackable]
+    public partial struct JsonPooledRecord
+    {
+        public CallbackPooled Child { get; set; }
+        public int End;
+        [LuminPackIgnore] public int Constructed { get; }
+
+        [LuminPackConstructor]
+        public JsonPooledRecord(CallbackPooled child)
+        {
+            Child = child;
+            End = 0;
+            Constructed = 137;
+        }
     }
 
     /// <summary>Provides both direct and mirrored member scopes within a managed struct.</summary>
