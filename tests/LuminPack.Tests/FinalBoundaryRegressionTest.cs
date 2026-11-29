@@ -9,6 +9,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using LuminPack;
+using LuminPack.Attribute;
 using LuminPack.Option;
 using Xunit;
 
@@ -358,6 +359,23 @@ LuminPackSerializer.Deserialize<List<KeyValuePair<string, int>>, LuminPackUtf16L
         Assert.Equal(new Quaternion(1, 2, 3, 4), global::LuminPackUnitTest.ConcreteReads.ReadJson<Quaternion>(json, static (string concreteReadInput, ref Quaternion concreteReadTarget) => LuminPackSerializer.DeserializeJson(concreteReadInput, ref concreteReadTarget)));
     }
 
+    /// <summary>Checks that generated Quaternion reads apply the same custom name codec as the registered reader.</summary>
+    [Fact]
+    public void QuaternionUsesCustomPropertyNameCodec()
+    {
+        const string json = """{"quaterni\u006Fn-x":1,"Y":2,"Z":3,"W":4}""";
+        var expected = new Quaternion(1, 2, 3, 4);
+        Assert.Equal(expected, ReadRegistered<Quaternion>(json));
+        Assert.Equal(expected, LuminPackSerializer.DeserializeJson<Quaternion, StrictUtf16>(json));
+
+        var nested = LuminPackSerializer.DeserializeJson<QuaternionProfileModel, StrictUtf16>("{\"Rotation\":" + json + ",\"Tail\":9}");
+        Assert.Equal(expected, nested.Rotation);
+        Assert.Equal(9, nested.Tail);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static T ReadRegistered<T>(string text) => LuminPackSerializer.DeserializeJson<T, StrictUtf16>(text);
+    }
+
     /// <summary>Checks complete wrapper and shape grammar under strict UTF-16 profiles.</summary>
     [Fact]
     public void JsonBoundaryRepairsSupportStrictUtf16()
@@ -387,8 +405,11 @@ LuminPackSerializer.Deserialize<List<KeyValuePair<string, int>>, LuminPackUtf16L
     {
         /// <inheritdoc/>
         public TResult ReadJsonValue<TOperation, TResult>(scoped ref global::LuminPack.Core.LuminPackJsonReader reader)
-            where TOperation : struct, global::LuminPack.Option.ILuminPackJsonReadOperation<TResult> =>
-            default(global::LuminPack.Option.LuminPackUtf16LengthStrings).ReadJsonValue<TOperation, TResult>(ref reader);
+            where TOperation : struct, global::LuminPack.Option.ILuminPackJsonReadOperation<TResult>
+        {
+            TResult value = default(global::LuminPack.Option.LuminPackUtf16LengthStrings).ReadJsonValue<TOperation, TResult>(ref reader);
+            return value is string name && name == "quaternion-x" ? (TResult)(object)"X" : value;
+        }
 
         /// <inheritdoc/>
         public void WriteJsonValue<TOperation, TValue>(scoped ref global::LuminPack.Core.LuminPackJsonWriter writer, TValue value)
@@ -559,4 +580,15 @@ LuminPackSerializer.Deserialize<List<KeyValuePair<string, int>>, LuminPackUtf16L
         /// <param name="items">The element storage.</param>
         internal NonListStorage(T[] items) : base(new List<T>(items)) { }
     }
+}
+
+/// <summary>Exercises name decoding and a subsequent member after a generated Quaternion read.</summary>
+[LuminPackable]
+public partial class QuaternionProfileModel
+{
+    /// <summary>The rotation supplied through the custom JSON codec.</summary>
+    public Quaternion Rotation { get; set; }
+
+    /// <summary>A value read after the rotation has completed.</summary>
+    public int Tail { get; set; }
 }

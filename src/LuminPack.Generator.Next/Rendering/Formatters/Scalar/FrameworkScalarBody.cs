@@ -406,11 +406,35 @@ internal static class FrameworkScalarBody
     {
         writer.Line("reader.TryConsumeObjectStart<TLuminProfile>();");
         writer.Line("float x = 0, y = 0, z = 0, w = 0;");
+        // Custom profiles decode names through their string operation, as the registered reader does.
+        const string options = "global::LuminPack.Option.";
+        string[] standardProfiles =
+        {
+            options + "LuminPackDefaultOptions", options + "LuminPackUtf8LengthOptions", options + "LuminPackUtf16LengthOptions",
+            options + "LuminPackUtf8TokenOptions", options + "LuminPackUtf16TokenOptions",
+            options + "LuminPackUtf8VarIntOptions", options + "LuminPackUtf16VarIntOptions",
+            StrictLengthProfile("LuminPackUtf8LengthOptions"), StrictLengthProfile("LuminPackUtf16LengthOptions")
+        };
+
+        string StrictLengthProfile(string encoding) => options + "LuminPackOptions<" + options + encoding + ", " +
+            options + "LuminPackGeneralFormat, " + options + "LuminPackDefaultDepth, " + options + "LuminPackStrictJson>";
+
+        writer.Line("bool useSpanNames =");
+        for (int i = 0; i < standardProfiles.Length; i++)
+        {
+            string profile = standardProfiles[i];
+            writer.Line("    typeof(TLuminProfile) == typeof(" + profile + ") ||");
+            writer.Line("    typeof(TLuminProfile) == typeof(" + options + "LuminPackFixedOptions<" + profile + ">)" +
+                        (i + 1 == standardProfiles.Length ? ";" : " ||"));
+        }
+
         writer.Line("while (reader.Read<TLuminProfile>() && reader.CurrentTokenType != global::LuminPack.Core.LuminPackJsonReader.JsonTokenType.ObjectEnd)");
         writer.Line("{");
         writer.Line("if (reader.CurrentTokenType == global::LuminPack.Core.LuminPackJsonReader.JsonTokenType.String)");
         writer.Line("{");
         writer.Line("char propertyName;");
+        writer.Line("if (useSpanNames)");
+        writer.Line("{");
         writer.Line("if (default(TLuminProfile).JsonByteCount(1) == 1)");
         writer.Line("{");
         writer.Line("var name = reader.ReadStringUtf8<TLuminProfile>();");
@@ -422,6 +446,12 @@ internal static class FrameworkScalarBody
         writer.Line("propertyName = name.Length == 1 ? name[0] : default(char);");
         writer.Line("}");
         writer.Line("reader.CompleteValue();");
+        writer.Line("}");
+        writer.Line("else");
+        writer.Line("{");
+        writer.Line("string? name = reader.Read<string, TLuminProfile>();");
+        writer.Line("propertyName = name is { Length: 1 } ? name[0] : default(char);");
+        writer.Line("}");
         writer.Line("reader.Read<TLuminProfile>();");
         writer.Line("if (propertyName == 'X') x = reader.Read<float, TLuminProfile>();");
         writer.Line("else if (propertyName == 'Y') y = reader.Read<float, TLuminProfile>();");
