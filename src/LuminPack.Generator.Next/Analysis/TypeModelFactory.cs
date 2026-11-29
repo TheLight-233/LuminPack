@@ -485,11 +485,12 @@ internal static partial class TypeModelFactory
                     bool proven = !policy.TrackReferences && !versioned && !derived && !members.Any(member => member.Mirrored) &&
                         policy.Bound == null && Options.Net8 && Options.Unsafe && !Options.Unity && members.Length != 0 &&
                         members.Any(member => member is TextMember) && members.All(member => member is ScalarMember or TextMember);
+                    bool implicitConstruction = rent == null && HasImplicitInstanceConstruction(symbol);
                     return new RecordModel(identity, accessibility, members, policy, constraints, versioned,
                         fixedUnionCase: !versioned && members.All(member => member is ScalarMember) && IsFixedUnionCase(symbol),
                         derived, proven, !includeCollectionBase && !policy.TrackReferences && RecordWidthSupported(symbol),
                         // A pooled read rents its instance, so it never assigns a fresh result directly.
-                        rent == null && CanDeserializeDirectlyIntoFreshResult(symbol, members),
+                        implicitConstruction && members.Length != 0 && !members.Any(member => member.Mirrored),
                         mirror, mirrorFields, mirrorOffsets, mirrorLayout, version,
                         constructor, callbacks, rent, (mirror != null || versioned) ? CaptureMirrors(symbol, identity, issues) : Array.Empty<StorageMirrorModel>(),
                         // A declared depth limit counts nesting only on recursive records, including a trusted record read under
@@ -508,7 +509,8 @@ internal static partial class TypeModelFactory
                         rentByRef: rentByRef, referenceConstruction: rent == null && (policy.TrackReferences ||
                             versioned && constructor == null && callbacks is { ReadBefore.Length: > 0 })
                             ? ReferenceConstruction(symbol, identity.GlobalName) : null,
-                        requiredConstruction: RequiredInitialization(symbol, members, generatorType, rent != null, issues));
+                        requiredConstruction: RequiredInitialization(symbol, members, generatorType, rent != null, issues),
+                        implicitConstruction: implicitConstruction);
                 }
             }
         }
@@ -2070,16 +2072,11 @@ internal static partial class TypeModelFactory
                type.SpecialType == SpecialType.None && !type.IsTupleType && type.DeclaringSyntaxReferences.Length != 0 &&
                !type.IsGenericType && !IsPackable(type) && SelectedGeneration(type) != PayloadGeneration.Custom && Opaque(type) == null;
 
-        /// <summary>Whether JSON can assign a fresh instance directly instead of staging members in temporaries.</summary>
+        /// <summary>Checks whether allocating an instance follows only implicit construction.</summary>
         /// <param name="symbol">The record declaration.</param>
-        /// <param name="members">The serialized members.</param>
         /// <returns>Whether every level is a source class with an implicit parameterless constructor and no initializers.</returns>
-        private static bool CanDeserializeDirectlyIntoFreshResult(INamedTypeSymbol symbol, MemberModel[] members)
+        private static bool HasImplicitInstanceConstruction(INamedTypeSymbol symbol)
         {
-            // Omitted JSON members keep constructor and initializer values, so only public storage without either can
-            // take the fresh-result path. Versioned records keep the same rule: their layout mirror does not stage members.
-            if (members.Length == 0 || members.Any(member => member.Mirrored))
-                return false;
             for (var type = symbol; type != null && type.SpecialType != SpecialType.System_Object; type = type.BaseType)
             {
                 if (type.TypeKind != TypeKind.Class || type.DeclaringSyntaxReferences.Length == 0)

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using LuminPack.SourceGenerator.Next.Model;
 
 namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
@@ -14,15 +15,14 @@ internal sealed partial class PairedDictionaryContext
             DictionarySlotReuseEmitter.Emit(W, _set, model, "operationState", "value", "length", RawPairs, returnOnMatch: true);
         bool snapshotKeys = Key == "string" &&
             (Payload is { ReadBefore.Length: > 0 } or { ReadAfter.Length: > 0 } ||
-             (model?.Arguments[1].Payload ?? _set.FindFormatter(GenericFormatterReuse.Real(Value))?.Payload) is RecordModel
-                { Callbacks: { ReadBefore.Length: > 0 } or { ReadAfter.Length: > 0 } });
+             ReachesModeledReadCode(model?.Arguments[1]));
         bool useEnumeratedValue = Key == "string" && !snapshotKeys && Supports("EnumeratedStringKey");
         W.Line("var pairs = global::System.Buffers.ArrayPool<" + Pair + ">.Shared.Rent(length);");
         W.Line("try");
         W.Open();
         if (snapshotKeys)
         {
-            // A value callback may resize the dictionary. Seed keys in the existing lease before invoking any formatter.
+            // User read code can resize the dictionary. Seed keys in the existing lease before invoking any formatter.
             W.Line("int seedCount = 0;");
             W.Line("foreach (var priorPair in value)");
             W.Open();
@@ -71,5 +71,76 @@ internal sealed partial class PairedDictionaryContext
         W.Open();
         W.Line("global::System.Buffers.ArrayPool<" + Pair + ">.Shared.Return(pairs, global::System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<" + Pair + ">());");
         W.Close();
+    }
+
+    /// <summary>Checks modeled value reads for reachable callbacks and user construction.</summary>
+    /// <param name="value">The concrete formatter for the staged value.</param>
+    /// <returns>Whether the model can invoke user code while the dictionary is being reused.</returns>
+    private bool ReachesModeledReadCode(FormatterModel? value)
+    {
+        if (value?.Payload == null)
+            value = _set.FindFormatter(GenericFormatterReuse.Real(Value)) ?? value;
+        if (value is null)
+            return false;
+        var visited = new HashSet<TypeIdentity>();
+        return VisitFormatter(value);
+
+        bool VisitFormatter(FormatterModel formatter)
+        {
+            if (formatter.Definition == FormatterDefinitions.Registered || VisitPayload(formatter.Payload) ||
+                formatter.Definition == FormatterDefinitions.PayloadReference &&
+                    VisitPayload(_set.FindFormatter(formatter.Type)?.Payload))
+                return true;
+            foreach (FormatterModel argument in formatter.Arguments)
+                if (VisitFormatter(argument))
+                    return true;
+            return false;
+        }
+
+        bool VisitPayload(TypeModel? payload)
+        {
+            if (payload is null || !visited.Add(payload.Identity))
+                return false;
+            switch (payload)
+            {
+                case RecordModel record:
+                    if (!record.ImplicitConstruction || HasReadCallbacks(record.Callbacks) ||
+                        record.CollectionBase is { } collectionBase && VisitFormatter(collectionBase))
+                        return true;
+                    break;
+                case StructModel valueType:
+                    if ((valueType.Storage == StructStorage.ManagedRecord || valueType.Versioned) &&
+                        (valueType.Rent || valueType.Construction != null || HasReadCallbacks(valueType.SerializationCallbacks)))
+                        return true;
+                    break;
+                case UnionModel union:
+                    foreach (UnionCaseModel item in union.Cases)
+                        if (VisitPayload(item.Closed?.Payload ?? item.Model))
+                            return true;
+                    break;
+            }
+            foreach (MemberModel member in payload.Members)
+                if (VisitMember(member))
+                    return true;
+            return false;
+        }
+
+        bool VisitNamed(string type, TypeModel? payload) => payload != null ? VisitPayload(payload) :
+            _set.FindFormatter(type) is { } formatter && VisitFormatter(formatter);
+
+        bool VisitMember(MemberModel member) => member switch
+        {
+            PayloadMember payload => VisitNamed(payload.Type.GlobalName, payload.Nested),
+            CollectionMember collection => VisitNamed(collection.Element.GlobalName, collection.Nested) ||
+                collection.ForwardedElement != null && VisitMember(collection.ForwardedElement),
+            DictionaryMember dictionary => VisitNamed(dictionary.Key.GlobalName, null) ||
+                VisitNamed(dictionary.Value.GlobalName, dictionary.Nested) ||
+                dictionary.ForwardedValue != null && VisitMember(dictionary.ForwardedValue),
+            SpecialMember { Formatter: { } formatter } => VisitFormatter(formatter),
+            _ => false,
+        };
+
+        static bool HasReadCallbacks(CallbackModel? callbacks) =>
+            callbacks is { ReadBefore.Length: > 0 } or { ReadAfter.Length: > 0 };
     }
 }

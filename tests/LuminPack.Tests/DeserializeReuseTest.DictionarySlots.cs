@@ -261,6 +261,89 @@ LuminPackSerializer.Deserialize(bytes, ref map);
         Assert.Equal(22, replacement.Number);
         Assert.Equal(-2, originalSecond.Number);
     }
+
+    /// <summary>Checks that a list element read callback can resize the enclosing dictionary and replace a later value.</summary>
+    [Fact]
+    public void StringKeyDictionaryNestedCallbackCanReplaceLaterValue()
+    {
+        var first = new SlotNestedCallbackLeaf { Items = [new() { Number = -1 }] };
+        var second = new SlotNestedCallbackLeaf { Items = [new() { Number = -2 }] };
+        var replacement = new SlotNestedCallbackLeaf { Items = [new() { Number = -3 }] };
+        var backing = new Dictionary<string, SlotNestedCallbackLeaf> { ["first"] = first, ["second"] = second };
+        var original = new ReadOnlyDictionary<string, SlotNestedCallbackLeaf>(backing);
+        var target = original;
+        byte[] bytes = LuminPackSerializer.Serialize(new Dictionary<string, SlotNestedCallbackLeaf>
+        {
+            ["first"] = new() { Items = [new() { Number = 11 }] },
+            ["second"] = new() { Items = [new() { Number = 22 }] }
+        });
+        int callbacks = 0;
+        SlotCallbackLeaf.Reading = () =>
+        {
+            if (++callbacks != 1)
+                return;
+            backing.EnsureCapacity(2048);
+            backing["second"] = replacement;
+        };
+        try
+        {
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes.AsSpan(), ref target));
+        }
+        finally
+        {
+            SlotCallbackLeaf.Reading = null;
+        }
+        Assert.Equal(2, callbacks);
+        Assert.Same(original, target);
+        Assert.Same(first, backing["first"]);
+        Assert.Same(replacement, backing["second"]);
+        Assert.Equal(11, Assert.Single(first.Items!).Number);
+        Assert.Equal(22, Assert.Single(replacement.Items!).Number);
+        Assert.Equal(-2, Assert.Single(second.Items!).Number);
+    }
+
+    /// <summary>Checks a fresh value constructor can resize the target and replace a later existing value.</summary>
+    [Fact]
+    public void StringKeyDictionaryValueConstructionCanReplaceLaterValue()
+    {
+        var old = new SlotConstructorLeaf { Number = -2 };
+        var replacement = new SlotConstructorLeaf { Number = -3 };
+        var backing = new Dictionary<string, SlotConstructorLeaf?> { ["first"] = null, ["second"] = old };
+        var target = backing;
+        byte[] bytes = LuminPackSerializer.Serialize(new Dictionary<string, SlotConstructorLeaf?>
+        {
+            ["first"] = new() { Number = 11 },
+            ["second"] = new() { Number = 22 }
+        });
+        int constructors = 0;
+        SlotConstructorLeaf.Constructed = () =>
+        {
+            constructors++;
+            backing.EnsureCapacity(2048);
+            backing["second"] = replacement;
+        };
+        try
+        {
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes.AsSpan(), ref target));
+        }
+        finally
+        {
+            SlotConstructorLeaf.Constructed = null;
+        }
+        Assert.Equal(1, constructors);
+        Assert.Same(backing, target);
+        Assert.Equal(11, backing["first"]!.Number);
+        Assert.Same(replacement, backing["second"]);
+        Assert.Equal(22, replacement.Number);
+        Assert.Equal(-2, old.Number);
+    }
+
+    /// <summary>Provides a record with a read callback reachable only through a list member.</summary>
+    [LuminPackable]
+    public sealed class SlotNestedCallbackLeaf
+    {
+        public List<SlotCallbackLeaf>? Items;
+    }
 #endif
 
     /// <summary>Provides a flat named contract for the approved slot path.</summary>

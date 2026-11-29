@@ -385,6 +385,9 @@ internal sealed class RecordModel : TypeModel
     /// parameterless construction path at every level.</summary>
     internal readonly bool FreshResult;
 
+    /// <summary>Whether allocating this class has an implicit instance construction path without user initializers.</summary>
+    internal readonly bool ImplicitConstruction;
+
     /// <summary>The root-private layout mirror that auto-property and included non-public storage is reached through, or null
     /// when every serialized member is a publicly nameable field.</summary>
     internal readonly string? Mirror;
@@ -459,13 +462,15 @@ internal sealed class RecordModel : TypeModel
     /// <param name="referenceConstruction">Creates a shell to register before decoding its members.</param>
     /// <param name="collectionBase">The appended list record.</param>
     /// <param name="requiredConstruction">The required initialization facts.</param>
+    /// <param name="implicitConstruction">Whether fresh reads can allocate with implicit instance construction.</param>
     internal RecordModel(TypeIdentity identity, TypeAccessibility accessibility, MemberModel[] members, WirePolicy policy, string[] constraints,
         bool versioned, bool fixedUnionCase, bool derived, bool proven, bool recordWidth, bool freshResult, string? mirror,
         string[]? mirrorFields, int[]? mirrorOffsets, string? mirrorLayout, VersionSchemaModel? version,
         ConstructorModel? constructor = null, CallbackModel? callbacks = null, string? rent = null, StorageMirrorModel[]? mirrors = null,
         string? rejection = null, bool recursive = false, bool implicitPayload = false,
         string? sequenceBase = null, string? sequenceElement = null, bool scalarHeader = false, bool stringPairs = false, bool rentByRef = false,
-        string? referenceConstruction = null, FormatterModel? collectionBase = null, RequiredConstructionModel? requiredConstruction = null)
+        string? referenceConstruction = null, FormatterModel? collectionBase = null, RequiredConstructionModel? requiredConstruction = null,
+        bool implicitConstruction = false)
         : base(identity, accessibility, PayloadKind.Record, members, policy, constraints, requiredConstruction)
     {
         StringPairs = stringPairs;
@@ -485,6 +490,7 @@ internal sealed class RecordModel : TypeModel
         FixedUnionCase = fixedUnionCase;
         RecordWidth = recordWidth;
         FreshResult = freshResult;
+        ImplicitConstruction = implicitConstruction;
         Proven = proven;
         Derived = derived;
         Versioned = versioned;
@@ -500,6 +506,7 @@ internal sealed class RecordModel : TypeModel
         other is RecordModel record && base.Equals(other) && Mirrors.SequenceEqual(record.Mirrors) && Versioned == record.Versioned &&
         FixedUnionCase == record.FixedUnionCase && Derived == record.Derived && StringPairs == record.StringPairs &&
         Proven == record.Proven && RecordWidth == record.RecordWidth && FreshResult == record.FreshResult &&
+        ImplicitConstruction == record.ImplicitConstruction &&
         Mirror == record.Mirror && Rent == record.Rent && RentByRef == record.RentByRef && ReferenceConstruction == record.ReferenceConstruction && Rejection == record.Rejection && Recursive == record.Recursive && Implicit == record.Implicit &&
         SequenceBase == record.SequenceBase && SequenceElement == record.SequenceElement && ScalarHeader == record.ScalarHeader &&
         Equals(CollectionBase, record.CollectionBase) && Equals(Constructor, record.Constructor) &&
