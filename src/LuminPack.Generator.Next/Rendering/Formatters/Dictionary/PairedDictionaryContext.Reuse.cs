@@ -1,3 +1,5 @@
+using LuminPack.SourceGenerator.Next.Model;
+
 namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 internal sealed partial class PairedDictionaryContext
 {
@@ -7,15 +9,31 @@ internal sealed partial class PairedDictionaryContext
     /// <summary>Stages new entries while keeping the original dictionary and matching object values alive through decoding.</summary>
     internal void ReadExistingDictionary()
     {
-        if ((_contract ?? _set.FindFormatter(Dictionary)) is { } model)
+        var model = _contract ?? _set.FindFormatter(Dictionary);
+        if (model != null)
             DictionarySlotReuseEmitter.Emit(W, _set, model, "operationState", "value", "length", RawPairs, returnOnMatch: true);
+        bool snapshotKeys = Key == "string" &&
+            (Payload is { ReadBefore.Length: > 0 } or { ReadAfter.Length: > 0 } ||
+             (model?.Arguments[1].Payload ?? _set.FindFormatter(GenericFormatterReuse.Real(Value))?.Payload) is RecordModel
+                { Callbacks: { ReadBefore.Length: > 0 } or { ReadAfter.Length: > 0 } });
+        bool useEnumeratedValue = Key == "string" && !snapshotKeys && Supports("EnumeratedStringKey");
         W.Line("var pairs = global::System.Buffers.ArrayPool<" + Pair + ">.Shared.Rent(length);");
         W.Line("try");
         W.Open();
-        if (Key == "string")
+        if (snapshotKeys)
+        {
+            // A value callback may resize the dictionary. Seed keys in the existing lease before invoking any formatter.
+            W.Line("int seedCount = 0;");
+            W.Line("foreach (var priorPair in value)");
+            W.Open();
+            W.Line("pairs[seedCount++] = new " + Pair + "(priorPair.Key, default!);");
+            W.Line("if (seedCount == length) break;");
+            W.Close();
+        }
+        else if (Key == "string")
         {
             W.Line("var previous = value.GetEnumerator();");
-            if (Supports("EnumeratedStringKey"))
+            if (useEnumeratedValue)
                 W.Line("bool useEnumeratedValue = operationState.CanReuseEnumeratedStringKey<TLuminProfile>(value.Comparer);");
         }
 
@@ -23,11 +41,17 @@ internal sealed partial class PairedDictionaryContext
         W.Line("int index = 0;");
         W.Line("do");
         W.Open();
-        if (Key == "string")
+        if (snapshotKeys)
+            W.Line("string key = index < seedCount ? pairs[index].Key : default!;");
+        else if (Key == "string")
+        {
             W.Line("var prior = previous.MoveNext() ? previous.Current : default;");
-        W.Line(Key == "string" ? "string key = prior.Key;" : Key + " key = default!;");
+            W.Line("string key = prior.Key;");
+        }
+        else
+            W.Line(Key + " key = default!;");
         ReadMember(Key, "key");
-        W.Line(Value + " item = " + (Key == "string" && Supports("EnumeratedStringKey") ? "useEnumeratedValue && key is not null && global::System.Object.ReferenceEquals(key, prior.Key) ? prior.Value : " : "") + (ValueKey ? "" : "key is not null && ") + "value.TryGetValue(key, out var existing) ? existing : default!;");
+        W.Line(Value + " item = " + (useEnumeratedValue ? "useEnumeratedValue && key is not null && global::System.Object.ReferenceEquals(key, prior.Key) ? prior.Value : " : "") + (ValueKey ? "" : "key is not null && ") + "value.TryGetValue(key, out var existing) ? existing : default!;");
         ReadMember(Value, "item");
         W.Line(Memory + ".Add(ref firstPair, (nint)(uint)index) = new " + Pair + "(key!, item);");
         W.Close();

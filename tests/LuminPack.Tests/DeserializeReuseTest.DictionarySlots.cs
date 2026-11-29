@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.ObjectModel;
 using LuminPack;
 using LuminPack.Attribute;
 using LuminPack.Option;
@@ -191,6 +192,76 @@ LuminPackSerializer.Deserialize(bytes, ref map);
         Assert.Same(first, map[1]);
         Assert.Equal(11, first.Number);
     }
+
+#if LUMINPACK_NEXT_GENERATOR
+    /// <summary>Checks that a string-key refill sees destination changes made by an element callback.</summary>
+    /// <param name="wrapped">Whether the destination is reached through its read-only wrapper.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StringKeyDictionaryCallbacksCanReplaceLaterValue(bool wrapped)
+    {
+        string firstKey = new("FIRST".AsSpan());
+        string secondKey = new("SECOND".AsSpan());
+        var first = new SlotCallbackLeaf { Number = -1 };
+        var originalSecond = new SlotCallbackLeaf { Number = -2 };
+        var replacement = new SlotCallbackLeaf { Number = -3 };
+        var backing = new Dictionary<string, SlotCallbackLeaf>(StringComparer.OrdinalIgnoreCase)
+        {
+            [firstKey] = first,
+            [secondKey] = originalSecond
+        };
+        var wrapper = new ReadOnlyDictionary<string, SlotCallbackLeaf>(backing);
+        byte[] bytes = LuminPackSerializer.Serialize(new Dictionary<string, SlotCallbackLeaf>
+        {
+            ["first"] = new() { Number = 11 },
+            ["second"] = new() { Number = 22 }
+        });
+        int callbacks = 0;
+        SlotCallbackLeaf.Reading = () =>
+        {
+            if (++callbacks == 1)
+            {
+                backing.EnsureCapacity(2048);
+                backing[secondKey] = replacement;
+            }
+            else
+            {
+                Assert.Same(replacement, backing[secondKey]);
+                Assert.Equal(-3, replacement.Number);
+            }
+        };
+        try
+        {
+            if (wrapped)
+            {
+                var target = wrapper;
+                Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes.AsSpan(), ref target));
+                Assert.Same(wrapper, target);
+            }
+            else
+            {
+                var target = backing;
+                Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes.AsSpan(), ref target));
+                Assert.Same(backing, target);
+            }
+        }
+        finally
+        {
+            SlotCallbackLeaf.Reading = null;
+        }
+
+        Assert.Equal(2, callbacks);
+        Assert.Equal(2, backing.Count);
+        Assert.Same(firstKey, backing.Keys.First());
+        Assert.Same(secondKey, backing.Keys.Last());
+        Assert.Same(first, backing[firstKey]);
+        Assert.Same(replacement, backing[secondKey]);
+        Assert.Equal(11, first.Number);
+        Assert.Equal(22, replacement.Number);
+        Assert.Equal(-2, originalSecond.Number);
+    }
+#endif
 
     /// <summary>Provides a flat named contract for the approved slot path.</summary>
     [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
