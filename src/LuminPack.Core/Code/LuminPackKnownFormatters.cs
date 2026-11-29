@@ -288,22 +288,22 @@ public static class LuminPackKnownFormatters
         where TOptions : struct, ILuminPackOptions
     {
         reader.TryConsumeArrayStart<TOptions>();
-        var component0 = ReadMatrixComponent<TOptions>(ref reader);
-        var component1 = ReadMatrixComponent<TOptions>(ref reader);
-        var component2 = ReadMatrixComponent<TOptions>(ref reader);
-        var component3 = ReadMatrixComponent<TOptions>(ref reader);
-        var component4 = ReadMatrixComponent<TOptions>(ref reader);
-        var component5 = ReadMatrixComponent<TOptions>(ref reader);
-        var component6 = ReadMatrixComponent<TOptions>(ref reader);
-        var component7 = ReadMatrixComponent<TOptions>(ref reader);
-        var component8 = ReadMatrixComponent<TOptions>(ref reader);
-        var component9 = ReadMatrixComponent<TOptions>(ref reader);
-        var component10 = ReadMatrixComponent<TOptions>(ref reader);
-        var component11 = ReadMatrixComponent<TOptions>(ref reader);
-        var component12 = ReadMatrixComponent<TOptions>(ref reader);
-        var component13 = ReadMatrixComponent<TOptions>(ref reader);
-        var component14 = ReadMatrixComponent<TOptions>(ref reader);
-        var component15 = ReadMatrixComponent<TOptions>(ref reader);
+        var component0 = ReadArrayComponent<TOptions>(ref reader);
+        var component1 = ReadArrayComponent<TOptions>(ref reader);
+        var component2 = ReadArrayComponent<TOptions>(ref reader);
+        var component3 = ReadArrayComponent<TOptions>(ref reader);
+        var component4 = ReadArrayComponent<TOptions>(ref reader);
+        var component5 = ReadArrayComponent<TOptions>(ref reader);
+        var component6 = ReadArrayComponent<TOptions>(ref reader);
+        var component7 = ReadArrayComponent<TOptions>(ref reader);
+        var component8 = ReadArrayComponent<TOptions>(ref reader);
+        var component9 = ReadArrayComponent<TOptions>(ref reader);
+        var component10 = ReadArrayComponent<TOptions>(ref reader);
+        var component11 = ReadArrayComponent<TOptions>(ref reader);
+        var component12 = ReadArrayComponent<TOptions>(ref reader);
+        var component13 = ReadArrayComponent<TOptions>(ref reader);
+        var component14 = ReadArrayComponent<TOptions>(ref reader);
+        var component15 = ReadArrayComponent<TOptions>(ref reader);
         reader.ConsumeArrayEnd<TOptions>();
         value = new Matrix4x4(
             component0, component1, component2, component3,
@@ -317,7 +317,7 @@ public static class LuminPackKnownFormatters
     /// <param name="reader">The advancing JSON reader.</param>
     /// <returns>The parsed component value.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static float ReadMatrixComponent<TOptions>(ref LuminPackJsonReader reader)
+    private static float ReadArrayComponent<TOptions>(ref LuminPackJsonReader reader)
         where TOptions : struct, ILuminPackOptions => reader.ReadNextFloatValue<TOptions>();
 
     /// <summary>Writes the fixed JSON component array of a Vector2.</summary>
@@ -369,9 +369,9 @@ public static class LuminPackKnownFormatters
         where TOptions : struct, ILuminPackOptions
     {
         reader.TryConsumeArrayStart<TOptions>();
-        var component0 = reader.ReadNextFloatValue<TOptions>();
-        var component1 = reader.ReadNextFloatValue<TOptions>();
-        var component2 = reader.ReadNextFloatValue<TOptions>();
+        var component0 = ReadArrayComponent<TOptions>(ref reader);
+        var component1 = ReadArrayComponent<TOptions>(ref reader);
+        var component2 = ReadArrayComponent<TOptions>(ref reader);
         reader.ConsumeArrayEnd<TOptions>();
         value = new Vector3(component0, component1, component2);
     }
