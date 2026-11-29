@@ -256,7 +256,7 @@ internal static class WrapperTraversal
             c.W.Line("if (global::LuminPack.Code.LuminPackCollectionAccess.TryWriteWrappedStrings<TLuminProfile>(ref operationState, value))");
             c.W.Line("    goto operationComplete_RootWrite;");
         }
-        if (exactStorage)
+        if (exactStorage || c.Supports("WrapperBuilderTraversal"))
         {
             WriteCountedStrings(c);
             return true;
@@ -275,11 +275,29 @@ internal static class WrapperTraversal
         var w = c.W;
         w.Line("int position = operationState.BeginCollection();");
         w.Line("int count = 0;");
-        w.Line("var storage = global::LuminPack.Code.LuminPackCollectionAccess.GetSequenceStorage<string>(value);");
-        w.Line("if (storage is string[] array)");
-        Loop("array");
-        w.Line("else if (storage is global::System.Collections.Generic.List<string> list)");
-        Loop("list");
+        if (c.Supports("WrapperBuilderTraversal"))
+        {
+            w.Line("if ((typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf8LengthOptions) ||");
+            w.Line("     typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf8TokenOptions) ||");
+            w.Line("     typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf16TokenOptions) ||");
+            w.Line("     typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf8VarIntOptions) ||");
+            w.Line("     typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf16VarIntOptions)) &&");
+            w.Line("    global::LuminPack.Code.LuminPackCollectionAccess.TryGetBuilderTraversal(value, out var traversal))");
+            w.Open();
+            w.Line("while (traversal.MoveNext(out var item))");
+            w.Open();
+            WriteElement();
+            w.Close();
+            w.Close();
+        }
+        else
+        {
+            w.Line("var storage = global::LuminPack.Code.LuminPackCollectionAccess.GetSequenceStorage<string>(value);");
+            w.Line("if (storage is string[] array)");
+            Loop("array");
+            w.Line("else if (storage is global::System.Collections.Generic.List<string> list)");
+            Loop("list");
+        }
         w.Line("else");
         Loop("value");
         w.Line("operationState.EndCollection(position, count);");
@@ -290,10 +308,15 @@ internal static class WrapperTraversal
             w.Open();
             w.Line("foreach (var item in " + source + ")");
             w.Open();
+            WriteElement();
+            w.Close();
+            w.Close();
+        }
+
+        void WriteElement()
+        {
             w.Line("count++;");
             w.Line("operationState.Write<TLuminProfile>(item);");
-            w.Close();
-            w.Close();
         }
     }
 
