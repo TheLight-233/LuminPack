@@ -194,6 +194,45 @@ LuminPackSerializer.Deserialize(bytes, ref map);
     }
 
 #if LUMINPACK_NEXT_GENERATOR
+    /// <summary>Checks that an existing string key remains reusable when a comparer resizes the backing map during lookup.</summary>
+    /// <param name="wrapped">Whether the destination is reached through its read-only wrapper.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StringKeyDictionaryComparerCanResizeDuringLookup(bool wrapped)
+    {
+        string firstKey = new("first".AsSpan());
+        string secondKey = new("second".AsSpan());
+        var comparer = new SlotResizingStringComparer();
+        var backing = new Dictionary<string, int>(comparer) { [firstKey] = -1, [secondKey] = -2 };
+        byte[] bytes = LuminPackSerializer.Serialize(new Dictionary<string, int> { ["first"] = 11, ["second"] = 22 });
+        int calls = 0;
+        comparer.BeforeHash = () =>
+        {
+            ++calls;
+            backing.EnsureCapacity(2048);
+        };
+
+        if (wrapped)
+        {
+            var original = new ReadOnlyDictionary<string, int>(backing);
+            var target = original;
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes.AsSpan(), ref target));
+            Assert.Same(original, target);
+        }
+        else
+        {
+            var target = backing;
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes.AsSpan(), ref target));
+            Assert.Same(backing, target);
+        }
+
+        Assert.Equal(1, calls);
+        Assert.Same(firstKey, backing.Keys.First());
+        Assert.Same(secondKey, backing.Keys.Last());
+        Assert.Equal(new[] { 11, 22 }, backing.Values);
+    }
+
     /// <summary>Checks that a string-key refill sees destination changes made by an element callback.</summary>
     /// <param name="wrapped">Whether the destination is reached through its read-only wrapper.</param>
     [Theory]
@@ -343,6 +382,24 @@ LuminPackSerializer.Deserialize(bytes, ref map);
     public sealed class SlotNestedCallbackLeaf
     {
         public List<SlotCallbackLeaf>? Items;
+    }
+
+    /// <summary>Observes the first lookup while retaining ordinal string semantics.</summary>
+    private sealed class SlotResizingStringComparer : IEqualityComparer<string>
+    {
+        internal Action? BeforeHash;
+
+        /// <inheritdoc />
+        public bool Equals(string? left, string? right) => StringComparer.Ordinal.Equals(left, right);
+
+        /// <inheritdoc />
+        public int GetHashCode(string key)
+        {
+            var beforeHash = BeforeHash;
+            BeforeHash = null;
+            beforeHash?.Invoke();
+            return StringComparer.Ordinal.GetHashCode(key);
+        }
     }
 #endif
 

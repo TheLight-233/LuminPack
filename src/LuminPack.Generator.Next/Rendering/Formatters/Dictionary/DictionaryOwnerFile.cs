@@ -437,7 +437,16 @@ internal static class DictionaryOwnerFile
                     }
                     if (set.FindFormatter(dictionary) is { } contract)
                         DictionarySlotReuseEmitter.Emit(w, set, contract, "operationState", "value", "length", pair);
-                    w.Line("ReadExisting<TLuminProfile>(ref operationState, value, length);");
+                    if (enumeratedStringKey)
+                    {
+                        // A comparer or a custom string codec can resize the dictionary while decoding a pair.
+                        w.Line("if (!CanUseLiveStringKeyEnumerator<TLuminProfile>(ref operationState, value.Comparer))");
+                        w.Indented(() => w.Line("ReadExistingFromSeedSnapshot<TLuminProfile>(ref operationState, value, length);"));
+                        w.Line("else");
+                        w.Indented(() => w.Line("ReadExisting<TLuminProfile>(ref operationState, value, length);"));
+                    }
+                    else
+                        w.Line("ReadExisting<TLuminProfile>(ref operationState, value, length);");
                     w.Line("goto operationComplete_RootRead;");
                     w.Close();
                     w.Blank();
@@ -506,87 +515,116 @@ internal static class DictionaryOwnerFile
                     if (pair)
                         EmitRejectedRefill();
 
-                    // An existing dictionary is replaced through a staged read, so a failed read leaves its entries unchanged.
-                    w.Line(preserve);
-                    w.Line(w.MethodImpl("NoInlining"));
-                    w.Line("private static void ReadExisting<TLuminProfile>(ref " + reader + (localRead ? " target, " : " operationState, ") + dictionary +
-                        " destination, int count)");
-                    w.Line(generic + options);
-                    w.Open();
-                    if (localRead)
-                        w.Line("var operationState = target;");
-                    w.Line("var items = global::System.Buffers.ArrayPool<" + entry + ">.Shared.Rent(count);");
-                    w.Line("try");
-                    w.Open();
-                    if (key == "string")
+                    EmitExistingRead("ReadExisting", snapshotKeys: key == "string" && !enumeratedStringKey);
+                    if (enumeratedStringKey)
+                        EmitExistingRead("ReadExistingFromSeedSnapshot", snapshotKeys: true);
+
+                    if (enumeratedStringKey)
                     {
-                        w.Line("var previous = destination.GetEnumerator();");
-                        if (enumeratedStringKey)
-                            w.Line("bool useEnumeratedValue = operationState.CanReuseEnumeratedStringKey<TLuminProfile>(destination.Comparer);");
+                        w.Line(inline);
+                        w.Line("private static bool CanUseLiveStringKeyEnumerator<TLuminProfile>(ref " + reader + " state,");
+                        w.Line("    global::System.Collections.Generic.IEqualityComparer<string> comparer)");
+                        w.Line(generic + options + " =>");
+                        w.Line("    state.CanReuseEnumeratedStringKey<TLuminProfile>(global::System.Collections.Generic.EqualityComparer<string>.Default) &&");
+                        w.Line("    (global::System.Object.ReferenceEquals(comparer, global::System.Collections.Generic.EqualityComparer<string>.Default) ||");
+                        w.Line("     global::System.Object.ReferenceEquals(comparer, global::System.StringComparer.Ordinal) ||");
+                        w.Line("     global::System.Object.ReferenceEquals(comparer, global::System.StringComparer.OrdinalIgnoreCase));");
+                        w.Blank();
                     }
-                    if (observeRawLookup)
-                        w.Line("bool observeLookup = !global::System.Object.ReferenceEquals(destination.Comparer, global::System.Collections.Generic.EqualityComparer<" + key + ">.Default);");
-                    w.Line("ref var firstPair = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(items);");
-                    w.Line("ref var slot = ref firstPair;");
-                    w.Line("int remaining = count;");
-                    if (packedPairRead)
+
+                    void EmitExistingRead(string name, bool snapshotKeys)
                     {
-                        string observedLookup = observeRawLookup ? "observeLookup || " : "";
-                        w.Line("if (" + observedLookup + "!global::LuminPack.Utility.LuminTreeStorage.TryReadPackedPairs(ref operationState, items, count))");
+                        // An existing dictionary is replaced through a staged read, so a failed read leaves its entries unchanged.
+                        w.Line(preserve);
+                        w.Line(w.MethodImpl("NoInlining"));
+                        w.Line("private static void " + name + "<TLuminProfile>(ref " + reader + (localRead ? " target, " : " operationState, ") + dictionary +
+                            " destination, int count)");
+                        w.Line(generic + options);
                         w.Open();
-                    }
-                    w.Line("do");
-                    w.Open();
-                    if (key == "string")
-                        w.Line("var prior = previous.MoveNext() ? previous.Current : default;");
-                    w.Line(key == "string" ? "string key = prior.Key;" : key + " key = default!;");
-                    ReadMember("operationState", key, "key");
-                    if (pair)
-                    {
+                        if (localRead)
+                            w.Line("var operationState = target;");
+                        w.Line("var items = global::System.Buffers.ArrayPool<" + entry + ">.Shared.Rent(count);");
+                        w.Line("try");
+                        w.Open();
+                        if (key == "string")
+                        {
+                            w.Line("var previous = destination.GetEnumerator();");
+                            if (snapshotKeys)
+                            {
+                                w.Line("int seedCount = 0;");
+                                w.Line("while (seedCount < count && previous.MoveNext())");
+                                w.Indented(() => w.Line("items[seedCount++] = new " + entry + "(previous.Current.Key, default!);"));
+                            }
+                            else if (enumeratedStringKey)
+                                w.Line("bool useEnumeratedValue = operationState.CanReuseEnumeratedStringKey<TLuminProfile>(destination.Comparer);");
+                        }
                         if (observeRawLookup)
-                            w.Line("if (observeLookup) destination.TryGetValue(key, out _);");
-                        w.Line(value + " item = default!;");
-                    }
-                    else if (completeRawValue)
-                    {
-                        // The default string comparer has no observers and the read overwrites the entire scalar.
-                        w.Line(value + " item = default;");
-                        w.Line("if (!useEnumeratedValue && key is not null) destination.TryGetValue(key, out item);");
-                    }
-                    else
-                        w.Line(value + " item = " + (enumeratedStringKey ?
-                            "useEnumeratedValue && global::System.Object.ReferenceEquals(key, prior.Key) ? prior.Value : " : "") +
-                            // A non-nullable value key needs no null check before the lookup.
-                            (key == "string" || key == "object" || key.EndsWith("?", System.StringComparison.Ordinal) ? "key is not null && " : "") +
-                            "destination.TryGetValue(key, out var existing) ? existing : default!;");
-                    ReadMember("operationState", value, "item");
-                    w.Line("slot = new " + entry + "(key, item);");
-                    w.Line("slot = ref " + memory + ".Add(ref slot, 1);");
-                    w.Close();
-                    w.Line("while (--remaining != 0);");
-                    if (packedPairRead)
+                            w.Line("bool observeLookup = !global::System.Object.ReferenceEquals(destination.Comparer, global::System.Collections.Generic.EqualityComparer<" + key + ">.Default);");
+                        w.Line("ref var firstPair = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(items);");
+                        w.Line("ref var slot = ref firstPair;");
+                        w.Line("int remaining = count;");
+                        if (packedPairRead)
+                        {
+                            string observedLookup = observeRawLookup ? "observeLookup || " : "";
+                            w.Line("if (" + observedLookup + "!global::LuminPack.Utility.LuminTreeStorage.TryReadPackedPairs(ref operationState, items, count))");
+                            w.Open();
+                        }
+                        w.Line("do");
+                        w.Open();
+                        if (key == "string")
+                            w.Line(snapshotKeys ? "var prior = count - remaining < seedCount ? slot : default;" :
+                                "var prior = previous.MoveNext() ? previous.Current : default;");
+                        w.Line(key == "string" ? "string key = prior.Key;" : key + " key = default!;");
+                        ReadMember("operationState", key, "key");
+                        if (pair)
+                        {
+                            if (observeRawLookup)
+                                w.Line("if (observeLookup) destination.TryGetValue(key, out _);");
+                            w.Line(value + " item = default!;");
+                        }
+                        else if (completeRawValue)
+                        {
+                            // The default string comparer has no observers and the read overwrites the entire scalar.
+                            w.Line(value + " item = default;");
+                            w.Line(snapshotKeys ? "if (key is not null) destination.TryGetValue(key, out item);" :
+                                "if (!useEnumeratedValue && key is not null) destination.TryGetValue(key, out item);");
+                        }
+                        else
+                            w.Line(value + " item = " + (enumeratedStringKey && !snapshotKeys ?
+                                "useEnumeratedValue && global::System.Object.ReferenceEquals(key, prior.Key) ? prior.Value : " : "") +
+                                // A non-nullable value key needs no null check before the lookup.
+                                (key == "string" || key == "object" || key.EndsWith("?", System.StringComparison.Ordinal) ? "key is not null && " : "") +
+                                "destination.TryGetValue(key, out var existing) ? existing : default!;");
+                        ReadMember("operationState", value, "item");
+                        w.Line("slot = new " + entry + "(key, item);");
+                        w.Line("slot = ref " + memory + ".Add(ref slot, 1);");
                         w.Close();
-                    if (key == "string")
-                        DictionarySlotReuseEmitter.PreserveStringKeys(w, "destination", "items", "count");
-                    w.Line("destination.Clear();");
-                    w.Line("slot = ref firstPair;");
-                    w.Line("remaining = count;");
-                    w.Line("do");
-                    w.Open();
-                    w.Line("destination.Add(slot.Key, slot.Value);");
-                    w.Line("slot = ref " + memory + ".Add(ref slot, 1);");
-                    w.Close();
-                    w.Line("while (--remaining != 0);");
-                    w.Close();
-                    w.Line("finally");
-                    w.Open();
-                    w.Line("global::System.Buffers.ArrayPool<" + entry + ">.Shared.Return(items,");
-                    w.Indented(() => w.Line("global::System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<" + entry + ">());"));
-                    w.Close();
-                    if (localRead)
-                        w.Line("operationState.CopyTo(ref target);");
-                    w.Close();
-                    w.Blank();
+                        w.Line("while (--remaining != 0);");
+                        if (packedPairRead)
+                            w.Close();
+                        if (key == "string")
+                            DictionarySlotReuseEmitter.PreserveStringKeys(w, "destination", "items", "count");
+                        w.Line("destination.Clear();");
+                        w.Line("slot = ref firstPair;");
+                        w.Line("remaining = count;");
+                        w.Line("do");
+                        w.Open();
+                        w.Line("destination.Add(slot.Key, slot.Value);");
+                        w.Line("slot = ref " + memory + ".Add(ref slot, 1);");
+                        w.Close();
+                        w.Line("while (--remaining != 0);");
+                        w.Close();
+                        w.Line("finally");
+                        w.Open();
+                        w.Line("global::System.Buffers.ArrayPool<" + entry + ">.Shared.Return(items,");
+                        w.Indented(() => w.Line("global::System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<" + entry + ">());"));
+                        w.Close();
+                        if (localRead)
+                            w.Line("operationState.CopyTo(ref target);");
+                        w.Close();
+                        w.Blank();
+                    }
+
                     if (key == "string")
                     {
                         DictionarySlotReuseEmitter.EmitStringKeyRetention(w, dictionary, entry,
