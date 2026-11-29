@@ -498,8 +498,15 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
     internal Span<byte> BeginCursorWrite(out int index)
     {
         index = 0;
-        if (_writtenCount == 0 && _liveIndex == 0 && _capacity != 0)
+        int writtenCount = _writtenCount;
+        if (writtenCount == 0 && _liveIndex == 0 && _capacity != 0)
             return Window;
+        // A published append can start here when the current window already has fixed-record headroom.
+        if ((uint)(writtenCount - 1) < (uint)_threshold && _capacity - writtenCount >= InitialBufferSize)
+        {
+            index = writtenCount;
+            return Window;
+        }
         return BeginAppend(out index);
     }
 
