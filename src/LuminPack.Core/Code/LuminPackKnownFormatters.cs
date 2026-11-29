@@ -150,7 +150,15 @@ public static class LuminPackKnownFormatters
     /// <param name="writeJson">The established JSON writer.</param>
     /// <param name="readJson">The established JSON reader.</param>
     private static void RegisterValue<T>(LuminPackFormatterTable table, LuminPackJsonWriteDelegate<T>? writeJson, LuminPackJsonReadDelegate<T>? readJson)
-        where T : unmanaged => table.RegisterGenerated<T>(WriteValue<T>, ReadValue<T>, writeJson, readJson);
+        where T : unmanaged => table.RegisterGenerated(BinaryValue<T>.Write, BinaryValue<T>.Read, writeJson, readJson);
+
+    /// <summary>Owns the binary delegates shared by every document profile.</summary>
+    /// <typeparam name="T">The exact unmanaged value type.</typeparam>
+    private static class BinaryValue<T> where T : unmanaged
+    {
+        internal static readonly LuminPackWriteDelegate<T> Write = new(WriteValue<T>);
+        internal static readonly LuminPackReadDelegate<T> Read = new(ReadValue<T>);
+    }
 
     /// <summary>Reserves and writes one built-in unmanaged value.</summary>
     /// <typeparam name="T">The exact unmanaged value type.</typeparam>
