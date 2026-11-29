@@ -52,7 +52,8 @@ internal static class DictionarySlotReuseEmitter
         if (alternateLookup)
         {
             w.Line("#if NET9_0_OR_GREATER");
-            w.Line("if (global::System.Object.ReferenceEquals(comparer, global::System.StringComparer.OrdinalIgnoreCase) &&");
+            w.Line("if ((global::System.Object.ReferenceEquals(comparer, global::System.StringComparer.OrdinalIgnoreCase) ||");
+            w.Line("     global::System.StringComparer.IsWellKnownCultureAwareComparer(comparer, out _, out _)) &&");
             w.Line("    existing.TryGetAlternateLookup<global::System.ReadOnlySpan<char>>(out var lookup))");
             w.Open();
             w.Line("for (int keyIndex = 0; keyIndex < count; keyIndex++)");

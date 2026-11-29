@@ -194,6 +194,27 @@ LuminPackSerializer.Deserialize(bytes, ref map);
     }
 
 #if LUMINPACK_NEXT_GENERATOR
+    /// <summary>Checks that a culture-aware refill keeps equivalent key instances in wire order.</summary>
+    [Fact]
+    public void StringKeyDictionaryCultureComparerRetainsStoredKeys()
+    {
+        string firstKey = new("FIRST".AsSpan());
+        string secondKey = new("SECOND".AsSpan());
+        var comparer = StringComparer.InvariantCultureIgnoreCase;
+        var backing = new Dictionary<string, int>(comparer) { [firstKey] = -1, [secondKey] = -2, ["removed"] = -3 };
+        var target = backing;
+        byte[] bytes = LuminPackSerializer.Serialize(new Dictionary<string, int> { ["second"] = 22, ["first"] = 11, ["added"] = 33 });
+
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes.AsSpan(), ref target));
+
+        Assert.Same(backing, target);
+        Assert.Same(comparer, backing.Comparer);
+        Assert.Equal(new[] { secondKey, firstKey, "added" }, backing.Keys);
+        Assert.Same(secondKey, backing.Keys.ElementAt(0));
+        Assert.Same(firstKey, backing.Keys.ElementAt(1));
+        Assert.Equal(new[] { 22, 11, 33 }, backing.Values);
+    }
+
     /// <summary>Checks that an existing string key remains reusable when a comparer resizes the backing map during lookup.</summary>
     /// <param name="wrapped">Whether the destination is reached through its read-only wrapper.</param>
     [Theory]
