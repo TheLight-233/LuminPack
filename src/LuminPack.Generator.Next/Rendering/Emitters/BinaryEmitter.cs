@@ -2908,16 +2908,11 @@ internal static partial class BinaryEmitter
         if (member.Kind == RenderMemberKind.Text && member.Mirrored)
         {
             body.Add("var currentString = " + owner + "." + member.Name + ";");
-            body.Add("var decodedString = reader2.Read<" + Profile + ">(currentString);");
+            body.Add("var decodedString = reader2.Read<" + ReadProfile(model, w, member) + ">(currentString);");
             body.Add("if (!object.ReferenceEquals(currentString, decodedString))");
             body.Add("\t" + owner + "." + member.Name + " = decodedString!;");
             if (hasNext)
                 body.Add("");
-            return;
-        }
-        if (member.Kind == RenderMemberKind.Text)
-        {
-            body.Add("reader2.Read<" + Profile + ">(ref " + owner + "." + member.Name + ");");
             return;
         }
         if (member.Kind == RenderMemberKind.Parameter)

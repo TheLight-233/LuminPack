@@ -123,6 +123,33 @@ public class NinoCallbackRegressionTest
         Assert.Equal(73, reused.Tail);
     }
 
+    /// <summary>Uses the declared string codecs when reading into an existing constructor-bound object.</summary>
+    [Fact]
+    public void ConstructedRecordReuseKeepsMemberStringProfiles()
+    {
+        const string text = "water-\u6c34-\U0001f600";
+        var source = new ScopedConstructedClass(text, text, 73);
+        byte[] bytes = LuminPackSerializer.Serialize<ScopedConstructedClass, LuminPackUtf16LengthOptions>(source);
+        Assert.Equal(bytes, LuminPackSerializer.Serialize<ScopedConstructedClass, LuminPackUtf8TokenOptions>(source));
+
+        ScopedConstructedClass fresh = LuminPackSerializer.Deserialize<ScopedConstructedClass, LuminPackUtf16LengthOptions>(bytes.AsSpan());
+        Assert.Equal(text, fresh.Field);
+        Assert.Equal(text, fresh.Property);
+        Assert.Equal(73, fresh.Tail);
+        Assert.Equal(new[] { "Scoped constructed 73", "Scoped constructed 73", "Scoped read done 73" }, TakeLog());
+
+        var field = new string(text.ToCharArray());
+        var property = new string(text.ToCharArray());
+        var existing = new ScopedConstructedClass(field, property, 3);
+        ScopedConstructedClass target = existing;
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize<ScopedConstructedClass, LuminPackUtf16LengthOptions>(bytes.AsSpan(), ref target));
+        Assert.Same(existing, target);
+        Assert.Same(field, target.Field);
+        Assert.Same(property, target.Property);
+        Assert.Equal(73, target.Tail);
+        Assert.Equal(new[] { "Scoped constructed 3", "Scoped read done 73" }, TakeLog());
+    }
+
     /// <summary>Records a callback on the test thread.</summary>
     /// <param name="entry">The observed callback and value.</param>
     private static void AddLog(string entry) => (log ??= new()).Add(entry);
@@ -297,6 +324,39 @@ public class NinoCallbackRegressionTest
 
         /// <summary>The field following the scoped strings.</summary>
         public int Tail;
+    }
+
+    /// <summary>Provides direct and mirrored string storage on a constructor-bound object.</summary>
+    [LuminPackable]
+    public sealed partial class ScopedConstructedClass
+    {
+        /// <summary>The directly accessible string.</summary>
+        [LuminPackOption(StringEncoding = LuminPackStringEncoding.UTF8, StringRecording = LuminPackStringRecording.Token)]
+        public string Field;
+
+        /// <summary>Gets the string stored in the mirrored backing field.</summary>
+        [LuminPackOption(StringEncoding = LuminPackStringEncoding.UTF8, StringRecording = LuminPackStringRecording.Token)]
+        public string Property { get; }
+
+        /// <summary>Gets the integer following both strings.</summary>
+        public int Tail { get; }
+
+        /// <summary>Assigns the decoded fields on fresh construction.</summary>
+        /// <param name="field">The directly accessible string.</param>
+        /// <param name="property">The mirrored string.</param>
+        /// <param name="tail">The integer following the strings.</param>
+        [LuminPackConstructor]
+        public ScopedConstructedClass(string field, string property, int tail)
+        {
+            Field = field;
+            Property = property;
+            Tail = tail;
+            AddLog("Scoped constructed " + Tail);
+        }
+
+        /// <summary>Observes the decoded integer after the read.</summary>
+        [LuminPackOnDeserialized]
+        public void AfterRead() => AddLog("Scoped read done " + Tail);
     }
 }
 #endif
