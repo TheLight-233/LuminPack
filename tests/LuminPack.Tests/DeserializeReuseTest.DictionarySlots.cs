@@ -254,6 +254,50 @@ LuminPackSerializer.Deserialize(bytes, ref map);
         Assert.Equal(new[] { 11, 22 }, backing.Values);
     }
 
+    /// <summary>Checks that retained-key comparisons can resize the dictionary after value staging.</summary>
+    [Theory]
+    [InlineData(2, 1)]
+    [InlineData(1, 2)]
+    [InlineData(3, 2)]
+    public void StringKeyRetentionAllowsComparerToGrowDestination(int oldCount, int incomingCount)
+    {
+        string first = new("FIRST".AsSpan());
+        string second = new("SECOND".AsSpan());
+        var comparer = new SlotRetainedKeyComparer();
+        var target = new Dictionary<string, int>(comparer) { [first] = -1 };
+        if (oldCount > 1)
+            target.Add(second, -2);
+        if (oldCount > 2)
+            target.Add("retired", -3);
+        var original = target;
+        var source = incomingCount == 1 ? new Dictionary<string, int> { ["second"] = 22 } :
+            new Dictionary<string, int> { ["first"] = 11, [oldCount == 1 ? "new" : "second"] = 22 };
+        byte[] bytes = LuminPackSerializer.Serialize(source);
+        int resizes = 0;
+        if (oldCount == 3)
+            comparer.Hashing = key => { if (key == "retired") Resize(); };
+        else
+            comparer.Comparing = (left, right) =>
+            {
+                if (left == "FIRST" && right == (incomingCount == 1 ? "second" : "new"))
+                    Resize();
+            };
+
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes.AsSpan(), ref target));
+        Assert.Same(original, target);
+        Assert.Equal(1, resizes);
+        Assert.Same(incomingCount == 1 ? second : first, target.Keys.First());
+        Assert.Equal(source.Values.ToArray(), target.Values.ToArray());
+
+        void Resize()
+        {
+            resizes++;
+            comparer.Hashing = null;
+            comparer.Comparing = null;
+            original.EnsureCapacity(2048);
+        }
+    }
+
     /// <summary>Checks that a string-key refill sees destination changes made by an element callback.</summary>
     /// <param name="wrapped">Whether the destination is reached through its read-only wrapper.</param>
     [Theory]
@@ -403,6 +447,27 @@ LuminPackSerializer.Deserialize(bytes, ref map);
     public sealed class SlotNestedCallbackLeaf
     {
         public List<SlotCallbackLeaf>? Items;
+    }
+
+    /// <summary>Observes selected calls without changing ordinal case-insensitive equality.</summary>
+    private sealed class SlotRetainedKeyComparer : IEqualityComparer<string>
+    {
+        internal Action<string>? Hashing;
+        internal Action<string?, string?>? Comparing;
+
+        /// <inheritdoc />
+        public bool Equals(string? left, string? right)
+        {
+            Comparing?.Invoke(left, right);
+            return StringComparer.OrdinalIgnoreCase.Equals(left, right);
+        }
+
+        /// <inheritdoc />
+        public int GetHashCode(string key)
+        {
+            Hashing?.Invoke(key);
+            return StringComparer.OrdinalIgnoreCase.GetHashCode(key);
+        }
     }
 
     /// <summary>Observes the first lookup while retaining ordinal string semantics.</summary>
