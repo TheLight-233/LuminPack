@@ -159,7 +159,7 @@ public static partial class LuminPackCollectionAccess
                 Array.Copy(items, head, items, 0, live);
                 Array.Clear(items, Math.Max(live, head), head + live - Math.Max(live, head));
             }
-            else
+            else if (typeof(T).IsValueType || count > live || live > head || !TryPackSparseWrappedQueue(items, head, live))
             {
                 // A wrapped ring: rotate the whole array left by the head in place. The free slots between the tail and the
                 // head hold default values, so the live items end up first and in queue order.
@@ -182,6 +182,29 @@ public static partial class LuminPackCollectionAccess
         size = 0;
         LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.QueueLayout.Version)++;
         return new Span<T>(items, 0, count);
+    }
+
+    /// <summary>Packs the live items of a wrapped reference queue whose old upper segment lies beyond the packed prefix.</summary>
+    /// <typeparam name="T">The verified reference type stored by the queue.</typeparam>
+    /// <param name="items">The existing queue backing array.</param>
+    /// <param name="head">The first live slot.</param>
+    /// <param name="live">The number of occupied slots.</param>
+    /// <returns>Whether dormant slots were empty and the active segments were packed.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool TryPackSparseWrappedQueue<T>(T[] items, int head, int live)
+    {
+        int upperCount = items.Length - head;
+        int lowerCount = live - upperCount;
+        // The original rotation also moves the free slots. A low-level caller can leave a seed there.
+        // Check that section before moving either segment so that the original path can still retain it.
+        for (int index = lowerCount; index < head; index++)
+            if (items[index] is not null)
+                return false;
+
+        Array.Copy(items, 0, items, upperCount, lowerCount);
+        Array.Copy(items, head, items, 0, upperCount);
+        Array.Clear(items, head, upperCount);
+        return true;
     }
 
     /// <summary>Publishes the slots filled after <see cref="PrepareQueueRefill{T}"/> as the queue contents.</summary>

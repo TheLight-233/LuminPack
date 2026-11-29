@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
 using LuminPack;
 using LuminPack.Attribute;
+using LuminPack.Code;
 using Xunit;
 
 namespace LuminPackUnitTest;
@@ -55,6 +56,45 @@ public sealed class QueueRefillReuseTest
                 Assert.Equal(source.Skip(1).Append("tail"), target);
             }
         }
+    }
+
+    /// <summary>Preserves live references and rotates any dormant reference to its original destination.</summary>
+    /// <param name="hasDormantItem">Whether to seed an unused slot through the public backing span.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SparseWrappedRingPreservesBackingStorage(bool hasDormantItem)
+    {
+        const int capacity = 64;
+        const int wrappedHead = 56;
+        const int dormantIndex = 20;
+        const int rotatedIndex = capacity - wrappedHead + dormantIndex;
+        var target = new Queue<string?>(capacity);
+        for (int index = 0; index < wrappedHead; index++)
+        {
+            target.Enqueue("primer");
+            target.Dequeue();
+        }
+
+        string[] seeds = Enumerable.Range(0, 16).Select(index => new string('a', index + 1)).ToArray();
+        foreach (string item in seeds)
+            target.Enqueue(item);
+        LuminPackMarshal.GetQueueSize(target, out int tail, out int head, out int live);
+        Assert.Equal((8, wrappedHead, seeds.Length), (tail, head, live));
+
+        string? dormant = hasDormantItem ? new string('x', 3) : null;
+        LuminPackMarshal.GetQueueSpan(target)[dormantIndex] = dormant;
+        var original = target;
+        byte[] wire = LuminPackSerializer.Serialize(new Queue<string?>(seeds));
+        LuminPackSerializer.Deserialize(wire, ref target);
+
+        Assert.Same(original, target);
+        var items = LuminPackMarshal.GetQueueSpan(target);
+        Assert.Equal(seeds.Length, target.Count);
+        for (int index = 0; index < seeds.Length; index++)
+            Assert.Same(seeds[index], items[index]);
+        for (int index = seeds.Length; index < items.Length; index++)
+            Assert.Same(index == rotatedIndex ? dormant : null, items[index]);
     }
 
     /// <summary>Reuses existing object elements and clears a reused queue when the record is truncated.</summary>
