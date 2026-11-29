@@ -81,6 +81,8 @@ internal static class FormatterCapabilities
             "System.Runtime.CompilerServices.ReadOnlyCollectionBuilder")
         {
             var element = named.TypeArguments[0];
+            if (definition == "System.Collections.ObjectModel.Collection" && FormatterRuntimeTraits.HasFixedCollectionBacking(compilation, named))
+                result.Add("FixedCollectionBacking");
             if (definition == "System.Collections.ObjectModel.ReadOnlyCollection" && modern && !unity &&
                 element.SpecialType != SpecialType.System_Boolean &&
                 FormatterRuntimeTraits.HasCollectionTransfer(compilation, named, "LuminPack.Code.LuminPackCollectionAccess",

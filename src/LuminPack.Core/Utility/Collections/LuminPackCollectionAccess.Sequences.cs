@@ -44,6 +44,24 @@ public static partial class LuminPackCollectionAccess
         return null;
     }
 
+    /// <summary>Checks whether an exact mutable wrapper has a known framework backing that rejects clear and add.</summary>
+    /// <typeparam name="T">The wrapped element type.</typeparam>
+    /// <param name="source">The existing wrapper.</param>
+    /// <returns>Whether its immediate backing is an array or an exact read-only wrapper on a supported layout.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static bool HasFixedCollectionBacking<T>(Collection<T> source)
+    {
+        if (source.GetType() != typeof(Collection<T>))
+            return false;
+
+        int offset = LuminCollectionLayouts.CollectionLayout.Items;
+        if (offset < 0)
+            return false;
+
+        var items = LuminFieldLayout.Field<IList<T>?>(source, offset);
+        return items is T[] || items?.GetType() == typeof(ReadOnlyCollection<T>);
+    }
+
     /// <summary>Finds existing list or array storage only for the sealed runtime grouping, preserving arbitrary group enumeration.</summary>
     /// <typeparam name="TKey">The grouping key type.</typeparam>
     /// <typeparam name="TElement">The grouping element type.</typeparam>

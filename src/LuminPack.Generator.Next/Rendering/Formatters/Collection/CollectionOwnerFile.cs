@@ -30,8 +30,10 @@ internal static class CollectionOwnerFile
     {
         var w = c.W;
         string t = c.Scalar;
-        string exactList = "typeof(global::System.Collections.Generic.List<" + t + ">)";
+        string list = "global::System.Collections.Generic.List<" + t + ">";
+        string exactList = "typeof(" + list + ")";
         string viewType = "global::LuminPack.Code.CollectionView<" + t + ">";
+        bool fixedBacking = c.Supports("FixedCollectionBacking");
         if (c.NullableBlock != null)
         {
             w.Line("if (value is not null && length != 0 && (value.GetType() != typeof(" + c.Sequence + ") ||");
@@ -41,6 +43,12 @@ internal static class CollectionOwnerFile
             // A foreign backing or derived collection can run callbacks during its clear and insertion operations.
             c.PooledRead(() =>
             {
+                ReadFixedBacking(() =>
+                {
+                    w.Line("var replacementItems = new " + list + "(length);");
+                    w.Line("items.CopyTo(global::LuminPack.Code.LuminPackMarshal.GetListSpan(replacementItems, length));");
+                    w.Line("value = new " + c.Sequence + "(replacementItems);");
+                });
                 w.Line("if (value.GetType() != typeof(" + c.Sequence + ")) value.Clear();");
                 w.Line("var backing = global::LuminPack.Code.LuminPackMarshal.As<" + c.Sequence + ", " + viewType + ">(ref value).items;");
                 w.Line("if (backing?.GetType() == " + exactList + ")");
@@ -60,7 +68,15 @@ internal static class CollectionOwnerFile
         // An exact collection's Clear only clears its list, so the list's items stay as reuse seeds like a reused list;
         // a derived collection keeps its overridden ClearItems.
         w.Line("else if (length == 0 || value.GetType() != typeof(" + c.Sequence + "))");
-        w.Indented(() => w.Line("value.Clear();"));
+        if (fixedBacking)
+        {
+            w.Open();
+            ReadFixedBacking(() => w.Line("value = new " + c.Sequence + "();"), whenEmpty: true);
+            w.Line("value.Clear();");
+            w.Close();
+        }
+        else
+            w.Indented(() => w.Line("value.Clear();"));
         w.Blank();
         w.Line("if (length == 0)");
         w.Indented(() => w.Line("goto operationComplete_RootRead;"));
@@ -75,6 +91,7 @@ internal static class CollectionOwnerFile
         // An existing wrapper may hold any list; only an exact List matches the storage view.
         w.Line("if (view.items is null || view.items.GetType() != " + exactList + ")");
         w.Open();
+        ReadFixedBacking(() => w.Line("value = ReadFixedBackingReplacement(ref operationState, length);"));
         w.Line("if (value.Count != 0)");
         w.Indented(() => w.Line("value.Clear();"));
         if (c.ContiguousLayout)
@@ -101,5 +118,32 @@ internal static class CollectionOwnerFile
         c.ReadBlockInPlace("span");
         if (c.ContiguousLayout)
             w.Close();
+
+        if (fixedBacking)
+        {
+            // Keep the separately published replacement decode outside the exact-list reader's native body.
+            w.Blank();
+            w.Line(w.MethodImpl("NoInlining"));
+            w.Line("static " + c.Sequence + " ReadFixedBackingReplacement(scoped ref " + w.A("LuminPackReader") + " operationState, int length)");
+            w.Open();
+            w.Line("var replacementItems = new " + list + "(length);");
+            w.Line("var replacementSpan = global::LuminPack.Code.LuminPackMarshal.GetListSpan(replacementItems, length);");
+            c.ReadBlockInPlace("replacementSpan");
+            w.Line("return new " + c.Sequence + "(replacementItems);");
+            w.Close();
+        }
+
+        void ReadFixedBacking(System.Action replace, bool whenEmpty = false)
+        {
+            if (!fixedBacking)
+                return;
+
+            w.Line("if (" + (whenEmpty ? "length == 0 && " : "") +
+                "global::LuminPack.Code.LuminPackCollectionAccess.HasFixedCollectionBacking(value))");
+            w.Open();
+            replace();
+            w.Line("goto operationComplete_RootRead;");
+            w.Close();
+        }
     }
 }

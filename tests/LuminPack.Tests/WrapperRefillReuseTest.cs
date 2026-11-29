@@ -52,6 +52,31 @@ public sealed class WrapperRefillReuseTest
         Assert.Empty(text);
     }
 
+    /// <summary>Replaces framework read-only backings with a writable list instead of clearing or adding to them.</summary>
+    [Fact]
+    public void FixedCollectionBackingsAreReplaced()
+    {
+        var array = new[] { 7, 8 };
+        var target = new Collection<int>(array);
+        var original = target;
+        byte[] wire = LuminPackSerializer.Serialize(new Collection<int> { 1, 2 });
+        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire.AsSpan(), ref target));
+        Assert.NotSame(original, target);
+        Assert.Equal(new[] { 7, 8 }, array);
+        Assert.Equal(new[] { 1, 2 }, target);
+        target.Add(3);
+        Assert.Equal(3, target.Count);
+
+        var fixedText = new ReadOnlyCollection<string>(new List<string> { "old" });
+        var text = new Collection<string>(fixedText);
+        var originalText = text;
+        byte[] empty = LuminPackSerializer.Serialize(new Collection<string>());
+        Assert.Equal(empty.Length, LuminPackSerializer.Deserialize(empty.AsSpan(), ref text));
+        Assert.NotSame(originalText, text);
+        Assert.Empty(text);
+        Assert.Equal("old", Assert.Single(fixedText));
+    }
+
     /// <summary>Grows and shrinks reused wrappers, reusing object elements and invalidating builder enumerators.</summary>
     [Fact]
     public void ObjectElementsAreReusedAcrossLengthChanges()

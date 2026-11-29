@@ -98,6 +98,23 @@ internal static class FormatterRuntimeTraits
                 SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, sequence.Construct(method.TypeParameters[0])));
     }
 
+    /// <summary>Checks the optional probe for a fixed backing of the exact framework collection.</summary>
+    /// <param name="compilation">The referenced runtime metadata.</param>
+    /// <param name="collection">The closed framework collection.</param>
+    /// <returns>Whether the source generator can call the complete probe.</returns>
+    internal static bool HasFixedCollectionBacking(Compilation compilation, INamedTypeSymbol collection)
+    {
+        var access = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
+        return access is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } &&
+            access.GetMembers("HasFixedCollectionBacking").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
+                method.ReturnType.SpecialType == SpecialType.System_Boolean &&
+                method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None &&
+                !method.TypeParameters[0].HasValueTypeConstraint && !method.TypeParameters[0].HasReferenceTypeConstraint &&
+                !method.TypeParameters[0].HasConstructorConstraint && method.TypeParameters[0].ConstraintTypes.IsEmpty &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, collection.OriginalDefinition.Construct(method.TypeParameters[0])));
+    }
+
     /// <summary>Proves the Core staging lease and prefix release APIs are available in the consumer.</summary>
     /// <param name="compilation">The referenced runtime metadata.</param>
     /// <returns>Whether the generated lease can use Core-owned staging.</returns>
