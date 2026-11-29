@@ -278,16 +278,15 @@ internal static partial class CompactPublication
                 string owner = target.Contains('.') ? Owner(target.Substring(0, target.LastIndexOf('.'))) : scope;
                 string name = target.Substring(target.LastIndexOf('.') + 1);
                 int position = match.Index + match.Length;
-                string generic = string.Empty;
+                string[] types = Array.Empty<string>();
                 if (document.Text[position] == '<')
                 {
                     int end = GeneratedText.Close(document.Text, position, '<', '>');
                     if (end < 0)
                         continue;
-                    generic = document.Text.Substring(position + 1, end - position - 1);
+                    types = GeneratedText.Split(document.Text, position + 1, end - position - 1);
                     position = end + 1;
                 }
-                string[] types = GeneratedText.Split(generic);
                 if (!catalog.ContainsKey(Key(owner, name, types.Length, json)) && !target.Contains('.'))
                     owner = "LuminPackSerializer";
                 if (!catalog.ContainsKey(Key(owner, name, types.Length, json)) && !(types.Length == 0 && Inferred(catalog, owner, name, json)))
@@ -299,7 +298,7 @@ internal static partial class CompactPublication
                 int close = GeneratedText.Close(document.Text, position, '(', ')');
                 if (close < 0 || match.Index < lastCallEnd || Intersects(edits, declarationCount, ref declarationEdit, match.Index, close + 1))
                     continue;
-                var call = new GeneratedText.Call(target, types, GeneratedText.Split(document.Text.Substring(position + 1, close - position - 1)));
+                var call = new GeneratedText.Call(target, types, GeneratedText.Split(document.Text, position + 1, close - position - 1));
                 edits.Add(new TextEdit(match.Index, close + 1, Resolve(call, owner, json, aliases, catalog, names, bindings, 0)));
                 lastCallEnd = close + 1;
             }

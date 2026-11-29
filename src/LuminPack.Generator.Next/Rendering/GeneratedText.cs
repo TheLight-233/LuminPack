@@ -96,7 +96,7 @@ internal static class GeneratedText
     /// <param name="start">The inclusive list start.</param>
     /// <param name="length">The number of characters in the list.</param>
     /// <returns>The trimmed list elements.</returns>
-    private static string[] Split(string text, int start, int length)
+    internal static string[] Split(string text, int start, int length)
     {
         int end = start + length;
         while (start < end && char.IsWhiteSpace(text[start]))
