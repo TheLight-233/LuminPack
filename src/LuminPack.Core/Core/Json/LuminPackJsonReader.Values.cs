@@ -1361,7 +1361,7 @@ namespace LuminPack.Core
             }
             else
             {
-                var utf16 = ReadStringUtf16<TOptions>();
+                var utf16 = ReadStringUtf16<TOptions>(unescape: true, probeSingleCodeUnit: true);
                 return utf16.Length > 0 ? utf16[0] : '\0';
             }
         }

@@ -11,6 +11,26 @@ namespace LuminPackUnitTest;
 /// <summary>Provides json fused string scanner test functionality.</summary>
 public class JsonFusedStringScannerTest
 {
+    /// <summary>Reads literal and escaped UTF-16 characters from the same unaligned array input.</summary>
+    [Fact]
+    public void Utf16CharacterArrayKeepsLiteralAndEscapedValues()
+    {
+        const string json = "[\"Q\",\"\u96EA\",\"\\u0030\",\"\\n\",\"\\\"\",\"\\\\\",\"\"]";
+        byte[] bytes = Encoding.Unicode.GetBytes(json);
+        byte[] guarded = new byte[bytes.Length + 2];
+        bytes.CopyTo(guarded.AsSpan(1));
+        char[] expected = ['Q', '\u96EA', '0', '\n', '"', '\\', '\0'];
+        char[]? value = new char[expected.Length];
+        char[] original = value;
+
+        int consumed = LuminPackSerializer.DeserializeJson<char[]?, LuminPackUtf16LengthOptions>(
+            guarded.AsSpan(1, bytes.Length), ref value);
+
+        Assert.Equal(bytes.Length, consumed);
+        Assert.Same(original, value);
+        Assert.Equal(expected, value);
+    }
+
     /// <summary>Checks reading and skipping escaped runs in unaligned, truncated and control-bearing windows.</summary>
     /// <param name="utf8">Whether the input uses UTF-8 rather than UTF-16.</param>
     /// <param name="strict">Whether strict JSON validation is selected.</param>

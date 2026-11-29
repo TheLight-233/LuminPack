@@ -1618,25 +1618,27 @@ namespace LuminPack.Core
             where TOptions : struct, ILuminPackOptions => ReadStringUtf16<TOptions>(true);
         /// <summary>Reads string utf16 from the current input.</summary>
         /// <param name = "unescape">The unescape used by this operation.</param>
+        /// <param name = "probeSingleCodeUnit">Whether to check a bounded single-unit token before general scanning.</param>
         /// <returns>The result of the operation.</returns>
         /// <typeparam name = "TOptions">The stateless serialization profile specialized by the runtime compiler.</typeparam>
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        private ReadOnlySpan<char> ReadStringUtf16<TOptions>(bool unescape)
+        private ReadOnlySpan<char> ReadStringUtf16<TOptions>(bool unescape, bool probeSingleCodeUnit = false)
             where TOptions : struct, ILuminPackOptions
         {
             if (CurrentTokenType != JsonTokenType.String && CurrentTokenType != JsonTokenType.PropertyName)
                 LuminPackExceptionHelper.ThrowInvalidOperationException("Expected string");
             if ((default(TOptions).JsonByteCount(1) == 1))
                 LuminPackExceptionHelper.ThrowInvalidOperationException("The reader is configured for UTF-8 JSON");
-            return ReadSelectedStringUtf16<TOptions>(unescape);
+            return ReadSelectedStringUtf16<TOptions>(unescape, probeSingleCodeUnit);
         }
 
         /// <summary>Checks and consumes UTF-16 content after selecting a string token and its encoding.</summary>
         /// <typeparam name="TOptions">The compiled document profile.</typeparam>
         /// <param name="unescape">Whether to decode escapes after validating them.</param>
+        /// <param name="probeSingleCodeUnit">Whether the caller reads a character and expects one code unit.</param>
         /// <returns>The string content.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private ReadOnlySpan<char> ReadSelectedStringUtf16<TOptions>(bool unescape)
+        private ReadOnlySpan<char> ReadSelectedStringUtf16<TOptions>(bool unescape, bool probeSingleCodeUnit = false)
             where TOptions : struct, ILuminPackOptions
         {
             int position = Position;
@@ -1647,6 +1649,13 @@ namespace LuminPack.Core
             int available = (int)((uint)(Buffer.Length - start) >> 1);
             ref char first = ref Unsafe.As<byte, char>(ref Current);
             var charSpan = LuminPackMarshal.CreateReadOnlySpan(ref first, available);
+            if (probeSingleCodeUnit && CanReadQuotedScalarToken<TOptions>() && available >= 2 &&
+                first is not ('\\' or '"') and >= ' ' && charSpan[1] == '"')
+            {
+                AdvanceFromPosition(start, 2 * sizeof(char));
+                return LuminPackMarshal.CreateReadOnlySpan(ref first, 1);
+            }
+
             int special = unescape ? -1 : FindPlainUtf16Quote<TOptions>(charSpan);
             if (special < 0)
                 special = charSpan.IndexOfAny(NumberCharLookup.Utf16.StringSpecial);
