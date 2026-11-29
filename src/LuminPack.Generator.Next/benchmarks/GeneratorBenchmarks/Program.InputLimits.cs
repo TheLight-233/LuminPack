@@ -12,8 +12,9 @@ internal static partial class Program
     /// <param name="references">The framework and runtime metadata.</param>
     /// <param name="parse">The consumer parse options.</param>
     /// <param name="coreDll">The runtime implementation used by the generated fixture.</param>
+    /// <param name="trackedFixedOnly">Whether to verify the tracked positional fixed-field contracts alone.</param>
     /// <returns>Zero when every profile preserves checked reads, reuse and ordinary wire bytes.</returns>
-    private static int VerifyInputLimits(MetadataReference[] references, CSharpParseOptions parse, string coreDll)
+    private static int VerifyInputLimits(MetadataReference[] references, CSharpParseOptions parse, string coreDll, bool trackedFixedOnly)
     {
         var tree = CSharpSyntaxTree.ParseText(InputLimitFixture, parse, "InputLimits.cs");
         var input = CSharpCompilation.Create("NextInputLimitContracts", new[] { tree }, references,
@@ -26,31 +27,46 @@ internal static partial class Program
         foreach (Diagnostic diagnostic in diagnostics.Concat(output.GetDiagnostics()))
             if (diagnostic.Severity == DiagnosticSeverity.Error)
                 return LuminPackExceptionHelper.ThrowInvalidOperation(diagnostic.ToString());
-        string generated = string.Concat(driver.GetRunResult().Results.SelectMany(static result => result.GeneratedSources)
-            .Select(static file => file.SourceText.ToString()));
-        if (!generated.Contains("LuminInputReads_", StringComparison.Ordinal))
-            return LuminPackExceptionHelper.ThrowInvalidOperation("The fixture did not exercise a root-owned checked copy.");
         foreach (string type in new[] { "CircleAdjacent", "CircleGapped" })
         {
             string source = driver.GetRunResult().Results.Single().GeneratedSources.Single(file =>
                 file.HintName == BinaryFolder + "LuminPackGen." + type + ".g.cs").SourceText.ToString();
-            RequireIncremental(source.Contains(".ByteOffset(", StringComparison.Ordinal) &&
-                source.Contains(".SizeOf<global::System.IntPtr>() == 8", StringComparison.Ordinal) &&
-                source.Contains(".Advance(", StringComparison.Ordinal), type + " must retain its guarded fixed group and checked fallback.");
+            int check = source.IndexOf("reader.EnsureReadable(9);", StringComparison.Ordinal);
+            int advance = source.IndexOf("reader.Cursor = ref Unsafe.Add(ref reader.Cursor, 9);", StringComparison.Ordinal);
+            RequireIncremental(source.Contains(".CanBatchFields(", StringComparison.Ordinal) && check >= 0 && advance > check,
+                type + " must retain its guarded fixed group and validate the fallback before advancing.");
+            if (type == "CircleAdjacent")
+                RequireIncremental(source.Contains(".ByteOffset(", StringComparison.Ordinal) &&
+                    source.Contains("LuminPackInputPolicy.ReadBatch(ref reader,", StringComparison.Ordinal) &&
+                    source.Contains("LuminPackInputPolicy.ReadBoolean(ref Unsafe.Add(ref cursor, 8))", StringComparison.Ordinal),
+                    type + " must prove the adjacent offsets and validate the Boolean on both read paths.");
         }
-        string versionWrite = driver.GetRunResult().Results.Single().GeneratedSources.Single(file =>
-            file.HintName == BinaryFolder + "LuminPackGen.VersionedRuns.g.cs").SourceText.ToString();
-        RequireIncremental(versionWrite.Contains(".ByteOffset(", StringComparison.Ordinal) &&
-            versionWrite.Contains(".SizeOf<global::System.IntPtr>() == 8", StringComparison.Ordinal) &&
-            versionWrite.Contains(".WriteReservedBlock(", StringComparison.Ordinal) &&
-            versionWrite.Contains(".CompleteVersionLength(", StringComparison.Ordinal), "Versioned runs must retain guarded stores across variable slots.");
+        if (!trackedFixedOnly)
+        {
+            string generated = string.Concat(driver.GetRunResult().Results.SelectMany(static result => result.GeneratedSources)
+                .Select(static file => file.SourceText.ToString()));
+            if (!generated.Contains("LuminInputReads_", StringComparison.Ordinal))
+                return LuminPackExceptionHelper.ThrowInvalidOperation("The fixture did not exercise a root-owned checked copy.");
+            string versionWrite = driver.GetRunResult().Results.Single().GeneratedSources.Single(file =>
+                file.HintName == BinaryFolder + "LuminPackGen.VersionedRuns.g.cs").SourceText.ToString();
+            RequireIncremental(versionWrite.Contains(".ByteOffset(", StringComparison.Ordinal) &&
+                versionWrite.Contains(".SizeOf<global::System.IntPtr>() == 8", StringComparison.Ordinal) &&
+                versionWrite.Contains(".WriteReservedBlock(", StringComparison.Ordinal) &&
+                versionWrite.Contains(".CompleteVersionLength(", StringComparison.Ordinal), "Versioned runs must retain guarded stores across variable slots.");
+        }
         using var image = new MemoryStream();
         var emitted = output.Emit(image);
         if (!emitted.Success)
             return LuminPackExceptionHelper.ThrowInvalidOperation(string.Join(Environment.NewLine, emitted.Diagnostics));
         AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(coreDll));
         Assembly assembly = Assembly.Load(image.ToArray());
-        int checks = (int)assembly.GetType("InputLimitFixture")!.GetMethod("Exercise")!.Invoke(null, null)!;
+        string exercise = trackedFixedOnly ? "CheckCircleGroups" : "Exercise";
+        int checks = (int)assembly.GetType("InputLimitFixture")!.GetMethod(exercise)!.Invoke(null, null)!;
+        if (trackedFixedOnly)
+        {
+            Console.WriteLine($"Next tracked positional fixed-field input: {checks} checks passed.");
+            return 0;
+        }
         foreach (string edited in new[]
         {
             InputLimitFixture.Replace("MaxStringLength = 4", "MaxStringLength = 1"),
@@ -129,7 +145,7 @@ internal static partial class Program
         public partial class LimitedCircle { [LuminPackOrder(0)] public string Text { get; set; } }
         [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true, MaxDepth = 2)]
         public partial class LimitedCycle { [LuminPackOrder(0)] public LimitedCycle Next; }
-        [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true)]
+        [LuminPackable, LuminPackOption(TrackReferences = true, MaxInputBytes = 16)]
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
         public partial class CircleAdjacent
         {
@@ -138,7 +154,7 @@ internal static partial class Program
             [LuminPackOrder(2)] public bool Flag;
             [LuminPackOrder(3)] public volatile int Last;
         }
-        [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true)]
+        [LuminPackable, LuminPackOption(TrackReferences = true)]
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
         public partial class CircleGapped
         {
@@ -316,7 +332,8 @@ internal static partial class Program
         {
             public static int Exercise() => Check<LuminPackUtf16LengthOptions>() + Check<LuminPackUtf8LengthOptions>() +
                 Check<LuminPackUtf16VarIntOptions>() + Check<LuminPackUtf8VarIntOptions>() +
-                Check<LuminPackUtf16TokenOptions>() + Check<LuminPackUtf8TokenOptions>() + CheckAdditionalRoots() + CheckCircleGroups() + CheckUnbounded();
+                Check<LuminPackUtf16TokenOptions>() + Check<LuminPackUtf8TokenOptions>() + CheckAdditionalRoots() +
+                CheckCircleGroups() + CheckVersionedRuns() + CheckUnbounded();
 
             private static int CheckUnbounded()
             {
@@ -382,35 +399,50 @@ internal static partial class Program
 
             private static T ReadRegistered<T>(byte[] input) => LuminPackSerializer.Deserialize<T>(input);
 
-            private static int CheckCircleGroups()
+            public static int CheckCircleGroups()
             {
+                const int positionalHeaderLength = 3;
                 var adjacent = new CircleAdjacent { First = 1, Second = 2, Flag = true, Last = 3 };
                 byte[] bytes = LuminPackSerializer.Serialize(adjacent);
-                byte[] expected = { 4, 4, 4, 1, 4, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 3, 0, 0, 0 };
-                if (!bytes.AsSpan().SequenceEqual(expected)) throw new Exception("Adjacent CircleReference wire bytes changed.");
+                byte[] expectedFields = { 1, 0, 0, 0, 2, 0, 0, 0, 1, 3, 0, 0, 0 };
+                if (bytes.Length != positionalHeaderLength + expectedFields.Length || bytes[0] != 4 || bytes[1] != 0 || bytes[2] != 4 ||
+                    !bytes.AsSpan(positionalHeaderLength).SequenceEqual(expectedFields))
+                    throw new Exception("The adjacent tracked record lost its positional framing or packed fields.");
                 var existing = new CircleAdjacent();
                 var target = existing;
                 LuminPackSerializer.Deserialize(bytes, ref target);
                 if (!ReferenceEquals(existing, target) || target.First != 1 || target.Second != 2 || !target.Flag || target.Last != 3)
-                    throw new Exception("Same-table grouped read changed reference reuse or fields.");
-                bytes[14] = 2;
-                RejectRead(() => LuminPackSerializer.Deserialize<CircleAdjacent>(bytes));
-                for (int length = 6; length < 14; length++)
+                    throw new Exception("The grouped read changed reference reuse or fields.");
+                byte[] oversized = new byte[bytes.Length + 1];
+                bytes.CopyTo(oversized, 0);
+                RejectRead(() => LuminPackSerializer.Deserialize(oversized, ref target));
+                if (!ReferenceEquals(existing, target) || target.First != 1 || target.Second != 2 || !target.Flag || target.Last != 3)
+                    throw new Exception("An over-limit tracked record modified the existing instance.");
+                byte[] invalidBoolean = (byte[])bytes.Clone();
+                invalidBoolean[positionalHeaderLength + sizeof(int) * 2] = 2;
+                RejectRead(() => LuminPackSerializer.Deserialize<CircleAdjacent>(invalidBoolean));
+                for (int length = positionalHeaderLength; length < bytes.Length; length++)
                 {
                     byte[] truncated = bytes.AsSpan(0, length).ToArray();
                     try
                     {
                         LuminPackSerializer.Deserialize<CircleAdjacent>(truncated);
-                        throw new Exception("A truncated CircleReference fixed run was accepted.");
+                        throw new Exception("A truncated tracked fixed record was accepted.");
                     }
                     catch (Exception error) when (error.GetType().Name == "LuminPackException" &&
                         error.Message.StartsWith("Span out of range", StringComparison.Ordinal)) { }
                 }
                 byte[] gapped = LuminPackSerializer.Serialize(new CircleGapped { First = 5, Second = 9 });
-                byte[] gappedExpected = { 2, 1, 8, 0, 5, 9, 0, 0, 0, 0, 0, 0, 0 };
+                byte[] gappedFields = { 5, 9, 0, 0, 0, 0, 0, 0, 0 };
                 var copy = LuminPackSerializer.Deserialize<CircleGapped>(gapped);
-                if (!gapped.AsSpan().SequenceEqual(gappedExpected) || copy.First != 5 || copy.Second != 9)
-                    throw new Exception("The gapped CircleReference fallback must keep packed bytes.");
+                if (gapped.Length != positionalHeaderLength + gappedFields.Length || gapped[0] != 2 || gapped[1] != 0 || gapped[2] != 2 ||
+                    !gapped.AsSpan(positionalHeaderLength).SequenceEqual(gappedFields) || copy.First != 5 || copy.Second != 9)
+                    throw new Exception("The gapped tracked fallback lost its positional framing or packed fields.");
+                return 18;
+            }
+
+            private static int CheckVersionedRuns()
+            {
                 var runs = new VersionedRuns { First = 7, Second = 19, Items = new int[4096], Flag = 3, Last = 29 };
                 runs.Items[^1] = 31;
                 byte[] versioned = LuminPackSerializer.Serialize(runs);
@@ -423,7 +455,7 @@ internal static partial class Program
                     LuminPackSerializer.Serialize(new VersionedVolatile { First = 37, Middle = 41, Last = 43 }));
                 if (snapshot.First != 37 || snapshot.Middle != 41 || snapshot.Last != 43)
                     throw new Exception("The versioned volatile member lost its scalar snapshot.");
-                return 14;
+                return 2;
             }
 
             private static int CheckAdditionalRoots()
