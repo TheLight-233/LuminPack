@@ -527,6 +527,13 @@ internal static partial class Program
                 earlierCompressed.Values = new int[5];
                 byte[] oversizedCompressed = LuminPackSerializer.Serialize(earlierCompressed);
                 RejectRead(() => LuminPackSerializer.Deserialize<LimitedVersionCompressed>(oversizedCompressed));
+                int[] retainedItems = { 11, 12, 13, 14, 15 };
+                var existingCompressed = new LimitedVersionCompressed { Values = retainedItems };
+                var reusedCompressed = existingCompressed;
+                RejectRead(() => LuminPackSerializer.Deserialize(oversizedCompressed, ref reusedCompressed));
+                if (!ReferenceEquals(existingCompressed, reusedCompressed) || !ReferenceEquals(retainedItems, reusedCompressed.Values) ||
+                    !retainedItems.AsSpan().SequenceEqual(new[] { 11, 12, 13, 14, 15 }))
+                    throw new Exception("A rejected compressed version field modified the reused destination.");
 
                 var jagged = new LimitedJaggedCompressed { Array = new[] { new[] { 17, 18 }, null },
                     List = new List<int[][]> { new[] { System.Array.Empty<int>() }, new[] { new[] { 19 } } } };
@@ -635,7 +642,7 @@ internal static partial class Program
                     throw new Exception("An open generic case changed its valid framing.");
                 byte[] openOversized = LuminPackSerializer.Serialize(NewOpenCase<int>("oversized"));
                 RejectRead(() => LuminPackSerializer.Deserialize<LimitedOpenUnion<int>>(openOversized));
-                return 49 + CheckNestedContracts() + CheckForwardedCollections<LuminPackUtf16LengthOptions>() +
+                return 50 + CheckNestedContracts() + CheckForwardedCollections<LuminPackUtf16LengthOptions>() +
                     CheckForwardedCollections<LuminPackUtf8VarIntOptions>() +
                     CheckTrackedUnion<LuminPackUtf16LengthOptions>() + CheckTrackedUnion<LuminPackUtf8VarIntOptions>() +
                     CheckUnionMembers<LuminPackUtf16LengthOptions>() + CheckUnionMembers<LuminPackUtf8VarIntOptions>() +

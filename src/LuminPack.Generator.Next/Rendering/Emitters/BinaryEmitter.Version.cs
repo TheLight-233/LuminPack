@@ -448,7 +448,8 @@ internal static partial class BinaryEmitter
         }
         var read = new List<string>();
         AddMemberRead(read, model, member, w, "reader", target);
-        if (!padded && read.Count == 1)
+        // The input-limit projection can insert a preflight statement before a compressed read.
+        if (!padded && read.Count == 1 && read[0].IndexOf(RenderMember.CompressedOwner) < 0)
         {
             body.Add(signature + " => " + read[0]);
             return;
