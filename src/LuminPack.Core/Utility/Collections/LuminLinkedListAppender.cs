@@ -82,6 +82,7 @@ public static partial class LuminPackCollectionAccess
     /// <returns>Whether the list was traversed and written.</returns>
     [EditorBrowsable(EditorBrowsableState.Never)]
     [MethodImpl(MethodImplOptions.NoInlining)]
+    [SkipLocalsInit]
     public static bool TryWriteIntegerLinkedListJson<TOptions, T>(scoped ref LuminPackJsonWriter writer, LinkedList<T> list)
         where TOptions : struct, ILuminPackOptions where T : unmanaged
     {
@@ -100,6 +101,7 @@ public static partial class LuminPackCollectionAccess
         ref int version = ref LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.LinkedListLayout.Version);
         int captured = version;
         int remaining = list.Count;
+        // Each run writes its prefix before passing it to the writer.
         Span<T> staged = stackalloc T[256];
         do
         {
