@@ -362,7 +362,9 @@ internal static class InterfaceOwnerFile
         string set = "global::System.Collections.Generic.HashSet<" + c.Scalar + ">";
         w.Line("if (length == 0)");
         w.Open();
-        w.Line("value = new " + set + "(0);");
+        w.Line(c.HashSetRefill
+            ? "value = global::LuminPack.Code.LuminPackCollectionAccess.PrepareHashSetForRefill(value as " + set + ", 0);"
+            : "value = new " + set + "(0);");
         w.Line("goto operationComplete_RootRead;");
         w.Close();
         w.Blank();

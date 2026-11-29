@@ -30,6 +30,36 @@ public sealed class HashSetRefillReuseTest
         }
     }
 
+    /// <summary>Clears exact mutable and read-only interface destinations while retaining their storage.</summary>
+    [Fact]
+    public void EmptyInterfaceSetsClearExistingSets()
+    {
+        var mutableAlias = new HashSet<int> { 1, 2 };
+        ISet<int> mutable = mutableAlias;
+        int mutableCapacity = mutableAlias.EnsureCapacity(0);
+        byte[] mutableWire = LuminPackSerializer.Serialize((ISet<int>)new HashSet<int>());
+        Assert.Equal(mutableWire.Length, LuminPackSerializer.Deserialize(mutableWire.AsSpan(), ref mutable));
+        Assert.Same(mutableAlias, mutable);
+        Assert.Empty(mutableAlias);
+        Assert.Equal(mutableCapacity, mutableAlias.EnsureCapacity(0));
+
+        var readOnlyAlias = new HashSet<string> { "old" };
+        IReadOnlySet<string> readOnly = readOnlyAlias;
+        int readOnlyCapacity = readOnlyAlias.EnsureCapacity(0);
+        byte[] readOnlyWire = LuminPackSerializer.Serialize((IReadOnlySet<string>)new HashSet<string>());
+        Assert.Equal(readOnlyWire.Length, LuminPackSerializer.Deserialize(readOnlyWire.AsSpan(), ref readOnly));
+        Assert.Same(readOnlyAlias, readOnly);
+        Assert.Empty(readOnlyAlias);
+        Assert.Equal(readOnlyCapacity, readOnlyAlias.EnsureCapacity(0));
+
+        var custom = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "old" };
+        readOnly = custom;
+        LuminPackSerializer.Deserialize(readOnlyWire.AsSpan(), ref readOnly);
+        Assert.NotSame(custom, readOnly);
+        Assert.Empty(readOnly);
+        Assert.Contains("old", custom);
+    }
+
     /// <summary>Grows a smaller target, refills string and interface targets, and replaces sets with a custom comparer.</summary>
     [Fact]
     public void StringAndInterfaceTargetsKeepSetSemantics()
