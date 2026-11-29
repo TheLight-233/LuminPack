@@ -95,7 +95,7 @@ public static class LuminPackKnownFormatters
                 static (ref LuminPackJsonReader reader, ref TimeSpan value) => value = reader.ReadQuotedScalar<TimeSpan, TOptions>());
             RegisterValue<Half>(table,
                 static (ref LuminPackJsonWriter writer, in Half value) => writer.Write<TOptions>((float)value),
-                static (ref LuminPackJsonReader reader, ref Half value) => value = (Half)reader.Read<float, TOptions>());
+                static (ref LuminPackJsonReader reader, ref Half value) => value = reader.ReadHalf<TOptions>());
             RegisterValue<Int128>(table,
                 static (ref LuminPackJsonWriter writer, in Int128 value) => writer.Write<TOptions>(value),
                 static (ref LuminPackJsonReader reader, ref Int128 value) => value = reader.ReadQuotedScalar<Int128, TOptions>());

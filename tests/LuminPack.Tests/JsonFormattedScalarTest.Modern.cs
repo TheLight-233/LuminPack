@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using LuminPack;
 using LuminPack.Core;
@@ -13,6 +14,49 @@ namespace LuminPackUnitTest;
 
 public partial class JsonFormattedScalarTest
 {
+#if LUMINPACK_NEXT_GENERATOR
+    /// <summary>Checks that JSON Half reads round once to the destination precision.</summary>
+    [Theory]
+    [InlineData("-0", 0x8000)]
+    [InlineData("1.00048828125", 0x3C00)]
+    [InlineData("1.000488281250001", 0x3C01)]
+    [InlineData("1.001464843749999", 0x3C01)]
+    [InlineData("2.980232238769532e-8", 0x0001)]
+    [InlineData("65519.9999999", 0x7BFF)]
+    public void HalfReadsRoundAtBinary16Precision(string token, int expected)
+    {
+        Check<LuminPackUtf8LengthOptions>();
+        Check<LuminPackUtf16LengthOptions>();
+
+        void Check<TOptions>() where TOptions : struct, ILuminPackOptions
+        {
+            Assert.Equal(expected, (int)(ushort)BitConverter.HalfToInt16Bits(LuminPackSerializer.DeserializeJson<Half, TOptions>(token)));
+            Assert.Equal(expected, (int)(ushort)BitConverter.HalfToInt16Bits(ReadRegistered<Half>(token)));
+            Half[] values = LuminPackSerializer.DeserializeJson<Half[], TOptions>("[" + token + ",1]");
+            Assert.Equal(expected, (int)(ushort)BitConverter.HalfToInt16Bits(values[0]));
+            Assert.Equal((Half)1, values[1]);
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            static T ReadRegistered<T>(string json) => LuminPackSerializer.DeserializeJson<T, TOptions>(json);
+        }
+    }
+
+    /// <summary>Checks that finite JSON text outside Half range fails before publication.</summary>
+    [Fact]
+    public void HalfReadRejectsNumericOverflow()
+    {
+        Check<LuminPackUtf8LengthOptions>();
+        Check<LuminPackUtf16LengthOptions>();
+
+        static void Check<TOptions>() where TOptions : struct, ILuminPackOptions
+        {
+            Half value = (Half)3;
+            Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson<Half, TOptions>("70000", ref value));
+            Assert.Equal((Half)3, value);
+        }
+    }
+#endif
+
     /// <summary>Checks bounded scalar formatting against its original text in both encodings and cultures.</summary>
     [Fact]
     public void FormattedScalarsKeepFormatsAndOutputBounds()

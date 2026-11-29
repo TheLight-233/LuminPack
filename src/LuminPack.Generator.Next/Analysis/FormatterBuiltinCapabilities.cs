@@ -185,6 +185,12 @@ internal static class FormatterBuiltinCapabilities
                 result.Add("CanReadJsonVersion");
         }
 
+        if (display == "global::System.Half" &&
+            compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader")?.GetMembers("ReadHalf").OfType<IMethodSymbol>()
+                .Any(method => !method.IsStatic && method.Arity == 1 && method.DeclaredAccessibility == Accessibility.Public &&
+                    method.Parameters.Length == 0 && SymbolEqualityComparer.Default.Equals(method.ReturnType, type)) == true)
+            result.Add("CanReadJsonHalf");
+
         if (display == "global::System.Text.StringBuilder" && type is INamedTypeSymbol builder)
         {
             if (compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader")?.GetMembers("ReadStringBuilder").OfType<IMethodSymbol>().Any(method => !method.IsStatic && method.ReturnsVoid && method.Arity == 1 && method.DeclaredAccessibility == Accessibility.Public && method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.Ref && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, type)) == true)

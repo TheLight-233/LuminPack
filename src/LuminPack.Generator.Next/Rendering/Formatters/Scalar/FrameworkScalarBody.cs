@@ -224,7 +224,7 @@ internal static class FrameworkScalarBody
                 writer.Line("value = " + QuotedScalarRead(data.Type, quotedScalarReader) + ";");
                 break;
             case "global::System.Half":
-                writer.Line("value = (global::System.Half)reader.Read<float, TLuminProfile>();");
+                writer.Line(data.Supports("CanReadJsonHalf") ? "value = reader.ReadHalf<TLuminProfile>();" : "value = (global::System.Half)reader.Read<float, TLuminProfile>();");
                 break;
             case "global::System.DateOnly":
                 AppendDateOnlyRead(writer, data.Supports("ParseRoundTripDate"));
