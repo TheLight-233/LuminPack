@@ -1284,6 +1284,26 @@ namespace LuminPack.Core
             if (CurrentTokenType != JsonTokenType.Number)
                 LuminPackExceptionHelper.ThrowInvalidOperationException("Expected number");
             JsonNumberShape shape = ScanJsonNumber<TOptions>(Position);
+            if (CanStageCollection<TOptions>(includeTokens: true) && !shape.HasExponent)
+            {
+                int step = Unsafe.SizeOf<TCodeUnit>();
+                int fractionBytes = shape.FracEnd - shape.FracStart;
+                // Nineteen validated digits fit in a UInt64 without rounding.
+                if (shape.IntEnd - shape.IntStart + fractionBytes <= 19 * step)
+                {
+                    ulong mantissa = 0;
+                    for (int index = shape.IntStart; index < shape.IntEnd; index += step)
+                        mantissa = mantissa * 10 + NumberDigitAt<TOptions>(index);
+                    for (int index = shape.FracStart; index < shape.FracEnd; index += step)
+                        mantissa = mantissa * 10 + NumberDigitAt<TOptions>(index);
+                    if (mantissa != 0)
+                    {
+                        Position = shape.End;
+                        return new decimal(unchecked((int)mantissa), unchecked((int)(mantissa >> 32)), 0, shape.Negative, (byte)(fractionBytes / step));
+                    }
+                }
+            }
+
             decimal value;
             if ((Unsafe.SizeOf<TCodeUnit>() == 1))
             {

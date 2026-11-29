@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using LuminPack;
 using LuminPack.Option;
@@ -9,6 +10,29 @@ namespace LuminPackUnitTest;
 /// <summary>Provides json simple decimal test functionality.</summary>
 public class JsonSimpleDecimalTest
 {
+    /// <summary>Preserves the exact decimal coefficient, sign and scale in both document encodings.</summary>
+    /// <param name="utf8">Whether the input is encoded as UTF-8.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DecimalReadsPreserveBitsAcrossPrecisionBoundaries(bool utf8)
+    {
+        const string text = "[-0,-0.00,-819.2700,0.000000000000000001,9999999999999999999," +
+            "18446744073709551615,79228162514264337593543950335,1.2300e-4,7e-29]";
+        using var expected = JsonDocument.Parse(text);
+        byte[] payload = (utf8 ? Encoding.UTF8 : Encoding.Unicode).GetBytes(text);
+        decimal[] values = new decimal[expected.RootElement.GetArrayLength()];
+        int consumed = utf8
+            ? LuminPackSerializer.DeserializeJson<decimal[], LuminPackUtf8LengthOptions>(payload, ref values)
+            : LuminPackSerializer.DeserializeJson<decimal[], LuminPackUtf16LengthOptions>(payload, ref values);
+
+        Assert.Equal(payload.Length, consumed);
+        Assert.Equal(expected.RootElement.GetArrayLength(), values.Length);
+        int index = 0;
+        foreach (JsonElement item in expected.RootElement.EnumerateArray())
+            Assert.Equal(decimal.GetBits(item.GetDecimal()), decimal.GetBits(values[index++]));
+    }
+
     /// <summary>Verifies decimal fast path and fallback agree bit for bit with system text json.</summary>
     /// <param name="encoding">The encoding used by this operation.</param>
     /// <param name="strict">The strict used by this operation.</param>
