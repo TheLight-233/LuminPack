@@ -618,7 +618,15 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
         }
 
         var result = AllocateUninitializedArray<byte>(length);
-        Window.Slice(0, length).CopyTo(result);
+        Span<byte> payload = Window.Slice(0, length);
+#if NET8_0_OR_GREATER
+        if (IntPtr.Size == 8 && global::System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated &&
+            (uint)length <= LuminKernelPolicy.ShortCopyLimit)
+            CopyBlockUnaligned(ref GetNotNullArrayReference(result), ref MemoryMarshal.GetReference(payload), (uint)length,
+                destinationIsNew: true);
+        else
+#endif
+            payload.CopyTo(result);
         ResetWrittenCount();
         return result;
     }
