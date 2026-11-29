@@ -248,6 +248,42 @@ public class UntrustedInputTest
         Assert.NotNull(trusted!.Next!.Next!.Next);
     }
 
+#if LUMINPACK_NEXT_GENERATOR
+    /// <summary>Recursive versioned references retain the depth across their isolated member readers.</summary>
+    [Fact]
+    public void VersionedReferenceDepthSurvivesIsolatedMemberReads()
+    {
+        var source = new VersionedReferenceNode { Value = 1, Next = new VersionedReferenceNode { Value = 2 } };
+        byte[] acyclic = LuminPackSerializer.Serialize(source);
+        var existingChild = new VersionedReferenceNode();
+        var existing = new VersionedReferenceNode { Next = existingChild };
+        VersionedReferenceNode? reused = existing;
+        Assert.Equal(acyclic.Length, LuminPackSerializer.Deserialize(acyclic, ref reused));
+        Assert.Same(existing, reused);
+        Assert.Same(existingChild, reused!.Next);
+        Assert.Null(existingChild.Next);
+
+        source.Next.Next = source;
+        byte[] cycle = LuminPackSerializer.Serialize(source);
+        var copy = LuminPackSerializer.Deserialize<VersionedReferenceNode>(cycle);
+        Assert.Same(copy, copy!.Next!.Next);
+
+        source.Value = 3;
+        source.Next.Value = 4;
+        source.Next.Next = new VersionedReferenceNode { Value = 5 };
+        byte[] tooDeep = LuminPackSerializer.Serialize(source);
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize<VersionedReferenceNode>(tooDeep));
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize(tooDeep, ref reused));
+        Assert.Same(existing, reused);
+        Assert.Same(existingChild, reused!.Next);
+        Assert.Equal(1, reused.Value);
+        Assert.Equal(2, existingChild.Value);
+        Assert.Null(existingChild.Next);
+        Assert.Equal(cycle.Length, LuminPackSerializer.Deserialize(cycle, ref reused));
+        Assert.Same(existing, reused!.Next!.Next);
+    }
+#endif
+
     /// <summary>A trusted parent keeps the checks of an untrusted child.</summary>
     [Fact]
     public void TrustedParentKeepsUntrustedChildChecks()
@@ -583,6 +619,16 @@ public partial class SafeOwner
     [LuminPackOrder(0)] public SafeLeaf? Leaf;
     [LuminPackOrder(1)] public SafeLeaf? Other;
 }
+
+#if LUMINPACK_NEXT_GENERATOR
+/// <summary>A recursive reference-tracked versioned record with a depth limit of two first occurrences.</summary>
+[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true, MaxDepth = 2)]
+public partial class VersionedReferenceNode
+{
+    [LuminPackOrder(0)] public int Value;
+    [LuminPackOrder(1)] public VersionedReferenceNode? Next;
+}
+#endif
 
 /// <summary>A Union root.</summary>
 [LuminPackable]

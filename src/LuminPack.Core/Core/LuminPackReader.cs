@@ -133,7 +133,7 @@ namespace LuminPack.Core
 #endif
         }
 
-        /// <summary>Copies individual cursor fields into an isolated operation state without taking this state's address.</summary>
+        /// <summary>Copies the cursor and input depth into an isolated operation state without taking this state's address.</summary>
         /// <param name = "destination">The state used by an outlined compound operation.</param>
         [EditorBrowsable(EditorBrowsableState.Never)]
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -141,6 +141,7 @@ namespace LuminPack.Core
         {
             destination._options = _options;
             destination._buffer = _buffer;
+            destination.InputDepth = InputDepth;
 #if NET8_0_OR_GREATER
             destination.Cursor = ref Cursor;
             destination._end = ref _end;
