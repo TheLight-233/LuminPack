@@ -90,6 +90,9 @@ public struct LuminPackStreamInput : IDisposable
                     break;
                 length += read;
                 global::LuminPack.Security.LuminPackInputPolicy.CheckInput(length, maximum);
+                // A rent callback can change the stream's extent, so check its current position before ending the exact read.
+                if (useSynchronousMemoryRead && length < MaxArrayLength && stream.Position >= stream.Length)
+                    break;
             }
         }
         catch (global::System.Exception error)
