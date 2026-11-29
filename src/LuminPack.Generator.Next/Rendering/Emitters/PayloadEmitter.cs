@@ -40,9 +40,7 @@ internal static class PayloadEmitter
             if (argument.BindingType != null)
             {
                 // Implicit assignments preserve the selected constructor's conversions and their left-to-right order.
-                string local = "luminConstructorArgument" + index.ToString(CultureInfo.InvariantCulture);
-                while (Array.IndexOf(model.TypeParameters, local) >= 0)
-                    local += "_";
+                string local = ConstructorArgumentName(model.TypeParameters, index);
                 body.Add(argument.BindingType + " " + local + " = " + expression + ";");
                 expression = (argument.ByReference ? "in " : string.Empty) + local;
             }
@@ -63,6 +61,18 @@ internal static class PayloadEmitter
         foreach (RenderMember member in initialized)
             body.Add(member.Name + " = " + decoded(member) + ",");
         body.Add("};");
+    }
+
+    /// <summary>Names a typed constructor argument without shadowing the payload's type parameters.</summary>
+    /// <param name="typeParameters">The payload's declared type parameter names.</param>
+    /// <param name="index">The constructor parameter index.</param>
+    /// <returns>The generated local's name.</returns>
+    internal static string ConstructorArgumentName(string[] typeParameters, int index)
+    {
+        string name = "luminConstructorArgument" + index.ToString(CultureInfo.InvariantCulture);
+        while (Array.IndexOf(typeParameters, name) >= 0)
+            name += "_";
+        return name;
     }
 
     /// <summary>Renders one format of a covered payload.</summary>

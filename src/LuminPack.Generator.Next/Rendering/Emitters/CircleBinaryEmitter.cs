@@ -119,7 +119,7 @@ internal static class CircleBinaryEmitter
             body.Add("instance = rented;");
         }
         else
-            body.Add("instance = " + NewInstance(model) + ";");
+            AddNewInstance(body, model, "instance");
         body.Add("reader.OptionState.AddObjectReference(id, instance);");
         body.Add("}");
         foreach (string callback in model.ReadBefore)
@@ -136,8 +136,18 @@ internal static class CircleBinaryEmitter
         }
     }
 
-    /// <summary>Creates the reference shell using the declaration's pool or constructor.</summary>
+    /// <summary>Emits shell construction through the selected pool or constructor.</summary>
+    /// <param name="body">The statements preceding reference registration.</param>
     /// <param name="model">The tracked class declaration.</param>
-    /// <returns>The rental or construction expression.</returns>
-    internal static string NewInstance(PayloadRenderModel model) => model.Rent ?? model.ReferenceConstruction;
+    /// <param name="receiver">The variable receiving the shell.</param>
+    internal static void AddNewInstance(List<string> body, PayloadRenderModel model, string receiver)
+    {
+        if (model.Rent == null && model.ConstructorArguments is { } arguments)
+        {
+            for (int index = 0; index < arguments.Length; index++)
+                if (arguments[index].ByReference)
+                    body.Add(arguments[index].BindingType + " " + PayloadEmitter.ConstructorArgumentName(model.TypeParameters, index) + " = default!;");
+        }
+        body.Add(receiver + " = " + (model.Rent ?? model.ReferenceConstruction) + ";");
+    }
 }

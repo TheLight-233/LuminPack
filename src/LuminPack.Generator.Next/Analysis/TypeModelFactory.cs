@@ -508,7 +508,7 @@ internal static partial class TypeModelFactory
                             !symbol.GetMembers().OfType<IFieldSymbol>().Any(field => field.IsVolatile),
                         rentByRef: rentByRef, referenceConstruction: rent == null && (policy.TrackReferences ||
                             versioned && constructor == null && callbacks is { ReadBefore.Length: > 0 })
-                            ? ReferenceConstruction(symbol, identity.GlobalName) : null,
+                            ? ReferenceConstruction(symbol, identity) : null,
                         requiredConstruction: RequiredInitialization(symbol, members, generatorType, rent != null, issues),
                         implicitConstruction: implicitConstruction);
                 }
@@ -2936,14 +2936,15 @@ internal static partial class TypeModelFactory
 
         /// <summary>Creates an instance before its payload is available, using the selected constructor with typed defaults.</summary>
         /// <param name="type">The class declaration whose instance must exist before its members are read.</param>
-        /// <param name="name">The generated spelling of the class.</param>
+        /// <param name="identity">The generated class name and type parameters.</param>
         /// <returns>The constructor and any required initializer assignments.</returns>
-        private string ReferenceConstruction(INamedTypeSymbol type, string name)
+        private string ReferenceConstruction(INamedTypeSymbol type, TypeIdentity identity)
         {
             IMethodSymbol? constructor = SelectConstructor(type, out _);
-            string arguments = constructor == null ? string.Empty : string.Join(", ", constructor.Parameters.Select(parameter =>
-                "default(" + parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + ")!"));
-            string expression = "new " + name + "(" + arguments + ")";
+            string arguments = constructor == null ? string.Empty : string.Join(", ", constructor.Parameters.Select((parameter, index) =>
+                IsReadonlyConstructorParameter(parameter) ? "in " + PayloadEmitter.ConstructorArgumentName(identity.TypeParameters, index) :
+                "default(" + ConstructorParameterType(parameter) + ")!"));
+            string expression = "new " + identity.GlobalName + "(" + arguments + ")";
             if (SetsRequired(constructor))
                 return expression;
             return RequiredMembers(type) is { Length: > 0 } required

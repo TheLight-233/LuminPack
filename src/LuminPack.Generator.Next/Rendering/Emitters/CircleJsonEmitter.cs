@@ -261,7 +261,7 @@ internal static class CircleJsonEmitter
         body.Add(type + " preCreatedInstance = value!;");
         body.Add("if (!reuseExisting)");
         body.Add("{");
-        body.Add("preCreatedInstance = " + CircleBinaryEmitter.NewInstance(model) + ";");
+        CircleBinaryEmitter.AddNewInstance(body, model, "preCreatedInstance");
         body.Add("}");
         body.Add("");
         if (members.Any(member => member.Mirrored))

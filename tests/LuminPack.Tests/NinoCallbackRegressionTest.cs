@@ -125,6 +125,36 @@ public class NinoCallbackRegressionTest
         Assert.False(target.UsedSelectedConstructor);
     }
 
+    /// <summary>Creates and registers a tracked shell through the selected readonly-reference constructor.</summary>
+    [Fact]
+    public void TrackedRecordUsesTheSelectedShellConstructor()
+    {
+        int number = 73;
+        var source = new TrackedOverloadedRecord(in number);
+        source.Self = source;
+        byte[] bytes = LuminPackSerializer.Serialize(source);
+
+        TrackedOverloadedRecord fresh = LuminPackSerializer.Deserialize<TrackedOverloadedRecord>(bytes);
+        Assert.True(fresh.UsedSelectedConstructor);
+        Assert.Same(fresh, fresh.Self);
+        Assert.Equal(73, fresh.Number);
+        Assert.Equal(new[] { "Tracked shell before 0", "Tracked shell after 73 True" }, TakeLog());
+
+        var existing = new TrackedOverloadedRecord(3);
+        TrackedOverloadedRecord target = existing;
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes.AsSpan(), ref target));
+        Assert.Same(existing, target);
+        Assert.Same(existing, target.Self);
+        Assert.False(target.UsedSelectedConstructor);
+        Assert.Equal(new[] { "Tracked shell before 3", "Tracked shell after 73 True" }, TakeLog());
+
+        string json = LuminPackSerializer.SerializeJson(source);
+        TrackedOverloadedRecord jsonFresh = LuminPackSerializer.DeserializeJson<TrackedOverloadedRecord>(json);
+        Assert.True(jsonFresh.UsedSelectedConstructor);
+        Assert.Same(jsonFresh, jsonFresh.Self);
+        Assert.Equal(73, jsonFresh.Number);
+    }
+
     /// <summary>Invokes the completion callback on the filled instance if a recursive field aliases the target slot.</summary>
     [Fact]
     public void PositionalReadCompletesOnTheInstanceItFilled()
@@ -259,6 +289,42 @@ public class NinoCallbackRegressionTest
         /// <summary>Provides another public overload with a better conversion from the wire member.</summary>
         /// <param name="number">The supplied value.</param>
         public OverloadedVersionRecord(int number) => Number = number;
+    }
+
+    /// <summary>Exposes tracked shell construction and the selected receiver's first-occurrence callbacks.</summary>
+    [LuminPackable, LuminPackOption(TrackReferences = true)]
+    public sealed partial class TrackedOverloadedRecord
+    {
+        /// <summary>Gets the number assigned by the read.</summary>
+        public int Number { get; }
+
+        /// <summary>Stores the reference to the same tracked instance.</summary>
+        public TrackedOverloadedRecord? Self;
+
+        /// <summary>Gets whether the opted-in constructor created this shell.</summary>
+        [LuminPackIgnore]
+        public bool UsedSelectedConstructor { get; }
+
+        /// <summary>Receives a readonly reference to the initial shell value.</summary>
+        /// <param name="number">The initial value.</param>
+        [LuminPackConstructor]
+        public TrackedOverloadedRecord(in int number)
+        {
+            Number = number;
+            UsedSelectedConstructor = true;
+        }
+
+        /// <summary>Provides the competing public by-value overload.</summary>
+        /// <param name="number">The initial value.</param>
+        public TrackedOverloadedRecord(int number) => Number = number;
+
+        /// <summary>Records the initial state of the reused or newly registered shell.</summary>
+        [LuminPackOnDeserializing]
+        public void BeforeRead() => AddLog("Tracked shell before " + Number);
+
+        /// <summary>Records completion after the cycle resolved.</summary>
+        [LuminPackOnDeserialized]
+        public void AfterRead() => AddLog("Tracked shell after " + Number + " " + ReferenceEquals(Self, this));
     }
 
     private static class ApplicationCallbacks
