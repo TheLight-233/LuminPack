@@ -436,11 +436,27 @@ namespace LuminPack.Core
             var text = ReadStringUtf16<TOptions>();
             CompleteValue();
 #if NET10_0_OR_GREATER
-            return System.Numerics.BigInteger.Parse(text, provider: System.Globalization.CultureInfo.InvariantCulture);
+            if (text.Length <= 20 && long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long smallValue))
+                return new System.Numerics.BigInteger(smallValue);
+            return ParseBigIntegerUtf16(text);
 #else
             return ParseBigIntegerText(text);
 #endif
         }
+
+#if NET10_0_OR_GREATER
+        /// <summary>Parses a bounded UTF-16 integer before using the arbitrary-precision parser.</summary>
+        /// <param name="text">The complete unescaped token.</param>
+        /// <returns>The parsed value.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static System.Numerics.BigInteger ParseBigIntegerUtf16(ReadOnlySpan<char> text)
+        {
+            if ((uint)(text.Length - 19) <= 21 &&
+                Int128.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out Int128 wide))
+                return wide;
+            return System.Numerics.BigInteger.Parse(text, provider: CultureInfo.InvariantCulture);
+        }
+#endif
 
         /// <summary>Decodes UTF-8 with platform replacement semantics without allocating a token string.</summary>
         /// <param name="utf8">The complete unescaped token content.</param>
