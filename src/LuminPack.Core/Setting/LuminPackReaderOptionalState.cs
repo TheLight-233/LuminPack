@@ -8,6 +8,7 @@ namespace LuminPack.Option
     /// <summary>Provides lumin pack reader optional state functionality.</summary>
     public sealed class LuminPackReaderOptionalState : IDisposable
     {
+        private const int SequentialScanLimit = 8;
         private LuminCircleReferenceMap<uint, object>? refToObject;
         [Flags]
         private enum PopulatedTable : byte
@@ -186,7 +187,7 @@ namespace LuminPack.Option
         {
             if (!reuseIndexInitialized)
             {
-                if (_sequentialCount <= 8 && !HasOverflow)
+                if (_sequentialCount <= SequentialScanLimit && !HasOverflow)
                 {
                     var sequential = _sequential;
                     foreach (ref readonly var entry in sequential.AsSpan(0, Math.Min(sequential.Length, _sequentialCount)))
@@ -245,7 +246,7 @@ namespace LuminPack.Option
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void InitializeReuseIndex()
         {
-            reusedObjectToRef ??= new LuminIdentityMap(storeIds: false);
+            reusedObjectToRef ??= new LuminIdentityMap(Math.Min(_sequentialCount, SequentialScanLimit + 1), storeIds: false);
             for (int i = 0; i < _sequentialCount; i++)
                 reusedObjectToRef.TryAddKey(_sequential[i].Value!);
             if (HasOverflow)
@@ -262,7 +263,7 @@ namespace LuminPack.Option
             if (_sequentialCount == 0 && !HasOverflow)
                 return false;
             // A few sequential references are scanned without building the identity index.
-            if (!reuseIndexInitialized && _sequentialCount <= 8 && !HasOverflow)
+            if (!reuseIndexInitialized && _sequentialCount <= SequentialScanLimit && !HasOverflow)
             {
                 var sequential = _sequential;
                 for (int i = 0; i < sequential.Length && i < _sequentialCount; i++)
