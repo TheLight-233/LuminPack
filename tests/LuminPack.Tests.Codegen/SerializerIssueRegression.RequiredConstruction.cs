@@ -33,6 +33,40 @@ internal static partial class SerializerIssueRegression
             public struct Raw { public required int Count; }
 
             [LuminPackable]
+            public struct ManagedConstructed
+            {
+                public required string Label { get; init; }
+                public readonly int Sequence;
+                public int Tail;
+                public static int AccessorCalls;
+                public int Score
+                {
+                    get
+                    {
+                        AccessorCalls++;
+                        return field;
+                    }
+                    set
+                    {
+                        AccessorCalls++;
+                        if (ApplicationState == 0)
+                            throw new InvalidOperationException("The property was set before construction.");
+                        field = value;
+                    }
+                }
+                [LuminPackIgnore] public int ApplicationState { get; }
+
+                [LuminPackConstructor, SetsRequiredMembers]
+                public ManagedConstructed(string label, int sequence)
+                {
+                    Label = label.Trim();
+                    Sequence = sequence;
+                    Tail = -1;
+                    ApplicationState = 100 + sequence;
+                }
+            }
+
+            [LuminPackable]
             public sealed class Constructed
             {
                 public readonly int Count;
@@ -105,6 +139,20 @@ internal static partial class SerializerIssueRegression
                     managedCopy = default;
                     LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(managed), ref managedCopy);
                     if (managedCopy is not { Label: "managed", Count: 13 }) throw new Exception("Managed JSON read lost required storage.");
+
+                    ManagedConstructed managedInput = new("ignored", 17) { Label = "  decoded  ", Tail = 19, Score = 23 };
+                    ManagedConstructed.AccessorCalls = 0;
+                    string managedJson = LuminPackSerializer.SerializeJson(managedInput);
+                    ManagedConstructed freshConstructed = LuminPackSerializer.DeserializeJson<ManagedConstructed>(managedJson);
+                    if (ManagedConstructed.AccessorCalls != 0 || freshConstructed is not
+                        { Label: "decoded", Sequence: 17, Tail: 19, ApplicationState: 117, Score: 23 })
+                        throw new Exception("Fresh managed JSON read changed the selected construction or backing-field access.");
+                    ManagedConstructed.AccessorCalls = 0;
+                    ManagedConstructed reusedConstructed = new("seed", 1);
+                    LuminPackSerializer.DeserializeJson(managedJson, ref reusedConstructed);
+                    if (ManagedConstructed.AccessorCalls != 0 || reusedConstructed is not
+                        { Label: "  decoded  ", Sequence: 17, Tail: 19, ApplicationState: 101, Score: 23 })
+                        throw new Exception("Reused managed JSON read changed construction or backing-field access.");
 
                     Raw rawCopy = default;
                     byte[] rawBytes = LuminPackSerializer.Serialize(new Raw { Count = 17 });

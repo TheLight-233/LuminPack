@@ -567,6 +567,7 @@ internal static class JsonEmitter
         var locals = PayloadEmitter.MemberLocals(members);
         string jsonReader = w.A("LuminPackJsonReader");
         bool fresh = model.FreshResult;
+        bool constructFreshStruct = model.ManagedStruct && model.ConstructorArguments != null;
         bool packed = members.Length is >= 4 and <= 32;
         bool shareText = ShareTextReads(model);
         var runs = FindGeneratedInt32Runs(model);
@@ -605,7 +606,10 @@ internal static class JsonEmitter
         var mirroredMembers = members.Where(member => member.Mirrored).ToArray();
         if (fresh)
         {
-            body.Add("var result = reuseExisting ? value! : " + PayloadEmitter.ParameterlessConstruction(model) + ";");
+            // In fresh struct reads with a selected constructor, result stages direct fields only. Every property is
+            // mirrored and already has a temporary, so staging never invokes an accessor on an unconstructed value.
+            body.Add("var result = reuseExisting ? value! : " +
+                (constructFreshStruct ? "default" : PayloadEmitter.ParameterlessConstruction(model)) + ";");
             // A mirrored member decodes into a temporary and reaches the result through the layout mirror afterwards.
             if (mirroredMembers.Length != 0)
             {
@@ -755,13 +759,22 @@ internal static class JsonEmitter
                 body.Add("if (" + (packed ? "(seenFields & " + (1u << index).ToString(CultureInfo.InvariantCulture) + "u) == 0" : "!" + locals[members[index].Name] + "Seen") + ")");
                 body.Add("\tresult." + members[index].Name + " = default !;");
             }
-            body.Add("value = result;");
-            if (mirroredMembers.Length != 0)
+            if (constructFreshStruct)
             {
-                body.Add("ref var local = ref " + w.A("LuminPackMarshal") + ".As<" + model.GlobalName + ", " + model.Mirror + ">(ref value);");
-                foreach (var member in mirroredMembers)
-                    body.Add("local." + member.Name + " = " + locals[member.Name] + "Temp!;");
+                // Keep reading reused fields through the original copy. Only a fresh value needs the selected constructor.
+                body.Add("if (!reuseExisting)");
+                body.Add("{");
+                PayloadEmitter.AddStagedConstruction(body, model, member => member.Mirrored ?
+                    locals[member.Name] + "Temp!" : "result." + member.Name + "!");
+                AssignResultMirror(mirroredMembers.Where(member => !model.ConstructorMembers.Contains(member.Name)).ToArray());
+                body.Add("}");
+                body.Add("else");
+                body.Add("{");
             }
+            body.Add("value = result;");
+            AssignResultMirror(mirroredMembers);
+            if (constructFreshStruct)
+                body.Add("}");
         }
         else
         {
@@ -859,6 +872,15 @@ internal static class JsonEmitter
             if (runs != null && first < runs.Length && runs[first] != 0)
                 GeneratedJsonInt32Runs.Emit(lines.Add, first, runs[first], index => members[index].Name,
                     index => "result." + members[index].Name, Mark, "<" + Profile + ">");
+        }
+
+        void AssignResultMirror(RenderMember[] assigned)
+        {
+            if (assigned.Length == 0)
+                return;
+            body.Add("ref var local = ref " + w.A("LuminPackMarshal") + ".As<" + model.GlobalName + ", " + model.Mirror + ">(ref value);");
+            foreach (RenderMember member in assigned)
+                body.Add("local." + member.Name + " = " + locals[member.Name] + "Temp!;");
         }
         Lines(w, body);
     }
