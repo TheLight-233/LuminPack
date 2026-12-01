@@ -15,6 +15,7 @@ final class Compression {
     private static final int MATCH_GUARD = 12;
     private static final int SATURATED = 15;
     private static final int LENGTH_ESCAPE = 255;
+    private static final int MAX_AUTOMATIC_HIGH_RATIO_OUTPUT = 64 * 1024 * 1024;
     private static final VarHandle INT32 = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
     private static final VarHandle INT64 = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
     private static final ThreadLocal<char[]> POSITIONS = ThreadLocal.withInitial(() -> new char[0]);
@@ -55,6 +56,9 @@ final class Compression {
             throw invalidFrame();
         }
         if ((expectedLength - 1) / LENGTH_ESCAPE >= body) {
+            if (expectedLength > MAX_AUTOMATIC_HIGH_RATIO_OUTPUT) {
+                throw new IllegalArgumentException("LUM2 high-ratio output exceeds the 64 MiB automatic decompression limit.");
+            }
             // Validate the full structure before allocating storage for a high-ratio expansion.
             readBody(frame, null, expectedLength);
         }

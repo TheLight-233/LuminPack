@@ -19,3 +19,9 @@ namespace luminpack::compression
 /// Returns the declared output length. A malformed frame can leave a decoded prefix.
 [[nodiscard]] std::size_t decompress(std::span<const std::byte> source, std::span<std::byte> destination);
 }
+
+namespace luminpack::detail
+{
+/// Validates the frame and bounds high-ratio expansion before library-owned allocation.
+[[nodiscard]] std::size_t compressed_allocation_size(std::span<const std::byte> source);
+}

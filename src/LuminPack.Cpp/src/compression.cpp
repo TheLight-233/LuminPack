@@ -17,6 +17,7 @@ constexpr std::size_t last_literals = 5;
 constexpr std::size_t match_guard = 12;
 constexpr std::size_t saturated = 15;
 constexpr std::size_t length_escape = 255;
+constexpr std::size_t max_automatic_high_ratio_output = 64 * 1024 * 1024;
 
 struct position_table
 {
@@ -268,6 +269,23 @@ void check_overlap(std::span<const std::byte> source, std::span<std::byte> desti
     if (detail::overlaps(source, destination))
         throw std::invalid_argument("LUM2 source and destination storage overlap.");
 }
+
+std::size_t checked_decompressed_size(std::span<const std::byte> source, bool automatic_allocation)
+{
+    const auto length = frame_output_length(source);
+    if (length == 0)
+        return 0;
+    const auto body = source.subspan(header_size);
+    if (body.empty())
+        invalid_frame();
+    if ((length - 1) / length_escape >= body.size())
+    {
+        if (automatic_allocation && length > max_automatic_high_ratio_output)
+            throw wire_error("LUM2 high-ratio output exceeds the 64 MiB automatic decompression limit.");
+        read_body<false>(body, nullptr, length);
+    }
+    return length;
+}
 }
 
 std::size_t max_compressed_size(std::size_t source_length)
@@ -279,15 +297,7 @@ std::size_t max_compressed_size(std::size_t source_length)
 
 std::size_t decompressed_size(std::span<const std::byte> source)
 {
-    const auto length = frame_output_length(source);
-    if (length == 0)
-        return 0;
-    const auto body = source.subspan(header_size);
-    if (body.empty())
-        invalid_frame();
-    if ((length - 1) / length_escape >= body.size())
-        read_body<false>(body, nullptr, length);
-    return length;
+    return checked_decompressed_size(source, false);
 }
 
 std::size_t compress(std::span<const std::byte> source, std::span<std::byte> destination)
@@ -313,4 +323,9 @@ std::size_t decompress(std::span<const std::byte> source, std::span<std::byte> d
     read_body<true>(source.subspan(header_size), destination.data(), length);
     return length;
 }
+}
+
+std::size_t luminpack::detail::compressed_allocation_size(std::span<const std::byte> source)
+{
+    return compression::checked_decompressed_size(source, true);
 }

@@ -6,6 +6,7 @@ const lastLiterals = 5;
 const matchGuard = 12;
 const saturated = 15;
 const lengthEscape = 255;
+const maxAutomaticHighRatioOutput = 64 * 1024 * 1024;
 
 let positions = new Uint16Array(0);
 
@@ -188,7 +189,12 @@ export function decompressLum2(frame: Uint8Array, expected: number): Uint8Array 
         }
         invalid();
     }
-    if (Math.floor((expected - 1) / lengthEscape) >= frame.length - headerSize) readBody();
+    if (Math.floor((expected - 1) / lengthEscape) >= frame.length - headerSize) {
+        if (expected > maxAutomaticHighRatioOutput) {
+            throw new RangeError("LUM2 high-ratio output exceeds the 64 MiB automatic decompression limit.");
+        }
+        readBody();
+    }
     const result = new Uint8Array(expected);
     readBody(result);
     return result;

@@ -51,4 +51,4 @@ C++ 通过 `<luminpack/compression.h>` 和 `luminpack::compression` 提供相同
 
 解码器在访问前检查字面量输入和输出范围、匹配距离、扩展规范性、输出长度和结束帧结构。`GetDecompressedSize` 验证头部，并在声明的输出超过帧体长度 255 倍时检查完整序列结构。`Decompress` 对普通帧执行完整的序列验证。跨度解码失败时，目标中可能已写入有效前缀。
 
-对于超过该膨胀比的帧，自动分配的解压、`LuminBufferWriter` 解压和压缩集合读取均将单帧输出限制为 64 MiB。超过上限时会在准备输出存储前抛出 `InvalidDataException`。处理更大的独立帧时，可以用 `GetDecompressedSize` 获取大小，按应用资源预算验证后，再将调用方自备的目标传给跨度重载。
+对于超过该膨胀比的帧，自动分配的解压、`LuminBufferWriter` 解压和压缩集合读取均将单帧输出限制为 64 MiB。C++、Go、Java 和 TypeScript 的集合读取器也在分配解码存储前执行此限额。Python 和 Rust 绑定使用 C++ 读取器。声明的集合长度限额独立限制元素数量。处理更大的独立帧时，先按应用资源预算验证大小，再将调用方自备的目标传给 .NET 跨度重载或 C++ `decompress`。

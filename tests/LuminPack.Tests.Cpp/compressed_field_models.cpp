@@ -134,11 +134,14 @@ void verify_limits(const interop_models::path& directory)
     std::fill_n(valid.begin() + sizeof(std::int32_t), sizeof(std::int32_t), std::byte{0xff});
     reject<bytes_codec>(valid);
 
-    const std::vector<std::byte> oversize(16384);
-    const auto high_ratio = encode_raw(oversize, static_cast<std::int32_t>(oversize.size()));
-    require(compression::decompressed_size(std::span(high_ratio).subspan(8)) == oversize.size(),
+    const std::vector<std::byte> repeated(16384);
+    const auto high_ratio = encode_raw(repeated, static_cast<std::int32_t>(repeated.size()));
+    require(compression::decompressed_size(std::span(high_ratio).subspan(8)) == repeated.size(),
         "The standalone LUM2 decoder accepts this high-ratio frame.");
-    reject<bytes_codec>(high_ratio);
+    reader high_ratio_input(high_ratio);
+    const auto decoded = bytes_codec::read(high_ratio_input);
+    require(decoded && std::ranges::equal(std::as_bytes(std::span(*decoded)), repeated) && high_ratio_input.remaining() == 0,
+        "A high-ratio collection within the automatic allocation limit must round-trip.");
 
     std::array<std::byte, 64> short_storage{};
     writer output(short_storage);

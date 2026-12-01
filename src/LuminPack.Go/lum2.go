@@ -8,14 +8,15 @@ import (
 )
 
 const (
-	lum2Magic         = 0x324d554c
-	lum2Header        = 8
-	lum2MaximumSource = 2_130_836_464
-	lum2MinimumMatch  = 4
-	lum2LastLiterals  = 5
-	lum2MatchGuard    = 12
-	lum2Saturated     = 15
-	lum2Escape        = 255
+	lum2Magic                       = 0x324d554c
+	lum2Header                      = 8
+	lum2MaximumSource               = 2_130_836_464
+	lum2MinimumMatch                = 4
+	lum2LastLiterals                = 5
+	lum2MatchGuard                  = 12
+	lum2Saturated                   = 15
+	lum2Escape                      = 255
+	lum2MaxAutomaticHighRatioOutput = 64 * 1024 * 1024
 )
 
 var (
@@ -153,6 +154,9 @@ func decompressLum2(frame []byte, expected int) ([]byte, error) {
 	}
 	body := frame[lum2Header:]
 	if (expected-1)/lum2Escape >= len(body) {
+		if expected > lum2MaxAutomaticHighRatioOutput {
+			return nil, errors.New("LUM2 high-ratio output exceeds the 64 MiB automatic decompression limit")
+		}
 		if err := readLum2Body(body, nil, expected); err != nil {
 			return nil, err
 		}
