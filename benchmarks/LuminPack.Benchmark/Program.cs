@@ -82,13 +82,6 @@ internal static class Program
         Check("Simple returning read", simpleBytes,
             LuminPack.LuminPackSerializer.Serialize(LuminPack.LuminPackSerializer.Deserialize<LuminPackBenchmark.SimpleClassBase>(simpleBytes)));
 
-        // The portable fixture process uses registered JSON operations for this concrete benchmark model.
-        var simpleConcrete = (LuminPackBenchmark.SimpleClass)simple;
-        string simpleJson = LuminPack.LuminPackSerializer.SerializeJson<LuminPackBenchmark.SimpleClass, LuminPack.Option.LuminPackUtf8LengthOptions>(simpleConcrete);
-        var simpleJsonRead = LuminPack.LuminPackSerializer.DeserializeJson<LuminPackBenchmark.SimpleClass, LuminPack.Option.LuminPackUtf8LengthOptions>(simpleJson);
-        Check("Simple concrete JSON read", Encoding.UTF8.GetBytes(simpleJson), Encoding.UTF8.GetBytes(
-            LuminPack.LuminPackSerializer.SerializeJson<LuminPackBenchmark.SimpleClass, LuminPack.Option.LuminPackUtf8LengthOptions>(simpleJsonRead)));
-
         LuminPackBenchmark.CharacterSaveData data = LuminPackBenchmark.CharacterSaveData.Create();
         byte[] dataBytes = LuminPack.LuminPackSerializer.Serialize<LuminPackBenchmark.CharacterSaveData, LuminPack.Option.LuminPackUtf16LengthOptions>(data);
         LuminPackBenchmark.CharacterSaveData dataRead = null!;

@@ -4,9 +4,11 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- The generated local facade takes precedence over the facade in the benchmark assembly. -->
+    <NoWarn>$(NoWarn);CS0436</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../benchmarks/LuminPack.Benchmark/LuminPack.Benchmark.csproj" Aliases="Benchmark" />
+    <ProjectReference Include="../../benchmarks/LuminPack.Benchmark/LuminPack.Benchmark.csproj" />
     <ProjectReference Include="../../src/LuminPack.Generator.Next/LuminPack.Generator.Next.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

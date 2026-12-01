@@ -1365,8 +1365,8 @@ internal static partial class TypeModelFactory
                 bool expandable = caseModel is RecordModel { Versioned: false, Policy.TrackReferences: false, Rent: null, CollectionBase: null } && analyzed.IsComplete &&
                     caseModel.Members.Length != 0 && !caseModel.Members.Any(member => member.Mirrored) &&
                     caseModel.Members.All(member => member is ScalarMember) && !SelectedConstructor(caseType);
-                // A complete local record whose fixed body this pipeline does not expand inline reads through its own Union
-                // entry. The case bytes are the same; only the dispatch arm calls the published entry instead of the inline body.
+                // A complete case owned by this compilation can read through its own Union entry when its body cannot
+                // expand as fixed scalar fields. This includes cases declared by an assembly-marked imported Union.
                 if (structCase && caseModel is StructModel && analyzed.IsComplete)
                 {
                     // A struct case reads through its payload owner, which takes the operation's profile.
@@ -1374,7 +1374,7 @@ internal static partial class TypeModelFactory
                     caseReadGeneric = true;
                 }
                 if (!ownEntry && !expandable && caseModel is RecordModel && analyzed.IsComplete &&
-                    SymbolEqualityComparer.Default.Equals(caseType.ContainingAssembly, _compilation.Assembly) &&
+                    Owned(caseType) &&
                     !ContainsTypeParameter(caseType) && SelectedGeneration(caseType) != PayloadGeneration.Custom)
                     ownEntry = true;
                 if (!ownEntry && !expandable)

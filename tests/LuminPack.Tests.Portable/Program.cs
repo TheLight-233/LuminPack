@@ -1,11 +1,22 @@
-extern alias Benchmark;
-
 using System.Buffers;
 using System.Text.Json.Nodes;
-using Benchmark::LuminPackBenchmark;
+using LuminPack;
+using LuminPack.Attribute;
 using LuminPack.Option;
+using LuminPackBenchmark;
 using LuminPackPortableFixtures;
-using BenchmarkSerializer = Benchmark::LuminPack.LuminPackSerializer;
+
+[assembly: LuminPackable(typeof(SimpleClass))]
+[assembly: LuminPackable(typeof(CharacterSaveData))]
+[assembly: LuminPackable(typeof(IFoo))]
+[assembly: LuminPackable(typeof(ItemBase))]
+[assembly: LuminPackable(typeof(SkillBase))]
+[assembly: LuminPackable(typeof(EventLogBase))]
+[assembly: LuminPackable(typeof(Transform))]
+[assembly: LuminPackable(typeof(CharacterStats))]
+[assembly: LuminPackable(typeof(GuildInfo))]
+[assembly: LuminPackable(typeof(ActiveBuff))]
+[assembly: LuminPackable(typeof(Envelope<>))]
 
 if (args is ["write-recursive-lists" or "read-recursive-lists", var recursiveDirectory])
 {
@@ -83,12 +94,12 @@ internal static class BenchmarkFixtures
     /// <param name="original">The model produced by its benchmark factory.</param>
     internal static void Write<T>(string prefix, T original)
     {
-        File.WriteAllBytes(prefix + Suffixes[0], BenchmarkSerializer.Serialize(original));
+        File.WriteAllBytes(prefix + Suffixes[0], LuminPackSerializer.Serialize(original));
         var output = new ArrayBufferWriter<byte>();
-        BenchmarkSerializer.SerializeJson<T, LuminPackUtf8LengthOptions>(original, output);
+        LuminPackSerializer.SerializeJson<T, LuminPackUtf8LengthOptions>(original, output);
         File.WriteAllBytes(prefix + Suffixes[1], output.WrittenSpan.ToArray());
         output.Clear();
-        BenchmarkSerializer.SerializeJson<T, LuminPackUtf16LengthOptions>(original, output);
+        LuminPackSerializer.SerializeJson<T, LuminPackUtf16LengthOptions>(original, output);
         File.WriteAllBytes(prefix + Suffixes[2], output.WrittenSpan.ToArray());
     }
 
@@ -114,13 +125,13 @@ internal static class BenchmarkFixtures
             switch (format)
             {
                 case 0:
-                    BenchmarkSerializer.Deserialize(bytes, ref value);
+                    LuminPackSerializer.Deserialize(bytes, ref value);
                     break;
                 case 1:
-                    BenchmarkSerializer.DeserializeJson<T, LuminPackUtf8LengthOptions>(bytes, ref value);
+                    LuminPackSerializer.DeserializeJson<T, LuminPackUtf8LengthOptions>(bytes, ref value);
                     break;
                 default:
-                    BenchmarkSerializer.DeserializeJson<T, LuminPackUtf16LengthOptions>(bytes, ref value);
+                    LuminPackSerializer.DeserializeJson<T, LuminPackUtf16LengthOptions>(bytes, ref value);
                     break;
             }
 
@@ -136,7 +147,7 @@ internal static class BenchmarkFixtures
     /// <returns>The managed semantic comparison node.</returns>
     private static JsonNode Canonical<T>(T value, string pairs)
     {
-        JsonNode node = JsonNode.Parse(BenchmarkSerializer.SerializeJson(value))
+        JsonNode node = JsonNode.Parse(LuminPackSerializer.SerializeJson(value))
             ?? throw new InvalidDataException("Missing benchmark object.");
         if (node[pairs] is JsonArray unordered)
             node[pairs] = new JsonArray(unordered.OrderBy(item => item![0]!.GetValue<int>())

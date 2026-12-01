@@ -82,6 +82,14 @@ System = 4 }
 
 /// <summary>Provides item base functionality.</summary>
 [LuminPackable]
+// Publish the existing discovered tags for consumers that import this Union from metadata.
+[LuminPackUnion(0, typeof(ArmorItem))]
+[LuminPackUnion(1, typeof(ConsumableItem))]
+[LuminPackUnion(2, typeof(MountItem))]
+[LuminPackUnion(3, typeof(PetItem))]
+[LuminPackUnion(4, typeof(QuestItem))]
+[LuminPackUnion(5, typeof(RelicItem))]
+[LuminPackUnion(6, typeof(WeaponItem))]
 [MemoryPackable]
 [MemoryPackUnion(0, typeof(WeaponItem))]
 [MemoryPackUnion(1, typeof(ArmorItem))]
@@ -385,6 +393,10 @@ public sealed partial class RelicItem : ItemBase
 
 /// <summary>Provides skill base functionality.</summary>
 [LuminPackable]
+[LuminPackUnion(0, typeof(ActiveSkill))]
+[LuminPackUnion(1, typeof(PassiveSkill))]
+[LuminPackUnion(2, typeof(SupportSkill))]
+[LuminPackUnion(3, typeof(UltimateSkill))]
 [MemoryPackable]
 [MemoryPackUnion(0, typeof(ActiveSkill))]
 [MemoryPackUnion(1, typeof(PassiveSkill))]
@@ -562,6 +574,10 @@ public sealed partial class SupportSkill : SkillBase
 
 /// <summary>Provides event log base functionality.</summary>
 [LuminPackable]
+[LuminPackUnion(0, typeof(AchievementEventLog))]
+[LuminPackUnion(1, typeof(CombatEventLog))]
+[LuminPackUnion(2, typeof(CraftingEventLog))]
+[LuminPackUnion(3, typeof(TradeEventLog))]
 [MemoryPackable]
 [MemoryPackUnion(0, typeof(CombatEventLog))]
 [MemoryPackUnion(1, typeof(CraftingEventLog))]
@@ -879,75 +895,76 @@ public sealed partial class GuildInfo
 [NinoType]
 public sealed partial class CharacterSaveData
 {
+    // Keep the source field order explicit when portable fixtures import this model from metadata.
     // Scalar fields.
     /// <summary>Stores the character id.</summary>
-    [Key(0)] public int CharacterId;
+    [Key(0), LuminPackOrder(0)] public int CharacterId;
     /// <summary>Stores the character name.</summary>
-    [Key(1)] public string CharacterName;
+    [Key(1), LuminPackOrder(1)] public string CharacterName;
     /// <summary>Stores the class.</summary>
-    [Key(2)] public CharacterClass Class;
+    [Key(2), LuminPackOrder(2)] public CharacterClass Class;
     /// <summary>Stores the server region.</summary>
-    [Key(3)] public int ServerRegion;
+    [Key(3), LuminPackOrder(3)] public int ServerRegion;
     /// <summary>Stores the total play time.</summary>
-    [Key(4)] public long TotalPlayTime;
+    [Key(4), LuminPackOrder(4)] public long TotalPlayTime;
     /// <summary>Stores the last save at.</summary>
-    [Key(5)] public long LastSaveAt;
+    [Key(5), LuminPackOrder(5)] public long LastSaveAt;
     /// <summary>Stores the is online.</summary>
-    [Key(6)] public bool IsOnline;
+    [Key(6), LuminPackOrder(6)] public bool IsOnline;
     /// <summary>Stores the is deleted.</summary>
-    [Key(7)] public bool IsDeleted;
+    [Key(7), LuminPackOrder(7)] public bool IsDeleted;
     /// <summary>Stores the vip level.</summary>
-    [Key(8)] public int VipLevel;
+    [Key(8), LuminPackOrder(8)] public int VipLevel;
     /// <summary>Stores the diamond count.</summary>
-    [Key(9)] public long DiamondCount;
+    [Key(9), LuminPackOrder(9)] public long DiamondCount;
     /// <summary>Stores the coin count.</summary>
-    [Key(10)] public long CoinCount;
+    [Key(10), LuminPackOrder(10)] public long CoinCount;
     /// <summary>Stores the pvp rating.</summary>
-    [Key(11)] public int PvpRating;
+    [Key(11), LuminPackOrder(11)] public int PvpRating;
     /// <summary>Stores the pve rating.</summary>
-    [Key(12)] public int PveRating;
+    [Key(12), LuminPackOrder(12)] public int PveRating;
     /// <summary>Stores the home region.</summary>
-    [Key(13)] public string HomeRegion;
+    [Key(13), LuminPackOrder(13)] public string HomeRegion;
     /// <summary>Stores the title.</summary>
-    [Key(14)] public string Title;
+    [Key(14), LuminPackOrder(14)] public string Title;
 
     // Nested objects.
     /// <summary>Stores the stats.</summary>
-    [Key(15)] public CharacterStats Stats;
+    [Key(15), LuminPackOrder(15)] public CharacterStats Stats;
     /// <summary>Stores the guild.</summary>
-    [Key(16)] public GuildInfo Guild;
+    [Key(16), LuminPackOrder(16)] public GuildInfo Guild;
 
     // Generic snapshot: Envelope<T>.
     /// <summary>Stores the stats snapshot.</summary>
-    [Key(17)] public Envelope<CharacterStats> StatsSnapshot;
+    [Key(17), LuminPackOrder(17)] public Envelope<CharacterStats> StatsSnapshot;
     /// <summary>Stores the guild snapshot.</summary>
-    [Key(18)] public Envelope<GuildInfo> GuildSnapshot;
+    [Key(18), LuminPackOrder(18)] public Envelope<GuildInfo> GuildSnapshot;
 
     // Polymorphic collection 1: main inventory, seven derived types and 40 entries.
     /// <summary>Stores the bag.</summary>
-    [Key(19)] public List<ItemBase> Bag;
+    [Key(19), LuminPackOrder(19)] public List<ItemBase> Bag;
 
     // Polymorphic collection 2: storage, seven derived types and 25 entries.
     /// <summary>Stores the storage.</summary>
-    [Key(20)] public List<ItemBase> Storage;
+    [Key(20), LuminPackOrder(20)] public List<ItemBase> Storage;
 
     // Polymorphic collection 3: skills, four derived types and 20 entries.
     /// <summary>Stores the skills.</summary>
-    [Key(21)] public List<SkillBase> Skills;
+    [Key(21), LuminPackOrder(21)] public List<SkillBase> Skills;
 
     // Polymorphic collection 4: recent events, four derived types and 30 entries.
     /// <summary>Stores the recent events.</summary>
-    [Key(22)] public List<EventLogBase> RecentEvents;
+    [Key(22), LuminPackOrder(22)] public List<EventLogBase> RecentEvents;
 
     // Non-polymorphic collection.
     /// <summary>Stores the active buffs.</summary>
-    [Key(23)] public ActiveBuff[] ActiveBuffs;
+    [Key(23), LuminPackOrder(23)] public ActiveBuff[] ActiveBuffs;
     /// <summary>Stores the skill levels.</summary>
-    [Key(24)] public Dictionary<int, int> SkillLevels;
+    [Key(24), LuminPackOrder(24)] public Dictionary<int, int> SkillLevels;
     /// <summary>Stores the records.</summary>
-    [Key(25)] public Dictionary<string, long> Records;
+    [Key(25), LuminPackOrder(25)] public Dictionary<string, long> Records;
     /// <summary>Stores the unlocked titles.</summary>
-    [Key(26)] public List<string> UnlockedTitles;
+    [Key(26), LuminPackOrder(26)] public List<string> UnlockedTitles;
 
     /// <summary>Creates a sample instance for the benchmark.</summary>
     /// <returns>The result of the operation.</returns>
