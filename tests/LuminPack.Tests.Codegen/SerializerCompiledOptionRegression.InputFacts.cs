@@ -123,13 +123,14 @@ internal static partial class SerializerCompiledOptionRegression
         Assembly.Load(image.ToArray()).GetType("Entry")!.GetMethod("Check")!.Invoke(null, null);
     }
 
-    /// <summary>Verifies explicit input limits inherited and declared in the Next generator.</summary>
+    /// <summary>Verifies explicit input limits and collection reuse in the Next generator.</summary>
     /// <param name="parse">The consuming compilation's parse options.</param>
     /// <param name="references">The current framework and runtime references.</param>
     private static void VerifyNextInputLimits(CSharpParseOptions parse, MetadataReference[] references)
     {
         const string source = """
             using System;
+            using System.Collections.Generic;
             using System.IO;
             using LuminPack;
             using LuminPack.Attribute;
@@ -137,6 +138,8 @@ internal static partial class SerializerCompiledOptionRegression
             [assembly: LuminPackOption(UntrustedData = false)]
             [LuminPackable, LuminPackOption(MaxCollectionLength = 2)]
             public class BoundedArrays { public int[] Values; }
+            [LuminPackable, LuminPackOption(UntrustedData = false, MaxCollectionLength = 2)]
+            public class BoundedLists { public List<int> Values; }
             [LuminPackable, LuminPackOption(MaxInputBytes = 2, UntrustedData = false)]
             public class BoundedDocument { public bool Flag; }
             [LuminPackable, LuminPackOption(UntrustedData = false, MaxStringLength = 2)]
@@ -147,9 +150,7 @@ internal static partial class SerializerCompiledOptionRegression
             {
                 public static void Check()
                 {
-                    var array = new BoundedArrays { Values = new[] { 1, 2, 3 } };
-                    Reject(() => LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(array), ref array),
-                        "The declared collection limit was lost in a trusted scope.");
+                    CheckCollectionReuse();
                     var document = new BoundedDocument { Flag = true };
                     var binary = LuminPackSerializer.Serialize(document);
                     LuminPackSerializer.Deserialize(binary, ref document);
@@ -164,6 +165,29 @@ internal static partial class SerializerCompiledOptionRegression
                     var recursive = new BoundedDepth { Child = new BoundedDepth() };
                     Reject(() => LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(recursive), ref recursive),
                         "The declared depth limit was lost in a trusted scope.");
+                }
+
+                private static void CheckCollectionReuse()
+                {
+                    var array = new BoundedArrays { Values = new[] { 1, 2, 3 } };
+                    var arrayStorage = array.Values;
+                    var arrayBytes = LuminPackSerializer.Serialize(new BoundedArrays { Values = new[] { 4, 5, 6 } });
+                    Reject(() => LuminPackSerializer.Deserialize(arrayBytes, ref array), "Accepted an oversized array member.");
+                    if (!ReferenceEquals(arrayStorage, array.Values) || arrayStorage[0] != 1)
+                        throw new Exception("The array quota was checked after copying into reused storage.");
+                    LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(new BoundedArrays { Values = new[] { 4, 5 } }), ref array);
+                    if (array.Values.Length != 2 || array.Values[0] != 4)
+                        throw new Exception("The array member was rejected at its collection limit.");
+
+                    var list = new BoundedLists { Values = new List<int> { 1 } };
+                    var listStorage = list.Values;
+                    var listBytes = LuminPackSerializer.Serialize(new BoundedLists { Values = new List<int> { 4, 5, 6 } });
+                    Reject(() => LuminPackSerializer.Deserialize(listBytes, ref list), "Accepted an oversized list member.");
+                    if (!ReferenceEquals(listStorage, list.Values) || listStorage.Count != 1 || listStorage[0] != 1)
+                        throw new Exception("The list quota was checked after resizing or copying into reused storage.");
+                    LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(new BoundedLists { Values = new List<int> { 4, 5 } }), ref list);
+                    if (!ReferenceEquals(listStorage, list.Values) || listStorage.Count != 2 || listStorage[0] != 4)
+                        throw new Exception("The list member stopped reusing storage at its collection limit.");
                 }
 
                 private static void Reject(Action read, string message)

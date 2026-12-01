@@ -67,7 +67,6 @@ internal static partial class BinaryEmitter
         if (member.Kind == RenderMemberKind.Array && member.Scalar == "bool" && !model.Trusted)
         {
             body.Add(w.A("LuminPackInputPolicy") + ".ReadBooleans(ref " + state + ", ref " + target + "!);");
-            AddCollectionCheck(body, member, target);
             return;
         }
         if (!fresh && member.FixedPayloadMemberCount != 0 && member.ScopeProfile == null &&
@@ -87,8 +86,8 @@ internal static partial class BinaryEmitter
             body.Add("if (" + state + ".PeekIsNullObject())");
             body.Add("\t" + target + " = default!;");
         }
+        AddCollectionCheck(body, member, state);
         body.Add(member.BinaryFormatter + ".Read<" + profile + ">(ref " + state + ", ref " + target + "!);");
-        AddCollectionCheck(body, member, target);
     }
 
     /// <summary>Identifies a checked fixed case whose payload read keeps the object read's storage proof and fallback.</summary>

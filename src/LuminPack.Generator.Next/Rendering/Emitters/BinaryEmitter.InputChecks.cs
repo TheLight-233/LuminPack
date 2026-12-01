@@ -17,16 +17,15 @@ internal static partial class BinaryEmitter
     /// <summary>Starts the placeholder a raw primitive collection read leaves for the root's collection limit.</summary>
     private const char CollectionCheck = '\u0001';
 
-    /// <summary>Leaves the collection-limit placeholder after a raw primitive array or list read.</summary>
+    /// <summary>Leaves the collection-limit placeholder before a raw primitive array or list read.</summary>
     /// <param name="body">The body lines.</param>
     /// <param name="member">The collection member.</param>
-    /// <param name="target">The member storage expression.</param>
-    /// <remarks>The runtime kernel already bounds such a count by the input; only a declared limit adds the check, which the
-    /// root's projection resolves.</remarks>
-    private static void AddCollectionCheck(List<string> body, RenderMember member, string target)
+    /// <param name="reader">The reader expression.</param>
+    /// <remarks>The runtime kernel owns payload validation and reuse. The root's projection checks any declared limit first.</remarks>
+    private static void AddCollectionCheck(List<string> body, RenderMember member, string reader)
     {
         if (member.Kind is RenderMemberKind.Array or RenderMemberKind.List && CheckedRawElement(member.Scalar))
-            body.Add(CollectionCheck + target);
+            body.Add(CollectionCheck + reader);
     }
 
     /// <summary>Identifies the reviewed primitives whose raw array and list kernels need only count and domain checks.</summary>
@@ -74,13 +73,13 @@ internal static partial class BinaryEmitter
             string line = body[index];
             if (line.Length != 0 && line[0] == CollectionCheck)
             {
-                // A count beyond the declared limit fails after the kernel has bounded it by the input.
                 if (limits != null && limits.Collection != int.MaxValue)
-                    result.Add(w.A("LuminPackInputPolicy") + ".CheckLength(" + line.Substring(1) + ", " + Literal(limits.Collection) + ");");
+                    result.Add(w.A("LuminPackInputPolicy") + ".PeekCollectionHeader(ref " + line.Substring(1) +
+                        ", out _, 0, " + Literal(limits.Collection) + ");");
                 continue;
             }
-            // A raw primitive collection keeps its runtime kernel; the placeholder after it checks the count.
-            bool rawCollection = index + 1 < body.Count && body[index + 1].Length != 0 && body[index + 1][0] == CollectionCheck;
+            // A raw primitive collection keeps its runtime kernel after the count check.
+            bool rawCollection = index > 0 && body[index - 1].Length != 0 && body[index - 1][0] == CollectionCheck;
             if (redirect != null && !rawCollection)
                 line = redirect.Apply(line);
             if (project)

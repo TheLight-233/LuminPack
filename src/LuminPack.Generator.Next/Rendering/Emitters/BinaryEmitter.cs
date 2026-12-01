@@ -3116,12 +3116,11 @@ internal static partial class BinaryEmitter
             else if (member.Kind == RenderMemberKind.Array && member.Scalar == "bool" && !trusted)
             {
                 body.Add(Policy() + ".ReadBooleans(ref reader, ref instance." + member.Name + "!);");
-                AddCollectionCheck(body, member, "instance." + member.Name);
             }
             else
             {
+                AddCollectionCheck(body, member, "reader");
                 body.Add(member.BinaryFormatter + ".Read<" + ReadProfile(model, w, member) + ">(ref reader, ref instance." + member.Name + "!);");
-                AddCollectionCheck(body, member, "instance." + member.Name);
                 // A Boolean list carries unmanaged values, so an untrusted read still checks the decoded bytes.
                 if (member.Kind == RenderMemberKind.List && member.Scalar == "bool" && !trusted)
                     body.Add(Policy() + ".CheckBooleans(instance." + member.Name + "!);");
@@ -3350,12 +3349,11 @@ internal static partial class BinaryEmitter
                 if (member.Kind == RenderMemberKind.Array && member.Scalar == "bool" && !trusted)
                 {
                     body.Add(Policy() + ".ReadBooleans(ref reader, ref " + owner + "." + member.Name + "!);");
-                    AddCollectionCheck(body, member, owner + "." + member.Name);
                 }
                 else
                 {
+                    AddCollectionCheck(body, member, "reader");
                     body.Add(member.BinaryFormatter + ".Read<" + ReadProfile(model, w, member) + ">(ref reader, ref " + owner + "." + member.Name + "!);");
-                    AddCollectionCheck(body, member, owner + "." + member.Name);
                     if (member.Kind == RenderMemberKind.List && member.Scalar == "bool" && !trusted)
                         body.Add(Policy() + ".CheckBooleans(" + owner + "." + member.Name + "!);");
                 }
