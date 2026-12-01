@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
   push:
-  pull_request:
+    branches: [main, refactor]
 
 permissions:
   contents: read
@@ -27,29 +27,31 @@ jobs:
       max-parallel: 1
       matrix:
         unity: ['2022.3.51f1', '6000.0.43f1']
-    # Forks must never execute code using the owner's Unity credentials.
     if: >-
-      (github.event_name != 'workflow_dispatch' || !inputs.run_native_desktop) &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor') &&
+      (github.event_name != 'workflow_dispatch' || !inputs.run_native_desktop)
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    env:
-      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-      UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+    environment: unity-ci
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Free disk space for the Unity image
         shell: bash
         run: |
           sudo rm -rf /usr/local/lib/android /opt/ghc /usr/local/share/boost
           df -h /
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: 11.0.x
       - name: Check Unity license configuration
         shell: bash
+        env: &unity-credentials
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
         run: |
           if [ -z "$UNITY_EMAIL" ] || [ -z "$UNITY_PASSWORD" ] || { [ -z "$UNITY_LICENSE" ] && [ -z "$UNITY_SERIAL" ]; }; then
             echo "Configure UNITY_EMAIL and UNITY_PASSWORD, plus UNITY_LICENSE or UNITY_SERIAL."
@@ -70,6 +72,7 @@ jobs:
           python .github/scripts/stage_unity_il.py tests/Unity
       - name: Run Unity Mono editor tests
         uses: game-ci/unity-test-runner@32e57712352b500e17974b245a6dce9e11a73213 # v4.4.0
+        env: *unity-credentials
         with:
           projectPath: tests/Unity
           unityVersion: ${{ matrix.unity }}
@@ -77,7 +80,8 @@ jobs:
           cliVersion: v0.1.72
           artifactsPath: .tmp/unity-tests
       - name: Build the IL2CPP Player
-        uses: game-ci/unity-builder@v4
+        uses: game-ci/unity-builder@4423ee75828dff56037d1d1cfdac6b68e3a6ba00 # v4.8.2
+        env: *unity-credentials
         with:
           projectPath: tests/Unity
           unityVersion: ${{ matrix.unity }}
@@ -110,7 +114,7 @@ jobs:
           fi
       - name: Upload Unity logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: unity-mono-il2cpp-${{ matrix.unity }}
           path: |
@@ -130,7 +134,6 @@ jobs:
     with:
       unity_version: ${{ matrix.unity }}
     uses: ./.github/workflows/unity-extensions.yml
-    secrets: inherit
 
   webgl:
     name: Unity ${{ matrix.unity }} WebGL
@@ -138,28 +141,27 @@ jobs:
     if: always() && needs.extensions.result != 'skipped' && needs.extensions.result != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    environment: unity-ci
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
         unity: ['2022.3.51f1', '6000.0.43f1']
-    env:
-      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-      UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Free disk space for the Unity image
         shell: bash
         run: |
           sudo rm -rf /usr/local/lib/android /opt/ghc /usr/local/share/boost
           df -h /
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: 11.0.x
       - name: Check Unity license configuration
         shell: bash
+        env: *unity-credentials
         run: |
           if [ -z "$UNITY_EMAIL" ] || [ -z "$UNITY_PASSWORD" ] || { [ -z "$UNITY_LICENSE" ] && [ -z "$UNITY_SERIAL" ]; }; then
             echo 'Configure UNITY_EMAIL and UNITY_PASSWORD, plus UNITY_LICENSE or UNITY_SERIAL.' >&2
@@ -176,7 +178,8 @@ jobs:
           cp src/LuminPack.Generator.Next/bin/Release/netstandard2.0/LuminPack.SourceGenerator.dll tests/Unity/Assets/Plugins/
           python .github/scripts/stage_unity_il.py tests/Unity
       - name: Build the WebGL Player
-        uses: game-ci/unity-builder@v4
+        uses: game-ci/unity-builder@4423ee75828dff56037d1d1cfdac6b68e3a6ba00 # v4.8.2
+        env: *unity-credentials
         with:
           projectPath: tests/Unity
           unityVersion: ${{ matrix.unity }}
@@ -192,7 +195,7 @@ jobs:
           node .github/scripts/run-unity-webgl.cjs tests/Unity/build/WebGL_IL2CPP 2>&1 | tee .tmp/unity-webgl.log
       - name: Upload WebGL logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: unity-webgl-${{ matrix.unity }}
           path: |
@@ -202,7 +205,9 @@ jobs:
 
   native-desktop:
     name: Unity ${{ matrix.target }} ${{ matrix.arch }} ${{ matrix.backend }}
-    if: github.event_name == 'workflow_dispatch' && inputs.run_native_desktop
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.run_native_desktop &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor')
     runs-on: ${{ fromJSON(matrix.labels) }}
     timeout-minutes: 120
     strategy:
@@ -232,14 +237,16 @@ jobs:
       LUMINPACK_UNITY_ARCH: ${{ matrix.arch }}
       LUMINPACK_UNITY_BACKEND: ${{ matrix.backend }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: 11.0.x
       - name: Build and execute the actual native desktop Player
         shell: pwsh
         run: .github/scripts/invoke-unity.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: unity-${{ matrix.platform }}-${{ matrix.backend }}

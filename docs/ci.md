@@ -33,9 +33,9 @@ Four `ubuntu-latest` candidates probe for real AVX-512F/BW. Every supported cand
 
 ### Unity
 
-Configure `UNITY_EMAIL`, `UNITY_PASSWORD` and `UNITY_SERIAL` for online activation. A Personal serial can be extracted from a local `.ulf` with the GameCI activation documentation; a usable `UNITY_LICENSE` can replace the serial. Missing secrets fail the license check.
+Store `UNITY_EMAIL`, `UNITY_PASSWORD` and `UNITY_SERIAL` as secrets in the GitHub Actions `unity-ci` environment. A Personal serial can be extracted from a local `.ulf` with the GameCI activation documentation. A usable `UNITY_LICENSE` can replace the serial. Restrict environment deployments to `main` and `refactor` and require review before changes can reach those branches. Remove any copies of these credentials from repository or organization Actions secrets. The license check fails when the required secrets are missing.
 
-Unity 2022.3.51f1 and 6000.0.43f1 run Editor tests, an IL2CPP smoke player, the Unity object and Burst Editor contracts, and a WebGL IL2CPP smoke player in headless Chrome, one after another on one license. Runs queue (up to 100 pending) instead of cancelling an earlier run. Fork pull requests skip license-backed jobs. The manual native Windows and macOS player checks need prelicensed self-hosted runners; hosted Linux does not verify those platforms.
+Unity 2022.3.51f1 and 6000.0.43f1 run Editor tests, an IL2CPP smoke player, the Unity object and Burst Editor contracts, and a WebGL IL2CPP smoke player in headless Chrome, one after another on one license. Runs queue (up to 100 pending) instead of cancelling an earlier run. License-backed jobs run on pushes and manual dispatches for `main` and `refactor`. The manual native Windows and macOS player checks need prelicensed self-hosted runners; hosted Linux does not verify those platforms.
 
 ## Benchmarks
 

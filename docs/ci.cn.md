@@ -33,9 +33,9 @@ AVX-512 硬件测试在推送和同仓库拉取请求时自动运行，手动运
 
 ### Unity
 
-配置 `UNITY_EMAIL`、`UNITY_PASSWORD` 和 `UNITY_SERIAL` 用于在线激活。Personal 序列号可以按 GameCI 激活文档从本机 `.ulf` 中提取；也可以用有效的 `UNITY_LICENSE` 代替序列号。未配置密钥时许可证检查会失败。
+将 `UNITY_EMAIL`、`UNITY_PASSWORD` 和 `UNITY_SERIAL` 配置为 GitHub Actions 的 `unity-ci` 环境密钥。Personal 序列号可以按 GameCI 激活文档从本机 `.ulf` 中提取，也可以用有效的 `UNITY_LICENSE` 代替序列号。仅允许 `main` 和 `refactor` 部署到该环境，并要求改动通过审查后才能进入这些分支。移除仓库或组织 Actions 密钥中的同名凭据。缺少必需的密钥会导致许可证检查失败。
 
-Unity 2022.3.51f1 和 6000.0.43f1 依次运行 Editor 测试、IL2CPP smoke Player、Unity 对象与 Burst Editor 契约，以及在无头 Chrome 中运行的 WebGL IL2CPP smoke Player，共用一个许可证。多次运行会排队（最多 100 个），不会取消之前的运行。Fork 拉取请求跳过需要许可证的任务。手动的 Windows 和 macOS 原生 Player 检查需要预先激活许可证的自托管 runner；Linux 托管机器无法验证这些平台。
+Unity 2022.3.51f1 和 6000.0.43f1 依次运行 Editor 测试、IL2CPP smoke Player、Unity 对象与 Burst Editor 契约，以及在无头 Chrome 中运行的 WebGL IL2CPP smoke Player，共用一个许可证。多次运行会排队（最多 100 个），不会取消之前的运行。需要许可证的任务仅在 `main` 和 `refactor` 的推送或手动触发时运行。手动的 Windows 和 macOS 原生 Player 检查需要预先激活许可证的自托管 runner；Linux 托管机器无法验证这些平台。
 
 ## 基准测试
 
