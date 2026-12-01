@@ -311,8 +311,12 @@ internal static class CircleJsonEmitter
         body.Add("var rId = reader.Read<uint, " + Profile + ">();");
         body.Add("var reference = " + w.A("LuminPackInputPolicy") + ".ReadReference<" + type +
             ">(reader.OptionState.GetObjectReference(rId));");
-        body.Add("while (reader.Read<" + Profile + ">() && reader.CurrentTokenType != " + jsonReader + ".JsonTokenType.ObjectEnd)");
+        body.Add("int referenceDepth = reader.Depth;");
+        body.Add("while (reader.Read<" + Profile + ">())");
         body.Add("{");
+        body.Add("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ObjectEnd && reader.Depth < referenceDepth)");
+        body.Add("\tbreak;");
+        body.Add("reader.Skip<" + Profile + ">();");
         body.Add("}");
         body.Add("");
         body.Add("value = reference;");

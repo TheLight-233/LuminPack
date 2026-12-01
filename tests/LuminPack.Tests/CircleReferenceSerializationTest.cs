@@ -60,6 +60,19 @@ public class CircleReferenceSerializationTest
         Assert.Same(value, value.Self);
     }
 
+    /// <summary>Skips nested extension values in a reference wrapper before reading the enclosing object's next member.</summary>
+    [Fact]
+    public void JsonReferenceWrapperConsumesItsOwnObjectEnd()
+    {
+        const string json = """{"$id":0,"Self":{"$ref":0,"Extra":[{"Enabled":true}]},"\u540d\u79f0":17}""";
+        var utf8 = LuminPackSerializer.DeserializeJson<JsonHeadNode, TestStrictUtf8Length>(json);
+        var utf16 = LuminPackSerializer.DeserializeJson<JsonHeadNode, TestStrictUtf16Length>(json);
+        Assert.Same(utf8, utf8.Self);
+        Assert.Same(utf16, utf16.Self);
+        Assert.Equal(17, utf8.\u540d\u79f0);
+        Assert.Equal(17, utf16.\u540d\u79f0);
+    }
+
     /// <summary>A reference-tracked node with a non-ASCII property name.</summary>
     [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true)]
     public sealed partial class JsonHeadNode
