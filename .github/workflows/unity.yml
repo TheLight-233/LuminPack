@@ -123,7 +123,9 @@ jobs:
             tests/Unity/Logs
           if-no-files-found: warn
 
+  # Run this job directly so its environment secrets resolve without inheriting repository secrets.
   extensions:
+    name: Unity ${{ matrix.unity }} extension contracts (Linux Editor and Burst)
     needs: unity
     if: always() && needs.unity.result != 'skipped' && needs.unity.result != 'cancelled'
     strategy:
@@ -131,9 +133,89 @@ jobs:
       max-parallel: 1
       matrix:
         unity: ['2022.3.51f1', '6000.0.43f1', '6000.3.2f1']
-    with:
-      unity_version: ${{ matrix.unity }}
-    uses: ./.github/workflows/unity-extensions.yml
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: unity-ci
+    env:
+      UNITY_IMAGE: unityci/editor:ubuntu-${{ matrix.unity }}-linux-il2cpp-3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Free disk space for the Unity image
+        shell: bash
+        run: |
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/local/share/boost
+          df -h /
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 11.0.x
+      - name: Check Unity license configuration
+        shell: bash
+        env: *unity-credentials
+        run: |
+          if [ -z "$UNITY_EMAIL" ] || [ -z "$UNITY_PASSWORD" ] || { [ -z "$UNITY_LICENSE" ] && [ -z "$UNITY_SERIAL" ]; }; then
+            echo 'Configure UNITY_EMAIL and UNITY_PASSWORD, plus UNITY_LICENSE or UNITY_SERIAL.' >&2
+            exit 1
+          fi
+      - name: Extract the managed references from the same Unity image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull "$UNITY_IMAGE"
+          container=$(docker create "$UNITY_IMAGE")
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          mkdir -p "$RUNNER_TEMP/unity-managed"
+          docker cp "$container:/opt/unity/Editor/Data/Managed/UnityEngine/." "$RUNNER_TEMP/unity-managed/"
+          test -f "$RUNNER_TEMP/unity-managed/UnityEngine.CoreModule.dll"
+      - name: Build Core and project the Burst algorithms
+        shell: bash
+        run: |
+          dotnet build src/LuminPack.Core/LuminPack.Core.csproj -c Release -f netstandard2.1 -p:CopyLocalLockFileAssemblies=true -p:GeneratePackageOnBuild=false
+          dotnet run --project src/LuminPack.Burst/CodeGen~/LuminPack.Burst.CodeGen.csproj -c Release -- .
+      - name: Prepare the extension test project
+        shell: pwsh
+        env:
+          UNITY_MANAGED_PATH: ${{ runner.temp }}/unity-managed
+          UNITY_VERSION: ${{ matrix.unity }}
+        run: .github/scripts/invoke-unity-extensions.ps1 -PrepareHosted
+      - name: Run Unity object and Burst contracts
+        uses: game-ci/unity-test-runner@32e57712352b500e17974b245a6dce9e11a73213 # v4.4.0
+        env: *unity-credentials
+        with:
+          projectPath: .tmp/unity-extensions-native
+          unityVersion: ${{ matrix.unity }}
+          customImage: ${{ env.UNITY_IMAGE }}
+          testMode: editmode
+          cliVersion: v0.1.72
+          artifactsPath: .tmp/unity-extensions-results
+      - name: Require the extension contract to pass
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          matches = []
+          for path in Path('.tmp/unity-extensions-results').rglob('*.xml'):
+              try:
+                  root = ET.parse(path).getroot()
+              except ET.ParseError:
+                  continue
+              matches.extend(case for case in root.iter('test-case')
+                             if case.get('fullname') == 'LuminPackExtensionValidation.Run')
+          if not matches or any(case.get('result') != 'Passed' for case in matches):
+              raise SystemExit('The Unity extension contract did not pass.')
+          PY
+      - name: Upload Unity extension results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unity-extensions-linux-${{ matrix.unity }}
+          path: |
+            .tmp/unity-extensions-results
+            .tmp/unity-extensions-native/Logs
+          if-no-files-found: warn
 
   webgl:
     name: Unity ${{ matrix.unity }} WebGL
