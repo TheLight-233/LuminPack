@@ -69,6 +69,22 @@ internal static partial class TypeModelFactory
         return session.Options.Equals(options) ? session.Create(symbol, depth: 0) : new Session(compilation, options).Create(symbol, depth: 0);
     }
 
+    /// <summary>Returns the closed case types selected by a modeled Union.</summary>
+    /// <param name="root">The Union declaration whose cases are retained.</param>
+    /// <param name="compilation">The consuming compilation.</param>
+    /// <param name="options">The project facts.</param>
+    /// <returns>The closed generic cases whose substituted type arguments must retain operations.</returns>
+    internal static INamedTypeSymbol[] ClosedUnionCaseTypes(INamedTypeSymbol root, Compilation compilation, GeneratorOptions options)
+    {
+        Compilation view = Complete(compilation);
+        if (!ReferenceEquals(view, compilation))
+            root = InView(root, view);
+        Session session = Sessions.GetValue(view, item => new Session(item, options));
+        if (!session.Options.Equals(options))
+            session = new Session(view, options);
+        return session.ClosedUnionCaseTypes(root);
+    }
+
     /// <summary>Models the closed root type of an ordinary serializer call as the member shape that publishes its shared owner.</summary>
     /// <param name="type">The closed call payload type.</param>
     /// <param name="compilation">The consumer compilation.</param>
@@ -1263,6 +1279,13 @@ internal static partial class TypeModelFactory
             }
             return cases;
         }
+
+        /// <summary>Selects the case symbols with closed generic storage.</summary>
+        /// <param name="root">The already validated Union root.</param>
+        /// <returns>The symbols whose substituted storage contributes operation dependencies.</returns>
+        internal INamedTypeSymbol[] ClosedUnionCaseTypes(INamedTypeSymbol root) =>
+            UnionMembers(root, new List<string>(), out _).Where(item => item.Type.IsGenericType && !ContainsTypeParameter(item.Type))
+                .Select(item => item.Type).ToArray();
 
         /// <summary>Models each declared case: its own read entry, read profile, sealing, cursor and expanded payload.</summary>
         /// <param name="root">The Union root.</param>

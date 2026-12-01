@@ -188,7 +188,7 @@ internal static partial class NextPipeline
             string? customType = declarationErrors ? null : TypeModelFactory.CustomRegistration(symbol, options, out customJson);
             string? custom = customType == null ? null : CustomRegistrationSource.Block(customType, customJson);
             return new ModeledPayload(result, options, diagnostics, custom,
-                result.IsComplete ? OperationUsageAnalysis.Declaration(symbol, compilation) : OperationReach.Empty,
+                result.IsComplete && result.Model is { } model ? OperationUsageAnalysis.Declaration(symbol, compilation, model, options) : OperationReach.Empty,
                 formatterRoot, formatterRoot != null ? TypeModelFactory.ReachKey(symbol) : null,
                 customContract: errors || customType == null ? null :
                     (TypeModelFactory.ReachKey(symbol)!, customType, symbol.IsReferenceType, customJson));
@@ -284,7 +284,7 @@ internal static partial class NextPipeline
             ModelResult result = missing.Length != 0 ? ModelResult.Unsupported("imported storage is incomplete") :
                 TypeModelFactory.TryCreate(type, compilation, options);
             payloads.Add(new ModeledPayload(result, options, missing, null,
-                result.IsComplete ? OperationUsageAnalysis.Declaration(complete, view) : OperationReach.Empty));
+                result.IsComplete && result.Model is { } model ? OperationUsageAnalysis.Declaration(complete, view, model, options) : OperationReach.Empty));
         }
         return payloads.ToImmutable();
     }

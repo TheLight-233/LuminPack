@@ -161,13 +161,21 @@ internal static class OperationUsageAnalysis
     /// <summary>Collects the identities a packable declaration reaches through its members, bases, interfaces and attribute types.</summary>
     /// <param name="symbol">The packable declaration.</param>
     /// <param name="compilation">The consumer compilation.</param>
+    /// <param name="model">The completed payload model.</param>
+    /// <param name="options">The project facts used to model the declaration.</param>
     /// <returns>The reached identities, or none when the project keeps every operation.</returns>
-    internal static OperationReach Declaration(INamedTypeSymbol symbol, Compilation compilation)
+    internal static OperationReach Declaration(INamedTypeSymbol symbol, Compilation compilation, TypeModel model, GeneratorOptions options)
     {
         if (Fixed(compilation) == GeneratedOperations.All)
             return OperationReach.Empty;
         var walk = new ReachWalk(compilation);
         walk.Members(symbol);
+        if (model is UnionModel union && Array.Exists(union.Cases, item => item.Closed != null))
+            foreach (INamedTypeSymbol item in TypeModelFactory.ClosedUnionCaseTypes(symbol, compilation, options))
+            {
+                walk.Visit(item);
+                walk.Members(item);
+            }
         foreach (INamedTypeSymbol contract in symbol.AllInterfaces)
             walk.Visit(contract);
         foreach (AttributeData attribute in symbol.GetAttributes())
