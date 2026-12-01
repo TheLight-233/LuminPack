@@ -1,14 +1,21 @@
+extern alias ModelBasedAnalyzer;
+
 using System.Reflection;
 using LuminPack.SourceGenerator;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using NextInputGenerator = ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator;
 
 internal static partial class SerializerCompiledOptionRegression
 {
     /// <summary>Executes only the untrusted-input read-site check contracts.</summary>
     /// <param name="references">The actual framework and runtime references.</param>
     internal static void VerifyInputFacts(MetadataReference[] references)
-        => VerifyInputFacts(new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: ["NET8_0_OR_GREATER", "NET9_0_OR_GREATER"]), references);
+    {
+        var parse = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: ["NET8_0_OR_GREATER", "NET9_0_OR_GREATER"]);
+        VerifyInputFacts(parse, references);
+        VerifyNextInputLimits(parse.WithFeatures([new KeyValuePair<string, string>("InterceptorsNamespaces", "LuminPack")]), references);
+    }
 
     /// <summary>Checks frozen read-site limits, recursive depth counting and retained-driver invalidation in both emission tiers.</summary>
     /// <param name="parse">The supported consuming language and framework.</param>
@@ -114,5 +121,72 @@ internal static partial class SerializerCompiledOptionRegression
         var emit = output.Emit(image);
         if (!emit.Success) throw new InvalidOperationException(string.Join("\n", emit.Diagnostics));
         Assembly.Load(image.ToArray()).GetType("Entry")!.GetMethod("Check")!.Invoke(null, null);
+    }
+
+    /// <summary>Verifies explicit input limits inherited and declared in the Next generator.</summary>
+    /// <param name="parse">The consuming compilation's parse options.</param>
+    /// <param name="references">The current framework and runtime references.</param>
+    private static void VerifyNextInputLimits(CSharpParseOptions parse, MetadataReference[] references)
+    {
+        const string source = """
+            using System;
+            using System.IO;
+            using LuminPack;
+            using LuminPack.Attribute;
+            [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
+            [assembly: LuminPackOption(UntrustedData = false)]
+            [LuminPackable, LuminPackOption(MaxCollectionLength = 2)]
+            public class BoundedArrays { public int[] Values; }
+            [LuminPackable, LuminPackOption(MaxInputBytes = 2, UntrustedData = false)]
+            public class BoundedDocument { public bool Flag; }
+            [LuminPackable, LuminPackOption(UntrustedData = false, MaxStringLength = 2)]
+            public class BoundedText { public string Value; }
+            [LuminPackable, LuminPackOption(MaxDepth = 1)]
+            public class BoundedDepth { public BoundedDepth Child; }
+            public static class Entry
+            {
+                public static void Check()
+                {
+                    var array = new BoundedArrays { Values = new[] { 1, 2, 3 } };
+                    Reject(() => LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(array), ref array),
+                        "The declared collection limit was lost in a trusted scope.");
+                    var document = new BoundedDocument { Flag = true };
+                    var binary = LuminPackSerializer.Serialize(document);
+                    LuminPackSerializer.Deserialize(binary, ref document);
+                    Array.Resize(ref binary, binary.Length + 1);
+                    Reject(() => LuminPackSerializer.Deserialize(binary, ref document),
+                        "The declared binary document limit was lost in a trusted scope.");
+                    Reject(() => LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(document), ref document),
+                        "The declared document limit was lost in a trusted scope.");
+                    var text = new BoundedText { Value = "abc" };
+                    Reject(() => LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(text), ref text),
+                        "The declared string limit was lost in a trusted scope.");
+                    var recursive = new BoundedDepth { Child = new BoundedDepth() };
+                    Reject(() => LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(recursive), ref recursive),
+                        "The declared depth limit was lost in a trusted scope.");
+                }
+
+                private static void Reject(Action read, string message)
+                {
+                    try { read(); }
+                    catch (InvalidDataException) { return; }
+                    throw new Exception(message);
+                }
+            }
+            """;
+        foreach (string mode in new[] { "Full", "Minimal" })
+        {
+            var tree = CSharpSyntaxTree.ParseText(source.Replace("MODE", mode), parse, "NextInputLimits.cs");
+            var input = TestCompilation.Create("NextInputLimits" + mode, [tree], references,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
+            CSharpGeneratorDriver.Create([new NextInputGenerator().AsSourceGenerator()], parseOptions: parse)
+                .RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
+            var errors = diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
+            if (errors.Length != 0) throw new InvalidOperationException(string.Join("\n", errors.Select(error => error.ToString())));
+            using var image = new MemoryStream();
+            var emit = output.Emit(image);
+            if (!emit.Success) throw new InvalidOperationException(string.Join("\n", emit.Diagnostics));
+            Assembly.Load(image.ToArray()).GetType("Entry")!.GetMethod("Check")!.Invoke(null, null);
+        }
     }
 }

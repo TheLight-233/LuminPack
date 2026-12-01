@@ -48,7 +48,7 @@ A declaration that explicitly selects hostile input, with `UntrustedData = true`
 
 For inputs that contain exactly one binary record, `[assembly: LuminPackOption(RequireCompleteBinaryInput = true)]` makes value-returning document reads reject trailing bytes after decoding. The option is independent of `UntrustedData`. Use a `ref` overload or an advancing reader to consume one record from concatenated input.
 
-Declare `UntrustedData = false` on an assembly or type to read trusted data with the unchecked reads and the lenient JSON grammar. A trusted parent can contain an untrusted child; the child keeps its own checks.
+Declare `UntrustedData = false` on an assembly or type to select trusted reads. A supported input limit takes precedence over `UntrustedData = false` in the same scope and enables checked reads when inherited settings are trusted. A trusted parent can contain an untrusted child that applies its own checks.
 
 Every generated shape is accepted: objects, version-tolerant and reference-tracked records, Unions, generic models, framework values and collections, compressed members and raw unmanaged structs. Custom formats and manually registered formatters are application code and stay trusted. Only input-selected types (`object`, `System.Type`, delegates, reflection types and nongeneric framework interfaces) fail closed with `NotSupportedException`; declare `UntrustedData = false` where such a model only reads trusted data.
 

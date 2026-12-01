@@ -1872,6 +1872,7 @@ internal static partial class TypeModelFactory
             int? bound = policy.Bound;
             bool changed = false;
             bool declared = policy.Declared;
+            bool declaresInputLimit = false;
 
             foreach (var attribute in attributes)
             {
@@ -1902,19 +1903,23 @@ internal static partial class TypeModelFactory
                             break;
                         // Only the limits enforced by generated checks are frozen here; each one declares hostile input.
                         case "MaxInputBytes" when argument.Value.Value is int maxInput:
-                            limits = limits.With(input: maxInput, explicitInput: true);
+                            limits = limits.With(input: maxInput);
+                            declaresInputLimit = true;
                             changed = true;
                             break;
                         case "MaxCollectionLength" when argument.Value.Value is int maxCollection:
-                            limits = limits.With(collection: maxCollection, explicitInput: true);
+                            limits = limits.With(collection: maxCollection);
+                            declaresInputLimit = true;
                             changed = true;
                             break;
                         case "MaxStringLength" when argument.Value.Value is int maxString:
-                            limits = limits.With(@string: maxString, explicitInput: true);
+                            limits = limits.With(@string: maxString);
+                            declaresInputLimit = true;
                             changed = true;
                             break;
                         case "MaxDepth" when argument.Value.Value is int maxDepth:
-                            limits = limits.With(depth: maxDepth, explicitInput: true);
+                            limits = limits.With(depth: maxDepth);
+                            declaresInputLimit = true;
                             changed = true;
                             break;
                         case "StringEncoding" when argument.Value.Value is not null:
@@ -1951,6 +1956,12 @@ internal static partial class TypeModelFactory
             }
             if (!changed)
                 return policy;
+            // An input limit selects checked reads for this scope regardless of option order.
+            if (declaresInputLimit)
+            {
+                input = InputPolicy.Untrusted;
+                limits = limits.With(explicitInput: true);
+            }
             return new WirePolicy(input, new StringProfile(format, precision, depth, strict, encoding, recording), bound,
                 policy.TrackReferences, declared, limits);
         }

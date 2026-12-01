@@ -170,7 +170,7 @@ IDE quick actions are bundled in `LuminPack.Generator`, which comes automaticall
 | UTF-8 strings | `[LuminPackOption(StringEncoding = LuminPackStringEncoding.UTF8)]` or the `LuminPackUtf8LengthOptions` profile |
 | Hostile input | Checked reads are the default; add `[LuminPackOption(MaxInputBytes = ..., MaxCollectionLength = ..., MaxDepth = ...)]` limits on the root type or assembly |
 | Require a complete binary record | `[assembly: LuminPackOption(RequireCompleteBinaryInput = true)]` rejects trailing bytes at value-returning binary document reads; use `ref` or advancing reads for concatenated records |
-| Trusted data only | `[LuminPackOption(UntrustedData = false)]` restores unchecked reads |
+| Trusted data only | `[LuminPackOption(UntrustedData = false)]` selects trusted reads. A supported input limit overrides it in the same scope. |
 | Hand-written format | `[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Custom)]` with static `Serialize`/`Deserialize` |
 | Generated code selection | Automatic: declared model graphs plus statically required operations; no generation mode setting |
 | Pool instances | `[LuminPackPoolRent] static T Rent()` |

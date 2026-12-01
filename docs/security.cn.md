@@ -48,7 +48,7 @@ public partial class Request
 
 对于恰好包含一条二进制记录的输入，设置 `[assembly: LuminPackOption(RequireCompleteBinaryInput = true)]` 后，返回值的文档读取会在解码后拒绝尾随字节。该选项独立于 `UntrustedData`。从拼接输入中读取一条记录时，使用 `ref` 重载或推进式读取器。
 
-在程序集或类型上声明 `UntrustedData = false`，即可用不检查的读取和宽松的 JSON 语法读取可信数据。可信父对象可以包含不可信子对象；子对象保留自己的检查。
+在程序集或类型上声明 `UntrustedData = false` 可选择可信读取。受支持的输入限额优先于同一作用域内的 `UntrustedData = false`，也会在继承了可信设置时启用检查。可信父对象可以包含执行自身检查的不可信子对象。
 
 所有生成的形态都被接受：对象、版本容忍和引用跟踪记录、Union、泛型模型、框架值类型与集合、压缩成员以及原始非托管结构体。Custom 格式和手动注册的格式化器属于应用代码，仍按可信代码处理。只有由输入决定的类型（`object`、`System.Type`、委托、反射类型和非泛型框架接口）会以 `NotSupportedException` 直接拒绝；若这类模型只读取可信数据，请声明 `UntrustedData = false`。
 
