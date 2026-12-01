@@ -61,7 +61,7 @@ internal static void CopyShortBlock(ref byte destination, ref byte source, uint 
     Unsafe.WriteUnaligned(ref destination, Unsafe.ReadUnaligned<Vector128<byte>>(ref source));
     Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, (nint)(count - 16)), Unsafe.ReadUnaligned<Vector128<byte>>(ref Unsafe.Add(ref source, (nint)(count - 16))));
 }
-// Core source SHA256: Utility/Compression/LuminCompressor.cs A82A9E2A8CBAB67B00B6965ECDDD4BDF3CCE408C877595C6B2FD57E09C2312F5
+// Core source SHA256: Utility/Compression/LuminCompressor.cs 056E40B2274AA1466DEE9EB281A46BE5668F1A6FFA4753615B7A49757F6AE1E2
 /// <summary>Copies match to the supplied destination.</summary>
 /// <param name = "dst">The destination receiving the result.</param>
 /// <param name = "src">The input data to process.</param>

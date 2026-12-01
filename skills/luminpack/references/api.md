@@ -161,7 +161,7 @@ Readers and writers advance a managed cursor (`ref byte` on modern .NET and a on
 
 ## Helpers
 
-- `LuminCompressor` (`LuminPack.Utility`): `Compress(ReadOnlySpan<byte>)`, `Decompress(ReadOnlySpan<byte>)`, span and `LuminBufferWriter` overloads; `LUM2` LZ frames with short length bytes and escaped canonical base-128 remainders. Size span destinations with `GetMaxCompressedSize` (compression) or `GetDecompressedSize` (decompression). The latter validates high-ratio frame structure before allocation; ordinary sequence validation remains in `Decompress`. See [compression](../../../docs/compression.md).
+- `LuminCompressor` (`LuminPack.Utility`): `Compress(ReadOnlySpan<byte>)`, `Decompress(ReadOnlySpan<byte>)`, span and `LuminBufferWriter` overloads; `LUM2` LZ frames with short length bytes and escaped canonical base-128 remainders. If the declared output exceeds 255 times the frame body size, automatic decompression and compressed collection reads enforce a 64 MiB output limit per frame. For caller-owned spans, use `GetMaxCompressedSize` for compression and check the result of `GetDecompressedSize` against the application's output budget before allocating for decompression. See [compression](../../../docs/compression.md).
 
 ## Formats
 

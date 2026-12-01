@@ -607,7 +607,7 @@ namespace LuminPack.Core
 
             if ((uint)payloadBytes > (uint)(source.Length - offset))
                 LuminPackExceptionHelper.ThrowSpanOutOfRange(checked(offset + payloadBytes));
-            if (compressed && LuminCompressor.GetDecompressedSize(source.Slice(offset, payloadBytes)) != decodedBytes)
+            if (compressed && LuminCompressor.GetAutomaticDecompressedSize(source.Slice(offset, payloadBytes)) != decodedBytes)
                 LuminPackExceptionHelper.ThrowInvalidDataException("Compressed collection output length does not match its element count.");
             return checked(offset + payloadBytes);
         }

@@ -657,7 +657,7 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
     public int Decompress()
     {
         var span = GetSpan();
-        var dest = ArrayPool<byte>.Shared.Rent(LuminCompressor.GetDecompressedSize(span));
+        var dest = ArrayPool<byte>.Shared.Rent(LuminCompressor.GetAutomaticDecompressedSize(span));
         try
         {
             int decompressedSize = LuminCompressor.Decompress(span, dest);

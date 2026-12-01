@@ -273,6 +273,8 @@ internal static class CompressionSafetyPerfTest
         maximum.Add(0);
         Assert(LuminCompressor.GetDecompressedSize(maximum.ToArray()) == int.MaxValue,
             "The largest structurally valid length could not be inspected without allocation.");
+        ExpectInvalidData(() => LuminCompressor.GetAutomaticDecompressedSize(maximum.ToArray()),
+            "An oversized high-ratio frame passed the automatic output limit.");
         foreach (byte[] extension in new byte[][] { [0x80], [0x80, 0], [0xFF, 0xFF, 0xFF, 0xFF, 8],
                      [0x80, 0x80, 0x80, 0x80, 0x80, 1], [0xFF, 0xFF, 0xFF, 0xFF, 7] })
         {
@@ -286,6 +288,8 @@ internal static class CompressionSafetyPerfTest
             ExpectInvalidFrame(bytes, "A malformed high-ratio frame was accepted.");
         }
         byte[] valid = LuminCompressor.Compress(new byte[65536]);
+        Assert(LuminCompressor.GetAutomaticDecompressedSize(valid) == 65536,
+            "A bounded high-ratio frame was rejected.");
         for (int length = 0; length < valid.Length; length++)
         {
             byte[] truncated = valid.AsSpan(0, length).ToArray();

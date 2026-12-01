@@ -49,4 +49,6 @@ Long periodic matches expand an initialized prefix with non-overlapping copies. 
 
 ## Validation
 
-The decoder checks literal input and output ranges, match distances, canonical extensions, output lengths and final framing before each access. `GetDecompressedSize` validates the header and, when the declared expansion exceeds 255 times the body length, checks the entire sequence structure before allocating or growing a buffer. This permits compact long matches without trusting a large header on its own. It is not a full validation pass for ordinary frames; `Decompress` performs their sequence validation. A failed span decode can leave a valid decoded prefix in the destination.
+The decoder checks literal input and output ranges, match distances, canonical extensions, output lengths and final framing before each access. `GetDecompressedSize` validates the header and checks the entire sequence structure when the declared output exceeds 255 times the frame body length. `Decompress` performs full sequence validation for ordinary frames. A failed span decode can leave a valid decoded prefix in the destination.
+
+For frames above that expansion ratio, allocating decompression, `LuminBufferWriter` decompression and compressed collection readers limit each frame's output to 64 MiB. They throw `InvalidDataException` before preparing output storage when the limit is exceeded. For a larger standalone frame, obtain the size with `GetDecompressedSize`, check it against the application's resource budget, and pass a caller-owned destination to the span overload.

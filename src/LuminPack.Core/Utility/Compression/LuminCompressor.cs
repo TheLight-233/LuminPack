@@ -90,6 +90,19 @@ public static class LuminCompressor
     /// <param name="compressed">The compressed used by this operation.</param>
     /// <returns>The result of the operation.</returns>
     public static int GetDecompressedSize(ReadOnlySpan<byte> compressed)
+        => GetDecompressedSize(compressed, automaticAllocation: false);
+
+    /// <summary>Validates a frame before a library-owned destination can be allocated or grown.</summary>
+    /// <param name="compressed">The complete input frame.</param>
+    /// <returns>The checked decoded size.</returns>
+    internal static int GetAutomaticDecompressedSize(ReadOnlySpan<byte> compressed)
+        => GetDecompressedSize(compressed, automaticAllocation: true);
+
+    /// <summary>Reads the declared output size and validates it for the destination's ownership policy.</summary>
+    /// <param name="compressed">The complete input frame.</param>
+    /// <param name="automaticAllocation">Whether the library owns the output sizing decision.</param>
+    /// <returns>The declared decoded size.</returns>
+    private static int GetDecompressedSize(ReadOnlySpan<byte> compressed, bool automaticAllocation)
     {
         if (compressed.Length < HeaderSize)
             ThrowInvalidData();
@@ -99,7 +112,7 @@ public static class LuminCompressor
         int len = Unsafe.ReadUnaligned<int>(ref Unsafe.Add(ref p, (nint)(uint)4));
         if (len < 0)
             ThrowInvalidData();
-        ValidateDeclaredOutputSize(compressed, len);
+        ValidateDeclaredOutputSize(compressed, len, automaticAllocation);
         return len;
     }
 
@@ -160,7 +173,7 @@ public static class LuminCompressor
     /// <returns>The result of the operation.</returns>
     public static byte[] Decompress(ReadOnlySpan<byte> source)
     {
-        int origLen = GetDecompressedSize(source);
+        int origLen = GetAutomaticDecompressedSize(source);
         if (origLen == 0)
             return Array.Empty<byte>();
 #if NET6_0_OR_GREATER
@@ -247,7 +260,7 @@ public static class LuminCompressor
     public static int Decompress(LuminBufferWriter source, LuminBufferWriter destination)
     {
         ReadOnlySpan<byte> srcSpan = source.GetSpan();
-        int origLen = GetDecompressedSize(srcSpan);
+        int origLen = GetAutomaticDecompressedSize(srcSpan);
         if (origLen == 0)
         {
             destination.SetWrittenCount(0);
@@ -1229,8 +1242,9 @@ public static class LuminCompressor
     /// <summary>Validates declared output size before the operation continues.</summary>
     /// <param name="source">The complete frame, including its validated header.</param>
     /// <param name="decompressedLength">The decompressed length used by this operation.</param>
+    /// <param name="automaticAllocation">Whether the decoder chooses the output allocation.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void ValidateDeclaredOutputSize(ReadOnlySpan<byte> source, int decompressedLength)
+    private static void ValidateDeclaredOutputSize(ReadOnlySpan<byte> source, int decompressedLength, bool automaticAllocation)
     {
         if (decompressedLength == 0)
         {
@@ -1244,7 +1258,12 @@ public static class LuminCompressor
         // Compact lengths permit ratios above 255:1. Before allocating such an
         // output, validate every sequence and its exact expansion without writes.
         if (decompressedLength > (long)bodyLength * byte.MaxValue)
+        {
+            const int MaxAutomaticHighRatioOutputSize = 64 * 1024 * 1024;
+            if (automaticAllocation && decompressedLength > MaxAutomaticHighRatioOutputSize)
+                LuminPackExceptionHelper.ThrowInvalidDataException("LuminZ: high-ratio output exceeds the 64 MiB automatic decompression limit.");
             ValidateHighRatioFrame(source, decompressedLength);
+        }
     }
 
     /// <summary>Checks the exact expansion of a high-ratio frame before allocation or buffer growth.</summary>
