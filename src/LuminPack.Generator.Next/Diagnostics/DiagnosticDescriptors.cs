@@ -46,6 +46,11 @@ internal static class DiagnosticDescriptors
         "LuminPack112", "Imported automatic-property storage is missing",
         "Property '{1}' on imported type '{0}' has compiler-generated accessors but its backing storage is absent from the reference assembly. Reference the complete implementation metadata (for a project dependency, set ProduceReferenceAssembly=false in that dependency); LuminPack cannot safely infer storage or declaration order.");
 
+    /// <summary>Rejects imported storage names that cannot be represented in a generated C# declaration.</summary>
+    public static readonly DiagnosticDescriptor UnnameableReferencedStorage = Error(
+        "LuminPack125", "Imported storage name cannot be represented in C#",
+        "Imported type '{0}' contains storage named {1}, which cannot be represented by a C# identifier.");
+
     /// <summary>Rejects storage without a fixed architecture-independent field representation.</summary>
     public static readonly DiagnosticDescriptor UnsupportedPortableStorage = Error(
         "LuminPack111", "Unsupported portable struct storage",
@@ -376,6 +381,7 @@ internal static class DiagnosticDescriptors
         [InvalidPackableMarker.Id] = InvalidPackableMarker,
         [InvalidOptionTarget.Id] = InvalidOptionTarget,
         [IncompleteReferencedPropertyStorage.Id] = IncompleteReferencedPropertyStorage,
+        [UnnameableReferencedStorage.Id] = UnnameableReferencedStorage,
         [UnsupportedPortableStorage.Id] = UnsupportedPortableStorage,
         [InvalidCompiledOption.Id] = InvalidCompiledOption,
         [InvalidBoundedSize.Id] = InvalidBoundedSize,

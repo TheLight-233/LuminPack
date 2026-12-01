@@ -6,6 +6,7 @@ using LuminPack.SourceGenerator.Next.Diagnostics;
 using LuminPack.SourceGenerator.Next.Model;
 using LuminPack.SourceGenerator.Next.Rendering.Formatters;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace LuminPack.SourceGenerator.Next.Analysis;
 
@@ -106,7 +107,7 @@ internal static partial class TypeModelFactory
             }
             if (item is not INamedTypeSymbol { IsGenericType: true } named)
                 return;
-            if (IsReferenceAssembly(named.ContainingAssembly))
+            if (!SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, compilation.Assembly))
             {
                 bool open = false;
                 for (int index = 0; index < markers.Count; index++)
@@ -164,16 +165,22 @@ internal static partial class TypeModelFactory
         return types;
     }
 
-    /// <summary>Reports automatic properties of a marked type whose backing storage the referenced metadata omits.</summary>
+    /// <summary>Reports referenced storage that cannot be safely reproduced by a generated formatter.</summary>
     /// <param name="type">The marked type in the complete-metadata view.</param>
-    /// <returns>The LuminPack112 diagnostics.</returns>
+    /// <returns>The diagnostics for absent automatic storage or an unrepresentable metadata name.</returns>
     internal static DiagnosticInfo[] MissingStorage(INamedTypeSymbol type)
     {
         List<DiagnosticInfo>? diagnostics = null;
         for (INamedTypeSymbol? current = type; current != null && current.SpecialType is not (SpecialType.System_Object or SpecialType.System_ValueType);
             current = current.BaseType)
         {
-            if (current.DeclaringSyntaxReferences.Length != 0 || !IsReferenceAssembly(current.ContainingAssembly))
+            if (current.DeclaringSyntaxReferences.Length != 0)
+                continue;
+            if (Session.UnnameableStorage(current) is { } unnameable)
+                (diagnostics ??= new List<DiagnosticInfo>()).Add(DiagnosticInfo.Capture(DiagnosticDescriptors.UnnameableReferencedStorage.Id,
+                    null, new[] { current.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString(),
+                        Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(unnameable.Name, true) }));
+            if (!IsReferenceAssembly(current.ContainingAssembly))
                 continue;
             foreach (ISymbol member in current.GetMembers())
             {
@@ -198,6 +205,21 @@ internal static partial class TypeModelFactory
     {
         private HashSet<INamedTypeSymbol>? _marked;
         private Dictionary<INamedTypeSymbol, AttributeData>? _targetedOptions;
+
+        /// <summary>Finds an imported storage slot whose name cannot be written as a C# identifier.</summary>
+        /// <param name="type">One level of the storage declaration.</param>
+        /// <returns>The first unrepresentable field or automatic property, or null.</returns>
+        internal static ISymbol? UnnameableStorage(INamedTypeSymbol type)
+        {
+            if (type.DeclaringSyntaxReferences.Length != 0)
+                return null;
+            foreach (ISymbol member in OrderedStorageMembers(type))
+                if (!member.IsImplicitlyDeclared && !member.IsStatic &&
+                    (member is IFieldSymbol || member is IPropertySymbol property && IsAutoProperty(property)) &&
+                    !SyntaxFacts.IsValidIdentifier(member.Name))
+                    return member;
+            return null;
+        }
 
         /// <summary>Finds an option targeted at one exact reference type or open definition.</summary>
         /// <param name="type">The normalized option target.</param>

@@ -1,4 +1,7 @@
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
 using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -42,9 +45,22 @@ internal static partial class Program
         RequireIncremental(missing.Length == 2 && missing.Any(message => message.Contains("AutoBox<int>", StringComparison.Ordinal)) &&
             missing.Any(message => message.Contains("AutoBox<string>", StringComparison.Ordinal)),
             "LuminPack112 once for each open-marker construction reached by direct calls and collection members.");
+        var unnameable = MetadataReference.CreateFromImage(WithUnnameableField(image));
+        Generate("ExternalUnnameableStorage", """
+            using LuminPack;
+            using LuminPack.Attribute;
+            [assembly: LuminPackable(typeof(External.StorageNameFixture<>))]
+            public static class Entry
+            {
+                public static void Main() => LuminPackSerializer.Serialize(new External.StorageNameFixture<int>());
+            }
+            """, references.Append(unnameable).ToArray(), out diagnostics);
+        RequireIncremental(diagnostics.Count(item => item.Id == "LuminPack125" &&
+            item.GetMessage().Contains("Storage-ame", StringComparison.Ordinal)) == 1,
+            "An open metadata marker must reject an unrepresentable field name on its closed payload.");
         Compilation options = Generate("ExternalOptionsConsumer", ExternalOptionsConsumerSource,
             references.Append(MetadataReference.CreateFromImage(image)).ToArray(), out _);
-        checks += 3 + (int)Assembly.Load(Emit(options, new EmitOptions())).GetType("ExternalOptionsConsumer")!.GetMethod("Exercise")!.Invoke(null, null)!;
+        checks += 4 + (int)Assembly.Load(Emit(options, new EmitOptions())).GetType("ExternalOptionsConsumer")!.GetMethod("Exercise")!.Invoke(null, null)!;
         Console.WriteLine($"Next external-root contracts: {checks} checks passed.");
         return 0;
 
@@ -72,6 +88,23 @@ internal static partial class Program
         }
     }
 
+    /// <summary>Gives the metadata fixture a field name containing a hyphen, which C# cannot declare.</summary>
+    /// <param name="image">The implementation assembly emitted by the normal compiler.</param>
+    /// <returns>A separate image used only for metadata analysis.</returns>
+    private static byte[] WithUnnameableField(byte[] image)
+    {
+        var copy = (byte[])image.Clone();
+        using var pe = new PEReader(new MemoryStream(copy));
+        MetadataReader metadata = pe.GetMetadataReader();
+        TypeDefinition fixture = metadata.TypeDefinitions.Select(metadata.GetTypeDefinition)
+            .Single(type => metadata.GetString(type.Name) == "StorageNameFixture`1");
+        StringHandle name = fixture.GetFields().Select(metadata.GetFieldDefinition)
+            .Single(field => metadata.GetString(field.Name) == "StorageName").Name;
+        int offset = pe.PEHeaders.MetadataStartOffset + metadata.GetHeapMetadataOffset(HeapIndex.String) + MetadataTokens.GetHeapOffset(name);
+        copy[offset + "Storage".Length] = (byte)'-';
+        return copy;
+    }
+
     private const string ExternalLibrarySource = """
         using LuminPack;
         using LuminPack.Attribute;
@@ -81,6 +114,11 @@ internal static partial class Program
 
         namespace External
         {
+            public sealed class StorageNameFixture<T>
+            {
+                public T? StorageName;
+            }
+
             [LuminPackable]
             public partial class Person
             {

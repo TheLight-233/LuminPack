@@ -66,6 +66,8 @@ Use `[assembly: LuminPackable(typeof(Box<>))]` in the consuming assembly to gene
 
 An imported marker whose constructor is unavailable reports `LuminPack113`. Recompile the declaring assembly with the current LuminPack attributes so the generator can recover the type's selected format.
 
+Imported storage names must be representable as C# identifiers. The generator reports `LuminPack125` when a marked type has storage it cannot name.
+
 For a marked generic Union defined in a Next-generated library with explicitly declared closed cases, the consumer uses the same canonical hashes and dispatch tier as the defining assembly. Both open and exact root markers work for these Unions.
 
 An annotated reference member with `[LuminPackableObject]` uses its complete generated or registered formatter. An interface

@@ -384,6 +384,14 @@ internal static partial class TypeModelFactory
                 issues.Add("generator type '" + generatorType + "' owns its formatter outside the payload renderers");
                 return null;
             }
+            for (INamedTypeSymbol? level = symbol; level != null && level.SpecialType is not (SpecialType.System_Object or SpecialType.System_ValueType);
+                level = level.BaseType)
+            {
+                if (UnnameableStorage(level) == null)
+                    continue;
+                issues.Add("referenced storage has a name that cannot be represented as a C# identifier");
+                return null;
+            }
 
             TypeAccessibility accessibility = symbol.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public
                 ? TypeAccessibility.Public : TypeAccessibility.Internal;
