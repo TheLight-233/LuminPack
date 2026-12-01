@@ -201,15 +201,15 @@ internal static class CoreTextProjection
         var constructor = type.Members.OfType<ConstructorDeclarationSyntax>().Single();
         string body = Rewrite(constructor.Body!);
         body = body.Replace("LuminLayoutPlan.Create", "CoreLayoutPlan.Create", StringComparison.Ordinal);
-        body = body.Replace("var runs = new List<Segment>();", "int segmentCount = 0;", StringComparison.Ordinal)
-            .Replace("runs.Add(new Segment(source[start], destination[start], index - start));", "segmentCount++;", StringComparison.Ordinal)
-            .Replace("_segments = runs.ToArray();", "", StringComparison.Ordinal)
+        body = body.Replace("_segments = BuildSegments(source, destination);", "int segmentCount = CountSegments(source, destination, out _);", StringComparison.Ordinal)
             .Replace("_grouped = LuminGroupedLayout.Create(source, sourceStride, destination, destinationStride);", "", StringComparison.Ordinal)
             .Replace("_segments.Length", "segmentCount", StringComparison.Ordinal);
         output.AppendLine("/// <summary>Builds Core's shuffle plan over complete native offset descriptors.</summary><param name=\"source\">Source offsets.</param><param name=\"sourceStride\">Input stride.</param><param name=\"destination\">Destination offsets.</param><param name=\"destinationStride\">Output stride.</param><param name=\"allowVectors\">Original vector policy.</param>");
         output.AppendLine("internal void Initialize(ReadOnlySpan<int> source, int sourceStride, ReadOnlySpan<int> destination, int destinationStride, bool allowVectors) " + body);
         output.AppendLine("/// <summary>Maps Core's already validated immutable plan without rebuilding masks.</summary><param name=\"plan\">Pinned complete descriptor.</param>\ninternal void Initialize(in global::LuminPack.Utility.LuminLayoutPlan plan) { _sourceStride = plan.SourceStride; _destinationStride = plan.DestinationStride; _mode = plan.Mode; _perBlock = plan.PerBlock; _reserve = plan.Reserve; _inputVectors = plan.InputVectors; _outputVectors = plan.OutputVectors; _mask0 = Vector128.Create(plan.Mask0Low, plan.Mask0High).AsByte(); _mask1 = Vector128.Create(plan.Mask1Low, plan.Mask1High).AsByte(); _mask2 = Vector128.Create(plan.Mask2Low, plan.Mask2High).AsByte(); _mask3 = Vector128.Create(plan.Mask3Low, plan.Mask3High).AsByte(); }");
         output.AppendLine("/// <summary>Runs only Core's eligible complete-vector prefix.</summary><param name=\"source\">Input.</param><param name=\"destination\">Output.</param><param name=\"count\">Element count.</param><returns>The completed element count.</returns>\ninternal int Prefix(ref byte source, ref byte destination, int count) => _mode != 0 && count >= _reserve ? Blocks(ref source, ref destination, count) : 0;");
+        foreach (var method in type.Members.OfType<MethodDeclarationSyntax>().Where(m => m.Identifier.ValueText is "CountSegments" or "EndOfRun"))
+            AppendMethod(output, method);
         foreach (var method in type.Members.OfType<MethodDeclarationSyntax>().Where(m => m.Identifier.ValueText is "Shuffle" or "Blocks"))
             output.AppendLine(Rewrite(method).Replace("private ", "internal ", StringComparison.Ordinal).Replace("_mask0, _mask1, _mask2, _mask3)", "_mask0.Value, _mask1.Value, _mask2.Value, _mask3.Value)", StringComparison.Ordinal));
         output.AppendLine("}");
@@ -270,7 +270,7 @@ internal static class CoreTextProjection
             .Replace("LuminPackReader.Read<", "KernelMemory.ReadUnaligned<", StringComparison.Ordinal)
             .Replace("global::LuminPack.Core.KernelMemory.", "KernelMemory.", StringComparison.Ordinal)
             .Replace("LuminPackWriter.Write(", "KernelMemory.WriteUnaligned(", StringComparison.Ordinal)
-            .Replace("decoded.Slice(0, written).SequenceEqual(text.Slice(0, written))", "KernelMemory.SequenceEqual<char>(decoded.Slice(0, written), text.Slice(0, written))", StringComparison.Ordinal)
+            .Replace("encoded.Slice(0, written).SequenceEqual(bytes.Slice(0, written))", "KernelMemory.SequenceEqual<byte>(encoded.Slice(0, written), bytes.Slice(0, written))", StringComparison.Ordinal)
             .Replace("decoded.Slice(0, written).SequenceEqual(text)", "KernelMemory.SequenceEqual<char>(decoded.Slice(0, written), text)", StringComparison.Ordinal)
             .Replace("Deserialize<LuminPackUtf8LengthOptions>", "Utf8.ToUtf16", StringComparison.Ordinal)
             .Replace("Unsafe.CopyBlockUnaligned", "KernelMemory.CopyBlockUnaligned", StringComparison.Ordinal);

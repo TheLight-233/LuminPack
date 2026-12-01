@@ -452,7 +452,7 @@ internal static int TrailingZeroBytes(ulong v)
 {
     return BitOperations.TrailingZeroCount(v) >> 3;
 }
-// Core source SHA256: Cryptography/LuminChaCha20Poly1305.cs 7081FE4185214A763DF9A07547ECCA70D46961F1916ACBF5799455196E079CC2
+// Core source SHA256: Cryptography/LuminChaCha20Poly1305.cs E7F9E92774A789375D20C963599D48BB83901F21236C317BCCFD5F886CAB3CA2
 /// <summary>
 /// XORs <paramref name = "length"/> bytes of keystream <paramref name = "key"/> into
 /// <paramref name = "src"/>, writing the result to <paramref name = "dst"/>. Uses the widest
@@ -515,7 +515,7 @@ internal static void XorKeystream(byte* dst, byte* src, byte* key, int length)
             Unsafe.Add(ref d, unchecked((nint)(uint)(i))) = (byte)(Unsafe.Add(ref s, unchecked((nint)(uint)(i))) ^ Unsafe.Add(ref k, unchecked((nint)(uint)(i))));
     }
 }
-// Core source SHA256: Security/LuminPackInputPolicy.cs 3B6389E86072260513E905BCB09B6AA36CD613F8965C0EFF15BBCDAECAAC4E08
+// Core source SHA256: Security/LuminPackInputPolicy.cs C46DFF9D5614B08E5895021AB1886F16F19338F98FFE26C00139FDAE79444ADF
 /// <summary>Copies Boolean storage and reports whether every byte is zero or one.</summary>
 /// <param name = "source">The first input byte, validated for <paramref name = "length"/> bytes.</param>
 /// <param name = "destination">The first destination byte, owning <paramref name = "length"/> bytes.</param>

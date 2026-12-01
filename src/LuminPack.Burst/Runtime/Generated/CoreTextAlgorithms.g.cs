@@ -13,7 +13,7 @@ namespace LuminPack.Burst
 {
     internal static unsafe class CoreTextAlgorithms
     {
-// Core source SHA256: Utility/Text/StringSerializer.cs 1B2A1D7495D3AEC341A73BC14E4565A8931ED9F81A41CFCEE2307E204253F063
+// Core source SHA256: Utility/Text/StringSerializer.cs 9A864DB6FD7B66060A1B000E4BF77F30BA04477A1F66546B0B5387A70AF5CB95
 /// <summary>Performs the prefer custom simd step for the current operation.</summary>
 /// <param name = "source">The input data to process.</param>
 /// <param name = "destinationLength">The destination length used by this operation.</param>
@@ -940,17 +940,20 @@ internal static unsafe bool MatchesShortUtf8(ReadOnlySpan<byte> bytes, ReadOnlyS
 }
 internal static unsafe bool MatchesUtf8Chunks(ReadOnlySpan<byte> bytes, ReadOnlySpan<char> text)
 {
-    Span<char> decoded = stackalloc char[256];
-    while (!bytes.IsEmpty)
+    if (!text.IsEmpty && !bytes.IsEmpty && text[0] <= 0x7F && bytes[0] != text[0])
+        return false;
+    // Strict encoding produces the only valid UTF-8 spelling; compare only the bytes the encoder wrote.
+    Span<byte> encoded = stackalloc byte[512];
+    while (!text.IsEmpty)
     {
-        OperationStatus status = Utf8.ToUtf16(bytes, decoded, out int consumed, out int written, replaceInvalidSequences: false, isFinalBlock: true);
-        if (status is not (OperationStatus.Done or OperationStatus.DestinationTooSmall) || written > text.Length || !KernelMemory.SequenceEqual<char>(decoded.Slice(0, written), text.Slice(0, written)))
+        OperationStatus status = Utf8.FromUtf16(text, encoded, out int consumed, out int written, replaceInvalidSequences: false, isFinalBlock: true);
+        if (status is not (OperationStatus.Done or OperationStatus.DestinationTooSmall) || written > bytes.Length || !KernelMemory.SequenceEqual<byte>(encoded.Slice(0, written), bytes.Slice(0, written)))
             return false;
-        bytes = bytes.Slice(consumed);
-        text = text.Slice(written);
+        text = text.Slice(consumed);
+        bytes = bytes.Slice(written);
     }
 
-    return text.IsEmpty;
+    return bytes.IsEmpty;
 }
 // Masks for converting 8 BMP3 characters into exactly 24 UTF-8 bytes.
 // Retain the already-proven CJK3 path and its exact stores.
@@ -2076,7 +2079,7 @@ internal static unsafe uint ReadUnaligned(ref byte b) => Unsafe.ReadUnaligned<ui
 [MethodImpl(MethodImplOptions.AggressiveInlining)]
 internal static unsafe void WriteUnaligned(ref byte b, uint value) => Unsafe.WriteUnaligned(ref b, value);
 }
-// Core source SHA256: Utility/Layout/LuminLayout.cs 1CEC0E4E236B7D209C26DA25ADE759B72086A8E8DED6FEB928FAAC488494969F
+// Core source SHA256: Utility/Layout/LuminLayout.cs 47DBEC1248E82EC77A3429D97EB642B6700FC5FC543E61F20A0418ECE25D6180
 internal unsafe struct CoreLayout
 {
 private int _sourceStride;
@@ -2095,17 +2098,7 @@ private Vector128<byte> _mask0, _mask1, _mask2, _mask3;
 internal void Initialize(ReadOnlySpan<int> source, int sourceStride, ReadOnlySpan<int> destination, int destinationStride, bool allowVectors) {
     _sourceStride = sourceStride;
     _destinationStride = destinationStride;
-    int segmentCount = 0;
-    int start = 0;
-    for (int index = 1; index <= source.Length; index++)
-    {
-        if (index < source.Length && source[index] == source[index - 1] + 1 && destination[index] == destination[index - 1] + 1)
-            continue;
-        segmentCount++;
-        start = index;
-    }
-
-    
+    int segmentCount = CountSegments(source, destination, out _);
     if (!allowVectors || !(Ssse3.IsSupported || AdvSimd.Arm64.IsSupported))
         return;
     var plan = CoreLayoutPlan.Create(source, sourceStride, destination, destinationStride, segmentCount);
@@ -2126,6 +2119,36 @@ internal void Initialize(ReadOnlySpan<int> source, int sourceStride, ReadOnlySpa
 internal void Initialize(in global::LuminPack.Utility.LuminLayoutPlan plan) { _sourceStride = plan.SourceStride; _destinationStride = plan.DestinationStride; _mode = plan.Mode; _perBlock = plan.PerBlock; _reserve = plan.Reserve; _inputVectors = plan.InputVectors; _outputVectors = plan.OutputVectors; _mask0 = Vector128.Create(plan.Mask0Low, plan.Mask0High).AsByte(); _mask1 = Vector128.Create(plan.Mask1Low, plan.Mask1High).AsByte(); _mask2 = Vector128.Create(plan.Mask2Low, plan.Mask2High).AsByte(); _mask3 = Vector128.Create(plan.Mask3Low, plan.Mask3High).AsByte(); }
 /// <summary>Runs only Core's eligible complete-vector prefix.</summary><param name="source">Input.</param><param name="destination">Output.</param><param name="count">Element count.</param><returns>The completed element count.</returns>
 internal int Prefix(ref byte source, ref byte destination, int count) => _mode != 0 && count >= _reserve ? Blocks(ref source, ref destination, count) : 0;
+/// <summary>Counts contiguous runs without allocating their descriptors.</summary>
+/// <param name = "source">Source offsets in data order.</param>
+/// <param name = "destination">Destination offsets in the same order.</param>
+/// <param name = "firstEnd">Receives the end of the first run, or zero for empty input.</param>
+/// <returns>The number of runs in the layout.</returns>
+[MethodImpl(MethodImplOptions.AggressiveInlining)]
+internal static unsafe int CountSegments(ReadOnlySpan<int> source, ReadOnlySpan<int> destination, out int firstEnd)
+{
+    firstEnd = 0;
+    if (source.IsEmpty)
+        return 0;
+    firstEnd = EndOfRun(source, destination, 0);
+    int count = 1;
+    for (int start = firstEnd; start < source.Length; start = EndOfRun(source, destination, start))
+        count++;
+    return count;
+}
+/// <summary>Finds the end of a run contiguous in both layouts.</summary>
+/// <param name = "source">Source offsets in data order.</param>
+/// <param name = "destination">Destination offsets in the same order.</param>
+/// <param name = "start">The first data byte of the run.</param>
+/// <returns>The first byte of the next run or the end of the data.</returns>
+[MethodImpl(MethodImplOptions.AggressiveInlining)]
+internal static unsafe int EndOfRun(ReadOnlySpan<int> source, ReadOnlySpan<int> destination, int start)
+{
+    int end = start + 1;
+    while (end < source.Length && source[end] == source[end - 1] + 1 && destination[end] == destination[end - 1] + 1)
+        end++;
+    return end;
+}
 /// <summary>Selects bytes by index, producing zero for out-of-range indices on every supported instruction set.</summary>
 /// <param name = "source">The source vector.</param>
 /// <param name = "indices">The per-byte indices, 0xFF for zero.</param>
@@ -2414,7 +2437,7 @@ internal static unsafe void Copy256(ref byte input, ref byte output, ref nint bl
     }
 }
 }
-// Core source SHA256: Utility/Text/StringSerializer.Latin1Record.cs 8426077DB001B33B27D3BDEEF9BF0B55E89934F5DCE351A28336373BB163D587
+// Core source SHA256: Utility/Text/StringSerializer.Latin1Record.cs F62F5DCEB31A084584D0A982E148F25EF5F75A1AE1EA34EE7105FCDF75EAC199
 internal static unsafe class CoreLatin1Records
 {
 /// <summary>Checks a character span using the same bounded Latin-1 kernels as string records.</summary>

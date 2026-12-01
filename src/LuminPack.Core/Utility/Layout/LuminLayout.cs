@@ -147,13 +147,9 @@ internal sealed class LuminLayout
     [MethodImpl(LuminPackJit.Optimized)]
     private static Segment[] BuildSegments(int[] source, int[] destination)
     {
-        if (source.Length == 0)
+        int count = CountSegments(source, destination, out int firstEnd);
+        if (count == 0)
             return Array.Empty<Segment>();
-
-        int firstEnd = EndOfRun(source, destination, 0);
-        int count = 1;
-        for (int start = firstEnd; start < source.Length; start = EndOfRun(source, destination, start))
-            count++;
 
         var segments = new Segment[count];
         segments[0] = new Segment(source[0], destination[0], firstEnd);
@@ -167,13 +163,32 @@ internal sealed class LuminLayout
         return segments;
     }
 
+    /// <summary>Counts contiguous runs without allocating their descriptors.</summary>
+    /// <param name="source">Source offsets in data order.</param>
+    /// <param name="destination">Destination offsets in the same order.</param>
+    /// <param name="firstEnd">Receives the end of the first run, or zero for empty input.</param>
+    /// <returns>The number of runs in the layout.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CountSegments(ReadOnlySpan<int> source, ReadOnlySpan<int> destination, out int firstEnd)
+    {
+        firstEnd = 0;
+        if (source.IsEmpty)
+            return 0;
+
+        firstEnd = EndOfRun(source, destination, 0);
+        int count = 1;
+        for (int start = firstEnd; start < source.Length; start = EndOfRun(source, destination, start))
+            count++;
+        return count;
+    }
+
     /// <summary>Finds the end of a run contiguous in both layouts.</summary>
     /// <param name="source">Source offsets in data order.</param>
     /// <param name="destination">Destination offsets in the same order.</param>
     /// <param name="start">The first data byte of the run.</param>
     /// <returns>The first byte of the next run or the end of the data.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int EndOfRun(int[] source, int[] destination, int start)
+    private static int EndOfRun(ReadOnlySpan<int> source, ReadOnlySpan<int> destination, int start)
     {
         int end = start + 1;
         while (end < source.Length && source[end] == source[end - 1] + 1 && destination[end] == destination[end - 1] + 1)
