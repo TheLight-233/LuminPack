@@ -70,12 +70,17 @@ internal static class LuminPackTypeNameText
         for (int index = offset + 1; index < source.Length; index++)
         {
             char value = source[index];
-            if ((states & 64) != 0 && value == ',' && TrySuffix(source, index, out end))
-                return true;
-            states = (char.IsDigit(value) ? (states & 85) | ((states & 42) << 1) : 0) |
-                (value != '\n' ? (states & 21) << 1 : 0);
-            if (states == 0)
-                return false;
+            if (char.IsDigit(value))
+                // A digit can extend any digit run or advance any nonfinal state.
+                states = (states & 0b1010101) | ((states & 0b0111111) << 1);
+            else
+            {
+                if (value == ',' && (states & 64) != 0 && TrySuffix(source, index, out end))
+                    return true;
+                states = (states & 0b0010101) << 1;
+                if (states == 0 || value == '\n')
+                    return false;
+            }
         }
         return false;
     }
