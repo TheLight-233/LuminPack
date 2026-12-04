@@ -126,7 +126,12 @@ internal sealed class LuminLayout
             return;
         var plan = LuminLayoutPlan.Create(source, sourceStride, destination, destinationStride, _segments.Length);
         if (plan.Mode == 0)
+        {
+            // The 128-bit masks cover elements up to two vectors; wider elements still take the grouped kernel.
+            if (Math.Max(sourceStride, destinationStride) > 32)
+                _grouped = LuminGroupedLayout.Create(source, sourceStride, destination, destinationStride);
             return;
+        }
         _mode = plan.Mode;
         _perBlock = plan.PerBlock;
         _reserve = plan.Reserve;
@@ -199,7 +204,7 @@ internal sealed class LuminLayout
     /// <summary>Gets whether the vector kernel is active for this conversion.</summary>
     internal bool UsesVectors
 #if NET8_0_OR_GREATER
-        => _mode != 0;
+        => _mode != 0 || _grouped is not null;
 #else
         => false;
 #endif

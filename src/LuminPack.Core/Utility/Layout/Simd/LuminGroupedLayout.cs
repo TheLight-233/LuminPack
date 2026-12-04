@@ -159,20 +159,23 @@ internal sealed class LuminGroupedLayout
     internal static LuminGroupedLayout? Create(ReadOnlySpan<int> source, int sourceStride, ReadOnlySpan<int> destination, int destinationStride)
     {
         if (Unsafe.SizeOf<IntPtr>() != 8 || sourceStride == destinationStride || sourceStride <= 0 || destinationStride <= 0 ||
-            sourceStride > 32 || destinationStride > 32 || source.Length == 0 || source.Length != destination.Length)
+            source.Length == 0 || source.Length != destination.Length)
             return null;
         for (int i = 0; i < source.Length; i++)
             if ((uint)source[i] >= (uint)sourceStride || (uint)destination[i] >= (uint)destinationStride)
                 return null;
-        if (Vector512.IsHardwareAccelerated && Avx512F.IsSupported)
+        int widest = Math.Max(sourceStride, destinationStride);
+        if (Vector512.IsHardwareAccelerated && Avx512F.IsSupported && widest <= 128)
         {
             var plan = new LuminGroupedLayout(source, sourceStride, destination, destinationStride, 64);
             if (Avx512Vbmi.IsSupported || plan.DwordEligible)
                 return plan;
         }
-        if (Vector256.IsHardwareAccelerated && Avx2.IsSupported)
+        if (Vector256.IsHardwareAccelerated && Avx2.IsSupported && widest <= 64)
             return new LuminGroupedLayout(source, sourceStride, destination, destinationStride, 32);
-        return AdvSimd.Arm64.IsSupported ? new LuminGroupedLayout(source, sourceStride, destination, destinationStride, 16) : null;
+        return AdvSimd.Arm64.IsSupported && widest <= 64
+            ? new LuminGroupedLayout(source, sourceStride, destination, destinationStride, 16)
+            : null;
     }
 
     /// <summary>Converts only complete bounded groups; the caller retains its original field or byte-run tail.</summary>

@@ -1,3 +1,4 @@
+using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 using LuminPack.Utility;
@@ -15,7 +16,8 @@ public class LuminLayoutConverterTest
     /// <param name="Destination">The data byte offsets in the destination layout.</param>
     /// <param name="DestinationStride">The destination element width.</param>
     /// <param name="Vectorized">Whether the pair is expected to use the shuffle kernel when hardware supports it.</param>
-    public readonly record struct Case(string Name, int[] Source, int SourceStride, int[] Destination, int DestinationStride, bool Vectorized);
+    /// <param name="Wide">Whether the pair is expected to use the grouped kernel for elements wider than two vectors.</param>
+    public readonly record struct Case(string Name, int[] Source, int SourceStride, int[] Destination, int DestinationStride, bool Vectorized, bool Wide = false);
 
     /// <summary>Builds offsets where field runs of the given lengths start at the given offsets.</summary>
     /// <param name="runs">Pairs of (start, length).</param>
@@ -41,9 +43,11 @@ public class LuminLayoutConverterTest
         // Adjacent runs on both sides merge into two copies, which the byte-run loop already handles in one call each.
         yield return [new Case("two merged runs 24->28", Offsets((0, 4), (4, 4), (8, 8), (16, 8)), 24, Offsets((0, 4), (8, 4), (12, 8), (20, 8)), 28, false)];
         yield return [new Case("narrow to wide 12->24", Offsets((0, 4), (4, 4), (8, 4)), 12, Offsets((0, 4), (8, 4), (16, 4)), 24, true)];
-        // One contiguous run, an element wider than two vectors, and a one-run swap stay on byte runs.
+        // One contiguous run and a one-run swap stay on byte runs; elements wider than two vectors take the grouped kernel.
         yield return [new Case("single run 8->12", Offsets((0, 8)), 8, Offsets((4, 8)), 12, false)];
-        yield return [new Case("huge 40->48", Offsets((0, 8), (16, 8), (24, 8)), 40, Offsets((0, 8), (24, 8), (32, 8)), 48, false)];
+        yield return [new Case("huge 40->48", Offsets((0, 8), (16, 8), (24, 8)), 40, Offsets((0, 8), (24, 8), (32, 8)), 48, false, Wide: true)];
+        yield return [new Case("wide 56->64", Offsets((0, 8), (16, 8), (32, 8), (40, 8)), 56, Offsets((0, 8), (24, 8), (40, 8), (48, 8)), 64, false, Wide: true)];
+        yield return [new Case("wide 64->48", Offsets((0, 8), (24, 8), (40, 8), (48, 8)), 64, Offsets((0, 8), (16, 8), (32, 8), (40, 8)), 56, false, Wide: true)];
     }
 
     /// <summary>Checks both directions of every layout pair over many element counts, including every remainder.</summary>
@@ -53,6 +57,8 @@ public class LuminLayoutConverterTest
     public void ShuffleKernelMatchesByteRuns(Case layout)
     {
         bool hardware = Ssse3.IsSupported || AdvSimd.Arm64.IsSupported;
+        bool wideHardware = (Vector256.IsHardwareAccelerated && Avx2.IsSupported) ||
+            (Vector512.IsHardwareAccelerated && Avx512F.IsSupported) || AdvSimd.Arm64.IsSupported;
         foreach (bool forward in new[] { true, false })
         {
             var (from, fromStride, to, toStride) = forward
@@ -61,8 +67,18 @@ public class LuminLayoutConverterTest
             var vectors = new LuminLayout(from, fromStride, to, toStride);
             var runs = new LuminLayout(from, fromStride, to, toStride, allowVectors: false);
             Assert.False(runs.UsesVectors);
-            if (hardware && layout.Vectorized) Assert.True(vectors.UsesVectors, layout.Name + ": the shuffle kernel was not selected.");
-            if (!layout.Vectorized) Assert.False(vectors.UsesVectors, layout.Name + ": the byte-run path was expected.");
+            if (layout.Wide)
+            {
+                if (wideHardware)
+                    Assert.True(vectors.UsesVectors, layout.Name + ": the wide grouped kernel was not selected.");
+                else
+                    Assert.False(vectors.UsesVectors, layout.Name + ": no wide grouped kernel on this hardware.");
+            }
+            else
+            {
+                if (hardware && layout.Vectorized) Assert.True(vectors.UsesVectors, layout.Name + ": the shuffle kernel was not selected.");
+                if (!layout.Vectorized) Assert.False(vectors.UsesVectors, layout.Name + ": the byte-run path was expected.");
+            }
             var random = new Random(1234 + from.Length);
             for (int count = 0; count <= 70; count++)
             {
