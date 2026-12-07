@@ -4,7 +4,7 @@ import unittest
 from luminpack import JsonContractAdapter
 
 
-FIXTURE = (Path(__file__).resolve().parents[3] / "tests" / "LuminPack.Tests.JsonAdapters" /
+FIXTURE = (Path(__file__).resolve().parents[5] / "tests" / "LuminPack.Tests.JsonAdapters" /
            "Fixtures" / "public-envelope.json").read_bytes().strip()
 
 

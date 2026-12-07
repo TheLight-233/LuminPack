@@ -39,7 +39,7 @@ internal static partial class Program
         }
         string repository = FindRepositoryRoot();
         string coreDll = options.CoreDll ?? FindCore(repository);
-        string oldDll = options.OldDll ?? Path.Combine(repository, "src", "LuminPack.Generator", "bin", "Release",
+        string oldDll = options.OldDll ?? Path.Combine(repository, "src", "generators", "LuminPack.Generator", "bin", "Release",
             "netstandard2.0", "LuminPack.Generator.dll");
         IReadOnlyList<CorpusFile> corpus = options.Corpus == null ? SyntheticCorpus(options.Types) : ReadCorpus(options.Corpus);
         CSharpParseOptions parse = CreateParseOptions();
@@ -564,10 +564,10 @@ internal static partial class Program
     /// <returns>The core.</returns>
     private static string FindCore(string repository)
     {
-        string preferred = Path.Combine(repository, "src", "LuminPack.Core", "bin", "Release", "net10.0", "LuminPack.Core.dll");
+        string preferred = Path.Combine(repository, "src", "core", "LuminPack.Core", "bin", "Release", "net10.0", "LuminPack.Core.dll");
         if (File.Exists(preferred))
             return preferred;
-        string release = Path.Combine(repository, "src", "LuminPack.Core", "bin", "Release");
+        string release = Path.Combine(repository, "src", "core", "LuminPack.Core", "bin", "Release");
         string? candidate = Directory.Exists(release)
             ? Directory.GetFiles(release, "LuminPack.Core.dll", SearchOption.AllDirectories)
                 .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()

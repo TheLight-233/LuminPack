@@ -10,7 +10,7 @@ internal static class CompatibilityCompilationReferences
         string? runtime = null;
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
         {
-            string candidate = Path.Combine(directory.FullName, "src", "LuminPack.Core", "bin", "Release", "netstandard2.1", "LuminPack.Core.dll");
+            string candidate = Path.Combine(directory.FullName, "src", "core", "LuminPack.Core", "bin", "Release", "netstandard2.1", "LuminPack.Core.dll");
             if (File.Exists(candidate)) { runtime = candidate; break; }
         }
         if (runtime == null)
