@@ -35,7 +35,7 @@
 
 ## 项目与包结构
 
-`src/LuminPack.CodeFixes` 的目标框架是 `netstandard2.0`，使用 `Microsoft.CodeAnalysis.CSharp.Workspaces` 4.3.0，与生成器的 Roslyn 基线一致。`CodeFixProvider` 位于 Workspaces，C# 包还提供 C# 工作区服务。依赖均设置 `PrivateAssets="all"`。
+`src/generators/LuminPack.CodeFixes` 的目标框架是 `netstandard2.0`，使用 `Microsoft.CodeAnalysis.CSharp.Workspaces` 4.3.0，与生成器的 Roslyn 基线一致。`CodeFixProvider` 位于 Workspaces，C# 包还提供 C# 工作区服务。依赖均设置 `PrivateAssets="all"`。
 
 `LuminPack` 在 `analyzers/dotnet/cs` 中包含 `LuminPack.SourceGenerator.dll`、`LuminPack.CodeFixes.dll` 及其 XML 文档。修复程序集可独立于 Core 和生成器加载，使用 IDE 提供的 Roslyn 和组合服务。Unity 快速修复需要能加载 Roslyn CodeFix 程序集的编辑器集成。
 

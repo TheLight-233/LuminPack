@@ -1,6 +1,6 @@
 # LuminPack C++ Runtime
 
-[English](../../src/LuminPack.Cpp/README.md)
+[English](../../src/ports/cpp/LuminPack.Cpp/README.md)
 
 ## 一行读写二进制
 
@@ -32,7 +32,7 @@ C++20 运行时使用调用方提供的连续缓冲区读写 LuminPack 二进制
 在仓库根目录运行。CMake 3.30 之前的版本需要使用不含 `#` 的构建输出路径。
 
 ```sh
-cmake -S src/LuminPack.Cpp -B .tmp/cpp -DCMAKE_BUILD_TYPE=Release
+cmake -S src/ports/cpp/LuminPack.Cpp -B .tmp/cpp -DCMAKE_BUILD_TYPE=Release
 cmake --build .tmp/cpp --config Release
 ctest --test-dir .tmp/cpp -C Release --output-on-failure
 ```
@@ -40,7 +40,7 @@ ctest --test-dir .tmp/cpp -C Release --output-on-failure
 在另一个 CMake 项目中，可以把本仓库的 C++ 模块加入子目录并链接到应用目标。
 
 ```cmake
-add_subdirectory(path/to/LuminPack/src/LuminPack.Cpp luminpack-cpp)
+add_subdirectory(path/to/LuminPack/src/ports/cpp/LuminPack.Cpp luminpack-cpp)
 target_link_libraries(my_app PRIVATE LuminPack::Cpp)
 ```
 
@@ -206,7 +206,7 @@ dotnet run --project tools/LuminPack.Codegen -c Release -- generate --language c
 用 fixture 的绝对路径配置 CMake。测试用生成的 C++ codec 在 .NET 原始 Binary 和 JSON 之间转换，再由 .NET 读取 C++ 输出并与原始模型值对比。
 
 ```sh
-cmake -S src/LuminPack.Cpp -B .tmp/cpp -DLUMINPACK_CPP_MODEL_FIXTURES=/absolute/path/to/.tmp/cpp-models
+cmake -S src/ports/cpp/LuminPack.Cpp -B .tmp/cpp -DLUMINPACK_CPP_MODEL_FIXTURES=/absolute/path/to/.tmp/cpp-models
 cmake --build .tmp/cpp --config Release
 ctest --test-dir .tmp/cpp -C Release -R luminpack_cpp_models --output-on-failure
 dotnet run --project tests/LuminPack.Tests.Cpp.Interop -c Release --no-build -- read .tmp/cpp-models/out

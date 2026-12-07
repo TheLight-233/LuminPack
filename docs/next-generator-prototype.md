@@ -2,7 +2,7 @@
 
 [Chinese](next-generator-prototype.cn.md)
 
-`src/LuminPack.Generator.Next` is the model-based successor of the legacy generator in `src/LuminPack.Generator`. This page records
+`src/generators/LuminPack.Generator.Next` is the model-based successor of the legacy generator in `src/generators/LuminPack.Generator`. This page records
 how to run it, what is verified, and every legacy capability that is not migrated yet. Passing the unit tests only proves the shapes
 the test corpus exercises; the inventory below is the authoritative list of remaining work.
 
@@ -25,7 +25,7 @@ dotnet run -c Release --project benchmarks/LuminPack.Benchmark -- --filter "*"
 The generator benchmarks accept a real corpus and its references:
 `GeneratorBenchmarks --corpus benchmarks/LuminPack.Benchmark --refs <benchmark output directory> --old-dll <legacy analyzer>`.
 Run the focused retained-driver contracts with
-`dotnet run -c Release --project src/LuminPack.Generator.Next/benchmarks/GeneratorBenchmarks -- --verify-incremental`.
+`dotnet run -c Release --project src/generators/LuminPack.Generator.Next/benchmarks/GeneratorBenchmarks -- --verify-incremental`.
 They compare generated source and compiler diagnostics with a fresh driver after call-location, member, root, operation,
 assembly-option, assembly-identity, wrapper, declaration and unsafe-setting edits.
 Use the same command with `--verify-input-limits` for checked-copy contracts: trusted inline descendants, List/array/Dictionary

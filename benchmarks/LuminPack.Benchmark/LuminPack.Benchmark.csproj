@@ -16,10 +16,10 @@
     <DisableTransitiveProjectReferences Condition="'$(_LuminPackSkipLegacyProject)' == 'true'">true</DisableTransitiveProjectReferences>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\src\LuminPack.Generator.Next\LuminPack.Generator.Next.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Condition="'$(LuminPackGenerator)' == 'Next'" />
-    <ProjectReference Include="..\..\src\LuminPack.Generator\LuminPack.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Condition="'$(LuminPackGenerator)' == 'Legacy' and '$(LuminPackLegacyAnalyzer)' == ''" />
+    <ProjectReference Include="..\..\src\generators\LuminPack.Generator.Next\LuminPack.Generator.Next.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Condition="'$(LuminPackGenerator)' == 'Next'" />
+    <ProjectReference Include="..\..\src\generators\LuminPack.Generator\LuminPack.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Condition="'$(LuminPackGenerator)' == 'Legacy' and '$(LuminPackLegacyAnalyzer)' == ''" />
     <Analyzer Include="$(LuminPackLegacyAnalyzer)" Condition="'$(LuminPackGenerator)' == 'Legacy' and '$(LuminPackLegacyAnalyzer)' != ''" />
-    <ProjectReference Include="..\..\src\LuminPack.Core\LuminPack.Core.csproj" />
+    <ProjectReference Include="..\..\src\core\LuminPack.Core\LuminPack.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
     <AssemblyMetadata Include="LuminPack.Generator" Value="$(LuminPackGenerator)" />

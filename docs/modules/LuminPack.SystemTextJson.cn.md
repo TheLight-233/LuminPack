@@ -1,6 +1,6 @@
 # LuminPack.SystemTextJson
 
-[English](../../src/LuminPack.SystemTextJson/README.md)
+[English](../../src/adapters/LuminPack.SystemTextJson/README.md)
 
 这个可选适配包支持 .NET 8 及以上版本。System.Text.Json 通过描述对外 JSON 契约的 DTO 读写 LuminPack 模型。对端使用自己的普通 DTO 和序列化器即可。
 

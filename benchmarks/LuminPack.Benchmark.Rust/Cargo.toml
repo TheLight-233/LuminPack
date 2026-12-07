@@ -3,7 +3,7 @@ name="luminpack-business-benchmark"
 version="0.1.0"
 edition="2021"
 [dependencies]
-luminpack={path="../../src/LuminPack.Rust",features=["values"]}
+luminpack={path="../../src/ports/rust/LuminPack.Rust",features=["values"]}
 serde={version="1",features=["derive"]}
 serde_json="1"
 bincode={version="2",features=["serde"]}

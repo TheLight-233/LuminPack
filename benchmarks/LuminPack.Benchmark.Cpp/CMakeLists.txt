@@ -20,7 +20,7 @@ foreach(file IN ITEMS
     endif()
 endforeach()
 
-add_subdirectory(../../src/LuminPack.Cpp "${CMAKE_CURRENT_BINARY_DIR}/luminpack")
+add_subdirectory(../../src/ports/cpp/LuminPack.Cpp "${CMAKE_CURRENT_BINARY_DIR}/luminpack")
 add_executable(luminpack_cpp_benchmark benchmark.cpp allocations.cpp)
 target_link_libraries(luminpack_cpp_benchmark PRIVATE LuminPack::Cpp)
 target_include_directories(luminpack_cpp_benchmark PRIVATE "${LUMINPACK_CPP_MODEL_FIXTURES}")

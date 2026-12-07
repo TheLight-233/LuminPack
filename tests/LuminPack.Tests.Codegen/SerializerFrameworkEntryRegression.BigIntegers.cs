@@ -112,7 +112,7 @@ internal static partial class SerializerFrameworkEntryRegression
         var fallback = baseCompilation.ReplaceReference(original, withoutSpan);
         string core = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var portable = baseCompilation.ReplaceReference(references.Single(reference => reference.Display == core),
-            MetadataReference.CreateFromFile(Path.GetFullPath("src/LuminPack.Core/bin/Release/netstandard2.1/LuminPack.Core.dll")));
+            MetadataReference.CreateFromFile(Path.GetFullPath("src/core/LuminPack.Core/bin/Release/netstandard2.1/LuminPack.Core.dll")));
         GeneratorDriver Fresh() => CSharpGeneratorDriver.Create(
             [new ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator().AsSourceGenerator()], parseOptions: parse);
         var driver = Fresh();

@@ -1,6 +1,6 @@
 # LuminPack for Java
 
-[English](../../src/LuminPack.Java/README.md)
+[English](../../src/ports/java/LuminPack.Java/README.md)
 
 ## 一行读写二进制
 
@@ -30,7 +30,7 @@ Java 运行时读写 LuminPack 二进制，以及 UTF-8 或 UTF-16LE JSON。生�
 
 ```sh
 dotnet run --project tools/LuminPack.Codegen -c Release -- generate --language java --package example.generated .tmp/contracts.json Example.Message .tmp/Message.java
-javac --release 17 -encoding UTF-8 -d .tmp/java-classes src/LuminPack.Java/src/main/java/luminpack/*.java .tmp/Message.java
+javac --release 17 -encoding UTF-8 -d .tmp/java-classes src/ports/java/LuminPack.Java/src/main/java/luminpack/*.java .tmp/Message.java
 ```
 
 输出文件名决定 Java 类名。默认包名为 `luminpack.generated`。将编译产物加入应用的 classpath，也可以将运行时源码和生成文件直接加入应用构建。
@@ -75,8 +75,8 @@ Object fromJson = Message.CODEC.readJson(json, LuminPack.UTF8);
 基础运行时使用有边界检查的机器字文本操作和连续基本类型存储。可选的 Vector API 可加速长 ASCII 和 Token 扫描。使用包含 `jdk.incubator.vector` 的 JDK 编译该实现，并将 `src/vector/resources` 下的服务元数据加入同一个 classpath。
 
 ```sh
-javac --add-modules jdk.incubator.vector -cp .tmp/java-classes -d .tmp/java-classes src/LuminPack.Java/src/vector/java/luminpack/VectorStringKernels.java
-cp -R src/LuminPack.Java/src/vector/resources/META-INF .tmp/java-classes/
+javac --add-modules jdk.incubator.vector -cp .tmp/java-classes -d .tmp/java-classes src/ports/java/LuminPack.Java/src/vector/java/luminpack/VectorStringKernels.java
+cp -R src/ports/java/LuminPack.Java/src/vector/resources/META-INF .tmp/java-classes/
 java --add-modules jdk.incubator.vector -cp .tmp/java-classes example.Main
 ```
 

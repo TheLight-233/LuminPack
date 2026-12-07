@@ -8,13 +8,13 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `src/LuminPack.Core` | 运行时（NuGet 包 `LuminPack`，程序集 `LuminPack.Core`）：二进制和 JSON 读写器、直接分配写入使用的精确长度计算器、缓冲区、集合、布局转换、文本内核、压缩、ChaCha20-Poly1305、安全策略。目标框架 `netstandard2.1`、`net8.0` 到 `net11.0`。 |
-| `src/LuminPack.Generator.Next` | 基于模型的增量源代码生成器（`netstandard2.0`、Roslyn 4.3），随 `LuminPack` 一起打包。 |
-| `src/LuminPack.Generator` | 已停更的旧生成器，保留源码供现有对照使用。 |
-| `src/LuminPack.ILPostProcessor` | 共享 Cecil 静态调用改写器、包内 MSBuild 任务及 Unity 编辑器适配。只在构建期间执行，Core 和生成的序列化代码不引用它。 |
-| `src/LuminPack.CodeFixes` | IDE 快速修复（`netstandard2.0`、C# Workspaces 4.3），随 `LuminPack` 一起打包。运行时和生成器可独立于 Workspaces 加载。见[代码修复](code-fixes.cn.md)。 |
-| `src/LuminPack.Unity`、`src/LuminPack.Burst` | 可选的 Unity 值类型编解码，以及原生 Hook 表的 Burst 后端。 |
-| `src/LuminPack.Platforms` 及各适配包 | 共享适配层，以及 ASP.NET Core、Avalonia、Drawing、MAUI、MonoGame、SkiaSharp、WPF 的编解码。 |
+| `src/core/LuminPack.Core` | 运行时（NuGet 包 `LuminPack`，程序集 `LuminPack.Core`）：二进制和 JSON 读写器、直接分配写入使用的精确长度计算器、缓冲区、集合、布局转换、文本内核、压缩、ChaCha20-Poly1305、安全策略。目标框架 `netstandard2.1`、`net8.0` 到 `net11.0`。 |
+| `src/generators/LuminPack.Generator.Next` | 基于模型的增量源代码生成器（`netstandard2.0`、Roslyn 4.3），随 `LuminPack` 一起打包。 |
+| `src/generators/LuminPack.Generator` | 已停更的旧生成器，保留源码供现有对照使用。 |
+| `src/generators/LuminPack.ILPostProcessor` | 共享 Cecil 静态调用改写器、包内 MSBuild 任务及 Unity 编辑器适配。只在构建期间执行，Core 和生成的序列化代码不引用它。 |
+| `src/generators/LuminPack.CodeFixes` | IDE 快速修复（`netstandard2.0`、C# Workspaces 4.3），随 `LuminPack` 一起打包。运行时和生成器可独立于 Workspaces 加载。见[代码修复](code-fixes.cn.md)。 |
+| `src/unity/LuminPack.Unity`、`src/unity/LuminPack.Burst` | 可选的 Unity 值类型编解码，以及原生 Hook 表的 Burst 后端。 |
+| `src/adapters/LuminPack.Platforms` 及各适配包 | 共享适配层，以及 ASP.NET Core、Avalonia、Drawing、MAUI、MonoGame、SkiaSharp、WPF 的编解码。 |
 | `tests/` | 见[测试](#tests)。 |
 | `docs/` | 英文功能指南及所有中文文档。根目录页面的译文直接放在这里，模块 README 译文放在 `docs/modules/<模块名>.cn.md`。英文根目录页面和模块 README 保留原有位置。 |
 | `benchmarks/LuminPack.Benchmark` | BenchmarkDotNet 对比：`SimpleBenchmark`、`SerializeBenchmark`、`JsonBenchmark`、`PolymorphismBenchmark`。 |
@@ -24,7 +24,7 @@
 
 ### Core 源码布局
 
-运行时入口和游标状态位于 `src/LuminPack.Core/Core`；可选的 `netstandard2.1` Hook 派发位于 `Core/Acceleration`。`LuminPackWriter`、`LuminPackReader`、`LuminPackJsonReader` 和 `LuminPackJsonWriter` 的字段、构造函数和游标辅助方法位于主文件，各类操作位于按类别命名的 partial 文件（`.Values`、`.Strings`、`.Collections`、`.Framing`、`.FusedEntries`）。工具代码按职责放在 `Utility` 下：
+运行时入口和游标状态位于 `src/core/LuminPack.Core/Core`；可选的 `netstandard2.1` Hook 派发位于 `Core/Acceleration`。`LuminPackWriter`、`LuminPackReader`、`LuminPackJsonReader` 和 `LuminPackJsonWriter` 的字段、构造函数和游标辅助方法位于主文件，各类操作位于按类别命名的 partial 文件（`.Values`、`.Strings`、`.Collections`、`.Framing`、`.FusedEntries`）。工具代码按职责放在 `Utility` 下：
 
 | 目录 | 职责 |
 | --- | --- |

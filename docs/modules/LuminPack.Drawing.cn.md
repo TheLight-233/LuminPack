@@ -6,7 +6,7 @@
 
 ![Optional](https://img.shields.io/badge/module-optional-8B5CF6?style=flat-square) ![net8.0](https://img.shields.io/badge/target-net8.0-512BD4?style=flat-square&logo=dotnet&logoColor=white) ![System.Drawing](https://img.shields.io/badge/System.Drawing-0078D4?style=flat-square) ![Source only](https://img.shields.io/badge/NuGet-source%20only-lightgrey?style=flat-square)
 
-[English](../../src/LuminPack.Drawing/README.md) · **简体中文**
+[English](../../src/adapters/LuminPack.Drawing/README.md) · **简体中文**
 
 属于 [LuminPack](../README.cn.md) · [全部平台模块](LuminPack.Platforms.cn.md)
 
@@ -83,7 +83,7 @@ public partial class Snapshot
 先构建 Core，再基于现有的 **net8.0** Core 程序集构建这个可选项目：
 
 ```powershell
-dotnet build src/LuminPack.Drawing/LuminPack.Drawing.csproj -c Release `
+dotnet build src/adapters/LuminPack.Drawing/LuminPack.Drawing.csproj -c Release `
   -p:LuminPackCorePath="C:/Artifacts/LuminPack.Core.dll"
 ```
 

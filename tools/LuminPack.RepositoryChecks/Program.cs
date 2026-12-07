@@ -95,8 +95,8 @@ internal static class RepositoryStandards
     private static void CheckBinaryStringDispatch(SyntaxNode syntax, string file, ISet<string> failures)
     {
         string path = file.Replace(Path.DirectorySeparatorChar, '/');
-        if (path.StartsWith("src/LuminPack.Core/Setting/", StringComparison.Ordinal) ||
-            path.StartsWith("src/LuminPack.Core/Core/Json/", StringComparison.Ordinal))
+        if (path.StartsWith("src/core/LuminPack.Core/Setting/", StringComparison.Ordinal) ||
+            path.StartsWith("src/core/LuminPack.Core/Core/Json/", StringComparison.Ordinal))
             return;
         foreach (var access in syntax.DescendantNodes().OfType<MemberAccessExpressionSyntax>())
         {

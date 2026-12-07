@@ -8,13 +8,13 @@ All changes are subject to the [mechanism contract](mechanism-contract.md).
 
 | Path | Contents |
 | --- | --- |
-| `src/LuminPack.Core` | Runtime (NuGet package `LuminPack`, assembly `LuminPack.Core`): binary and JSON readers/writers, the exact-width evaluator behind direct allocating writes, buffers, collections, layout conversion, text kernels, compression, ChaCha20-Poly1305, security policy. Targets `netstandard2.1`, `net8.0` to `net11.0`. |
-| `src/LuminPack.Generator.Next` | Model-based incremental source generator (`netstandard2.0`, Roslyn 4.3), bundled in `LuminPack`. |
-| `src/LuminPack.Generator` | Frozen legacy generator, retained in source for existing comparisons. |
-| `src/LuminPack.ILPostProcessor` | Shared Cecil static-call rewriter, packaged MSBuild task and Unity editor adapter. It runs only during builds and is not referenced by Core or generated serialization code. |
-| `src/LuminPack.CodeFixes` | IDE quick actions (`netstandard2.0`, C# Workspaces 4.3), bundled in `LuminPack`. The runtime and generator load independently of Workspaces. See [code fixes](code-fixes.md). |
-| `src/LuminPack.Unity`, `src/LuminPack.Burst` | Optional Unity value codecs and the Burst backend for the native hook table. |
-| `src/LuminPack.Platforms` and adapters | Shared adapter plus ASP.NET Core, Avalonia, Drawing, MAUI, MonoGame, SkiaSharp and WPF codecs. |
+| `src/core/LuminPack.Core` | Runtime (NuGet package `LuminPack`, assembly `LuminPack.Core`): binary and JSON readers/writers, the exact-width evaluator behind direct allocating writes, buffers, collections, layout conversion, text kernels, compression, ChaCha20-Poly1305, security policy. Targets `netstandard2.1`, `net8.0` to `net11.0`. |
+| `src/generators/LuminPack.Generator.Next` | Model-based incremental source generator (`netstandard2.0`, Roslyn 4.3), bundled in `LuminPack`. |
+| `src/generators/LuminPack.Generator` | Frozen legacy generator, retained in source for existing comparisons. |
+| `src/generators/LuminPack.ILPostProcessor` | Shared Cecil static-call rewriter, packaged MSBuild task and Unity editor adapter. It runs only during builds and is not referenced by Core or generated serialization code. |
+| `src/generators/LuminPack.CodeFixes` | IDE quick actions (`netstandard2.0`, C# Workspaces 4.3), bundled in `LuminPack`. The runtime and generator load independently of Workspaces. See [code fixes](code-fixes.md). |
+| `src/unity/LuminPack.Unity`, `src/unity/LuminPack.Burst` | Optional Unity value codecs and the Burst backend for the native hook table. |
+| `src/adapters/LuminPack.Platforms` and adapters | Shared adapter plus ASP.NET Core, Avalonia, Drawing, MAUI, MonoGame, SkiaSharp and WPF codecs. |
 | `tests/` | See [Tests](#tests). |
 | `docs/` | English feature guides and all Chinese editions. Root-page translations live directly here; module README translations live in `docs/modules/<module>.cn.md`. English root pages and module READMEs keep their existing locations. |
 | `benchmarks/LuminPack.Benchmark` | BenchmarkDotNet comparisons: `SimpleBenchmark`, `SerializeBenchmark`, `JsonBenchmark`, `PolymorphismBenchmark`. |
@@ -24,7 +24,7 @@ All changes are subject to the [mechanism contract](mechanism-contract.md).
 
 ### Core source layout
 
-Runtime entry points and cursor state live in `src/LuminPack.Core/Core`; the optional `netstandard2.1` hook dispatch lives in `Core/Acceleration`. `LuminPackWriter`, `LuminPackReader`, `LuminPackJsonReader` and `LuminPackJsonWriter` keep their fields, constructors and cursor helpers in the main file and their operations in partial files named by family (`.Values`, `.Strings`, `.Collections`, `.Framing`, `.FusedEntries`). Utilities are grouped by responsibility under `Utility`:
+Runtime entry points and cursor state live in `src/core/LuminPack.Core/Core`; the optional `netstandard2.1` hook dispatch lives in `Core/Acceleration`. `LuminPackWriter`, `LuminPackReader`, `LuminPackJsonReader` and `LuminPackJsonWriter` keep their fields, constructors and cursor helpers in the main file and their operations in partial files named by family (`.Values`, `.Strings`, `.Collections`, `.Framing`, `.FusedEntries`). Utilities are grouped by responsibility under `Utility`:
 
 | Directory | Responsibility |
 | --- | --- |

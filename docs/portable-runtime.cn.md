@@ -119,7 +119,7 @@ dotnet run --project tools/LuminPack.Codegen -c Release -- project .tmp/contract
 
 `primitive-roots` 测试使用 Binary、UTF-8 JSON 和 UTF-16 JSON 交换独立根值、可空集合和 List 派生类，并在样本目录生成 C++ 头文件。将 CMake 选项 `LUMINPACK_CPP_PRIMITIVE_ROOT_FIXTURES` 指向生成的 `managed-models` 目录，即可运行 `luminpack_cpp_primitive_roots` 测试。
 
-`json-numbers` 测试组逐字节比较 UTF-8 和 UTF-16 JSON，并验证读回的二进制位。C# XJB 表更新后，运行 `python tools/xjb-tables/emit_portable.py` 重新生成其他语言的表，再用支持 WebAssembly 的 Clang 和链接器运行 `node src/LuminPack.TypeScript/scripts/build-json-number.mjs`，重新构建 TypeScript 内嵌的内核。
+`json-numbers` 测试组逐字节比较 UTF-8 和 UTF-16 JSON，并验证读回的二进制位。C# XJB 表更新后，运行 `python tools/xjb-tables/emit_portable.py` 重新生成其他语言的表，再用支持 WebAssembly 的 Clang 和链接器运行 `node src/ports/typescript/LuminPack.TypeScript/scripts/build-json-number.mjs`，重新构建 TypeScript 内嵌的内核。
 
 ```sh
 python tests/LuminPack.Tests.Portable/verify.py
@@ -144,12 +144,12 @@ python benchmarks/LuminPack.Benchmark.Java/run.py .tmp/portable-benchmark/models
 mkdir -p benchmarks/LuminPack.Benchmark.Go/generated
 cp .tmp/portable-benchmark/models/go/*.go benchmarks/LuminPack.Benchmark.Go/generated/
 (cd benchmarks/LuminPack.Benchmark.Go && go run -tags luminpack_generated . ../../.tmp/portable-benchmark/models ../../.tmp/portable-benchmark/go.csv)
-npm ci --prefix src/LuminPack.TypeScript
-npm run build --prefix src/LuminPack.TypeScript
+npm ci --prefix src/ports/typescript/LuminPack.TypeScript
+npm run build --prefix src/ports/typescript/LuminPack.TypeScript
 npm ci --prefix benchmarks/LuminPack.Benchmark.TypeScript
 mkdir -p benchmarks/LuminPack.Benchmark.TypeScript/generated
 cp .tmp/portable-benchmark/models/typescript/*.ts benchmarks/LuminPack.Benchmark.TypeScript/generated/
-src/LuminPack.TypeScript/node_modules/.bin/tsc --strict --target ES2022 --module NodeNext --moduleResolution NodeNext benchmarks/LuminPack.Benchmark.TypeScript/generated/*.ts
+src/ports/typescript/LuminPack.TypeScript/node_modules/.bin/tsc --strict --target ES2022 --module NodeNext --moduleResolution NodeNext benchmarks/LuminPack.Benchmark.TypeScript/generated/*.ts
 node benchmarks/LuminPack.Benchmark.TypeScript/benchmark.mjs --generated .tmp/portable-benchmark/models .tmp/portable-benchmark/typescript.csv
 bash benchmarks/LuminPack.Benchmark.Portable/run-cpp.sh .tmp/portable-benchmark/models .tmp/portable-benchmark
 ```

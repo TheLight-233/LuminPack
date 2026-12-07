@@ -8,11 +8,11 @@
   <ItemGroup>
     <Compile Include="../LuminPack.Tests.Codegen/SerializerInterceptorRegression*.cs" Link="%(Filename)%(Extension)" />
     <Compile Include="../LuminPack.Tests.Codegen/LegacyPackableSyntax.cs" Link="LegacyPackableSyntax.cs" />
-    <ProjectReference Include="../../src/LuminPack.ILPostProcessor/LuminPack.ILPostProcessor.csproj" />
-    <ProjectReference Include="..\..\src\LuminPack.Generator\LuminPack.Generator.csproj" />
-    <ProjectReference Include="../../src/LuminPack.Generator.Next/LuminPack.Generator.Next.csproj"
+    <ProjectReference Include="../../src/generators/LuminPack.ILPostProcessor/LuminPack.ILPostProcessor.csproj" />
+    <ProjectReference Include="..\..\src\generators\LuminPack.Generator\LuminPack.Generator.csproj" />
+    <ProjectReference Include="../../src/generators/LuminPack.Generator.Next/LuminPack.Generator.Next.csproj"
                       Aliases="ModelBasedAnalyzer" />
-    <ProjectReference Include="..\..\src\LuminPack.Core\LuminPack.Core.csproj" />
+    <ProjectReference Include="..\..\src\core\LuminPack.Core\LuminPack.Core.csproj" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.3.0" />
   </ItemGroup>
 </Project>

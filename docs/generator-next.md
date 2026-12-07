@@ -2,7 +2,7 @@
 
 [Chinese](generator-next.cn.md)
 
-`src/LuminPack.Generator.Next` is the model-based generator bundled in the `LuminPack` NuGet package. The benchmark and runtime test projects select it with `-p:LuminPackGenerator=Next` and retain a legacy selection for source comparisons.
+`src/generators/LuminPack.Generator.Next` is the model-based generator bundled in the `LuminPack` NuGet package. The benchmark and runtime test projects select it with `-p:LuminPackGenerator=Next` and retain a legacy selection for source comparisons.
 
 To test NuGet installation, [build a candidate](releasing.md#build-a-candidate-locally) and install `LuminPack` from the local feed. The package loads Next automatically. The candidate validation runs `.github/scripts/verify-next-package.ps1` to exercise compiler interception, IL rewriting and registered fallback.
 
@@ -93,8 +93,8 @@ Declarations use Roslyn's attribute-indexed incremental provider. Assembly setti
 Transient source construction uses exclusive, bounded array-pool leases. Span operations fill and copy validated character ranges; statement alignment also rents its temporary integer table. Success, failure and cancellation dispose the leases. Oversized buffers are not retained in the pool, and published strings own their character storage. The final strings, normalized models and Roslyn syntax still allocate; the generator is not allocation-free. Publication hot loops use explicit iteration instead of LINQ pipelines.
 
 ```text
-dotnet run --project src/LuminPack.Generator.Next/benchmarks/GeneratorBenchmarks -c Release -- --verify-publication
-dotnet run --project src/LuminPack.Generator.Next/benchmarks/GeneratorBenchmarks -c Release -- --types 256 --runs 9 --warmups 8 --old-dll <reference-generator.dll> --old-mode off
+dotnet run --project src/generators/LuminPack.Generator.Next/benchmarks/GeneratorBenchmarks -c Release -- --verify-publication
+dotnet run --project src/generators/LuminPack.Generator.Next/benchmarks/GeneratorBenchmarks -c Release -- --types 256 --runs 9 --warmups 8 --old-dll <reference-generator.dll> --old-mode off
 dotnet run --project benchmarks/LuminPack.Benchmark -c Release -- --verify-roundtrip
 dotnet run --project benchmarks/LuminPack.Benchmark -c Release -- --verify-fixtures
 ```

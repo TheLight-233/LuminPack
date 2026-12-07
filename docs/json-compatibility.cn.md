@@ -52,7 +52,7 @@ public sealed class ScoreContract
 
 ## Java
 
-把选定的库加入 classpath，并编译 `src/LuminPack.Java/src` 下对应目录的适配器源码。
+把选定的库加入 classpath，并编译 `src/ports/java/LuminPack.Java/src` 下对应目录的适配器源码。
 
 | 库 | Maven 坐标 | 源码目录 | 适配器 |
 | --- | --- | --- | --- |
@@ -94,7 +94,7 @@ Score copy3 = fastjson.deserialize(jackson3.serialize(copy));
 
 ## C++
 
-将 `src/LuminPack.Cpp/include` 和选定 JSON 库的头文件加入 include 路径。各适配器都用 UTF-8，在 `luminpack::json_adapters` 下各自的命名空间中提供 `serialize` 和 `deserialize`。读入映射返回的模型需要自行持有从 JSON 文档取出的数据。
+将 `src/ports/cpp/LuminPack.Cpp/include` 和选定 JSON 库的头文件加入 include 路径。各适配器都用 UTF-8，在 `luminpack::json_adapters` 下各自的命名空间中提供 `serialize` 和 `deserialize`。读入映射返回的模型需要自行持有从 JSON 文档取出的数据。
 
 | 库 | `luminpack/json_adapters` 下的头文件 | 命名空间后缀 | 写入映射的返回值 |
 | --- | --- | --- | --- |
@@ -175,7 +175,7 @@ func decodeScore(data []byte) (Score, error) {
 ```go
 require github.com/TheLight-233/LuminPack/src/LuminPack.Go/adapters/gojson v0.0.0
 
-replace github.com/TheLight-233/LuminPack/src/LuminPack.Go/adapters/gojson => ../LuminPack/src/LuminPack.Go/adapters/gojson
+replace github.com/TheLight-233/LuminPack/src/LuminPack.Go/adapters/gojson => ../LuminPack/src/ports/go/LuminPack.Go/adapters/gojson
 ```
 
 导入 `github.com/TheLight-233/LuminPack/src/LuminPack.Go/adapters/gojson`，把同一套模型和 DTO 映射传给 `gojson.MarshalJSONContract` 或 `gojson.UnmarshalJSONContract`。

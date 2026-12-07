@@ -10,7 +10,7 @@ Install the `LuminPack` package with a NuGet workflow such as NuGetForUnity, or 
 
 1. Put the `netstandard2.1` `LuminPack.Core.dll` from the package and its dependencies under `Assets/Plugins`.
 2. Put `LuminPack.Generator.dll` under `Assets/RoslynAnalyzers` and give it the `RoslynAnalyzer` label in the Inspector.
-3. Install `com.unity.nuget.mono-cecil` (1.11.4 or compatible). Copy the files from `src/LuminPack.ILPostProcessor/Core` and `src/LuminPack.ILPostProcessor/Unity` into one `Assets/LuminPack.CodeGen` directory, keeping `Unity.LuminPack.CodeGen.asmdef` with them.
+3. Install `com.unity.nuget.mono-cecil` (1.11.4 or compatible). Copy the files from `src/generators/LuminPack.ILPostProcessor/Core` and `src/generators/LuminPack.ILPostProcessor/Unity` into one `Assets/LuminPack.CodeGen` directory, keeping `Unity.LuminPack.CodeGen.asmdef` with them.
 4. Add `-define:LUMINPACK_IL_REWRITE` to `Assets/csc.rsp`. The matching generator and postprocessor are installed together; the define alone does not perform rewriting.
 5. Declare one `[LuminPackable]` type and verify both `Serialize(value)` and a closed static `Save<T>` wrapper. Unity's postprocessor replaces their calls before Mono loading and IL2CPP conversion. Opaque targets retain registered fallback.
 
@@ -26,8 +26,8 @@ Run an IL2CPP player build on each target platform before release; a successful 
 
 | Package | Purpose |
 | --- | --- |
-| `LuminPack.Unity` | Codecs for Unity value types: vectors, `Quaternion`, `Color`, `Rect`, `Bounds`, `Matrix4x4`, `LayerMask`, `AnimationCurve`, `Gradient`, `RectOffset` and more. See [its README](../src/LuminPack.Unity/README.md). |
-| `LuminPack.Burst` | Burst 1.8 backend for the `netstandard2.1` native kernel table (copies, Boolean validation and transfer, UTF-8/Latin-1 text, layout conversion, compression and ChaCha20). See [its README](../src/LuminPack.Burst/README.md) and the [hook ABI](burst-hooks.md). |
+| `LuminPack.Unity` | Codecs for Unity value types: vectors, `Quaternion`, `Color`, `Rect`, `Bounds`, `Matrix4x4`, `LayerMask`, `AnimationCurve`, `Gradient`, `RectOffset` and more. See [its README](../src/unity/LuminPack.Unity/README.md). |
+| `LuminPack.Burst` | Burst 1.8 backend for the `netstandard2.1` native kernel table (copies, Boolean validation and transfer, UTF-8/Latin-1 text, layout conversion, compression and ChaCha20). See [its README](../src/unity/LuminPack.Burst/README.md) and the [hook ABI](burst-hooks.md). |
 
 Core references neither package. Both register before scene load.
 

@@ -1,6 +1,6 @@
 # LuminPack for TypeScript
 
-[English](../../src/LuminPack.TypeScript/README.md)
+[English](../../src/ports/typescript/LuminPack.TypeScript/README.md)
 
 ## 一行读写二进制
 
@@ -28,8 +28,8 @@ TypeScript ESM 运行时读写 LuminPack 二进制，以及 UTF-8 或 UTF-16LE J
 使用 Node.js 和 npm 从源码构建 `@luminpack/typescript`。
 
 ```sh
-npm ci --prefix src/LuminPack.TypeScript
-npm run build --prefix src/LuminPack.TypeScript
+npm ci --prefix src/ports/typescript/LuminPack.TypeScript
+npm run build --prefix src/ports/typescript/LuminPack.TypeScript
 ```
 
 在应用中通过本地路径依赖或 workspace 引用构建后的模块。在仓库根目录为共享指南中的 `Example.Message` 生成绑定。
@@ -77,7 +77,7 @@ const fromJson = codec.readJson(json, "utf8");
 运行时通过带边界检查的 TypedArray 路径处理连续标量。在小端平台，Binary 写入会直接复制匹配的数值 TypedArray 字节，压缩字段也使用这段字节作为输入。布尔和字符集合使用普通数组。二进制结构体块先校验完整范围，再按导出的 Packed、Tagged 或 Native 偏移访问字段。重新写入已读取的 Native 值时，会复制保存的字节并写入当前字段，从而保留 padding。环境支持时，长文本扫描使用内嵌的 WebAssembly SIMD 模块，并保留经测试的 JavaScript 回退路径。
 
 ```sh
-npm test --prefix src/LuminPack.TypeScript
+npm test --prefix src/ports/typescript/LuminPack.TypeScript
 python tests/LuminPack.Tests.Portable/verify.py --language typescript
 python tests/LuminPack.Tests.Portable/verify.py --language typescript --suite strings --typescript-no-wasm
 ```

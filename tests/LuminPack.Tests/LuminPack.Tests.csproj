@@ -33,22 +33,22 @@
     <DefineConstants Condition="'$(LuminPackGenerator)' == 'Next'">$(DefineConstants);LUMINPACK_NEXT_GENERATOR</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(LuminPackTestArea)' != 'Hooks' And '$(LuminPackGenerator)' != 'Next' And '$(LuminPackLegacyAnalyzer)' == ''">
-    <ProjectReference Include="..\..\src\LuminPack.Generator\LuminPack.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\generators\LuminPack.Generator\LuminPack.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup Condition="'$(LuminPackTestArea)' != 'Hooks' And '$(LuminPackGenerator)' != 'Next' And '$(LuminPackLegacyAnalyzer)' != ''">
     <Analyzer Include="$(LuminPackLegacyAnalyzer)" />
   </ItemGroup>
   <ItemGroup Condition="'$(LuminPackTestArea)' != 'Hooks' And '$(LuminPackGenerator)' == 'Next'">
-    <ProjectReference Include="..\..\src\LuminPack.Generator.Next\LuminPack.Generator.Next.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\generators\LuminPack.Generator.Next\LuminPack.Generator.Next.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup Condition="'$(LuminPackTestArea)' != 'Hooks'">
-    <ProjectReference Include="..\..\src\LuminPack.Core\LuminPack.Core.csproj" />
+    <ProjectReference Include="..\..\src\core\LuminPack.Core\LuminPack.Core.csproj" />
   </ItemGroup>
   <ItemGroup Condition="'$(LuminPackGenerator)' == 'Next' And ('$(LuminPackTestArea)' == 'All' Or '$(LuminPackTestArea)' == 'Safety')">
     <ProjectReference Include="..\LuminPack.Tests.InputLimits\LuminPack.Tests.InputLimits.csproj" Aliases="NinoLimits" />
   </ItemGroup>
   <ItemGroup Condition="'$(LuminPackTestArea)' == 'Hooks'">
-    <ProjectReference Include="..\..\src\LuminPack.Core\LuminPack.Core.csproj" SetTargetFramework="TargetFramework=netstandard2.1" />
+    <ProjectReference Include="..\..\src\core\LuminPack.Core\LuminPack.Core.csproj" SetTargetFramework="TargetFramework=netstandard2.1" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />

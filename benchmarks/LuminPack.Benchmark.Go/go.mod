@@ -17,4 +17,4 @@ require (
 	github.com/x448/float16 v0.8.4 // indirect
 )
 
-replace github.com/TheLight-233/LuminPack/src/LuminPack.Go => ../../src/LuminPack.Go
+replace github.com/TheLight-233/LuminPack/src/LuminPack.Go => ../../src/ports/go/LuminPack.Go

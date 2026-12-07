@@ -309,7 +309,7 @@ def executable(name, override=None):
 
 
 def java_runner(args, work):
-    source = ROOT / "src/LuminPack.Java/src"
+    source = ROOT / "src/ports/java/LuminPack.Java/src"
     classes = work / ("java-vector-classes" if args.java_vector else "java-classes")
     classes.mkdir(exist_ok=True)
     javac = executable("javac", args.javac)
@@ -330,7 +330,7 @@ def java_runner(args, work):
 
 
 def go_runner(args, work):
-    root = ROOT / "src/LuminPack.Go"
+    root = ROOT / "src/ports/go/LuminPack.Go"
     module = (root / "go.mod").read_text(encoding="utf-8").splitlines()
     version = next(line for line in module if line.startswith("go "))
     name = next(line[7:] for line in module if line.startswith("module "))
@@ -348,7 +348,7 @@ def go_runner(args, work):
 
 
 def typescript_runner(args):
-    root = ROOT / "src/LuminPack.TypeScript"
+    root = ROOT / "src/ports/typescript/LuminPack.TypeScript"
     runtime = args.typescript_runtime
     if runtime is None:
         npm = executable("npm.cmd" if os.name == "nt" else "npm")

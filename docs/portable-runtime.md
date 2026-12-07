@@ -9,12 +9,12 @@ When an API needs its own JSON shape, use the [JSON compatibility guide](json-co
 | Runtime | Guide |
 | --- | --- |
 | .NET | [Getting started](getting-started.md) |
-| C++ | [Build the C++20 library and generate codecs](../src/LuminPack.Cpp/README.md) |
-| Java | [Compile the runtime and bind a contract](../src/LuminPack.Java/README.md) |
-| Go | [Use the source module and generated schema](../src/LuminPack.Go/README.md) |
-| TypeScript | [Use the ESM package and generated types](../src/LuminPack.TypeScript/README.md) |
-| Rust | [Generate a typed binary codec or load a native model library](../src/LuminPack.Rust/README.md) |
-| Python | [Compile a binary codec for dicts and lists or use native documents](../src/LuminPack.Python/README.md) |
+| C++ | [Build the C++20 library and generate codecs](../src/ports/cpp/LuminPack.Cpp/README.md) |
+| Java | [Compile the runtime and bind a contract](../src/ports/java/LuminPack.Java/README.md) |
+| Go | [Use the source module and generated schema](../src/ports/go/LuminPack.Go/README.md) |
+| TypeScript | [Use the ESM package and generated types](../src/ports/typescript/LuminPack.TypeScript/README.md) |
+| Rust | [Generate a typed binary codec or load a native model library](../src/ports/rust/LuminPack.Rust/README.md) |
+| Python | [Compile a binary codec for dicts and lists or use native documents](../src/ports/python/LuminPack.Python/README.md) |
 
 ## Use the generated binary API
 
@@ -115,11 +115,11 @@ Generated Go loaders and TypeScript codecs automatically bind fixed-offset binar
 
 ## Verify an exchange
 
-The interoperability harness writes `SimpleClass` and `CharacterSaveData` in .NET, passes Binary, UTF-8 JSON, and UTF-16 JSON through Java, Go, and TypeScript, then has .NET verify the results. The `strings` suite checks the six Binary profiles against managed bytes. The C++ guide has its CMake interoperability commands. [C++ guide](../src/LuminPack.Cpp/README.md#verify-the-benchmark-models)
+The interoperability harness writes `SimpleClass` and `CharacterSaveData` in .NET, passes Binary, UTF-8 JSON, and UTF-16 JSON through Java, Go, and TypeScript, then has .NET verify the results. The `strings` suite checks the six Binary profiles against managed bytes. The C++ guide has its CMake interoperability commands. [C++ guide](../src/ports/cpp/LuminPack.Cpp/README.md#verify-the-benchmark-models)
 
 The `primitive-roots` suite exchanges Binary and both JSON encodings for standalone roots, nullable collections and a List subclass. It writes C++ headers alongside the fixtures. Set the CMake option `LUMINPACK_CPP_PRIMITIVE_ROOT_FIXTURES` to that `managed-models` directory and run the `luminpack_cpp_primitive_roots` test.
 
-The `json-numbers` suite compares exact UTF-8 and UTF-16 JSON bytes and verifies the decoded Binary bits. After changing the checked-in C# XJB tables, run `python tools/xjb-tables/emit_portable.py` to regenerate the portable tables. Then run `node src/LuminPack.TypeScript/scripts/build-json-number.mjs` with a WebAssembly-capable Clang and linker to rebuild the embedded TypeScript kernel.
+The `json-numbers` suite compares exact UTF-8 and UTF-16 JSON bytes and verifies the decoded Binary bits. After changing the checked-in C# XJB tables, run `python tools/xjb-tables/emit_portable.py` to regenerate the portable tables. Then run `node src/ports/typescript/LuminPack.TypeScript/scripts/build-json-number.mjs` with a WebAssembly-capable Clang and linker to rebuild the embedded TypeScript kernel.
 
 ```sh
 python tests/LuminPack.Tests.Portable/verify.py
@@ -142,12 +142,12 @@ python benchmarks/LuminPack.Benchmark.Java/run.py .tmp/portable-benchmark/models
 mkdir -p benchmarks/LuminPack.Benchmark.Go/generated
 cp .tmp/portable-benchmark/models/go/*.go benchmarks/LuminPack.Benchmark.Go/generated/
 (cd benchmarks/LuminPack.Benchmark.Go && go run -tags luminpack_generated . ../../.tmp/portable-benchmark/models ../../.tmp/portable-benchmark/go.csv)
-npm ci --prefix src/LuminPack.TypeScript
-npm run build --prefix src/LuminPack.TypeScript
+npm ci --prefix src/ports/typescript/LuminPack.TypeScript
+npm run build --prefix src/ports/typescript/LuminPack.TypeScript
 npm ci --prefix benchmarks/LuminPack.Benchmark.TypeScript
 mkdir -p benchmarks/LuminPack.Benchmark.TypeScript/generated
 cp .tmp/portable-benchmark/models/typescript/*.ts benchmarks/LuminPack.Benchmark.TypeScript/generated/
-src/LuminPack.TypeScript/node_modules/.bin/tsc --strict --target ES2022 --module NodeNext --moduleResolution NodeNext benchmarks/LuminPack.Benchmark.TypeScript/generated/*.ts
+src/ports/typescript/LuminPack.TypeScript/node_modules/.bin/tsc --strict --target ES2022 --module NodeNext --moduleResolution NodeNext benchmarks/LuminPack.Benchmark.TypeScript/generated/*.ts
 node benchmarks/LuminPack.Benchmark.TypeScript/benchmark.mjs --generated .tmp/portable-benchmark/models .tmp/portable-benchmark/typescript.csv
 bash benchmarks/LuminPack.Benchmark.Portable/run-cpp.sh .tmp/portable-benchmark/models .tmp/portable-benchmark
 ```

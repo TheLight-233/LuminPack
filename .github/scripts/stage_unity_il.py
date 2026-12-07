@@ -9,7 +9,7 @@ import shutil
 def stage(project: Path) -> None:
     """Copy build-only sources and enable their matching generator contract."""
     repository = Path(__file__).resolve().parents[2]
-    source = repository / "src/LuminPack.ILPostProcessor"
+    source = repository / "src/generators/LuminPack.ILPostProcessor"
     destination = project / "Assets/LuminPack.CodeGen"
     destination.mkdir(parents=True, exist_ok=True)
     for directory in (source / "Core", source / "Unity"):

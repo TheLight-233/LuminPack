@@ -102,7 +102,7 @@ def main():
         subprocess.run(["lscpu"] if sys.platform == "linux" else ["sysctl", "-n", "machdep.cpu.brand_string"], stdout=log, check=True)
     target = sys.platform == "linux" and platform.machine().lower() in ("x86_64", "amd64")
     if not target:
-        core = stock / "src/LuminPack.Core"
+        core = stock / "src/core/LuminPack.Core"
         subprocess.run(["dotnet", "build", core, *FLAGS], cwd=stock, check=True)
         probes(stock, out, core / OUTPUT / "LuminPack.Core.dll", include_allocation=False)
         return

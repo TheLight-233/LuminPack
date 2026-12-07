@@ -9,22 +9,22 @@
     <Nullable>enable</Nullable>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <LuminPackGenerator Condition="'$(LuminPackGenerator)' == ''">Next</LuminPackGenerator>
-    <LuminPackCorePath Condition="'$(LuminPackCorePath)' == ''">$(MSBuildThisFileDirectory)../../src/LuminPack.Core/bin/$(Configuration)/net8.0/LuminPack.Core.dll</LuminPackCorePath>
-    <LuminPackGeneratorPath Condition="'$(LuminPackGeneratorPath)' == '' and '$(LuminPackGenerator)' == 'Next'">$(MSBuildThisFileDirectory)../../src/LuminPack.Generator.Next/bin/$(Configuration)/netstandard2.0/LuminPack.SourceGenerator.dll</LuminPackGeneratorPath>
-    <LuminPackGeneratorPath Condition="'$(LuminPackGeneratorPath)' == ''">$(MSBuildThisFileDirectory)../../src/LuminPack.Generator/bin/$(Configuration)/netstandard2.0/LuminPack.Generator.dll</LuminPackGeneratorPath>
+    <LuminPackCorePath Condition="'$(LuminPackCorePath)' == ''">$(MSBuildThisFileDirectory)../../src/core/LuminPack.Core/bin/$(Configuration)/net8.0/LuminPack.Core.dll</LuminPackCorePath>
+    <LuminPackGeneratorPath Condition="'$(LuminPackGeneratorPath)' == '' and '$(LuminPackGenerator)' == 'Next'">$(MSBuildThisFileDirectory)../../src/generators/LuminPack.Generator.Next/bin/$(Configuration)/netstandard2.0/LuminPack.SourceGenerator.dll</LuminPackGeneratorPath>
+    <LuminPackGeneratorPath Condition="'$(LuminPackGeneratorPath)' == ''">$(MSBuildThisFileDirectory)../../src/generators/LuminPack.Generator/bin/$(Configuration)/netstandard2.0/LuminPack.Generator.dll</LuminPackGeneratorPath>
   </PropertyGroup>
   <ItemGroup>
     <SupportedPlatform Include="AspNetCore;Avalonia;Drawing;Maui;MonoGame;SkiaSharp;Wpf" />
-    <ProjectReference Include="../../src/LuminPack.$(LuminPackPlatform)/LuminPack.$(LuminPackPlatform).csproj" />
+    <ProjectReference Include="../../src/adapters/LuminPack.$(LuminPackPlatform)/LuminPack.$(LuminPackPlatform).csproj" />
     <Reference Include="LuminPack.Core"><HintPath>$(LuminPackCorePath)</HintPath></Reference>
-    <Compile Include="../../src/LuminPack.$(LuminPackPlatform)/Tests~/*.cs" />
-    <Compile Include="../../src/LuminPack.Platforms/Tests~/CodecContract.cs" />
+    <Compile Include="../../src/adapters/LuminPack.$(LuminPackPlatform)/Tests~/*.cs" />
+    <Compile Include="../../src/adapters/LuminPack.Platforms/Tests~/CodecContract.cs" />
     <Analyzer Include="$(LuminPackGeneratorPath)" />
   </ItemGroup>
   <ItemGroup Condition="'$(LuminPackPlatform)' == 'AspNetCore'">
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.0" />
-    <Compile Include="../../src/LuminPack.Platforms/Tests~/RegistrationContract.cs" />
+    <Compile Include="../../src/adapters/LuminPack.Platforms/Tests~/RegistrationContract.cs" />
   </ItemGroup>
   <Target Name="ValidateTestPlatform" BeforeTargets="PrepareForBuild">
     <Error Condition="!@(SupportedPlatform->AnyHaveMetadataValue('Identity', '$(LuminPackPlatform)'))" Text="Choose LuminPackPlatform from AspNetCore, Avalonia, Drawing, Maui, MonoGame, SkiaSharp or Wpf." />

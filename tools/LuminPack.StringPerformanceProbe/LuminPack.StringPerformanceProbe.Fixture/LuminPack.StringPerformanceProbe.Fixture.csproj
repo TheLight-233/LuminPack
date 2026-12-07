@@ -3,7 +3,7 @@
     <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <LuminPackPath Condition="'$(LuminPackPath)' == ''">$(MSBuildThisFileDirectory)..\..\..\src\LuminPack.Core\bin\Release\net11.0\LuminPack.Core.dll</LuminPackPath>
+    <LuminPackPath Condition="'$(LuminPackPath)' == ''">$(MSBuildThisFileDirectory)..\..\..\src\core\LuminPack.Core\bin\Release\net11.0\LuminPack.Core.dll</LuminPackPath>
     <DefineConstants Condition="'$(ProfileApi)' != 'false'">$(DefineConstants);PROFILE_API</DefineConstants>
   </PropertyGroup>
   <ItemGroup>

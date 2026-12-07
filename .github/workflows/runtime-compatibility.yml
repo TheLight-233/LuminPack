@@ -82,13 +82,13 @@ jobs:
       - uses: actions/setup-go@v5
         if: steps.hardware.outputs.supported == 'true'
         with:
-          go-version-file: src/LuminPack.Go/go.mod
+          go-version-file: src/ports/go/LuminPack.Go/go.mod
           cache: false
       - name: Exercise the Go kernels on AVX-512 hardware
         if: steps.hardware.outputs.supported == 'true'
         env:
           LUMINPACK_REQUIRE_AVX512: '1'
-        working-directory: src/LuminPack.Go
+        working-directory: src/ports/go/LuminPack.Go
         run: go test -count=1 ./...
 
       - name: Record successful hardware execution
@@ -146,7 +146,7 @@ jobs:
           dotnet-version: 10.0.x
       - uses: actions/setup-go@v5
         with:
-          go-version-file: src/LuminPack.Go/go.mod
+          go-version-file: src/ports/go/LuminPack.Go/go.mod
           cache: false
       - uses: actions/setup-java@v4
         with:
@@ -156,20 +156,20 @@ jobs:
         with:
           node-version: '22'
       - name: Verify native and scalar Go kernels
-        working-directory: src/LuminPack.Go
+        working-directory: src/ports/go/LuminPack.Go
         run: |
           go test -count=1 ./...
           go test -count=1 -tags purego ./...
       - name: Verify Go public JSON contracts with goccy/go-json
-        working-directory: src/LuminPack.Go/adapters/gojson
+        working-directory: src/ports/go/LuminPack.Go/adapters/gojson
         run: go test -mod=readonly -count=1 ./...
       - name: Verify TypeScript SIMD and fallback paths
-        working-directory: src/LuminPack.TypeScript
+        working-directory: src/ports/typescript/LuminPack.TypeScript
         run: |
           npm ci
           npm test
       - name: Verify Python primitive and public JSON contracts
-        working-directory: src/LuminPack.Python
+        working-directory: src/ports/python/LuminPack.Python
         run: python3 -B -m unittest discover -s tests
       - name: Verify Java public JSON contracts
         run: python3 tests/LuminPack.Tests.JsonAdapters/verify_java.py
@@ -178,7 +178,7 @@ jobs:
           CARGO_TARGET_DIR: ${{ github.workspace }}/.tmp/rust-json-contract-target
         run: |
           rustup toolchain install stable --profile minimal
-          cargo +stable test --manifest-path src/LuminPack.Rust/Cargo.toml --locked --release --features values
+          cargo +stable test --manifest-path src/ports/rust/LuminPack.Rust/Cargo.toml --locked --release --features values
       - name: Verify C++ public JSON contracts
         run: |
           sudo apt-get update
@@ -221,14 +221,14 @@ jobs:
             LuminPackPortableFixtures.JsonNumberDocument "$fixtures/json-number-models.hpp"
           dotnet "$codegen" generate --language cpp "$fixtures/manifest.json" \
             LuminPackPortableFixtures.JsonNumberRejectDocument "$fixtures/json-number-reject.hpp"
-          cmake -S src/LuminPack.Cpp -B "$work/cpp" -DCMAKE_BUILD_TYPE=Release \
+          cmake -S src/ports/cpp/LuminPack.Cpp -B "$work/cpp" -DCMAKE_BUILD_TYPE=Release \
             -DLUMINPACK_CPP_SIMD=OFF -DLUMINPACK_CPP_JSON_NUMBER_FIXTURES="$fixtures"
           cmake --build "$work/cpp" --target luminpack_cpp_json_numbers --parallel 2
           ctest --test-dir "$work/cpp" --output-on-failure -R '^luminpack_cpp_json_numbers$'
       - name: Verify C++ Binary ASCII SIMD paths
         run: |
           work=.tmp/portable-json-numbers/cpp
-          cmake -S src/LuminPack.Cpp -B "$work" -DLUMINPACK_CPP_SIMD=ON
+          cmake -S src/ports/cpp/LuminPack.Cpp -B "$work" -DLUMINPACK_CPP_SIMD=ON
           cmake --build "$work" --target luminpack_cpp_wire luminpack_cpp_utf8_ascii_read --parallel 2
           ctest --test-dir "$work" --output-on-failure -R '^luminpack_cpp_(wire|utf8_ascii_read)$'
 

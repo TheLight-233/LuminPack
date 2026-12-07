@@ -51,7 +51,7 @@ def main():
             ts.mkdir(exist_ok=True)
             run("dotnet", codegen, "generate", "--language", "go", manifest, root, go / f"{name}.go")
             run("dotnet", codegen, "generate", "--language", "typescript", "--runtime-import",
-                "../../../src/LuminPack.TypeScript/dist/index.js", manifest, root, ts / f"{name}.ts")
+                "../../../src/ports/typescript/LuminPack.TypeScript/dist/index.js", manifest, root, ts / f"{name}.ts")
         if args.cpp:
             run("dotnet", codegen, "generate", "--language", "cpp", manifest, root, models / f"{name}-benchmark.hpp")
             shutil.copyfile(models / f"{name}.utf16.json", models / f"{name}.json")

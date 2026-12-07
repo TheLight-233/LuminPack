@@ -64,11 +64,11 @@ jobs:
       - name: Build and stage the actual Unity assemblies
         shell: bash
         run: |
-          dotnet build src/LuminPack.Core/LuminPack.Core.csproj -c Release -f netstandard2.1 -p:CopyLocalLockFileAssemblies=true -p:GeneratePackageOnBuild=false
-          cp src/LuminPack.Core/bin/Release/netstandard2.1/LuminPack.Core.dll tests/Unity/Assets/Plugins/
-          cp src/LuminPack.Core/bin/Release/netstandard2.1/System.Collections.Immutable.dll tests/Unity/Assets/Plugins/
-          cp src/LuminPack.Core/bin/Release/netstandard2.1/System.Runtime.CompilerServices.Unsafe.dll tests/Unity/Assets/Plugins/
-          cp src/LuminPack.Generator.Next/bin/Release/netstandard2.0/LuminPack.SourceGenerator.dll tests/Unity/Assets/Plugins/
+          dotnet build src/core/LuminPack.Core/LuminPack.Core.csproj -c Release -f netstandard2.1 -p:CopyLocalLockFileAssemblies=true -p:GeneratePackageOnBuild=false
+          cp src/core/LuminPack.Core/bin/Release/netstandard2.1/LuminPack.Core.dll tests/Unity/Assets/Plugins/
+          cp src/core/LuminPack.Core/bin/Release/netstandard2.1/System.Collections.Immutable.dll tests/Unity/Assets/Plugins/
+          cp src/core/LuminPack.Core/bin/Release/netstandard2.1/System.Runtime.CompilerServices.Unsafe.dll tests/Unity/Assets/Plugins/
+          cp src/generators/LuminPack.Generator.Next/bin/Release/netstandard2.0/LuminPack.SourceGenerator.dll tests/Unity/Assets/Plugins/
           python .github/scripts/stage_unity_il.py tests/Unity
       - name: Run Unity Mono editor tests
         uses: game-ci/unity-test-runner@32e57712352b500e17974b245a6dce9e11a73213 # v4.4.0
@@ -171,8 +171,8 @@ jobs:
       - name: Build Core and project the Burst algorithms
         shell: bash
         run: |
-          dotnet build src/LuminPack.Core/LuminPack.Core.csproj -c Release -f netstandard2.1 -p:CopyLocalLockFileAssemblies=true -p:GeneratePackageOnBuild=false
-          dotnet run --project src/LuminPack.Burst/CodeGen~/LuminPack.Burst.CodeGen.csproj -c Release -- .
+          dotnet build src/core/LuminPack.Core/LuminPack.Core.csproj -c Release -f netstandard2.1 -p:CopyLocalLockFileAssemblies=true -p:GeneratePackageOnBuild=false
+          dotnet run --project src/unity/LuminPack.Burst/CodeGen~/LuminPack.Burst.CodeGen.csproj -c Release -- .
       - name: Prepare the extension test project
         shell: pwsh
         env:
@@ -253,11 +253,11 @@ jobs:
         shell: bash
         run: |
           echo 'm_EditorVersion: ${{ matrix.unity }}' > tests/Unity/ProjectSettings/ProjectVersion.txt
-          dotnet build src/LuminPack.Core/LuminPack.Core.csproj -c Release -f netstandard2.1 -p:CopyLocalLockFileAssemblies=true -p:GeneratePackageOnBuild=false
-          cp src/LuminPack.Core/bin/Release/netstandard2.1/LuminPack.Core.dll tests/Unity/Assets/Plugins/
-          cp src/LuminPack.Core/bin/Release/netstandard2.1/System.Collections.Immutable.dll tests/Unity/Assets/Plugins/
-          cp src/LuminPack.Core/bin/Release/netstandard2.1/System.Runtime.CompilerServices.Unsafe.dll tests/Unity/Assets/Plugins/
-          cp src/LuminPack.Generator.Next/bin/Release/netstandard2.0/LuminPack.SourceGenerator.dll tests/Unity/Assets/Plugins/
+          dotnet build src/core/LuminPack.Core/LuminPack.Core.csproj -c Release -f netstandard2.1 -p:CopyLocalLockFileAssemblies=true -p:GeneratePackageOnBuild=false
+          cp src/core/LuminPack.Core/bin/Release/netstandard2.1/LuminPack.Core.dll tests/Unity/Assets/Plugins/
+          cp src/core/LuminPack.Core/bin/Release/netstandard2.1/System.Collections.Immutable.dll tests/Unity/Assets/Plugins/
+          cp src/core/LuminPack.Core/bin/Release/netstandard2.1/System.Runtime.CompilerServices.Unsafe.dll tests/Unity/Assets/Plugins/
+          cp src/generators/LuminPack.Generator.Next/bin/Release/netstandard2.0/LuminPack.SourceGenerator.dll tests/Unity/Assets/Plugins/
           python .github/scripts/stage_unity_il.py tests/Unity
       - name: Build the WebGL Player
         uses: game-ci/unity-builder@4423ee75828dff56037d1d1cfdac6b68e3a6ba00 # v4.8.2

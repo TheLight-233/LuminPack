@@ -6,7 +6,7 @@
 
 ![Optional](https://img.shields.io/badge/module-optional-8B5CF6?style=flat-square) ![net8.0](https://img.shields.io/badge/target-net8.0-512BD4?style=flat-square&logo=dotnet&logoColor=white) ![Source only](https://img.shields.io/badge/NuGet-source%20only-lightgrey?style=flat-square)
 
-[English](../../src/LuminPack.Platforms/README.md) · **简体中文**
+[English](../../src/adapters/LuminPack.Platforms/README.md) · **简体中文**
 
 属于 [LuminPack](../README.cn.md)
 
@@ -66,7 +66,7 @@ Core 现有的 unmanaged 路径已经覆盖了许多普通的平台值。只有�
 只使用匹配的预构建依赖运行模块契约：
 
 ```powershell
-& 'src/LuminPack.Platforms/Tests~/Run.ps1' `
+& 'src/adapters/LuminPack.Platforms/Tests~/Run.ps1' `
   -CorePath 'C:/Artifacts/LuminPack.Core.dll' `
   -GeneratorPath 'C:/Artifacts/LuminPack.Generator.dll'
 ```

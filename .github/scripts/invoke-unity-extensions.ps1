@@ -19,7 +19,7 @@ New-Item -ItemType Directory -Path $artifactPath -Force | Out-Null
 '{"dependencies":{"com.unity.burst":"1.8.18","com.unity.test-framework":"1.1.33","com.unity.modules.jsonserialize":"1.0.0"}}' | Set-Content (Join-Path $projectPath 'Packages/manifest.json')
 '-unsafe' | Set-Content (Join-Path $projectPath 'Assets/csc.rsp')
 foreach ($assembly in @('LuminPack.Core.dll', 'System.Collections.Immutable.dll', 'System.Runtime.CompilerServices.Unsafe.dll')) {
-    Copy-Item -LiteralPath (Join-Path $repositoryPath "src/LuminPack.Core/bin/Release/netstandard2.1/$assembly") -Destination (Join-Path $projectPath 'Assets/Plugins')
+    Copy-Item -LiteralPath (Join-Path $repositoryPath "src/core/LuminPack.Core/bin/Release/netstandard2.1/$assembly") -Destination (Join-Path $projectPath 'Assets/Plugins')
 }
 $managedCandidates = if ($PrepareHosted) { @($env:UNITY_MANAGED_PATH) } else {
     $editorDirectory = Split-Path -Parent $env:UNITY_EDITOR_PATH
@@ -34,17 +34,17 @@ $unityModuleOptions = @("-p:UnityManagedPath=$unityManagedPath")
 if ([version]$unityVersionMatch.Value -ge [version]'6000.2') {
     $unityModuleOptions += '-p:DefineConstants=UNITY_6000_2_OR_NEWER'
 }
-dotnet build (Join-Path $repositoryPath 'src/LuminPack.Unity/LuminPack.Unity.csproj') -c Release @unityModuleOptions
+dotnet build (Join-Path $repositoryPath 'src/unity/LuminPack.Unity/LuminPack.Unity.csproj') -c Release @unityModuleOptions
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-dotnet build (Join-Path $repositoryPath 'src/LuminPack.Unity/Tests~/Consumer/LuminPack.Unity.Consumer.Tests.csproj') -c Release "-p:UnityManagedPath=$unityManagedPath" "-p:LuminPackGenerator=$LuminPackGenerator"
+dotnet build (Join-Path $repositoryPath 'src/unity/LuminPack.Unity/Tests~/Consumer/LuminPack.Unity.Consumer.Tests.csproj') -c Release "-p:UnityManagedPath=$unityManagedPath" "-p:LuminPackGenerator=$LuminPackGenerator"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-foreach ($source in @('src/LuminPack.Unity/bin/Release/netstandard2.1/LuminPack.Unity.dll', 'src/LuminPack.Unity/Tests~/Consumer/bin/Release/netstandard2.1/LuminPack.Unity.Consumer.Tests.dll')) {
+foreach ($source in @('src/unity/LuminPack.Unity/bin/Release/netstandard2.1/LuminPack.Unity.dll', 'src/unity/LuminPack.Unity/Tests~/Consumer/bin/Release/netstandard2.1/LuminPack.Unity.Consumer.Tests.dll')) {
     Copy-Item -LiteralPath (Join-Path $repositoryPath $source) -Destination (Join-Path $projectPath 'Assets/Plugins')
 }
-Copy-Item -LiteralPath (Join-Path $repositoryPath 'src/LuminPack.Burst/Runtime') -Destination (Join-Path $projectPath 'Assets/LuminPack.Burst') -Recurse
-Get-ChildItem -LiteralPath (Join-Path $repositoryPath 'src/LuminPack.Unity/Tests~/Editor') -Filter 'UnityObjectContract*.cs' | Copy-Item -Destination (Join-Path $projectPath 'Assets/Editor')
-Copy-Item -LiteralPath (Join-Path $repositoryPath 'src/LuminPack.Burst/Tests~/KernelContract.cs') -Destination (Join-Path $projectPath 'Assets/Editor')
-Get-ChildItem -LiteralPath (Join-Path $repositoryPath 'src/LuminPack.Burst/Tests~/Shared') -Filter '*.cs' | Copy-Item -Destination (Join-Path $projectPath 'Assets/Editor')
+Copy-Item -LiteralPath (Join-Path $repositoryPath 'src/unity/LuminPack.Burst/Runtime') -Destination (Join-Path $projectPath 'Assets/LuminPack.Burst') -Recurse
+Get-ChildItem -LiteralPath (Join-Path $repositoryPath 'src/unity/LuminPack.Unity/Tests~/Editor') -Filter 'UnityObjectContract*.cs' | Copy-Item -Destination (Join-Path $projectPath 'Assets/Editor')
+Copy-Item -LiteralPath (Join-Path $repositoryPath 'src/unity/LuminPack.Burst/Tests~/KernelContract.cs') -Destination (Join-Path $projectPath 'Assets/Editor')
+Get-ChildItem -LiteralPath (Join-Path $repositoryPath 'src/unity/LuminPack.Burst/Tests~/Shared') -Filter '*.cs' | Copy-Item -Destination (Join-Path $projectPath 'Assets/Editor')
 $validationSource = @'
 using System;
 using LuminPack.Burst;

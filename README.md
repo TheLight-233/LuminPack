@@ -34,12 +34,12 @@
 | Language | Runtime guide |
 | --- | --- |
 | C# | [.NET and Unity](docs/getting-started.md) |
-| C++ | [C++20 runtime and generated codecs](src/LuminPack.Cpp/README.md) |
-| Java | [JDK runtime and generated bindings](src/LuminPack.Java/README.md) |
-| Go | [Go module and generated bindings](src/LuminPack.Go/README.md) |
-| TypeScript | [TypeScript runtime and generated types](src/LuminPack.TypeScript/README.md) |
-| Rust | [Typed models and native documents](src/LuminPack.Rust/README.md) |
-| Python | [Compiled dict/list codecs and native documents](src/LuminPack.Python/README.md) |
+| C++ | [C++20 runtime and generated codecs](src/ports/cpp/LuminPack.Cpp/README.md) |
+| Java | [JDK runtime and generated bindings](src/ports/java/LuminPack.Java/README.md) |
+| Go | [Go module and generated bindings](src/ports/go/LuminPack.Go/README.md) |
+| TypeScript | [TypeScript runtime and generated types](src/ports/typescript/LuminPack.TypeScript/README.md) |
+| Rust | [Typed models and native documents](src/ports/rust/LuminPack.Rust/README.md) |
+| Python | [Compiled dict/list codecs and native documents](src/ports/python/LuminPack.Python/README.md) |
 
 After generating the model, each binary read or write takes one call, such as `luminpack::serialize(value)` in C++ or `message.serialize(value)` in Python. [Calls for all six languages](docs/portable-runtime.md#use-the-generated-binary-api)
 
@@ -139,8 +139,8 @@ Automatic generation retains declared model graphs and the concrete entries requ
 
 ```xml
 <ItemGroup>
-  <ProjectReference Include="path/to/LuminPack/src/LuminPack.Core/LuminPack.Core.csproj" />
-  <ProjectReference Include="path/to/LuminPack/src/LuminPack.Generator.Next/LuminPack.Generator.Next.csproj"
+  <ProjectReference Include="path/to/LuminPack/src/core/LuminPack.Core/LuminPack.Core.csproj" />
+  <ProjectReference Include="path/to/LuminPack/src/generators/LuminPack.Generator.Next/LuminPack.Generator.Next.csproj"
                     OutputItemType="Analyzer"
                     ReferenceOutputAssembly="false" />
 </ItemGroup>
@@ -396,15 +396,15 @@ Reference the optional platform projects from source.
 
 | Package | Adds support for |
 | --- | --- |
-| 🎮 [LuminPack.Unity](src/LuminPack.Unity/README.md) | Vectors, colors, bounds, matrices, curves, gradients |
-| 🔥 [LuminPack.Burst](src/LuminPack.Burst/README.md) | Burst-accelerated kernels for Unity |
-| 🌐 [LuminPack.AspNetCore](src/LuminPack.AspNetCore/README.md) | MVC and Minimal API binary bodies, HTTP value types |
-| 🖼️ [LuminPack.Avalonia](src/LuminPack.Avalonia/README.md) | Geometry, colors, matrices |
-| 🎨 [LuminPack.Drawing](src/LuminPack.Drawing/README.md) | `System.Drawing.Color` |
-| 📱 [LuminPack.Maui](src/LuminPack.Maui/README.md) | MAUI Graphics geometry and colors |
-| 🕹️ [LuminPack.MonoGame](src/LuminPack.MonoGame/README.md) | Vectors, matrices, bounding volumes |
-| 🖌️ [LuminPack.SkiaSharp](src/LuminPack.SkiaSharp/README.md) | Geometry, colors, matrices |
-| 🪟 [LuminPack.Wpf](src/LuminPack.Wpf/README.md) | Geometry, 3D types, colors |
+| 🎮 [LuminPack.Unity](src/unity/LuminPack.Unity/README.md) | Vectors, colors, bounds, matrices, curves, gradients |
+| 🔥 [LuminPack.Burst](src/unity/LuminPack.Burst/README.md) | Burst-accelerated kernels for Unity |
+| 🌐 [LuminPack.AspNetCore](src/adapters/LuminPack.AspNetCore/README.md) | MVC and Minimal API binary bodies, HTTP value types |
+| 🖼️ [LuminPack.Avalonia](src/adapters/LuminPack.Avalonia/README.md) | Geometry, colors, matrices |
+| 🎨 [LuminPack.Drawing](src/adapters/LuminPack.Drawing/README.md) | `System.Drawing.Color` |
+| 📱 [LuminPack.Maui](src/adapters/LuminPack.Maui/README.md) | MAUI Graphics geometry and colors |
+| 🕹️ [LuminPack.MonoGame](src/adapters/LuminPack.MonoGame/README.md) | Vectors, matrices, bounding volumes |
+| 🖌️ [LuminPack.SkiaSharp](src/adapters/LuminPack.SkiaSharp/README.md) | Geometry, colors, matrices |
+| 🪟 [LuminPack.Wpf](src/adapters/LuminPack.Wpf/README.md) | Geometry, 3D types, colors |
 
 ## 🤖 AI Skill
 

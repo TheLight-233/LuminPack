@@ -34,7 +34,7 @@ dotnet run --project tests/LuminPack.Tests.Generator/LuminPack.Tests.Generator.c
 
 # Static entry backends, including real Roslyn 4.3 and the portable runtime
 dotnet run --project tests/LuminPack.Tests.Codegen/LuminPack.Tests.Codegen.csproj -c Release -- --verify-interceptors
-dotnet build src/LuminPack.Core/LuminPack.Core.csproj -c Release -f netstandard2.1 -p:CopyLocalLockFileAssemblies=true
+dotnet build src/core/LuminPack.Core/LuminPack.Core.csproj -c Release -f netstandard2.1 -p:CopyLocalLockFileAssemblies=true
 dotnet run --project tests/LuminPack.Tests.Generator/LuminPack.Tests.Generator.csproj -c Release -- --verify-il-rewriting
 
 # IDE code fixes: real diagnostics, cross-document edits and Fix All
@@ -110,7 +110,7 @@ python benchmarks/LuminPack.MatrixBenchmark/chart.py .tmp/benchmark-artifacts/be
 - English for code, comments, XML documentation, diagnostics, tests and maintenance documents. README files and `*.cn.md` editions are the exception. Write multilingual test strings with Unicode escapes.
 - Every maintained source method, constructor, operator and conversion has XML documentation with a summary, parameters, type parameters and return value. Put comments before attributes. Generated code documents directly callable `LuminPackSerializer` APIs and the facade type; internal roots, forwarders and support declarations omit XML and suppress CS1591.
 - Keep emitters in separate files; split large generators into partial files by responsibility, keeping type and member names.
-- Generator changes go only to `src/LuminPack.Generator.Next`. The legacy generator (`src/LuminPack.Generator`) is frozen and no longer maintained: do not modify it, mirror Next changes into it, or keep its parity tests current.
+- Generator changes go only to `src/generators/LuminPack.Generator.Next`. The legacy generator (`src/generators/LuminPack.Generator`) is frozen and no longer maintained: do not modify it, mirror Next changes into it, or keep its parity tests current.
 - Put one statement on each line under `src` and do not use identifiers with two consecutive underscores; `tools/LuminPack.RepositoryChecks` enforces both. ChaCha20 and Poly1305 keep their rounds on one line each, and the public `MethodTable.__PInvoke` keeps its name.
 - Throw through `LuminPackExceptionHelper` and keep exception types, argument names and cleanup. Use `Rethrow` to keep an original exception's identity.
 - Changing names, member order, enum values, null markers, string modes, framing or storage views can break persisted data. Public members without call sites here can still be used by consumers or generated code.

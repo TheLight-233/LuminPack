@@ -1,6 +1,6 @@
 # LuminPack.ServiceStackText
 
-[English](../../src/LuminPack.ServiceStackText/README.md)
+[English](../../src/adapters/LuminPack.ServiceStackText/README.md)
 
 这是可选的 .NET Standard 2.1 适配器，由 `ServiceStack.Text.JsonSerializer` 读写对外 JSON DTO。可以引用源码项目，也可以用 `dotnet pack` 生成本地 NuGet 包。
 

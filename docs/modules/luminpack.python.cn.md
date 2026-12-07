@@ -1,6 +1,6 @@
 # Python 版 LuminPack
 
-[English](../../src/LuminPack.Python/README.md)
+[English](../../src/ports/python/LuminPack.Python/README.md)
 
 ## 一行读写二进制
 
@@ -19,11 +19,11 @@ copy = message.deserialize(data)
 用导出的清单为每个根类型构建一个共享模型库。Rust 和 Python 可以加载同一个库。在 Windows 上，确保加载器能找到编译器运行时 DLL。
 
 ```sh
-cmake -S src/LuminPack.Native -B .tmp/message -DCMAKE_BUILD_TYPE=Release -DLUMINPACK_MANIFEST=/absolute/contracts.json -DLUMINPACK_ROOT=Example.Message
+cmake -S src/ports/cpp/LuminPack.Native -B .tmp/message -DCMAKE_BUILD_TYPE=Release -DLUMINPACK_MANIFEST=/absolute/contracts.json -DLUMINPACK_ROOT=Example.Message
 cmake --build .tmp/message --config Release
 ```
 
-使用 `python -m pip install ./src/LuminPack.Python` 安装，通过路径加载本地构建的模型库。
+使用 `python -m pip install ./src/ports/python/LuminPack.Python` 安装，通过路径加载本地构建的模型库。
 
 ```python
 from luminpack import Codec, Format

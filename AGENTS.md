@@ -28,10 +28,14 @@ and run the full suites only when the change needs them.
 ## Layout
 
 ```
-src/            LuminPack.Core (runtime and NuGet package), LuminPack.Generator (frozen legacy generator),
-                LuminPack.Generator.Next (shipped generator), LuminPack.CodeFixes, LuminPack.ILPostProcessor (build task),
-                LuminPack.Platforms (shared adapter code) and the adapters (AspNetCore, Avalonia, Drawing, Maui,
-                MonoGame, SkiaSharp, Wpf, Unity, Burst)
+src/core/       LuminPack.Core (runtime and NuGet package)
+src/generators/ LuminPack.Generator (frozen legacy generator), LuminPack.Generator.Next (shipped generator),
+                LuminPack.CodeFixes, LuminPack.ILPostProcessor (build task)
+src/adapters/   LuminPack.Platforms (shared adapter code), the platform adapters (AspNetCore, Avalonia, Drawing,
+                Maui, MonoGame, SkiaSharp, Wpf) and the JSON adapters (JsonAdapters, SystemTextJson,
+                NewtonsoftJson, LitJson, ServiceStackText)
+src/unity/      LuminPack.Unity, LuminPack.Burst
+src/ports/      cpp (LuminPack.Cpp, LuminPack.Native), go, java, python, rust, typescript
 tests/          runtime tests (LuminPack.Tests, with test areas), codegen and generator contracts, code fixes, AOT and
                 wire fixtures, platform adapters, fuzzing, Unity projects
 benchmarks/     LuminPack.Benchmark (BenchmarkDotNet suites), LuminPack.MatrixBenchmark (serialization matrix),
@@ -51,7 +55,7 @@ experiments/    untracked, isolated performance experiments; nothing here ships
 | --- | --- |
 | [Mechanism contract](docs/mechanism-contract.md) | any change to runtime code, the generators, generated code, optional modules or conditional targets. It is binding. |
 | [Architecture](docs/architecture.md) | finding where something lives and how the pieces fit |
-| [Next generator](docs/generator-next.md), [formatter contracts](docs/next-formatters.md), [migration status](docs/next-generator-prototype.md) | working in `src/LuminPack.Generator.Next` |
+| [Next generator](docs/generator-next.md), [formatter contracts](docs/next-formatters.md), [migration status](docs/next-generator-prototype.md) | working in `src/generators/LuminPack.Generator.Next` |
 | [Formatter porting](docs/generator-formatter-porting.md) | adding or porting a generator formatter family |
 | [JSON name lookup](docs/json-name-lookup.md), [pooling](docs/pooling.md), [Burst hooks](docs/burst-hooks.md), [compression](docs/compression.md) | changing those subsystems |
 | [CI](docs/ci.md), [fuzzing](docs/fuzzing.md), [releasing](docs/releasing.md) | changing workflows, the fuzz harness or packaging |
@@ -77,8 +81,8 @@ experiments/    untracked, isolated performance experiments; nothing here ships
 5. **Wire bytes are a contract.** Names, member order, enum values, null markers, string modes, framing and storage
    views reach persisted data. A wire change needs explicit approval and updated wire fixtures.
 6. **Don't remove** storage placeholders or externally usable or generated members based only on call-site searches.
-7. **Next generator only.** Generator changes go only to `src/LuminPack.Generator.Next`. The legacy generator
-   (`src/LuminPack.Generator`) is frozen and no longer maintained: do not modify it, mirror Next changes into it, or keep
+7. **Next generator only.** Generator changes go only to `src/generators/LuminPack.Generator.Next`. The legacy generator
+   (`src/generators/LuminPack.Generator`) is frozen and no longer maintained: do not modify it, mirror Next changes into it, or keep
    its parity tests current.
 
 ### StructLayout

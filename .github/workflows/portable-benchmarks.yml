@@ -76,7 +76,7 @@ jobs:
           echo "LP_MODELS=$LP_MODELS" >> "$GITHUB_ENV"
           for model in simple serialize; do
             build=".tmp/native-$model"
-            cmake -S src/LuminPack.Native -B "$build" -DCMAKE_BUILD_TYPE=Release -DLUMINPACK_HEADER="$LP_MODELS/$model-benchmark.hpp"
+            cmake -S src/ports/cpp/LuminPack.Native -B "$build" -DCMAKE_BUILD_TYPE=Release -DLUMINPACK_HEADER="$LP_MODELS/$model-benchmark.hpp"
             cmake --build "$build" --target luminpack_model --parallel 2
             cp "$build/libluminpack_model.so" "$LP_MODELS/$model.so"
           done
@@ -88,7 +88,7 @@ jobs:
       - name: Benchmark Python
         if: matrix.language == 'python'
         run: |
-          python -m pip install 'Cython>=3,<4' setuptools msgspec msgpack orjson ./src/LuminPack.Python
+          python -m pip install 'Cython>=3,<4' setuptools msgspec msgpack orjson ./src/ports/python/LuminPack.Python
           python --version > .tmp/portable-benchmark/results/python-runtime.txt
           python -m pip freeze >> .tmp/portable-benchmark/results/python-runtime.txt
           for model in simple serialize; do
@@ -114,11 +114,11 @@ jobs:
         if: matrix.language == 'typescript'
         run: |
           node --version > .tmp/portable-benchmark/results/typescript-runtime.txt
-          npm ci --prefix src/LuminPack.TypeScript
-          npm run build --prefix src/LuminPack.TypeScript
+          npm ci --prefix src/ports/typescript/LuminPack.TypeScript
+          npm run build --prefix src/ports/typescript/LuminPack.TypeScript
           npm ci --prefix benchmarks/LuminPack.Benchmark.TypeScript
           cp -r .tmp/portable-benchmark/models/typescript benchmarks/LuminPack.Benchmark.TypeScript/generated
-          src/LuminPack.TypeScript/node_modules/.bin/tsc --strict --target ES2022 --module NodeNext --moduleResolution NodeNext benchmarks/LuminPack.Benchmark.TypeScript/generated/*.ts
+          src/ports/typescript/LuminPack.TypeScript/node_modules/.bin/tsc --strict --target ES2022 --module NodeNext --moduleResolution NodeNext benchmarks/LuminPack.Benchmark.TypeScript/generated/*.ts
           node benchmarks/LuminPack.Benchmark.TypeScript/benchmark.mjs --generated .tmp/portable-benchmark/models .tmp/portable-benchmark/results/typescript.csv
       - uses: actions/upload-artifact@v4
         with:

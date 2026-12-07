@@ -2,7 +2,7 @@
 
 [English](generator-next.md)
 
-`src/LuminPack.Generator.Next` 是随 `LuminPack` NuGet 包分发的模型生成器。Benchmark 和运行时测试项目通过 `-p:LuminPackGenerator=Next` 选择它，也保留旧生成器选项供源码对照。
+`src/generators/LuminPack.Generator.Next` 是随 `LuminPack` NuGet 包分发的模型生成器。Benchmark 和运行时测试项目通过 `-p:LuminPackGenerator=Next` 选择它，也保留旧生成器选项供源码对照。
 
 测试 NuGet 安装时，先[构建候选包](releasing.cn.md#本地构建候选包)，再从本地源安装 `LuminPack`。包会自动加载 Next。候选包验证会执行 `.github/scripts/verify-next-package.ps1`，检查编译器拦截、IL 重写和注册回退。
 
@@ -92,8 +92,8 @@ LuminPackSerializer.Register<IMessage, ExternalMessage>(
 临时源码构建使用独占、有大小上限的数组池租约。Span 操作填充和复制已验证的字符范围，语句对齐的临时整数表也从池中租用。成功、失败和取消都会释放租约，超大缓冲区不回池保留。发布字符串独立拥有字符存储。最终字符串、规范化模型和 Roslyn 语法仍会分配，因此整个生成器不是零分配。发布热循环使用显式迭代，减少 LINQ 管道。
 
 ```text
-dotnet run --project src/LuminPack.Generator.Next/benchmarks/GeneratorBenchmarks -c Release -- --verify-publication
-dotnet run --project src/LuminPack.Generator.Next/benchmarks/GeneratorBenchmarks -c Release -- --types 256 --runs 9 --warmups 8 --old-dll <reference-generator.dll> --old-mode off
+dotnet run --project src/generators/LuminPack.Generator.Next/benchmarks/GeneratorBenchmarks -c Release -- --verify-publication
+dotnet run --project src/generators/LuminPack.Generator.Next/benchmarks/GeneratorBenchmarks -c Release -- --types 256 --runs 9 --warmups 8 --old-dll <reference-generator.dll> --old-mode off
 dotnet run --project benchmarks/LuminPack.Benchmark -c Release -- --verify-roundtrip
 dotnet run --project benchmarks/LuminPack.Benchmark -c Release -- --verify-fixtures
 ```

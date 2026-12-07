@@ -100,7 +100,7 @@ jobs:
       - name: Build solution (Release)
         # Adapter projects consume an existing Core binary rather than a project reference.
         # Build that dependency explicitly before the solution's parallel build starts.
-        run: dotnet build src/LuminPack.Core/LuminPack.Core.csproj -c Release
+        run: dotnet build src/core/LuminPack.Core/LuminPack.Core.csproj -c Release
 
       - name: Build complete solution (Release)
         run: dotnet build LuminPack.sln -c Release
@@ -122,7 +122,7 @@ jobs:
 
       - name: Roslyn 4.3 static IL rewriting
         run: |
-          dotnet build src/LuminPack.Core/LuminPack.Core.csproj -c Release -f netstandard2.1 -p:CopyLocalLockFileAssemblies=true
+          dotnet build src/core/LuminPack.Core/LuminPack.Core.csproj -c Release -f netstandard2.1 -p:CopyLocalLockFileAssemblies=true
           dotnet run --project tests/LuminPack.Tests.Generator/LuminPack.Tests.Generator.csproj -c Release -- --verify-il-rewriting
 
       - name: Code fix workspace regressions
@@ -145,7 +145,7 @@ jobs:
         run: |
           $feed = Join-Path $env:GITHUB_WORKSPACE '.tmp/package-feed'
           $cache = Join-Path $env:GITHUB_WORKSPACE '.tmp/package-cache'
-          dotnet pack src/LuminPack.Core/LuminPack.Core.csproj -c Release -p:GeneratePackageOnBuild=false -p:Version=0.0.0-ci -o $feed
+          dotnet pack src/core/LuminPack.Core/LuminPack.Core.csproj -c Release -p:GeneratePackageOnBuild=false -p:Version=0.0.0-ci -o $feed
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet run --project tests/LuminPack.Tests.CodeFixes/LuminPack.Tests.CodeFixes.csproj -c Release --no-build -- --verify-package (Join-Path $feed 'LuminPack.0.0.0-ci.nupkg')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -9,7 +9,7 @@ import { Decoder as MessagePackDecoder, Encoder as MessagePackEncoder } from "@m
 import { Decoder as CborDecoder, Encoder as CborEncoder } from "cbor-x";
 import fastJsonStringify from "fast-json-stringify";
 import { Packr, Unpackr } from "msgpackr";
-import { createCodec } from "../../src/LuminPack.TypeScript/dist/index.js";
+import { createCodec } from "../../src/ports/typescript/LuminPack.TypeScript/dist/index.js";
 
 const csvHeader = "language,model,format,library,operation,sample,ns_per_op,bytes,alloc_bytes_per_op";
 const safeWideInteger = BigInt(Number.MAX_SAFE_INTEGER);

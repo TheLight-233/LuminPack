@@ -6,7 +6,7 @@
 
 ![Optional](https://img.shields.io/badge/module-optional-8B5CF6?style=flat-square) ![net8.0](https://img.shields.io/badge/target-net8.0-512BD4?style=flat-square&logo=dotnet&logoColor=white) ![SkiaSharp](https://img.shields.io/badge/SkiaSharp-2C3E50?style=flat-square) ![Source only](https://img.shields.io/badge/NuGet-source%20only-lightgrey?style=flat-square)
 
-[English](../../src/LuminPack.SkiaSharp/README.md) · **简体中文**
+[English](../../src/adapters/LuminPack.SkiaSharp/README.md) · **简体中文**
 
 属于 [LuminPack](../README.cn.md) · [全部平台模块](LuminPack.Platforms.cn.md)
 
@@ -72,14 +72,14 @@ public partial class Snapshot
 
 ## 🏭 代码生成
 
-`Codecs.json` 负责审阅过的分量顺序。使用 `python src/LuminPack.Platforms/CodeGen~/generate_codecs.py` 重新生成确定性的标量源码，或加 `--verify` 进行检查。该生成器既不读取也不修改 Core；模块特有的记录保留在专门的 partial 文件中。
+`Codecs.json` 负责审阅过的分量顺序。使用 `python src/adapters/LuminPack.Platforms/CodeGen~/generate_codecs.py` 重新生成确定性的标量源码，或加 `--verify` 进行检查。该生成器既不读取也不修改 Core；模块特有的记录保留在专门的 partial 文件中。
 
 ## 🔨 构建
 
 先构建 Core，再基于现有的 **net8.0** Core 程序集构建这个可选项目：
 
 ```powershell
-dotnet build src/LuminPack.SkiaSharp/LuminPack.SkiaSharp.csproj -c Release `
+dotnet build src/adapters/LuminPack.SkiaSharp/LuminPack.SkiaSharp.csproj -c Release `
   -p:LuminPackCorePath="C:/Artifacts/LuminPack.Core.dll"
 ```
 

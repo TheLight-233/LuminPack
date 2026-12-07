@@ -6,7 +6,7 @@
 
 ![Optional](https://img.shields.io/badge/module-optional-8B5CF6?style=flat-square) ![Burst 1.8](https://img.shields.io/badge/Burst-1.8-000000?style=flat-square&logo=unity&logoColor=white) ![ABI v5](https://img.shields.io/badge/kernel%20ABI-v5-F97316?style=flat-square) ![x64 | ARM64](https://img.shields.io/badge/arch-x64%20%7C%20ARM64-2EA043?style=flat-square) ![Source only](https://img.shields.io/badge/NuGet-source%20only-lightgrey?style=flat-square)
 
-[English](../../src/LuminPack.Burst/README.md) · **简体中文**
+[English](../../src/unity/LuminPack.Burst/README.md) · **简体中文**
 
 属于 [LuminPack](../README.cn.md) · [Unity 指南](../unity.cn.md) · [Burst 钩子](../burst-hooks.cn.md) · [Unity 值编解码器](LuminPack.Unity.cn.md)
 
@@ -98,7 +98,7 @@ Core 会为每次原生调用固定托管所有者，静态委托根与本后端
 不调用 Core 或其生成器的隔离构建：
 
 ```powershell
-dotnet build src/LuminPack.Burst/LuminPack.Burst.csproj -c Release `
+dotnet build src/unity/LuminPack.Burst/LuminPack.Burst.csproj -c Release `
   -p:UnityManagedPath="C:/Unity/Editor/Data/Managed/UnityEngine" `
   -p:UnityBurstAssemblyPath="C:/UnityProject/Library/ScriptAssemblies/Unity.Burst.dll" `
   -p:LuminPackCorePath="C:/Artifacts/LuminPack.Core.dll"

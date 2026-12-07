@@ -1,6 +1,6 @@
 # LuminPack for Go
 
-[English](../../src/LuminPack.Go/README.md)
+[English](../../src/ports/go/LuminPack.Go/README.md)
 
 ## 一行读写二进制
 
@@ -31,7 +31,7 @@ Go 模块读写 LuminPack 二进制，以及 UTF-8 或 UTF-16LE JSON。生成的
 ```go
 require github.com/TheLight-233/LuminPack/src/LuminPack.Go v0.0.0
 
-replace github.com/TheLight-233/LuminPack/src/LuminPack.Go => ../LuminPack/src/LuminPack.Go
+replace github.com/TheLight-233/LuminPack/src/LuminPack.Go => ../LuminPack/src/ports/go/LuminPack.Go
 ```
 
 从 LuminPack 仓库根目录为共享指南中的 `Example.Message` 生成绑定。将输出放入应用相应的 Go 包中。默认包名为 `generated`。

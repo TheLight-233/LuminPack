@@ -6,7 +6,7 @@
 
 ![Optional](https://img.shields.io/badge/module-optional-8B5CF6?style=flat-square) ![netstandard2.1](https://img.shields.io/badge/target-netstandard2.1-512BD4?style=flat-square&logo=dotnet&logoColor=white) ![Unity](https://img.shields.io/badge/Unity-Mono%20%7C%20IL2CPP-000000?style=flat-square&logo=unity&logoColor=white) ![Source only](https://img.shields.io/badge/NuGet-source%20only-lightgrey?style=flat-square)
 
-[English](../../src/LuminPack.Unity/README.md) · **简体中文**
+[English](../../src/unity/LuminPack.Unity/README.md) · **简体中文**
 
 属于 [LuminPack](../README.cn.md) · [Unity 指南](../unity.cn.md) · [Burst 后端](LuminPack.Burst.cn.md)
 
@@ -83,7 +83,7 @@ LuminUnity.Read(ref reader, ref position);
 该项目有意使用只读程序集引用，因此构建它绝不会重新构建 Core，也不会对 Core 运行生成器：
 
 ```powershell
-dotnet build src/LuminPack.Unity/LuminPack.Unity.csproj -c Release `
+dotnet build src/unity/LuminPack.Unity/LuminPack.Unity.csproj -c Release `
   -p:UnityManagedPath="C:/Unity/Editor/Data/Managed/UnityEngine" `
   -p:LuminPackCorePath="C:/Artifacts/LuminPack.Core.dll"
 ```

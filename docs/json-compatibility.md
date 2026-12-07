@@ -6,10 +6,10 @@ Use a public DTO when an API or client expects its own JSON shape. Map the appli
 
 | Runtime | JSON library | Entry point |
 | --- | --- | --- |
-| .NET | System.Text.Json | [`LuminPack.SystemTextJson`](../src/LuminPack.SystemTextJson/README.md) converter with `JsonTypeInfo<TContract>` |
-| .NET | Newtonsoft.Json | [`LuminPack.NewtonsoftJson`](../src/LuminPack.NewtonsoftJson/README.md) converter in `JsonSerializerSettings` |
-| .NET | ServiceStack.Text | [`LuminPack.ServiceStackText`](../src/LuminPack.ServiceStackText/README.md) document adapter |
-| .NET | LitJSON | [`LuminPack.LitJson`](../src/LuminPack.LitJson/README.md) document adapter |
+| .NET | System.Text.Json | [`LuminPack.SystemTextJson`](../src/adapters/LuminPack.SystemTextJson/README.md) converter with `JsonTypeInfo<TContract>` |
+| .NET | Newtonsoft.Json | [`LuminPack.NewtonsoftJson`](../src/adapters/LuminPack.NewtonsoftJson/README.md) converter in `JsonSerializerSettings` |
+| .NET | ServiceStack.Text | [`LuminPack.ServiceStackText`](../src/adapters/LuminPack.ServiceStackText/README.md) document adapter |
+| .NET | LitJSON | [`LuminPack.LitJson`](../src/adapters/LuminPack.LitJson/README.md) document adapter |
 | Java | Jackson 2, Jackson 3, Gson, fastjson2 | [Java document adapters](#java) |
 | C++ | nlohmann/json, RapidJSON, Boost.JSON, jsoncons | [C++ document adapters](#c) |
 | Go | `encoding/json` and `goccy/go-json` | [`MarshalJSONContract` and `UnmarshalJSONContract`](#go) |
@@ -52,7 +52,7 @@ Call the document adapter around the root DTO. For nested polymorphic members, m
 
 ## Java
 
-Add the selected library to your classpath and compile its adapter sources from `src/LuminPack.Java/src`.
+Add the selected library to your classpath and compile its adapter sources from `src/ports/java/LuminPack.Java/src`.
 
 | Library | Maven coordinates | Source directory | Adapter |
 | --- | --- | --- | --- |
@@ -94,7 +94,7 @@ The adapters read one document per call. The mapping decides how to handle a JSO
 
 ## C++
 
-Add `src/LuminPack.Cpp/include` and the selected JSON library to your include paths. Each adapter uses UTF-8 and exposes `serialize` and `deserialize` under `luminpack::json_adapters`. Read mappings return model values that own any data taken from the parsed document.
+Add `src/ports/cpp/LuminPack.Cpp/include` and the selected JSON library to your include paths. Each adapter uses UTF-8 and exposes `serialize` and `deserialize` under `luminpack::json_adapters`. Read mappings return model values that own any data taken from the parsed document.
 
 | Library | Header under `luminpack/json_adapters` | Namespace suffix | Write mapping result |
 | --- | --- | --- | --- |
@@ -146,7 +146,7 @@ const auto jsoncons_copy = jsoncons_adapter::deserialize(boost_text, [](const js
 
 ## Go
 
-The [Go module](../src/LuminPack.Go/README.md) uses `encoding/json` for its adapters. Use a typed struct and JSON tags to declare the contract. Return errors from the mapping to reject unsupported values. Use a pointer DTO when the mapping needs to observe a JSON `null` root.
+The [Go module](../src/ports/go/LuminPack.Go/README.md) uses `encoding/json` for its adapters. Use a typed struct and JSON tags to declare the contract. Return errors from the mapping to reject unsupported values. Use a pointer DTO when the mapping needs to observe a JSON `null` root.
 
 ```go
 import "github.com/TheLight-233/LuminPack/src/LuminPack.Go"
@@ -175,14 +175,14 @@ To use `goccy/go-json`, require the optional module in your application's `go.mo
 ```go
 require github.com/TheLight-233/LuminPack/src/LuminPack.Go/adapters/gojson v0.0.0
 
-replace github.com/TheLight-233/LuminPack/src/LuminPack.Go/adapters/gojson => ../LuminPack/src/LuminPack.Go/adapters/gojson
+replace github.com/TheLight-233/LuminPack/src/LuminPack.Go/adapters/gojson => ../LuminPack/src/ports/go/LuminPack.Go/adapters/gojson
 ```
 
 Import `github.com/TheLight-233/LuminPack/src/LuminPack.Go/adapters/gojson` and call `gojson.MarshalJSONContract` or `gojson.UnmarshalJSONContract` with the same model and DTO mappings.
 
 ## JavaScript and TypeScript
 
-Import `createJsonContractAdapter` from the [TypeScript package](../src/LuminPack.TypeScript/README.md). Its read mapping receives `unknown`. Check the input shape before constructing the model.
+Import `createJsonContractAdapter` from the [TypeScript package](../src/ports/typescript/LuminPack.TypeScript/README.md). Its read mapping receives `unknown`. Check the input shape before constructing the model.
 
 ```ts
 import { createJsonContractAdapter } from "@luminpack/typescript";
@@ -204,7 +204,7 @@ const copy = adapter.parse(json);
 
 ## Rust
 
-Enable the `values` feature on the [Rust crate](../src/LuminPack.Rust/README.md). Add `serde` with `derive` and `serde_json` to the consuming crate for this example. The adapter writes UTF-8 bytes and reads a byte slice. The DTO and the result of the read mapping may borrow from the input when the contract type supports it.
+Enable the `values` feature on the [Rust crate](../src/ports/rust/LuminPack.Rust/README.md). Add `serde` with `derive` and `serde_json` to the consuming crate for this example. The adapter writes UTF-8 bytes and reads a byte slice. The DTO and the result of the read mapping may borrow from the input when the contract type supports it.
 
 ```rust
 use luminpack::json_contract::{deserialize, serialize};
@@ -226,7 +226,7 @@ Use `Option<TContract>` to receive JSON `null`. Mappings can return `serde_json:
 
 ## Python
 
-Import `JsonContractAdapter` from the [Python package](../src/LuminPack.Python/README.md). The default backend is the standard library. In a project that uses `orjson`, pass its encoder and decoder. `dumps` returns the backend's native result, a `str` for `json` or UTF-8 `bytes` for `orjson`.
+Import `JsonContractAdapter` from the [Python package](../src/ports/python/LuminPack.Python/README.md). The default backend is the standard library. In a project that uses `orjson`, pass its encoder and decoder. `dumps` returns the backend's native result, a `str` for `json` or UTF-8 `bytes` for `orjson`.
 
 ```python
 from luminpack import JsonContractAdapter

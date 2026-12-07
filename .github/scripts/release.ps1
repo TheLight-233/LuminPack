@@ -39,7 +39,7 @@ try {
     $common = @('-c', 'Release', '-p:GeneratePackageOnBuild=false', "-p:Version=$Version", "-p:SourceRevisionId=$revision", '-p:ContinuousIntegrationBuild=true')
     $validation = @('-p:LuminPackReleaseBuild=true')
     if ($BaselineVersion) { $validation += "-p:PackageValidationBaselineVersion=$BaselineVersion" }
-    & dotnet pack src/LuminPack.Core/LuminPack.Core.csproj @common @validation -o $packages
+    & dotnet pack src/core/LuminPack.Core/LuminPack.Core.csproj @common @validation -o $packages
     if ($LASTEXITCODE -ne 0) { throw 'Core packaging or PackageValidation failed.' }
     & dotnet build tools/LuminPack.RepositoryChecks -c Release -v quiet
     if ($LASTEXITCODE -ne 0) { throw 'Release inspection tooling failed to build.' }
@@ -64,7 +64,7 @@ try {
         Expand-Archive -LiteralPath $archive -DestinationPath $baseRoot
         $basePackages = Join-Path $run 'api-base-packages'
         $basePackArgs = @('-c', 'Release', '-p:GeneratePackageOnBuild=false', '-p:Version=0.0.0-api-base', '-o', $basePackages)
-        & dotnet pack (Join-Path $baseRoot 'src/LuminPack.Core/LuminPack.Core.csproj') @basePackArgs
+        & dotnet pack (Join-Path $baseRoot 'src/core/LuminPack.Core/LuminPack.Core.csproj') @basePackArgs
         if ($LASTEXITCODE -ne 0) { throw 'API base packaging failed for Core.' }
         $basePackage = [IO.Compression.ZipFile]::OpenRead((Join-Path $basePackages 'LuminPack.0.0.0-api-base.nupkg'))
         try {
@@ -74,7 +74,7 @@ try {
             $basePackage.Dispose()
         }
         if (!$hasBundledAnalyzers) {
-            & dotnet pack (Join-Path $baseRoot 'src/LuminPack.Generator/LuminPack.Generator.csproj') @basePackArgs
+            & dotnet pack (Join-Path $baseRoot 'src/generators/LuminPack.Generator/LuminPack.Generator.csproj') @basePackArgs
             if ($LASTEXITCODE -ne 0) { throw 'API base packaging failed for the separate generator package.' }
         }
         $baseApi = Join-Path $run 'api-base'

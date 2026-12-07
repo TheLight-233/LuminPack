@@ -10,12 +10,12 @@ if (-not $env:UNITY_EDITOR_PATH -or -not (Test-Path -LiteralPath $env:UNITY_EDIT
 $projectPath = (Resolve-Path $Project).Path
 $logPath = [IO.Path]::GetFullPath($Artifacts)
 New-Item -ItemType Directory -Path $logPath -Force | Out-Null
-dotnet build src/LuminPack.Core/LuminPack.Core.csproj -c Release -f netstandard2.1 -p:CopyLocalLockFileAssemblies=true -p:GeneratePackageOnBuild=false
+dotnet build src/core/LuminPack.Core/LuminPack.Core.csproj -c Release -f netstandard2.1 -p:CopyLocalLockFileAssemblies=true -p:GeneratePackageOnBuild=false
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 foreach ($assembly in @('LuminPack.Core.dll', 'System.Collections.Immutable.dll', 'System.Runtime.CompilerServices.Unsafe.dll')) {
-    Copy-Item -LiteralPath (Join-Path 'src/LuminPack.Core/bin/Release/netstandard2.1' $assembly) -Destination (Join-Path $projectPath 'Assets/Plugins')
+    Copy-Item -LiteralPath (Join-Path 'src/core/LuminPack.Core/bin/Release/netstandard2.1' $assembly) -Destination (Join-Path $projectPath 'Assets/Plugins')
 }
-Copy-Item -LiteralPath 'src/LuminPack.Generator.Next/bin/Release/netstandard2.0/LuminPack.SourceGenerator.dll' -Destination (Join-Path $projectPath 'Assets/Plugins')
+Copy-Item -LiteralPath 'src/generators/LuminPack.Generator.Next/bin/Release/netstandard2.0/LuminPack.SourceGenerator.dll' -Destination (Join-Path $projectPath 'Assets/Plugins')
 python .github/scripts/stage_unity_il.py $projectPath
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $editorInfo = [Diagnostics.ProcessStartInfo]::new($env:UNITY_EDITOR_PATH)

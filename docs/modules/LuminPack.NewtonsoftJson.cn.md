@@ -1,6 +1,6 @@
 # LuminPack.NewtonsoftJson
 
-[English](../../src/LuminPack.NewtonsoftJson/README.md)
+[English](../../src/adapters/LuminPack.NewtonsoftJson/README.md)
 
 这个可选适配包面向 .NET Standard 2.1。Newtonsoft.Json 通过显式对外契约读写 LuminPack 模型。对端可使用形状相同的普通 DTO。
 

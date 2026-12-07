@@ -35,7 +35,7 @@ Fixes preserve unrelated attributes and declaration comments, recognize attribut
 
 ## Project and package structure
 
-`src/LuminPack.CodeFixes` targets `netstandard2.0` and uses `Microsoft.CodeAnalysis.CSharp.Workspaces` 4.3.0, matching the generator's Roslyn baseline. `CodeFixProvider` comes from Workspaces; the C# package also supplies C# workspace services. Dependencies use `PrivateAssets="all"`.
+`src/generators/LuminPack.CodeFixes` targets `netstandard2.0` and uses `Microsoft.CodeAnalysis.CSharp.Workspaces` 4.3.0, matching the generator's Roslyn baseline. `CodeFixProvider` comes from Workspaces; the C# package also supplies C# workspace services. Dependencies use `PrivateAssets="all"`.
 
 `LuminPack` carries `LuminPack.SourceGenerator.dll` and `LuminPack.CodeFixes.dll` with their XML documentation under `analyzers/dotnet/cs`. The fix assembly loads independently of Core and the generator and uses the Roslyn and composition services supplied by the IDE. Unity quick actions require an editor integration that loads Roslyn code-fix assemblies.
 

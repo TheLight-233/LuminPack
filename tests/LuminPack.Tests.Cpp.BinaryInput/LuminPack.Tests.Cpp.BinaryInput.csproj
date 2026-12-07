@@ -8,7 +8,7 @@
     <DefineConstants Condition="'$(LuminPackCppStrictBinaryInput)' == 'true'">$(DefineConstants);LUMINPACK_CPP_STRICT_BINARY_INPUT</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/LuminPack.Core/LuminPack.Core.csproj" />
-    <ProjectReference Include="../../src/LuminPack.Generator.Next/LuminPack.Generator.Next.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../src/core/LuminPack.Core/LuminPack.Core.csproj" />
+    <ProjectReference Include="../../src/generators/LuminPack.Generator.Next/LuminPack.Generator.Next.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

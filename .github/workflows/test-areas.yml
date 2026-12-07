@@ -59,7 +59,7 @@ jobs:
       - name: Execute public JSON contract adapters
         run: dotnet run --project tests/LuminPack.Tests.JsonAdapters -c Release
       - name: Build Core and its generator before adapter execution
-        run: dotnet build src/LuminPack.Core/LuminPack.Core.csproj -c Release
+        run: dotnet build src/core/LuminPack.Core/LuminPack.Core.csproj -c Release
       - name: Execute platform codec and registration contracts
         shell: pwsh
         run: |

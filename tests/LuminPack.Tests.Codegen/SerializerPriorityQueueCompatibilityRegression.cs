@@ -36,7 +36,7 @@ internal static class SerializerPriorityQueueCompatibilityRegression
         CheckCapacityTiers(references, source);
         var parse = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: ["NET8_0_OR_GREATER", "NET9_0_OR_GREATER", "NET10_0_OR_GREATER"]);
         string runtime = typeof(LuminPackWriter).Assembly.Location;
-        string compatibilityPath = Path.GetFullPath("src/LuminPack.Core/bin/Release/netstandard2.1/LuminPack.Core.dll");
+        string compatibilityPath = Path.GetFullPath("src/core/LuminPack.Core/bin/Release/netstandard2.1/LuminPack.Core.dll");
         Require(File.Exists(compatibilityPath), "Build the netstandard2.1 runtime before the targeted compatibility regression.");
         var originalRuntime = references.Single(reference => string.Equals(reference.Display, runtime, StringComparison.OrdinalIgnoreCase));
         var compatibilityReferences = references.Where(reference => !ReferenceEquals(reference, originalRuntime))

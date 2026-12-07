@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 MATRIX = Path("benchmarks/LuminPack.MatrixBenchmark")
-CORE = Path("src/LuminPack.Core")
+CORE = Path("src/core/LuminPack.Core")
 COPY_FILE = CORE / "Utility/Memory/Simd/LuminPackMarshal.Copy.cs"
 ALLOC_FILE = CORE / "Utility/Memory/LuminPackMarshal.cs"
 FLAGS = ["-c", "Release", "-f", "net10.0", "-p:LuminPackLegacyGeneratorReference=false",

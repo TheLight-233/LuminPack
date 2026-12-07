@@ -75,7 +75,7 @@ def main():
     with ThreadPoolExecutor(max_workers=4) as pool:
         libraries = list(pool.map(lambda item: artifact(jars, item), DEPENDENCIES))
     classpath = os.pathsep.join(libraries)
-    native_source = ROOT / "src/LuminPack.Java/src/main/java"
+    native_source = ROOT / "src/ports/java/LuminPack.Java/src/main/java"
     sources = [*sorted(native_source.rglob("*.java")), *sorted((HERE / "src").rglob("*.java"))]
     options = [name for enabled, name in ((args.quick, "quick"), (args.verify_only, "verify")) if enabled]
     args.output.parent.mkdir(parents=True, exist_ok=True)

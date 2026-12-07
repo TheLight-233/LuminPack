@@ -1,6 +1,6 @@
 # LuminPack.LitJson
 
-[English](../../src/LuminPack.LitJson/README.md)
+[English](../../src/adapters/LuminPack.LitJson/README.md)
 
 这是可选的 .NET Standard 2.1 适配器，由 LitJSON 的 `JsonMapper` 读写对外 JSON DTO。可以引用源码项目，也可以用 `dotnet pack` 生成本地 NuGet 包。
 

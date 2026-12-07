@@ -8,7 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../LuminPack.Codegen/*.cs" Link="%(Filename)%(Extension)" />
-    <Compile Include="../../src/LuminPack.Generator/Core/Json/JsonNameDispatch.cs" Link="JsonNameDispatch.cs" />
-    <Compile Include="../../src/LuminPack.Core/Internal/XxHash3Algorithm.cs" Link="XxHash3Algorithm.cs" />
+    <Compile Include="../../src/generators/LuminPack.Generator/Core/Json/JsonNameDispatch.cs" Link="JsonNameDispatch.cs" />
+    <Compile Include="../../src/core/LuminPack.Core/Internal/XxHash3Algorithm.cs" Link="XxHash3Algorithm.cs" />
   </ItemGroup>
 </Project>

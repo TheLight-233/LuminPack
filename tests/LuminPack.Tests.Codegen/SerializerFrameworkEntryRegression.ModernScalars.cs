@@ -129,7 +129,7 @@ internal static partial class SerializerFrameworkEntryRegression
     private static void VerifyModernScalarCapability(MetadataReference[] references, CSharpCompilation compilation, CSharpParseOptions parse, GeneratorDriver driver)
     {
         string runtime = typeof(LuminPack.Core.LuminPackJsonWriter).Assembly.Location;
-        string portable = Path.GetFullPath("src/LuminPack.Core/bin/Release/netstandard2.1/LuminPack.Core.dll");
+        string portable = Path.GetFullPath("src/core/LuminPack.Core/bin/Release/netstandard2.1/LuminPack.Core.dll");
         Require(File.Exists(portable), "Build the netstandard2.1 runtime before the framework compatibility regression.");
         var original = references.Single(reference => string.Equals(reference.Display, runtime, StringComparison.OrdinalIgnoreCase));
         var compatibility = compilation.WithReferences(references.Where(reference => !ReferenceEquals(reference, original))

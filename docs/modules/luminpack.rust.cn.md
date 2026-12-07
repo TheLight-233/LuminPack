@@ -1,6 +1,6 @@
 # Rust 版 LuminPack
 
-[English](../../src/LuminPack.Rust/README.md)
+[English](../../src/ports/rust/LuminPack.Rust/README.md)
 
 ## 一行读写二进制
 
@@ -18,11 +18,11 @@ let copy = message::deserialize(&bytes)?;
 用导出的清单为每个根类型构建一个共享模型库。Rust 和 Python 可以加载同一个库。在 Windows 上，确保加载器能找到编译器运行时 DLL。
 
 ```sh
-cmake -S src/LuminPack.Native -B .tmp/message -DCMAKE_BUILD_TYPE=Release -DLUMINPACK_MANIFEST=/absolute/contracts.json -DLUMINPACK_ROOT=Example.Message
+cmake -S src/ports/cpp/LuminPack.Native -B .tmp/message -DCMAKE_BUILD_TYPE=Release -DLUMINPACK_MANIFEST=/absolute/contracts.json -DLUMINPACK_ROOT=Example.Message
 cmake --build .tmp/message --config Release
 ```
 
-在 Cargo 依赖中添加 `luminpack = { path = "../LuminPack/src/LuminPack.Rust" }`。使用本地构建的可信模型库。
+在 Cargo 依赖中添加 `luminpack = { path = "../LuminPack/src/ports/rust/LuminPack.Rust" }`。使用本地构建的可信模型库。
 
 ```rust
 use luminpack::{Codec, Format};
@@ -46,7 +46,7 @@ dotnet run --project tools/LuminPack.Codegen -c Release -- project contracts.jso
 python tools/portable-direct/generate.py rust message.contract.json message.rs
 ```
 
-在业务 crate 中添加指向 `src/LuminPack.Rust` 的 `luminpack` 路径依赖，将生成文件放在业务 crate 的 `src/message.rs`。
+在业务 crate 中添加指向 `src/ports/rust/LuminPack.Rust` 的 `luminpack` 路径依赖，将生成文件放在业务 crate 的 `src/message.rs`。
 
 ```rust
 mod message;

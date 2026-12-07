@@ -2,7 +2,7 @@
 
 [English](next-generator-prototype.md)
 
-`src/LuminPack.Generator.Next` 是 `src/LuminPack.Generator` 旧生成器基于模型的后继实现。本页记录 Next 的运行方式、已验证范围，以及所有尚未迁移的
+`src/generators/LuminPack.Generator.Next` 是 `src/generators/LuminPack.Generator` 旧生成器基于模型的后继实现。本页记录 Next 的运行方式、已验证范围，以及所有尚未迁移的
 旧生成器能力。通过单元测试只能证明测试语料覆盖到的形状；下方清单是剩余工作的权威列表。
 
 优先级：P1 会阻碍部分项目的常规使用，或造成可测量的性能退化；P2 用于完成完整迁移。实际使用依赖某个 P2 项时，将其最小必要部分提前。
@@ -22,7 +22,7 @@ dotnet run -c Release --project benchmarks/LuminPack.Benchmark -- --filter "*"
 生成器基准接受真实语料及其引用：
 `GeneratorBenchmarks --corpus benchmarks/LuminPack.Benchmark --refs <基准输出目录> --old-dll <旧分析器>`。
 增量 driver 的聚焦契约检查使用
-`dotnet run -c Release --project src/LuminPack.Generator.Next/benchmarks/GeneratorBenchmarks -- --verify-incremental`。
+`dotnet run -c Release --project src/generators/LuminPack.Generator.Next/benchmarks/GeneratorBenchmarks -- --verify-incremental`。
 检查覆盖调用位置、成员、根类型、操作方向、程序集选项、程序集身份、泛型包装、声明与 unsafe 设置的编辑，逐项对比保留 driver 与全新 driver 的
 生成源码和编译器诊断。
 同一命令改用 `--verify-input-limits` 可检查受检副本：可信内联后代、List/数组/Dictionary 元素、错误标记与 Boolean 值、根限制和复用，

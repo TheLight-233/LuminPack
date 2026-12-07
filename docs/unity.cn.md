@@ -10,7 +10,7 @@ LuminPack 通过 `netstandard2.1` 资产支持 Unity Mono 和 IL2CPP。请把 AP
 
 1. 把包中 `netstandard2.1` 版本的 `LuminPack.Core.dll` 及其依赖放到 `Assets/Plugins`。
 2. 把 `LuminPack.Generator.dll` 放到 `Assets/RoslynAnalyzers`，并在 Inspector 中为它添加 `RoslynAnalyzer` 标签。
-3. 安装 `com.unity.nuget.mono-cecil`（1.11.4 或兼容版本）。把 `src/LuminPack.ILPostProcessor/Core` 和 `src/LuminPack.ILPostProcessor/Unity` 中的文件放到同一个 `Assets/LuminPack.CodeGen` 目录，保留其中的 `Unity.LuminPack.CodeGen.asmdef`。
+3. 安装 `com.unity.nuget.mono-cecil`（1.11.4 或兼容版本）。把 `src/generators/LuminPack.ILPostProcessor/Core` 和 `src/generators/LuminPack.ILPostProcessor/Unity` 中的文件放到同一个 `Assets/LuminPack.CodeGen` 目录，保留其中的 `Unity.LuminPack.CodeGen.asmdef`。
 4. 在 `Assets/csc.rsp` 中添加 `-define:LUMINPACK_IL_REWRITE`。生成器与后处理器需要配套安装；只添加 define 不会执行改写。
 5. 声明一个 `[LuminPackable]` 类型，验证 `Serialize(value)` 及闭合静态 `Save<T>` 包装调用。Unity 后处理器在 Mono 加载和 IL2CPP 转换前替换这些调用。不透明目标保留注册兜底。
 
@@ -26,8 +26,8 @@ LuminPack 通过 `netstandard2.1` 资产支持 Unity Mono 和 IL2CPP。请把 AP
 
 | 包 | 用途 |
 | --- | --- |
-| `LuminPack.Unity` | Unity 值类型的编解码：向量、`Quaternion`、`Color`、`Rect`、`Bounds`、`Matrix4x4`、`LayerMask`、`AnimationCurve`、`Gradient`、`RectOffset` 等。见[它的 README](../src/LuminPack.Unity/README.md)。 |
-| `LuminPack.Burst` | `netstandard2.1` 原生内核表的 Burst 1.8 后端（复制、布尔字节复制与校验、UTF-8/Latin-1 文本、布局转换、压缩和 ChaCha20）。见[它的 README](../src/LuminPack.Burst/README.md) 和 [Hook ABI](burst-hooks.cn.md)。 |
+| `LuminPack.Unity` | Unity 值类型的编解码：向量、`Quaternion`、`Color`、`Rect`、`Bounds`、`Matrix4x4`、`LayerMask`、`AnimationCurve`、`Gradient`、`RectOffset` 等。见[它的 README](../src/unity/LuminPack.Unity/README.md)。 |
+| `LuminPack.Burst` | `netstandard2.1` 原生内核表的 Burst 1.8 后端（复制、布尔字节复制与校验、UTF-8/Latin-1 文本、布局转换、压缩和 ChaCha20）。见[它的 README](../src/unity/LuminPack.Burst/README.md) 和 [Hook ABI](burst-hooks.cn.md)。 |
 
 Core 不引用这两个包。它们都在场景加载前完成注册。
 
