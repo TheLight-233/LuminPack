@@ -37,7 +37,7 @@ def main():
                 temporary.replace(jar)
         jars.append(str(jar))
 
-    java = ROOT / "src" / "LuminPack.Java" / "src"
+    java = ROOT / "src" / "ports" / "java" / "LuminPack.Java" / "src"
     adapters = ("jackson", "jackson3", "gson", "fastjson2")
     sources = [source for adapter in adapters for source in sorted((java / adapter).rglob("*.java"))]
     sources.append(HERE / "Java" / "JsonContractChecks.java")
