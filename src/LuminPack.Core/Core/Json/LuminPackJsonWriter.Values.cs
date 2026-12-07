@@ -747,6 +747,11 @@ namespace LuminPack.Core
                         return;
                     }
                 }
+                else if (value.Kind != DateTimeKind.Local && HasConstantGeneratedPropertyEncoding<TOptions>() &&
+                    writer.TryWriteFormattedWindow<TCodeUnit, DateTime>(value, 28, "O", null))
+                {
+                    return;
+                }
 #endif
                 writer.WriteEncoded<TOptions, TCodeUnit>(value);
             }
@@ -798,8 +803,15 @@ namespace LuminPack.Core
         {
             /// <inheritdoc/>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Write<TCodeUnit>(scoped ref LuminPackJsonWriter writer, DateTimeOffset value) where TCodeUnit : unmanaged =>
+            public void Write<TCodeUnit>(scoped ref LuminPackJsonWriter writer, DateTimeOffset value) where TCodeUnit : unmanaged
+            {
+#if NET8_0_OR_GREATER
+                if (typeof(TCodeUnit) == typeof(char) && HasConstantGeneratedPropertyEncoding<TOptions>() &&
+                    writer.TryWriteFormattedWindow<TCodeUnit, DateTimeOffset>(value, 33, "O", null))
+                    return;
+#endif
                 writer.WriteEncoded<TOptions, TCodeUnit>(value);
+            }
         }
 
         /// <summary>Writes the value in the selected document representation.</summary>
@@ -950,8 +962,21 @@ namespace LuminPack.Core
         {
             /// <inheritdoc/>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Write<TCodeUnit>(scoped ref LuminPackJsonWriter writer, TimeSpan value) where TCodeUnit : unmanaged =>
+            public void Write<TCodeUnit>(scoped ref LuminPackJsonWriter writer, TimeSpan value) where TCodeUnit : unmanaged
+            {
+#if NET8_0_OR_GREATER
+                if (HasConstantGeneratedPropertyEncoding<TOptions>())
+                {
+                    // The longest constant form is "-10675199.02:48:05.4775808".
+                    int width = 26;
+                    if (unchecked((ulong)value.Ticks) < (ulong)TimeSpan.TicksPerDay)
+                        width = value.Ticks % TimeSpan.TicksPerSecond == 0 ? 8 : 16;
+                    if (writer.TryWriteFormattedWindow<TCodeUnit, TimeSpan>(value, width, "c", null))
+                        return;
+                }
+#endif
                 writer.WriteEncoded<TOptions, TCodeUnit>(value);
+            }
         }
 
         /// <summary>Writes the value in the selected document representation.</summary>
@@ -1279,24 +1304,66 @@ namespace LuminPack.Core
         }
 
 #if NET8_0_OR_GREATER
-        /// <summary>Formats a quoted version in place when every component can fit in the current window.</summary>
-        /// <typeparam name="TCodeUnit">The recognized document codec's byte or character unit.</typeparam>
-        /// <param name="value">A version with two to four nonnegative components.</param>
-        /// <returns>Whether the complete value was written.</returns>
-        private unsafe bool TryWriteVersionWindow<TCodeUnit>(Version value) where TCodeUnit : unmanaged
+        /// <summary>Gets the whole quoted output window if the cursor and code-unit alignment permit it.</summary>
+        /// <typeparam name="TCodeUnit">A byte or a UTF-16 character.</typeparam>
+        /// <param name="maxTextLength">The maximum ASCII payload length.</param>
+        /// <param name="separator">One for a required leading comma, otherwise zero.</param>
+        /// <returns>The bounded byte window, or an empty span on a miss.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private unsafe Span<byte> GetQuotedScalarWindow<TCodeUnit>(int maxTextLength, int separator) where TCodeUnit : unmanaged
         {
-            const int maxTextLength = 43;
-            int separator = IsFirstElement ? 0 : 1;
             int capacity = (separator + maxTextLength + 2) * Unsafe.SizeOf<TCodeUnit>();
             nuint offset = (nuint)Unsafe.ByteOffset(ref MemoryMarshal.GetReference(Buffer), ref Current);
-            if (Buffer.Length < capacity || offset > (uint)(Buffer.Length - capacity))
-                return false;
+            if (Buffer.Length < capacity || offset > (uint)(Buffer.Length - capacity) ||
+                (typeof(TCodeUnit) == typeof(char) && ((nuint)Unsafe.AsPointer(ref Current) & 1) != 0))
+                return default;
 
-            Span<byte> window = Buffer.Slice((int)offset, capacity);
+            return Buffer.Slice((int)offset, capacity);
+        }
+
+        /// <summary>Formats a bounded framework scalar into a complete quoted window.</summary>
+        /// <typeparam name="TCodeUnit">The known document codec's byte or character unit.</typeparam>
+        /// <typeparam name="TValue">The scalar with a bounded, escape-free text representation.</typeparam>
+        /// <param name="value">The captured scalar value.</param>
+        /// <param name="maxTextLength">The upper bound in code units.</param>
+        /// <param name="format">The scalar's original format string.</param>
+        /// <param name="provider">The scalar's original format provider.</param>
+        /// <returns>Whether the complete value was published.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private bool TryWriteFormattedWindow<TCodeUnit, TValue>(TValue value, int maxTextLength, scoped ReadOnlySpan<char> format, IFormatProvider? provider)
+            where TCodeUnit : unmanaged where TValue : struct, ISpanFormattable, IUtf8SpanFormattable
+        {
+            int separator = IsFirstElement ? 0 : 1;
+            Span<byte> window = GetQuotedScalarWindow<TCodeUnit>(maxTextLength, separator);
+            if (window.IsEmpty)
+                return false;
             int written;
             if (typeof(TCodeUnit) == typeof(byte))
             {
-                value.TryFormat(window.Slice(separator + 1, maxTextLength), out written);
+                if (!value.TryFormat(window.Slice(separator + 1, maxTextLength), out written, format, provider))
+                    return false;
+            }
+            else
+            {
+                Span<char> chars = MemoryMarshal.Cast<byte, char>(window);
+                if (!value.TryFormat(chars.Slice(separator + 1, maxTextLength), out written, format, provider))
+                    return false;
+            }
+            FinishQuotedScalarWindow<TCodeUnit>(window, separator, written);
+            return true;
+        }
+
+
+        /// <summary>Writes the framing around an already formatted scalar and publishes its exact length.</summary>
+        /// <typeparam name="TCodeUnit">The document's physical code unit.</typeparam>
+        /// <param name="window">The complete validated output window.</param>
+        /// <param name="separator">One for a required leading comma, otherwise zero.</param>
+        /// <param name="written">The actual payload width in code units.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void FinishQuotedScalarWindow<TCodeUnit>(Span<byte> window, int separator, int written) where TCodeUnit : unmanaged
+        {
+            if (typeof(TCodeUnit) == typeof(byte))
+            {
                 if (separator != 0)
                     window[0] = Comma;
                 window[separator] = Quote;
@@ -1304,10 +1371,7 @@ namespace LuminPack.Core
             }
             else
             {
-                if (((nuint)Unsafe.AsPointer(ref Current) & 1) != 0)
-                    return false;
                 Span<char> chars = MemoryMarshal.Cast<byte, char>(window);
-                value.TryFormat(chars.Slice(separator + 1, maxTextLength), out written);
                 if (separator != 0)
                     chars[0] = (char)Comma;
                 chars[separator] = (char)Quote;
@@ -1315,6 +1379,25 @@ namespace LuminPack.Core
             }
             Advance((separator + written + 2) * Unsafe.SizeOf<TCodeUnit>());
             IsFirstElement = false;
+        }
+
+        /// <summary>Formats a quoted version in place when every component can fit in the current window.</summary>
+        /// <typeparam name="TCodeUnit">The recognized document codec's byte or character unit.</typeparam>
+        /// <param name="value">A version with two to four nonnegative components.</param>
+        /// <returns>Whether the complete value was written.</returns>
+        private bool TryWriteVersionWindow<TCodeUnit>(Version value) where TCodeUnit : unmanaged
+        {
+            const int maxTextLength = 43;
+            int separator = IsFirstElement ? 0 : 1;
+            Span<byte> window = GetQuotedScalarWindow<TCodeUnit>(maxTextLength, separator);
+            if (window.IsEmpty)
+                return false;
+            int written;
+            if (typeof(TCodeUnit) == typeof(byte))
+                value.TryFormat(window.Slice(separator + 1, maxTextLength), out written);
+            else
+                value.TryFormat(MemoryMarshal.Cast<byte, char>(window).Slice(separator + 1, maxTextLength), out written);
+            FinishQuotedScalarWindow<TCodeUnit>(window, separator, written);
             return true;
         }
 
@@ -1334,8 +1417,13 @@ namespace LuminPack.Core
         {
             /// <inheritdoc/>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Write<TCodeUnit>(scoped ref LuminPackJsonWriter writer, DateOnly value) where TCodeUnit : unmanaged =>
+            public void Write<TCodeUnit>(scoped ref LuminPackJsonWriter writer, DateOnly value) where TCodeUnit : unmanaged
+            {
+                if (typeof(TCodeUnit) == typeof(char) && HasConstantGeneratedPropertyEncoding<TOptions>() &&
+                    writer.TryWriteFormattedWindow<TCodeUnit, DateOnly>(value, 10, "O", null))
+                    return;
                 writer.WriteEncoded<TOptions, TCodeUnit>(value);
+            }
         }
 
         /// <summary>Writes the value in the selected document representation.</summary>
@@ -1376,8 +1464,13 @@ namespace LuminPack.Core
         {
             /// <inheritdoc/>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Write<TCodeUnit>(scoped ref LuminPackJsonWriter writer, TimeOnly value) where TCodeUnit : unmanaged =>
+            public void Write<TCodeUnit>(scoped ref LuminPackJsonWriter writer, TimeOnly value) where TCodeUnit : unmanaged
+            {
+                if (typeof(TCodeUnit) == typeof(char) && HasConstantGeneratedPropertyEncoding<TOptions>() &&
+                    writer.TryWriteFormattedWindow<TCodeUnit, TimeOnly>(value, 16, "O", null))
+                    return;
                 writer.WriteEncoded<TOptions, TCodeUnit>(value);
+            }
         }
 
         /// <summary>Writes the value in the selected document representation.</summary>
@@ -1418,8 +1511,19 @@ namespace LuminPack.Core
         {
             /// <inheritdoc/>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Write<TCodeUnit>(scoped ref LuminPackJsonWriter writer, Int128 value) where TCodeUnit : unmanaged =>
+            public void Write<TCodeUnit>(scoped ref LuminPackJsonWriter writer, Int128 value) where TCodeUnit : unmanaged
+            {
+                long narrow = unchecked((long)value);
+                if (value == narrow && HasConstantGeneratedPropertyEncoding<TOptions>())
+                {
+                    int width = narrow < 0
+                        ? 1 + LuminPackJsonNumberFormatter.CountDigits(unchecked(0UL - (ulong)narrow))
+                        : LuminPackJsonNumberFormatter.CountDigits((ulong)narrow);
+                    if (writer.TryWriteFormattedWindow<TCodeUnit, long>(narrow, width, default, System.Globalization.CultureInfo.InvariantCulture))
+                        return;
+                }
                 writer.WriteEncoded<TOptions, TCodeUnit>(value);
+            }
         }
 
         /// <summary>Writes the value in the selected document representation.</summary>
@@ -1464,8 +1568,17 @@ namespace LuminPack.Core
         {
             /// <inheritdoc/>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Write<TCodeUnit>(scoped ref LuminPackJsonWriter writer, UInt128 value) where TCodeUnit : unmanaged =>
+            public void Write<TCodeUnit>(scoped ref LuminPackJsonWriter writer, UInt128 value) where TCodeUnit : unmanaged
+            {
+                ulong narrow = unchecked((ulong)value);
+                if (value == narrow && HasConstantGeneratedPropertyEncoding<TOptions>())
+                {
+                    int width = LuminPackJsonNumberFormatter.CountDigits(narrow);
+                    if (writer.TryWriteFormattedWindow<TCodeUnit, ulong>(narrow, width, default, System.Globalization.CultureInfo.InvariantCulture))
+                        return;
+                }
                 writer.WriteEncoded<TOptions, TCodeUnit>(value);
+            }
         }
 
         /// <summary>Writes the value in the selected document representation.</summary>

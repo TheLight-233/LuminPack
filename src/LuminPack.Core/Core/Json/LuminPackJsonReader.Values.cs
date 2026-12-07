@@ -454,7 +454,7 @@ namespace LuminPack.Core
                     return false;
                 if (LuminPackMarshal.ConstantStringProfile<TOptions>())
                 {
-                    ref byte next = ref Unsafe.Add(ref Current, step);
+                    ref byte next = ref Unsafe.Add(ref Current, (nint)(uint)step);
                     head = step == 1 ? (char)next : LuminPackReader.Read<char>(ref next);
                 }
                 else

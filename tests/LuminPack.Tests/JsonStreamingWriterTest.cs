@@ -120,6 +120,67 @@ public class JsonStreamingWriterTest
     }
 
 #if NET8_0_OR_GREATER
+    /// <summary>Checks the original whole-payload boundary for direct temporal writes in both encodings.</summary>
+    [Fact]
+    public void TemporalWindowsKeepExactBytesAndPartialWrites()
+    {
+        var offset = new DateTimeOffset(2024, 2, 29, 12, 34, 56, TimeSpan.FromMinutes(-210)).AddTicks(1234567);
+        IFormattable[] values =
+        [
+            new DateOnly(2024, 2, 29), TimeOnly.MaxValue, offset.UtcDateTime, offset.DateTime, offset,
+            TimeSpan.Zero, TimeSpan.FromSeconds(37), TimeSpan.FromTicks(1), TimeSpan.MinValue, TimeSpan.MaxValue
+        ];
+        foreach (var value in values)
+        {
+            string text = value.ToString(value is TimeSpan ? "c" : "O", System.Globalization.CultureInfo.InvariantCulture);
+            CheckTemporalWindows<LuminPackUtf8LengthOptions>(value, text, Encoding.UTF8);
+            CheckTemporalWindows<LuminPackUtf16LengthOptions>(value, text, Encoding.Unicode);
+        }
+    }
+
+    /// <summary>Checks all fixed span cuts, including odd addresses and a non-first element.</summary>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    /// <param name="value">The captured date, clock or duration.</param>
+    /// <param name="text">The expected framework text.</param>
+    /// <param name="encoding">The physical output encoding.</param>
+    private static void CheckTemporalWindows<TOptions>(IFormattable value, string text, Encoding encoding)
+        where TOptions : struct, ILuminPackOptions
+    {
+        int unit = encoding.GetByteCount("a");
+        foreach (bool first in new[] { false, true })
+        foreach (int offset in new[] { 1, 2 })
+        {
+            byte[] expected = encoding.GetBytes((first ? "\"" : ",\"") + text + "\"");
+            int opening = first ? unit : 2 * unit;
+            for (int room = 0; room <= expected.Length + 2; room++)
+            {
+                byte[] data = Enumerable.Repeat((byte)0xCC, offset + room + 2).ToArray();
+                Span<byte> window = data.AsSpan(offset, room);
+                var writer = new LuminPackJsonWriter(ref window, new LuminPackWriterOptionalState()) { IsFirstElement = first };
+                Exception? error = null;
+                try
+                {
+                    switch (value)
+                    {
+                        case DateOnly date: writer.Write<TOptions>(date); break;
+                        case TimeOnly clock: writer.Write<TOptions>(clock); break;
+                        case DateTime stamp: writer.Write<TOptions>(stamp); break;
+                        case DateTimeOffset stamp: writer.Write<TOptions>(stamp); break;
+                        case TimeSpan duration: writer.Write<TOptions>(duration); break;
+                    }
+                }
+                catch (Exception failure) { error = failure; }
+                int wholeUnits = room / unit * unit;
+                int written = room < expected.Length - unit ? Math.Min(wholeUnits, opening) : Math.Min(wholeUnits, expected.Length);
+                Assert.Equal(room < expected.Length, error is not null);
+                Assert.Equal(written, writer.Position);
+                Assert.True(window[..written].SequenceEqual(expected.AsSpan(0, written)));
+                Assert.True(data.AsSpan(0, offset).IndexOfAnyExcept((byte)0xCC) < 0);
+                Assert.True(data.AsSpan(offset + written).IndexOfAnyExcept((byte)0xCC) < 0);
+            }
+        }
+    }
+
     /// <summary>Verifies the committed comma, quotes and whole date payload at every fixed-span boundary.</summary>
     [Fact]
     public void FixedRoundTripUtf8KeepsPartialWrites()
@@ -195,6 +256,55 @@ public class JsonStreamingWriterTest
                 foreach (byte tail in storage.AsSpan(offset + written)) Assert.Equal((byte)0xCC, tail);
             }
         }
+    }
+
+    /// <summary>Checks narrowing, signs and decimal widths around 64-bit and power-of-ten boundaries.</summary>
+    [Fact]
+    public void Quoted128BitIntegersFitTheirExactJsonWindows()
+    {
+        var signed = new List<Int128> { Int128.MinValue, (Int128)long.MinValue - 1, long.MinValue, long.MaxValue, (Int128)long.MaxValue + 1, Int128.MaxValue };
+        var unsigned = new List<UInt128> { 0, ulong.MaxValue, (UInt128)ulong.MaxValue + 1, UInt128.MaxValue };
+        Int128 power = 1;
+        for (int digit = 1; digit <= 39; digit++)
+        {
+            signed.AddRange([power - 1, power, -power, -power + 1]);
+            unsigned.AddRange([(UInt128)power - 1, (UInt128)power, (UInt128)power + 1]);
+            if (digit < 39) power *= 10;
+        }
+        foreach (bool utf8 in new[] { false, true })
+        {
+            foreach (var number in signed) CheckQuoted128BitInteger(number, default, true, utf8);
+            foreach (var number in unsigned) CheckQuoted128BitInteger(default, number, false, utf8);
+        }
+    }
+
+    /// <summary>Compares the quoted decimal with invariant formatting and checks the output guards.</summary>
+    /// <param name="signedValue">The signed integer, when selected.</param>
+    /// <param name="unsignedValue">The unsigned integer, when selected.</param>
+    /// <param name="signed">Whether to write the signed value.</param>
+    /// <param name="utf8">Whether the document uses UTF-8.</param>
+    private static void CheckQuoted128BitInteger(Int128 signedValue, UInt128 unsignedValue, bool signed, bool utf8)
+    {
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        string digits = signed ? signedValue.ToString(culture) : unsignedValue.ToString(culture);
+        byte[] expected = (utf8 ? Encoding.UTF8 : Encoding.Unicode).GetBytes(",\"" + digits + "\"");
+        byte[] storage = Enumerable.Repeat((byte)0xCC, expected.Length + 4).ToArray();
+        Span<byte> window = storage.AsSpan(2, expected.Length);
+        var writer = new LuminPackJsonWriter(ref window, new LuminPackWriterOptionalState()) { IsFirstElement = false };
+        if (utf8)
+        {
+            if (signed) writer.Write<LuminPackUtf8LengthOptions>(signedValue);
+            else writer.Write<LuminPackUtf8LengthOptions>(unsignedValue);
+        }
+        else
+        {
+            if (signed) writer.Write<LuminPackUtf16LengthOptions>(signedValue);
+            else writer.Write<LuminPackUtf16LengthOptions>(unsignedValue);
+        }
+        Assert.Equal(expected.Length, writer.Position);
+        Assert.True(window.SequenceEqual(expected));
+        Assert.Equal((byte)0xCC, storage[1]);
+        Assert.Equal((byte)0xCC, storage[^2]);
     }
 
     /// <summary>Checks bounded modern and established scalar formats through segmented output and its canaries.</summary>

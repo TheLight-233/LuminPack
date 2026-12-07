@@ -323,11 +323,11 @@ namespace LuminPack.Core
             10_000_000_000_000_000_000UL
         };
 
-        /// <summary>Performs the count digits step for the current operation.</summary>
-        /// <param name="value">The value consumed or produced by this operation.</param>
-        /// <returns>The result of the operation.</returns>
+        /// <summary>Counts the decimal digits of an unsigned integer.</summary>
+        /// <param name="value">The magnitude to format.</param>
+        /// <returns>One through twenty digits, including one digit for zero.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int CountDigits(ulong value)
+        internal static int CountDigits(ulong value)
         {
 #if NET5_0_OR_GREATER
             if (value == 0)
