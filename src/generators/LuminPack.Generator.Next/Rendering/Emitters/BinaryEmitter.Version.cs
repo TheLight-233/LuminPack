@@ -10,12 +10,14 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Emitters;
 internal static partial class BinaryEmitter
 {
     /// <summary>Shares the cold slot delegate among writer-only version owners in one assembly.</summary>
+    /// <remarks>The nested type is not named <c>VersionWriter</c>: generated System.Version formatters can introduce a
+    /// <c>VersionWriter</c> alias, which a nested type of that name would shadow inside the serializer class.</remarks>
     internal const string WriteOnlyVersionSlot = """
         namespace LuminPack
         {
             public static partial class LuminPackSerializer
             {
-                internal static class VersionWriter
+                internal static class VersionSlotWriter
                 {
                     internal static readonly global::LuminPack.Core.LuminPackVersionSlot Slot = RefuseRead;
 
@@ -633,7 +635,7 @@ internal static partial class BinaryEmitter
 
         if (writes && !reads)
             w.Line("internal static readonly " + VersionCore + "LuminPackVersionMapCache Cache = new " +
-                VersionCore + "LuminPackVersionMapCache(global::LuminPack.LuminPackSerializer.VersionWriter.Slot);");
+                VersionCore + "LuminPackVersionMapCache(global::LuminPack.LuminPackSerializer.VersionSlotWriter.Slot);");
         else
         {
             w.Line("internal static readonly " + VersionCore + "LuminPackVersionMapCache Cache = new " +

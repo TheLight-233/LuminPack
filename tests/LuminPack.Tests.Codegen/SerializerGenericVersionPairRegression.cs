@@ -25,10 +25,16 @@ internal static class SerializerGenericVersionPairRegression
             public T Payload = default!;
         }
 
+        // A System.Version formatter alongside a writer-only version slot used to collide on the VersionWriter alias.
+        [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
+        public sealed class VersionCarrier { public Version? Api; }
+
         public static class Entry
         {
             private delegate int Read<T>(byte[] bytes, ref Bundle<T> value);
             private static byte[] WriteRegistered<T>(T value) => LuminPackSerializer.Serialize(value);
+            private static byte[] WriteVersionCarrier(VersionCarrier value) => LuminPackSerializer.Serialize(value);
+            private static byte[] WriteVersionRoot(Version value) => LuminPackSerializer.Serialize(value);
             private static int ReadRegistered<T>(byte[] bytes, ref T value) =>
                 LuminPackSerializer.Deserialize(bytes.AsSpan(), ref value);
 
@@ -279,9 +285,9 @@ internal static class SerializerGenericVersionPairRegression
         void Verify(CSharpCompilation compilation, bool emitsWriterSlot)
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
-            var shared = output.GetTypeByMetadataName("LuminPack.LuminPackSerializer+VersionWriter");
+            var shared = output.GetTypeByMetadataName("LuminPack.LuminPackSerializer+VersionSlotWriter");
             var trees = driver.GetRunResult().GeneratedTrees;
-            int writers = trees.Count(item => item.ToString().Contains("VersionWriter.Slot", StringComparison.Ordinal));
+            int writers = trees.Count(item => item.ToString().Contains("VersionSlotWriter.Slot", StringComparison.Ordinal));
             int readerSlots = trees.Count(item => item.ToString().Contains("int SlotOf", StringComparison.Ordinal));
             if (emitsWriterSlot ? shared == null || writers < 2 || readerSlots != 0 : shared != null || writers != 0 || readerSlots < 2)
                 throw new InvalidOperationException("The shared version writer slot disagrees with the inferred binary operations.");
