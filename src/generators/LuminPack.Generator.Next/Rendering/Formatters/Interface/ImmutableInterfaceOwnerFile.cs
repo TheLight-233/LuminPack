@@ -364,7 +364,7 @@ internal static partial class ImmutableInterfaceOwnerFile
         {
             c.W.Line("int countPosition = operationState.BeginCollection();");
             c.W.Line("int count = global::LuminPack.Code.LuminPackCollectionAccess.WriteImmutableRawStack(ref operationState, " +
-                source + ", " + (c.Forwarded ? "true" : "false") + ");");
+                source + ", true);");
             c.W.Line("operationState.EndCollection(countPosition, count);");
             c.W.Line("operationState.CheckBuffer();");
         }

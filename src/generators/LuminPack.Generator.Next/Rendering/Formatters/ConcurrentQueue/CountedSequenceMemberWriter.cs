@@ -68,6 +68,7 @@ internal static class CountedSequenceMemberWriter
         {
             string element = BinaryEmitter.RoleName(names, "value");
             body.Add("writer.CheckBuffer();");
+            body.Add("writer.EnsureAdditionalCapacity(1);");
             body.Add("count++;");
             body.Add("var v = item;");
             body.Add("ref readonly bool " + element + " = ref v;");
@@ -76,6 +77,7 @@ internal static class CountedSequenceMemberWriter
         else
         {
             body.Add("writer.CheckBuffer();");
+            body.Add("writer.EnsureAdditionalCapacity(" + w.A("Unsafe") + ".SizeOf<" + member.Scalar + ">());");
             body.Add("count++;");
             body.Add("var v = item;");
             body.Add("writer.Write(in v);");

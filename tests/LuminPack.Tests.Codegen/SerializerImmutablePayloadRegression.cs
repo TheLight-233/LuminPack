@@ -17,6 +17,7 @@ internal static class SerializerImmutablePayloadRegression
         const string Queue = "CreateImmutableQueue";
         const string Traversal = "TryGetImmutableQueueTraversal";
         const string Reversal = "RentImmutableQueueReversal";
+        const string StackWriter = "WriteImmutableRawStack";
         const string Borrow = "TryReadSmallNativeSpan";
         const string JsonHash = "CreateJsonImmutableDictionary";
         const string JsonSorted = "CreateJsonImmutableSortedDictionary";
@@ -25,8 +26,8 @@ internal static class SerializerImmutablePayloadRegression
             .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
-        string[][] omissions = [[], [List], [Dictionary], [Queue], [Traversal], [Reversal], [Borrow],
-            [JsonHash], [JsonSorted], [List, Dictionary, Queue, Traversal, Reversal, Borrow, JsonHash, JsonSorted], []];
+        string[][] omissions = [[], [List], [Dictionary], [Queue], [Traversal], [Reversal], [StackWriter], [Borrow],
+            [JsonHash], [JsonSorted], [List, Dictionary, Queue, Traversal, Reversal, StackWriter, Borrow, JsonHash, JsonSorted], []];
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("ImmutablePayload" + mode,
@@ -53,6 +54,8 @@ internal static class SerializerImmutablePayloadRegression
                         missing.Contains(helper))
                         throw new InvalidOperationException("Incorrect selection of " + helper + " in " + mode);
                 bool traversal = !missing.Contains(Traversal) && !missing.Contains(Reversal);
+                if (all.Contains("." + StackWriter + "(", StringComparison.Ordinal) == missing.Contains(StackWriter))
+                    throw new InvalidOperationException("Stale immutable stack writer in " + mode);
                 if (all.Contains("." + Traversal + "(", StringComparison.Ordinal) != traversal ||
                     all.Contains("." + Reversal + "(", StringComparison.Ordinal) != traversal ||
                     all.Contains("." + Borrow + "<", StringComparison.Ordinal) != (traversal && !missing.Contains(Borrow)))

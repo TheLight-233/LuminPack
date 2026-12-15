@@ -23,8 +23,7 @@ internal static class ImmutableLinearTraversal
         if ((c.RawTreeElements || c.Scalar == "bool") && c.Supports("BoundedImmutableRawStack"))
         {
             w.Line("if (!stack.IsEmpty && !stack.Pop().IsEmpty)");
-            w.Indented(() => w.Line("return " + CoreAccess + ".WriteImmutableRawStack(ref operationState, stack, " +
-                (c.Forwarded ? "true" : "false") + ");"));
+            w.Indented(() => w.Line("return " + CoreAccess + ".WriteImmutableRawStack(ref operationState, stack, true);"));
         }
         w.Line("int count = 0;");
         BinaryObjectWindow.Enumerate(w, c.ObjectWindow, "operationState", "stack", () =>

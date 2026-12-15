@@ -212,7 +212,8 @@ public static partial class LuminPackCollectionAccess
             {
                 T value = items.Current;
                 writer.CheckBuffer();
-                if (checkCapacity)
+                // CheckBuffer can grow owned storage, but a caller span has no spare headroom.
+                if (checkCapacity || writer.Owner is null)
                     writer.EnsureAdditionalCapacity(width);
                 writer.Write(in value);
                 count++;

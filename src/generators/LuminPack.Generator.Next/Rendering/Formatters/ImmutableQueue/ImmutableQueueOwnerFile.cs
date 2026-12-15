@@ -16,7 +16,8 @@ internal static class ImmutableQueueOwnerFile
     /// <returns>The complete source.</returns>
     internal static string Render(SharedFormatterSet set, SequenceOwnerFact fact, GeneratedOperations operations)
     {
-        if (set.FindFormatter(fact.DeclaredType)?.Supports("ImmutableQueueTraversal") != true)
+        var model = set.FindFormatter(fact.DeclaredType);
+        if (model?.Supports("ImmutableQueueTraversal") != true || !model.Supports("ImmutableQueueRawWindow"))
             return ImmutableInterfaceOwnerFile.RenderQueue(set, fact, operations);
 
         using var w = new CodeWriter(set.AvailableAliases);

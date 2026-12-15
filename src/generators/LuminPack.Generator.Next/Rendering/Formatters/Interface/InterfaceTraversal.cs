@@ -34,7 +34,10 @@ internal static class InterfaceTraversal
         body.Add("foreach (var interfaceItem in " + local + ")");
         body.Add("{");
         if (element != "string")
+        {
             body.Add("operationState.CheckBuffer();");
+            body.Add("operationState.EnsureAdditionalCapacity(global::System.Runtime.CompilerServices.Unsafe.SizeOf<" + element + ">());");
+        }
         body.Add("interfaceCount++;");
         body.Add("var interfaceValue = interfaceItem;");
         // A Boolean element writes through a read-only alias, as the legacy element write does.

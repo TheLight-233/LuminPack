@@ -170,6 +170,7 @@ internal sealed partial class EnumerableOwnerContext
             else
             {
                 W.Line("operationState.CheckBuffer();");
+                W.Line("operationState.EnsureAdditionalCapacity(" + Memory + ".SizeOf<" + Scalar + ">());");
                 W.Line("operationState.Write(in " + item + ");");
             }
             return;

@@ -81,13 +81,14 @@ internal static class ImmutableStackOwnerFile
                     w.Close();
                     w.Line("int countPosition = operationState.BeginCollection();");
                     if (set.FindFormatter(sequence)?.Supports("BoundedImmutableRawStack") == true)
-                        w.Line("int count = global::LuminPack.Code.LuminPackCollectionAccess.WriteImmutableRawStack(ref operationState, value, false);");
+                        w.Line("int count = global::LuminPack.Code.LuminPackCollectionAccess.WriteImmutableRawStack(ref operationState, value, true);");
                     else
                     {
                         w.Line("int count = 0;");
                         w.Line("foreach (var item in value)");
                         w.Open();
                         w.Line("operationState.CheckBuffer();");
+                        w.Line("operationState.EnsureAdditionalCapacity(" + memory + ".SizeOf<" + scalar + ">());");
                         w.Line("count++;");
                         w.Line("var v = item;");
                         // A Boolean element writes through a read-only alias, as the legacy element write does.

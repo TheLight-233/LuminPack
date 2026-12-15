@@ -346,6 +346,9 @@ internal static partial class SerializerIssueRegression
                     var nullable = new[] { new OptionalPoint { X = 1 }, null, new OptionalPoint { Y = -1 } };
                     if (!LuminPackSerializer.Serialize(nullable).SequenceEqual(LuminPackSerializer.Serialize(new Stack<OptionalPoint>(nullable))))
                         throw new Exception("Nullable stack record order changed.");
+                    var immutable = System.Collections.Immutable.ImmutableQueue.Create(1, 7, -11);
+                    if (!LuminPackSerializer.Serialize(new[] { 1, 7, -11 }).SequenceEqual(LuminPackSerializer.Serialize(immutable)))
+                        throw new Exception("Incorrect raw queue bytes without cursor helpers.");
                     var observed = new ObservedPoint();
                     LuminPackSerializer.Serialize(new List<ObservedPoint> { observed, null, observed });
                     if (observed.Number != 2)

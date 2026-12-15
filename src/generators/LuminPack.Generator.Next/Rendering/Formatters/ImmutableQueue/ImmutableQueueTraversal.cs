@@ -29,6 +29,7 @@ internal static class ImmutableQueueTraversal
         body.Add("{");
         body.Add("var v = node.Peek();");
         body.Add("operationState.CheckBuffer();");
+        body.Add("operationState.EnsureAdditionalCapacity(" + w.A("Unsafe") + ".SizeOf<" + element + ">());");
         body.Add("count++;");
         body.Add(boolean
             ? "ref readonly bool " + firstAlias + " = ref v;"
@@ -48,6 +49,7 @@ internal static class ImmutableQueueTraversal
         body.Add("{");
         body.Add("var v2 = node.Peek();");
         body.Add("operationState.CheckBuffer();");
+        body.Add("operationState.EnsureAdditionalCapacity(" + w.A("Unsafe") + ".SizeOf<" + element + ">());");
         body.Add("count++;");
         body.Add(boolean
             ? "ref readonly bool " + secondAlias + " = ref v2;"
@@ -66,6 +68,7 @@ internal static class ImmutableQueueTraversal
         body.Add("foreach (var item3 in " + local + ")");
         body.Add("{");
         body.Add("operationState.CheckBuffer();");
+        body.Add("operationState.EnsureAdditionalCapacity(" + w.A("Unsafe") + ".SizeOf<" + element + ">());");
         body.Add("count2++;");
         body.Add("var v3 = item3;");
         body.Add(boolean
@@ -96,6 +99,7 @@ internal static class ImmutableQueueTraversal
         body.Add("foreach (var item5 in reversed)");
         body.Add("{");
         body.Add("writer2.CheckBuffer();");
+        body.Add("writer2.EnsureAdditionalCapacity(" + w.A("Unsafe") + ".SizeOf<" + element + ">());");
         body.Add("var v5 = item5;");
         body.Add(boolean
             ? "ref readonly bool " + checkedAlias + " = ref v5;"

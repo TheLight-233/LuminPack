@@ -1,0 +1,112 @@
+#if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
+using System.Collections.Immutable;
+using LuminPack;
+using LuminPack.Attribute;
+using LuminPack.Code;
+using LuminPack.Core;
+using Xunit;
+
+namespace LuminPackUnitTest;
+
+/// <summary>Verifies stack links and queue reversals at exact and split output limits.</summary>
+public sealed partial class ImmutableLinearWindowTest
+{
+    /// <summary>Rejects every incomplete element without touching the next slice.</summary>
+    [Fact]
+    public void RawStackHelperChecksCallerSpanEvenWithDefaultCapacityPolicy()
+    {
+        var stack = ImmutableStack.Create(11, 22, 33);
+        var wire = stack.SelectMany(value => BitConverter.GetBytes(value)).ToArray();
+        foreach (bool check in new[] { true, false })
+        {
+            Verify(wire, (ref LuminPackWriter writer) =>
+                Assert.Equal(3, LuminPackCollectionAccess.WriteImmutableRawStack(ref writer, stack, check)));
+        }
+    }
+
+    /// <summary>Checks the count, ordered stacks and uncached back-stack lease on generated owners.</summary>
+    [Fact]
+    public void QueueAndStackWritersStayWithinTheCallerSpan()
+    {
+        int[] input = [7, -11, int.MaxValue, 37, -1, 0, 17];
+        var expected = BitConverter.GetBytes(input.Length).Concat(input.SelectMany(value => BitConverter.GetBytes(value))).ToArray();
+        var stack = ImmutableStack.CreateRange(Enumerable.Reverse(input));
+        IImmutableStack<int> stackView = stack;
+        Verify(expected, (ref LuminPackWriter writer) => LuminPackSerializer.Serialize(ref writer, in stack));
+        Verify(expected, (ref LuminPackWriter writer) => LuminPackSerializer.Serialize(ref writer, in stackView));
+
+        var queue = ImmutableQueue<int>.Empty;
+        foreach (var item in input)
+            queue = queue.Enqueue(item);
+        IImmutableQueue<int> queueView = queue;
+        var supported = LuminPackCollectionAccess.TryGetImmutableQueueTraversal(queue, out _, out _, out bool reversed);
+        Verify(expected, (ref LuminPackWriter writer) => LuminPackSerializer.Serialize(ref writer, in queue));
+        Verify(expected, (ref LuminPackWriter writer) => LuminPackSerializer.Serialize(ref writer, in queueView));
+        if (supported && reversed)
+        {
+            Assert.True(LuminPackCollectionAccess.TryGetImmutableQueueTraversal(queue, out _, out _, out reversed));
+            Assert.True(reversed);
+        }
+        Assert.Equal(input, queue.ToArray());
+        Verify(expected, (ref LuminPackWriter writer) => LuminPackSerializer.Serialize(ref writer, in queue));
+        Verify(expected, (ref LuminPackWriter writer) => LuminPackSerializer.Serialize(ref writer, in queueView));
+    }
+
+    /// <summary>Checks Boolean aliases, scalar member writes and the final cursor in a containing record.</summary>
+    [Fact]
+    public void NestedQueuesAndStacksRespectTheOuterWindow()
+    {
+        var payload = new WindowPayload
+        {
+            Flags = ImmutableQueue<bool>.Empty.Enqueue(true).Enqueue(false).Enqueue(true),
+            Values = ImmutableStack.Create(17L, -3L),
+        };
+        byte[] wire = [2, 3, 0, 0, 0, 1, 0, 1, 2, 0, 0, 0, .. BitConverter.GetBytes(-3L), .. BitConverter.GetBytes(17L)];
+        Verify(wire, (ref LuminPackWriter writer) =>
+        {
+            // The outer object owns one fixed marker before either dynamic collection begins.
+            writer.EnsureAdditionalCapacity(1);
+            LuminPackSerializer.Serialize(ref writer, in payload);
+        });
+    }
+
+    /// <summary>Supplies both counted member shapes without a known total byte width.</summary>
+    [LuminPackable]
+    public sealed partial class WindowPayload
+    {
+        public ImmutableQueue<bool> Flags = ImmutableQueue<bool>.Empty;
+        public ImmutableStack<long> Values = ImmutableStack<long>.Empty;
+    }
+
+    private delegate void Write(ref LuminPackWriter writer);
+
+    /// <summary>Checks all strict prefixes, exact fit and a window with spare capacity.</summary>
+    /// <param name="wire">The full record including any header.</param>
+    /// <param name="write">The tested writer.</param>
+    private static void Verify(byte[] wire, Write write)
+    {
+        for (int length = 0; length <= wire.Length + 2; length++)
+        {
+            byte[] bytes = Enumerable.Repeat((byte)0xBD, wire.Length + 16).ToArray();
+            if (length < wire.Length)
+                Assert.StartsWith("Span out of range", Assert.ThrowsAny<Exception>(Run).Message);
+            else
+            {
+                Run();
+                Assert.True(bytes.AsSpan(5, wire.Length).SequenceEqual(wire));
+            }
+            Assert.False(bytes.AsSpan(0, 5).ContainsAnyExcept((byte)0xBD));
+            Assert.False(bytes.AsSpan(5 + Math.Min(length, wire.Length)).ContainsAnyExcept((byte)0xBD));
+
+            void Run()
+            {
+                var destination = bytes.AsSpan(5, length);
+                var writer = new LuminPackWriter(ref destination);
+                write(ref writer);
+                if (length >= wire.Length)
+                    Assert.Equal(wire.Length, writer.Position);
+            }
+        }
+    }
+}
+#endif
