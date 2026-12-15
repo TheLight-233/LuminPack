@@ -351,6 +351,10 @@ internal static class FormatterCapabilities
             }
         }
 
+        if (SequenceInterface(definition) || definition is "System.Collections.Generic.Queue" or "System.Collections.Generic.Stack" or
+            "System.Collections.Generic.LinkedList" or "System.Collections.Generic.HashSet" or "System.Collections.Generic.ISet" or
+            "System.Collections.Generic.IReadOnlySet")
+            CaptureIntegerRunReader(compilation, named.TypeArguments[0], result);
         if (SequenceInterface(definition))
         {
             if (FormatterRuntimeTraits.HasJsonArrayCapacityHint(compilation))
@@ -797,6 +801,15 @@ internal static class FormatterCapabilities
         if (element.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 &&
             FormatterRuntimeTraits.HasReadOnlySpanWriter(compilation, "LuminPackJsonWriter", "WriteIntegerRun", element, withCaptureOrder: true))
             result.Add("JsonIntegerRun");
+        CaptureIntegerRunReader(compilation, element, result);
+    }
+
+    /// <summary>Checks the scalar input contract before enabling a complete integer array read.</summary>
+    /// <param name="compilation">The consumer metadata.</param>
+    /// <param name="element">The element symbol.</param>
+    /// <param name="result">The detected operations.</param>
+    private static void CaptureIntegerRunReader(Compilation compilation, ITypeSymbol element, List<string> result)
+    {
         if (element.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_UInt32 or
             SpecialType.System_UInt64 or SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Byte or SpecialType.System_SByte &&
             FormatterRuntimeTraits.HasJsonIntegerRunReader(compilation))

@@ -302,6 +302,25 @@ public static partial class LuminTreeStorage
         if ((typeof(T) != typeof(int) && typeof(T) != typeof(long)) || !CanRebuildSortedSet(set) || !retain && set.Count != 0)
             return false;
 
+#if NET8_0_OR_GREATER
+        if (reader.TryRentIntegerArray<TOptions, T>(out var run, out int length))
+        {
+            try
+            {
+                var nodes = retain ? ClearSortedSet(set, length) : default;
+                if (!TryRefillSortedSet(set, run, length, nodes))
+                {
+                    for (int index = 0; index < length; index++)
+                        set.Add(run[index]);
+                }
+                return true;
+            }
+            finally
+            {
+                ArrayPool<T>.Shared.Return(run);
+            }
+        }
+#endif
         int capacity = retain ? set.Count : reader.GetArrayLengthHint<TOptions>();
         if (capacity < 16)
             return false;

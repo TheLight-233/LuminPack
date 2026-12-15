@@ -1,3 +1,4 @@
+using System;
 using LuminPack.SourceGenerator.Next.Rendering.Emitters;
 
 namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
@@ -25,12 +26,16 @@ internal static class JsonIntegerRunReader
     {
         if (!Supports(set, collection, scalar))
             return;
-        w.Line("if (reader.TryRentIntegerArray<TLuminProfile, " + scalar + ">(out var runBuffer, out int runCount))");
-        w.Open();
-        w.Line("try");
-        w.Open();
-        if (shape != ContiguousShape.List)
-            w.Line("var run = new global::System.ReadOnlySpan<" + scalar + ">(runBuffer, 0, runCount);");
+        Lease(w, scalar, () => Publish(w, collection, scalar, shape));
+    }
+
+    /// <summary>Publishes an ordinary contiguous collection from the validated lease.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="collection">The closed collection type.</param>
+    /// <param name="scalar">The element spelling.</param>
+    /// <param name="shape">The destination storage contract.</param>
+    private static void Publish(CodeWriter w, string collection, string scalar, ContiguousShape shape)
+    {
         switch (shape)
         {
             case ContiguousShape.Array:
@@ -47,10 +52,7 @@ internal static class JsonIntegerRunReader
             case ContiguousShape.List:
                 w.Line("if (value is null || value.GetType() != typeof(" + collection + "))");
                 w.Indented(() => w.Line("value = new " + collection + "(runCount);"));
-                w.Line("int shared = global::System.Math.Min(value.Count, runCount);");
-                w.Line("for (int i = 0; i < shared; i++) value[i] = runBuffer[i];");
-                w.Line("for (int i = shared; i < runCount; i++) value.Add(runBuffer[i]);");
-                w.Line("if (runCount < value.Count) value.RemoveRange(runCount, value.Count - runCount);");
+                w.Line("run.CopyTo(global::LuminPack.Code.LuminPackMarshal.GetListSpan(value, runCount));");
                 break;
             case ContiguousShape.Memory:
                 w.Line("if (global::LuminPack.Code.LuminPackMarshal.TryGetExactArray(value, out var runStorage, out var offset, out var size) && size == runCount)");
@@ -69,6 +71,22 @@ internal static class JsonIntegerRunReader
                 w.Line("value = new " + collection + "(run.ToArray());");
                 break;
         }
+    }
+
+    /// <summary>Emits the staged array and its unconditional return on success or failure.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="scalar">The exact element spelling.</param>
+    /// <param name="publish">Emits publication of the checked elements.</param>
+    /// <param name="guard">A runtime restriction to check before consuming the input.</param>
+    /// <param name="profile">The profile parameter in the generated reader.</param>
+    internal static void Lease(CodeWriter w, string scalar, Action publish, string guard = "", string profile = "TLuminProfile")
+    {
+        w.Line("if (" + guard + "reader.TryRentIntegerArray<" + profile + ", " + scalar + ">(out var runBuffer, out int runCount))");
+        w.Open();
+        w.Line("try");
+        w.Open();
+        w.Line("var run = new global::System.ReadOnlySpan<" + scalar + ">(runBuffer, 0, runCount);");
+        publish();
         w.Line("return;");
         w.Close();
         w.Line("finally");

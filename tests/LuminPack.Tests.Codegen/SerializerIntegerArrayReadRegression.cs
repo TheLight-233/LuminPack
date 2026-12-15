@@ -37,7 +37,7 @@ internal static class SerializerIntegerArrayReadRegression
                     throw new InvalidOperationException("Stale integer run capability in " + mode);
                 string all = string.Join("\n", generated);
                 int calls = all.Split(".TryRentIntegerArray<", StringSplitOptions.None).Length - 1;
-                if (intact ? calls < 8 : calls != 0)
+                if (intact ? calls < 15 : calls != 0)
                     throw new InvalidOperationException("Incorrect integer run selection in " + mode + " for intact=" + intact + " with " + calls + " calls.");
                 if (!all.Contains("CountArrayElements<", StringComparison.Ordinal))
                     throw new InvalidOperationException("Missing array fallback in " + mode);
@@ -64,7 +64,9 @@ internal static class SerializerIntegerArrayReadRegression
         {
             public static void Read(string json, ref int[] numbers, ref long[,] rectangle, ref List<ushort> list,
                 ref Memory<short> memory, ref ReadOnlyMemory<uint> readOnly, ref ReadOnlySequence<ulong> sequence,
-                ref ArraySegment<byte> segment, ref ImmutableArray<sbyte> immutable, ref short[] other, ref uint[] shared)
+                ref ArraySegment<byte> segment, ref ImmutableArray<sbyte> immutable, ref short[] other, ref uint[] shared,
+                ref IList<long> mutable, ref IReadOnlyList<int> view, ref ISet<int> distinct, ref HashSet<short> set,
+                ref Queue<int> queue, ref Stack<int> stack, ref LinkedList<ushort> linked)
             {
                 LuminPackSerializer.DeserializeJson(json, ref numbers);
                 LuminPackSerializer.DeserializeJson(json, ref rectangle);
@@ -76,6 +78,13 @@ internal static class SerializerIntegerArrayReadRegression
                 LuminPackSerializer.DeserializeJson(json, ref immutable);
                 LuminPackSerializer.DeserializeJson(json, ref other);
                 LuminPackSerializer.DeserializeJson(json, ref shared);
+                LuminPackSerializer.DeserializeJson(json, ref mutable);
+                LuminPackSerializer.DeserializeJson(json, ref view);
+                LuminPackSerializer.DeserializeJson(json, ref distinct);
+                LuminPackSerializer.DeserializeJson(json, ref set);
+                LuminPackSerializer.DeserializeJson(json, ref queue);
+                LuminPackSerializer.DeserializeJson(json, ref stack);
+                LuminPackSerializer.DeserializeJson(json, ref linked);
             }
         }
         """;

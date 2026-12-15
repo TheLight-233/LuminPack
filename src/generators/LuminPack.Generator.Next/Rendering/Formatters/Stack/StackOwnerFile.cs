@@ -425,6 +425,14 @@ internal static class StackOwnerFile
                     w.Blank();
                     w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
                     w.Blank();
+                    if (contract?.Supports("RestoreStackFromTop") == true && JsonIntegerRunReader.Supports(set, sequence, scalar))
+                    {
+                        JsonIntegerRunReader.Lease(w, scalar, () =>
+                        {
+                            w.Line("value = new " + sequence + "(runCount);");
+                            w.Line("global::LuminPack.Code.LuminPackCollectionAccess.RestoreStackFromTop(value, run);");
+                        });
+                    }
                     StackJsonStaging.Emit(w, sequence, scalar, elementOwner, jsonReader, clear: false,
                         bulkRestore: contract?.Supports("RestoreStackFromTop") == true);
                     w.Close();
