@@ -18,6 +18,8 @@ internal static class SerializerBclJsonRunRegression
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         var missingVersion = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.ReadVersion"));
+        var missingBits = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadBitArray"));
+        var missingWrite = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonWriter.WriteBitArrayItems"));
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("BclJson" + mode + Guid.NewGuid().ToString("N"),
@@ -25,7 +27,7 @@ internal static class SerializerBclJsonRunRegression
                 references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true,
                     optimizationLevel: OptimizationLevel.Release));
             GeneratorDriver driver = Create();
-            foreach (var reference in new[] { original, missingVersion, original })
+            foreach (var reference in new[] { original, missingVersion, missingBits, missingWrite, original })
             {
                 var input = reference == original ? current : current.ReplaceReference(original, reference);
                 driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
@@ -40,6 +42,9 @@ internal static class SerializerBclJsonRunRegression
                 string all = string.Join("\n", generated);
                 if (all.Contains("reader.ReadVersion<", StringComparison.Ordinal) != (reference != missingVersion))
                     throw new InvalidOperationException("Incorrect version member selection in " + mode);
+                if (all.Contains("reader.TryReadBitArray<", StringComparison.Ordinal) != (reference != missingBits) ||
+                    all.Contains("writer.WriteBitArrayItems<", StringComparison.Ordinal) != (reference != missingWrite))
+                    throw new InvalidOperationException("Incorrect bit array operation in " + mode);
                 if (reference == original)
                     Assembly.Load(image.ToArray()).GetType("BclEntry")!.GetMethod("Check")!.Invoke(null, null);
             }
@@ -55,6 +60,7 @@ internal static class SerializerBclJsonRunRegression
     private const string Source = """
         using System;
         using System.Text;
+        using System.Collections;
         using LuminPack;
         using LuminPack.Attribute;
         using LuminPack.Option;
@@ -70,6 +76,14 @@ internal static class SerializerBclJsonRunRegression
         {
             public static void Check()
             {
+                var bits = new BitArray(33, true);
+                bits[4] = false;
+                string flags = LuminPackSerializer.SerializeJson(bits);
+                var priorBits = bits;
+                LuminPackSerializer.DeserializeJson(flags, ref bits);
+                if (ReferenceEquals(bits, priorBits) || bits.Length != 33 || bits[4] || !bits[32] || flags != LuminPackSerializer.SerializeJson(bits))
+                    throw new Exception("Bit array JSON round trip changed.");
+
                 var version = new Version(int.MaxValue, int.MaxValue, int.MaxValue, int.MaxValue);
                 var graph = new BclGraph { Value = version, Items = new[] { version, new Version(1, 2) } };
                 var prior = graph;

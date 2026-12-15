@@ -118,15 +118,20 @@ internal static class BitArrayOwnerFile
         w.Close();
         w.Blank();
         w.Line("writer.WriteArrayStart<" + context.Profile + ">();");
-        w.Line("if (value.Count != 0)");
-        w.Open();
-        w.Line("int index = 0;");
-        w.Line("do");
-        w.Open();
-        w.Line("writer.Write<" + context.Profile + ">(value[index]);");
-        w.Close();
-        w.Line("while (++index < value.Count);");
-        w.Close();
+        if (context.Supports("CanWriteJsonBits"))
+            w.Line("writer.WriteBitArrayItems<" + context.Profile + ">(value);");
+        else
+        {
+            w.Line("if (value.Count != 0)");
+            w.Open();
+            w.Line("int index = 0;");
+            w.Line("do");
+            w.Open();
+            w.Line("writer.Write<" + context.Profile + ">(value[index]);");
+            w.Close();
+            w.Line("while (++index < value.Count);");
+            w.Close();
+        }
         w.Line("writer.WriteArrayEnd<" + context.Profile + ">();");
     }
 
@@ -142,6 +147,14 @@ internal static class BitArrayOwnerFile
         w.Close();
         w.Blank();
         w.Line("reader.TryConsumeArrayStart<" + context.Profile + ">();");
+        if (context.Supports("CanReadJsonBits"))
+        {
+            w.Line("if (reader.TryReadBitArray<" + context.Profile + ">(out var bits))");
+            w.Open();
+            w.Line("value = bits;");
+            w.Line("return;");
+            w.Close();
+        }
         w.Line("int count = reader.CountArrayElements<" + context.Profile + ">();");
         w.Line("value = new global::System.Collections.BitArray(count);");
         w.Line("if (count != 0)");

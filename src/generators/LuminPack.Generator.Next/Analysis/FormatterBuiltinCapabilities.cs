@@ -228,6 +228,17 @@ internal static class FormatterBuiltinCapabilities
 
         if (display == "global::System.Collections.BitArray")
         {
+            if (compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader")?.GetMembers("TryReadBitArray").OfType<IMethodSymbol>()
+                .Any(method => !method.IsStatic && method.Arity == 1 && method.DeclaredAccessibility == Accessibility.Public &&
+                    method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.Out &&
+                    SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, type) &&
+                    method.ReturnType.SpecialType == SpecialType.System_Boolean) == true)
+                result.Add("CanReadJsonBits");
+            if (compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonWriter")?.GetMembers("WriteBitArrayItems").OfType<IMethodSymbol>()
+                .Any(method => !method.IsStatic && method.Arity == 1 && method.DeclaredAccessibility == Accessibility.Public &&
+                    method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None &&
+                    SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, type) && method.ReturnsVoid) == true)
+                result.Add("CanWriteJsonBits");
             if (FormatterRuntimeTraits.CanWriteBitArrayPayload(compilation))
                 result.Add("CanWriteBitArrayPayload");
             if (FormatterRuntimeTraits.CanCreateBitArrayPayload(compilation))
