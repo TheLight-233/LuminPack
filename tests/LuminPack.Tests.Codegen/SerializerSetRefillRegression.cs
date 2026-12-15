@@ -16,7 +16,8 @@ internal static class SerializerSetRefillRegression
             .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
-        string[] helpers = ["TryRefillStringSet", "TryReadJsonStringSet"];
+        string[] helpers = ["TryRefillStringSet", "TryReadJsonStringSet", "ClearSortedSet", "TryRefillSortedSet",
+            "ClearSortedDictionary", "RefillSortedDictionary", "TryCopyTo"];
         var variants = helpers.Select(name => MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, name))).ToArray();
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -37,9 +38,16 @@ internal static class SerializerSetRefillRegression
                 if (!generated.SequenceEqual(Sources(Create().RunGenerators(input))))
                     throw new InvalidOperationException("Stale set refill capability in " + mode);
                 string all = string.Join("\n", generated);
-                for (int i = 0; i < helpers.Length; i++)
+                for (int i = 0; i < 2; i++)
                     if (all.Contains("." + helpers[i] + "<", StringComparison.Ordinal) != (missing != i))
                         throw new InvalidOperationException("Incorrect selection of " + helpers[i] + " in " + mode);
+                string removed = (uint)missing < (uint)helpers.Length ? helpers[missing] : "";
+                bool reuseSet = removed is not ("ClearSortedSet" or "TryRefillSortedSet" or "TryCopyTo");
+                bool reuseMap = removed is not ("ClearSortedDictionary" or "RefillSortedDictionary" or "TryCopyTo");
+                if (all.Contains(".TryRefillSortedSet(", StringComparison.Ordinal) != reuseSet ||
+                    all.Contains(".RefillSortedDictionary(", StringComparison.Ordinal) != reuseMap ||
+                    all.Contains("retained.TryCopyTo(", StringComparison.Ordinal) != (reuseSet || reuseMap))
+                    throw new InvalidOperationException("Incomplete sorted tree contract in " + mode + " without " + removed);
             }
         }
         Console.WriteLine("Verified set refill and independent runtime helper changes in four tiers.");
@@ -68,6 +76,19 @@ internal static class SerializerSetRefillRegression
                 LuminPackSerializer.DeserializeJson(json, ref mutable);
                 LuminPackSerializer.DeserializeJson(json, ref readOnly);
                 LuminPackSerializer.DeserializeJson(json, ref numbers);
+            }
+
+            public static void Trees(byte[] bytes, string json, ref SortedSet<int> numbers, ref SortedSet<string> words,
+                ref SortedDictionary<string, int> map, ref SortedDictionary<long, string> other)
+            {
+                LuminPackSerializer.Deserialize(bytes, ref numbers);
+                LuminPackSerializer.Deserialize(bytes, ref words);
+                LuminPackSerializer.Deserialize(bytes, ref map);
+                LuminPackSerializer.Deserialize(bytes, ref other);
+                LuminPackSerializer.DeserializeJson(json, ref numbers);
+                LuminPackSerializer.DeserializeJson(json, ref words);
+                LuminPackSerializer.DeserializeJson(json, ref map);
+                LuminPackSerializer.DeserializeJson(json, ref other);
             }
         }
         """;

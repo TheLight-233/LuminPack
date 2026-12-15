@@ -394,7 +394,9 @@ internal sealed partial class EnumerableOwnerContext
     /// <param name="rawBlock">Whether to enable raw block for this operation.</param>
     /// <param name="outline">Whether a faster read already expands the element operation in the caller.</param>
     /// <param name="fill">An optional checked decoder for the rented block.</param>
-    internal void PooledRead(Action consume, Action? onReadFailure = null, bool rawBlock = false, bool outline = false, Action? fill = null)
+    /// <param name="readPrefix">An optional existing string prefix that advances completed after each successful item.</param>
+    internal void PooledRead(Action consume, Action? onReadFailure = null, bool rawBlock = false, bool outline = false, Action? fill = null,
+        Action? readPrefix = null)
     {
         if (outline)
         {
@@ -433,6 +435,12 @@ internal sealed partial class EnumerableOwnerContext
             W.Line("if (length != 0)");
             W.Open();
             W.Line("ref var firstItem = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(pooled);");
+            if (readPrefix != null)
+            {
+                readPrefix();
+                W.Line("if (completed < length)");
+                W.Open();
+            }
             W.Line("do");
             W.Open();
             W.Line(Scalar + " current = default!;");
@@ -440,6 +448,8 @@ internal sealed partial class EnumerableOwnerContext
             W.Line(Memory + ".Add(ref firstItem, (nint)(uint)completed) = current;");
             W.Close();
             W.Line("while (++completed < length);");
+            if (readPrefix != null)
+                W.Close();
             W.Close();
             W.Close();
             W.Line("catch (global::System.Exception error)");

@@ -393,6 +393,10 @@ internal static class FormatterCapabilities
                     takesCount: true, nullableElement: true))
                 result.Add("ReadNullableHashSetRaw");
         }
+        if (definition is "System.Collections.Generic.SortedSet" or "System.Collections.Generic.SortedDictionary" &&
+            modern && !unity && (CallbackFree(named.TypeArguments[0]) || named.TypeArguments[0].SpecialType == SpecialType.System_String) &&
+            FormatterOrderedCollectionTraits.HasSortedRefill(compilation, named))
+            result.Add("RetainSortedNodes");
         if (definition == "System.Collections.Generic.SortedSet")
         {
             var element = named.TypeArguments[0];

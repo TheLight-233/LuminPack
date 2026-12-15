@@ -731,7 +731,18 @@ public static partial class LuminTreeStorage
     /// <param name="count">The valid element count.</param>
     /// <returns>Whether direct construction succeeded; false leaves the set empty for original Add semantics.</returns>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public static bool TryRebuildSortedSet<T>(SortedSet<T> set, T[] items, int count)
+    public static bool TryRebuildSortedSet<T>(SortedSet<T> set, T[] items, int count) =>
+        TryRefillSortedSet(set, items, count, default);
+
+    /// <summary>Publishes ordered set entries with optional storage from a prior clear.</summary>
+    /// <typeparam name="T">The element type.</typeparam>
+    /// <param name="set">The destination set.</param>
+    /// <param name="items">The staged values.</param>
+    /// <param name="count">The number of items to publish.</param>
+    /// <param name="prior">The nodes captured during clearing.</param>
+    /// <returns>Whether ordered publication succeeded.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static bool TryRefillSortedSet<T>(SortedSet<T> set, T[] items, int count, SortedRefill prior)
     {
         if ((uint)count > (uint)items.Length)
             LuminPackExceptionHelper.ThrowSpanOutOfRange(count);
@@ -741,7 +752,8 @@ public static partial class LuminTreeStorage
             return true;
         if (count > 1 && !IsStrictlyAscending(items, count))
             return false;
-        PublishOrderedSortedSet(set, items, count);
+        if (!prior.Present || !prior.TryRestore(set, items, count, count))
+            PublishOrderedSortedSet(set, items, count);
         return true;
     }
 
@@ -806,14 +818,6 @@ public static partial class LuminTreeStorage
             LuminPackExceptionHelper.ThrowSpanOutOfRange(count);
         return DefaultOrdering<T>.CallbackFree && CanLinkOrderedSet(items, count) && IsStrictlyAscending(items, count)
             ? BclTrees.ImmutableSortedSet<T>.Build(items, count) : null;
-    }
-
-    /// <summary>Allows enums and non-generic comparable CoreLib values whose comparison cannot invoke user code.</summary>
-    /// <typeparam name="T">The closed element type.</typeparam>
-    private static class DefaultOrdering<T>
-    {
-        internal static readonly bool CallbackFree = typeof(T).IsEnum || typeof(T).IsValueType && !typeof(T).IsGenericType &&
-            typeof(T).Assembly == typeof(object).Assembly && typeof(IComparable<T>).IsAssignableFrom(typeof(T));
     }
 
     /// <summary>Links a completed JSON string set in strictly ascending default comparer order.</summary>
@@ -902,6 +906,15 @@ public static partial class LuminTreeStorage
         if (typeof(T) == typeof(string))
         {
             var strings = (string[])(object)items;
+            var culture = CultureInfo.CurrentCulture;
+            if (culture.GetType() == typeof(CultureInfo))
+            {
+                var comparison = culture.CompareInfo;
+                for (int i = 1; i < count; i++)
+                    if (comparison.Compare(strings[i - 1], strings[i]) >= 0)
+                        return false;
+                return ReferenceEquals(culture, CultureInfo.CurrentCulture);
+            }
             for (int i = 1; i < count; i++)
                 if (string.Compare(strings[i - 1], strings[i], StringComparison.CurrentCulture) >= 0)
                     return false;
@@ -977,12 +990,27 @@ public static partial class LuminTreeStorage
     /// <param name="count">The number of pairs.</param>
     /// <remarks>Strictly ascending keys link the red-black tree that the sorted-array construction of <see cref="SortedSet{T}"/>
     /// builds; any other input is added pair by pair, which throws for duplicate keys as before.</remarks>
-    public static void FillSortedDictionary<TKey, TValue>(SortedDictionary<TKey, TValue> dictionary, KeyValuePair<TKey, TValue>[] pairs, int count) where TKey : notnull
+    public static void FillSortedDictionary<TKey, TValue>(SortedDictionary<TKey, TValue> dictionary, KeyValuePair<TKey, TValue>[] pairs, int count)
+        where TKey : notnull => RefillSortedDictionary(dictionary, pairs, count, default);
+
+    /// <summary>Publishes staged pairs into a cleared dictionary with optional retained tree storage.</summary>
+    /// <typeparam name="TKey">The key type.</typeparam>
+    /// <typeparam name="TValue">The value type.</typeparam>
+    /// <param name="dictionary">The destination dictionary.</param>
+    /// <param name="pairs">The complete staged pairs.</param>
+    /// <param name="count">The number of pairs to publish.</param>
+    /// <param name="prior">The nodes captured during clearing.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static void RefillSortedDictionary<TKey, TValue>(SortedDictionary<TKey, TValue> dictionary,
+        KeyValuePair<TKey, TValue>[] pairs, int count, SortedRefill prior) where TKey : notnull
     {
+        if ((uint)count > (uint)pairs.Length)
+            LuminPackExceptionHelper.ThrowSpanOutOfRange(count);
         if (count > 1 && dictionary.GetType() == typeof(SortedDictionary<TKey, TValue>) && dictionary.Count == 0 &&
             ReferenceEquals(dictionary.Comparer, Comparer<TKey>.Default) && SortedDictionaryLayout<TKey, TValue>.Available && IsStrictlyAscending(pairs, count))
         {
-            LinkSortedDictionary(dictionary, pairs, count);
+            if (!prior.Present || !prior.TryRestore(Field<object>(dictionary, SortedDictionaryLayout<TKey, TValue>.Set), pairs, count, 2))
+                LinkSortedDictionary(dictionary, pairs, count);
             return;
         }
         for (int i = 0; i < count; i++)
@@ -1328,6 +1356,15 @@ public static partial class LuminTreeStorage
         if (typeof(TKey) == typeof(string))
         {
             var entries = (KeyValuePair<string, TValue>[])(object)pairs;
+            var culture = CultureInfo.CurrentCulture;
+            if (culture.GetType() == typeof(CultureInfo))
+            {
+                var comparison = culture.CompareInfo;
+                for (int i = 1; i < count; i++)
+                    if (comparison.Compare(entries[i - 1].Key, entries[i].Key) >= 0)
+                        return false;
+                return ReferenceEquals(culture, CultureInfo.CurrentCulture);
+            }
             // A later null key cannot follow an earlier key in strictly ascending string order.
             for (int i = 1; i < count; i++)
                 if (string.Compare(entries[i - 1].Key, entries[i].Key, StringComparison.CurrentCulture) >= 0)

@@ -7,6 +7,46 @@ namespace LuminPack.SourceGenerator.Next.Analysis;
 /// <summary>Identifies optional ordered collection kernels exposed by the referenced Core.</summary>
 internal static class FormatterOrderedCollectionTraits
 {
+    /// <summary>Checks both halves of a retained sorted tree refill and its typed snapshot operation.</summary>
+    /// <param name="compilation">The current consumer metadata.</param>
+    /// <param name="collection">The closed set or dictionary type.</param>
+    /// <returns>Whether the complete storage contract is present.</returns>
+    internal static bool HasSortedRefill(Compilation compilation, INamedTypeSymbol collection)
+    {
+        bool dictionary = collection.Arity == 2;
+        var tree = compilation.GetTypeByMetadataName("LuminPack.Utility.LuminTreeStorage");
+        var refill = compilation.GetTypeByMetadataName("LuminPack.Utility.LuminTreeStorage+SortedRefill");
+        var pair = compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2");
+        if (tree is not { IsStatic: true, DeclaredAccessibility: Accessibility.Public } ||
+            refill is not { IsRefLikeType: true, Arity: 0, DeclaredAccessibility: Accessibility.Public } || dictionary && pair is null)
+            return false;
+        return tree.GetMembers(dictionary ? "ClearSortedDictionary" : "ClearSortedSet").OfType<IMethodSymbol>()
+                .Any(m => Matches(m, 2) && Same(m.ReturnType, refill) && m.Parameters[1].Type.SpecialType == SpecialType.System_Int32) &&
+            tree.GetMembers(dictionary ? "RefillSortedDictionary" : "TryRefillSortedSet").OfType<IMethodSymbol>()
+                .Any(m => Matches(m, 4) && m.ReturnType.SpecialType == (dictionary ? SpecialType.System_Void : SpecialType.System_Boolean) &&
+                    m.Parameters[1].Type is IArrayTypeSymbol { IsSZArray: true } array &&
+                    Same(array.ElementType, dictionary ? pair!.Construct(m.TypeParameters[0], m.TypeParameters[1]) : m.TypeParameters[0]) &&
+                    m.Parameters[2].Type.SpecialType == SpecialType.System_Int32 && Same(m.Parameters[3].Type, refill)) &&
+            refill.GetMembers("TryCopyTo").OfType<IMethodSymbol>().Any(m =>
+                m is { IsStatic: false, DeclaredAccessibility: Accessibility.Public, Arity: 1, RefKind: RefKind.None,
+                    ReturnType.SpecialType: SpecialType.System_Boolean, Parameters.Length: 2 } && Open(m.TypeParameters[0], false) &&
+                m.Parameters[0].RefKind == RefKind.None && m.Parameters[0].Type is IArrayTypeSymbol { IsSZArray: true } copy &&
+                Same(copy.ElementType, m.TypeParameters[0]) && m.Parameters[1].RefKind == RefKind.None &&
+                m.Parameters[1].Type.SpecialType == SpecialType.System_Int32);
+
+        bool Matches(IMethodSymbol method, int length) =>
+            method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, RefKind: RefKind.None } &&
+            method.Arity == collection.Arity && method.Parameters.Length == length && method.Parameters.All(p => p.RefKind == RefKind.None) &&
+            Open(method.TypeParameters[0], dictionary) && (!dictionary || Open(method.TypeParameters[1], false)) &&
+            Same(method.Parameters[0].Type, collection.OriginalDefinition.Construct(method.TypeParameters.Cast<ITypeSymbol>().ToArray()));
+
+        static bool Same(ITypeSymbol left, ITypeSymbol right) => SymbolEqualityComparer.Default.Equals(left, right);
+
+        static bool Open(ITypeParameterSymbol type, bool key) => type.ConstraintTypes.IsEmpty &&
+            !type.HasUnmanagedTypeConstraint && !type.HasValueTypeConstraint && !type.HasReferenceTypeConstraint &&
+            !type.HasConstructorConstraint && (key || !type.HasNotNullConstraint);
+    }
+
     /// <summary>Matches the checked entry view exposed by the consumer's Core.</summary>
     /// <param name="compilation">The consumer compilation.</param>
     /// <returns>Whether the consumer provides checked hash-set traversal.</returns>

@@ -29,6 +29,7 @@ What is kept:
 | Binary `ReadOnlyDictionary<string, int>` and `ReadOnlyDictionary<string, string>` | Next can update the values of an exact wrapper over an exact default-comparer dictionary on supported 64-bit CoreCLR layouts. This applies to 1 to 4,096 keys that match in enumeration order with the built-in UTF-16 length profile. Aliases to the wrapper and backing dictionary see the values after the dictionary read succeeds. Pass a null target to read a separate dictionary. |
 | Binary `ReadOnlyDictionary<K,V>` | Otherwise, with Next, the exact `Dictionary<K,V>` behind an exact wrapper is read like a reused dictionary and the wrapper is kept; aliases to the backing dictionary see the update. Other backings are replaced with a new wrapper. |
 | `SortedList<K,V>` | Reuses eligible values at the same position when callback-free keys match. String keys use ordinal equality. |
+| Binary `SortedSet<T>` and `SortedDictionary<K,V>` | On supported 64-bit runtimes Next may reuse the nodes of an exact default-comparer tree with at least eight items when the count matches and incoming keys are strictly ordered. Matching strings can keep their references. A comparer, key or element with user-defined ordering keeps the ordinary path. |
 | Binary `SortedList<string, int>` and `SortedList<string, long>` | Next can retain matching string key references in an exact default-comparer list with the same count, from 1 to 4,096 entries, under built-in string profiles on supported runtime layouts. Reuse still clears the list and publishes each complete pair as it reads it. |
 | Sequence interfaces (`IEnumerable<T>`, `ICollection<T>`, `IList<T>`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>`) | Reuse an exact `List<T>` or `T[]` behind them, for string, scalar and ordinary object elements. |
 | `IDictionary<K,V>`, `IReadOnlyDictionary<K,V>` | Reuse an exact `Dictionary<K,V>` behind them. |
@@ -54,7 +55,7 @@ What is kept:
 
 On supported modern targets, an exact binary dictionary with its default comparer can refill existing slots when its fixed-width key uses callback-free framework equality and the value formatter supports safe in-place reading. Matching keys retain the destination order. A failed read can expose the completed prefix. User-defined key behavior, custom comparers and unsupported value formatters use staged reconstruction. Empty destinations with callback-free keys can use the checked bulk rebuild for raw pairs.
 
-Derived, covariant and unknown collection implementations are replaced, not inspected. `SortedSet<T>` of reference objects is always rebuilt, because mutating an element that user code re-inserted could corrupt the tree.
+Derived, covariant and unknown collection implementations are replaced, not inspected. `SortedSet<T>` of mutable reference objects is always rebuilt, because mutating an element that user code re-inserted could corrupt the tree.
 
 When the objects, collection storage and strings already match, repeated reads reach **0 bytes of managed allocation** after warm-up. New objects, larger storage, different array lengths, changed strings, immutable framework values and user callbacks still allocate.
 

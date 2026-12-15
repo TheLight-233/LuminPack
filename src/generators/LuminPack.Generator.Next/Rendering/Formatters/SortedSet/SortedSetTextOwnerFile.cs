@@ -48,12 +48,14 @@ internal static class SortedSetTextOwnerFile
         {
             w.Line("if (" + tree + ".CanRebuildSortedSet(value))");
             w.Open();
-            w.Line("value.Clear();");
+            bool retain = c.Supports("RetainSortedNodes");
+            w.Line(retain ? "var retained = " + tree + ".ClearSortedSet(value, length);" : "value.Clear();");
             c.PooledRead(() =>
             {
-                w.Line("if (!" + tree + ".TryRebuildSortedSet(value, pooled, length))");
+                w.Line(retain ? "if (!" + tree + ".TryRefillSortedSet(value, pooled, length, retained))" :
+                    "if (!" + tree + ".TryRebuildSortedSet(value, pooled, length))");
                 AddPrefix("length");
-            }, c.ContiguousLayout ? null : () => AddPrefix("completed"));
+            }, c.ContiguousLayout ? null : () => AddPrefix("completed"), readPrefix: retain && c.Text ? ReadStringPrefix : null);
             w.Line("goto operationComplete_RootRead;");
             w.Close();
         }
@@ -77,6 +79,31 @@ internal static class SortedSetTextOwnerFile
         w.Close();
         w.Line("while (++index < length);");
         w.Close();
+
+        void ReadStringPrefix()
+        {
+            const string profile = "typeof(TLuminProfile) == typeof(global::LuminPack.Option.";
+            w.Line("if ((" + profile + "LuminPackUtf16LengthOptions) || " + profile + "LuminPackDefaultOptions) ||");
+            w.Line("    " + profile + "LuminPackUtf8LengthOptions)) && retained.TryCopyTo(pooled, 1))");
+            w.Open();
+            w.Line("do");
+            w.Open();
+            w.Line("string? old = pooled[completed];");
+            w.Line("string? next = operationState.Read<TLuminProfile>(old);");
+            w.Line("if (!global::System.Object.ReferenceEquals(old, next))");
+            w.Open();
+            w.Line("pooled[completed++] = next!;");
+            w.Line("break;");
+            w.Close();
+            w.Line("if (completed == 0 && !retained.TryCopyTo(pooled, length))");
+            w.Open();
+            w.Line("completed++;");
+            w.Line("break;");
+            w.Close();
+            w.Close();
+            w.Line("while (++completed < length);");
+            w.Close();
+        }
 
         void AddPrefix(string count)
         {

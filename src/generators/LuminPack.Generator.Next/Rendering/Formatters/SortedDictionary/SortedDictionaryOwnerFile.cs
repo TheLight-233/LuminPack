@@ -23,15 +23,47 @@ internal static class SortedDictionaryOwnerFile
     private static void Read(PairedDictionaryContext c)
     {
         var w = c.W;
+        const string tree = "global::LuminPack.Utility.LuminTreeStorage";
+        bool retain = c.Supports("RetainSortedNodes");
+        if (retain)
+            w.Line(tree + ".SortedRefill retained = default;");
         w.Line("if (value is null)");
         w.Indented(() => w.Line("value = new " + c.Dictionary + "();"));
         w.Line("else");
-        w.Indented(() => w.Line("value.Clear();"));
+        w.Indented(() => w.Line(retain ? "retained = " + tree + ".ClearSortedDictionary(value, length);" : "value.Clear();"));
         w.Blank();
         w.Line("if (length == 0)");
         w.Indented(() => w.Line("goto operationComplete_RootRead;"));
         w.Blank();
-        c.ReadPairs(() => w.Line("global::LuminPack.Utility.LuminTreeStorage.FillSortedDictionary(value, pairs, length);"),
-            knownNonEmpty: true, readInt32Value: c.Key == "string");
+        c.ReadPairs(() => w.Line(retain ? tree + ".RefillSortedDictionary(value, pairs, length, retained);" :
+            tree + ".FillSortedDictionary(value, pairs, length);"),
+            knownNonEmpty: true, readInt32Value: c.Key == "string",
+            readPrefix: retain && (c.Key == "string" || c.Value == "string") ? ReadStringPrefix : null);
+
+        void ReadStringPrefix()
+        {
+            const string profile = "typeof(TLuminProfile) == typeof(global::LuminPack.Option.";
+            w.Line("if ((" + profile + "LuminPackUtf16LengthOptions) || " + profile + "LuminPackDefaultOptions) ||");
+            w.Line("    " + profile + "LuminPackUtf8LengthOptions)) && retained.TryCopyTo(pairs, 1))");
+            w.Open();
+            w.Line("do");
+            w.Open();
+            w.Line("ref var old = ref " + c.Memory + ".Add(ref first, (nint)(uint)index);");
+            w.Line(c.Key + " priorKey = " + (c.Key == "string" ? "old.Key" : "default!") + ";");
+            w.Line(c.Value + " priorValue = " + (c.Value == "string" ? "old.Value" : "default!") + ";");
+            c.ReadMember(c.Key, "priorKey", fresh: c.Key != "string");
+            c.ReadMember(c.Value, "priorValue", fresh: c.Value != "string", readInt32: c.Key == "string");
+            string matching = c.Key == "string" ? "global::System.Object.ReferenceEquals(old.Key, priorKey)" : "";
+            if (c.Value == "string")
+                matching += (matching.Length == 0 ? "" : " && ") + "global::System.Object.ReferenceEquals(old.Value, priorValue)";
+            w.Line("bool matching = " + matching + ";");
+            w.Line("if (index == 0 && matching) matching = retained.TryCopyTo(pairs, length);");
+            w.Line("old = new " + c.Pair + "(priorKey!, priorValue);");
+            w.Line("index++;");
+            w.Line("if (!matching) break;");
+            w.Close();
+            w.Line("while (index < length);");
+            w.Close();
+        }
     }
 }
