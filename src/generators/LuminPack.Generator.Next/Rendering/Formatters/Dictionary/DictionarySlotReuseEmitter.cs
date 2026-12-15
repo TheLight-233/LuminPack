@@ -149,7 +149,9 @@ internal static class DictionarySlotReuseEmitter
         w.Line(key.Type + "[]? seen = destination.Count == count ? null : " + pool + ".Rent(count);");
         w.Line("try");
         w.Open();
-        if (scalar && rawPair)
+        if (!set.Options.DenseDictionaryView)
+            w.Line("int matched = 0;");
+        else if (scalar && rawPair)
             DensePrefix();
         else if (textValuePrefix)
             DenseTextValuePrefix();

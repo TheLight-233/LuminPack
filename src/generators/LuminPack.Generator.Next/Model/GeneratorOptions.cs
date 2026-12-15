@@ -105,6 +105,9 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <summary>Whether the referenced Core can prepare a reused hash set for a direct refill.</summary>
     internal readonly bool HashSetRefill;
 
+    /// <summary>Whether a dense dictionary traversal can probe the referenced Core's entry layout.</summary>
+    internal readonly bool DenseDictionaryView;
+
     /// <summary>Whether the referenced Core can link linked-list nodes while elements are decoded.</summary>
     internal readonly bool LinkedListAppender;
 
@@ -167,6 +170,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <param name="compressedListReader">Whether the referenced Core exposes the compressed List reader.</param>
     /// <param name="readOnlyReferenceBridgeSymbols">The conditional symbols if the current references support the C# bridge.</param>
     /// <param name="sequenceStagingCapacity">Whether Core can rent a sized sequence staging lease.</param>
+    /// <param name="denseDictionaryView">Whether Core exposes its 64-bit dense dictionary probe.</param>
     internal GeneratorOptions(bool net8, int csharpVersion, bool @unsafe, bool unity, RegisterMode registerMode, int availableAliases,
         string assemblyName, bool interceptors, bool ilRewrite = false, bool pointerCursor = false, TypeNameAmbiguities? ambiguousNames = null,
         int formatterInterfaces = 0, bool knownFormatters = false, QuotedScalarSupport quotedScalarReader = QuotedScalarSupport.None, bool spanCursor = false,
@@ -176,8 +180,9 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         bool readOnlyDictionaryRefill = false, bool concurrentDictionaryRefill = false, bool concurrentDictionaryRefillCleanup = false,
         bool concurrentStackSeed = false, bool binaryStringPairReader = false, bool framedGroupings = false, bool checkCultureInfo = false,
         bool requireCompleteBinaryInput = false, bool compressedListReader = false, string[]? readOnlyReferenceBridgeSymbols = null,
-        bool sequenceStagingCapacity = false)
+        bool sequenceStagingCapacity = false, bool denseDictionaryView = false)
     {
+        DenseDictionaryView = denseDictionaryView;
         ReadOnlyReferenceBridgeSymbols = readOnlyReferenceBridgeSymbols;
         CompressedListReader = compressedListReader;
         RequireCompleteBinaryInput = requireCompleteBinaryInput;
@@ -224,6 +229,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         FramedGroupings == other.FramedGroupings && BinaryStringPairReader == other.BinaryStringPairReader && CheckCultureInfo == other.CheckCultureInfo &&
         RequireCompleteBinaryInput == other.RequireCompleteBinaryInput && CompressedListReader == other.CompressedListReader &&
         SequenceStagingCapacity == other.SequenceStagingCapacity &&
+        DenseDictionaryView == other.DenseDictionaryView &&
         HashSetRefill == other.HashSetRefill && LinkedListAppender == other.LinkedListAppender &&
         ConcurrentDictionaryBuilder == other.ConcurrentDictionaryBuilder && QueueRefill == other.QueueRefill &&
         StackRefill == other.StackRefill && ReadOnlyCollectionRefill == other.ReadOnlyCollectionRefill &&

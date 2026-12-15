@@ -57,7 +57,7 @@ internal static class ConcurrentDictionaryOwnerFile
             if (c.Key == "string")
                 ParallelDictionaryWrite.WriteStringKeyPairIfFits(w, c.Memory);
             else
-                WriteIntegerKeyPairIfFits();
+                ParallelDictionaryWrite.WriteRawKeyPairIfFits(c);
             w.Line("operationState.CommitRecords(ref cursor);");
             w.Line("WritePairSlow(ref operationState, key, in itemValue);");
             w.Line("cursor = ref operationState.Cursor;");
@@ -88,20 +88,6 @@ internal static class ConcurrentDictionaryOwnerFile
         c.WriteMember(c.Key, "key");
         c.WriteMember(c.Value, "itemValue");
         w.Close();
-
-        void WriteIntegerKeyPairIfFits()
-        {
-            string keyWidth = c.Memory + ".SizeOf<" + c.Key + ">()";
-            w.Line("if ((long)room - " + keyWidth + " >= operationState.WindowRecordBound<TLuminProfile>(itemValue))");
-            w.Open();
-            w.Line("int keyBytes = " + writer + ".Write(ref cursor, in key);");
-            w.Line("ref byte text = ref " + c.Memory + ".Add(ref cursor, (nint)(uint)keyBytes);");
-            w.Line("int pairBytes = keyBytes + operationState.WriteReservedRecordWidth<TLuminProfile>(ref text, itemValue);");
-            w.Line("cursor = ref " + c.Memory + ".Add(ref cursor, (nint)(uint)pairBytes);");
-            w.Line("room -= pairBytes;");
-            w.Line("continue;");
-            w.Close();
-        }
     }
 
     /// <summary>Stages fresh pairs and refills reused targets in wire order.</summary>

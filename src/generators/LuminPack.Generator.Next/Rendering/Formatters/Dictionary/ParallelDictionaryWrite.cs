@@ -34,6 +34,23 @@ internal static class ParallelDictionaryWrite
         w.Close();
     }
 
+    /// <summary>Emits the bounded stores and local advance for a captured raw key and a string value.</summary>
+    /// <param name="c">The dictionary writer's contracts.</param>
+    internal static void WriteRawKeyPairIfFits(PairedDictionaryContext c)
+    {
+        var w = c.W;
+        string keyWidth = c.Memory + ".SizeOf<" + c.Key + ">()";
+        w.Line("if ((long)room - " + keyWidth + " >= operationState.WindowRecordBound<TLuminProfile>(itemValue))");
+        w.Open();
+        w.Line("int keyBytes = " + Writer + ".Write(ref cursor, in key);");
+        w.Line("ref byte text = ref " + c.Memory + ".Add(ref cursor, (nint)(uint)keyBytes);");
+        w.Line("int pairBytes = keyBytes + operationState.WriteReservedRecordWidth<TLuminProfile>(ref text, itemValue);");
+        w.Line("cursor = ref " + c.Memory + ".Add(ref cursor, (nint)(uint)pairBytes);");
+        w.Line("room -= pairBytes;");
+        w.Line("continue;");
+        w.Close();
+    }
+
     /// <summary>Writes a complete mixed record when the fixed profile and current room permit it.</summary>
     /// <param name="c">The dictionary writer's contracts.</param>
     /// <param name="key">The current key expression.</param>

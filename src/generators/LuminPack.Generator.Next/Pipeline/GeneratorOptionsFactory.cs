@@ -107,7 +107,9 @@ internal static class GeneratorOptionsFactory
             compressedListReader: HasCompressedListReader(compilation),
             readOnlyReferenceBridgeSymbols: language == 1100 && HasReadOnlyReferenceBridge(compilation)
                 ? symbols.OrderBy(symbol => symbol, StringComparer.Ordinal).ToArray() : null,
-            sequenceStagingCapacity: HasSequenceStagingCapacity(compilation));
+            sequenceStagingCapacity: HasSequenceStagingCapacity(compilation),
+            denseDictionaryView: compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") is { } dictionary &&
+                FormatterConcurrentTraits.HasDictionaryView(compilation, dictionary, "TryGetDenseDictionaryView"));
     }
 
     /// <summary>Checks the exact public API used by the generated binary sequence reader.</summary>

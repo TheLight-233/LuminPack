@@ -437,7 +437,8 @@ internal sealed partial class PairedDictionaryContext
     /// enumeration fallback. Other families keep the counted enumeration.</remarks>
     internal void DenseWrite()
     {
-        if (!Dictionary.StartsWith("global::System.Collections.Generic.Dictionary<", StringComparison.Ordinal) || Source != "value")
+        if (!_set.Options.DenseDictionaryView || !Dictionary.StartsWith("global::System.Collections.Generic.Dictionary<", StringComparison.Ordinal) ||
+            Source != "value")
         {
             CountedWrite();
             return;

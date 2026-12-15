@@ -41,7 +41,75 @@ internal static class SerializerStableStringDictionaryRegression
                 !generated.Contains("value.TryGetValue(key, out var existing)", StringComparison.Ordinal))
                 throw new InvalidOperationException("The staged string dictionary did not follow the referenced Core or lost its fallback.");
         }
-        Console.WriteLine("Verified staged dictionary publication and older Core fallback.");
+        VerifyWriteWindows(references, parse, path, original);
+        Console.WriteLine("Verified staged dictionary publication, mixed write windows and older Core fallback.");
+    }
+
+    /// <summary>Removes either the dense layout probe or cursor publication API in isolation.</summary>
+    /// <param name="references">The consumer references.</param>
+    /// <param name="parse">The Next parse configuration.</param>
+    /// <param name="path">The referenced runtime path.</param>
+    /// <param name="original">The unmodified Core reference.</param>
+    private static void VerifyWriteWindows(MetadataReference[] references, CSharpParseOptions parse, string path, MetadataReference original)
+    {
+        const string source = """
+            using System;
+            using System.Collections.Generic;
+            using LuminPack;
+            using LuminPack.Attribute;
+
+            [LuminPackable]
+            public sealed class Container
+            {
+                public Dictionary<int, long> Raw = new();
+                public Dictionary<int, string> Text = new();
+                public Dictionary<string, int> Keys = new();
+            }
+
+            public static class Calls
+            {
+                public static void RoundTrip()
+                {
+                    var input = new Container();
+                    input.Raw.Add(7, -1);
+                    input.Text.Add(3, "entry");
+                    input.Keys.Add("key", 8);
+                    var bytes = LuminPackSerializer.Serialize(input);
+                    var result = new Container();
+                    LuminPackSerializer.Deserialize(bytes, ref result);
+                    if (result.Raw[7] != -1 || result.Text[3] != "entry" || result.Keys["key"] != 8)
+                        throw new Exception("A forwarded dictionary member changed.");
+                }
+
+                public static void Write(IDictionary<int, string> mutable, IReadOnlyDictionary<string, long> view)
+                {
+                    LuminPackSerializer.Serialize(mutable);
+                    LuminPackSerializer.Serialize(view);
+                }
+            }
+            """;
+        var compilation = CSharpCompilation.Create("MixedDictionary",
+            [CSharpSyntaxTree.ParseText(source, parse, "MixedDictionary.cs")], references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
+        foreach (var omitted in new[] { "", "TryGetDenseDictionaryView", "CommitRecords", "" })
+        {
+            var input = omitted.Length == 0 ? compilation : compilation.ReplaceReference(original,
+                MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, omitted)));
+            driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
+            using var stream = new MemoryStream();
+            var emit = output.Emit(stream);
+            if (!emit.Success || diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error))
+                throw new InvalidOperationException(string.Join("\n", emit.Diagnostics.Concat(diagnostics)
+                    .Where(item => item.Severity == DiagnosticSeverity.Error)));
+
+            string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()));
+            if (generated.Contains("TryWriteDense(ref operationState, dictionary)", StringComparison.Ordinal) != (omitted.Length == 0) ||
+                !generated.Contains("WriteKnown(ref operationState,", StringComparison.Ordinal) ||
+                !generated.Contains("WriteInterface(ref operationState,", StringComparison.Ordinal))
+                throw new InvalidOperationException("A mixed interface writer lost its layout or cursor gate.");
+            System.Reflection.Assembly.Load(stream.ToArray()).GetType("Calls")!.GetMethod("RoundTrip")!.Invoke(null, null);
+        }
     }
 
     private const string Source = """

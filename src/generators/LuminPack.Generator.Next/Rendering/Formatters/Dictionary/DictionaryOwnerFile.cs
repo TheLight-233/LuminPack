@@ -75,7 +75,8 @@ internal static class DictionaryOwnerFile
         bool packedPairRead = pair && contractModel?.Supports("ReadPackedRawPairs") == true;
         bool expandPairs = pair && contractModel?.Supports("ExpandDenseRawPairs") == true;
         bool textPairWrite = !sparse && rawKey != rawValue && contractModel?.Supports("BinaryTextPair") == true;
-        bool stringPairCursor = !rawKey && contractModel?.Supports("BinaryStringPairCursor") == true;
+        bool dense = set.Options?.DenseDictionaryView == true;
+        bool stringPairCursor = dense && !rawKey && contractModel?.Supports("BinaryStringPairCursor") == true;
         bool localRead = set.Options?.Net8 == true && !pair;
         bool enumeratedStringKey = key == "string" && contractModel?.Supports("EnumeratedStringKey") == true;
         bool stableCommit = key == "string" && contractModel?.Supports("StableStringKeyCommit") == true;
@@ -191,7 +192,7 @@ internal static class DictionaryOwnerFile
                         w.Line("operationState.EnsureAdditionalCapacity(checked(sizeof(int) + count * (" + memory + ".SizeOf<" + key + ">() + " +
                             memory + ".SizeOf<" + value + ">())));");
                     w.Line("int countPosition = operationState.BeginCollection();");
-                    w.Line("if (count != 0 && !WriteDense<TLuminProfile>(ref operationState, value, count))");
+                    w.Line(dense ? "if (count != 0 && !WriteDense<TLuminProfile>(ref operationState, value, count))" : "if (count != 0)");
                     w.Indented(() => w.Line("WriteSparse<TLuminProfile>(ref operationState, value);"));
                     w.Line("operationState.EndCollection(countPosition, count);");
                     w.Line("operationState.CheckBuffer();");
@@ -202,50 +203,53 @@ internal static class DictionaryOwnerFile
                     w.Close();
                     w.Blank();
 
-                    // The dense path models the 64-bit runtime layout; any other layout enumerates in the sparse path.
-                    w.Line(preserve);
-                    w.Line(w.MethodImpl("NoInlining"));
-                    w.Line("private static bool WriteDense<TLuminProfile>(ref " + writer + " operationState, " + dictionary + " value, int count)");
-                    w.Line(generic + options);
-                    w.Open();
-                    w.Line("if (!global::LuminPack.Code.LuminPackMarshal.TryGetDenseDictionaryView(value, out var dictionaryView))");
-                    w.Indented(() => w.Line("return false;"));
-                    w.Line("if (dictionaryView._count != count)");
-                    w.Indented(() => w.Line("return false;"));
-                    w.Line("int version = dictionaryView._version;");
-                    if (pair)
-                        w.Line("global::LuminPack.Code.LuminPackMarshal.WriteDenseRawPairs(ref operationState, value, count);");
-                    else
+                    if (dense)
                     {
-                        w.Line("ref var entryRef = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(dictionaryView._entries!);");
-                        if (stringPairCursor)
-                        {
-                            w.Line("ref byte cursor = ref operationState.Cursor;");
-                            w.Line("int room = operationState.RecordRoom(ref cursor);");
-                        }
-                        w.Line("int index = 0;");
-                        w.Line("do");
+                        // The dense path models the 64-bit runtime layout; any other layout enumerates in the sparse path.
+                        w.Line(preserve);
+                        w.Line(w.MethodImpl("NoInlining"));
+                        w.Line("private static bool WriteDense<TLuminProfile>(ref " + writer + " operationState, " + dictionary + " value, int count)");
+                        w.Line(generic + options);
                         w.Open();
-                        w.Line("ref var entry = ref " + memory + ".Add(ref entryRef, (nint)(uint)index);");
-                        if (stringPairCursor)
-                            EmitDenseStringPair();
-                        else if (textPairWrite)
-                            w.Line("WriteTextPair<TLuminProfile>(ref operationState, in entry.Key, in entry.Value);");
+                        w.Line("if (!global::LuminPack.Code.LuminPackMarshal.TryGetDenseDictionaryView(value, out var dictionaryView))");
+                        w.Indented(() => w.Line("return false;"));
+                        w.Line("if (dictionaryView._count != count)");
+                        w.Indented(() => w.Line("return false;"));
+                        w.Line("int version = dictionaryView._version;");
+                        if (pair)
+                            w.Line("global::LuminPack.Code.LuminPackMarshal.WriteDenseRawPairs(ref operationState, value, count);");
                         else
                         {
-                            WriteMember("operationState", key, "entry.Key");
-                            WriteMember("operationState", value, "entry.Value");
+                            w.Line("ref var entryRef = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(dictionaryView._entries!);");
+                            if (stringPairCursor)
+                            {
+                                w.Line("ref byte cursor = ref operationState.Cursor;");
+                                w.Line("int room = operationState.RecordRoom(ref cursor);");
+                            }
+                            w.Line("int index = 0;");
+                            w.Line("do");
+                            w.Open();
+                            w.Line("ref var entry = ref " + memory + ".Add(ref entryRef, (nint)(uint)index);");
+                            if (stringPairCursor)
+                                EmitDenseStringPair();
+                            else if (textPairWrite)
+                                w.Line("WriteTextPair<TLuminProfile>(ref operationState, in entry.Key, in entry.Value);");
+                            else
+                            {
+                                WriteMember("operationState", key, "entry.Key");
+                                WriteMember("operationState", value, "entry.Value");
+                            }
+                            w.Close();
+                            w.Line("while (++index < count);");
+                            if (stringPairCursor)
+                                w.Line("operationState.CommitRecords(ref cursor);");
                         }
+                        w.Line("if (dictionaryView._version != version || dictionaryView._count != count || dictionaryView._freeCount != 0)");
+                        w.Indented(() => w.Line(exception + ".ThrowCollectionModifiedDuringSerialization();"));
+                        w.Line("return true;");
                         w.Close();
-                        w.Line("while (++index < count);");
-                        if (stringPairCursor)
-                            w.Line("operationState.CommitRecords(ref cursor);");
+                        w.Blank();
                     }
-                    w.Line("if (dictionaryView._version != version || dictionaryView._count != count || dictionaryView._freeCount != 0)");
-                    w.Indented(() => w.Line(exception + ".ThrowCollectionModifiedDuringSerialization();"));
-                    w.Line("return true;");
-                    w.Close();
-                    w.Blank();
                     w.Line(preserve);
                     w.Line(w.MethodImpl("NoInlining"));
                     w.Line("private static void WriteSparse<TLuminProfile>(ref " + writer + " operationState, " + dictionary + " source)");
@@ -417,7 +421,7 @@ internal static class DictionaryOwnerFile
                     w.Blank();
                     w.Line("if (value is not null)");
                     w.Open();
-                    if (pair)
+                    if (pair && dense)
                     {
                         // Raw keys and values carry no identity and run no user code, so an empty default-comparer destination is refilled
                         // through the fresh bucket build and keeps its capacity and enumeration order.

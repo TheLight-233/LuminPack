@@ -620,10 +620,16 @@ internal static class FormatterCapabilities
             FormatterConcurrentTraits.HasBinaryTextPairWriter(compilation))
             result.Add("BinaryTextPair");
         if (definition is "System.Collections.Generic.IDictionary" or "System.Collections.Generic.IReadOnlyDictionary" &&
-            modern && !unity && named.TypeArguments[0].SpecialType == SpecialType.System_String &&
+            modern && !unity && (named.TypeArguments[0].SpecialType == SpecialType.System_String ||
+                named.TypeArguments[0].IsUnmanagedType && named.TypeArguments[1].SpecialType == SpecialType.System_String) &&
             compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") is { } dictionary &&
-            FormatterConcurrentTraits.HasDictionaryView(compilation, dictionary))
+            FormatterConcurrentTraits.HasDictionaryView(compilation, dictionary, "TryGetDenseDictionaryView"))
+        {
             result.Add("DenseDictionaryView");
+            if ((named.TypeArguments[0].SpecialType == SpecialType.System_String ? named.TypeArguments[1] : named.TypeArguments[0]).IsUnmanagedType &&
+                FormatterConcurrentTraits.HasBinaryTextPairCursor(compilation))
+                result.Add("DenseMixedPairCursor");
+        }
         if (definition is "System.Collections.Generic.Dictionary" or "System.Collections.Generic.IDictionary" or
             "System.Collections.Generic.IReadOnlyDictionary" or "System.Collections.Concurrent.ConcurrentDictionary" && modern && !unity &&
             named.TypeArguments[0].SpecialType == SpecialType.System_String &&

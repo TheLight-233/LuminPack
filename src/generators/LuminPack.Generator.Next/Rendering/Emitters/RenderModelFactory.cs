@@ -421,6 +421,7 @@ internal static class RenderModelFactory
                     formatter, ScalarKind.Other, mirrored, raw: true, property: property,
                     collection: new RenderCollection(member.KeyType!, member.ValueType!, false));
             // A registered paired family reads and writes through its shared owner.
+            case DictionaryKind.Dictionary when !options.DenseDictionaryView:
             case DictionaryKind.SortedList or DictionaryKind.SortedDictionary or DictionaryKind.Concurrent or DictionaryKind.Immutable or DictionaryKind.ReadOnly or
                 DictionaryKind.Frozen or DictionaryKind.Interface or DictionaryKind.Priority when (member.KeyText || member.KeyType != null) && (member.ValueText || member.ValueType != null) &&
                 FormatterRegistry.FindDictionary(member.DeclaredType) != null:

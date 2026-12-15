@@ -75,8 +75,9 @@ internal static class DictionaryInterfaceOwnerFile
         bool rawKernel = c.RawPairStorage && c.Supports("BinaryRawPairs");
         bool textKernel = c.UsesRawOrStringEntries && (c.Key == "string" || c.Value == "string") && c.Supports("BinaryTextPair");
         bool textPair = c.Key == "string" && c.Value == "string";
-        bool denseText = textKernel && textPair && c.Supports("DenseDictionaryView");
-        bool denseTextCursor = denseText && c.Supports("BinaryStringPairCursor");
+        bool denseMixed = textKernel && !textPair && c.Supports("DenseMixedPairCursor");
+        bool denseText = textKernel && (textPair || denseMixed) && c.Supports("DenseDictionaryView");
+        bool denseTextCursor = denseText && (denseMixed || c.Supports("BinaryStringPairCursor"));
         var compound = c.Key == "string" && c.Supports("DenseDictionaryView") ? c.DenseCompoundValue : null;
         bool denseCompound = compound != null;
         // A compound value that would inline here can make its reserved writes exceed the loop's inlining budget.
@@ -117,10 +118,17 @@ internal static class DictionaryInterfaceOwnerFile
             w.Close();
             w.Close();
         }
+        bool denseWrapper = denseMixed && c.Supports("ReadOnlyTypedDictionaryStorage");
+        string wrapper = "global::System.Collections.ObjectModel.ReadOnlyDictionary<" + c.Key + ", " + c.Value + ">";
         if (dense)
         {
-            w.Line("var dictionary = value.GetType() == typeof(" + concrete + ") ? " + c.Memory + ".As<" + concrete + ">(value) : null;");
-            w.Line("if (dictionary is not null && TryWriteDense(ref operationState, dictionary))");
+            string other = denseWrapper
+                ? "value is " + wrapper + " readOnly ? global::LuminPack.Code.LuminPackCollectionAccess.GetReadOnlyDictionaryStorage(readOnly) : null"
+                : "null";
+            w.Line("var dictionary = value.GetType() == typeof(" + concrete + ") ? " + c.Memory + ".As<" + concrete + ">(value) : " + other + ";");
+            string profile = denseMixed ? "(typeof(TLuminProfile) == typeof(" + w.A("LuminPackUtf16LengthOptions") +
+                ") || typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackDefaultOptions)) && " : string.Empty;
+            w.Line("if (dictionary is not null && " + profile + "TryWriteDense(ref operationState, dictionary))");
             w.Indented(() => w.Line("goto operationComplete_RootWrite;"));
         }
         w.Line("int countPosition = operationState.BeginCollection();");
@@ -128,9 +136,8 @@ internal static class DictionaryInterfaceOwnerFile
         w.Indented(() =>
         {
             w.Line("? WriteKnown(ref operationState, " + (dense ? "dictionary" : c.Memory + ".As<" + concrete + ">(value)") + ")");
-            if (c.Supports("ReadOnlyTypedDictionaryStorage"))
+            if (!denseWrapper && c.Supports("ReadOnlyTypedDictionaryStorage"))
             {
-                string wrapper = "global::System.Collections.ObjectModel.ReadOnlyDictionary<" + c.Key + ", " + c.Value + ">";
                 w.Line(": value is " + wrapper + " readOnly && global::LuminPack.Code.LuminPackCollectionAccess.GetReadOnlyDictionaryStorage(readOnly) is { } backing");
                 w.Line("? WriteKnown(ref operationState, backing)");
             }
@@ -201,7 +208,7 @@ internal static class DictionaryInterfaceOwnerFile
             w.Line("var entries = view._entries;");
             w.Line("if (count != 0 && (entries is null || (uint)count > (uint)entries.Length))");
             w.Indented(() => w.Line("return false;"));
-            if (denseCompound)
+            if (denseCompound || denseMixed)
                 w.Line("int header = operationState.BeginCollection();");
             else
             {
@@ -232,7 +239,10 @@ internal static class DictionaryInterfaceOwnerFile
             else if (denseTextCursor)
             {
                 w.Line("var itemValue = entry.Value;");
-                ParallelDictionaryWrite.WriteStringKeyPairIfFits(w, c.Memory);
+                if (c.Key == "string")
+                    ParallelDictionaryWrite.WriteStringKeyPairIfFits(w, c.Memory, textPair ? null : rawWidth);
+                else
+                    ParallelDictionaryWrite.WriteRawKeyPairIfFits(c);
                 w.Line("operationState.CommitRecords(ref cursor);");
                 w.Line("WritePairSlow(ref operationState, key, itemValue);");
                 w.Line("cursor = ref operationState.Cursor;");
@@ -258,7 +268,7 @@ internal static class DictionaryInterfaceOwnerFile
             w.Line("if (view._version != version || view._count != count || view._freeCount != 0)");
             w.Indented(() => w.Line("global::LuminPack.Code.LuminPackExceptionHelper.ThrowCollectionModifiedDuringSerialization();"));
             w.Close();
-            if (denseCompound)
+            if (denseCompound || denseMixed)
                 w.Line("operationState.EndCollection(header, count);");
             w.Line("operationState.CheckBuffer();");
             w.Line("return true;");
