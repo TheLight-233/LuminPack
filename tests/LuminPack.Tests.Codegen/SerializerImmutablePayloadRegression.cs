@@ -145,6 +145,25 @@ internal static class SerializerImmutablePayloadRegression
                 if (!small.SequenceEqual(Enumerable.Range(0, 7)))
                     throw new Exception("Short queue changed.");
                 var names = Enumerable.Range(0, 40).Select(i => "name" + i).ToArray();
+                IImmutableDictionary<string, string> byName = names.ToImmutableDictionary(key => key, key => key + "!");
+                var pairs = LuminPackSerializer.Serialize(byName);
+                IImmutableDictionary<string, string> readMap = null;
+                LuminPackSerializer.Deserialize(pairs, ref readMap);
+                if (!byName.SequenceEqual(readMap))
+                    throw new Exception("Incorrect interface text map.");
+                IImmutableSet<string> nameSet = names.ToImmutableHashSet();
+                var setWire = LuminPackSerializer.Serialize(nameSet);
+                LuminPackSerializer.Deserialize(setWire, ref nameSet);
+                if (!nameSet.SetEquals(names))
+                    throw new Exception("Incorrect interface text set.");
+                var offsets = Enumerable.Range(0, 49).ToImmutableSortedDictionary(i => (nint)i, i => "name" + i);
+                var ticks = Enumerable.Range(0, 49).ToImmutableSortedDictionary(i => (long)i << 35, i => "name" + i);
+                var oldOffsets = offsets;
+                var oldTicks = ticks;
+                LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(offsets), ref offsets);
+                LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(ticks), ref ticks);
+                if (!ReferenceEquals(oldOffsets, offsets) || !ReferenceEquals(oldTicks, ticks))
+                    throw new Exception("Shared immutable key type lost its checked comparison.");
                 var queue = ImmutableQueue.CreateRange(names);
                 var queueWire = LuminPackSerializer.Serialize(queue);
                 IImmutableQueue<string> view = null;

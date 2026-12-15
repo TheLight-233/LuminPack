@@ -250,7 +250,9 @@ internal sealed partial class PairedDictionaryContext
     /// <param name="knownNonEmpty">Whether the caller has proved the count is positive.</param>
     /// <param name="readInt32Value">Whether to use the checked scalar reader for an intrinsic <c>int</c> value.</param>
     /// <param name="seedStringKeys">Whether matching immutable dictionary keys can seed the staged string reads.</param>
-    internal void ReadPairs(Action consume, bool knownNonEmpty = false, bool readInt32Value = false, bool seedStringKeys = false)
+    /// <param name="readPrefix">An optional prefix reader that advances index and supplies seedKeys for a string key.</param>
+    internal void ReadPairs(Action consume, bool knownNonEmpty = false, bool readInt32Value = false, bool seedStringKeys = false,
+        Action? readPrefix = null)
     {
         W.Line("var pairs = global::System.Buffers.ArrayPool<" + Pair + ">.Shared.Rent(length);");
         W.Line("try");
@@ -268,7 +270,7 @@ internal sealed partial class PairedDictionaryContext
         }
         // Rent guarantees at least length slots. Each field is still checked before storing its pair.
         W.Line("ref var first = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(pairs);");
-        if (seedStringKeys)
+        if (seedStringKeys && readPrefix == null)
         {
             W.Line("var prior = value;");
             W.Line("bool seedKeys = prior is not null && prior.Count == length && operationState.CanReuseEnumeratedStringKey<TLuminProfile>(prior.KeyComparer);");
@@ -276,6 +278,12 @@ internal sealed partial class PairedDictionaryContext
             W.Indented(() => W.Line("global::LuminPack.Utility.LuminTreeStorage.CopyTo(prior!, global::LuminPack.Code.LuminPackMarshal.CreateSpan(ref first, length));"));
         }
         W.Line("int index = 0;");
+        if (readPrefix != null)
+        {
+            readPrefix();
+            W.Line("if (index < length)");
+            W.Open();
+        }
         W.Line("do");
         W.Open();
         W.Line(seedStringKeys ? "string k = seedKeys ? " + Memory + ".Add(ref first, (nint)(uint)index).Key : default!;" : Key + " k = default !;");
@@ -285,6 +293,8 @@ internal sealed partial class PairedDictionaryContext
         W.Line(Memory + ".Add(ref first, (nint)(uint)index) = new " + Pair + "(k!, v);");
         W.Close();
         W.Line("while (++index < length);");
+        if (readPrefix != null)
+            W.Close();
         if (packed)
             W.Close();
         if (!knownNonEmpty)

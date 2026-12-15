@@ -389,6 +389,8 @@ internal static class DictionaryInterfaceOwnerFile
             ImmutableDictionaryOwnerFile.ReadScalarPairs(c, sorted: false);
             return;
         }
+        if (c.Supports("ImmutableDictionaryConstruction") && ImmutableDictionaryTextRead.Supports(c, sorted: false))
+            ImmutableDictionaryTextRead.Emit(c, sorted: false, throughInterface: true);
         bool pooled = c.Supports("ImmutableBuilder");
         ImmutableBuilderLifetime.Begin(w, "Dictionary", c.Key + ", " + c.Value, pooled, "builder");
         w.Line("int index = 0;");

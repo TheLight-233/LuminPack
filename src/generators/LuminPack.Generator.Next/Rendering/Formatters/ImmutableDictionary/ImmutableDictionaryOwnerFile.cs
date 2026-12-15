@@ -65,6 +65,11 @@ internal static class ImmutableDictionaryOwnerFile
             ReadScalarPairs(c, sorted: false);
             return;
         }
+        if (ImmutableDictionaryTextRead.Supports(c, sorted: false))
+        {
+            ImmutableDictionaryTextRead.Emit(c, sorted: false);
+            return;
+        }
         bool seedKeys = c.Key == "string" && c.Supports("SeedImmutableStringKeys");
         c.ReadPairs(() => w.Line("value = global::LuminPack.Utility.LuminTreeStorage.CreateImmutableDictionary(pairs, length);"),
             knownNonEmpty: c.UsesRawOrStringEntries, readInt32Value: seedKeys, seedStringKeys: seedKeys);

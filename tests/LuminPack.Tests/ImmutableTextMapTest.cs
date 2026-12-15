@@ -1,0 +1,179 @@
+#if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Globalization;
+using LuminPack;
+using LuminPack.Option;
+using Xunit;
+
+namespace LuminPackUnitTest;
+
+/// <summary>Exercises checked pair comparisons, ordered keys and immutable interface publication.</summary>
+[Collection(nameof(RuntimeStateCollection))]
+public sealed class ImmutableTextMapTest
+{
+    /// <summary>Verifies both string sides with null values and an exact framework result through an interface.</summary>
+    [Fact]
+    public void EqualPairsCanShareAnImmutableResult()
+    {
+        Check<LuminPackUtf16LengthOptions>();
+        Check<LuminPackUtf8LengthOptions>();
+        Check<LuminPackUtf16TokenOptions>();
+        Check<LuminPackUtf8TokenOptions>();
+        Check<LuminPackUtf16VarIntOptions>();
+        Check<LuminPackUtf8VarIntOptions>();
+
+        static void Check<TOptions>() where TOptions : struct, ILuminPackOptions
+        {
+            var map = Strings();
+            byte[] wire = LuminPackSerializer.Serialize<ImmutableDictionary<string, string?>, TOptions>(map);
+            ImmutableDictionary<string, string?> concrete = null!;
+            IImmutableDictionary<string, string?> view = null!;
+            Assert.Equal(wire.Length, LuminPackSerializer.Deserialize<ImmutableDictionary<string, string?>, TOptions>(wire, ref concrete));
+            Assert.Equal(wire.Length, LuminPackSerializer.Deserialize<IImmutableDictionary<string, string?>, TOptions>(wire, ref view));
+            // Token framing gives null and the empty string a single representation.
+            if (typeof(TOptions) == typeof(LuminPackUtf16TokenOptions) || typeof(TOptions) == typeof(LuminPackUtf8TokenOptions))
+                map = map.ToImmutableDictionary(pair => pair.Key, pair => (string?)(pair.Value ?? ""));
+            Assert.Equal(map.ToArray(), concrete.ToArray());
+            Assert.Same(concrete, view);
+            Assert.Equal(wire.Length, LuminPackSerializer.Deserialize<ImmutableDictionary<string, string?>, TOptions>(wire, ref concrete));
+            Assert.Same(view, concrete);
+
+            var sorted = map.ToImmutableSortedDictionary();
+            var original = sorted;
+            wire = LuminPackSerializer.Serialize<ImmutableSortedDictionary<string, string?>, TOptions>(sorted);
+            Assert.Equal(wire.Length, LuminPackSerializer.Deserialize<ImmutableSortedDictionary<string, string?>, TOptions>(wire, ref sorted));
+            Assert.Same(original, sorted);
+        }
+    }
+
+    /// <summary>Consumes a changed pair exactly once and preserves all prior published nodes.</summary>
+    /// <param name="index">The position of the changed value in enumeration order.</param>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(21)]
+    [InlineData(48)]
+    public void ChangedValuesKeepKeysWithoutChangingEarlierResults(int index)
+    {
+        var previous = Strings();
+        var key = previous.ElementAt(index).Key;
+        var updated = previous.SetItem(key, "replacement");
+        var wire = LuminPackSerializer.Serialize(updated);
+        var result = previous;
+        IImmutableDictionary<string, string?> view = previous;
+        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref result));
+        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref view));
+        Assert.NotSame(previous, result);
+        Assert.Equal(updated.ToArray(), result.ToArray());
+        Assert.Equal(updated.ToArray(), view.ToArray());
+        Assert.NotEqual("replacement", previous[key]);
+        foreach (var pair in previous)
+        {
+            Assert.True(result.TryGetKey(pair.Key, out var existing));
+            Assert.Same(pair.Key, existing);
+        }
+
+        var integers = Enumerable.Range(0, 49).ToImmutableSortedDictionary(i => (long)i << 33, i => "item-" + i);
+        var oldIntegers = integers;
+        var next = integers.SetItem((long)index << 33, "changed");
+        LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(next), ref integers);
+        Assert.Equal(next.ToArray(), integers.ToArray());
+        Assert.Equal("item-" + index, oldIntegers[(long)index << 33]);
+        var same = integers;
+        LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(next), ref integers);
+        Assert.Same(same, integers);
+    }
+
+    /// <summary>Rejects malformed tails, conflicting duplicates and null keys before publishing an immutable result.</summary>
+    [Fact]
+    public void FailedPairsLeaveBothDestinationsIntact()
+    {
+        var previous = Strings();
+        var target = previous;
+        IImmutableDictionary<string, string?> view = previous;
+        byte[] wire = LuminPackSerializer.Serialize(previous);
+        foreach (int length in new[] { 0, 3, 8, wire.Length / 2, wire.Length - 1 })
+        {
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(wire.AsSpan(0, length), ref target));
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(wire.AsSpan(0, length), ref view));
+            Assert.Same(previous, target);
+            Assert.Same(previous, view);
+        }
+        var entries = previous.SelectMany(pair => new[] { pair.Key, pair.Value }).ToArray();
+        entries[^1] = "conflict";
+        foreach (string? badKey in new[] { entries[0], null })
+        {
+            entries[^2] = badKey;
+            wire = LuminPackSerializer.Serialize(entries);
+            BinaryPrimitives.WriteInt32LittleEndian(wire, previous.Count);
+            Assert.ThrowsAny<ArgumentException>(() => LuminPackSerializer.Deserialize(wire, ref target));
+            Assert.ThrowsAny<ArgumentException>(() => LuminPackSerializer.Deserialize(wire, ref view));
+            Assert.Same(previous, target);
+            Assert.Same(previous, view);
+        }
+    }
+
+    /// <summary>Never returns a custom destination or a sorted tree that a new culture orders differently.</summary>
+    [Fact]
+    public void ComparersAndCultureRemainPartOfConstruction()
+    {
+        var map = Strings();
+        var custom = map.WithComparers(StringComparer.Ordinal, StringComparer.OrdinalIgnoreCase);
+        var old = custom;
+        LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(map), ref custom);
+        Assert.NotSame(old, custom);
+        Assert.Same(EqualityComparer<string>.Default, custom.KeyComparer);
+        Assert.Same(EqualityComparer<string?>.Default, custom.ValueComparer);
+
+        CultureInfo previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
+            var names = Enumerable.Range(0, 20).Select(i => "name" + i).Append("\u00e4").Append("z").ToArray();
+            var source = names.ToImmutableSortedDictionary(text => text, text => text.Length);
+            var wire = LuminPackSerializer.Serialize(source);
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("sv-SE");
+            var expected = names.ToImmutableSortedDictionary(text => text, text => text.Length);
+            var sorted = source;
+            LuminPackSerializer.Deserialize(wire, ref sorted);
+            Assert.Equal(expected.ToArray(), sorted.ToArray());
+            if (!source.SequenceEqual(expected))
+                Assert.NotSame(source, sorted);
+        }
+        catch (CultureNotFoundException)
+        {
+            // Globalization-invariant builds cannot select another culture.
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
+    /// <summary>Accepts exact immutable hash sets and rebuilds sorted or mismatching implementations.</summary>
+    [Fact]
+    public void SetInterfacePreservesDefaultHashSemantics()
+    {
+        var previous = Strings().Keys.ToImmutableHashSet();
+        IImmutableSet<string> target = previous;
+        var wire = LuminPackSerializer.Serialize(previous);
+        LuminPackSerializer.Deserialize(wire, ref target);
+        Assert.Same(previous, target);
+        target = previous.ToImmutableSortedSet();
+        LuminPackSerializer.Deserialize(wire, ref target);
+        Assert.IsType<ImmutableHashSet<string>>(target);
+        Assert.True(previous.SetEquals(target));
+        string[] changed = previous.ToArray();
+        changed[^1] = changed[0];
+        wire = LuminPackSerializer.Serialize(changed);
+        LuminPackSerializer.Deserialize(wire, ref target);
+        Assert.Equal(previous.Count - 1, target.Count);
+        Assert.True(target.SetEquals(changed));
+    }
+
+    /// <summary>Constructs a default-comparer map with mixed strings and null values.</summary>
+    /// <returns>The map used by the text pair tests.</returns>
+    private static ImmutableDictionary<string, string?> Strings() =>
+        Enumerable.Range(0, 49).ToImmutableDictionary(i => "key-" + i, i => i % 9 == 0 ? null : "\u00ff-\u4e2d-\ud83d\ude03-" + i);
+}
+#endif

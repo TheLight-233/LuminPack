@@ -169,12 +169,17 @@ internal static class FormatterCapabilities
             if (modern && !unity && (concrete is "ImmutableList" or "ImmutableQueue" or "ImmutableStack" or "ImmutableHashSet" or
                 "ImmutableSortedSet" or "ImmutableDictionary" or "ImmutableSortedDictionary") &&
                 named.TypeArguments.All(argument => CanCompareImmutableBytes(compilation, argument)))
-            {
                 result.Add("ImmutableScalarPayload");
-                if (definition == "System.Collections.Immutable.IImmutableDictionary" &&
-                    FormatterImmutableTraits.HasStagedDictionaryFactory(compilation))
-                    result.Add("ImmutableDictionaryConstruction");
-            }
+            if (modern && !unity && concrete is "ImmutableDictionary" or "ImmutableSortedDictionary" &&
+                named.TypeArguments.Any(argument => argument.SpecialType == SpecialType.System_String) &&
+                named.TypeArguments.All(argument => argument.SpecialType == SpecialType.System_String ||
+                    argument.TypeKind != TypeKind.Enum && RawCallbackFreeSetElement(argument) &&
+                    argument.SpecialType is not (SpecialType.System_Single or SpecialType.System_Double)))
+                result.Add("ImmutableTextPairs");
+            if (definition == "System.Collections.Immutable.IImmutableDictionary" &&
+                (result.Contains("ImmutableScalarPayload") || result.Contains("ImmutableTextPairs")) &&
+                FormatterImmutableTraits.HasStagedDictionaryFactory(compilation))
+                result.Add("ImmutableDictionaryConstruction");
             if (concrete.StartsWith("Immutable", StringComparison.Ordinal) && FormatterImmutableTraits.Available(compilation, concrete.Substring(9), named.Arity))
                 result.Add("ImmutableBuilder");
             if (concrete is "ImmutableQueue" or "ImmutableList" && FormatterRuntimeTraits.CanCreateImmutableSequenceFromSpan(compilation, concrete))

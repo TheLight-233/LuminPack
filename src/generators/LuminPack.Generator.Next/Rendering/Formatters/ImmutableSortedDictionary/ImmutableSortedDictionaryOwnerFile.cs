@@ -43,6 +43,11 @@ internal static class ImmutableSortedDictionaryOwnerFile
             ImmutableDictionaryOwnerFile.ReadScalarPairs(c, sorted: true);
             return;
         }
+        if (ImmutableDictionaryTextRead.Supports(c, sorted: true))
+        {
+            ImmutableDictionaryTextRead.Emit(c, sorted: true);
+            return;
+        }
         c.ReadPairs(() => w.Line("value = global::LuminPack.Utility.LuminTreeStorage.CreateImmutableSortedDictionary(pairs, length);"),
             knownNonEmpty: c.UsesRawOrStringEntries);
     }

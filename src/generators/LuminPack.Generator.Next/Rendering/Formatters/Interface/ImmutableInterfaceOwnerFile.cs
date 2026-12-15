@@ -448,6 +448,15 @@ internal static partial class ImmutableInterfaceOwnerFile
         bool buildHashTree = c.Supports("BuildBinaryImmutableHashSet");
         bool buildFrameworkInterface = c.Sequence.StartsWith(Namespace + "IImmutableSet<", System.StringComparison.Ordinal) &&
             c.Supports("BuildFrameworkImmutableHashSet");
+        if (c.Text && buildFrameworkInterface && c.Supports("CopyImmutableHashTree"))
+        {
+            TextProbeGuard(w);
+            w.Line("if (track)");
+            w.Open();
+            CandidateTextSetRead(c);
+            w.Line("goto operationComplete_RootRead;");
+            w.Close();
+        }
         string family = Concrete(c);
         if (CanSeedText(c, family))
         {
@@ -500,7 +509,8 @@ internal static partial class ImmutableInterfaceOwnerFile
     {
         var w = c.W;
         bool sorted = c.Sequence.StartsWith(Namespace + "ImmutableSortedSet<", System.StringComparison.Ordinal);
-        string candidate = "LuminImmutableCandidate<" + c.Sequence + ">";
+        string concrete = Namespace + Concrete(c) + "<string>";
+        string candidate = "LuminImmutableCandidate<" + concrete + ">";
         string comparer = sorted ? "global::System.Collections.Generic.Comparer<string>.Default" : "global::System.Collections.Generic.EqualityComparer<string>.Default";
         string tree = "global::LuminPack.Utility.LuminTreeStorage";
         bool staging = c.Supports("CollectionStaging");
@@ -509,21 +519,22 @@ internal static partial class ImmutableInterfaceOwnerFile
         w.Line("try");
         w.Open();
         w.Line("ref string first = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(items);");
-        w.Line("bool fromCache = value is null;");
-        w.Line("var candidate = value;");
-        w.Line("if (candidate is null)");
+        bool throughInterface = c.Sequence.StartsWith(Namespace + "IImmutableSet<", System.StringComparison.Ordinal);
+        w.Line(throughInterface ? "bool probeFirst = true;" : "bool probeFirst = value is null;");
+        w.Line("var candidate = value as " + concrete + ";");
+        w.Line("if (value is null)");
         w.Line("    " + candidate + ".Last.TryGetTarget(out candidate);");
         w.Line("bool same = candidate is not null &&");
         w.Line("    candidate.Count == length &&");
         w.Line("    object.ReferenceEquals(candidate.KeyComparer, " + comparer + ");");
         w.Line("bool hasPrior = same;");
-        w.Line("if (hasPrior && !fromCache)");
+        w.Line("if (hasPrior && !probeFirst)");
         w.Line("    " + tree + ".CopyTo(candidate!, items);");
         w.Line("int i = 0;");
         w.Line("do");
         w.Open();
         w.Line("ref string slot = ref " + c.Memory + ".Add(ref first, (nint)(uint)i);");
-        w.Line("string prior = hasPrior ? fromCache && i == 0 ? CandidateFirst(candidate!) : slot : default!;");
+        w.Line("string prior = hasPrior ? probeFirst && i == 0 ? CandidateFirst(candidate!) : slot : default!;");
         w.Line("string selected = prior;");
         w.Line("operationState.Read<TLuminProfile>(ref selected);");
         w.Line("if (!object.ReferenceEquals(prior, selected))");
@@ -532,17 +543,17 @@ internal static partial class ImmutableInterfaceOwnerFile
         if (c.Supports("ReadSetStringTail"))
         {
             // The copied suffix still owns the old string seeds even after the set identity cannot be retained.
-            w.Line("if (hasPrior && !fromCache)");
+            w.Line("if (hasPrior && !probeFirst)");
             w.Open();
             w.Line("slot = selected;");
             w.Line("operationState.ReadStrings<TLuminProfile>(new global::System.Span<string>(items, i + 1, length - i - 1));");
             w.Line("break;");
             w.Close();
         }
-        w.Line("if (fromCache)");
+        w.Line("if (probeFirst)");
         w.Line("    hasPrior = false;");
         w.Close();
-        w.Line("else if (hasPrior && fromCache && i == 0)");
+        w.Line("else if (hasPrior && probeFirst && i == 0)");
         w.Line("    " + tree + ".CopyTo(candidate!, items);");
         w.Line("slot = selected;");
         w.Close();
@@ -584,7 +595,7 @@ internal static partial class ImmutableInterfaceOwnerFile
         w.Close();
         w.Blank();
         w.Line("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
-        w.Line("static string CandidateFirst(" + c.Sequence + " candidate2)");
+        w.Line("static string CandidateFirst(" + concrete + " candidate2)");
         w.Open();
         w.Line("using var entries = candidate2.GetEnumerator();");
         w.Line("return entries.MoveNext() ? entries.Current : default!;");

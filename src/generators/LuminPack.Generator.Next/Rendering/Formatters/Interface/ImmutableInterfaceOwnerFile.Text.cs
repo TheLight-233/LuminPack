@@ -1,3 +1,5 @@
+using LuminPack.SourceGenerator.Next.Rendering.Emitters;
+
 namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 
 internal static partial class ImmutableInterfaceOwnerFile
@@ -93,14 +95,7 @@ internal static partial class ImmutableInterfaceOwnerFile
         string cache = "LuminImmutableCandidate<" + target + ">.Last";
         bool list = family == "ImmutableList";
         bool queue = family == "ImmutableQueue";
-        const string options = "global::LuminPack.Option.";
-        const string match = "typeof(TLuminProfile) == typeof(" + options;
-        w.Line("bool track = length >= 16 && (" + match + "LuminPackUtf16LengthOptions) || " + match + "LuminPackUtf8LengthOptions) ||");
-        w.Line("    " + match + "LuminPackUtf16TokenOptions) || " + match + "LuminPackUtf8TokenOptions) ||");
-        w.Line("    " + match + "LuminPackUtf16VarIntOptions) || " + match + "LuminPackUtf8VarIntOptions) ||");
-        w.Line("    " + match + "LuminPackDefaultOptions) ||");
-        w.Line("    " + match + "LuminPackFixedOptions<" + options + "LuminPackUtf16LengthOptions>) ||");
-        w.Line("    " + match + "LuminPackFixedOptions<" + options + "LuminPackDefaultOptions>));");
+        TextProbeGuard(w);
         c.PooledRead(() =>
         {
             build(c);
@@ -157,5 +152,19 @@ internal static partial class ImmutableInterfaceOwnerFile
             w.Line("for (; filled < length; filled++)");
             w.Indented(() => w.Line("pooled[filled] = operationState.Read<TLuminProfile>((string?)null);"));
         });
+    }
+
+    /// <summary>Limits comparisons against a previous result to built-in binary text profiles.</summary>
+    /// <param name="w">The destination formatter writer.</param>
+    internal static void TextProbeGuard(CodeWriter w)
+    {
+        const string options = "global::LuminPack.Option.";
+        const string match = "typeof(TLuminProfile) == typeof(" + options;
+        w.Line("bool track = length >= 16 && (" + match + "LuminPackUtf16LengthOptions) || " + match + "LuminPackUtf8LengthOptions) ||");
+        w.Line("    " + match + "LuminPackUtf16TokenOptions) || " + match + "LuminPackUtf8TokenOptions) ||");
+        w.Line("    " + match + "LuminPackUtf16VarIntOptions) || " + match + "LuminPackUtf8VarIntOptions) ||");
+        w.Line("    " + match + "LuminPackDefaultOptions) ||");
+        w.Line("    " + match + "LuminPackFixedOptions<" + options + "LuminPackUtf16LengthOptions>) ||");
+        w.Line("    " + match + "LuminPackFixedOptions<" + options + "LuminPackDefaultOptions>));");
     }
 }
