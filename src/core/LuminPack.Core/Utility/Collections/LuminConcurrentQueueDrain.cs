@@ -83,6 +83,19 @@ public static partial class LuminPackCollectionAccess
         return saved;
     }
 
+    /// <summary>Publishes a decoded scalar prefix to a queue cleared before JSON parsing.</summary>
+    /// <typeparam name="T">The callback-free element type.</typeparam>
+    /// <param name="queue">The destination queue.</param>
+    /// <param name="items">The caller-owned lease.</param>
+    /// <param name="count">The number of decoded values.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static void AppendConcurrentQueueValues<T>(ConcurrentQueue<T> queue, T[] items, int count) where T : unmanaged
+    {
+        if ((uint)count > (uint)items.Length)
+            LuminPackExceptionHelper.ThrowSpanOutOfRange(count);
+        AppendConcurrentQueue(queue, items, count);
+    }
+
     /// <summary>Publishes a decoded string prefix without draining the queue again.</summary>
     /// <param name="queue">The destination queue.</param>
     /// <param name="items">The caller's private staging array.</param>

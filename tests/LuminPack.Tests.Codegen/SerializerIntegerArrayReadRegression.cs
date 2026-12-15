@@ -17,15 +17,17 @@ internal static class SerializerIntegerArrayReadRegression
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentIntegerArray"));
+        var noAppend = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackCollectionAccess.AppendConcurrentQueueValues"));
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("IntegerArrayRead" + mode,
                 [CSharpSyntaxTree.ParseText(Source.Replace("MODE", mode, StringComparison.Ordinal), parse, "IntegerArrays.cs")],
                 references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
             GeneratorDriver driver = Create();
-            foreach (bool intact in new[] { true, false, true })
+            foreach (var metadata in new[] { original, reduced, noAppend, original })
             {
-                var input = intact ? current : current.ReplaceReference(original, reduced);
+                bool intact = metadata != reduced;
+                var input = metadata == original ? current : current.ReplaceReference(original, metadata);
                 driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
                 using var image = new MemoryStream();
                 var emit = output.Emit(image);
@@ -37,7 +39,10 @@ internal static class SerializerIntegerArrayReadRegression
                     throw new InvalidOperationException("Stale integer run capability in " + mode);
                 string all = string.Join("\n", generated);
                 int calls = all.Split(".TryRentIntegerArray<", StringSplitOptions.None).Length - 1;
-                if (intact ? calls < 15 : calls != 0)
+                if (all.Contains(".AppendConcurrentQueueValues(", StringComparison.Ordinal) != (metadata == original))
+                    throw new InvalidOperationException("Incorrect queue publication in " + mode);
+                int minimum = metadata == noAppend ? 18 : 19;
+                if (intact ? calls < minimum : calls != 0)
                     throw new InvalidOperationException("Incorrect integer run selection in " + mode + " for intact=" + intact + " with " + calls + " calls.");
                 if (!all.Contains("CountArrayElements<", StringComparison.Ordinal))
                     throw new InvalidOperationException("Missing array fallback in " + mode);
@@ -54,6 +59,7 @@ internal static class SerializerIntegerArrayReadRegression
     private const string Source = """
         using System;
         using System.Buffers;
+        using System.Collections.Concurrent;
         using System.Collections.Generic;
         using System.Collections.Immutable;
         using LuminPack;
@@ -66,7 +72,9 @@ internal static class SerializerIntegerArrayReadRegression
                 ref Memory<short> memory, ref ReadOnlyMemory<uint> readOnly, ref ReadOnlySequence<ulong> sequence,
                 ref ArraySegment<byte> segment, ref ImmutableArray<sbyte> immutable, ref short[] other, ref uint[] shared,
                 ref IList<long> mutable, ref IReadOnlyList<int> view, ref ISet<int> distinct, ref HashSet<short> set,
-                ref Queue<int> queue, ref Stack<int> stack, ref LinkedList<ushort> linked)
+                ref Queue<int> queue, ref Stack<int> stack, ref LinkedList<ushort> linked,
+                ref ConcurrentBag<int> bag, ref ConcurrentQueue<long> concurrent, ref ConcurrentStack<uint> lifo,
+                ref BlockingCollection<ushort> blocking)
             {
                 LuminPackSerializer.DeserializeJson(json, ref numbers);
                 LuminPackSerializer.DeserializeJson(json, ref rectangle);
@@ -85,6 +93,10 @@ internal static class SerializerIntegerArrayReadRegression
                 LuminPackSerializer.DeserializeJson(json, ref queue);
                 LuminPackSerializer.DeserializeJson(json, ref stack);
                 LuminPackSerializer.DeserializeJson(json, ref linked);
+                LuminPackSerializer.DeserializeJson(json, ref bag);
+                LuminPackSerializer.DeserializeJson(json, ref concurrent);
+                LuminPackSerializer.DeserializeJson(json, ref lifo);
+                LuminPackSerializer.DeserializeJson(json, ref blocking);
             }
         }
         """;

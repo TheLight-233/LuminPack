@@ -420,14 +420,32 @@ internal static class ConcurrentQueueOwnerFile
                     w.Close();
                     w.Blank();
                     w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
-                    w.Line("if (value is null)");
-                    w.Open();
-                    w.Line("value = new " + queue + "();");
-                    w.Close();
-                    w.Line("else");
-                    w.Open();
-                    w.Line(ResetLine(set, queue));
-                    w.Close();
+                    if (JsonIntegerRunReader.Supports(set, queue, scalar) &&
+                        set.FindFormatter(queue)?.Supports("CreateConcurrentQueue") == true &&
+                        set.FindFormatter(queue)?.Supports("AppendConcurrentQueueValues") == true)
+                    {
+                        w.Line("if (value is not null)");
+                        w.Indented(() => w.Line(ResetLine(set, queue)));
+                        JsonIntegerRunReader.Lease(w, scalar, () =>
+                        {
+                            w.Line("if (value is null)");
+                            w.Indented(() => w.Line("value = global::LuminPack.Code.LuminPackCollectionAccess.CreateConcurrentQueue(runBuffer, runCount);"));
+                            w.Line("else");
+                            w.Indented(() => w.Line("global::LuminPack.Code.LuminPackCollectionAccess.AppendConcurrentQueueValues(value, runBuffer, runCount);"));
+                        });
+                        w.Line("value ??= new " + queue + "();");
+                    }
+                    else
+                    {
+                        w.Line("if (value is null)");
+                        w.Open();
+                        w.Line("value = new " + queue + "();");
+                        w.Close();
+                        w.Line("else");
+                        w.Open();
+                        w.Line(ResetLine(set, queue));
+                        w.Close();
+                    }
                     w.Blank();
                     w.Line("while (reader.Read<TLuminProfile>())");
                     w.Open();

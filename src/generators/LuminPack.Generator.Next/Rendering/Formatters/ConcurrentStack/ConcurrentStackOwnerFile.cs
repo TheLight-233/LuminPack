@@ -314,7 +314,8 @@ internal static class ConcurrentStackOwnerFile
                     w.Blank();
                     w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
                     ConcurrentStackJsonReader.Emit(w, stack, scalar, elementOwner, jsonReader, clear: false,
-                        publishRange: set.FindFormatter(stack)?.Supports("StageConcurrentStack") == true);
+                        publishRange: set.FindFormatter(stack)?.Supports("StageConcurrentStack") == true,
+                        stageIntegers: JsonIntegerRunReader.Supports(set, stack, scalar));
                     w.Close();
                     w.Blank();
                     break;

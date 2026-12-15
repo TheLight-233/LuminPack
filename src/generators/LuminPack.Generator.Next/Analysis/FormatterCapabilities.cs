@@ -353,7 +353,9 @@ internal static class FormatterCapabilities
 
         if (SequenceInterface(definition) || definition is "System.Collections.Generic.Queue" or "System.Collections.Generic.Stack" or
             "System.Collections.Generic.LinkedList" or "System.Collections.Generic.HashSet" or "System.Collections.Generic.ISet" or
-            "System.Collections.Generic.IReadOnlySet")
+            "System.Collections.Generic.IReadOnlySet" or "System.Collections.Concurrent.ConcurrentBag" or
+            "System.Collections.Concurrent.ConcurrentQueue" or "System.Collections.Concurrent.ConcurrentStack" or
+            "System.Collections.Concurrent.BlockingCollection")
             CaptureIntegerRunReader(compilation, named.TypeArguments[0], result);
         if (SequenceInterface(definition))
         {
@@ -524,6 +526,9 @@ internal static class FormatterCapabilities
         if (definition == "System.Collections.Concurrent.ConcurrentQueue" && named.TypeArguments[0].IsUnmanagedType &&
             FormatterConcurrentTraits.HasQueueRefill(compilation, named))
             result.Add("RefillConcurrentQueue");
+        if (definition == "System.Collections.Concurrent.ConcurrentQueue" && named.TypeArguments[0].IsUnmanagedType &&
+            FormatterConcurrentTraits.HasQueueRefill(compilation, named, "AppendConcurrentQueueValues"))
+            result.Add("AppendConcurrentQueueValues");
 
         if (definition is "System.Collections.Concurrent.ConcurrentBag" or "System.Collections.Concurrent.ConcurrentStack" &&
             named.TypeArguments[0].SpecialType == SpecialType.System_String &&

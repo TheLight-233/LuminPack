@@ -187,6 +187,9 @@ internal static class BlockingCollectionOwnerFile
             w.Line("return;");
             w.Close();
             w.Line("reader.TryConsumeArrayStart<TOptions>();");
+            if (JsonIntegerRunReader.Supports(set, type, item) && set.FindFormatter(type)?.Supports("CreateBlockingCollection") == true)
+                JsonIntegerRunReader.Lease(w, item, () =>
+                    w.Line("value = global::LuminPack.Code.LuminPackCollectionAccess.CreateBlockingCollection(runBuffer, runCount);"), profile: "TOptions");
             w.Line("value = new " + type + "();");
             w.Line("while (reader.Read<TOptions>())");
             w.Open();

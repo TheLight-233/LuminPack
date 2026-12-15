@@ -14,8 +14,9 @@ internal static class ConcurrentStackJsonReader
     /// <param name="clear">Whether the returned array can hold references.</param>
     /// <param name="seedText">Whether a captured traversal can supply existing strings.</param>
     /// <param name="publishRange">Whether the checked publication helper is available.</param>
+    /// <param name="stageIntegers">Whether the checked integer array reader is available.</param>
     internal static void Emit(CodeWriter w, string stack, string element, string owner, string reader, bool clear, bool seedText = false,
-        bool publishRange = true)
+        bool publishRange = true, bool stageIntegers = false)
     {
         string pool = "global::System.Buffers.ArrayPool<" + element + ">.Shared";
         string returnItems = pool + ".Return(items, " + (clear ? "true" : "false") + ");";
@@ -32,6 +33,8 @@ internal static class ConcurrentStackJsonReader
         w.Line("else");
         w.Indented(() => w.Line("value.Clear();"));
         w.Blank();
+        if (stageIntegers && publishRange)
+            JsonIntegerRunReader.Lease(w, element, () => w.Line(publish + "(value, runBuffer, runCount, true);"));
         w.Line("if (!reader.Read<TLuminProfile>() || reader.CurrentTokenType == " + reader + ".JsonTokenType.ArrayEnd)");
         w.Open();
         // A concurrent push between the two original clear calls must still be cleared on success.

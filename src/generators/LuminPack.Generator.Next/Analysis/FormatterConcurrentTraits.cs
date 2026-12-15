@@ -726,12 +726,13 @@ internal static class FormatterConcurrentTraits
     /// <summary>Checks the optional reused-queue refill operation.</summary>
     /// <param name="compilation">The consumer's Core and framework references.</param>
     /// <param name="queue">The exact closed framework queue.</param>
+    /// <param name="operation">The drain-and-append or append-only public method.</param>
     /// <returns>Whether the referenced helper has the expected public signature.</returns>
-    internal static bool HasQueueRefill(Compilation compilation, INamedTypeSymbol queue)
+    internal static bool HasQueueRefill(Compilation compilation, INamedTypeSymbol queue, string operation = "RefillConcurrentQueue")
     {
         var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
         return owner is { DeclaredAccessibility: Accessibility.Public, IsStatic: true } &&
-            owner.GetMembers("RefillConcurrentQueue").OfType<IMethodSymbol>().Any(method =>
+            owner.GetMembers(operation).OfType<IMethodSymbol>().Any(method =>
                 method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, ReturnsVoid: true } &&
                 method.Parameters.Length == 3 && method.Parameters.All(parameter => parameter.RefKind == RefKind.None) &&
                 method.TypeParameters[0].HasUnmanagedTypeConstraint &&

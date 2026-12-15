@@ -402,6 +402,16 @@ internal static class ConcurrentBagOwnerFile
                     w.Line("value.Clear();");
                     w.Close();
                     w.Blank();
+                    if (JsonIntegerRunReader.Supports(set, bag, scalar))
+                    {
+                        JsonIntegerRunReader.Lease(w, scalar, () =>
+                        {
+                            w.Line("value.Add(run[0]);");
+                            if (set.FindFormatter(bag)?.Supports("BagStagedAppend") == true)
+                                w.Line("if (runCount >= 32 && global::LuminPack.Code.LuminPackCollectionAccess.TryAppendStagedBag(value, runBuffer, runCount)) return;");
+                            w.Line("for (int i = 1; i < runCount; i++) value.Add(run[i]);");
+                        });
+                    }
                     w.Line("while (reader.Read<TLuminProfile>())");
                     w.Open();
                     w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ArrayEnd)");
