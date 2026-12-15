@@ -73,6 +73,49 @@ public sealed class StringRunWriteTest
         }
     }
 
+    /// <summary>Checks each pair of short widths with exact, partial and full raw capacity.</summary>
+    [Fact]
+    public void ShortStringPairsFitOnlyInsideTheirWindow()
+    {
+        for (int left = 4; left <= 16; left++)
+        {
+            for (int right = 4; right <= 16; right++)
+            {
+                string a = new string('\u00ff', left);
+                string b = new string('\u00e9', right);
+                Check([a, b, a, b, a]);
+                Check([a, b, a, b[..^1] + '\u0100', null, "", "tail"]);
+                Check([a, b, '\u0100' + a[1..], b, new string('x', 17)]);
+            }
+        }
+
+        static void Check(string?[] items)
+        {
+            byte[] expected = Records(items).ToArray();
+            int raw = items.Sum(LuminPackWriter.Utf16RecordBound);
+            foreach (int capacity in new[] { expected.Length, raw - 1, raw })
+            {
+                byte[] storage = Enumerable.Repeat((byte)0x5a, capacity + 10).ToArray();
+                Span<byte> output = storage.AsSpan(5, capacity);
+                var writer = new LuminPackWriter(ref output);
+                writer.WriteStrings<LuminPackUtf16LengthOptions>(items);
+                Assert.Equal(expected.Length, writer.Position);
+                Assert.Equal(expected, writer.GetSpan().ToArray());
+                Assert.False(storage.AsSpan(0, 5).ContainsAnyExcept((byte)0x5a));
+                Assert.False(storage.AsSpan(5 + capacity).ContainsAnyExcept((byte)0x5a));
+
+                ReadOnlySpan<byte> input = writer.GetSpan();
+                var reader = new LuminPackReader(ref input);
+                var result = new string?[items.Length];
+                result[1] = items[1];
+                reader.ReadStrings<LuminPackUtf16LengthOptions>(result);
+                Assert.Same(items[1], result[1]);
+                Assert.Equal(items, result);
+                Assert.Equal(expected.Length, reader.Position);
+            }
+        }
+    }
+
     /// <summary>Checks medium compact and raw records across both raw and exact compact output bounds.</summary>
     [Fact]
     public void MixedMediumStringSpansKeepCompleteRecordsAndCanaries()

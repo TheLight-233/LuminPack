@@ -729,9 +729,15 @@ namespace LuminPack.Core
                 remaining -= (uint)recordBytes;
                 ref string? slot = ref Unsafe.Add(ref first, (nint)(uint)i++);
                 string? current = slot;
-                string decoded = StringSerializer.ReadShortLatin1Payload(ref payload, length, current);
-                if (!ReferenceEquals(current, decoded))
-                    slot = decoded;
+                // A fresh slot needs no comparison or live reference across the allocation.
+                if (current is null)
+                    slot = StringSerializer.ReadShortLatin1Payload(ref payload, length, null);
+                else
+                {
+                    string decoded = StringSerializer.ReadShortLatin1Payload(ref payload, length, current);
+                    if (!ReferenceEquals(current, decoded))
+                        slot = decoded;
+                }
                 if (i == slots.Length || remaining < sizeof(int))
                     break;
                 header = Read<int>(ref Current);

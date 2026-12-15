@@ -291,6 +291,20 @@ namespace LuminPack.Core
                 return;
             }
 
+#if NET8_0_OR_GREATER
+            // An exact allocation can have room for compact text without space for its raw form.
+            if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && value is { Length: >= 1 and <= 16 } &&
+                FitsRecord(sizeof(int) + value.Length))
+            {
+                int compact = StringSerializer.TryWriteShortUtf16RecordPayload(ref Unsafe.Add(ref Current, sizeof(int)), value, value.Length);
+                if (compact != 0)
+                {
+                    LuminPackWriter.Write<int>(ref Current, compact);
+                    AdvanceProven(sizeof(int) + value.Length);
+                    return;
+                }
+            }
+#endif
             GrownStorage storage = WriteUtf16RecordInShortWindow(Owner, _buffer, Position, _bufferCheckLimit, value, recordLength, out Exception? failure);
             ApplyStringRecord(storage, failure);
             return;
@@ -1460,6 +1474,9 @@ namespace LuminPack.Core
             if (Vector256.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)index < (uint)values.Length &&
                 values[index] is { Length: >= 17 and <= 32 })
                 return WriteMediumUtf16Run(ref current, room, values, ref index);
+            if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)index < (uint)values.Length &&
+                values[index] is { Length: >= 4 and <= 16 })
+                return WriteShortUtf16Run(ref current, room, values, ref index);
 #endif
             return WriteGeneralUtf16Run(ref current, room, values, ref index);
         }
@@ -1540,6 +1557,103 @@ namespace LuminPack.Core
         }
 
 #if NET8_0_OR_GREATER
+        /// <summary>Writes consecutive short UTF-16 records and resumes general encoding at the first other width.</summary>
+        /// <param name="current">The first output byte.</param>
+        /// <param name="room">The writable bytes before the capacity or completion limit.</param>
+        /// <param name="values">The string slots in storage order.</param>
+        /// <param name="index">The first remaining slot, advanced only after complete records.</param>
+        /// <returns>The complete written width.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int WriteShortUtf16Run(ref byte current, uint room, scoped ReadOnlySpan<string?> values, ref int index)
+        {
+            int count = values.Length;
+            int i = index;
+            if ((uint)i >= (uint)count)
+                return 0;
+            ref string? first = ref MemoryMarshal.GetReference(values);
+            uint remaining = room;
+            do
+            {
+                string? value = Unsafe.Add(ref first, (nint)(uint)i);
+                if (value is not { Length: >= 4 and <= 16 })
+                {
+                    index = i;
+                    return (int)(room - remaining) + WriteGeneralUtf16Run(ref current, remaining, values, ref index);
+                }
+                int length = value.Length;
+                uint bound = sizeof(int) + (uint)length * sizeof(char);
+                if (bound > remaining)
+                    break;
+                int written;
+                if (length >= 8)
+                {
+                    if (i + 1 < count && Unsafe.Add(ref first, (nint)(uint)(i + 1)) is { Length: >= 8 and <= 16 } next &&
+                        remaining >= bound + sizeof(int) + (uint)next.Length * sizeof(char))
+                    {
+                        written = TryWriteShortLatin1Pair(ref current, value, next);
+                        if (written == 0)
+                        {
+                            index = i;
+                            return (int)(room - remaining) + WriteGeneralUtf16Run(ref current, remaining, values, ref index);
+                        }
+                        i++;
+                    }
+                    else
+                        written = WriteShortUtf16Record(ref current, value, length);
+                }
+                else
+                {
+                    ref byte payload = ref Unsafe.Add(ref current, sizeof(int));
+                    int compact = StringSerializer.TryWriteShortUtf16RecordPayload(ref payload, value, length);
+                    if (compact == 0)
+                    {
+                        index = i;
+                        return (int)(room - remaining) + WriteGeneralUtf16Run(ref current, remaining, values, ref index);
+                    }
+                    Write(ref current, compact);
+                    written = sizeof(int) + length;
+                }
+                remaining -= (uint)written;
+                current = ref Unsafe.Add(ref current, (nint)(uint)written);
+            } while (++i < count);
+
+            index = i;
+            return (int)(room - remaining);
+        }
+
+        /// <summary>Validates both short strings before storing their packed records in one pass.</summary>
+        /// <param name="current">The start of a window proved large enough for both raw records.</param>
+        /// <param name="first">The first string, eight to sixteen characters long.</param>
+        /// <param name="second">The next string, eight to sixteen characters long.</param>
+        /// <returns>The combined byte count, or zero with the window untouched if either string needs UTF-16.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int TryWriteShortLatin1Pair(ref byte current, string first, string second)
+        {
+            nuint firstTail = (uint)(first.Length - 8);
+            nuint secondTail = (uint)(second.Length - 8);
+            ref ushort firstChars = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in first.GetPinnableReference()));
+            ref ushort secondChars = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in second.GetPinnableReference()));
+            var a = Vector128.LoadUnsafe(ref firstChars);
+            var b = Vector128.LoadUnsafe(ref firstChars, firstTail);
+            var c = Vector128.LoadUnsafe(ref secondChars);
+            var d = Vector128.LoadUnsafe(ref secondChars, secondTail);
+            if (((a | b | c | d) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
+                return 0;
+
+            var left = StringSerializer.NarrowValidatedLatin1(a, b).AsUInt64();
+            var right = StringSerializer.NarrowValidatedLatin1(c, d).AsUInt64();
+            Write(ref current, StringSerializer.Latin1Header(first.Length));
+            ref byte leftBytes = ref Unsafe.Add(ref current, sizeof(int));
+            Write(ref leftBytes, left.ToScalar());
+            Write(ref Unsafe.Add(ref leftBytes, firstTail), left.GetElement(1));
+            ref byte next = ref Unsafe.Add(ref leftBytes, (nuint)(uint)first.Length);
+            Write(ref next, StringSerializer.Latin1Header(second.Length));
+            ref byte rightBytes = ref Unsafe.Add(ref next, sizeof(int));
+            Write(ref rightBytes, right.ToScalar());
+            Write(ref Unsafe.Add(ref rightBytes, secondTail), right.GetElement(1));
+            return 2 * sizeof(int) + first.Length + second.Length;
+        }
+
         /// <summary>Writes medium records within the validated window and resumes general encoding at the first other width.</summary>
         /// <param name="current">The first output byte.</param>
         /// <param name="room">The writable bytes before the capacity or completion limit.</param>
@@ -1614,8 +1728,10 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static int WriteUtf16RecordSlow(ref byte current, int room, string? value)
         {
+            if (room < sizeof(int))
+                return -1;
             if (string.IsNullOrEmpty(value))
-                return room >= sizeof(int) ? WriteUtf16Record(ref current, value) : -1;
+                return WriteUtf16Record(ref current, value);
             int length = value.Length;
             if (room - sizeof(int) >= length * sizeof(char))
                 return WriteUtf16Record(ref current, value);

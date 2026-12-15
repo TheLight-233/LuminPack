@@ -13,6 +13,29 @@ namespace LuminPackUnitTest;
 public sealed class CompactStringRecordTest
 {
 #if NET8_0_OR_GREATER
+    /// <summary>Checks compact strings between fixed fields in exact-size tuple and pair entries.</summary>
+    [Fact]
+    public void EmbeddedShortStringsLeaveAdjacentFieldsIntact()
+    {
+        foreach (int length in Enumerable.Range(0, 18))
+        {
+            string compact = new string('\u00ff', length);
+            foreach (string? text in new[] { compact, compact + '\u0100', null })
+            {
+                const int prefix = 0x12345678;
+                var item = (prefix, text, true);
+                var pair = new KeyValuePair<int, string?>(prefix, text);
+                var tuple = Tuple.Create(prefix, text, true);
+                byte[] record = LuminPackSerializer.Serialize(text);
+                byte[] fields = BitConverter.GetBytes(prefix).Concat(record).ToArray();
+                byte[] expected = fields.Append((byte)1).ToArray();
+                Assert.Equal(fields, LuminPackSerializer.Serialize(pair));
+                Assert.Equal(expected, LuminPackSerializer.Serialize(item));
+                Assert.Equal(expected.Prepend((byte)3).ToArray(), LuminPackSerializer.Serialize(tuple));
+            }
+        }
+    }
+
     /// <summary>Checks UTF-8 prefix expansion and the exact-size fallback against independent canonical headers.</summary>
     [Fact]
     public void Utf8VarIntWritesKeepExactBytesAcrossHeaderWidths()
