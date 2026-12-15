@@ -89,6 +89,19 @@ namespace LuminPack.Core
                     var utf8 = ReadSelectedStringUtf8<TOptions>(true);
 #if NET8_0_OR_GREATER
                     if (typeof(TOptions) == typeof(LuminPackUtf8LengthOptions) &&
+                        (typeof(T) == typeof(Int128) || typeof(T) == typeof(UInt128)) &&
+                        TryParseWideInteger(utf8, out T integer))
+                    {
+                        CompleteValue();
+                        return integer;
+                    }
+                    if (typeof(T) == typeof(Guid) && typeof(TOptions) == typeof(LuminPackUtf8LengthOptions) &&
+                        TryParseDashedGuid(utf8, out Guid result))
+                    {
+                        CompleteValue();
+                        return Unsafe.As<Guid, T>(ref result);
+                    }
+                    if (typeof(TOptions) == typeof(LuminPackUtf8LengthOptions) &&
                         (typeof(T) == typeof(DateTime) || typeof(T) == typeof(DateTimeOffset)) &&
                         TryParseCanonicalTimestamp(utf8, out T timestamp))
                     {
@@ -124,6 +137,21 @@ namespace LuminPack.Core
                 }
 
                 var token = ReadSelectedStringUtf16<TOptions>(true);
+#if NET8_0_OR_GREATER
+                if (typeof(TOptions) == typeof(LuminPackUtf16LengthOptions) &&
+                    (typeof(T) == typeof(Int128) || typeof(T) == typeof(UInt128)) &&
+                    TryParseWideInteger(token, out T wide))
+                {
+                    CompleteValue();
+                    return wide;
+                }
+                if (typeof(T) == typeof(Guid) && typeof(TOptions) == typeof(LuminPackUtf16LengthOptions) &&
+                    TryParseDashedGuid(token, out Guid identifier))
+                {
+                    CompleteValue();
+                    return Unsafe.As<Guid, T>(ref identifier);
+                }
+#endif
                 if (token.Length <= StackTokenLimit)
                 {
                     // A culture callback can reenter the serializer or change the original input.
