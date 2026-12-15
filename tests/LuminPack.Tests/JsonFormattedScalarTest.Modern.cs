@@ -41,6 +41,51 @@ public partial class JsonFormattedScalarTest
         }
     }
 
+    /// <summary>Round-trips every finite binary16 pattern, including signed zeros and all subnormals.</summary>
+    [Fact]
+    public void EveryFiniteHalfKeepsItsBits()
+    {
+        var items = new Half[0x7C00 * 2];
+        for (int bits = 0; bits < 0x7C00; bits++)
+        {
+            items[bits] = BitConverter.UInt16BitsToHalf((ushort)bits);
+            items[bits + 0x7C00] = BitConverter.UInt16BitsToHalf((ushort)(bits | 0x8000));
+        }
+
+        string json = LuminPackSerializer.SerializeJson(items);
+        Half[]? utf16 = null;
+        Half[] utf8 = null!;
+        LuminPackSerializer.DeserializeJson(json, ref utf16);
+        LuminPackSerializer.DeserializeJson<Half[], LuminPackUtf8LengthOptions>(Encoding.UTF8.GetBytes(json), ref utf8);
+        Assert.NotNull(utf16);
+        Assert.NotNull(utf8);
+        Assert.Equal(items.Select(BitConverter.HalfToUInt16Bits), utf16.Select(BitConverter.HalfToUInt16Bits));
+        Assert.Equal(items.Select(BitConverter.HalfToUInt16Bits), utf8.Select(BitConverter.HalfToUInt16Bits));
+    }
+
+    /// <summary>Checks both sides of every positive rounding boundary and the exact tie-to-even result.</summary>
+    [Fact]
+    public void AdjacentHalfMidpointsRoundOnce()
+    {
+        for (int bits = 0; bits < 0x7BFF; bits++)
+        {
+            float first = (float)BitConverter.UInt16BitsToHalf((ushort)bits);
+            float second = (float)BitConverter.UInt16BitsToHalf((ushort)(bits + 1));
+            float midpoint = (first + second) * 0.5f;
+            // Every binary16 midpoint is an exact multiple of 2^-25.
+            Check(MathF.BitDecrement(midpoint).ToString("R", CultureInfo.InvariantCulture), bits);
+            Check(midpoint.ToString("F25", CultureInfo.InvariantCulture), bits + (bits & 1));
+            Check(MathF.BitIncrement(midpoint).ToString("R", CultureInfo.InvariantCulture), bits + 1);
+        }
+
+        static void Check(string token, int expected)
+        {
+            Half value = default;
+            LuminPackSerializer.DeserializeJson(token, ref value);
+            Assert.Equal((ushort)expected, BitConverter.HalfToUInt16Bits(value));
+        }
+    }
+
     /// <summary>Checks that finite JSON text outside Half range fails before publication.</summary>
     [Fact]
     public void HalfReadRejectsNumericOverflow()

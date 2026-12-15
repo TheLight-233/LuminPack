@@ -24,7 +24,8 @@ namespace LuminPack.Core
                 LuminPackExceptionHelper.ThrowFormatException("JSON input does not contain a value.");
             int start = Position;
             float single = ReadFloat<TOptions>();
-            uint magnitude = BitConverter.SingleToUInt32Bits(single) & 0x7FFF_FFFF;
+            uint bits = BitConverter.SingleToUInt32Bits(single);
+            uint magnitude = bits & 0x7FFF_FFFF;
             const uint FirstMidpoint = 0x3300_0000; // 2^-25
             const uint FirstNormal = 0x3880_0000; // 2^-14
             const uint OverflowMidpoint = 0x477F_F000; // 65,520
@@ -32,7 +33,12 @@ namespace LuminPack.Core
                 (unchecked(magnitude - FirstNormal) < OverflowMidpoint - FirstNormal && (magnitude & 0x1FFF) != 0x1000))
             {
                 CompleteValue();
-                return (Half)single;
+                // Below the first midpoint only the sign survives. A normal value here cannot be a tie,
+                // so subtract the bias difference (127 - 15) and round away the 13 excess fraction bits.
+                // A carry from the fraction into the exponent is part of the binary16 representation.
+                uint sign = (bits >> 16) & 0x8000;
+                uint rounded = magnitude < FirstMidpoint ? 0 : (magnitude - (112u << 23) + 0x1000u) >> 13;
+                return BitConverter.UInt16BitsToHalf((ushort)(sign | rounded));
             }
 
             return CompleteHalfBoundary<TOptions>(single, magnitude, start);
