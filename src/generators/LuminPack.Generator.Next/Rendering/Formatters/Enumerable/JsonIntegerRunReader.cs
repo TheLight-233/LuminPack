@@ -24,9 +24,16 @@ internal static class JsonIntegerRunReader
     /// <param name="shape">The contiguous storage contract.</param>
     internal static void Emit(CodeWriter w, SharedFormatterSet set, string collection, string scalar, ContiguousShape shape)
     {
-        if (!Supports(set, collection, scalar))
-            return;
-        Lease(w, scalar, () => Publish(w, collection, scalar, shape));
+        if (Supports(set, collection, scalar))
+            Lease(w, scalar, () => Publish(w, collection, scalar, shape));
+        else if (set.FindFormatter(collection)?.Supports("ReadJsonPrimitiveRun") == true)
+        {
+            var element = set.FindFormatter(GenericFormatterReuse.Real(scalar));
+            if (element is { Definition: GenericIdentity.Nullable, Arguments.Length: 1 })
+                element = set.FindFormatter(element.Arguments[0].Type);
+            if (element is { Definition: FormatterDefinitions.Scalar, Underlying: null })
+                Lease(w, scalar, () => Publish(w, collection, scalar, shape), operation: "TryRentPrimitiveArray");
+        }
     }
 
     /// <summary>Publishes an ordinary contiguous collection from the validated lease.</summary>
@@ -46,7 +53,10 @@ internal static class JsonIntegerRunReader
                 break;
             case ContiguousShape.ImmutableArray:
                 const string bytes = "global::System.Runtime.InteropServices.MemoryMarshal.AsBytes";
-                w.Line("if (value.IsDefault || !global::System.MemoryExtensions.SequenceEqual(" + bytes + "(value.AsSpan()), " + bytes + "(run)))");
+                if (GenericIdentity.NullableScalar(GenericFormatterReuse.Real(scalar)) != null)
+                    w.Line("if (value.IsDefault || !global::System.MemoryExtensions.SequenceEqual(value.AsSpan(), run, global::System.Collections.Generic.EqualityComparer<" + scalar + ">.Default))");
+                else
+                    w.Line("if (value.IsDefault || !global::System.MemoryExtensions.SequenceEqual(" + bytes + "(value.AsSpan()), " + bytes + "(run)))");
                 w.Indented(() => w.Line("value = global::System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray(run.ToArray());"));
                 break;
             case ContiguousShape.List:
@@ -79,9 +89,11 @@ internal static class JsonIntegerRunReader
     /// <param name="publish">Emits publication of the checked elements.</param>
     /// <param name="guard">A runtime restriction to check before consuming the input.</param>
     /// <param name="profile">The profile parameter in the generated reader.</param>
-    internal static void Lease(CodeWriter w, string scalar, Action publish, string guard = "", string profile = "TLuminProfile")
+    /// <param name="operation">The verified runtime entry point.</param>
+    internal static void Lease(CodeWriter w, string scalar, Action publish, string guard = "", string profile = "TLuminProfile",
+        string operation = "TryRentIntegerArray")
     {
-        w.Line("if (" + guard + "reader.TryRentIntegerArray<" + profile + ", " + scalar + ">(out var runBuffer, out int runCount))");
+        w.Line("if (" + guard + "reader." + operation + "<" + profile + ", " + scalar + ">(out var runBuffer, out int runCount))");
         w.Open();
         w.Line("try");
         w.Open();

@@ -827,6 +827,13 @@ internal static class FormatterCapabilities
             FormatterRuntimeTraits.HasReadOnlySpanWriter(compilation, "LuminPackJsonWriter", "WriteIntegerRun", element, withCaptureOrder: true))
             result.Add("JsonIntegerRun");
         CaptureIntegerRunReader(compilation, element, result);
+        if ((element.SpecialType == SpecialType.System_Boolean ||
+            element is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } optional &&
+            optional.TypeArguments[0].SpecialType is SpecialType.System_Boolean or SpecialType.System_Int32 or
+                SpecialType.System_Int64 or SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_Int16 or
+                SpecialType.System_UInt16 or SpecialType.System_Byte or SpecialType.System_SByte) &&
+            FormatterRuntimeTraits.HasJsonIntegerRunReader(compilation, "TryRentPrimitiveArray"))
+            result.Add("ReadJsonPrimitiveRun");
     }
 
     /// <summary>Checks the scalar input contract before enabling a complete integer array read.</summary>

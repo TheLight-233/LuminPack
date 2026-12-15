@@ -509,14 +509,15 @@ internal static class FormatterRuntimeTraits
             access.GetMembers("CheckSortedListTraversalVersion").OfType<IMethodSymbol>().Any(method => Matches(method, false));
     }
 
-    /// <summary>Checks the full reader contract for a pooled integer array.</summary>
+    /// <summary>Checks the full reader contract for a pooled primitive array.</summary>
     /// <param name="compilation">The consumer metadata.</param>
+    /// <param name="operation">The exact name of the requested reader.</param>
     /// <returns>Whether the locally referenced runtime exposes the complete contract.</returns>
-    internal static bool HasJsonIntegerRunReader(Compilation compilation)
+    internal static bool HasJsonIntegerRunReader(Compilation compilation, string operation = "TryRentIntegerArray")
     {
         var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
         var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
-        return options != null && reader?.GetMembers("TryRentIntegerArray").OfType<IMethodSymbol>().Any(method =>
+        return options != null && reader?.GetMembers(operation).OfType<IMethodSymbol>().Any(method =>
             method is { IsStatic: false, Arity: 2, DeclaredAccessibility: Accessibility.Public, RefKind: RefKind.None } &&
             method.ReturnType.SpecialType == SpecialType.System_Boolean &&
             method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&

@@ -17,6 +17,7 @@ internal static class SerializerIntegerArrayReadRegression
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentIntegerArray"));
+        var noPrimitive = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentPrimitiveArray"));
         var noAppend = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackCollectionAccess.AppendConcurrentQueueValues"));
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -24,7 +25,7 @@ internal static class SerializerIntegerArrayReadRegression
                 [CSharpSyntaxTree.ParseText(Source.Replace("MODE", mode, StringComparison.Ordinal), parse, "IntegerArrays.cs")],
                 references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
             GeneratorDriver driver = Create();
-            foreach (var metadata in new[] { original, reduced, noAppend, original })
+            foreach (var metadata in new[] { original, reduced, noPrimitive, noAppend, original })
             {
                 bool intact = metadata != reduced;
                 var input = metadata == original ? current : current.ReplaceReference(original, metadata);
@@ -39,8 +40,11 @@ internal static class SerializerIntegerArrayReadRegression
                     throw new InvalidOperationException("Stale integer run capability in " + mode);
                 string all = string.Join("\n", generated);
                 int calls = all.Split(".TryRentIntegerArray<", StringSplitOptions.None).Length - 1;
-                if (all.Contains(".AppendConcurrentQueueValues(", StringComparison.Ordinal) != (metadata == original))
+                if (all.Contains(".AppendConcurrentQueueValues(", StringComparison.Ordinal) != (metadata == original || metadata == noPrimitive))
                     throw new InvalidOperationException("Incorrect queue publication in " + mode);
+                int primitives = all.Split(".TryRentPrimitiveArray<", StringSplitOptions.None).Length - 1;
+                if (metadata == noPrimitive ? primitives != 0 : primitives < 9)
+                    throw new InvalidOperationException("Incorrect Boolean or nullable run in " + mode + " with " + primitives + " calls.");
                 int minimum = metadata == noAppend ? 27 : 28;
                 int matches = all.Split(".TryMatch<global::System.Collections.Immutable.", StringSplitOptions.None).Length - 1;
                 if (intact ? matches < 9 : matches != 0)
@@ -71,6 +75,22 @@ internal static class SerializerIntegerArrayReadRegression
         [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
         public static class IntegerEntry
         {
+            public static void ReadOptional(string json, ref int?[] nullable, ref List<ulong?> large,
+                ref bool[] flags, ref List<bool?> optionalFlags, ref Memory<short?> memory,
+                ref ReadOnlyMemory<byte?> readOnly, ref ReadOnlySequence<uint?> sequence,
+                ref ArraySegment<long?> segment, ref ImmutableArray<sbyte?> immutable)
+            {
+                LuminPackSerializer.DeserializeJson(json, ref nullable);
+                LuminPackSerializer.DeserializeJson(json, ref large);
+                LuminPackSerializer.DeserializeJson(json, ref flags);
+                LuminPackSerializer.DeserializeJson(json, ref optionalFlags);
+                LuminPackSerializer.DeserializeJson(json, ref memory);
+                LuminPackSerializer.DeserializeJson(json, ref readOnly);
+                LuminPackSerializer.DeserializeJson(json, ref sequence);
+                LuminPackSerializer.DeserializeJson(json, ref segment);
+                LuminPackSerializer.DeserializeJson(json, ref immutable);
+            }
+
             public static void Read(string json, ref int[] numbers, ref long[,] rectangle, ref List<ushort> list,
                 ref Memory<short> memory, ref ReadOnlyMemory<uint> readOnly, ref ReadOnlySequence<ulong> sequence,
                 ref ArraySegment<byte> segment, ref ImmutableArray<sbyte> immutable, ref short[] other, ref uint[] shared,

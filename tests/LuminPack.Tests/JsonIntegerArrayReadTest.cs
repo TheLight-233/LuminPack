@@ -30,6 +30,40 @@ public sealed class JsonIntegerArrayReadTest
         Check<ulong>([ulong.MinValue, 1, 9223372036854775808, 10000000000000000000, ulong.MaxValue]);
     }
 
+    /// <summary>Checks null and non-null extremes, all exact widths, token profiles and both encodings.</summary>
+    [Fact]
+    public void OptionalIntegersAndBooleanLiteralsKeepTheirExactTypes()
+    {
+        CheckOptional<bool>([false, true, true, false]);
+        CheckOptional<bool?>([false, null, true, null]);
+        CheckOptional<sbyte?>([sbyte.MinValue, -1, null, 0, sbyte.MaxValue]);
+        CheckOptional<byte?>([0, 1, null, byte.MaxValue]);
+        CheckOptional<short?>([short.MinValue, null, 0, short.MaxValue]);
+        CheckOptional<ushort?>([ushort.MinValue, null, 32768, ushort.MaxValue]);
+        CheckOptional<int?>([int.MinValue, -1, 0, null, int.MaxValue]);
+        CheckOptional<uint?>([0, null, 2147483648, uint.MaxValue]);
+        CheckOptional<long?>([long.MinValue, -1, 0, null, long.MaxValue]);
+        CheckOptional<ulong?>([0, null, 9223372036854775808UL, 10000000000000000000UL, ulong.MaxValue]);
+    }
+
+    /// <summary>Generates the same mixed sequence in each supported profile.</summary>
+    /// <typeparam name="T">The exact nullable or Boolean element type.</typeparam>
+    /// <param name="range">The values to repeat.</param>
+    private static void CheckOptional<T>(T[] range)
+    {
+        var items = Enumerable.Range(0, 35).Select(i => range[i % range.Length]).ToArray();
+        string text = "[" + string.Join(",", items.Select(value => value switch
+        {
+            null => "null",
+            bool b => b ? "true" : "false",
+            _ => System.Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)
+        })) + "]";
+        VerifyRun<LuminPackUtf8LengthOptions, T>(Encoding.UTF8, text, items, primitive: true);
+        VerifyRun<LuminPackUtf16LengthOptions, T>(Encoding.Unicode, text, items, primitive: true);
+        VerifyRun<LuminPackUtf8TokenOptions, T>(Encoding.UTF8, text, items, primitive: true);
+        VerifyRun<LuminPackUtf16TokenOptions, T>(Encoding.Unicode, text, items, primitive: true);
+    }
+
     /// <summary>Verifies staged values, the final reader state, and the next token on an unaligned slice.</summary>
     /// <typeparam name="T">The exact integer width.</typeparam>
     /// <param name="range">Values covering both ends and zero.</param>
@@ -49,8 +83,9 @@ public sealed class JsonIntegerArrayReadTest
     /// <param name="encoding">The profile's encoding.</param>
     /// <param name="text">The complete integer array.</param>
     /// <param name="expected">The expected values.</param>
-    private static unsafe void VerifyRun<TOptions, T>(Encoding encoding, string text, T[] expected)
-        where TOptions : struct, ILuminPackOptions where T : unmanaged
+    /// <param name="primitive">Whether to use the optional integer and Boolean reader.</param>
+    private static unsafe void VerifyRun<TOptions, T>(Encoding encoding, string text, T[] expected, bool primitive = false)
+        where TOptions : struct, ILuminPackOptions
     {
         byte[] data = [0xFF, .. encoding.GetBytes("[" + text + ",17]"), 0xFF];
         fixed (byte* pin = data)
@@ -59,7 +94,9 @@ public sealed class JsonIntegerArrayReadTest
             var reader = new LuminPackJsonReader(ref input, null);
             reader.TryConsumeArrayStart<TOptions>();
             Assert.True(reader.Read<TOptions>());
-            Assert.True(reader.TryRentIntegerArray<TOptions, T>(out var storage, out int count));
+            Assert.True(primitive
+                ? reader.TryRentPrimitiveArray<TOptions, T>(out var storage, out int count)
+                : reader.TryRentIntegerArray<TOptions, T>(out storage, out count));
             try
             {
                 Assert.Equal(expected, storage.AsSpan(0, count).ToArray());
@@ -105,11 +142,37 @@ public sealed class JsonIntegerArrayReadTest
             Decline<LuminPackUtf16LengthOptions, int>(utf16[..i]);
     }
 
+    /// <summary>Checks the full literal, the delimiter and an incomplete final UTF-16 code unit.</summary>
+    [Fact]
+    public void InvalidLiteralsAndUnsupportedTypesLeaveTheOpeningToken()
+    {
+        string prefix = "[" + string.Concat(Enumerable.Repeat("true,null,false,", 9));
+        foreach (var suffix in new[] { "nul]", "nullX]", "falsee]", "truE]", "false,]", "1]", "FALSE]", "t\\u0072ue]", "fals\uFF45]" })
+        {
+            Decline<LuminPackUtf8LengthOptions, bool?>(Encoding.UTF8.GetBytes(prefix + suffix), primitive: true);
+            Decline<LuminPackUtf16LengthOptions, bool?>(Encoding.Unicode.GetBytes(prefix + suffix), primitive: true);
+        }
+        var complete = Encoding.Unicode.GetBytes(prefix + "false]");
+        for (int length = 2; length < complete.Length; length++)
+            Decline<LuminPackUtf16LengthOptions, bool?>(complete[..length], primitive: true);
+        Decline<StrictUtf8, bool?>(Encoding.UTF8.GetBytes(prefix + "true]"), primitive: true);
+        Decline<LuminPackUtf16LengthOptions, bool>(Encoding.Unicode.GetBytes(prefix + "true]"), primitive: true);
+        byte[] nulls = Encoding.UTF8.GetBytes("[null,null,null,null,null,null]");
+        Decline<LuminPackUtf8LengthOptions, string>(nulls, primitive: true);
+        Decline<LuminPackUtf8LengthOptions, double?>(nulls, primitive: true);
+        Decline<LuminPackUtf8LengthOptions, DayOfWeek?>(nulls, primitive: true);
+        Decline<LuminPackUtf8LengthOptions, int>(nulls, primitive: true);
+        string numbers = "[null,2147483647,-2147483648,null,";
+        foreach (string invalid in new[] { "-2147483649]", "2147483648]", "nulp]", "0.0]", "01]", "-" })
+            Decline<LuminPackUtf8LengthOptions, int?>(Encoding.UTF8.GetBytes(numbers + invalid), primitive: true);
+    }
+
     /// <summary>Checks every piece of state used when ordinary token parsing resumes.</summary>
     /// <typeparam name="TOptions">The target JSON profile.</typeparam>
     /// <typeparam name="T">The requested integer width or unsupported type.</typeparam>
     /// <param name="data">The document bytes.</param>
-    private static unsafe void Decline<TOptions, T>(byte[] data) where TOptions : struct, ILuminPackOptions
+    /// <param name="primitive">Whether to use the optional integer and Boolean reader.</param>
+    private static unsafe void Decline<TOptions, T>(byte[] data, bool primitive = false) where TOptions : struct, ILuminPackOptions
     {
         fixed (byte* pin = data)
         {
@@ -118,13 +181,86 @@ public sealed class JsonIntegerArrayReadTest
             reader.TryConsumeArrayStart<TOptions>();
             int position = reader.Position;
             int depth = reader.Depth;
-            Assert.False(reader.TryRentIntegerArray<TOptions, T>(out var storage, out int count));
+            Assert.False(primitive
+                ? reader.TryRentPrimitiveArray<TOptions, T>(out var storage, out int count)
+                : reader.TryRentIntegerArray<TOptions, T>(out storage, out count));
             Assert.Null(storage);
             Assert.Equal(0, count);
             Assert.Equal(position, reader.Position);
             Assert.Equal(depth, reader.Depth);
             Assert.Equal(LuminPackJsonReader.JsonTokenType.ArrayStart, reader.CurrentTokenType);
         }
+    }
+
+    /// <summary>Tests large optional integers, partial literals and extra non-ASCII bits inside a decimal window.</summary>
+    [Fact]
+    public void WideDigitRunsRespectLimitsAndCompleteBeforePublishing()
+    {
+        var values = Enumerable.Range(0, 1300)
+            .Select(i => i % 11 == 0 ? (ulong?)null : ulong.MaxValue - (ulong)i * 19).ToArray();
+        string json = System.Text.Json.JsonSerializer.Serialize(values);
+        VerifyRun<LuminPackUtf8LengthOptions, ulong?>(Encoding.UTF8, json, values, primitive: true);
+        VerifyRun<LuminPackUtf16LengthOptions, ulong?>(Encoding.Unicode, json, values, primitive: true);
+        string head = json[..^1] + ",";
+        foreach (string invalid in new[] { "18446744073709551616]", "100000000000000000000]", "18446744073709551\uFF1123]", "1.0]", "-1]", "18446744" })
+        {
+            Decline<LuminPackUtf8LengthOptions, ulong?>(Encoding.UTF8.GetBytes(head + invalid), primitive: true);
+            Decline<LuminPackUtf16LengthOptions, ulong?>(Encoding.Unicode.GetBytes(head + invalid), primitive: true);
+        }
+
+        var storage = Enumerable.Repeat((ulong?)4, values.Length + 2).ToArray();
+        Memory<ulong?> target = storage.AsMemory(1, values.Length);
+        LuminPackSerializer.DeserializeJson(json, ref target);
+        Assert.True(target.Equals(storage.AsMemory(1, values.Length)));
+        Assert.Equal(values, target.ToArray());
+        var slice = new ArraySegment<ulong?>(storage, 1, values.Length);
+        target.Span.Clear();
+        LuminPackSerializer.DeserializeJson(json, ref slice);
+        Assert.Same(storage, slice.Array);
+        Assert.Equal(1, slice.Offset);
+        Assert.Equal(values, slice.ToArray());
+        Assert.Equal(4UL, storage[0]);
+        Assert.Equal(4UL, storage[^1]);
+        ReadOnlyMemory<ulong?> readOnly = target;
+        var sequence = new ReadOnlySequence<ulong?>(target);
+        LuminPackSerializer.DeserializeJson(json, ref readOnly);
+        LuminPackSerializer.DeserializeJson(json, ref sequence);
+        target.Span.Clear();
+        Assert.Equal(values, readOnly.ToArray());
+        Assert.Equal(values, sequence.ToArray());
+    }
+
+    /// <summary>Preserves list identity and versioning, and detaches immutable values only after a real difference.</summary>
+    [Fact]
+    public void BooleanRunsHonorExistingDestinations()
+    {
+        var flags = Enumerable.Range(0, 163).Select(i => i % 5 == 0 ? (bool?)null : i % 2 == 0).ToArray();
+        string text = System.Text.Json.JsonSerializer.Serialize(flags);
+        var fresh = new bool?[flags.Length];
+        var kept = fresh;
+        LuminPackSerializer.DeserializeJson(text, ref fresh);
+        Assert.Same(kept, fresh);
+        Assert.Equal(flags, fresh);
+        var list = flags.ToList();
+        var previous = list;
+        var old = list.GetEnumerator();
+        Assert.True(old.MoveNext());
+        LuminPackSerializer.DeserializeJson(text, ref list);
+        Assert.Same(previous, list);
+        Assert.Throws<InvalidOperationException>(() => old.MoveNext());
+        Assert.Equal(flags, list);
+        var immutable = ImmutableArray.CreateRange(flags);
+        var original = immutable;
+        LuminPackSerializer.DeserializeJson(text, ref immutable);
+        Assert.True(original == immutable);
+        string broken = text[..^1] + ",trux]";
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.DeserializeJson(broken, ref immutable));
+        Assert.True(original == immutable);
+        flags[^1] = null;
+        LuminPackSerializer.DeserializeJson(System.Text.Json.JsonSerializer.Serialize(flags), ref immutable);
+        Assert.False(original == immutable);
+        Assert.Equal(flags, immutable.ToArray());
+        Assert.True(original[^1]);
     }
 
     /// <summary>Checks mutable slices, detached results, typed list versions and the immutable copy boundary.</summary>
