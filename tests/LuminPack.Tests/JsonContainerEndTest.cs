@@ -35,6 +35,11 @@ public sealed class JsonContainerEndTest
         var bytes = Encoding.UTF8.GetBytes(text);
         Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson<ImmutableArray<int>, LuminPackUtf8LengthOptions>(bytes, ref immutable));
         Assert.Equal(original, immutable);
+
+        var originalSet = ImmutableSortedSet.Create(100, 200);
+        var set = originalSet;
+        Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson<ImmutableSortedSet<int>, LuminPackUtf8LengthOptions>(bytes, ref set));
+        Assert.Same(originalSet, set);
     }
 
     /// <summary>Ends immediately before or in the final UTF-16 closing bracket.</summary>

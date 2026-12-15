@@ -36,8 +36,13 @@ public sealed class SortedSetConstructionTest
                 LuminPackSerializer.DeserializeJson<ImmutableSortedSet<string>, LuminPackUtf16LengthOptions>(System.Text.Encoding.Unicode.GetBytes(text), ref result);
                 Assert.Equal(builder.ToArray(), result.ToArray());
             }
-            var numbers = ImmutableSortedSet.Create(99);
-            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.DeserializeJson("[1,2,?", ref numbers));
+            var original = ImmutableSortedSet.Create(99);
+            var numbers = original;
+            Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson("[1,2,?", ref numbers));
+            Assert.Same(original, numbers);
+
+            // Only a complete array can publish its set before the final document check.
+            Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson("[1,2] [3]", ref numbers));
             Assert.Equal(new[] { 1, 2 }, numbers.ToArray());
             LuminPackSerializer.DeserializeJson("[1,2,3]", ref numbers);
             Assert.Equal(new[] { 1, 2, 3 }, numbers.ToArray());
