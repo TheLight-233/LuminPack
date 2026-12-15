@@ -16,8 +16,9 @@ internal static class ImmutableQueueTraversal
     /// <param name="secondAlias">The second stack's Boolean alias.</param>
     /// <param name="thirdAlias">The enumerator fallback's Boolean alias.</param>
     /// <param name="checkedAlias">The checked buffer fallback's Boolean alias.</param>
+    /// <param name="bounded">Whether Core provides the checked raw stack writer.</param>
     internal static void Write(List<string> body, string element, string local, CodeWriter w, string firstAlias,
-        string secondAlias, string thirdAlias, string checkedAlias)
+        string secondAlias, string thirdAlias, string checkedAlias, bool bounded = false)
     {
         bool boolean = element == "bool";
         body.Add("if (global::LuminPack.Code.LuminPackCollectionAccess.TryGetImmutableQueueTraversal(" + local +
@@ -25,18 +26,7 @@ internal static class ImmutableQueueTraversal
         body.Add("{");
         body.Add("int countPosition = operationState.BeginCollection();");
         body.Add("int count = 0;");
-        body.Add("for (var node = forwards!; !node.IsEmpty; node = node.Pop())");
-        body.Add("{");
-        body.Add("var v = node.Peek();");
-        body.Add("operationState.CheckBuffer();");
-        body.Add("operationState.EnsureAdditionalCapacity(" + w.A("Unsafe") + ".SizeOf<" + element + ">());");
-        body.Add("count++;");
-        body.Add(boolean
-            ? "ref readonly bool " + firstAlias + " = ref v;"
-            : "operationState.Write(in v);");
-        if (boolean)
-            body.Add("operationState.Write(in " + firstAlias + ");");
-        body.Add("}");
+        WriteStack("forwards", "v", firstAlias);
         body.Add("if (reverse)");
         body.Add("{");
         body.Add("operationState.CopyTo(ref operationStateFallback);");
@@ -45,18 +35,7 @@ internal static class ImmutableQueueTraversal
         body.Add("}");
         body.Add("else");
         body.Add("{");
-        body.Add("for (var node = backwards!; !node.IsEmpty; node = node.Pop())");
-        body.Add("{");
-        body.Add("var v2 = node.Peek();");
-        body.Add("operationState.CheckBuffer();");
-        body.Add("operationState.EnsureAdditionalCapacity(" + w.A("Unsafe") + ".SizeOf<" + element + ">());");
-        body.Add("count++;");
-        body.Add(boolean
-            ? "ref readonly bool " + secondAlias + " = ref v2;"
-            : "operationState.Write(in v2);");
-        if (boolean)
-            body.Add("operationState.Write(in " + secondAlias + ");");
-        body.Add("}");
+        WriteStack("backwards", "v2", secondAlias);
         body.Add("}");
         body.Add("operationState.EndCollection(countPosition, count);");
         body.Add("operationState.CheckBuffer();");
@@ -116,5 +95,25 @@ internal static class ImmutableQueueTraversal
             "global::System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<" + element + ">());");
         body.Add("}");
         body.Add("}");
+
+        void WriteStack(string source, string item, string alias)
+        {
+            if (bounded)
+            {
+                body.Add("count += global::LuminPack.Code.LuminPackCollectionAccess.WriteImmutableRawStack(ref operationState, " +
+                    source + "!, true);");
+                return;
+            }
+            body.Add("for (var node = " + source + "!; !node.IsEmpty; node = node.Pop())");
+            body.Add("{");
+            body.Add("var " + item + " = node.Peek();");
+            body.Add("operationState.CheckBuffer();");
+            body.Add("operationState.EnsureAdditionalCapacity(" + w.A("Unsafe") + ".SizeOf<" + element + ">());");
+            body.Add("count++;");
+            if (boolean)
+                body.Add("ref readonly bool " + alias + " = ref " + item + ";");
+            body.Add("operationState.Write(in " + (boolean ? alias : item) + ");");
+            body.Add("}");
+        }
     }
 }

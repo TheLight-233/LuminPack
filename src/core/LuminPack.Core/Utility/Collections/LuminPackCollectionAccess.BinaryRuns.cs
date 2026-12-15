@@ -202,37 +202,32 @@ public static partial class LuminPackCollectionAccess
     public static int WriteImmutableRawStack<T>(ref LuminPackWriter writer, ImmutableStack<T> stack, bool checkCapacity) where T : unmanaged
     {
         int width = Unsafe.SizeOf<T>();
-        var items = stack.GetEnumerator();
         int count = 0;
-        bool more = items.MoveNext();
-        while (more)
+        int room = writer.RecordRoom();
+        ref byte cursor = ref writer.CurrentReference;
+        while (!stack.IsEmpty)
         {
-            int capacity = writer.RecordRoom() / width;
-            if (capacity <= 0)
+            stack = stack.Pop(out T item);
+            if (room >= width)
             {
-                T value = items.Current;
+                LuminPackWriter.Write(ref cursor, in item);
+                cursor = ref Unsafe.Add(ref cursor, width);
+                room -= width;
+            }
+            else
+            {
+                writer.CommitRecords(ref cursor);
                 writer.CheckBuffer();
                 // CheckBuffer can grow owned storage, but a caller span has no spare headroom.
                 if (checkCapacity || writer.Owner is null)
                     writer.EnsureAdditionalCapacity(width);
-                writer.Write(in value);
-                count++;
-                more = items.MoveNext();
-                continue;
+                writer.Write(in item);
+                cursor = ref writer.CurrentReference;
+                room = writer.RecordRoom();
             }
-
-            ref byte cursor = ref writer.CurrentReference;
-            int written = 0;
-            do
-            {
-                LuminPackWriter.Write(ref cursor, items.Current);
-                cursor = ref Unsafe.Add(ref cursor, width);
-                written++;
-                more = items.MoveNext();
-            } while (more && written < capacity);
-            writer.CompleteRun(written * width);
-            count += written;
+            count++;
         }
+        writer.CommitRecords(ref cursor);
         return count;
     }
 }

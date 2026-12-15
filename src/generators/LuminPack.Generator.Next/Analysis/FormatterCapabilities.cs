@@ -267,7 +267,7 @@ internal static class FormatterCapabilities
                 if (FormatterConcurrentTraits.HasBinaryRawPairWriter(compilation))
                     result.Add("ImmutableQueueRawWindow");
             }
-            if ((concrete == "ImmutableStack" || definition == "System.Collections.Immutable.IImmutableQueue") &&
+            if (concrete is "ImmutableStack" or "ImmutableQueue" &&
                 modern && !unity && named.TypeArguments[0].IsUnmanagedType && FormatterConcurrentTraits.HasRawCollectionWriter(compilation,
                     "WriteImmutableRawStack", "System.Collections.Immutable.ImmutableStack`1", SpecialType.System_Int32, checksCapacity: true))
                 result.Add("BoundedImmutableRawStack");

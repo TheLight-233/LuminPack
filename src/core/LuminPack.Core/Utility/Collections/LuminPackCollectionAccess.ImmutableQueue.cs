@@ -52,20 +52,49 @@ public static partial class LuminPackCollectionAccess
     public static T[] RentImmutableQueueReversal<T>(ImmutableStack<T> stack, out int count)
     {
         count = 0;
-        for (var remaining = stack; !remaining.IsEmpty; remaining = remaining.Pop())
-            count = checked(count + 1);
-        T[] items = ArrayPool<T>.Shared.Rent(count);
+        var pool = ArrayPool<T>.Shared;
+        if (stack.IsEmpty)
+            return pool.Rent(0);
+
+        // Fill a suffix so each new item precedes all the newer queue entries.
+        // Limit the initial request for wide elements and small queues.
+        T[] items = pool.Rent(Math.Min(64, Math.Max(1, 256 / Unsafe.SizeOf<T>())));
+        int index = items.Length;
         try
         {
-            int index = count;
-            ref T first = ref LuminPackMarshal.GetNotNullArrayReference(items);
-            foreach (T item in stack)
-                Unsafe.Add(ref first, (nint)(uint)--index) = item;
+            while (!stack.IsEmpty)
+            {
+                if (index == 0)
+                {
+                    T[] previous = items;
+                    // The pool may return exact sizes above its largest bucket.
+                    int capacity = previous.Length;
+                    if (capacity <= int.MaxValue / 2)
+                        capacity *= 2;
+                    else
+                        for (var rest = stack; !rest.IsEmpty; rest = rest.Pop())
+                            capacity = checked(capacity + 1);
+                    items = pool.Rent(capacity);
+                    index = items.Length - previous.Length;
+                    previous.AsSpan().CopyTo(items.AsSpan(index));
+                    pool.Return(previous, RuntimeHelpers.IsReferenceOrContainsReferences<T>());
+                }
+                stack = stack.Pop(out T item);
+                items[--index] = item;
+            }
+            count = items.Length - index;
+            if (index != 0)
+            {
+                items.AsSpan(index).CopyTo(items);
+                // The original suffix can overlap the prefix now owned by the caller.
+                if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+                    items.AsSpan(Math.Max(count, index)).Clear();
+            }
             return items;
         }
         catch (Exception error)
         {
-            ArrayPool<T>.Shared.Return(items, RuntimeHelpers.IsReferenceOrContainsReferences<T>());
+            pool.Return(items, RuntimeHelpers.IsReferenceOrContainsReferences<T>());
             LuminPackExceptionHelper.Rethrow(error);
             return null!;
         }

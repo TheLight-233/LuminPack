@@ -78,6 +78,31 @@ public sealed partial class ImmutableLinearWindowTest
         public ImmutableStack<long> Values = ImmutableStack<long>.Empty;
     }
 
+    /// <summary>Checks each growth boundary with references, null elements and duplicate values.</summary>
+    [Fact]
+    public void ReversalLeasePreservesEveryElement()
+    {
+        foreach (int count in new[] { 0, 1, 2, 15, 16, 17, 31, 32, 33, 63, 64, 65, 255, 256, 257, 8193 })
+        {
+            var values = Enumerable.Range(0, count).Select(i => i % 13 == 0 ? null : "item-" + (i % 23)).ToArray();
+            var stack = ImmutableStack.CreateRange(values);
+            var rented = LuminPackCollectionAccess.RentImmutableQueueReversal(stack, out int length);
+            try
+            {
+                Assert.Equal(values.Length, length);
+                Assert.True(values.AsSpan().SequenceEqual(rented.AsSpan(0, length)));
+                // The prefix may overlap the original suffix. Only its vacated part must be empty.
+                int start = Math.Max(length, rented.Length - length);
+                for (int i = start; i < rented.Length; i++)
+                    Assert.Null(rented[i]);
+            }
+            finally
+            {
+                System.Buffers.ArrayPool<string?>.Shared.Return(rented, clearArray: true);
+            }
+        }
+    }
+
     private delegate void Write(ref LuminPackWriter writer);
 
     /// <summary>Checks all strict prefixes, exact fit and a window with spare capacity.</summary>

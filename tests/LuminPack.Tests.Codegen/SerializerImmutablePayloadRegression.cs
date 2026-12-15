@@ -54,7 +54,9 @@ internal static class SerializerImmutablePayloadRegression
                         missing.Contains(helper))
                         throw new InvalidOperationException("Incorrect selection of " + helper + " in " + mode);
                 bool traversal = !missing.Contains(Traversal) && !missing.Contains(Reversal);
-                if (all.Contains("." + StackWriter + "(", StringComparison.Ordinal) == missing.Contains(StackWriter))
+                if (all.Contains(".WriteImmutableRawStack(ref operationState, forwards!", StringComparison.Ordinal) !=
+                    (traversal && !missing.Contains(StackWriter)) ||
+                    missing.Contains(StackWriter) && all.Contains("." + StackWriter + "(", StringComparison.Ordinal))
                     throw new InvalidOperationException("Stale immutable stack writer in " + mode);
                 if (all.Contains("." + Traversal + "(", StringComparison.Ordinal) != traversal ||
                     all.Contains("." + Reversal + "(", StringComparison.Ordinal) != traversal ||

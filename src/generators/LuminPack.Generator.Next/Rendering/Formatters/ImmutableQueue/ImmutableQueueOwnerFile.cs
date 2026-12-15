@@ -91,7 +91,7 @@ internal static class ImmutableQueueOwnerFile
                     w.Blank();
                     var traversal = new global::System.Collections.Generic.List<string>();
                     ImmutableQueueTraversal.Write(traversal, scalar, "value", w, firstAlias, secondAlias, thirdAlias,
-                        checkedAlias);
+                        checkedAlias, model.Supports("BoundedImmutableRawStack"));
                     foreach (string line in traversal)
                         w.Line(line);
                     w.Blank();
