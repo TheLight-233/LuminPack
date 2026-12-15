@@ -378,8 +378,7 @@ public static partial class LuminTreeStorage
     {
         if (ImmutableListLayout<T>.Available)
         {
-            int index = 0;
-            WalkAvl(Field<object>(list, ImmutableListLayout<T>.Root), in ImmutableListLayout<T>.Nodes, destination, ref index);
+            WalkAvl(Field<object>(list, ImmutableListLayout<T>.Root), in ImmutableListLayout<T>.Nodes, destination, 0);
             return;
         }
         int position = 0;
@@ -396,8 +395,7 @@ public static partial class LuminTreeStorage
         if (ImmutableSortedSetLayout<T>.Available)
         {
             var nodes = ImmutableSortedSetLayout<T>.Nodes;
-            int index = 0;
-            WalkAvl<T>(Field<object>(set, ImmutableSortedSetLayout<T>.Root), in nodes, destination, ref index);
+            WalkAvl<T>(Field<object>(set, ImmutableSortedSetLayout<T>.Root), in nodes, destination, 0);
             return;
         }
         int position = 0;
@@ -415,8 +413,7 @@ public static partial class LuminTreeStorage
         if (ImmutableSortedDictionaryLayout<TKey, TValue>.Available)
         {
             var nodes = ImmutableSortedDictionaryLayout<TKey, TValue>.Nodes;
-            int index = 0;
-            WalkPairs<TKey, TValue>(Field<object>(dictionary, ImmutableSortedDictionaryLayout<TKey, TValue>.Root), in nodes, destination, ref index);
+            WalkPairs<TKey, TValue>(Field<object>(dictionary, ImmutableSortedDictionaryLayout<TKey, TValue>.Root), in nodes, destination, 0);
             return;
         }
         int position = 0;
@@ -451,9 +448,9 @@ public static partial class LuminTreeStorage
     {
         if (set.Count != items.Length)
             return false;
-        int index = 0;
         if (ImmutableSortedSetLayout<T>.Available)
-            return MatchAvl(Field<object>(set, ImmutableSortedSetLayout<T>.Root), in ImmutableSortedSetLayout<T>.Nodes, items, ref index);
+            return MatchAvl(Field<object>(set, ImmutableSortedSetLayout<T>.Root), in ImmutableSortedSetLayout<T>.Nodes, items, 0) == items.Length;
+        int index = 0;
         foreach (var item in set)
             if (!RawEqual(item, items[index++]))
                 return false;
@@ -466,18 +463,40 @@ public static partial class LuminTreeStorage
     /// <param name="offsets">The validated node field offsets.</param>
     /// <param name="items">The wire values in enumeration order.</param>
     /// <param name="index">The next wire value to compare.</param>
-    /// <returns>Whether the visited keys match the input prefix.</returns>
-    private static bool MatchAvl<T>(object node, in NodeOffsets offsets, ReadOnlySpan<T> items, ref int index) where T : unmanaged
+    /// <returns>The index just past the subtree, or a negative value on a mismatch.</returns>
+    [MethodImpl(LuminPackJit.Optimized)]
+    private static int MatchAvl<T>(object node, in NodeOffsets offsets, ReadOnlySpan<T> items, int index) where T : unmanaged
     {
         while (Field<object?>(node, offsets.Left) is { } left)
         {
-            if (Field<object?>(left, offsets.Left) is not null && !MatchAvl(left, in offsets, items, ref index))
-                return false;
+            byte height = Field<byte>(left, offsets.Height);
+            if (height == 1)
+            {
+                if (!RawEqual(Field<T>(left, offsets.Key), items[index++]))
+                    return -1;
+            }
+            else if (height == 2)
+            {
+                object first = Field<object>(left, offsets.Left);
+                if (Field<object?>(first, offsets.Left) is not null && !RawEqual(Field<T>(first, offsets.Key), items[index++]))
+                    return -1;
+                if (!RawEqual(Field<T>(left, offsets.Key), items[index++]))
+                    return -1;
+                object last = Field<object>(left, offsets.Right);
+                if (Field<object?>(last, offsets.Left) is not null && !RawEqual(Field<T>(last, offsets.Key), items[index++]))
+                    return -1;
+            }
+            else if (height > 2)
+            {
+                index = MatchAvl(left, in offsets, items, index);
+                if (index < 0)
+                    return -1;
+            }
             if (!RawEqual(Field<T>(node, offsets.Key), items[index++]))
-                return false;
+                return -1;
             node = Field<object>(node, offsets.Right);
         }
-        return true;
+        return index;
     }
 
     /// <summary>Compares every storage bit, including signed zero and NaN payloads.</summary>
@@ -527,8 +546,7 @@ public static partial class LuminTreeStorage
                 ref byte header = ref writer.Cursor;
                 LuminPackWriter.Write<int>(ref header, count);
                 var output = MemoryMarshal.CreateSpan(ref Unsafe.As<byte, T>(ref Unsafe.Add(ref header, sizeof(int))), count);
-                int index = 0;
-                WalkAvl(Field<object>(list, ImmutableListLayout<T>.Root), in ImmutableListLayout<T>.Nodes, output, ref index);
+                WalkAvl(Field<object>(list, ImmutableListLayout<T>.Root), in ImmutableListLayout<T>.Nodes, output, 0);
                 writer.Advance((int)width);
                 return;
             }
@@ -1069,23 +1087,40 @@ public static partial class LuminTreeStorage
         return index;
     }
 
-    /// <summary>Copies an AVL subtree in order; the shared empty node has no children.</summary>
+    // An AVL subtree of height two has at most two leaves. Handle these small subtrees in place,
+    // keeping checked stores in order. Typed item and pair loads avoid per-node dispatch on shared generics.
+    /// <summary>Copies an AVL subtree in order, skipping the shared empty node.</summary>
     /// <typeparam name="T">The element type.</typeparam>
     /// <param name="node">The current node; the shared empty node has no children.</param>
     /// <param name="offsets">The field offsets of the collection's node type.</param>
     /// <param name="destination">Storage receiving the items in enumeration order.</param>
     /// <param name="index">The next destination index, advanced past each copied item.</param>
-    private static void WalkAvl<T>(object node, in NodeOffsets offsets, Span<T> destination, ref int index)
+    /// <returns>The next destination index after this subtree.</returns>
+    [MethodImpl(LuminPackJit.Optimized)]
+    private static int WalkAvl<T>(object node, in NodeOffsets offsets, Span<T> destination, int index)
     {
-        int left = offsets.Left, right = offsets.Right, key = offsets.Key;
-        object? child;
-        while ((child = Field<object?>(node, left)) is not null)
+        int left = offsets.Left, right = offsets.Right, key = offsets.Key, height = offsets.Height;
+        while (Field<object?>(node, left) is { } child)
         {
-            if (Field<object?>(child, left) is not null)
-                WalkAvl(child, in offsets, destination, ref index);
+            byte childHeight = Field<byte>(child, height);
+            if (childHeight == 1)
+                destination[index++] = Field<T>(child, key);
+            else if (childHeight == 2)
+            {
+                object branch = Field<object>(child, left);
+                if (Field<object?>(branch, left) is not null)
+                    destination[index++] = Field<T>(branch, key);
+                destination[index++] = Field<T>(child, key);
+                branch = Field<object>(child, right);
+                if (Field<object?>(branch, left) is not null)
+                    destination[index++] = Field<T>(branch, key);
+            }
+            else if (childHeight > 2)
+                index = WalkAvl(child, in offsets, destination, index);
             destination[index++] = Field<T>(node, key);
             node = Field<object>(node, right);
         }
+        return index;
     }
 
     /// <summary>Copies an immutable sorted dictionary subtree in order.</summary>
@@ -1095,19 +1130,44 @@ public static partial class LuminTreeStorage
     /// <param name="offsets">The field offsets of the collection's node type.</param>
     /// <param name="destination">Storage receiving the items in enumeration order.</param>
     /// <param name="index">The next destination index, advanced past each copied item.</param>
+    /// <returns>The next destination index after this subtree.</returns>
     [MethodImpl(LuminPackJit.Optimized)]
-    private static void WalkPairs<TKey, TValue>(object node, in NodeOffsets offsets, Span<KeyValuePair<TKey, TValue>> destination, ref int index)
+    private static int WalkPairs<TKey, TValue>(object node, in NodeOffsets offsets, Span<KeyValuePair<TKey, TValue>> destination, int index)
     {
-        int left = offsets.Left, right = offsets.Right, key = offsets.Key, value = offsets.Value;
-        object? child;
-        while ((child = Field<object?>(node, left)) is not null)
+        int left = offsets.Left, right = offsets.Right, key = offsets.Key, value = offsets.Value, height = offsets.Height;
+        while (Field<object?>(node, left) is { } child)
         {
-            if (Field<object?>(child, left) is not null)
-                WalkPairs(child, in offsets, destination, ref index);
-            destination[index++] = new KeyValuePair<TKey, TValue>(Field<TKey>(node, key), Field<TValue>(node, value));
+            byte childHeight = Field<byte>(child, height);
+            if (childHeight == 1)
+                destination[index++] = ReadAvlPair<TKey, TValue>(child, key, value);
+            else if (childHeight == 2)
+            {
+                object branch = Field<object>(child, left);
+                if (Field<object?>(branch, left) is not null)
+                    destination[index++] = ReadAvlPair<TKey, TValue>(branch, key, value);
+                destination[index++] = ReadAvlPair<TKey, TValue>(child, key, value);
+                branch = Field<object>(child, right);
+                if (Field<object?>(branch, left) is not null)
+                    destination[index++] = ReadAvlPair<TKey, TValue>(branch, key, value);
+            }
+            else if (childHeight > 2)
+                index = WalkPairs(child, in offsets, destination, index);
+            destination[index++] = ReadAvlPair<TKey, TValue>(node, key, value);
             node = Field<object>(node, right);
         }
+        return index;
     }
+
+    /// <summary>Reads a complete pair from the same immutable node.</summary>
+    /// <typeparam name="TKey">The dictionary key type.</typeparam>
+    /// <typeparam name="TValue">The dictionary value type.</typeparam>
+    /// <param name="node">The nonempty dictionary node.</param>
+    /// <param name="key">The validated key offset.</param>
+    /// <param name="value">The validated value offset.</param>
+    /// <returns>The pair in the framework's enumeration order.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static KeyValuePair<TKey, TValue> ReadAvlPair<TKey, TValue>(object node, int key, int value) =>
+        new(Field<TKey>(node, key), Field<TValue>(node, value));
 
     /// <summary>Copies a hash tree in order of hash code, each bucket's first value before its additional values.</summary>
     /// <typeparam name="T">The element type.</typeparam>
@@ -1124,12 +1184,34 @@ public static partial class LuminTreeStorage
         object? child;
         while ((child = Field<object?>(node, left)) is not null)
         {
-            if (Field<object?>(child, left) is object grandchild)
+            // Keep the smaller walk for managed buckets. Each copy can require a write barrier.
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
             {
-                // Empty nodes have null child links. A leaf contributes one bucket without another recursive frame.
-                if (Field<object?>(grandchild, left) is null && Field<object?>(Field<object>(child, right), left) is null)
+                if (Field<object?>(child, left) is object grandchild)
+                {
+                    // Empty nodes have null child links. A leaf contributes one bucket without another recursive frame.
+                    if (Field<object?>(grandchild, left) is null && Field<object?>(Field<object>(child, right), left) is null)
+                        index = CopyHashBucket(child, in offsets, ref destination, length, index);
+                    else
+                        index = WalkHash(child, in offsets, ref destination, length, index);
+                }
+            }
+            else
+            {
+                byte height = Field<byte>(child, offsets.Tree.Height);
+                if (height == 1)
                     index = CopyHashBucket(child, in offsets, ref destination, length, index);
-                else
+                else if (height == 2)
+                {
+                    object branch = Field<object>(child, left);
+                    if (Field<object?>(branch, left) is not null)
+                        index = CopyHashBucket(branch, in offsets, ref destination, length, index);
+                    index = CopyHashBucket(child, in offsets, ref destination, length, index);
+                    branch = Field<object>(child, right);
+                    if (Field<object?>(branch, left) is not null)
+                        index = CopyHashBucket(branch, in offsets, ref destination, length, index);
+                }
+                else if (height > 2)
                     index = WalkHash(child, in offsets, ref destination, length, index);
             }
             index = CopyHashBucket(node, in offsets, ref destination, length, index);
@@ -1157,7 +1239,7 @@ public static partial class LuminTreeStorage
         return index;
     }
 
-    /// <summary>Copies a collision subtree without exposing the main hash traversal's accumulator.</summary>
+    /// <summary>Copies the collision subtree with the list walk and its checked span stores.</summary>
     /// <typeparam name="T">The element type.</typeparam>
     /// <param name="node">The collision subtree.</param>
     /// <param name="offsets">The collision node layout.</param>
@@ -1165,12 +1247,10 @@ public static partial class LuminTreeStorage
     /// <param name="length">The complete checked destination length.</param>
     /// <param name="index">The next destination index.</param>
     /// <returns>The next destination index after copying the subtree.</returns>
-    /// <remarks>Keeps the address-taken collision accumulator outside the recursive hash traversal.</remarks>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static int WalkHashAdditional<T>(object node, in NodeOffsets offsets, ref T destination, int length, int index)
     {
-        WalkAvl(node, in offsets, MemoryMarshal.CreateSpan(ref destination, length), ref index);
-        return index;
+        return WalkAvl(node, in offsets, MemoryMarshal.CreateSpan(ref destination, length), index);
     }
 
     /// <summary>Checks that keys ascend strictly under the default comparer, the order of a sorted dictionary's own writes.</summary>
@@ -1608,7 +1688,9 @@ public static partial class LuminTreeStorage
             Value = value is null ? 0 : ObjectField(node, value);
             Left = ObjectField(node, left);
             Right = ObjectField(node, right);
-            Height = height is null ? 0 : ObjectField(node, height);
+            Height = height is null ? 0 :
+                FieldType(node, height) == typeof(byte) && FieldType(node, left) == node && FieldType(node, right) == node
+                    ? ObjectField(node, height) : Unavailable;
             Frozen = frozen is null ? 0 : ObjectField(node, frozen);
             Color = color is null ? 0 : ObjectField(node, color);
             _factory = Verify(node, factory);
@@ -1977,6 +2059,27 @@ public static partial class LuminTreeStorage
         }
     }
 
+    /// <summary>Checks the height convention on small framework-built trees before using it to skip recursion.</summary>
+    /// <param name="node">The fixture root or one of its children.</param>
+    /// <param name="offsets">The verified child and height offsets.</param>
+    /// <param name="limit">A strict height bound for the small probe, decreased on every step.</param>
+    /// <returns>Whether empty nodes have height zero and every parent has the expected height.</returns>
+    private static bool ProbeAvlHeight(object? node, in NodeOffsets offsets, int limit = 8)
+    {
+        if (node is null)
+            return false;
+        int height = Field<byte>(node, offsets.Height);
+        if (height >= limit)
+            return false;
+        object? left = Field<object?>(node, offsets.Left);
+        object? right = Field<object?>(node, offsets.Right);
+        if (height == 0)
+            return left is null && right is null;
+        return left is not null && right is not null &&
+            height == 1 + Math.Max(Field<byte>(left, offsets.Height), Field<byte>(right, offsets.Height)) &&
+            ProbeAvlHeight(left, in offsets, height) && ProbeAvlHeight(right, in offsets, height);
+    }
+
     private static class ImmutableListLayout<T>
     {
         internal static readonly int Root = ObjectField(typeof(ImmutableList<T>), "_root");
@@ -1996,7 +2099,8 @@ public static partial class LuminTreeStorage
             object? root = Field<object?>(list, Root);
             if (root is null || Field<object?>(root, Nodes.Left) is not { } left || Field<object?>(root, Nodes.Right) is not { } right)
                 return false;
-            return ReferenceEquals(Field<object>(left, Nodes.Left), empty) && ReferenceEquals(Field<object>(left, Nodes.Right), empty) &&
+            return ProbeAvlHeight(root, in Nodes) &&
+                ReferenceEquals(Field<object>(left, Nodes.Left), empty) && ReferenceEquals(Field<object>(left, Nodes.Right), empty) &&
                 ReferenceEquals(Field<object>(right, Nodes.Left), empty) && ReferenceEquals(Field<object>(right, Nodes.Right), empty) &&
                 Unsafe.AreSame(ref Field<T>(left, Nodes.Key), ref Unsafe.AsRef(in list.ItemRef(0))) &&
                 Unsafe.AreSame(ref Field<T>(root, Nodes.Key), ref Unsafe.AsRef(in list.ItemRef(1))) &&
@@ -2009,6 +2113,7 @@ public static partial class LuminTreeStorage
         internal static readonly int Root = ObjectField(typeof(ImmutableSortedSet<T>), "_root");
         internal static readonly NodeOffsets Nodes = AvlList(FieldType(typeof(ImmutableSortedSet<T>), "_root"), null);
         internal static readonly bool Available = Root >= 0 && Nodes.Located &&
+            FieldType(Nodes.Type, "_key") == typeof(T) &&
             (ImmutableSortedSetLayout<int>.Available || Check(ImmutableSortedSetLayout<int>.Probe));
 
         /// <summary>Checks this family's storage through its public API.</summary>
@@ -2018,9 +2123,10 @@ public static partial class LuminTreeStorage
             if (ImmutableSortedSetLayout<int>.Root < 0 || !ImmutableSortedSetLayout<int>.Nodes.Located)
                 return false;
             var set = ImmutableSortedSet.Create(5, 1, 4, 2, 3);
+            if (!ProbeAvlHeight(Field<object>(set, ImmutableSortedSetLayout<int>.Root), in ImmutableSortedSetLayout<int>.Nodes))
+                return false;
             var copy = new int[5];
-            int index = 0;
-            WalkAvl<int>(Field<object>(set, ImmutableSortedSetLayout<int>.Root), in ImmutableSortedSetLayout<int>.Nodes, copy, ref index);
+            int index = WalkAvl<int>(Field<object>(set, ImmutableSortedSetLayout<int>.Root), in ImmutableSortedSetLayout<int>.Nodes, copy, 0);
             if (index != 5 || !copy.AsSpan().SequenceEqual(new[] { 1, 2, 3, 4, 5 }))
                 return false;
             var items = Enumerable.Range(-9, 19).ToArray();
@@ -2042,6 +2148,7 @@ public static partial class LuminTreeStorage
         internal static readonly NodeOffsets Nodes = new(FieldType(typeof(ImmutableSortedDictionary<TKey, TValue>), "_root"),
             "_key", "_value", "_left", "_right", "_height", "_frozen", null);
         internal static readonly bool Available = (Root | Count) >= 0 && Nodes.Located &&
+            FieldType(Nodes.Type, "_key") == typeof(TKey) && FieldType(Nodes.Type, "_value") == typeof(TValue) &&
             (ImmutableSortedDictionaryLayout<int, int>.Available || Check(ImmutableSortedDictionaryLayout<int, int>.Probe));
 
         /// <summary>Checks this family's storage through its public API.</summary>
@@ -2054,10 +2161,12 @@ public static partial class LuminTreeStorage
             var pairs = new KeyValuePair<int, int>[10];
             for (int i = 0; i < pairs.Length; i++)
                 pairs[i] = new(i, i * 3);
+            var source = ImmutableSortedDictionary.CreateRange(pairs);
+            if (!ProbeAvlHeight(Field<object>(source, ImmutableSortedDictionaryLayout<int, int>.Root), in ImmutableSortedDictionaryLayout<int, int>.Nodes))
+                return false;
             var built = BuildSortedDictionary(pairs, pairs.Length);
             var copy = new KeyValuePair<int, int>[10];
-            int index = 0;
-            WalkPairs<int, int>(Field<object>(built, ImmutableSortedDictionaryLayout<int, int>.Root), in ImmutableSortedDictionaryLayout<int, int>.Nodes, copy, ref index);
+            int index = WalkPairs<int, int>(Field<object>(built, ImmutableSortedDictionaryLayout<int, int>.Root), in ImmutableSortedDictionaryLayout<int, int>.Nodes, copy, 0);
             var modified = built.Remove(4).Add(4, 1).Add(10, 30).Add(-1, 0);
             return index == 10 && copy.SequenceEqual(pairs) && built.Count == 10 && built.SequenceEqual(pairs) && built[7] == 21 &&
                 modified.Count == 12 && modified[4] == 1 && built[4] == 12 && modified.Keys.SequenceEqual(Enumerable.Range(-1, 12));
@@ -2084,9 +2193,10 @@ public static partial class LuminTreeStorage
                 return false;
             var source = ImmutableHashSet.CreateRange(new[] { 3, -7, 11, 0, 42, int.MinValue, 5 });
             var copy = new int[source.Count];
-            int index = 0;
-            index = WalkHash(Field<object>(source, ImmutableHashSetLayout<int>.Root), in ImmutableHashSetLayout<int>.Hash,
-                ref copy[0], copy.Length, index);
+            if (!ProbeAvlHeight(Field<object>(source, ImmutableHashSetLayout<int>.Root), in ImmutableHashSetLayout<int>.Hash.Tree))
+                return false;
+            int index = WalkHash(Field<object>(source, ImmutableHashSetLayout<int>.Root), in ImmutableHashSetLayout<int>.Hash,
+                ref copy[0], copy.Length, 0);
             if (index != source.Count || !copy.SequenceEqual(source))
                 return false;
             var items = Enumerable.Range(-20, 41).ToArray();
@@ -2133,9 +2243,10 @@ public static partial class LuminTreeStorage
                 return false;
             var source = ImmutableDictionary.CreateRange(new[] { new KeyValuePair<int, int>(9, 1), new(-3, 2), new(77, 3), new(0, 4) });
             var copy = new KeyValuePair<int, int>[source.Count];
-            int index = 0;
-            index = WalkHash(Field<object>(source, ImmutableDictionaryLayout<int, int>.Root), in ImmutableDictionaryLayout<int, int>.Hash,
-                ref copy[0], copy.Length, index);
+            if (!ProbeAvlHeight(Field<object>(source, ImmutableDictionaryLayout<int, int>.Root), in ImmutableDictionaryLayout<int, int>.Hash.Tree))
+                return false;
+            int index = WalkHash(Field<object>(source, ImmutableDictionaryLayout<int, int>.Root), in ImmutableDictionaryLayout<int, int>.Hash,
+                ref copy[0], copy.Length, 0);
             if (index != source.Count || !copy.SequenceEqual(source))
                 return false;
             var pairs = Enumerable.Range(-15, 31).Select(i => new KeyValuePair<int, int>(i, i * 5)).ToArray();
