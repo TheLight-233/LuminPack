@@ -125,6 +125,22 @@ public sealed class JsonIntegerSequenceReadTest
         Assert.Equal(values.Distinct().OrderBy(x => x), sorted);
     }
 
+    /// <summary>Checks an oversized duplicate run cannot reserve thousands of unused buckets.</summary>
+    [Fact]
+    public void DuplicateInterfacesDeclineExcessCapacity()
+    {
+        string json = "[" + string.Join(",", Enumerable.Repeat("42", 4097)) + "]";
+        byte[] utf8 = Encoding.UTF8.GetBytes(json);
+        ISet<long> set = null!;
+        IReadOnlySet<int> view = null!;
+        LuminPackSerializer.DeserializeJson<ISet<long>, LuminPackUtf8LengthOptions>(utf8, ref set);
+        LuminPackSerializer.DeserializeJson(json, ref view);
+        Assert.Equal(42L, Assert.Single(set));
+        Assert.Equal(42, Assert.Single(view));
+        Assert.InRange(Assert.IsType<HashSet<long>>(set).EnsureCapacity(0), 1, 16);
+        Assert.InRange(Assert.IsType<HashSet<int>>(view).EnsureCapacity(0), 1, 16);
+    }
+
     /// <summary>Preserves the prefix of completed values when the scalar fallback fails.</summary>
     [Fact]
     public void OverflowRetainsTheOriginalStreamingFailureBoundary()

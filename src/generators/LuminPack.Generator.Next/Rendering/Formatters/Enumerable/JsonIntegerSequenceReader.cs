@@ -61,7 +61,7 @@ internal static class JsonIntegerSequenceReader
     /// <param name="independent">Whether the interface requires a new instance.</param>
     private static void Set(CodeWriter w, string element, bool independent)
     {
-        string create = "new global::System.Collections.Generic.HashSet<" + element + ">(global::System.Math.Min(runCount, 4096))";
+        string create = "new global::System.Collections.Generic.HashSet<" + element + ">(runCount <= 4096 ? runCount : 0)";
         if (independent)
             w.Line("var runSet = " + create + ";");
         else
