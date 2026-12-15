@@ -87,7 +87,8 @@ internal static class FormatterElementEmitter
     /// <returns>The bounded collection element model when one of its fields is a raw list.</returns>
     internal static PayloadRenderModel? ReservableCollectionElement(SharedFormatterSet set, FormatterModel? model)
     {
-        if (model?.Payload is not RecordModel { Derived: false, Versioned: false, Rejection: null } record ||
+        if (model?.Payload is not RecordModel { Derived: false, Versioned: false, Rejection: null,
+                Policy.TrackReferences: false, Recursive: false, SequenceBase: null } record ||
             set.Options == null || !set.Options.Net8 || RenderModelFactory.Create(record, set.Options) is not { } element ||
             element.HasCallbacks || element.Bounded != null || element.DeclaredProfile != null || element.Mirror != null ||
             element.TypeParameters.Length != 0)
