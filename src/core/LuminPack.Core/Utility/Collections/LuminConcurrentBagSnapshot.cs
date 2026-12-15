@@ -5,6 +5,11 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
+#if NET8_0_OR_GREATER
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
+using System.Runtime.Intrinsics.X86;
+#endif
 using LuminPack.Core;
 
 namespace LuminPack.Code;
@@ -90,8 +95,9 @@ public static partial class LuminPackCollectionAccess
                 TryGetBagSegments(items, size, mask, head, out var first, out var second))
             {
                 ref byte target = ref Unsafe.Add(ref destination, (nint)(uint)written);
-                WriteBagSegmentReverse(second, ref target, width);
-                WriteBagSegmentReverse(first, ref Unsafe.Add(ref target, (nint)(uint)(second.Length * width)), width);
+                if (!second.IsEmpty)
+                    WriteBagSegmentReverse(second, ref target);
+                WriteBagSegmentReverse(first, ref Unsafe.Add(ref target, (nint)(uint)(second.Length * width)));
                 written += size * width;
                 continue;
             }
@@ -142,6 +148,14 @@ public static partial class LuminPackCollectionAccess
     {
         ref T from = ref MemoryMarshal.GetReference(source);
         ref T to = ref MemoryMarshal.GetReference(target);
+#if NET8_0_OR_GREATER
+        if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && CanReverseBagVectors<T>() &&
+            source.Length >= ConcurrentBagSegmentCopyMinimumCount)
+        {
+            WriteBagSegmentReverse(source, ref Unsafe.As<T, byte>(ref to));
+            return;
+        }
+#endif
         for (int remaining = source.Length; remaining > 0; remaining--)
         {
             to = Unsafe.Add(ref from, (nint)(uint)(remaining - 1));
@@ -149,17 +163,97 @@ public static partial class LuminPackCollectionAccess
         }
     }
 
-    /// <summary>Writes one active span in reverse order with the original per-element byte copy.</summary>
-    /// <typeparam name="T">The stored element type.</typeparam>
-    /// <param name="source">One validated active span.</param>
-    /// <param name="target">The start of the reserved output region.</param>
-    /// <param name="width">The exact unmanaged storage width, including padding.</param>
+#if NET8_0_OR_GREATER
+    /// <summary>Checks the storage width and the minimum instruction set for at least one group.</summary>
+    /// <typeparam name="T">The reference-free element type.</typeparam>
+    /// <returns>Whether this target can reverse groups of complete elements.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void WriteBagSegmentReverse<T>(ReadOnlySpan<T> source, ref byte target, int width)
-        where T : unmanaged
+    private static bool CanReverseBagVectors<T>() =>
+        IntPtr.Size == 8 && Vector128.IsHardwareAccelerated && Unsafe.SizeOf<T>() switch
+        {
+            1 or 2 => Ssse3.IsSupported || AdvSimd.Arm64.IsSupported,
+            4 or 8 => Sse2.IsSupported || AdvSimd.Arm64.IsSupported,
+            16 => Vector256.IsHardwareAccelerated && Avx2.IsSupported,
+            _ => false
+        };
+#endif
+
+    /// <summary>Writes complete groups from the end of a validated ring segment, then copies its leading elements individually.</summary>
+    /// <typeparam name="T">The reference-free storage type.</typeparam>
+    /// <param name="source">One active span of the frozen ring.</param>
+    /// <param name="target">The first byte in a disjoint reserved destination of the same size.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void WriteBagSegmentReverse<T>(ReadOnlySpan<T> source, ref byte target)
     {
+        int width = Unsafe.SizeOf<T>();
+        int remaining = source.Length;
         ref T from = ref MemoryMarshal.GetReference(source);
-        for (int remaining = source.Length; remaining > 0; remaining--)
+#if NET8_0_OR_GREATER
+        if (CanReverseBagVectors<T>())
+        {
+            ref byte start = ref Unsafe.As<T, byte>(ref from);
+            nuint bytes = (nuint)(uint)remaining * (uint)width;
+            // Byte shuffles operate within each 128-bit lane. Reverse the lane order as well.
+            Vector128<byte> narrow = width == 1
+                ? Vector128.Create((byte)15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0)
+                : Vector128.Create((byte)14, 15, 12, 13, 10, 11, 8, 9, 6, 7, 4, 5, 2, 3, 0, 1);
+            if (Vector512.IsHardwareAccelerated && Avx512F.IsSupported && (width >= 4 || Avx512BW.IsSupported))
+            {
+                var half = Vector256.Create(narrow, narrow);
+                while (bytes >= 64)
+                {
+                    bytes -= 64;
+                    var block = Vector512.LoadUnsafe(ref start, bytes);
+                    var reversed = width switch
+                    {
+                        4 => Vector512.Shuffle(block.AsInt32(), Vector512.Create(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0)).AsByte(),
+                        8 => Vector512.Shuffle(block.AsInt64(), Vector512.Create(7L, 6, 5, 4, 3, 2, 1, 0)).AsByte(),
+                        _ => Vector512.Shuffle(block.AsInt64(), Vector512.Create(6L, 7, 4, 5, 2, 3, 0, 1)).AsByte()
+                    };
+                    if (width < 4)
+                        reversed = Avx512BW.Shuffle(reversed, Vector512.Create(half, half));
+                    reversed.StoreUnsafe(ref target);
+                    target = ref Unsafe.Add(ref target, 64);
+                }
+            }
+            if (Vector256.IsHardwareAccelerated && Avx2.IsSupported)
+            {
+                while (bytes >= 32)
+                {
+                    bytes -= 32;
+                    var block = Vector256.LoadUnsafe(ref start, bytes);
+                    var reversed = width switch
+                    {
+                        4 => Vector256.Shuffle(block.AsInt32(), Vector256.Create(7, 6, 5, 4, 3, 2, 1, 0)).AsByte(),
+                        8 => Vector256.Shuffle(block.AsInt64(), Vector256.Create(3L, 2, 1, 0)).AsByte(),
+                        _ => Avx2.Permute4x64(block.AsInt64(), 0x4E).AsByte()
+                    };
+                    if (width < 4)
+                        reversed = Avx2.Shuffle(reversed, Vector256.Create(narrow, narrow));
+                    reversed.StoreUnsafe(ref target);
+                    target = ref Unsafe.Add(ref target, 32);
+                }
+            }
+            if (width < 16)
+            {
+                while (bytes >= 16)
+                {
+                    bytes -= 16;
+                    var block = Vector128.LoadUnsafe(ref start, bytes);
+                    var reversed = width switch
+                    {
+                        4 => Vector128.Shuffle(block.AsInt32(), Vector128.Create(3, 2, 1, 0)).AsByte(),
+                        8 => Vector128.Shuffle(block.AsInt64(), Vector128.Create(1L, 0)).AsByte(),
+                        _ => Vector128.Shuffle(block, narrow)
+                    };
+                    reversed.StoreUnsafe(ref target);
+                    target = ref Unsafe.Add(ref target, 16);
+                }
+            }
+            remaining = (int)(bytes / (uint)width);
+        }
+#endif
+        for (; remaining > 0; remaining--)
         {
             ref T item = ref Unsafe.Add(ref from, (nint)(uint)(remaining - 1));
             LuminPackMarshal.CopyBlockUnaligned(ref target, ref Unsafe.As<T, byte>(ref item), (uint)width);

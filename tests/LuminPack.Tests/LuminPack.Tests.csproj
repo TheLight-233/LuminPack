@@ -72,6 +72,7 @@
     <Compile Include="Nino*RegressionTest.cs" Condition="'$(LuminPackGenerator)' == 'Next'" />
   </ItemGroup>
   <ItemGroup Condition="'$(LuminPackTestArea)' == 'Simd'">
+    <Compile Include="ConcurrentBagSnapshotTest.cs" />
     <Compile Include="BigIntegerPrecisionTest.cs;JsonCapacityScanTest.cs;JsonIntegerUtf16WriteTest.cs;JsonDeepLookaheadTest.cs;JsonXjbFormatterTest.cs" />
     <Compile Include="JsonFormattedScalarTest.Version.cs" />
     <Compile Include="StringBuilderCapacityTest.cs;StringBuilderCapacityTest.Paths.cs" />
