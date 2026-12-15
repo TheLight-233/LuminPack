@@ -922,20 +922,51 @@ public static partial class LuminTreeStorage
     /// <returns>A dictionary equal to the one the builder produces from the same pairs.</returns>
     /// <remarks>Strictly ascending keys link a balanced tree of frozen nodes in one pass; any other input adds the pairs through
     /// the builder, which throws for duplicate keys as before.</remarks>
-    public static ImmutableSortedDictionary<TKey, TValue> CreateImmutableSortedDictionary<TKey, TValue>(KeyValuePair<TKey, TValue>[] pairs, int count) where TKey : notnull
+    public static ImmutableSortedDictionary<TKey, TValue> CreateImmutableSortedDictionary<TKey, TValue>(KeyValuePair<TKey, TValue>[] pairs, int count) where TKey : notnull =>
+        BuildImmutableSortedDictionary(pairs, count, replace: false);
+
+    /// <summary>Constructs a default immutable map from staged JSON entries with indexer semantics.</summary>
+    /// <typeparam name="TKey">The framework key type.</typeparam>
+    /// <typeparam name="TValue">The framework value type.</typeparam>
+    /// <param name="pairs">The completed input retained by the calling reader.</param>
+    /// <param name="count">The number of decoded entries.</param>
+    /// <returns>The immutable map after applying the entries in order.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static ImmutableSortedDictionary<TKey, TValue> CreateJsonImmutableSortedDictionary<TKey, TValue>(KeyValuePair<TKey, TValue>[] pairs, int count)
+        where TKey : notnull => BuildImmutableSortedDictionary(pairs, count, replace: true);
+
+    /// <summary>Links unambiguous nodes and leaves duplicate handling to the original builder operation.</summary>
+    /// <typeparam name="TKey">The type of the keys.</typeparam>
+    /// <typeparam name="TValue">The type of the associated values.</typeparam>
+    /// <param name="pairs">The staged pairs in input order.</param>
+    /// <param name="count">The number of decoded entries.</param>
+    /// <param name="replace">Whether duplicate keys use assignment instead of addition.</param>
+    /// <returns>The completed map with the requested duplicate policy.</returns>
+    private static ImmutableSortedDictionary<TKey, TValue> BuildImmutableSortedDictionary<TKey, TValue>(KeyValuePair<TKey, TValue>[] pairs, int count, bool replace)
+        where TKey : notnull
     {
+        if ((uint)count > (uint)pairs.Length)
+            LuminPackExceptionHelper.ThrowSpanOutOfRange(count);
+        if (count == 0)
+            return ImmutableSortedDictionary<TKey, TValue>.Empty;
         if (ImmutableSortedDictionaryLayout<TKey, TValue>.Available && IsStrictlyAscending(pairs, count))
             return BuildSortedDictionary(pairs, count);
         var builder = LuminImmutableBuilders.RentSortedDictionary<TKey, TValue>();
         try
         {
             for (int i = 0; i < count; i++)
-                builder.Add(pairs[i].Key, pairs[i].Value);
+            {
+                if (replace)
+                    builder[pairs[i].Key] = pairs[i].Value;
+                else
+                    builder.Add(pairs[i].Key, pairs[i].Value);
+            }
             return builder.ToImmutable();
         }
         finally
         {
-            LuminImmutableBuilders.ReturnSortedDictionary(builder); }
+            LuminImmutableBuilders.ReturnSortedDictionary(builder);
+        }
     }
 
     /// <summary>Fills a new, empty sorted dictionary with the default comparer from pairs.</summary>
@@ -1001,8 +1032,33 @@ public static partial class LuminTreeStorage
     /// <returns>A dictionary equal to the one the builder produces from the same pairs.</returns>
     /// <remarks>Keys with distinct hash codes are linked into the hash tree in one pass; equal hash codes, which include
     /// duplicate keys, add the pairs through the builder, which throws for duplicates as before.</remarks>
-    public static ImmutableDictionary<TKey, TValue> CreateImmutableDictionary<TKey, TValue>(KeyValuePair<TKey, TValue>[] pairs, int count) where TKey : notnull
+    public static ImmutableDictionary<TKey, TValue> CreateImmutableDictionary<TKey, TValue>(KeyValuePair<TKey, TValue>[] pairs, int count) where TKey : notnull =>
+        BuildImmutableDictionary(pairs, count, replace: false);
+
+    /// <summary>Constructs a default immutable map from staged JSON entries with indexer semantics.</summary>
+    /// <typeparam name="TKey">The framework key type.</typeparam>
+    /// <typeparam name="TValue">The framework value type.</typeparam>
+    /// <param name="pairs">The completed input retained by the calling reader.</param>
+    /// <param name="count">The number of decoded entries.</param>
+    /// <returns>The immutable map after applying the entries in order.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static ImmutableDictionary<TKey, TValue> CreateJsonImmutableDictionary<TKey, TValue>(KeyValuePair<TKey, TValue>[] pairs, int count)
+        where TKey : notnull => BuildImmutableDictionary(pairs, count, replace: true);
+
+    /// <summary>Links unambiguous nodes and leaves duplicate handling to the original builder operation.</summary>
+    /// <typeparam name="TKey">The type of the keys.</typeparam>
+    /// <typeparam name="TValue">The type of the associated values.</typeparam>
+    /// <param name="pairs">The staged pairs in input order.</param>
+    /// <param name="count">The number of decoded entries.</param>
+    /// <param name="replace">Whether duplicate keys use assignment instead of addition.</param>
+    /// <returns>The completed map with the requested duplicate policy.</returns>
+    private static ImmutableDictionary<TKey, TValue> BuildImmutableDictionary<TKey, TValue>(KeyValuePair<TKey, TValue>[] pairs, int count, bool replace)
+        where TKey : notnull
     {
+        if ((uint)count > (uint)pairs.Length)
+            LuminPackExceptionHelper.ThrowSpanOutOfRange(count);
+        if (count == 0)
+            return ImmutableDictionary<TKey, TValue>.Empty;
         if (count == 1)
             return ImmutableDictionary<TKey, TValue>.Empty.Add(pairs[0].Key, pairs[0].Value);
         if (count > 1 && ImmutableDictionaryLayout<TKey, TValue>.Available)
@@ -1036,12 +1092,18 @@ public static partial class LuminTreeStorage
         try
         {
             for (int i = 0; i < count; i++)
-                builder.Add(pairs[i].Key, pairs[i].Value);
+            {
+                if (replace)
+                    builder[pairs[i].Key] = pairs[i].Value;
+                else
+                    builder.Add(pairs[i].Key, pairs[i].Value);
+            }
             return builder.ToImmutable();
         }
         finally
         {
-            LuminImmutableBuilders.ReturnDictionary(builder); }
+            LuminImmutableBuilders.ReturnDictionary(builder);
+        }
     }
 
     // Each walk keeps its offsets in locals: a store through the destination could otherwise alias the offsets and force reloads.

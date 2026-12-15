@@ -170,12 +170,16 @@ internal static class FormatterCapabilities
                 "ImmutableSortedSet" or "ImmutableDictionary" or "ImmutableSortedDictionary") &&
                 named.TypeArguments.All(argument => CanCompareImmutableBytes(compilation, argument)))
                 result.Add("ImmutableScalarPayload");
-            if (modern && !unity && concrete is "ImmutableDictionary" or "ImmutableSortedDictionary" &&
-                named.TypeArguments.Any(argument => argument.SpecialType == SpecialType.System_String) &&
+            if (modern && !unity && (concrete is "ImmutableDictionary" or "ImmutableSortedDictionary") &&
                 named.TypeArguments.All(argument => argument.SpecialType == SpecialType.System_String ||
                     argument.TypeKind != TypeKind.Enum && RawCallbackFreeSetElement(argument) &&
                     argument.SpecialType is not (SpecialType.System_Single or SpecialType.System_Double)))
-                result.Add("ImmutableTextPairs");
+            {
+                if (named.TypeArguments.Any(argument => argument.SpecialType == SpecialType.System_String))
+                    result.Add("ImmutableTextPairs");
+                if (result.Contains("CollectionStaging") && FormatterImmutableTraits.HasStagedDictionaryFactory(compilation, concrete, json: true))
+                    result.Add("JsonImmutableMap");
+            }
             if (definition == "System.Collections.Immutable.IImmutableDictionary" &&
                 (result.Contains("ImmutableScalarPayload") || result.Contains("ImmutableTextPairs")) &&
                 FormatterImmutableTraits.HasStagedDictionaryFactory(compilation))

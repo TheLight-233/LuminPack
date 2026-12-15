@@ -98,12 +98,13 @@ internal static class ImmutableDictionaryTextRead
     /// <summary>Rechecks string key order because the current culture can differ from the construction culture.</summary>
     /// <param name="w">The destination formatter writer.</param>
     /// <param name="order">The default comparer for the key type.</param>
-    private static void VerifyOrder(CodeWriter w, string order)
+    /// <param name="count">The number of decoded pairs.</param>
+    internal static void VerifyOrder(CodeWriter w, string order, string count = "length")
     {
         w.Line("if (same)");
         w.Open();
         w.Line("var comparer = " + order + ";");
-        w.Line("for (int j = 1; j < length; j++)");
+        w.Line("for (int j = 1; j < " + count + "; j++)");
         w.Open();
         w.Line("if (comparer.Compare(pairs[j - 1].Key, pairs[j].Key) >= 0)");
         w.Open();

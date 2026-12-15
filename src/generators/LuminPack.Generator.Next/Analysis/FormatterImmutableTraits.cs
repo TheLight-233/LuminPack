@@ -231,16 +231,18 @@ internal static class FormatterImmutableTraits
                 SymbolEqualityComparer.Default.Equals(method.Parameters[2].Type, set.Construct(method.TypeParameters[0])));
     }
 
-    /// <summary>Checks the exact staged hash dictionary factory before sharing a concrete reader with an interface.</summary>
+    /// <summary>Checks the exact staged dictionary factory before emitting the selected construction policy.</summary>
     /// <param name="compilation">The consuming compilation.</param>
+    /// <param name="family">The concrete immutable framework family.</param>
+    /// <param name="json">Whether to select replacement semantics for JSON properties.</param>
     /// <returns>Whether the two-parameter factory accepts a pair array and its live count.</returns>
-    internal static bool HasStagedDictionaryFactory(Compilation compilation)
+    internal static bool HasStagedDictionaryFactory(Compilation compilation, string family = "ImmutableDictionary", bool json = false)
     {
         var owner = compilation.GetTypeByMetadataName("LuminPack.Utility.LuminTreeStorage");
-        var result = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableDictionary`2");
+        var result = compilation.GetTypeByMetadataName("System.Collections.Immutable." + family + "`2");
         var pair = compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2");
         return owner is { DeclaredAccessibility: Accessibility.Public, IsStatic: true } && result != null && pair != null &&
-            owner.GetMembers("CreateImmutableDictionary").OfType<IMethodSymbol>().Any(method =>
+            owner.GetMembers((json ? "CreateJson" : "Create") + family).OfType<IMethodSymbol>().Any(method =>
                 method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 2, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
                 method.Parameters.Length == 2 && method.Parameters.All(parameter => parameter.RefKind == RefKind.None) &&
                 method.TypeParameters.All(Unconstrained) && !method.TypeParameters[1].HasNotNullConstraint &&

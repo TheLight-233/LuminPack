@@ -18,13 +18,15 @@ internal static class SerializerImmutablePayloadRegression
         const string Traversal = "TryGetImmutableQueueTraversal";
         const string Reversal = "RentImmutableQueueReversal";
         const string Borrow = "TryReadSmallNativeSpan";
+        const string JsonHash = "CreateJsonImmutableDictionary";
+        const string JsonSorted = "CreateJsonImmutableSortedDictionary";
         var parse = new CSharpParseOptions(LanguageVersion.Preview,
             preprocessorSymbols: ["NET8_0_OR_GREATER", "NET9_0_OR_GREATER", "NET10_0_OR_GREATER", "NET11_0_OR_GREATER"])
             .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         string[][] omissions = [[], [List], [Dictionary], [Queue], [Traversal], [Reversal], [Borrow],
-            [List, Dictionary, Queue, Traversal, Reversal, Borrow], []];
+            [JsonHash], [JsonSorted], [List, Dictionary, Queue, Traversal, Reversal, Borrow, JsonHash, JsonSorted], []];
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("ImmutablePayload" + mode,
@@ -46,7 +48,7 @@ internal static class SerializerImmutablePayloadRegression
                 if (!generated.SequenceEqual(Sources(Create().RunGenerators(input))))
                     throw new InvalidOperationException("Stale immutable capability in " + mode);
                 string all = string.Join("\n", generated);
-                foreach (string helper in new[] { List, Dictionary, Queue })
+                foreach (string helper in new[] { List, Dictionary, Queue, JsonHash, JsonSorted })
                     if (all.Contains("." + helper + "(", StringComparison.Ordinal) ==
                         missing.Contains(helper))
                         throw new InvalidOperationException("Incorrect selection of " + helper + " in " + mode);
@@ -151,6 +153,10 @@ internal static class SerializerImmutablePayloadRegression
                 LuminPackSerializer.Deserialize(pairs, ref readMap);
                 if (!byName.SequenceEqual(readMap))
                     throw new Exception("Incorrect interface text map.");
+                var objectJson = LuminPackSerializer.SerializeJson(byName);
+                LuminPackSerializer.DeserializeJson(objectJson, ref readMap);
+                if (!byName.SequenceEqual(readMap))
+                    throw new Exception("Incorrect JSON interface map.");
                 IImmutableSet<string> nameSet = names.ToImmutableHashSet();
                 var setWire = LuminPackSerializer.Serialize(nameSet);
                 LuminPackSerializer.Deserialize(setWire, ref nameSet);
@@ -164,6 +170,10 @@ internal static class SerializerImmutablePayloadRegression
                 LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(ticks), ref ticks);
                 if (!ReferenceEquals(oldOffsets, offsets) || !ReferenceEquals(oldTicks, ticks))
                     throw new Exception("Shared immutable key type lost its checked comparison.");
+                LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(ticks), ref ticks);
+                LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(offsets), ref offsets);
+                if (!ticks.SequenceEqual(oldTicks) || !offsets.SequenceEqual(oldOffsets))
+                    throw new Exception("JSON pair decoding changed.");
                 var queue = ImmutableQueue.CreateRange(names);
                 var queueWire = LuminPackSerializer.Serialize(queue);
                 IImmutableQueue<string> view = null;

@@ -40,6 +40,7 @@ What is kept:
 | Binary `ReadOnlyMemory<string>` and `ReadOnlySequence<string>` | With a built-in UTF-16 length profile on modern .NET, Next can reuse matching string references from a same-length array slice when the first string matches. Each result has its own backing array. |
 | Immutable sets of scalars or strings | Kept when the incoming contents are identical. |
 | Immutable dictionaries containing strings | Built-in binary profiles can retain a matching default-comparer map after checking each pair. Pair a string with another string, a character or an integer. Sorted string keys must remain ordered under the current culture. |
+| Immutable JSON dictionaries | Trusted built-in profiles may retain a matching map of 16 to 4,096 entries with string, character or integral keys and values. The last value for a repeated key wins. |
 | Immutable string lists, queues and stacks, including their interfaces | Built-in binary and trusted UTF-16 JSON profiles may return an existing framework instance after decoding every item and checking the length and contents. A weak reference can supply a candidate even without a destination. |
 | Binary `FrozenSet<T>` of supported raw scalars | Next can retain a set after verifying that a prior reuse read on the current thread produced the exact incoming item bytes and order. This optimization applies on supported .NET 10 and 11 runtimes. |
 | Strings | An unchanged string keeps its reference, in every string profile. |

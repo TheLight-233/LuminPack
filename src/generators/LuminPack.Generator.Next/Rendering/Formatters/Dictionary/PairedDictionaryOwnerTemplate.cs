@@ -1178,6 +1178,8 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Close();
                         w.Blank();
                     }
+                    if (context.Supports("JsonImmutableMap"))
+                        ImmutableDictionaryJsonRead.Emit(context, keyOwner, valueOwner, jsonReader);
                     if (spec.JsonBefore != null)
                         spec.JsonBefore(context);
                     else if (context.Supports("PriorityJsonCapacity"))
@@ -1214,37 +1216,7 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Line("if (capacity >= 1024) value.EnsureCapacity(capacity);");
                         w.Close();
                     }
-                    w.Line("while (reader.Read<TLuminProfile>())");
-                    w.Open();
-                    w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ArrayEnd)");
-                    w.Line("    break;");
-                    // An entry that is not an array is skipped whole, which keeps the outer array boundary.
-                    w.Line("if (reader.CurrentTokenType != " + jsonReader + ".JsonTokenType.ArrayStart)");
-                    w.Open();
-                    w.Line("reader.Skip<TLuminProfile>();");
-                    w.Line("continue;");
-                    w.Close();
-                    w.Blank();
-                    w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
-                    w.Line(key + " key = default !;");
-                    w.Line(value + " itemValue = default !;");
-                    w.Line("if (reader.Read<TLuminProfile>() && reader.CurrentTokenType != " + jsonReader + ".JsonTokenType.ArrayEnd)");
-                    w.Open();
-                    w.Line(keyOwner + ".Read<TLuminProfile>(ref reader, ref key);");
-                    w.Line("if (reader.Read<TLuminProfile>() && reader.CurrentTokenType != " + jsonReader + ".JsonTokenType.ArrayEnd)");
-                    w.Open();
-                    w.Line(valueOwner + ".Read<TLuminProfile>(ref reader, ref itemValue);");
-                    // A missing value has already consumed the entry end; drain only after an actual value.
-                    w.Line("while (reader.Read<TLuminProfile>())");
-                    w.Open();
-                    w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ArrayEnd)");
-                    w.Line("    break;");
-                    w.Line("reader.Skip<TLuminProfile>();");
-                    w.Close();
-                    w.Close();
-                    w.Close();
-                    w.Line(spec.JsonAdd);
-                    w.Close();
+                    DictionaryJsonArrayReader.Emit(w, keyOwner, valueOwner, key, value, jsonReader, spec.JsonAdd);
                     if (propertyKeys)
                         w.Close();
                     spec.JsonAfter?.Invoke(context);
