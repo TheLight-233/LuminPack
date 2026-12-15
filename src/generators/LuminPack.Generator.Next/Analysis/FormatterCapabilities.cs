@@ -119,6 +119,12 @@ internal static class FormatterCapabilities
         }
         if (definition == "System.Collections.ObjectModel.ObservableCollection" && FormatterRuntimeTraits.HasUnobservedObservableList(compilation))
             result.Add("UnobservedObservableList");
+        if (modern && !unity && named.TypeArguments.Length == 1 && named.TypeArguments[0].SpecialType == SpecialType.System_String &&
+            (definition == "System.Collections.ObjectModel.ObservableCollection" && result.Contains("UnobservedObservableList") &&
+                    FormatterRuntimeTraits.HasStaging(compilation) ||
+                definition == "System.Collections.ObjectModel.Collection" && result.Contains("WrapperJsonStorage") ||
+                definition == "System.Runtime.CompilerServices.ReadOnlyCollectionBuilder"))
+            result.Add("MutableWrapperStrings");
         if (definition == "System.Collections.ObjectModel.ReadOnlyDictionary" && modern && !unity &&
             named.TypeArguments[0].SpecialType == SpecialType.System_String &&
             named.TypeArguments[1].SpecialType is SpecialType.System_Int32 or SpecialType.System_String &&

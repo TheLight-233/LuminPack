@@ -1222,6 +1222,14 @@ internal static class EnumerableOwnerTemplate
                     }
                     if (linkedListReuse)
                         LinkedListOwnerFile.SelectJsonReuse(context);
+                    bool mutableStrings = context.Text && context.Supports("MutableWrapperStrings");
+                    if (mutableStrings)
+                    {
+                        w.Line("if (value is not null && (typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackDefaultOptions) ||");
+                        w.Line("    typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf16LengthOptions) ||");
+                        w.Line("    typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf8LengthOptions)) && TryRefillStrings<TLuminProfile>(ref reader, value))");
+                        w.Indented(() => w.Line("return;"));
+                    }
                     bool retainedWrapperStrings = context.Supports("ReadOnlyCollectionJsonStringSeed");
                     if (retainedWrapperStrings)
                     {
@@ -1264,6 +1272,16 @@ internal static class EnumerableOwnerTemplate
                     spec.JsonAfter?.Invoke(context);
                     w.Close();
                     w.Blank();
+                    if (mutableStrings)
+                    {
+                        w.Line(w.MethodImpl("NoInlining"));
+                        w.Line("private static bool TryRefillStrings<TLuminProfile>(scoped ref " + jsonReader + " reader, " + sequence + " value)");
+                        w.Line("    where TLuminProfile : struct, " + options);
+                        w.Open();
+                        WrapperTraversal.JsonRefillStrings(context, (append, seed) => ReadJsonItems(append, false, seed), AppendJsonItem);
+                        w.Close();
+                        w.Blank();
+                    }
                     if (retainedWrapperStrings)
                     {
                         w.Line(w.MethodImpl("NoInlining"));

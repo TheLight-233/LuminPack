@@ -336,6 +336,150 @@ internal static class WrapperTraversal
         c.Supports("WrapperJsonCapacity") ? "reader.GetArrayCapacityHint<TLuminProfile>(" +
             minimum.ToString(CultureInfo.InvariantCulture) + ")" : "";
 
+    /// <summary>Refills verified list and builder slots in place or saves a bounded string snapshot before observable insertion.</summary>
+    /// <param name="c">The wrapper owner context.</param>
+    /// <param name="read">The token loop and its seed expression.</param>
+    /// <param name="append">The existing checked insertion operation.</param>
+    internal static void JsonRefillStrings(EnumerableOwnerContext c, System.Action<System.Action, string> read, System.Action append)
+    {
+        const string access = "global::LuminPack.Code.LuminPackCollectionAccess.";
+        const string pool = "global::LuminPack.Utility.LuminStaging<string>.";
+        var w = c.W;
+        if (c.Supports("UnobservedObservableList"))
+            w.Line("var source = " + access + "GetUnobservedObservableList(value);");
+        else if (c.Supports("WrapperJsonStorage"))
+        {
+            w.Line("if (value.GetType() != typeof(" + c.Sequence + ")) return false;");
+            w.Line("var source = " + access + "GetSequenceStorage<string>(value) as global::System.Collections.Generic.List<string>;");
+        }
+        else
+            w.Line("var source = value;");
+        w.Line("if (source is null || source.Count == 0) return false;");
+        if (!c.Supports("UnobservedObservableList"))
+        {
+            if (c.Supports("WrapperJsonStorage"))
+            {
+                w.Line("if (!global::System.Object.ReferenceEquals(source, global::LuminPack.Code.LuminPackMarshal.As<" + c.Sequence +
+                    ", global::LuminPack.Code.CollectionView<string>>(ref value).items)) return false;");
+            }
+            w.Line("int filled = 0;");
+            w.Line("int original = source.Count;");
+            w.Line("bool match = true;");
+            w.Line("try");
+            w.Open();
+            read(() =>
+            {
+                w.Line("if (filled < original)");
+                w.Open();
+                w.Line("match = match && global::System.Object.ReferenceEquals(source[filled], item);");
+                w.Line("source[filled] = item;");
+                w.Close();
+                w.Line("else");
+                w.Indented(() => w.Line("source.Add(item);"));
+                w.Line("filled++;");
+            }, "match && filled < original ? source[filled] : default!");
+            w.Line("return true;");
+            w.Close();
+            w.Line("finally");
+            w.Open();
+            if (c.Supports("WrapperJsonStorage"))
+                w.Line("if (filled < original) source.RemoveRange(filled, original - filled);");
+            else
+                w.Line("while (source.Count > filled) source.RemoveAt(source.Count - 1);");
+            w.Close();
+            return;
+        }
+        w.Line("int count = source.Count;");
+        w.Line("if (count > 4096) return false;");
+        w.Line("string[]? previous = null;");
+        w.Line("bool started = false;");
+        w.Line("try");
+        w.Open();
+        read(() =>
+        {
+            w.Line("if (global::System.Object.ReferenceEquals(item, source[0]))");
+            w.Open();
+            w.Line("previous = " + pool + "Rent(count);");
+            w.Line("source.CopyTo(previous, 0);");
+            w.Close();
+            w.Line("started = true;");
+            w.Line("value.Clear();");
+            append();
+            w.Line("break;");
+        }, "source[0]");
+        w.Line("if (!started) return true;");
+        w.Line("if (previous is null)");
+        w.Open();
+        read(append, "default!");
+        w.Close();
+        w.Line("else");
+        w.Open();
+        w.Line("int index = 1;");
+        read(() =>
+        {
+            w.Line("if (index < count) index = global::System.Object.ReferenceEquals(item, previous[index]) ? index + 1 : count;");
+            append();
+        }, "index < count ? previous[index] : default!");
+        w.Close();
+        w.Line("return true;");
+        w.Close();
+        w.Line("finally");
+        w.Open();
+        w.Line("if (previous is not null) " + pool + "Return(previous, count);");
+        w.Line("if (!started) value.Clear();");
+        w.Close();
+    }
+
+    /// <summary>Reads checked strings over an unobserved list or into a new independently owned wrapper.</summary>
+    /// <param name="c">The wrapper owner context.</param>
+    /// <param name="mutable">Whether a failed read must clear the unread part of the resized list.</param>
+    internal static void ReadObservableStrings(EnumerableOwnerContext c, bool mutable)
+    {
+        const string access = "global::LuminPack.Code.LuminPackCollectionAccess.";
+        const string marshal = "global::LuminPack.Code.LuminPackMarshal.";
+        const string test = "typeof(TLuminProfile) == typeof(global::LuminPack.Option.";
+        var w = c.W;
+        w.Line("if (value is not null && length != 0 && (" + test + "LuminPackDefaultOptions) ||");
+        w.Line("    " + test + "LuminPackUtf16LengthOptions) || " + test + "LuminPackUtf8LengthOptions)) &&");
+        w.Line("    " + access + (mutable ? "GetUnobservedObservableList(value)" : "GetSequenceStorage<string>(value)") +
+            " is global::System.Collections.Generic.List<string> previous && previous.Count == length)");
+        w.Open();
+        w.Line("var prior = " + marshal + "GetListSpan(previous" + (mutable ? ", length" : "") + ");");
+        w.Line("int filled = 0;");
+
+        if (mutable)
+        {
+            w.Line("try");
+            w.Open();
+        }
+        w.Line("do");
+        w.Open();
+        w.Line("string? current = prior[filled];");
+        w.Line("string? decoded = operationState.Read<TLuminProfile>(current);");
+        w.Line("bool match = global::System.Object.ReferenceEquals(current, decoded);");
+        w.Line((mutable ? "prior" : "span") + "[filled++] = decoded!;");
+        w.Line("if (!match) break;");
+        w.Close();
+        w.Line("while (filled < length);");
+        w.Line("while (filled < length)");
+        w.Open();
+        w.Line("string? next = operationState.Read<TLuminProfile>((string?)null);");
+        w.Line((mutable ? "prior" : "span") + "[filled++] = next!;");
+        w.Close();
+        if (mutable)
+        {
+            w.Close();
+            w.Line("finally");
+            w.Open();
+            w.Line("prior.Slice(filled).Clear();");
+            w.Close();
+        }
+        else
+            w.Line("value = new " + c.Sequence + "(observable);");
+        w.Line("goto operationComplete_RootRead;");
+        w.Close();
+    }
+
     /// <summary>Creates a fresh JSON wrapper or clears the original through its public operation.</summary>
     /// <param name="c">The owner context.</param>
     /// <param name="fresh">The statements that create the fresh result.</param>

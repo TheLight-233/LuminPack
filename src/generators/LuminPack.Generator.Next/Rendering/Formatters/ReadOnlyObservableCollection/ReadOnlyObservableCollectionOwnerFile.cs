@@ -56,6 +56,8 @@ internal static class ReadOnlyObservableCollectionOwnerFile
         w.Line("var observable = new " + observable + "();");
         w.Line("var view = global::LuminPack.Code.LuminPackMarshal.As<" + observable + ", global::LuminPack.Code.ObservableCollectionView<" + t + ">>(ref observable);");
         w.Line("var span = global::LuminPack.Code.LuminPackMarshal.GetListSpan(view.items!, length);");
+        if (c.Text && c.Supports("WrapperJsonStorage"))
+            WrapperTraversal.ReadObservableStrings(c, mutable: false);
         w.Line("if (length != 0)");
         w.Open();
         WrapperTraversal.ReadSpan(c, "span");

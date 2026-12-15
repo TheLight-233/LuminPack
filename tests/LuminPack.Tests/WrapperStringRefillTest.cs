@@ -1,0 +1,147 @@
+#if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.Runtime.CompilerServices;
+using LuminPack;
+using LuminPack.Code;
+using Xunit;
+
+namespace LuminPackUnitTest;
+
+/// <summary>Checks string reuse without changing wrapper ownership, failure state or public notifications.</summary>
+[Collection(nameof(RuntimeStateCollection))]
+public sealed class WrapperStringRefillTest
+{
+    /// <summary>Overwrites earlier slots, removes the suffix and invalidates existing enumerators.</summary>
+    [Fact]
+    public void JsonRefillHandlesLengthChangesAndFailedItems()
+    {
+        string first = new string('x', 4);
+        var storage = new List<string> { first, "old", "tail" };
+        var value = new Collection<string>(storage);
+        var builder = new ReadOnlyCollectionBuilder<string>(storage);
+        var original = value;
+        var oldBuilder = builder;
+        using var listItems = storage.GetEnumerator();
+        using var builderItems = builder.GetEnumerator();
+        Assert.True(listItems.MoveNext());
+        Assert.True(builderItems.MoveNext());
+
+        const string shorter = "[\"\\u0078xxx\",null]";
+        LuminPackSerializer.DeserializeJson(shorter, ref value);
+        LuminPackSerializer.DeserializeJson(shorter, ref builder);
+        Assert.Same(original, value);
+        Assert.Same(oldBuilder, builder);
+        Assert.Equal(new string?[] { "xxxx", null }, storage);
+        Assert.Equal(storage, builder.ToList());
+        Assert.Same(first, builder[0]);
+        if (LuminPackCollectionAccess.GetSequenceStorage(value) is List<string>)
+            Assert.Same(first, storage[0]);
+        Assert.Throws<InvalidOperationException>(() => listItems.MoveNext());
+        Assert.Throws<InvalidOperationException>(() => builderItems.MoveNext());
+
+        const string longer = "[\"xxxx\",null,\"new\",\"\"]";
+        LuminPackSerializer.DeserializeJson(longer, ref value);
+        LuminPackSerializer.DeserializeJson(longer, ref builder);
+        Assert.Equal(new string?[] { "xxxx", null, "new", "" }, storage);
+        Assert.Equal(storage, builder.ToList());
+
+        const string invalid = "[\"ok\",42]";
+        Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.DeserializeJson(invalid, ref value));
+        Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.DeserializeJson(invalid, ref builder));
+        Assert.Equal("ok", Assert.Single(storage));
+        Assert.Equal("ok", Assert.Single(builder));
+        LuminPackSerializer.DeserializeJson("[]", ref value);
+        LuminPackSerializer.DeserializeJson("[]", ref builder);
+        Assert.Empty(storage);
+        Assert.Empty(builder);
+    }
+
+    /// <summary>Retains checked strings only in an unobserved list and clears unread slots after truncation.</summary>
+    [Fact]
+    public void BinaryObservableRefillInvalidatesEnumeratorsAndClearsTail()
+    {
+        string first = new string('x', 4);
+        var value = new ObservableCollection<string> { first, null!, "old" };
+        var original = value;
+        bool canSeed = LuminPackCollectionAccess.GetUnobservedObservableList(value) is not null;
+        using var items = value.GetEnumerator();
+        Assert.True(items.MoveNext());
+        byte[] wire = LuminPackSerializer.Serialize(new ObservableCollection<string> { "xxxx", null!, "new" });
+        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire.AsSpan(), ref value));
+        Assert.Same(original, value);
+        if (canSeed)
+            Assert.Same(first, value[0]);
+        Assert.Equal(new string?[] { "xxxx", null, "new" }, value);
+        Assert.Throws<InvalidOperationException>(() => items.MoveNext());
+
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(wire.AsSpan(0, wire.Length - 1), ref value));
+        if (canSeed)
+            Assert.Equal(new string?[] { "xxxx", null, null }, value);
+    }
+
+    /// <summary>Reuses only string objects and never mutates the list of an earlier read-only wrapper.</summary>
+    [Fact]
+    public void BinaryReadOnlyObservableOwnsANewList()
+    {
+        string first = new string('p', 6);
+        var source = new ObservableCollection<string> { first, "tail" };
+        var value = new ReadOnlyObservableCollection<string>(source);
+        var original = value;
+        byte[] wire = LuminPackSerializer.Serialize(new ReadOnlyObservableCollection<string>(new() { "pppppp", "new" }));
+        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire.AsSpan(), ref value));
+        Assert.NotSame(original, value);
+        if (LuminPackCollectionAccess.GetSequenceStorage(original) is List<string>)
+            Assert.Same(first, value[0]);
+        Assert.Equal("tail", original[1]);
+        source.Clear();
+        Assert.Equal(new[] { "pppppp", "new" }, value);
+    }
+
+    /// <summary>Clears a prior unobserved collection even on failure before or after the first decoded item.</summary>
+    [Fact]
+    public void ObservableJsonPublishesOnlyTheCompletedPrefix()
+    {
+        string first = new string('q', 6);
+        var value = new ObservableCollection<string> { first, "old" };
+        var original = value;
+        bool canSeed = LuminPackCollectionAccess.GetUnobservedObservableList(value) is not null;
+        const string invalid = "[\"qqqqqq\",null,{}]";
+        Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.DeserializeJson(invalid, ref value));
+        Assert.Same(original, value);
+        Assert.Equal(new string?[] { "qqqqqq", null }, value);
+        if (canSeed)
+            Assert.Same(first, value[0]);
+        Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.DeserializeJson("[42]", ref value));
+        Assert.Empty(value);
+        value.Add("old");
+        LuminPackSerializer.DeserializeJson("[]", ref value);
+        Assert.Empty(value);
+    }
+
+    /// <summary>Preserves public notifications for direct, wrapped and base-typed observed storage.</summary>
+    [Fact]
+    public void ObservedBackingsReceiveResetAndAddsInOrder()
+    {
+        var observed = new ObservableCollection<string> { "first" };
+        var events = new List<NotifyCollectionChangedAction>();
+        observed.CollectionChanged += (_, args) => events.Add(args.Action);
+        var expected = new[] { NotifyCollectionChangedAction.Reset, NotifyCollectionChangedAction.Add, NotifyCollectionChangedAction.Add };
+        const string json = "[\"first\",\"second\"]";
+        LuminPackSerializer.DeserializeJson(json, ref observed);
+        Assert.Equal(expected, events);
+        events.Clear();
+        Collection<string> wrapper = new Collection<string>(observed);
+        LuminPackSerializer.DeserializeJson(json, ref wrapper);
+        Assert.Equal(expected, events);
+        events.Clear();
+        wrapper = observed;
+        LuminPackSerializer.DeserializeJson(json, ref wrapper);
+        Assert.Equal(expected, events);
+        events.Clear();
+        var wire = LuminPackSerializer.Serialize(new ObservableCollection<string> { "first", "second" });
+        LuminPackSerializer.Deserialize(wire.AsSpan(), ref observed);
+        Assert.Equal(expected, events);
+    }
+}
+#endif

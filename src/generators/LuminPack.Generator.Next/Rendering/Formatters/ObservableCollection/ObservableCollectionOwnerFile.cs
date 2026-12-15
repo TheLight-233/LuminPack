@@ -29,6 +29,8 @@ internal static class ObservableCollectionOwnerFile
     {
         var w = c.W;
         string t = c.Scalar;
+        if (c.Text && c.Supports("UnobservedObservableList"))
+            WrapperTraversal.ReadObservableStrings(c, mutable: true);
         w.Line("if (value is null)");
         w.Indented(() => w.Line("value = new " + c.Sequence + "();"));
         w.Line("else");
