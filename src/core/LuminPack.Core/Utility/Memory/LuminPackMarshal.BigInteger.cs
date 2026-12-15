@@ -17,7 +17,28 @@ public static partial class LuminPackMarshal
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void ReadBigInteger(ReadOnlySpan<byte> source, out BigInteger value)
     {
-        if (source.Length > 4 && source[source.Length - 1] == byte.MaxValue &&
+        if (source.Length <= sizeof(int))
+        {
+            int small = source.Length switch
+            {
+                0 => 0,
+                1 => unchecked((sbyte)source[0]),
+                2 => BinaryPrimitives.ReadInt16LittleEndian(source),
+                3 => BinaryPrimitives.ReadUInt16LittleEndian(source) | (unchecked((sbyte)source[2]) << 16),
+                _ => BinaryPrimitives.ReadInt32LittleEndian(source)
+            };
+            value = new BigInteger(small);
+            return;
+        }
+        if (source.Length <= sizeof(long))
+        {
+            // The high word sign-extends the payload. Overlap repeats the same bits in the middle.
+            int shift = source.Length - sizeof(int);
+            long high = BinaryPrimitives.ReadInt32LittleEndian(source.Slice(shift));
+            value = new BigInteger((high << (shift * 8)) | BinaryPrimitives.ReadUInt32LittleEndian(source));
+            return;
+        }
+        if (source[source.Length - 1] == byte.MaxValue &&
             ((source.Length & 3) == 1 || source[source.Length - 2] >= 128))
             value = ReadNegativeBigInteger(source);
         else
@@ -32,12 +53,6 @@ public static partial class LuminPackMarshal
     private static BigInteger ReadNegativeBigInteger(ReadOnlySpan<byte> source)
     {
         int length = source.Length;
-        if (length == sizeof(uint) + sizeof(byte))
-        {
-            // The fifth byte is the known negative sign byte. Sign-extend it above the low word.
-            uint low = BinaryPrimitives.ReadUInt32LittleEndian(source);
-            return new BigInteger((long)low - (1L << 32));
-        }
         // Span construction can accept magnitudes beyond the bit-operation limits enforced by negation or shifts.
         // Preserve that constructor's behavior near the signed bit-count limit, including its allocation failures.
         if (length >= int.MaxValue / 8 - 32)

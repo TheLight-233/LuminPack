@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Text;
 using LuminPack;
+using LuminPack.Code;
 using LuminPack.Core;
 using LuminPack.Option;
 using LuminPack.Utility;
@@ -14,6 +15,35 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public class BigIntegerPrecisionTest
 {
+    /// <summary>Compares all signed short words and overlapping unaligned reads to the signed BCL constructor.</summary>
+    [Fact]
+    public void ShortLittleEndianPayloadsMatchTheFramework()
+    {
+        Span<byte> storage = stackalloc byte[10];
+        storage.Fill(0xAA);
+        Span<byte> word = storage.Slice(1, sizeof(short));
+        for (int i = short.MinValue; i <= short.MaxValue; i++)
+        {
+            BinaryPrimitives.WriteInt16LittleEndian(word, (short)i);
+            LuminPackMarshal.ReadBigInteger(word, out var value);
+            Assert.Equal(new BigInteger(word), value);
+        }
+
+        var random = new Random(233);
+        for (int length = 0; length <= sizeof(long); length++)
+        {
+            Span<byte> payload = storage.Slice(1, length);
+            for (int i = 0; i <= byte.MaxValue; i++)
+            {
+                random.NextBytes(payload);
+                if (length != 0)
+                    payload[^1] = (byte)i;
+                LuminPackMarshal.ReadBigInteger(payload, out var value);
+                Assert.Equal(new BigInteger(payload), value);
+            }
+        }
+    }
+
     /// <summary>Checks warmed writes allocate nothing and reads allocate only the BCL integer result storage.</summary>
     [Fact]
     public void HotPathsAvoidTemporaryManagedAllocations()
