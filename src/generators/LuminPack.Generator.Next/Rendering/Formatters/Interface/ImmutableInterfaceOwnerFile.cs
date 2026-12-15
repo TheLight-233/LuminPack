@@ -354,6 +354,51 @@ internal static class ImmutableInterfaceOwnerFile
         w.Close();
     }
 
+    /// <summary>Rebuilds the immutable stack from its complete top-first window.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="target">The concrete immutable stack type.</param>
+    /// <param name="memory">The alias for Unsafe.</param>
+    /// <param name="scalar">The raw element type.</param>
+    /// <param name="remember">Whether this scalar permits byte-exact immutable reuse.</param>
+    internal static void ReadRawStack(CodeWriter w, string target, string memory, string scalar, bool remember)
+    {
+        w.Line("int bytes = checked(length * " + memory + ".SizeOf<" + scalar + ">());");
+        if (remember)
+        {
+            w.Line("bool track = LuminImmutablePayload.CanStageStack(length, bytes);");
+            w.Line("if (track)");
+            w.Open();
+            TryReadPayload(w, target, memory, scalar, isolated: true);
+            w.Close();
+        }
+        w.Line("ref byte start = ref operationState.PeekInput(0, out _);");
+        w.Line("operationState.Advance(bytes);");
+        if (remember)
+        {
+            w.Line("LuminImmutablePayload? snapshot = null;");
+            w.Line("if (track) start = ref LuminImmutablePayload.StageStack(ref start, bytes, out snapshot);");
+        }
+        w.Line("var stack = BuildStack(ref start, bytes);");
+        if (remember)
+            w.Line("snapshot?.PublishStack(stack, bytes);");
+        w.Line("value = stack;");
+        w.Blank();
+        w.Line(w.MethodImpl("NoInlining"));
+        w.Line("static " + target + " BuildStack(ref byte payload, int offset)");
+        w.Open();
+        w.Line("int width = " + memory + ".SizeOf<" + scalar + ">();");
+        w.Line("var result = " + target + ".Empty;");
+        w.Line("do");
+        w.Open();
+        w.Line("offset -= width;");
+        w.Line("result = result.Push(global::LuminPack.Core.LuminPackReader.Read<" + scalar + ">(");
+        w.Indented(() => w.Line("ref " + memory + ".Add(ref payload, unchecked((nint)(uint)offset))));"));
+        w.Close();
+        w.Line("while (offset != 0);");
+        w.Line("return result;");
+        w.Close();
+    }
+
     /// <summary>Handles read for <c>ImmutableInterfaceOwnerFile</c>.</summary>
     /// <param name="c">The case or formatter context in scope.</param>
     /// <param name="build">The action used to process build.</param>
@@ -407,19 +452,8 @@ internal static class ImmutableInterfaceOwnerFile
         }
         if (family == "ImmutableStack" && c.RawTreeElements)
         {
-            w.Line("int width = " + c.Memory + ".SizeOf<" + c.Scalar + ">();");
-            w.Line("int offset = checked(length * width);");
-            w.Line("ref byte start = ref operationState.Cursor;");
-            w.Line("operationState.Advance(offset);");
-            w.Line("var stack = " + Namespace + "ImmutableStack<" + c.Scalar + ">.Empty;");
-            w.Line("do");
-            w.Open();
-            w.Line("offset -= width;");
-            w.Line("stack = stack.Push(global::LuminPack.Core.LuminPackReader.Read<" + c.Scalar + ">(ref " +
-                c.Memory + ".Add(ref start, (nint)(uint)offset)));");
-            w.Close();
-            w.Line("while (offset != 0);");
-            w.Line("value = stack;");
+            ReadRawStack(w, Namespace + "ImmutableStack<" + c.Scalar + ">", c.Memory, c.Scalar,
+                c.Supports("ImmutableScalarPayload"));
             return;
         }
         c.PooledRead(() =>

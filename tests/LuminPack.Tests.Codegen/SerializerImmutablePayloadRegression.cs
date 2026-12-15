@@ -72,6 +72,7 @@ internal static class SerializerImmutablePayloadRegression
         public sealed partial class Stamp
         {
             public IImmutableList<int> Items;
+            public IImmutableStack<long> Reversed;
             public int After;
         }
 
@@ -98,6 +99,18 @@ internal static class SerializerImmutablePayloadRegression
                 LuminPackSerializer.DeserializeJson(json, ref fromJson);
                 if (!fromJson.Items.SequenceEqual(stamp.Items) || fromJson.After != 123)
                     throw new Exception("JSON list staging changed.");
+                var values = Enumerable.Range(0, 151).Select(i => (long)i).ToArray();
+                stamp.Items = null;
+                stamp.Reversed = ImmutableStack.CreateRange(values);
+                binary = LuminPackSerializer.Serialize(stamp);
+                LuminPackSerializer.Deserialize(binary, ref first);
+                LuminPackSerializer.Deserialize(binary, ref second);
+                if (!first.Reversed.SequenceEqual(values.Reverse()) || !ReferenceEquals(first.Reversed, second.Reversed) || second.After != 123)
+                    throw new Exception("Immutable stack member or following cursor changed.");
+                ImmutableStack<long> concrete = null;
+                LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(stamp.Reversed), ref concrete);
+                if (!ReferenceEquals(first.Reversed, concrete))
+                    throw new Exception("Stack entries did not share a verified payload.");
                 var flags = ImmutableList.CreateRange(Enumerable.Repeat(true, 32));
                 var encoded = LuminPackSerializer.Serialize(flags);
                 ImmutableList<bool> result = null;

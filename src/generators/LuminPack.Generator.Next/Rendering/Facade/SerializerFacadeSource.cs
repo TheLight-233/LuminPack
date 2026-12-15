@@ -84,6 +84,28 @@ namespace LuminPack
                 return slot;
             }
 
+            // Small stacks cost less to build directly than to compare and republish on a miss.
+            internal static bool CanStageStack(int count, int bytes) => count >= 128 && bytes <= Limit;
+
+            // Stack nodes are built in reverse wire order. Decode directly from the captured bytes so
+            // a later input mutation cannot associate different bytes with the completed nodes.
+            internal static ref byte StageStack(ref byte source, int bytes, out LuminImmutablePayload? snapshot)
+            {
+                snapshot = Prepare(bytes);
+                // Keep this storage private until all nodes have been constructed.
+                s_last = null;
+                ref byte start = ref snapshot._bytes[0];
+                global::LuminPack.Code.LuminPackMarshal.CopyBlockUnaligned(ref start, ref source, (uint)bytes);
+                return ref start;
+            }
+
+            internal void PublishStack(object value, int bytes)
+            {
+                _result.SetTarget(value);
+                _length = bytes;
+                s_last = this;
+            }
+
             internal static void Record<T>(object value, T[] items, int count) where T : unmanaged
             {
                 if (count < 16 || count > Limit / global::System.Runtime.CompilerServices.Unsafe.SizeOf<T>())

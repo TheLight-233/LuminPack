@@ -170,20 +170,8 @@ internal static class ImmutableStackOwnerFile
                     w.Line("value = " + sequence + ".Empty;");
                     w.Line("goto operationComplete_RootRead;");
                     w.Close();
-                    w.Line("int width = " + memory + ".SizeOf<" + scalar + ">();");
-                    w.Line("int offset = checked(length * width);");
-                    w.Line("ref byte start = ref operationState.PeekInput(0, out _);");
-                    // Advance validates the complete fixed element window before the address-based reads.
-                    w.Line("operationState.Advance(offset);");
-                    w.Line("var stack = " + sequence + ".Empty;");
-                    w.Line("do");
-                    w.Open();
-                    w.Line("offset -= width;");
-                    w.Line("stack = stack.Push(global::LuminPack.Core.LuminPackReader.Read<" + scalar + ">(");
-                    w.Indented(() => w.Line("ref " + memory + ".Add(ref start, unchecked((nint)(uint)offset))));"));
-                    w.Close();
-                    w.Line("while (offset != 0);");
-                    w.Line("value = stack;");
+                    ImmutableInterfaceOwnerFile.ReadRawStack(w, sequence, memory, scalar,
+                        set.FindFormatter(sequence)?.Supports("ImmutableScalarPayload") == true);
                     w.Blank();
                     w.Line("operationComplete_RootRead:");
                     w.Indented(() => w.Line(";"));

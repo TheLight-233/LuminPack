@@ -42,6 +42,42 @@ public sealed class ImmutableScalarPayloadTest
         }
     }
 
+    /// <summary>Checks reverse construction, cross-entry hits, byte limits and failed suffix validation.</summary>
+    /// <param name="count">The number of elements in the top-first record.</param>
+    /// <param name="retained">Whether the payload is within the stack's retention window.</param>
+    [Theory]
+    [InlineData(127, false)]
+    [InlineData(128, true)]
+    [InlineData(8192, true)]
+    [InlineData(8193, false)]
+    public void StacksCaptureExactlyTheValidatedWindow(int count, bool retained)
+    {
+        int[] items = Enumerable.Range(1, count).ToArray();
+        byte[] wire = LuminPackSerializer.Serialize(items);
+        ImmutableStack<int> original = null!;
+        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref original));
+        IImmutableStack<int> copy = null!;
+        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref copy));
+        Assert.Equal(retained, ReferenceEquals(original, copy));
+        Assert.Equal(items, copy);
+        Assert.Equal(wire, LuminPackSerializer.Serialize(copy));
+
+        var before = copy;
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(wire.AsSpan(0, wire.Length - 1), ref copy));
+        Assert.Same(before, copy);
+        wire[^1] ^= 1;
+        ImmutableStack<int> changed = null!;
+        LuminPackSerializer.Deserialize(wire, ref changed);
+        Assert.NotSame(original, changed);
+        Assert.Equal(wire, LuminPackSerializer.Serialize(changed));
+        Assert.Equal(items, original);
+        wire[^1] ^= 1;
+        IImmutableStack<int> replacement = ImmutableStack.Create(-1);
+        LuminPackSerializer.Deserialize(wire, ref replacement);
+        Assert.Equal(items, replacement);
+        Assert.NotSame(original, replacement);
+    }
+
     /// <summary>Checks concrete type discrimination when interfaces and concrete readers see identical bytes.</summary>
     [Fact]
     public void InterfaceResultKeepsItsConcreteType()

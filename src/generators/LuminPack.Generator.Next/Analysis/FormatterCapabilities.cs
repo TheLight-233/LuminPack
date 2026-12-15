@@ -166,7 +166,7 @@ internal static class FormatterCapabilities
             }
             if (concrete == "ImmutableSet")
                 concrete = "ImmutableHashSet";
-            if (modern && !unity && (concrete is "ImmutableList" or "ImmutableQueue" or "ImmutableHashSet" or
+            if (modern && !unity && (concrete is "ImmutableList" or "ImmutableQueue" or "ImmutableStack" or "ImmutableHashSet" or
                 "ImmutableSortedSet" or "ImmutableDictionary" or "ImmutableSortedDictionary") &&
                 named.TypeArguments.All(argument => CanCompareImmutableBytes(compilation, argument)))
             {
