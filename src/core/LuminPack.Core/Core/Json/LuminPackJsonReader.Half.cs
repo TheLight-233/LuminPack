@@ -92,9 +92,21 @@ namespace LuminPack.Core
         private Half ParseHalfToken<TOptions>(int start, int end) where TOptions : struct, ILuminPackOptions
         {
             Half value;
-            bool parsed = default(TOptions).JsonByteCount(1) == 1
-                ? Half.TryParse(Buffer.Slice(start, end - start), NumberStyles.Float, NumberFormatInfo.InvariantInfo, out value)
-                : Half.TryParse(NumberChars(start, end), NumberStyles.Float, NumberFormatInfo.InvariantInfo, out value);
+            bool parsed;
+            if (default(TOptions).JsonByteCount(1) == 1)
+            {
+                var token = Buffer.Slice(start, end - start);
+                parsed = token.Length >= LongNumberThreshold
+                    ? TryParseLongNumber(token, out value)
+                    : Half.TryParse(token, NumberStyles.Float, NumberFormatInfo.InvariantInfo, out value);
+            }
+            else
+            {
+                var token = NumberChars(start, end);
+                parsed = token.Length >= LongNumberThreshold
+                    ? TryParseLongNumber(token, out value)
+                    : Half.TryParse(token, NumberStyles.Float, NumberFormatInfo.InvariantInfo, out value);
+            }
             if (!parsed)
             {
                 Position = start;

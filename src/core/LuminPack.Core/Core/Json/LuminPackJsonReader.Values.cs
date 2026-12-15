@@ -1326,12 +1326,19 @@ namespace LuminPack.Core
             if ((Unsafe.SizeOf<TCodeUnit>() == 1))
             {
                 var token = Buffer.Slice(Position, shape.End - Position);
-                if (!Utf8Parser.TryParse(token, out value, out int consumed) || consumed != token.Length)
+                bool parsed = token.Length >= LongNumberThreshold
+                    ? TryParseLongNumber(token, out value)
+                    : Utf8Parser.TryParse(token, out value, out int consumed) && consumed == token.Length;
+                if (!parsed)
                     ThrowMalformedJson("Invalid JSON decimal number");
             }
             else
             {
-                if (!decimal.TryParse(NumberChars(Position, shape.End), System.Globalization.NumberStyles.Float, System.Globalization.NumberFormatInfo.InvariantInfo, out value))
+                var token = NumberChars(Position, shape.End);
+                bool parsed = token.Length >= LongNumberThreshold
+                    ? TryParseLongNumber(token, out value)
+                    : decimal.TryParse(token, System.Globalization.NumberStyles.Float, System.Globalization.NumberFormatInfo.InvariantInfo, out value);
+                if (!parsed)
                     ThrowMalformedJson("Invalid JSON decimal number");
             }
 

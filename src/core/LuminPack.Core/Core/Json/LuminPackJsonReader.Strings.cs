@@ -1298,34 +1298,39 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static float FallbackParseFloatUtf8(ReadOnlySpan<byte> span)
         {
-#if NET8_0_OR_GREATER
             float v;
             bool parsed;
-            if (CanParseShortFloatingPointUtf8(span))
+            if (span.Length >= LongNumberThreshold)
+                parsed = TryParseLongNumber(span, out v);
+#if NET8_0_OR_GREATER
+            else if (CanParseShortFloatingPointUtf8(span))
                 parsed = Utf8Parser.TryParse(span, out v, out int consumed) && consumed == span.Length;
             else
                 parsed = float.TryParse(span, System.Globalization.NumberStyles.Float, System.Globalization.NumberFormatInfo.InvariantInfo, out v);
+#else
+            else
+            {
+                char[]? rented = null;
+                Span<char> chars = span.Length <= 256 ? stackalloc char[span.Length] : (rented = ArrayPool<char>.Shared.Rent(span.Length));
+                try
+                {
+                    // Numeric scanning has already validated the complete ASCII token.
+                    for (int i = 0; i < span.Length; i++)
+                        chars[i] = (char)span[i];
+                    return FallbackParseFloatUtf16(chars.Slice(0, span.Length));
+                }
+                finally
+                {
+                    if (rented != null)
+                        ArrayPool<char>.Shared.Return(rented);
+                }
+            }
+#endif
             if (!parsed)
                 LuminPackExceptionHelper.ThrowFormatException("Invalid JSON floating-point number");
             if (float.IsInfinity(v))
                 LuminPackExceptionHelper.ThrowFormatException("JSON number overflows the target type");
             return v;
-#else
-            char[]? rented = null;
-            Span<char> chars = span.Length <= 256 ? stackalloc char[span.Length] : (rented = ArrayPool<char>.Shared.Rent(span.Length));
-            try
-            {
-                // Numeric scanning has already validated the complete ASCII token.
-                for (int i = 0; i < span.Length; i++)
-                    chars[i] = (char)span[i];
-                return FallbackParseFloatUtf16(chars.Slice(0, span.Length));
-            }
-            finally
-            {
-                if (rented != null)
-                    ArrayPool<char>.Shared.Return(rented);
-            }
-#endif
         }
 
         /// <summary>Performs the fallback parse float utf16 step for the current operation.</summary>
@@ -1334,7 +1339,11 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static float FallbackParseFloatUtf16(ReadOnlySpan<char> chars)
         {
-            if (!float.TryParse(chars, System.Globalization.NumberStyles.Float, System.Globalization.NumberFormatInfo.InvariantInfo, out float v))
+            float v;
+            bool parsed = chars.Length >= LongNumberThreshold
+                ? TryParseLongNumber(chars, out v)
+                : float.TryParse(chars, System.Globalization.NumberStyles.Float, System.Globalization.NumberFormatInfo.InvariantInfo, out v);
+            if (!parsed)
                 LuminPackExceptionHelper.ThrowFormatException("Invalid JSON floating-point number");
             if (float.IsInfinity(v))
                 LuminPackExceptionHelper.ThrowFormatException("JSON number overflows the target type");
@@ -1347,33 +1356,38 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static double FallbackParseDoubleUtf8(ReadOnlySpan<byte> span)
         {
-#if NET8_0_OR_GREATER
             double v;
             bool parsed;
-            if (CanParseShortFloatingPointUtf8(span))
+            if (span.Length >= LongNumberThreshold)
+                parsed = TryParseLongNumber(span, out v);
+#if NET8_0_OR_GREATER
+            else if (CanParseShortFloatingPointUtf8(span))
                 parsed = Utf8Parser.TryParse(span, out v, out int consumed) && consumed == span.Length;
             else
                 parsed = double.TryParse(span, System.Globalization.NumberStyles.Float, System.Globalization.NumberFormatInfo.InvariantInfo, out v);
+#else
+            else
+            {
+                char[]? rented = null;
+                Span<char> chars = span.Length <= 256 ? stackalloc char[span.Length] : (rented = ArrayPool<char>.Shared.Rent(span.Length));
+                try
+                {
+                    for (int i = 0; i < span.Length; i++)
+                        chars[i] = (char)span[i];
+                    return FallbackParseDoubleUtf16(chars.Slice(0, span.Length));
+                }
+                finally
+                {
+                    if (rented != null)
+                        ArrayPool<char>.Shared.Return(rented);
+                }
+            }
+#endif
             if (!parsed)
                 LuminPackExceptionHelper.ThrowFormatException("Invalid JSON floating-point number");
             if (double.IsInfinity(v))
                 LuminPackExceptionHelper.ThrowFormatException("JSON number overflows the target type");
             return v;
-#else
-            char[]? rented = null;
-            Span<char> chars = span.Length <= 256 ? stackalloc char[span.Length] : (rented = ArrayPool<char>.Shared.Rent(span.Length));
-            try
-            {
-                for (int i = 0; i < span.Length; i++)
-                    chars[i] = (char)span[i];
-                return FallbackParseDoubleUtf16(chars.Slice(0, span.Length));
-            }
-            finally
-            {
-                if (rented != null)
-                    ArrayPool<char>.Shared.Return(rented);
-            }
-#endif
         }
 
         /// <summary>Performs the fallback parse double utf16 step for the current operation.</summary>
@@ -1382,7 +1396,11 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static double FallbackParseDoubleUtf16(ReadOnlySpan<char> chars)
         {
-            if (!double.TryParse(chars, System.Globalization.NumberStyles.Float, System.Globalization.NumberFormatInfo.InvariantInfo, out double v))
+            double v;
+            bool parsed = chars.Length >= LongNumberThreshold
+                ? TryParseLongNumber(chars, out v)
+                : double.TryParse(chars, System.Globalization.NumberStyles.Float, System.Globalization.NumberFormatInfo.InvariantInfo, out v);
+            if (!parsed)
                 LuminPackExceptionHelper.ThrowFormatException("Invalid JSON floating-point number");
             if (double.IsInfinity(v))
                 LuminPackExceptionHelper.ThrowFormatException("JSON number overflows the target type");

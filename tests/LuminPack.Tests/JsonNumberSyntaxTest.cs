@@ -352,6 +352,42 @@ public class JsonNumberSyntaxTest
         Assert.Equal(singleBits, System.BitConverter.SingleToUInt32Bits(LuminPackSerializer.DeserializeJson<float, LuminPackUtf16LengthOptions>(literal)));
     }
 
+    /// <summary>Checks exact exponent cancellation, midpoint ties, retained scale and bounded long decimal tails.</summary>
+    [Fact]
+    public void LongExponentsDoNotSaturateBeforeCancellation()
+    {
+        const int places = 2048;
+        string zeros = new string('0', places);
+        string one = "1" + zeros + "e-2048";
+        string fraction = "-0." + zeros + "125e+2048";
+        string tie = "100048828125" + zeros + "e-2059";
+        string above = "100048828125" + zeros + "1e-2060";
+        var half = System.Numerics.BigInteger.Pow(5, 1075);
+        foreach (var profile in new[] { s_strictUtf8, s_strictUtf16 })
+        {
+            Assert.Equal(1d, ReadDouble(one, profile));
+            Assert.Equal(-0.125f, ReadSingle(fraction, profile));
+            foreach (int delta in new[] { -1, 0, 1 })
+            {
+                string literal = (half * 10 + delta).ToString(CultureInfo.InvariantCulture) + "e-1076";
+                ulong expected = delta > 0 ? 1UL : 0UL;
+                Assert.Equal(expected, BitConverter.DoubleToUInt64Bits(ReadDouble(literal, profile)));
+                Assert.Equal(expected | 1UL << 63, BitConverter.DoubleToUInt64Bits(ReadDouble("-" + literal, profile)));
+            }
+            Assert.ThrowsAny<Exception>(() => ReadDouble(one + "x", profile));
+            Assert.ThrowsAny<Exception>(() => ReadDouble("1" + zeros + "e+4096", profile));
+        }
+        byte[] bytes = System.Text.Encoding.UTF8.GetBytes(one);
+        int[] expectedScale = decimal.GetBits(1.0000000000000000000000000000m);
+        Assert.Equal(expectedScale, decimal.GetBits(LuminPackSerializer.DeserializeJson<decimal, LuminPackUtf8LengthOptions>(bytes)));
+        Assert.Equal(expectedScale, decimal.GetBits(LuminPackSerializer.DeserializeJson<decimal, LuminPackUtf16LengthOptions>(one)));
+        Assert.Equal((Half)1, LuminPackSerializer.DeserializeJson<Half, LuminPackUtf16LengthOptions>(tie));
+        Assert.Equal((Half)1, LuminPackSerializer.DeserializeJson<Half, LuminPackUtf8LengthOptions>(System.Text.Encoding.UTF8.GetBytes(tie)));
+        var roundedUp = BitConverter.UInt16BitsToHalf(0x3c01);
+        Assert.Equal(roundedUp, LuminPackSerializer.DeserializeJson<Half, LuminPackUtf16LengthOptions>(above));
+        Assert.Equal(roundedUp, LuminPackSerializer.DeserializeJson<Half, LuminPackUtf8LengthOptions>(System.Text.Encoding.UTF8.GetBytes(above)));
+    }
+
     /// <summary>Verifies random double literals match the reference parser.</summary>
     [Fact]
     public void RandomDoubleLiteralsMatchTheReferenceParser()
