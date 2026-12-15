@@ -108,9 +108,16 @@ internal readonly partial struct SharedFormatterSet
     /// <param name = "payloads">The payloads used by this operation.</param>
     private static void CollectFormatter(FormatterModel model, Dictionary<string, FormatterModel> formatters, HashSet<string> payloads)
     {
-        if (formatters.TryGetValue(model.Type, out FormatterModel? prior) && (prior.Payload != null || model.Payload == null) &&
-            !(prior.Definition == FormatterDefinitions.CompilerUnion && prior.Arguments.Length == 0 && model.Arguments.Length != 0))
-            return;
+        if (formatters.TryGetValue(model.Type, out FormatterModel? prior))
+        {
+            // A grouping can request its element sequence before an explicitly bound IEnumerable<T> root.
+            // Prefer the bound contract so the synthetic dependency cannot hide the reader's capabilities.
+            bool boundSequence = prior.Definition == "System.Collections.Generic.IEnumerable" && model.Definition == prior.Definition &&
+                prior.Capabilities.Length == 0 && model.Capabilities.Length != 0;
+            bool completeUnion = prior.Definition == FormatterDefinitions.CompilerUnion && prior.Arguments.Length == 0 && model.Arguments.Length != 0;
+            if (!boundSequence && !completeUnion && (prior.Payload != null || model.Payload == null))
+                return;
+        }
         formatters[model.Type] = model;
         foreach (FormatterModel argument in model.Arguments)
             CollectFormatter(argument, formatters, payloads);

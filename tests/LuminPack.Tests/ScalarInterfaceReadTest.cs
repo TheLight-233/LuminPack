@@ -29,6 +29,27 @@ public class ScalarInterfaceReadTest
         }
     }
 
+#if LUMINPACK_NEXT_GENERATOR
+    /// <summary>A lookup's implicit sequence owner preserves the explicit root's array and list reuse.</summary>
+    [Fact]
+    public void LookupAndExplicitSequenceShareTheBoundReader()
+    {
+        long[] values = [long.MinValue, 42, long.MaxValue];
+        var lookup = values.ToLookup(_ => 7);
+        var copy = LuminPackSerializer.Deserialize<ILookup<int, long>>(LuminPackSerializer.Serialize(lookup));
+        Assert.Equal(values, copy[7]);
+
+        byte[] bytes = Record(values);
+        foreach (var target in new IEnumerable<long>[] { new long[values.Length], new List<long>() })
+        {
+            IEnumerable<long>? result = target;
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref result));
+            Assert.Same(target, result);
+            Assert.Equal(values, result);
+        }
+    }
+#endif
+
     /// <summary>Retains complete copies of eight- and sixteen-byte scalar elements.</summary>
     [Fact]
     public void WideScalarsKeepAllTheirBytes()
