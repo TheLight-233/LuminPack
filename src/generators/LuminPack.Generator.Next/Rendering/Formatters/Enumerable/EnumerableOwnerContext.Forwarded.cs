@@ -33,18 +33,20 @@ internal sealed partial class EnumerableOwnerContext
     {
         W.Line("if (!items.IsEmpty)");
         W.Open();
-        W.Line("ref var first = ref " + Marshal + ".GetReference(items);");
-        W.Line("int index = 0;");
+        W.Line("ref var current = ref " + Marshal + ".GetReference(items);");
+        W.Line("int remaining = items.Length;");
         W.Line("do");
         W.Open();
         W.Line("operationState.CheckBuffer();");
         var body = new List<string>();
         string elementExit = "end" + (_ends++).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        BinaryEmitter.AddSequenceElementWrite(body, element, Memory + ".Add(ref first, (nint)(uint)index)", elementExit, "operationState", 0, W,
+        BinaryEmitter.AddSequenceElementWrite(body, element, "current", elementExit, "operationState", 0, W,
             _writeNames, ref _ends, ref _cursors, ref _spans, inlineSpan: true);
         JsonEmitter.Lines(W, body);
+        W.Line("if (--remaining == 0) break;");
+        W.Line("current = ref " + Memory + ".Add(ref current, 1);");
         W.Close();
-        W.Line("while (++index < items.Length);");
+        W.Line("while (true);");
         W.Close();
     }
 

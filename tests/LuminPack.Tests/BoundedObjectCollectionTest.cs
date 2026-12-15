@@ -82,6 +82,34 @@ public sealed class BoundedObjectCollectionTest
         Assert.Equal(Counted(Enumerable.Reverse(values)), LuminPackSerializer.Serialize((IEnumerable<WindowItem?>)reverse));
     }
 
+#if LUMINPACK_NEXT_GENERATOR
+    /// <summary>Checks null slots, cursor growth and the final element of a variable-width captured sequence.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(259)]
+    public void ReservedRecordsKeepEverySlot(int count)
+    {
+        var items = new List<WindowRecord?>();
+        for (int i = 0; i < count; i++)
+        {
+            items.Add(i % 7 == 1 ? null : new WindowRecord
+            {
+                Id = i,
+                Name = i == 128 ? new string('\u4E2D', 20_000) : i % 3 == 0 ? null : "entry-" + i,
+                Values = i % 5 == 2 ? null : [i, -i, i * 11]
+            });
+        }
+        byte[] expected = BitConverter.GetBytes(count)
+            .Concat(items.SelectMany(item => LuminPackSerializer.Serialize(item))).ToArray();
+        Assert.Equal(expected, LuminPackSerializer.Serialize((IReadOnlyList<WindowRecord?>)items));
+        Assert.Equal(expected, LuminPackSerializer.Serialize((IList<WindowRecord?>)items));
+        Assert.Equal(expected, LuminPackSerializer.Serialize((ICollection<WindowRecord?>)items));
+        Assert.Equal(expected, LuminPackSerializer.Serialize(new Stack<WindowRecord?>(items)));
+    }
+#endif
+
     /// <summary>Combines short, empty and growth-forcing memory segments without duplicating the outer count.</summary>
     [Fact]
     public void SegmentsAndLargeRecordsPublishOnlyTheirActualBytes()
@@ -251,6 +279,17 @@ public sealed class BoundedObjectCollectionTest
         }
     }
 }
+
+#if LUMINPACK_NEXT_GENERATOR
+/// <summary>A positional record with a string and a captured raw list.</summary>
+[LuminPackable]
+public sealed partial class WindowRecord
+{
+    public int Id;
+    public string? Name;
+    public List<int>? Values;
+}
+#endif
 
 /// <summary>A class with mixed field widths.</summary>
 [LuminPackable]
