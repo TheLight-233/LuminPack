@@ -338,9 +338,9 @@ public sealed class CompactStringRecordTest
 
     /// <summary>Checks every classification failure position around grouped vector tails against literal records.</summary>
     [Fact]
-    public void ReservedLongRecordsPreserveLiteralBytesAndRawBoundCanaries()
+    public void ReservedRecordsPreserveLiteralBytesAndCanaries()
     {
-        foreach (int length in new[] { 17, 18, 23, 31, 32, 33, 47, 48, 49, 62, 63, 64, 65, 95, 96, 97, 127, 128, 129, 191, 192, 193, 255, 256, 257 })
+        foreach (int length in Enumerable.Range(1, 33).Concat(new[] { 47, 48, 49, 62, 63, 64, 65, 95, 96, 97, 127, 128, 129, 191, 192, 193, 255, 256, 257 }))
         {
             char[] chars = Enumerable.Range(0, length).Select(index => (char)((index * 73 + 91) & 255)).ToArray();
             for (int changed = -1; changed < length; changed++)
@@ -365,7 +365,7 @@ public sealed class CompactStringRecordTest
                     Assert.Equal(width, written);
                     Assert.True(output.AsSpan(offset, width).SequenceEqual(expected));
                     Assert.False(output.AsSpan(0, offset).ContainsAnyExcept((byte)0xCD));
-                    Assert.False(output.AsSpan(offset + rawBound).ContainsAnyExcept((byte)0xCD));
+                    Assert.False(output.AsSpan(offset + width).ContainsAnyExcept((byte)0xCD));
                 }
                 if (changed >= 0) chars[changed] = previous;
             }

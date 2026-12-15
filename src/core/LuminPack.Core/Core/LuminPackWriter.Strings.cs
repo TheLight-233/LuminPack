@@ -1044,27 +1044,63 @@ namespace LuminPack.Core
         public static int WriteReservedUtf16Record(ref byte destination, string? value)
         {
 #if NET8_0_OR_GREATER
-            if (value is not null && Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(value.Length - 1) <= 15)
+            if (value is not null && Unsafe.SizeOf<IntPtr>() == 8 && Vector128.IsHardwareAccelerated)
             {
-                int header = StringSerializer.TryWriteShortLatin1Payload(ref Unsafe.Add(ref destination, sizeof(int)), value);
-                if (header != 0)
+                int length = value.Length;
+                if ((uint)(length - 8) <= 8)
+                    return WriteShortUtf16Record(ref destination, value, length);
+                if ((uint)(length - 1) <= 6)
                 {
-                    LuminPackWriter.Write(ref destination, header);
-                    return sizeof(int) + value.Length;
+                    int header = StringSerializer.TryWriteShortUtf16RecordPayload(ref Unsafe.Add(ref destination, sizeof(int)), value, length);
+                    if (header != 0)
+                    {
+                        Write(ref destination, header);
+                        return sizeof(int) + length;
+                    }
                 }
+                if (Vector256.IsHardwareAccelerated && (uint)(length - 17) <= 15)
+                    return WriteMediumUtf16Record(ref destination, value, length);
             }
 #endif
-            if (string.IsNullOrEmpty(value))
-            {
-                LuminPackWriter.Write<int>(ref destination, value is null ? LuminPackCode.NullCollection : 0);
-                return sizeof(int);
-            }
-
-            // Every other record takes exactly one outlined call for its payload.
-            int payloadHeader = StringSerializer.WriteUtf16RecordPayloadSlow(ref Unsafe.Add(ref destination, sizeof(int)), value);
-            LuminPackWriter.Write(ref destination, payloadHeader);
-            return sizeof(int) + StringSerializer.Utf16RecordPayload(payloadHeader);
+            return WriteOtherUtf16Record(ref destination, value);
         }
+
+#if NET8_0_OR_GREATER
+        /// <summary>Writes a compact or raw short record from the same two bounded input loads.</summary>
+        /// <param name="record">The first record byte, followed by room for the raw form.</param>
+        /// <param name="value">The captured string, on 64-bit targets with accelerated 128-bit vectors.</param>
+        /// <param name="length">The character count, from eight through sixteen.</param>
+        /// <returns>The exact width including the header.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int WriteShortUtf16Record(ref byte record, string value, int length)
+        {
+            nuint tail = (nuint)(uint)(length - 8);
+            ref ushort chars = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in value.GetPinnableReference()));
+            ref byte payload = ref Unsafe.Add(ref record, sizeof(int));
+            var head = Vector128.LoadUnsafe(ref chars);
+            var end = Vector128.LoadUnsafe(ref chars, tail);
+            if (((head | end) & Vector128.Create((ushort)0xFF00)) == Vector128<ushort>.Zero)
+            {
+                var packed = StringSerializer.NarrowValidatedLatin1(head, end).AsUInt64();
+                Write(ref payload, packed.ToScalar());
+                Write(ref Unsafe.Add(ref payload, tail), packed.GetElement(1));
+                Write(ref record, StringSerializer.Latin1Header(length));
+                return sizeof(int) + length;
+            }
+            head.AsByte().StoreUnsafe(ref payload);
+            end.AsByte().StoreUnsafe(ref payload, tail * sizeof(char));
+            Write(ref record, length * sizeof(char));
+            return sizeof(int) + length * sizeof(char);
+        }
+#endif
+
+        /// <summary>Shares the ordinary codec for widths outside the reserved writer's inline kernels.</summary>
+        /// <param name="destination">The record start, followed by room for the raw form.</param>
+        /// <param name="value">The nullable text.</param>
+        /// <returns>The complete record width.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int WriteOtherUtf16Record(ref byte destination, string? value) =>
+            WriteUtf16Record(ref destination, value, outlineMedium: true);
 
         /// <summary>Writes a raw contiguous collection record into reserved room.</summary>
         /// <typeparam name = "T">The raw element storage type.</typeparam>
@@ -1479,6 +1515,8 @@ namespace LuminPack.Core
 #if NET8_0_OR_GREATER
             if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 1) <= 15)
             {
+                if (length >= 8)
+                    return WriteShortUtf16Record(ref current, value!, length);
                 int compactHeader = StringSerializer.TryWriteShortUtf16RecordPayload(ref payload, value!, length);
                 if (compactHeader != 0)
                 {
@@ -1560,10 +1598,8 @@ namespace LuminPack.Core
                 return sizeof(int) + length;
             }
 
-            ref byte first = ref Unsafe.As<ushort, byte>(ref chars);
-            nuint rawTail = tail * sizeof(char);
-            LuminPackMarshal.CopyBlockUnaligned(ref payload, ref first, 32);
-            LuminPackMarshal.CopyBlockUnaligned(ref Unsafe.Add(ref payload, rawTail), ref Unsafe.Add(ref first, rawTail), 32);
+            head.AsByte().StoreUnsafe(ref payload);
+            end.AsByte().StoreUnsafe(ref payload, tail * sizeof(char));
             int bytes = length * sizeof(char);
             Write(ref record, bytes);
             return sizeof(int) + bytes;
