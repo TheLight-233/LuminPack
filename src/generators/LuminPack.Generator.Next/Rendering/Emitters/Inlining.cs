@@ -155,9 +155,13 @@ internal static class DirectInlining
         {
             while (!model.Members[first].IsFixed)
                 first++;
+            // In one constant-width class run the offsets fold away. Charge the instance selection,
+            // bounds check and block copy, plus a field proof and fallback load per member.
+            bool fixedObject = sizes == 0 && run == model.Members.Length && BinaryEmitter.CanReserveFixedObject(model);
+            count += run == 1 ? 1 : fixedObject ? 3 + 2 * run : 5 * run + 1;
             // A run whose Booleans fit no batch mask checks each Boolean after the block read.
-            count += run == 1 ? 1 : 5 * run + 1 + (BinaryEmitter.HasBatchMask(model.Members, first, first + run - 1) ? 0 :
-                model.Members.Skip(first).Take(run).Count(member => member.IsBoolean));
+            if (run > 1 && !BinaryEmitter.HasBatchMask(model.Members, first, first + run - 1))
+                count += model.Members.Skip(first).Take(run).Count(member => member.IsBoolean);
             first += run;
         }
         return count <= Limit;

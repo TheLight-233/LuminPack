@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Runtime.CompilerServices;
 using LuminPack;
 using LuminPack.Attribute;
@@ -16,6 +17,41 @@ namespace LuminPackUnitTest.ObjectWindows;
 /// <summary>Verifies bounded class windows against the records produced by individual element calls.</summary>
 public sealed class BoundedObjectCollectionTest
 {
+    /// <summary>Checks reused identity, null clearing and checked reads of inline positional slots.</summary>
+    [Fact]
+    public void ReadFixedSlotsInPlace()
+    {
+        WindowItem?[] rows = [new() { Id = 13, Tag = 4, Amount = long.MaxValue }, null, new() { Id = -17, Tag = 7, Amount = -5 }];
+        var bytes = Counted(rows);
+        var shared = new WindowItem();
+        WindowItem?[] array = [shared, new(), shared];
+        var original = array;
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref array));
+        Assert.Same(original, array);
+        Assert.Same(shared, array[0]);
+        Assert.Null(array[1]);
+        Assert.Same(shared, array[2]);
+        Assert.Equal((-17, (byte)7, -5L), (shared.Id, shared.Tag, shared.Amount));
+
+        var list = new List<WindowItem?> { null, new(), shared };
+        var previous = list;
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref list));
+        Assert.Same(previous, list);
+        Assert.Equal((13, (byte)4, long.MaxValue), (list[0]!.Id, list[0]!.Tag, list[0]!.Amount));
+        Assert.Null(list[1]);
+        Assert.Same(shared, list[2]);
+
+        for (int length = 0; length < bytes.Length; length++)
+        {
+            WindowItem?[]? fresh = null;
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(bytes.AsSpan(0, length), ref fresh));
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(bytes.AsSpan(0, length), ref list));
+        }
+        bytes[sizeof(int)] = 2;
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize(bytes, ref array));
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize(bytes, ref list));
+    }
+
     /// <summary>Exercises offsets, null markers, wrapper storage and a list subclass with a custom enumerator.</summary>
     [Fact]
     public void FlatStorageAndInterfacesKeepTheDeclaredSequence()

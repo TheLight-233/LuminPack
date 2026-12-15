@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 internal static partial class SerializerIssueRegression
 {
@@ -24,6 +25,9 @@ internal static partial class SerializerIssueRegression
                 public long Ticks;
                 public Guid Tag;
             }
+
+            [LuminPackable] public sealed class ShortRecord { public int A, B, C, D, E, F; }
+            [LuminPackable] public sealed class LongerRecord { public int A, B, C, D, E, F, G; }
 
             [LuminPackable] public sealed class ObservedRecord
             {
@@ -189,6 +193,11 @@ internal static partial class SerializerIssueRegression
             {
                 public static void Check()
                 {
+                    var shortBytes = LuminPackSerializer.Serialize(new ShortRecord { F = -13 });
+                    var longerBytes = LuminPackSerializer.Serialize(new LongerRecord { G = 37 });
+                    if (LuminPackSerializer.Deserialize<ShortRecord>(shortBytes).F != -13 ||
+                        LuminPackSerializer.Deserialize<LongerRecord>(longerBytes).G != 37)
+                        throw new InvalidOperationException("Fixed reader budget changed a field value.");
                     var tag = Guid.Parse("e186a0d6-8d67-4ddb-ab14-05f84307de98");
                     var record = new FixedRecord { Number = 17, Position = new Vector3(1, -2, 3), Ticks = -27, Tag = tag };
                     byte[] bytes = LuminPackSerializer.Serialize(record);
@@ -294,6 +303,19 @@ internal static partial class SerializerIssueRegression
                 !files.Any(text => text.Contains("struct FixedRecordArrayFormatter", StringComparison.Ordinal) &&
                     text.Contains("RecordRoom(ref cursor)", StringComparison.Ordinal)))
                 throw new InvalidOperationException("The fixed object or array lost its shared capacity check.");
+            MethodDeclarationSyntax Reader(string name) => result.GeneratedTrees.SelectMany(tree => tree.GetRoot().DescendantNodes())
+                .OfType<StructDeclarationSyntax>().Where(type => type.Identifier.ValueText == name)
+                .SelectMany(type => type.Members.OfType<MethodDeclarationSyntax>())
+                .Single(method => method.Identifier.ValueText == "Read" &&
+                    method.ParameterList.Parameters[0].Type!.ToString().EndsWith("LuminPackReader", StringComparison.Ordinal));
+            var read = Reader("ShortRecordFormatter");
+            if (!read.AttributeLists.ToString().Contains("AggressiveInlining", StringComparison.Ordinal) ||
+                !read.ToString().Contains("ReadNullMarker", StringComparison.Ordinal) ||
+                !read.ToString().Contains("CanBatchFields", StringComparison.Ordinal) ||
+                !read.ToString().Contains("EnsureReadable", StringComparison.Ordinal))
+                throw new InvalidOperationException("The short fixed reader lost its inlining hint or checked field paths.");
+            if (Reader("LongerRecordFormatter").AttributeLists.ToString().Contains("AggressiveInlining", StringComparison.Ordinal))
+                throw new InvalidOperationException("The seven-field reader exceeded the inlining budget.");
             string versioned = files.Single(text => text.Contains("struct VersionRecordFormatter", StringComparison.Ordinal) &&
                 text.Contains("WriteVersionRecord", StringComparison.Ordinal));
             if (!versioned.Contains("WriteVersionRecord", StringComparison.Ordinal) ||
