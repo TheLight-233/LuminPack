@@ -42,6 +42,7 @@ public struct ConcurrentDictionaryRefill<TKey, TValue> : IDisposable where TKey 
     private bool _diverged;
     private IEnumerator<KeyValuePair<TKey, TValue>>? _cursor;
     private KeyValuePair<TKey, TValue>[]? _staged;
+    private HashSet<object>? _stagedValues;
     private KeyValuePair<TKey, TValue> _candidate;
     private bool _hasCandidate;
     private int _matched;
@@ -59,6 +60,7 @@ public struct ConcurrentDictionaryRefill<TKey, TValue> : IDisposable where TKey 
         _diverged = false;
         _cursor = null;
         _staged = null;
+        _stagedValues = null;
         _candidate = default;
         _hasCandidate = false;
         _matched = 0;
@@ -104,9 +106,33 @@ public struct ConcurrentDictionaryRefill<TKey, TValue> : IDisposable where TKey 
         }
         if (!_diverged)
             Diverge();
-        if (_staged is null || !_map.TryGetValue(key, out value!))
+        if (_staged is null || !_map.TryGetValue(key, out value!) || (value is not null && AlreadyStaged(value)))
             value = default!;
         return false;
+    }
+
+    /// <summary>Protects earlier values from being overwritten through another lookup of the same object.</summary>
+    /// <param name="value">The non-null reuse candidate from the destination.</param>
+    /// <returns>Whether this object is already part of the decoded prefix.</returns>
+    private bool AlreadyStaged(object value)
+    {
+        // TryAdd rejects a repeated key only after its value has been decoded. Compare identities here
+        // to protect the first value without calling a user comparer again or rehashing mutable keys.
+        if (_stagedCount <= 8)
+        {
+            for (int i = 0; i < _stagedCount; i++)
+                if (ReferenceEquals(_staged![i].Value, value))
+                    return true;
+            return false;
+        }
+        if (_stagedValues is null)
+        {
+            _stagedValues = new HashSet<object>(ReferenceEqualityComparer.Instance);
+            for (int i = 0; i < _stagedCount; i++)
+                if (_staged![i].Value is { } item)
+                    _stagedValues.Add(item);
+        }
+        return _stagedValues.Contains(value);
     }
 
     /// <summary>Stores a read value.</summary>
@@ -119,7 +145,11 @@ public struct ConcurrentDictionaryRefill<TKey, TValue> : IDisposable where TKey 
         if (!found)
         {
             if (_staged is not null)
+            {
                 _staged[_stagedCount++] = new KeyValuePair<TKey, TValue>(key, value);
+                if (value is not null)
+                    _stagedValues?.Add(value);
+            }
             else
                 _map.TryAdd(key, value);
             return;
@@ -174,6 +204,7 @@ public struct ConcurrentDictionaryRefill<TKey, TValue> : IDisposable where TKey 
             return;
 
         _staged = null;
+        _stagedValues = null;
         ArrayPool<KeyValuePair<TKey, TValue>>.Shared.Return(staged, RuntimeHelpers.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>());
     }
 

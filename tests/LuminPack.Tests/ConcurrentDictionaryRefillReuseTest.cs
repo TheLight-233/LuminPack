@@ -47,6 +47,82 @@ public sealed class ConcurrentDictionaryRefillReuseTest
         Assert.Equal(long.MinValue, BitConverter.DoubleToInt64Bits(target[0].Value));
     }
 
+    /// <summary>A later occurrence must not deserialize over the first occurrence's retained object.</summary>
+    /// <param name="matchingCount">Whether the first pair matches the ordered prefix.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DuplicateObjectKeysKeepTheFirstValue(bool matchingCount)
+    {
+        var source = new ConcurrentDictionary<int, ConcurrentRefillItem>(1, 31)
+        {
+            [0] = new() { Id = 10 },
+            [1] = new() { Id = 20 }
+        };
+        byte[] wire = LuminPackSerializer.Serialize(source);
+        int pairWidth = (wire.Length - sizeof(int)) / 2;
+        wire.AsSpan(sizeof(int), sizeof(int)).CopyTo(wire.AsSpan(sizeof(int) + pairWidth));
+        var first = source.First();
+        var retained = new ConcurrentRefillItem { Id = -1 };
+        var target = new ConcurrentDictionary<int, ConcurrentRefillItem>(1, 31) { [first.Key] = retained };
+        if (matchingCount)
+            target[2] = new() { Id = -2 };
+
+        LuminPackSerializer.Deserialize(wire, ref target);
+
+        Assert.Same(retained, Assert.Single(target!).Value);
+        Assert.Equal(first.Value.Id, retained.Id);
+    }
+
+    /// <summary>Large staged refills protect both the initial prefix and objects reused later in the record.</summary>
+    [Fact]
+    public void LateDuplicatesCannotOverwriteStagedObjects()
+    {
+        var source = new ConcurrentDictionary<int, ConcurrentRefillItem>(1, 37);
+        var target = new ConcurrentDictionary<int, ConcurrentRefillItem>(1, 37);
+        for (int i = 0; i < 32; i++)
+        {
+            source[i] = new() { Id = i + 100 };
+            target[i] = new() { Id = -1 };
+        }
+        target[32] = new() { Id = -2 };
+        var ordered = source.ToArray();
+        var retained = target.ToDictionary(pair => pair.Key, pair => pair.Value);
+        byte[] wire = LuminPackSerializer.Serialize(source);
+        int width = (wire.Length - sizeof(int)) / source.Count;
+        foreach (int index in new[] { 0, 15 })
+            wire.AsSpan(sizeof(int) + index * width, sizeof(int)).CopyTo(wire.AsSpan(sizeof(int) + (index + 16) * width));
+
+        LuminPackSerializer.Deserialize(wire, ref target);
+
+        Assert.Equal(30, target!.Count);
+        foreach (var pair in ordered.Take(16))
+        {
+            Assert.Same(retained[pair.Key], target[pair.Key]);
+            Assert.Equal(pair.Value.Id, target[pair.Key].Id);
+        }
+    }
+
+    /// <summary>The destination comparer can collapse distinct incoming keys onto one retained object.</summary>
+    [Fact]
+    public void EquivalentObjectKeysKeepTheFirstValue()
+    {
+        var source = new ConcurrentDictionary<string, ConcurrentRefillItem>
+        {
+            ["name"] = new() { Id = 10 },
+            ["NAME"] = new() { Id = 20 }
+        };
+        var retained = new ConcurrentRefillItem { Id = -1 };
+        var target = new ConcurrentDictionary<string, ConcurrentRefillItem>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Name"] = retained
+        };
+        LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(source), ref target);
+
+        Assert.Same(retained, Assert.Single(target!).Value);
+        Assert.Equal(source.First().Value.Id, retained.Id);
+    }
+
     /// <summary>Keeps the dictionary, its keys and its value objects in enumeration order, allocating only the enumerator.</summary>
     [Fact]
     public void RepeatedInputKeepsKeysAndValues()
