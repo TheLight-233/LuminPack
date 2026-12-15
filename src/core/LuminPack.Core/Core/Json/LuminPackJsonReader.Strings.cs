@@ -109,6 +109,12 @@ namespace LuminPack.Core
                         Span<char> decoded = stackalloc char[utf8.Length];
                         int length = Utf8PlatformDecoder.Decode(utf8, decoded);
                         CompleteValue();
+#if NET8_0_OR_GREATER
+                        if (typeof(TOptions) == typeof(LuminPackUtf8LengthOptions) &&
+                            (typeof(T) == typeof(TimeOnly) || typeof(T) == typeof(TimeSpan)) &&
+                            TryParseCanonicalClock(decoded.Slice(0, length), out T clock))
+                            return clock;
+#endif
                         return ParseQuotedScalar<T>(decoded.Slice(0, length));
                     }
 
@@ -131,16 +137,8 @@ namespace LuminPack.Core
                         return timestamp;
                     if (typeof(TOptions) == typeof(LuminPackUtf16LengthOptions) &&
                         (typeof(T) == typeof(TimeOnly) || typeof(T) == typeof(TimeSpan)) &&
-                        TryParseCanonicalClock(text, out long ticks))
-                    {
-                        if (typeof(T) == typeof(TimeOnly))
-                        {
-                            var time = new TimeOnly(ticks);
-                            return Unsafe.As<TimeOnly, T>(ref time);
-                        }
-                        var duration = new TimeSpan(ticks);
-                        return Unsafe.As<TimeSpan, T>(ref duration);
-                    }
+                        TryParseCanonicalClock(text, out T clock))
+                        return clock;
 #endif
                     return ParseQuotedScalar<T>(text);
                 }
@@ -153,7 +151,7 @@ namespace LuminPack.Core
         }
 
 #if NET8_0_OR_GREATER
-        /// <summary>Parses a complete invariant timestamp with an explicit UTC marker or numeric offset.</summary>
+        /// <summary>Parses a complete invariant round-trip timestamp and preserves its kind.</summary>
         /// <typeparam name="T">DateTime or DateTimeOffset.</typeparam>
         /// <param name="text">The complete private token.</param>
         /// <param name="value">The parsed value when the exact format is recognized.</param>
@@ -162,16 +160,17 @@ namespace LuminPack.Core
         private static bool TryParseCanonicalTimestamp<T>(scoped ReadOnlySpan<char> text, out T value) where T : struct
         {
             value = default;
-            bool utc = typeof(T) == typeof(DateTime);
-            int width = utc ? 28 : 33;
-            if (text.Length != width || (utc ? text[27] != 'Z' : text[27] is not ('+' or '-')) ||
+            bool dateTime = typeof(T) == typeof(DateTime);
+            int width = text.Length;
+            if ((width != 33 && (!dateTime || width is not (27 or 28))) ||
+                (width == 28 && text[27] != 'Z' || width == 33 && text[27] is not ('+' or '-')) ||
                 !ReferenceEquals(CultureInfo.CurrentCulture, CultureInfo.InvariantCulture))
                 return false;
 
             Span<byte> bytes = stackalloc byte[width];
             if (Ascii.FromUtf16(text, bytes, out _) != OperationStatus.Done)
                 return false;
-            return TryParseCanonicalTimestampBytes(bytes, utc, out value);
+            return TryParseCanonicalTimestampBytes(bytes, dateTime, out value);
         }
 
         /// <summary>Checks a complete UTF-8 round-trip timestamp before bypassing general parsing.</summary>
@@ -182,32 +181,37 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool TryParseCanonicalTimestamp<T>(scoped ReadOnlySpan<byte> text, out T value) where T : struct
         {
-            bool utc = typeof(T) == typeof(DateTime);
-            int width = utc ? 28 : 33;
-            if (text.Length != width || (utc ? text[27] != 'Z' : text[27] is not ((byte)'+' or (byte)'-')) ||
+            bool dateTime = typeof(T) == typeof(DateTime);
+            int width = text.Length;
+            if ((width != 33 && (!dateTime || width is not (27 or 28))) ||
+                (width == 28 && text[27] != (byte)'Z' || width == 33 && text[27] is not ((byte)'+' or (byte)'-')) ||
                 !ReferenceEquals(CultureInfo.CurrentCulture, CultureInfo.InvariantCulture))
             {
                 value = default;
                 return false;
             }
-            return TryParseCanonicalTimestampBytes(text, utc, out value);
+            return TryParseCanonicalTimestampBytes(text, dateTime, out value);
         }
 
         /// <summary>Parses an exact complete round-trip timestamp through the framework byte parser.</summary>
         /// <typeparam name="T">The requested timestamp type.</typeparam>
         /// <param name="bytes">The token with verified UTC or offset width and marker.</param>
-        /// <param name="utc">Whether the requested result is UTC DateTime.</param>
+        /// <param name="dateTime">Whether the target is DateTime.</param>
         /// <param name="value">The parsed timestamp.</param>
         /// <returns>Whether the parser consumed the whole token.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool TryParseCanonicalTimestampBytes<T>(scoped ReadOnlySpan<byte> bytes, bool utc, out T value) where T : struct
+        private static bool TryParseCanonicalTimestampBytes<T>(scoped ReadOnlySpan<byte> bytes, bool dateTime, out T value) where T : struct
         {
             value = default;
             int width = bytes.Length;
-            if (utc)
+            if (dateTime)
             {
                 if (!Utf8Parser.TryParse(bytes, out DateTime time, out int consumed, 'O') || consumed != width ||
-                    time.Kind != DateTimeKind.Utc)
+                    time.Kind != (width == 27 ? DateTimeKind.Unspecified : width == 28 ? DateTimeKind.Utc : DateTimeKind.Local))
+                    return false;
+                // A signed offset can saturate at the local date boundary in Utf8Parser.
+                // Preserve DateTime.Parse's exact overflow and conversion behavior there.
+                if (width == 33 && (time.Ticks < TimeSpan.TicksPerDay || time.Ticks > DateTime.MaxValue.Ticks - TimeSpan.TicksPerDay))
                     return false;
                 value = Unsafe.As<DateTime, T>(ref time);
                 return true;
@@ -219,25 +223,55 @@ namespace LuminPack.Core
             return true;
         }
 
-        /// <summary>Parses the shared invariant round-trip form of a clock or sub-day duration.</summary>
-        /// <param name="text">The complete, private UTF-16 token.</param>
-        /// <param name="ticks">The parsed sub-day ticks.</param>
-        /// <returns>Whether the entire token exactly matches the bounded round-trip form.</returns>
+        /// <summary>Recognizes the exact round-trip clock and constant duration forms after token completion.</summary>
+        /// <typeparam name="T">The requested clock or duration type.</typeparam>
+        /// <param name="text">The complete private character snapshot.</param>
+        /// <param name="value">The constructed result on success.</param>
+        /// <returns>Whether all characters and the full tick range were checked.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool TryParseCanonicalClock(scoped ReadOnlySpan<char> text, out long ticks)
+        private static bool TryParseCanonicalClock<T>(scoped ReadOnlySpan<char> text, out T value) where T : struct
         {
-            ticks = 0;
-            if (text.Length != 16 || text[2] != ':' || text[5] != ':' || text[8] != '.' ||
-                !ReferenceEquals(CultureInfo.CurrentCulture, CultureInfo.InvariantCulture))
+            value = default;
+            if (!ReferenceEquals(CultureInfo.CurrentCulture, CultureInfo.InvariantCulture))
                 return false;
 
-            if (!TryParseClockPair(text[0], text[1], 23, out uint hours) ||
+            bool negative = false;
+            ulong days = 0;
+            // Both types share the unsigned sub-day clock with seven fraction digits.
+            if (text.Length != 16 || text[8] != '.')
+            {
+                if (typeof(T) != typeof(TimeSpan) || (uint)(text.Length - 8) > 18u)
+                    return false;
+                negative = text[0] == '-';
+                if (negative)
+                    text = text.Slice(1);
+                int width = text.Length >= 16 && text[^8] == '.' ? 16 : 8;
+                if (text.Length != width)
+                {
+                    int digits = text.Length - width - 1;
+                    if ((uint)(digits - 1) >= 8u || text[digits] != '.' || text[0] == '0')
+                        return false;
+                    for (int i = 0; i < digits; i++)
+                    {
+                        uint digit = (uint)(text[i] - '0');
+                        if (digit > 9)
+                            return false;
+                        days = days * 10 + digit;
+                    }
+                    if (days > (ulong)long.MaxValue / TimeSpan.TicksPerDay)
+                        return false;
+                    text = text.Slice(digits + 1);
+                }
+            }
+
+            if (text[2] != ':' || text[5] != ':' ||
+                !TryParseClockPair(text[0], text[1], 23, out uint hours) ||
                 !TryParseClockPair(text[3], text[4], 59, out uint minutes) ||
                 !TryParseClockPair(text[6], text[7], 59, out uint seconds))
                 return false;
 
             uint fraction = 0;
-            for (int index = 9; index < 16; index++)
+            for (int index = 9; index < text.Length; index++)
             {
                 uint digit = (uint)(text[index] - '0');
                 if (digit > 9)
@@ -245,7 +279,20 @@ namespace LuminPack.Core
                 fraction = fraction * 10 + digit;
             }
 
-            ticks = ((hours * 60 + minutes) * 60 + seconds) * TimeSpan.TicksPerSecond + fraction;
+            long ticks = ((hours * 60 + minutes) * 60 + seconds) * TimeSpan.TicksPerSecond + fraction;
+            if (typeof(T) == typeof(TimeOnly))
+            {
+                var time = new TimeOnly(ticks);
+                value = Unsafe.As<TimeOnly, T>(ref time);
+                return true;
+            }
+
+            // The negative endpoint is one tick farther from zero than the positive endpoint.
+            ulong magnitude = days * TimeSpan.TicksPerDay + (ulong)ticks;
+            if (magnitude > (ulong)long.MaxValue + (negative ? 1UL : 0UL))
+                return false;
+            var duration = new TimeSpan(negative ? unchecked(-(long)magnitude) : (long)magnitude);
+            value = Unsafe.As<TimeSpan, T>(ref duration);
             return true;
         }
 

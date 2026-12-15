@@ -216,6 +216,81 @@ public partial class JsonFormattedScalarTest
         }
     }
 
+    /// <summary>Checks duration limits and the framework parser's original failure boundary in both encodings.</summary>
+    [Fact]
+    public void DurationTokensPreserveTheFullSignedTickRange()
+    {
+        var previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+            foreach (var text in new[]
+            {
+                "00:00:00", "07:03:01.1234567", "-00:00:00.0000001", "1234567.04:12:09", "10000000.00:00:00",
+                "-1.00:00:00", "10675199.02:48:05.4775807", "-10675199.02:48:05.4775808",
+                "10675199.02:48:05.4775808", "-10675199.02:48:05.4775809", "10675200.00:00:00",
+                "123456789.01:00:00", "12:00:00.000000x", "23:60:00", "1:02:03", "1.02:03:04.12", "-0", ""
+            })
+            {
+                string token = "\"" + text + "\"";
+                var expected = TimeSpan.FromTicks(29);
+                var error = Xunit.Record.Exception(() => { expected = TimeSpan.Parse(text); });
+                var chars = TimeSpan.FromTicks(29);
+                var bytes = chars;
+                var readChars = Xunit.Record.Exception(() => { LuminPackSerializer.DeserializeJson(token, ref chars); });
+                var readBytes = Xunit.Record.Exception(() =>
+                {
+                    LuminPackSerializer.DeserializeJson<TimeSpan, LuminPackUtf8LengthOptions>(Encoding.UTF8.GetBytes(token), ref bytes);
+                });
+                Assert.Equal(error?.GetType(), readChars?.GetType());
+                Assert.Equal(error?.GetType(), readBytes?.GetType());
+                Assert.Equal(expected, chars);
+                Assert.Equal(expected, bytes);
+            }
+            Assert.Equal(TimeSpan.FromTicks(1), LuminPackSerializer.DeserializeJson<TimeSpan>("\"00\\u003a00:00.0000001\""));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
+    /// <summary>Compares local conversions near the date limits without assuming a machine time zone.</summary>
+    [Fact]
+    public void TimestampKindsAndLocalOverflowMatchTheCurrentTimeZone()
+    {
+        var previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+            foreach (var date in new[] { DateTime.MinValue, DateTime.MaxValue, new DateTime(2024, 2, 29, 12, 34, 56) })
+            foreach (string suffix in new[] { "", "Z", "+00:00", "-14:00", "+14:00", "-03:30", "+05:45", "-00:00", "+14:01" })
+            {
+                string text = date.ToString("O", CultureInfo.InvariantCulture) + suffix;
+                string token = "\"" + text + "\"";
+                var expected = new DateTime(29, DateTimeKind.Utc);
+                var chars = expected;
+                var bytes = expected;
+                var error = Xunit.Record.Exception(() => { expected = DateTime.Parse(text, null, DateTimeStyles.RoundtripKind); });
+                var readChars = Xunit.Record.Exception(() => { LuminPackSerializer.DeserializeJson(token, ref chars); });
+                var readBytes = Xunit.Record.Exception(() =>
+                {
+                    LuminPackSerializer.DeserializeJson<DateTime, LuminPackUtf8LengthOptions>(Encoding.UTF8.GetBytes(token), ref bytes);
+                });
+                Assert.Equal(error?.GetType(), readChars?.GetType());
+                Assert.Equal(error?.GetType(), readBytes?.GetType());
+                Assert.Equal(expected.Kind, chars.Kind);
+                Assert.Equal(expected.Kind, bytes.Kind);
+                Assert.Equal(expected.ToBinary(), chars.ToBinary());
+                Assert.Equal(expected.ToBinary(), bytes.ToBinary());
+            }
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
     /// <summary>Checks timestamp kind, explicit offset and failure through the invariant UTF-16 roots.</summary>
     [Fact]
     public void CanonicalTimestampReadsKeepKindOffsetAndFailedTargets()
