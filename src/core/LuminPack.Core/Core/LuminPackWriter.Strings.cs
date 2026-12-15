@@ -1063,23 +1063,34 @@ namespace LuminPack.Core
                 int length = value.Length;
                 if ((uint)(length - 8) <= 8)
                     return WriteShortUtf16Record(ref destination, value, length);
-                if ((uint)(length - 1) <= 6)
-                {
-                    int header = StringSerializer.TryWriteShortUtf16RecordPayload(ref Unsafe.Add(ref destination, sizeof(int)), value, length);
-                    if (header != 0)
-                    {
-                        Write(ref destination, header);
-                        return sizeof(int) + length;
-                    }
-                }
                 if (Vector256.IsHardwareAccelerated && (uint)(length - 17) <= 15)
                     return WriteMediumUtf16Record(ref destination, value, length);
+                if ((uint)(length - 1) <= 6)
+                    return WriteSmallUtf16Record(ref destination, value, length);
+                if (length == 0)
+                {
+                    Write(ref destination, 0);
+                    return sizeof(int);
+                }
             }
 #endif
             return WriteOtherUtf16Record(ref destination, value);
         }
 
 #if NET8_0_OR_GREATER
+        /// <summary>Writes the header of a bounded scalar record with room for both forms.</summary>
+        /// <param name="record">The start of the reserved record.</param>
+        /// <param name="value">The captured string on a 64-bit target.</param>
+        /// <param name="length">The character count from one through seven.</param>
+        /// <returns>The complete record width.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int WriteSmallUtf16Record(ref byte record, string value, int length)
+        {
+            int header = StringSerializer.WriteSmallUtf16Payload(ref Unsafe.Add(ref record, sizeof(int)), value, length, allowRaw: true);
+            Write(ref record, header);
+            return sizeof(int) + ((header & 1) == 0 ? length * sizeof(char) : length);
+        }
+
         /// <summary>Writes a compact or raw short record from the same two bounded input loads.</summary>
         /// <param name="record">The first record byte, followed by room for the raw form.</param>
         /// <param name="value">The captured string, on 64-bit targets with accelerated 128-bit vectors.</param>

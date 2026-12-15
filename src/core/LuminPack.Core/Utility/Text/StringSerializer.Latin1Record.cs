@@ -185,46 +185,74 @@ public static partial class StringSerializer
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int TryWriteShortUtf16RecordPayload(ref byte destination, string value, int length)
     {
+        if (length < 8)
+            return WriteSmallUtf16Payload(ref destination, value, length, allowRaw: false);
+
         ref ushort chars = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in value.GetPinnableReference()));
-        if (length < 4)
+        var first = Vector128.LoadUnsafe(ref chars);
+        var last = Vector128.LoadUnsafe(ref chars, (nuint)(uint)(length - 8));
+        if (((first | last) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
+            return 0;
+        var narrowed = StringSerializer.NarrowValidatedLatin1(first, last).AsUInt64();
+        LuminPackWriter.Write(ref destination, narrowed.ToScalar());
+        LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)(length - 8)), narrowed.GetElement(1));
+        return Latin1Header(length);
+    }
+
+    /// <summary>Writes one to seven characters from the same bounded loads used for classification.</summary>
+    /// <param name="destination">The start of the reserved payload.</param>
+    /// <param name="value">The captured string on a 64-bit target.</param>
+    /// <param name="length">The validated character count from one through seven.</param>
+    /// <param name="allowRaw">Whether the caller has room for the full UTF-16 representation.</param>
+    /// <returns>The record header, or zero with no stores for wide text in a compact-only reservation.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int WriteSmallUtf16Payload(ref byte destination, string value, int length, bool allowRaw)
+    {
+        ref byte input = ref Unsafe.As<char, byte>(ref Unsafe.AsRef(in value.GetPinnableReference()));
+        if (length >= 4)
         {
-            // The snapshot writer can reserve the exact compact width, including for a three-byte zone id.
-            if (length == 1)
+            nuint back = (nuint)(uint)(length - 4);
+            ulong head = LuminPackReader.Read<ulong>(ref input);
+            ulong tail = LuminPackReader.Read<ulong>(ref Unsafe.Add(ref input, back * sizeof(char)));
+            if (((head | tail) & 0xFF00FF00FF00FF00UL) == 0)
             {
-                if (chars > 0xFF)
-                    return 0;
-                destination = (byte)chars;
+                WritePackedLatin1(ref destination, back, head, tail);
+                return Latin1Header(length);
             }
-            else
-            {
-                uint pair = LuminPackReader.Read<uint>(ref Unsafe.As<ushort, byte>(ref chars));
-                ushort last = length == 3 ? Unsafe.Add(ref chars, 2) : (ushort)0;
-                if (((pair | last) & 0xFF00FF00U) != 0)
-                    return 0;
-                LuminPackWriter.Write(ref destination, (ushort)(pair | (pair >> 8)));
-                if (length == 3)
-                    Unsafe.Add(ref destination, 2) = (byte)last;
-            }
-        }
-        else if (length >= 8)
-        {
-            var first = Vector128.LoadUnsafe(ref chars);
-            var last = Vector128.LoadUnsafe(ref chars, (nuint)(uint)(length - 8));
-            if (((first | last) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
+            if (!allowRaw)
                 return 0;
-            var narrowed = StringSerializer.NarrowValidatedLatin1(first, last).AsUInt64();
-            LuminPackWriter.Write(ref destination, narrowed.ToScalar());
-            LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)(length - 8)), narrowed.GetElement(1));
+            LuminPackWriter.Write(ref destination, head);
+            LuminPackWriter.Write(ref Unsafe.Add(ref destination, back * sizeof(char)), tail);
+        }
+        else if (length >= 2)
+        {
+            nuint back = (nuint)(uint)(length - 2);
+            uint head = LuminPackReader.Read<uint>(ref input);
+            uint tail = LuminPackReader.Read<uint>(ref Unsafe.Add(ref input, back * sizeof(char)));
+            if (((head | tail) & 0xFF00FF00U) == 0)
+            {
+                LuminPackWriter.Write(ref destination, (ushort)(head | (head >> 8)));
+                LuminPackWriter.Write(ref Unsafe.Add(ref destination, back), (ushort)(tail | (tail >> 8)));
+                return Latin1Header(length);
+            }
+            if (!allowRaw)
+                return 0;
+            LuminPackWriter.Write(ref destination, head);
+            LuminPackWriter.Write(ref Unsafe.Add(ref destination, back * sizeof(char)), tail);
         }
         else
         {
-            ulong head = LuminPackReader.Read<ulong>(ref Unsafe.As<ushort, byte>(ref chars));
-            ulong tail = LuminPackReader.Read<ulong>(ref Unsafe.As<ushort, byte>(ref Unsafe.Add(ref chars, (nint)(uint)(length - 4))));
-            if (((head | tail) & 0xFF00FF00FF00FF00UL) != 0)
+            ushort unit = LuminPackReader.Read<ushort>(ref input);
+            if (unit <= 0xFF)
+            {
+                destination = (byte)unit;
+                return Latin1Header(1);
+            }
+            if (!allowRaw)
                 return 0;
-            WritePackedLatin1(ref destination, (nuint)(uint)(length - 4), head, tail);
+            LuminPackWriter.Write(ref destination, unit);
         }
-        return Latin1Header(length);
+        return length * sizeof(char);
     }
 
     /// <summary>Writes the compact payload of a 1 to 16 character Latin-1 string, or nothing for other text.</summary>

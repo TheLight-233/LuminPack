@@ -363,7 +363,7 @@ public sealed class CompactStringRecordTest
     [Fact]
     public void ReservedRecordsPreserveLiteralBytesAndCanaries()
     {
-        foreach (int length in Enumerable.Range(1, 33).Concat(new[] { 47, 48, 49, 62, 63, 64, 65, 95, 96, 97, 127, 128, 129, 191, 192, 193, 255, 256, 257 }))
+        foreach (int length in Enumerable.Range(0, 34).Concat(new[] { 47, 48, 49, 62, 63, 64, 65, 95, 96, 97, 127, 128, 129, 191, 192, 193, 255, 256, 257 }))
         {
             char[] chars = Enumerable.Range(0, length).Select(index => (char)((index * 73 + 91) & 255)).ToArray();
             for (int changed = -1; changed < length; changed++)
@@ -371,7 +371,7 @@ public sealed class CompactStringRecordTest
                 char previous = changed < 0 ? default : chars[changed];
                 if (changed >= 0) chars[changed] = changed % 2 == 0 ? '\u0100' : '\uD800';
                 string text = new string(chars);
-                bool compact = changed < 0;
+                bool compact = length != 0 && changed < 0;
                 int rawBound = sizeof(int) + length * sizeof(char);
                 int width = sizeof(int) + length * (compact ? 1 : sizeof(char));
                 byte[] expected = new byte[width];
