@@ -70,6 +70,8 @@ internal struct LuminPackVersionRegistry
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal int Find(ulong schema, LuminPackVersionMapCache owner, ReadOnlySpan<byte> descriptors)
     {
+        if (_count == 0)
+            return -1;
         int last = _lastWriterMatch - 1;
         if ((uint)last < (uint)_count)
         {

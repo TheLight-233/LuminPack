@@ -44,8 +44,13 @@ internal static class CircleBinaryEmitter
         body.InsertRange(0, new[]
         {
             "writer.EnsureAdditionalCapacity(" + room + ");",
+            "if (global::System.BitConverter.IsLittleEndian && (uint)reference <= 127)",
+            "\twriter.Write((ushort)(" + count + " | (reference << 8)));",
+            "else",
+            "{",
             "writer.WriteObjectHeader(" + count + ");",
             "writer.WriteVarInt((uint)reference);",
+            "}",
         });
     }
 

@@ -192,6 +192,15 @@ internal static class ContiguousOwnerFile
                     WriteFixedWindow(w, fixedObject);
                 if (boundedNullableObject)
                     WriteBoundedNullableWindow(w);
+                bool unionWindow = reference && checkedUnion == null && freshUnion != null && UnionEmitter.WriteFixedWindow(freshUnion, w);
+                if (unionWindow)
+                {
+                    w.Line("WriteRemaining(ref writer, items);");
+                    w.Line(w.MethodImpl("NoInlining"));
+                    w.Line("static void WriteRemaining(scoped ref " + WriterType + " writer, scoped global::System.ReadOnlySpan<" + element.Type + "> items)");
+                    w.Open();
+                    w.Line("int length = items.Length;");
+                }
                 // Growth can release the caller's old storage before a later element throws.
                 w.Line("ref var current = ref " + MemoryMarshal + ".GetReference(items);");
                 w.Line("do");
@@ -201,6 +210,8 @@ internal static class ContiguousOwnerFile
                 w.Line("current = ref " + Unsafe + ".Add(ref current, 1);");
                 w.Close();
                 w.Line("while (true);");
+                if (unionWindow)
+                    w.Close();
                 w.Close();
             }
 

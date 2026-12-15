@@ -91,24 +91,40 @@ internal static partial class BinaryEmitter
     /// <param name="cursor">The cursor over proven writable storage.</param>
     /// <param name="count">The one-byte member marker.</param>
     internal static void WriteFixedObject(PayloadRenderModel model, CodeWriter w, List<string> body, string value, string cursor, string count)
+        => WriteFixedPrefix(model.Members, model.Members.Length - 1, w, body, value, cursor, count);
+
+    /// <summary>Stores a positional header and the following fixed field run through a local cursor.</summary>
+    /// <param name="members">The complete ordered members.</param>
+    /// <param name="last">The last field before a variable or observable member.</param>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="body">The receiving write statements.</param>
+    /// <param name="value">The expression holding the object.</param>
+    /// <param name="cursor">The writable destination cursor.</param>
+    /// <param name="count">The one-byte member marker, or null for a payload without an object header.</param>
+    private static void WriteFixedPrefix(RenderMember[] members, int last, CodeWriter w, List<string> body, string value, string cursor, string count)
     {
-        RenderMember[] members = model.Members;
-        int last = members.Length - 1;
         string width = Width(members, 0, last);
         string unsafeType = w.A("Unsafe");
-        body.Add(cursor + " = (byte)" + count + ";");
-        body.Add(cursor + " = ref " + unsafeType + ".Add(ref " + cursor + ", 1);");
+        if (count != null)
+        {
+            body.Add(cursor + " = (byte)" + count + ";");
+            body.Add(cursor + " = ref " + unsafeType + ".Add(ref " + cursor + ", 1);");
+        }
         if (last > 0)
         {
-            body.Add("if (" + Proof(w, members, 0, last, value, readOnly: true, coreLayout: true) + ")");
-            body.Add("\t" + w.A("LuminPackMarshal") + ".CopyBlockUnaligned(ref " + cursor + ", ref " +
-                Bytes(w, members[0], value, readOnly: true) + ", (uint)(" + width + "));");
+            body.Add("{");
+            body.Add("ref byte prefixSource = ref " + Bytes(w, members[0], value, readOnly: true) + ";");
+            body.Add("if (" + Proof(w, members, 0, last, value, readOnly: true, coreLayout: true, firstAddress: "prefixSource") + ")");
+            body.Add("\t" + w.A("LuminPackMarshal") + ".CopyBlockUnaligned(ref " + cursor + ", ref prefixSource, (uint)(" + width + "));");
             body.Add("else");
             body.Add("{");
         }
         AddScalarStores(w, members, 0, last, cursor, body, value);
         if (last > 0)
+        {
             body.Add("}");
+            body.Add("}");
+        }
         body.Add(cursor + " = ref " + unsafeType + ".Add(ref " + cursor + ", " + width + ");");
     }
 }

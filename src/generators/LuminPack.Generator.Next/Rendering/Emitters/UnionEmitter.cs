@@ -458,25 +458,30 @@ internal static class UnionEmitter
         {
             w.Line("if (tag == uint.MaxValue)");
             w.Open();
+            w.Line(target + " = ReadRegisteredCase(ref " + reader + ");");
+            w.Line(exit);
+            w.Close();
+            w.Blank();
+            // Keep registration lookup, delegate validation and its by-reference temporary out of every case loop.
+            w.Line(w.MethodImpl("NoInlining"));
+            w.Line("static " + model.GlobalName + " ReadRegisteredCase(scoped ref " + w.A("LuminPackReader") + " registeredReader)");
+            w.Open();
             if (model.UnionWide)
             {
-                w.Line("if (!" + reader + ".TryPeekWideUnionHeader(out ushort registeredTag))");
+                w.Line("if (!registeredReader.TryPeekWideUnionHeader(out ushort registeredTag))");
                 w.Indented(() => w.Line(w.A("LuminPackExceptionHelper") + ".ThrowFormatException(\"Invalid registered Union tag header.\");"));
             }
             else
             {
-                w.Line(reader + ".TryPeekUnionHeader(out ushort registeredTag);");
+                w.Line("registeredReader.TryPeekUnionHeader(out ushort registeredTag);");
             }
-            w.Line("if (" + "global::LuminPack.Code.LuminPackUnionFormatter<" + model.GlobalName + ">.TryGetFormatter(" + "registeredTag" + ", out var registeredFormatter" +
-                string.Empty + ") && registeredFormatter" + string.Empty + ".ReadValue != null)");
-            w.Open();
-            w.Line(model.GlobalName + " registeredValue" + string.Empty + " = default !;");
-            w.Line("((" + "global::LuminPack.Code.LuminPackReadDelegate<" + model.GlobalName + ">)registeredFormatter" + string.Empty +
-                ".ReadValue)(ref " + reader + ", ref registeredValue" + string.Empty + ");");
-            w.Line(target + " = registeredValue" + string.Empty + ";");
-            w.Line(exit);
-            w.Close();
-            w.Line(w.A("LuminPackExceptionHelper") + ".ThrowNotFoundInUnionType(registeredTag, typeof(" + model.GlobalName + "));");
+            w.Line("if (!global::LuminPack.Code.LuminPackUnionFormatter<" + model.GlobalName +
+                ">.TryGetFormatter(registeredTag, out var registeredFormatter) || registeredFormatter.ReadValue == null)");
+            w.Indented(() => w.Line(w.A("LuminPackExceptionHelper") + ".ThrowNotFoundInUnionType(registeredTag, typeof(" + model.GlobalName + "));"));
+            w.Line(model.GlobalName + " registeredValue = default !;");
+            w.Line("((global::LuminPack.Code.LuminPackReadDelegate<" + model.GlobalName +
+                ">)registeredFormatter.ReadValue)(ref registeredReader, ref registeredValue);");
+            w.Line("return registeredValue;");
             w.Close();
             w.Blank();
         }
@@ -1042,6 +1047,59 @@ internal static class UnionEmitter
             ").StringRecording == default(" + standard + ").StringRecording";
     }
 
+    /// <summary>Writes the known prefix of an exact-dispatch Union sequence through the existing fixed case kernels.</summary>
+    /// <param name="model">The local Union whose elements are traversed.</param>
+    /// <param name="w">The collection owner writer.</param>
+    /// <returns>Whether a bounded loop was emitted ahead of the normal growing traversal.</returns>
+    internal static bool WriteFixedWindow(PayloadRenderModel model, CodeWriter w)
+    {
+        if (!model.Net8 || model.UnionReferenced || !StaticDispatch(model) || model.TypeParameters.Length != 0 ||
+            model.Rejection != null || model.Redirect != null || model.UnionCases.Length == 0)
+            return false;
+
+        int maximum = 0;
+        foreach (var item in model.UnionCases)
+        {
+            if (!item.FixedCursor || item.Definition != null || item.Model?.ManagedFixedUnionCase != true ||
+                !BinaryEmitter.CanReserveFixedObject(item.Model))
+                return false;
+            int width = sizeof(uint);
+            foreach (var member in item.Model.Members)
+            {
+                // A larger case can publish and refresh the cursor inside its kernel.
+                if (member.Raw || member.Size <= 0 || member.Size > BinaryEmitter.FixedUnionWindow - width)
+                    return false;
+                width += member.Size;
+            }
+            maximum = Math.Max(maximum, width);
+        }
+
+        w.Line("if (writer.RecordRoom() >= (long)length * " + maximum.ToString(CultureInfo.InvariantCulture) + ")");
+        w.Open();
+        w.Line("ref byte cursor = ref writer.Cursor;");
+        w.Line("int written = 0;");
+        w.Line("for (; written < items.Length; written++)");
+        w.Open();
+        w.Line("var item = items[written];");
+        w.Line("if (item is null)");
+        w.Indented(() => w.Line("cursor = ref global::LuminPack.Core.LuminPackWriter.WriteReserved<uint>(ref cursor, 0u);"));
+        foreach (var item in model.UnionCases.OrderBy(item => item.Id))
+        {
+            w.Line("else if (((object)item).GetType() == typeof(" + item.Type + "))");
+            w.Indented(() => w.Line("cursor = ref global::LuminPack.LuminPackSerializer.SerializeUnionAtCursor_" + item.Readable +
+                "(ref writer, global::System.Runtime.CompilerServices.Unsafe.As<" + item.Type + ">(item), ref cursor, " + NameHash(item) + ");"));
+        }
+        w.Line("else");
+        w.Indented(() => w.Line("break;"));
+        w.Close();
+        // A registered formatter may grow the buffer, observe the committed cursor or throw.
+        w.Line("writer.CommitRecords(ref cursor);");
+        w.Line("if (written == length) return;");
+        w.Line("items = items.Slice(written);");
+        w.Close();
+        return true;
+    }
+
     /// <summary>Emits compact exact-type branches to the concrete case writers.</summary>
     /// <param name="model">The normalized Union contract.</param>
     /// <param name="w">The generated source writer.</param>
@@ -1083,12 +1141,16 @@ internal static class UnionEmitter
         string operation = json ? "WriteJsonCase" : "WriteCase";
         string state = w.A(json ? "LuminPackJsonWriter" : "LuminPackWriter");
         string arguments = model.TypeArguments(Profile);
-        // Several variable-size cases would each inline their capacity and growth path into the Union collection loop.
-        bool outlineVariableCases = !json && model.UnionCases.Count(item => item.Definition == null && !item.FixedCursor) >= 5;
+        // In a wide dispatch keep small expanding bodies out of the loop. A case whose payload already exceeds the
+        // inline budget needs only the tag and a direct call, so another call boundary would add an empty frame.
+        bool wide = !json && model.UnionCases.Count(item => item.Definition == null && !item.FixedCursor) >= 5;
         int index = 0;
         foreach (UnionRenderCase item in model.UnionCases.OrderBy(item => item.Id))
         {
-            bool outline = outlineVariableCases && item.Definition == null && !item.FixedCursor;
+            bool outline = wide && item.Definition == null && !item.FixedCursor &&
+                (item.Model == null || item.Model.StreamRecord || (item.Model.MixedRecord
+                    ? DirectInlining.MixedWrite(item.Model, union: true)
+                    : DirectInlining.Write(item.Model, union: true, sizes: 0)));
             w.Line(w.MethodImpl(outline ? "NoInlining" : "AggressiveInlining"));
             w.Line("private static void " + operation + Number(index++) + arguments + "(ref " + state + " writer, " + model.GlobalName + " value)");
             w.Indented(() => w.Line(constraints + "where " + Profile + " : struct, " + w.A("ILuminPackOptions")));
@@ -1104,6 +1166,12 @@ internal static class UnionEmitter
                 w.Line(item.Model?.ManagedFixedUnionCase == true
                     ? "writer.CommitRecords(ref " + serializer + ".SerializeUnionAtCursor_" + item.Readable + "(ref writer, concreteValue, ref writer.Cursor, " + NameHash(item) + "));"
                     : "writer.CurrentIndex = " + serializer + ".SerializeUnionAt_" + item.Readable + "(ref writer, concreteValue, writer.CurrentIndex, " + NameHash(item) + ");");
+            }
+            else if (!model.UnionReferenced && BinaryEmitter.CanWriteTaggedPrefix(item.Model))
+            {
+                w.Line("writer.EnsureAdditionalCapacity(4 + " + BinaryEmitter.TaggedPrefixWidth(item.Model) + ");");
+                w.Line(w.A("LuminPackSerializer") + ".LuminRoots_" + item.Readable + ".WriteWithPrefix<" + Profile +
+                    ", global::LuminPack.Code.LuminPackPayloadFraming>(ref writer, concreteValue, " + NameHash(item) + ");");
             }
             else
             {

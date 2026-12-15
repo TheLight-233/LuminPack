@@ -56,7 +56,8 @@ internal static partial class BinaryEmitter
         string qualifiedSchema = GeneratedHelperNames.Resolve(model.GlobalName, schema.Schema);
         body.Add("writer.WriteVersionRecord<" + profile + ">(" + qualifiedSchema + ".Schema, " +
             qualifiedSchema + ".Descriptors, " + qualifiedSchema + ".Cache);");
-        bool[] scoped = model.Members.Select((member, index) => schema.Width(index) == 255 && NeedsVersionWriteScope(member)).ToArray();
+        bool[] scoped = model.Members.Select((member, index) => schema.Width(index) == 255 &&
+            !member.VersionTextContainer && NeedsVersionWriteScope(member)).ToArray();
         if (schema.Descriptors.Any(word => word >> 56 == 255))
             body.Add("int length;");
         bool hasScope = scoped.Any(needsScope => needsScope);
@@ -70,23 +71,17 @@ internal static partial class BinaryEmitter
         {
             RenderMember member = model.Members[index];
             byte width = schema.Width(index);
-            if (width <= 250 && member.IsFixed)
+            if (width != 255)
             {
                 int end = index + 1;
-                int reservation = width;
-                for (; end < model.Members.Length && schema.Width(end) <= 250 && model.Members[end].IsFixed; end++)
-                    reservation += schema.Width(end);
-                body.Add("writer.EnsureAdditionalCapacity(" + VersionNumber(reservation) + ");");
-                for (; index < end; index++)
-                {
-                    member = model.Members[index];
-                    body.Add("Write" + VersionMemberName(member) + "(ref writer, value." + member.Name + ");");
-                }
-                index--;
+                while (end < model.Members.Length && schema.Width(end) != 255)
+                    end++;
+                AddVersionFields(model, w, body, index, end);
+                index = end - 1;
                 continue;
             }
             string field = "value." + member.Name;
-            bool tryDenseDictionary = width == 255 && member.VersionDenseDictionary && !scoped[index] && !model.HasCallbacks;
+            bool tryDenseDictionary = member.VersionDenseDictionary && !scoped[index] && !model.HasCallbacks;
             if (tryDenseDictionary)
             {
                 string captured = "versionDictionary" + VersionNumber(index);
@@ -95,18 +90,26 @@ internal static partial class BinaryEmitter
                 body.Add("{");
                 field = captured;
             }
-            if (width == 255)
-                body.Add("length = writer.ReserveVersionLength();");
+            body.Add("length = writer.ReserveVersionLength();");
             if (scoped[index])
                 body.Add("scope = writer.EnterVersionScope();");
-            body.Add("Write" + VersionMemberName(member) + "(ref writer, " + field + ");");
+            string operation = "Write" + VersionMemberName(member);
+            if (member.VersionTextContainer)
+            {
+                // Only a user codec can register a nested schema while writing these concrete text containers.
+                body.Add("if (" + Utf16RecordProfiles(w, profile) + ")");
+                body.Add("\t" + operation + "(ref writer, " + field + ");");
+                body.Add("else");
+                body.Add("\tWriteScopedField" + VersionNumber(index) + "(ref writer, " + field + ");");
+            }
+            else
+                body.Add(operation + "(ref writer, " + field + ");");
             if (scoped[index])
             {
                 body.Add("writer.ExitVersionScope(scope);");
                 body.Add("scope = -1;");
             }
-            if (width == 255)
-                body.Add("writer.CompleteVersionLength(length);");
+            body.Add("writer.CompleteVersionLength(length);");
             if (tryDenseDictionary)
                 body.Add("}");
         }
@@ -151,8 +154,26 @@ internal static partial class BinaryEmitter
             }
             if (index != 0)
                 body.Add("");
-            if (width == 255)
+            if (member.VersionTextContainer)
+            {
+                string operation = "Write" + VersionMemberName(member);
                 body.Add(w.MethodImpl("NoInlining"));
+                body.Add("static void WriteScopedField" + VersionNumber(index) + "(scoped ref " + writerType + " writer, " + schema.TempTypes[index] + " field)");
+                body.Add("{");
+                body.Add("int scope = writer.EnterVersionScope();");
+                body.Add("try");
+                body.Add("{");
+                body.Add(operation + "(ref writer, field);");
+                body.Add("}");
+                body.Add("finally");
+                body.Add("{");
+                body.Add("writer.ExitVersionScope(scope);");
+                body.Add("}");
+                body.Add("}");
+                body.Add("");
+            }
+            if (width == 255)
+                body.Add(w.MethodImpl(member.VersionTextContainer ? "AggressiveInlining" : "NoInlining"));
             body.Add(signature);
             body.Add("{");
             AddMemberWrite(body, model, member, w, "field");
@@ -165,6 +186,137 @@ internal static partial class BinaryEmitter
             body.Add("");
         }
         return body;
+    }
+
+    /// <summary>Shares a proven writer window for a run of unframed version fields, keeping the original growing path.</summary>
+    /// <param name="model">The versioned payload.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="body">The receiving operation body.</param>
+    /// <param name="first">The first field after the header or a framed field.</param>
+    /// <param name="end">The exclusive end before another length prefix.</param>
+    private static void AddVersionFields(PayloadRenderModel model, CodeWriter w, List<string> body, int first, int end)
+    {
+        var schema = model.Version;
+        var members = model.Members;
+        int textCount = 0;
+        int bytes = 0;
+        if (model.Net8 && model.Mirror == null && !model.HasCallbacks && end - first > 1)
+        {
+            for (int index = first; index < end; index++)
+            {
+                var member = members[index];
+                int width = schema.Width(index);
+                if (member.Property || member.Volatile || member.ScopeProfile != null ||
+                    !(width == 254 && member.Kind == RenderMemberKind.Text ||
+                      width <= 250 && (member.IsFixed || schema.FixedNullable[index] && member.NativeNullablePayload != null)))
+                {
+                    textCount = 0;
+                    break;
+                }
+                if (width == 254)
+                    textCount++;
+                else
+                    bytes += width;
+            }
+        }
+        if (textCount != 0)
+        {
+            string writer = w.A("LuminPackWriter");
+            string fallback = "WriteVersionFields" + VersionNumber(first);
+            body.Add("{");
+            AddVersionWindow(model, w, body, first, end, bytes, textCount);
+            body.Add("else");
+            body.Add("\t" + fallback + "(ref writer, value);");
+            body.Add(w.MethodImpl("NoInlining"));
+            body.Add("static void " + fallback + "(scoped ref " + writer + " writer, " +
+                (model.IsStruct ? "scoped in " : "") + model.GlobalName + " value)");
+            body.Add("{");
+        }
+
+        // A short window or a different codec must publish fields and run any user code in the original order.
+        for (int index = first; index < end;)
+        {
+            int next = index + 1;
+            if (schema.Width(index) <= 250 && members[index].IsFixed)
+            {
+                int reservation = schema.Width(index);
+                while (next < end && schema.Width(next) <= 250 && members[next].IsFixed)
+                    reservation += schema.Width(next++);
+                body.Add("writer.EnsureAdditionalCapacity(" + VersionNumber(reservation) + ");");
+            }
+            for (; index < next; index++)
+                body.Add("Write" + VersionMemberName(members[index]) + "(ref writer, value." + members[index].Name + ");");
+        }
+        if (textCount != 0)
+        {
+            body.Add("}");
+            body.Add("}");
+        }
+    }
+
+    /// <summary>Captures the text snapshots, proves the complete run and emits its reserved stores.</summary>
+    /// <param name="model">The versioned payload.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="body">The receiving operation body.</param>
+    /// <param name="first">The first field of the eligible run.</param>
+    /// <param name="end">The exclusive end of the run.</param>
+    /// <param name="bytes">The sum of the fixed descriptor widths.</param>
+    /// <param name="textCount">The number of string fields in the run.</param>
+    private static void AddVersionWindow(PayloadRenderModel model, CodeWriter w, List<string> body, int first, int end, int bytes, int textCount)
+    {
+        var schema = model.Version;
+        var members = model.Members;
+        string profile = VersionProfile(model, w);
+        string writer = w.A("LuminPackWriter");
+        bool shareText = textCount >= VersionStringOutlineThreshold;
+        if (shareText)
+        {
+            body.Add(w.MethodImpl("NoInlining"));
+            body.Add("static ref byte WriteText(scoped ref " + writer + " state, ref byte destination, string? text) => " +
+                "ref state.WriteReservedRecordString<" + profile + ">(ref destination, text);");
+        }
+
+        var widths = new List<string> { VersionNumber(bytes + sizeof(int) * textCount) + "L" };
+        var guards = new List<string> { Utf16RecordProfiles(w, profile) };
+        for (int index = first; index < end; index++)
+        {
+            // Native stores must match the descriptor on the consuming target.
+            if (schema.FixedNullable[index] || members[index].Raw)
+            {
+                string type = schema.FixedNullable[index] ? members[index].NativeNullablePayload : members[index].Scalar;
+                int width = schema.Width(index) - (schema.FixedNullable[index] ? 1 : 0);
+                guards.Add(w.A("Unsafe") + ".SizeOf<" + type + ">() == " + VersionNumber(width));
+            }
+            if (schema.Width(index) != 254)
+                continue;
+            string capture = "text" + VersionNumber(index);
+            body.Add("string? " + capture + " = value." + members[index].Name + ";");
+            widths.Add("(" + capture + " is null ? 0L : 2L * " + capture + ".Length)");
+        }
+        body.Add("if (writer.TryGetObjectRecordRoom(" + string.Join(" && ", guards.Distinct(StringComparer.Ordinal)) +
+            ", out int room) && room >= " + string.Join(" + ", widths) + ")");
+        body.Add("{");
+        body.Add("ref byte cursor = ref writer.Cursor;");
+        for (int index = first; index < end; index++)
+        {
+            var member = members[index];
+            if (schema.Width(index) == 254)
+                body.Add("cursor = ref " + (shareText ? "WriteText(ref writer, " : "writer.WriteReservedRecordString<" + profile + ">(") +
+                    "ref cursor, text" + VersionNumber(index) + ");");
+            else if (schema.FixedNullable[index])
+            {
+                string type = member.NativeNullablePayload;
+                string capture = "optional" + VersionNumber(index);
+                body.Add("var " + capture + " = value." + member.Name + ";");
+                body.Add("cursor = ref " + writer + ".WriteReservedNullable<" + type + ">(ref cursor, " + capture + ");");
+                body.Add("if (!" + capture + ".HasValue)");
+                body.Add("\tcursor = ref " + writer + ".WriteReserved<" + type + ">(ref cursor, default(" + type + "));");
+            }
+            else
+                body.Add("cursor = ref " + writer + ".WriteReserved<" + member.Scalar + ">(ref cursor, value." + member.Name + ");");
+        }
+        body.Add("writer.Cursor = ref cursor;");
+        body.Add("}");
     }
 
     /// <summary>Identifies field operations whose body might register a versioned schema.</summary>
@@ -184,11 +336,13 @@ internal static partial class BinaryEmitter
         return true;
     }
 
+    private const int VersionStringOutlineThreshold = 5;
+
     /// <summary>Keeps repeated string codec expansion inside one closed method for larger records.</summary>
     /// <param name="model">The version-tolerant payload.</param>
     /// <returns>Whether at least five members use unframed string records.</returns>
     private static bool OutlineVersionStrings(PayloadRenderModel model) =>
-        model.Version.Descriptors.Count(word => word >> 56 == 254) >= 5;
+        model.Version.Descriptors.Count(word => word >> 56 == 254) >= VersionStringOutlineThreshold;
 
     /// <summary>Selects the inline hint for a small fixed version-tolerant record.</summary>
     /// <param name="model">The version-tolerant payload.</param>
@@ -340,18 +494,26 @@ internal static partial class BinaryEmitter
         body.Add("{");
         body.Add("int slot = map.GetSlot(index);");
         bool framed = schema.Descriptors.Any(word => word >> 56 == 255);
-        string width = framed ? "width" : "map.GetWidth(index)";
-        if (framed)
-            body.Add("byte width = map.GetWidth(index);");
-        body.Add("if (slot < 0)");
-        body.Add("\treader.SkipVersionField<" + profile + ">(" + width + stringLimit + ");");
+        // A mapped slot has already matched the complete descriptor, including its width. Only unknown
+        // fields need the sender's width table. Keep the legacy path separately scoped for every field.
+        body.Add("switch (slot)");
+        body.Add("{");
+        for (int index = 0; index < model.Members.Length; index++)
+        {
+            if (schema.Width(index) != 255)
+                body.Add("case " + VersionNumber(index) + ": Read" + VersionMemberName(model.Members[index]) +
+                    "(ref reader, ref fields" + (schema.FixedNullable[index] ? ", legacy: false); break;" : "); break;"));
+        }
         if (framed)
         {
-            body.Add("else if (width == 255)");
+            for (int index = 0; index < model.Members.Length; index++)
+                if (schema.Width(index) == 255)
+                    body.Add("case " + VersionNumber(index) + ":");
             body.Add("\tReadFramed(ref reader, ref fields, slot);");
+            body.Add("\tbreak;");
         }
-        body.Add("else");
-        body.Add("\tReadSlot(ref reader, ref fields, slot, legacy: false);");
+        body.Add("default: reader.SkipVersionField<" + profile + ">(map.GetWidth(index)" + stringLimit + "); break;");
+        body.Add("}");
         body.Add("}");
         body.Add("}");
         for (int index = 0; index < model.Members.Length; index++)

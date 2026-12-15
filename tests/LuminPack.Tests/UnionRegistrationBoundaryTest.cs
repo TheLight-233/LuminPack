@@ -9,6 +9,65 @@ namespace LuminPackUnitTest;
 /// <summary>Checks publication boundaries of externally registered Union operations.</summary>
 public sealed class UnionRegistrationBoundaryTest
 {
+#if LUMINPACK_NEXT_GENERATOR
+    /// <summary>Switches from fixed cases to a growing registered formatter at a committed boundary.</summary>
+    [Fact]
+    public void RegisteredCaseResumesAfterFixedAndNullElements()
+    {
+        LuminPackSerializer.Register<RegistrationAuditRoot, ExternalCase>(101, WriteExternal, ReadExternal, WriteJson, ReadJson);
+        var first = new RegistrationAuditCase { Number = 73 };
+        var last = new RegistrationAuditCase { Number = 91 };
+        var external = new ExternalCase { Number = 314 };
+        RegistrationAuditRoot?[] items = [first, null, external, last, null];
+        var list = items.ToList();
+        byte[] payload = LuminPackSerializer.Serialize(items);
+        Assert.Equal(LuminPackSerializer.Serialize(list), payload);
+        Assert.Equal(sizeof(int) + 8 + 4 + 9 + 8 + 4, payload.Length);
+        RegistrationAuditRoot?[]? restored = null;
+        LuminPackSerializer.Deserialize(payload, ref restored);
+        Assert.Collection(restored!,
+            item => Assert.Equal(73, Assert.IsType<RegistrationAuditCase>(item).Number),
+            item => Assert.Null(item),
+            item => Assert.Equal(314, Assert.IsType<ExternalCase>(item).Number),
+            item => Assert.Equal(91, Assert.IsType<RegistrationAuditCase>(item).Number),
+            item => Assert.Null(item));
+        LuminPackSerializer.Deserialize(payload, ref list);
+        Assert.Equal(314, Assert.IsType<ExternalCase>(list[2]).Number);
+        Assert.Equal(91, Assert.IsType<RegistrationAuditCase>(list[3]).Number);
+
+        RegistrationAuditRoot value = external;
+        byte[] single = LuminPackSerializer.Serialize(value);
+        value = first;
+        Assert.NotNull(Record.Exception(() => LuminPackSerializer.Deserialize(single.AsSpan(0, single.Length - 1), ref value)));
+        Assert.Same(first, value);
+    }
+
+    private sealed class ExternalCase : RegistrationAuditRoot
+    {
+        internal int Number;
+    }
+
+    /// <summary>Writes the narrow registration tag and a fixed payload after the registration sentinel.</summary>
+    /// <param name="writer">The writer positioned after the sentinel.</param>
+    /// <param name="value">The registered case.</param>
+    private static void WriteExternal(ref LuminPackWriter writer, ref RegistrationAuditRoot value)
+    {
+        writer.EnsureAdditionalCapacity(1 + sizeof(int));
+        writer.WriteUnionHeader(101);
+        writer.Write(((ExternalCase)value).Number);
+    }
+
+    /// <summary>Assigns the new case before a possibly failing read to test delayed publication.</summary>
+    /// <param name="reader">The reader positioned after the narrow tag.</param>
+    /// <param name="value">The local case receiving the payload.</param>
+    private static void ReadExternal(ref LuminPackReader reader, ref RegistrationAuditRoot value)
+    {
+        var item = new ExternalCase();
+        value = item;
+        reader.Read(ref item.Number);
+    }
+#endif
+
     /// <summary>Checks that a conflict in a reservation batch leaves all earlier tags available.</summary>
     [Fact]
     public void ConflictingReservationDoesNotKeepAnEarlierTag()

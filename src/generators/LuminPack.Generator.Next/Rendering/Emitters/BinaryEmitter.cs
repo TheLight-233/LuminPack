@@ -13,6 +13,9 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Emitters;
 /// state entries and the payload extensions. Lines longer than the layout width are wrapped by the publication formatter.</remarks>
 internal static partial class BinaryEmitter
 {
+    /// <summary>The largest tagged fixed case that never refreshes its own reserved cursor.</summary>
+    internal const int FixedUnionWindow = 4096;
+
     private const string Profile = "TLuminProfile";
     private const string Constraint = "where TLuminProfile : struct, ILuminPackOptions";
 
@@ -386,11 +389,37 @@ internal static partial class BinaryEmitter
             if (constraint.Length != 0)
                 w.Indented(() => w.Line(constraint));
             w.Open();
+            bool compactReference = model.Net8 && model.TrackReferences && model.Version != null && !model.Recursive &&
+                model.Rejection == null && model.Limits?.Explicit != true && model.Redirect == null;
+            if (compactReference)
+            {
+                // A back reference neither registers a schema nor calls user code. Resolve and type-check it
+                // before publishing anything, preserving the isolated reader's failure boundary.
+                w.Line("ref byte marker = ref state.PeekInput(2, out bool pairAvailable);");
+                w.Line("if (pairAvailable && state.Options is { } references)");
+                w.Open();
+                w.Line("state.EnsureReadable(2);");
+                w.Line("byte id = " + w.A("Unsafe") + ".Add(ref marker, 1);");
+                w.Line("if (marker == " + w.A("LuminPackCode") + ".ReferenceId && id <= 127)");
+                w.Open();
+                w.Line("var resolved = " + w.A("LuminPackInputPolicy") + ".ReadReference<" + model.GlobalName + ">(references.GetObjectReference(id));");
+                w.Line("state.Cursor = ref " + w.A("Unsafe") + ".Add(ref marker, 2);");
+                w.Line("value = resolved;");
+                w.Line("return;");
+                w.Close();
+                w.Close();
+                w.Line("ReadIsolated(ref state, ref value);");
+                w.Line(w.MethodImpl("NoInlining"));
+                w.Line("static void ReadIsolated(ref " + reader + " state, ref " + type + "? value)");
+                w.Open();
+            }
             w.Line(reader + " isolated = default;");
             w.Line("state.CopyTo(ref isolated);");
             EmitIsolatedVersionOperation(w, Serializer() + "." + container + "." + Invoke("RootRead", profile) +
                 "(ref isolated, ref value);", model.Version != null, read: true);
             w.Line("isolated.CopyTo(ref state);");
+            if (compactReference)
+                w.Close();
             w.Close();
         }
 
@@ -521,8 +550,17 @@ internal static partial class BinaryEmitter
                     if (model.Proven && members.Length != 1)
                         payloadWrite = ProvenWriteBody(model, w, payloadWrite, union: true);
                     payloadWrite = AddCallbacks(payloadWrite, model.WriteBefore, model.WriteAfter);
-                    Method(FramingMerger.Share(Prepare(write, "RootWrite", writeParameters), Prepare(payloadWrite, "RootWriteUnion", writeParameters)),
-                        "Write", genericWrite, writeParameters, WriteHint(write, union: false), framing: true, prepared: true);
+                    var merged = FramingMerger.Share(Prepare(write, "RootWrite", writeParameters), Prepare(payloadWrite, "RootWriteUnion", writeParameters));
+                    if (CanWriteTaggedPrefix(model))
+                    {
+                        Method(merged, "WriteWithPrefix", true, "(scoped ref " + writer + " writer, " + type + "? input, uint? tag)",
+                            WriteHint(write, union: false), framing: true, prepared: true);
+                        w.Blank();
+                        Method(new List<string> { "WriteWithPrefix<" + Profile + ", TLuminFraming>(ref writer, input, null);" },
+                            "Write", true, writeParameters, inline, framing: true, prepared: true);
+                    }
+                    else
+                        Method(merged, "Write", genericWrite, writeParameters, WriteHint(write, union: false), framing: true, prepared: true);
                     RootAdapter("RootWrite", "Write", genericWrite, writeParameters, "ref writer, input", "LuminPackObjectFraming");
                     RootAdapter("RootWriteUnion", "Write", genericWrite, writeParameters, "ref writer, input", "LuminPackPayloadFraming");
                 }
@@ -773,6 +811,58 @@ internal static partial class BinaryEmitter
         return width;
     }
 
+    /// <summary>Folds a fixed run before adding it to a checked, variable-width reservation.</summary>
+    /// <param name="members">The fields in wire order.</param>
+    /// <param name="index">The first fixed field, advanced to the last field included.</param>
+    /// <param name="last">The inclusive end of the reserved segment.</param>
+    /// <returns>One width term, keeping profile calls and captures in their original order.</returns>
+    private static string ReservationWidth(RenderMember[] members, ref int index, int last)
+    {
+        int first = index;
+        while (index < last && members[index + 1].IsFixed)
+            index++;
+        string width = Width(members, first, index);
+        // SizeOf expressions are constants to the JIT, but the C# compiler must group their checked sum.
+        return first != index && width.IndexOf('+') >= 0 ? "(" + width + ")" : width;
+    }
+
+    /// <summary>Folds the marker and known widths before checking the length of a captured text run.</summary>
+    /// <param name="model">The contract containing the reserved fields.</param>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="first">The first captured field.</param>
+    /// <param name="captures">The snapshot name of each variable field, indexed from the first field.</param>
+    /// <param name="header">Whether this run contains the object header.</param>
+    /// <param name="terms">The original ordered size expressions, including custom profile calls.</param>
+    /// <returns>The complete checked record width.</returns>
+    private static string CapturedWidth(PayloadRenderModel model, CodeWriter w, int first, string[] captures, bool header,
+        List<string> terms)
+    {
+        string original = "checked(" + string.Join(" + ", terms) + ")";
+        if (!model.Net8 || model.DeclaredProfile != null || captures.Length < 2)
+            return original;
+        long width = header ? 1 : 0;
+        var lengths = new List<string>();
+        for (int offset = 0; offset < captures.Length; offset++)
+        {
+            var field = model.Members[first + offset];
+            if (field.Kind == RenderMemberKind.Text && field.ScopeProfile == null && captures[offset] != null)
+            {
+                width += sizeof(int);
+                lengths.Add("(" + captures[offset] + " is null ? 0L : " + captures[offset] + ".Length)");
+            }
+            else if (field.IsFixed && field.Size > 0 && !field.Raw)
+                width += field.Size;
+            else
+                return original;
+        }
+        if (lengths.Count < 2)
+            return original;
+        // Even the largest member table of Int32 string lengths fits in Int64. Check only the final
+        // reservation against the writer's Int32 limit, including in projects with checked arithmetic.
+        string bound = width.ToString(CultureInfo.InvariantCulture) + "L + 2L * (" + string.Join(" + ", lengths) + ")";
+        return Utf16RecordProfiles(w, Profile) + " ? checked((int)unchecked(" + bound + ")) : " + original;
+    }
+
     /// <summary>Counts the runtime-size calls of raw struct widths in a root body, which the inlining budget counts as calls.</summary>
     /// <param name="body">The statements in the generated operation body.</param>
     /// <returns>The resulting <c>int</c>.</returns>
@@ -805,14 +895,15 @@ internal static partial class BinaryEmitter
     /// <param name="readOnly">Whether to enable read only for this operation.</param>
     /// <returns>The resulting text.</returns>
     /// <param name="coreLayout">Whether the ordinary record uses the Core storage-layout capability.</param>
-    internal static string Proof(CodeWriter w, RenderMember[] members, int first, int last, string owner, bool readOnly, bool coreLayout = false)
+    /// <param name="firstAddress">An already captured address of the first fixed member.</param>
+    internal static string Proof(CodeWriter w, RenderMember[] members, int first, int last, string owner, bool readOnly, bool coreLayout = false, string firstAddress = null)
     {
         for (int index = first; index <= last; index++)
             if (members[index].Volatile)
                 return "false";
         string memory = w.A("Unsafe");
         var proof = new System.Text.StringBuilder(coreLayout ? string.Empty : memory + ".SizeOf<global::System.IntPtr>() == 8");
-        string address = Bytes(w, members[first], owner, readOnly);
+        string address = firstAddress ?? Bytes(w, members[first], owner, readOnly);
         for (int index = first; index < last; index++)
         {
             string next = Bytes(w, members[index + 1], owner, readOnly);
@@ -935,7 +1026,7 @@ internal static partial class BinaryEmitter
             if (union)
             {
                 string widths = string.Join(" + ", members.Select(member => member.Width));
-                body.Add("if (checked(4 + " + widths + ") > 4096)");
+                body.Add("if (checked(4 + " + widths + ") > " + FixedUnionWindow.ToString(CultureInfo.InvariantCulture) + ")");
                 body.Add("\t" + (bounded ? ";" : "writer.EnsureAdditionalCapacity(checked(" + widths + "));"));
             }
             else
@@ -1022,8 +1113,9 @@ internal static partial class BinaryEmitter
             string snapshot = snapshots[index];
             if (member.Kind == RenderMemberKind.Fixed)
             {
-                terms.Add(member.Width);
-                exactTerms?.Add(member.Width);
+                string width = ReservationWidth(members, ref index, members.Length - 1);
+                terms.Add(width);
+                exactTerms?.Add(width);
             }
             else if (member.NativeNullablePayload != null)
             {
@@ -1870,7 +1962,7 @@ internal static partial class BinaryEmitter
             var member = members[index];
             if (member.Kind == RenderMemberKind.Fixed)
             {
-                terms.Add(member.Width);
+                terms.Add(ReservationWidth(members, ref index, members.Length - 1));
                 continue;
             }
             string snapshot = captures[index] = ReserveSnapshot(names, Snapshot(element, index, camel: true));
@@ -1885,7 +1977,8 @@ internal static partial class BinaryEmitter
                 terms.Add(snapshot + ".Bound");
             }
         }
-        body.Add(elementCursor + " = ref " + state + ".ReserveRecord(ref " + elementCursor + ", checked(" + string.Join(" + ", terms) + "));");
+        body.Add(elementCursor + " = ref " + state + ".ReserveRecord(ref " + elementCursor + ", " +
+            CapturedWidth(element, w, 0, captures, true, terms) + ");");
         body.Add(elementCursor + " = (byte)" + count + ";");
         body.Add(elementCursor + " = ref " + w.A("Unsafe") + ".Add(ref " + elementCursor + ", 1);");
         for (int index = 0; index < members.Length; index++)
@@ -2086,7 +2179,7 @@ internal static partial class BinaryEmitter
             var member = members[index];
             if (member.Kind == RenderMemberKind.Fixed)
             {
-                terms.Add(member.Width);
+                terms.Add(ReservationWidth(members, ref index, last));
                 continue;
             }
             string snapshot = captures[index - first] = ReserveSnapshot(locals, Snapshot(model, index, camel: camel ?? model.InlineObject));
@@ -2102,7 +2195,7 @@ internal static partial class BinaryEmitter
                 inlineSpans |= member.ReservableSpan;
             }
         }
-        body.Add("cursor = ref writer.ReserveRecord(ref cursor, checked(" + string.Join(" + ", terms) + "));");
+        body.Add("cursor = ref writer.ReserveRecord(ref cursor, " + CapturedWidth(model, w, first, captures, header, terms) + ");");
         if (header)
         {
             body.Add("cursor = (byte)" + members.Length.ToString(CultureInfo.InvariantCulture) + ";");
@@ -2149,6 +2242,25 @@ internal static partial class BinaryEmitter
             body.Add("");
     }
 
+    /// <summary>Recognizes payloads whose first fixed field run can advance with the Union tag.</summary>
+    /// <param name="model">The complete concrete case contract.</param>
+    /// <returns>Whether the record publishes a tagged prefix entry.</returns>
+    internal static bool CanWriteTaggedPrefix(PayloadRenderModel model) =>
+        model != null && model.Net8 && !model.ScalarHeader && !model.IsStruct && !model.UnionRoot && model.TypeParameters.Length == 0 &&
+        model.StreamRecord && !model.HasDictionary && !model.FixedUnionCase && model.CollectionBase == null && model.SequenceBase == null &&
+        model.Bounded == null && !model.HasCallbacks && !model.TrackReferences && model.Rent == null && model.Mirror == null &&
+        model.Version == null && model.Redirect == null && model.Rejection == null && model.Limits?.Explicit != true &&
+        !model.Recursive && !model.Proven && HasWriteProfile(model) &&
+        model.Members.Length > 1 && model.Members[0].IsFixed && model.Members[1].IsFixed &&
+        model.Members.TakeWhile(member => member.IsFixed).All(member =>
+            !member.Volatile && !member.Property && !member.Mirrored && !member.Raw && member.Size > 0);
+
+    /// <summary>Returns the size of the proven first run in a tagged stream record.</summary>
+    /// <param name="model">A model accepted by <see cref="CanWriteTaggedPrefix"/>.</param>
+    /// <returns>The number of payload bytes immediately following the tag.</returns>
+    internal static string TaggedPrefixWidth(PayloadRenderModel model) =>
+        Width(model.Members, 0, RunEnd(model.Members, 0));
+
     /// <summary>Builds a stream record's write body: the member count, then every member, with inline objects writing their own
     /// count and members in place.</summary>
     /// <param name="model">The normalized model for this contract.</param>
@@ -2158,14 +2270,33 @@ internal static partial class BinaryEmitter
     /// <returns>The resulting <c>List&lt;string&gt;</c>.</returns>
     private static List<string> StreamWriteBody(PayloadRenderModel model, CodeWriter w, bool union, List<string> body)
     {
+        var members = model.Members;
+        string count = members.Length.ToString(CultureInfo.InvariantCulture);
         int first = 0;
-        if (!union)
+        bool tagged = CanWriteTaggedPrefix(model);
+        int last = model.Net8 && (model.ScalarHeader || tagged) && !model.HasCallbacks && model.Bounded == null && model.Mirror == null &&
+            members.Length > 1 && members[0].IsFixed && !members[0].Volatile && !members[0].Mirrored &&
+            !members[0].Property && members[0].Size > 0 ? RunEnd(members, 0) : -1;
+        if (last > 0 && members.Take(last + 1).All(field => !field.Mirrored && !field.Property && field.Size > 0))
         {
-            var members = model.Members;
-            string count = members.Length.ToString(CultureInfo.InvariantCulture);
-            if (model.Net8 && model.ScalarHeader && !model.HasCallbacks && model.Bounded == null && model.Mirror == null &&
-                members.Length > 1 && members[0].IsFixed && !members[1].IsFixed && !members[0].Volatile &&
-                !members[0].Mirrored && !members[0].Property && members[0].Size > 0)
+            body.Add("{");
+            body.Add("#if DEBUG");
+            body.Add("writer.EnsureAdditionalCapacity(" + (union ? tagged ? "(tag.HasValue ? 4 : 0) + " : "" : "1 + ") + Width(members, 0, last) + ");");
+            body.Add("#endif");
+            body.Add("ref byte prefix = ref writer.Cursor;");
+            if (union && tagged)
+            {
+                body.Add("if (tag.HasValue)");
+                body.Add("\tprefix = ref " + w.A("LuminPackWriter") + ".WriteReserved<uint>(ref prefix, tag.GetValueOrDefault());");
+            }
+            WriteFixedPrefix(members, last, w, body, "value", "prefix", union ? null : count);
+            body.Add("writer.Cursor = ref prefix;");
+            body.Add("}");
+            first = last + 1;
+        }
+        else if (!union)
+        {
+            if (last == 0 && !members[1].IsFixed)
             {
                 body.Add("writer.WriteObjectHeader(" + count + ", in value." + members[0].Name + ");");
                 first = 1;
@@ -2683,6 +2814,19 @@ internal static partial class BinaryEmitter
         return body;
     }
 
+    /// <summary>Identifies codecs whose records fit a length prefix and two bytes per captured character.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="profile">The effective string profile of the record.</param>
+    /// <returns>The closed-type checks for a side-effect-free UTF-16 length reservation.</returns>
+    private static string Utf16RecordProfiles(CodeWriter w, string profile)
+    {
+        string standard = w.A("LuminPackUtf16LengthOptions"), fallback = w.A("LuminPackDefaultOptions");
+        string match = "typeof(" + profile + ") == typeof(";
+        return "(" + match + standard + ") || " + match + fallback + ") || " + match +
+            "global::LuminPack.Option.LuminPackFixedOptions<" + standard + ">) || " + match +
+            "global::LuminPack.Option.LuminPackFixedOptions<" + fallback + ">))";
+    }
+
     /// <summary>Splits a reserved record write into the proven path: a record body reached directly when the record provably
     /// fits, and through the original reservation on excluded profiles and in the cold path.</summary>
     /// <param name="model">The covered type, whose variable members are strings.</param>
@@ -2708,11 +2852,8 @@ internal static partial class BinaryEmitter
                 names.Add(snapshots[index]);
         string type = model.GlobalName + "?";
         string arguments = string.Join(", ", new[] { "ref writer", "value" }.Concat(names));
-        string unsafeName = w.A("Unsafe"), standard = w.A("LuminPackUtf16LengthOptions"), fallback = w.A("LuminPackDefaultOptions");
         string recordProfile = model.DeclaredProfile != null ? ScopedProfile(w, model.DeclaredProfile) : Profile;
-        string profiles = "(typeof(" + recordProfile + ") == typeof(" + standard + ") || typeof(" + recordProfile + ") == typeof(" + fallback + ") || typeof(" + recordProfile +
-            ") == typeof(global::LuminPack.Option.LuminPackFixedOptions<" + standard + ">) || typeof(" + recordProfile +
-            ") == typeof(global::LuminPack.Option.LuminPackFixedOptions<" + fallback + ">))";
+        string profiles = Utf16RecordProfiles(w, recordProfile);
         // The complete bound in 64-bit arithmetic; a string record is its length prefix and UTF-16 payload.
         var terms = new List<string>();
         if (!union)

@@ -12,6 +12,89 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public class NamedVersionToleranceTest
 {
+    /// <summary>Compares reserved and growing field runs around a framed member and maps a reordered receiver.</summary>
+    [Fact]
+    public void TextAndNullableRunsPreserveDescriptorWidthsAndFraming()
+    {
+        CheckMixedRecord<LuminPackDefaultOptions>();
+        CheckMixedRecord<LuminPackUtf16LengthOptions>();
+        CheckMixedRecord<LuminPackUtf8LengthOptions>();
+        CheckMixedRecord<LuminPackUtf16VarIntOptions>();
+    }
+
+    /// <summary>Exercises a full descriptor followed by direct, omitted and framed fields.</summary>
+    /// <typeparam name="TOptions">The binary profile under test.</typeparam>
+    private static void CheckMixedRecord<TOptions>() where TOptions : struct, ILuminPackOptions
+    {
+        foreach (long? optional in new long?[] { null, long.MinValue })
+        {
+            var source = new MixedRecord
+            {
+                Name = new string('a', 63), Sequence = 11, Note = "b", Stamp = optional,
+                Alias = null, Region = "east", Code = "\u4e2d", Values = [4, 9], Active = true,
+                Kind = "final", Description = new string('\u03bb', 17)
+            };
+            byte[] bytes = LuminPackSerializer.Serialize<MixedRecord, TOptions>(source);
+            if (typeof(TOptions) == typeof(LuminPackDefaultOptions) || typeof(TOptions) == typeof(LuminPackUtf16LengthOptions))
+            {
+                byte[] guarded = Enumerable.Repeat((byte)0xCC, bytes.Length + 2).ToArray();
+                Span<byte> window = guarded.AsSpan(1, bytes.Length);
+                var writer = new LuminPackWriter(ref window);
+                LuminPackSerializer.Serialize<MixedRecord, TOptions>(ref writer, in source);
+                Assert.Equal(bytes.Length, writer.Position);
+                Assert.Equal(bytes, window.ToArray());
+                Assert.Equal(0xCC, guarded[0]);
+                Assert.Equal(0xCC, guarded[^1]);
+            }
+
+            var copy = new MixedRecord { Alias = "reset", Stamp = 42 };
+            LuminPackSerializer.Deserialize<MixedRecord, TOptions>(bytes, ref copy);
+            Assert.Equal(source.Stamp, copy.Stamp);
+            Assert.Null(copy.Alias);
+            Assert.Equal(source.Note, copy.Note);
+            Assert.Equal(source.Region, copy.Region);
+            Assert.Equal(source.Kind, copy.Kind);
+            Assert.Equal(source.Description, copy.Description);
+            var target = new MixedReordered { Sequence = 22, Stamp = 17 };
+            LuminPackSerializer.Deserialize<MixedReordered, TOptions>(bytes, ref target);
+            Assert.Equal(source.Sequence, target.Sequence);
+            Assert.Equal(source.Stamp, target.Stamp);
+            Assert.Equal(source.Name, target.Name);
+            Assert.Equal(source.Code, target.Code);
+            Assert.Equal(source.Values, target.Values);
+            Assert.True(target.Active);
+            Assert.Equal(source.Description, target.Description);
+        }
+    }
+
+    [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
+    public sealed class MixedRecord
+    {
+        public string? Name;
+        public int Sequence;
+        public string? Note;
+        public long? Stamp;
+        public string? Alias;
+        public string? Region;
+        public string? Code;
+        public List<int>? Values;
+        public bool Active;
+        public string? Kind;
+        public string? Description;
+    }
+
+    [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
+    public sealed class MixedReordered
+    {
+        public string? Description;
+        public long? Stamp;
+        public List<int>? Values;
+        public string? Name;
+        public string? Code;
+        public int Sequence;
+        public bool Active;
+    }
+
     /// <summary>Checks one completed receiver is retained when the caller's ref slot is also a serialized field.</summary>
     [Fact]
     public void AliasedCallerSlotKeepsOneCommitReceiver()

@@ -220,6 +220,14 @@ internal static class RenderModelFactory
         if (rendered is { Dictionary: { Pair: true, KeyType: "int", ValueType: "byte" or "double" or "long" } } &&
             member.DirectDictionaryField && !member.Policy.Declared)
             rendered.VersionDenseDictionary = true;
+        if (options.Net8 && !member.Compressed && !member.Policy.Declared && rendered is { Property: false, Volatile: false })
+        {
+            rendered.VersionTextContainer =
+                rendered is { Kind: RenderMemberKind.List or RenderMemberKind.Array, Nested: null, Scalar: "string" } ||
+                rendered is { Kind: RenderMemberKind.Dictionary, Dictionary: { KeyText: true, ValueText: true } } ||
+                member is SpecialMember { Formatter: { Definition: "System.Collections.Generic.Dictionary", Arguments.Length: 2 } pairs } &&
+                pairs.Arguments.All(entry => entry.Type == "string");
+        }
         return rendered == null || !member.Policy.Declared ? rendered : rendered.WithScope(ProfileNames.Type(member.Policy.Strings));
     }
 

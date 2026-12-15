@@ -12,6 +12,60 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public unsafe class DefaultReferenceContextTest
 {
+#if LUMINPACK_NEXT_GENERATOR
+    /// <summary>Checks the isolated state extension at the boundary between compact and extended reference ids.</summary>
+    [Fact]
+    public void VersionReferencesPublishOnlyAfterSuccessfulResolution()
+    {
+        var item = new ReferenceLeaf { Value = 17 };
+        ReferenceLeaf? target = null;
+        LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(item), ref target);
+        var retained = Assert.IsType<ReferenceLeaf>(target);
+        var state = new LuminPackReaderOptionalState();
+        state.AddObjectReference(0, new object());
+        state.AddObjectReference(127, item);
+        state.AddObjectReference(128, retained);
+
+        foreach (uint id in new uint[] { 0, 1, 127, 128 })
+        {
+            Span<byte> bytes = new byte[16];
+            var writer = new LuminPackWriter(ref bytes);
+            writer.Write((byte)17);
+            writer.WriteObjectReferenceId(id);
+            for (int size = 1; size <= writer.Position; size++)
+            {
+                ReadOnlySpan<byte> input = bytes[..size];
+                var reader = new LuminPackReader(ref input, state);
+                reader.Advance(1);
+                target = retained;
+                Exception? failure = null;
+                try { reader.Read(ref target); }
+                catch (Exception error) { failure = error; }
+                if (size == writer.Position && id >= 127)
+                {
+                    Assert.Null(failure);
+                    Assert.Same(id == 127 ? item : retained, target);
+                    Assert.Equal(size, reader.Position);
+                }
+                else
+                {
+                    Assert.NotNull(failure);
+                    Assert.Same(retained, target);
+                    Assert.Equal(1, reader.Position);
+                }
+                Assert.Same(state, reader.Options);
+            }
+        }
+    }
+
+    /// <summary>A nonrecursive versioned leaf that may be shared across several parents.</summary>
+    [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true)]
+    public sealed class ReferenceLeaf
+    {
+        public int Value;
+    }
+#endif
+
     /// <summary>Materializes private state only when the mutable owner requests it.</summary>
     [Fact]
     public void DefaultStateIsLazyAndPrivate()
