@@ -23,7 +23,8 @@ public static partial class LuminPackCollectionAccess
         if (count >= 16 && count <= (width <= 4 ? 256 : 128) &&
             width <= 2 * Unsafe.SizeOf<IntPtr>() && LinkedListReadLayout<T>.CanAppendDirectly)
             return TryWriteShortRing(ref writer, list, count);
-        if (!LinkedListLinking.Available || list.GetType() != typeof(LinkedList<T>) || list.First is not { } node ||
+        // A closed node layout can move its links when T requires stricter alignment.
+        if (!LinkedListReadLayout<T>.CanLink || list.GetType() != typeof(LinkedList<T>) || list.First is not { } node ||
             count == 0 || writer.Position < 0 || writer.RecordRoom() < sizeof(int) + (long)count * width)
             return false;
 
@@ -130,7 +131,7 @@ public static partial class LuminPackCollectionAccess
               typeof(TProfile) == typeof(LuminPackUtf16TokenOptions) || typeof(TProfile) == typeof(LuminPackUtf8TokenOptions) ||
               typeof(TProfile) == typeof(LuminPackUtf16VarIntOptions) || typeof(TProfile) == typeof(LuminPackUtf8VarIntOptions) ||
               typeof(TProfile) == typeof(LuminPackDefaultOptions) || typeof(TProfile) == typeof(LuminPackDeclaredOptions)) ||
-            !LinkedListLinking.Available || list.GetType() != typeof(LinkedList<string>) || list.First is not { } node)
+            !LinkedListReadLayout<string?>.CanLink || list.GetType() != typeof(LinkedList<string>) || list.First is not { } node)
             return false;
 
         int count = list.Count;

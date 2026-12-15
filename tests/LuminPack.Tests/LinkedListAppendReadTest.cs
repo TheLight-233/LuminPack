@@ -2,6 +2,7 @@
 using LuminPack;
 using LuminPack.Attribute;
 using LuminPack.Code;
+using LuminPack.Core;
 using Xunit;
 
 namespace LuminPackUnitTest;
@@ -74,6 +75,62 @@ public sealed class LinkedListAppendReadTest
             Assert.Equal(changed, chain);
             Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref chain));
             Assert.Equal(changed, chain);
+        }
+    }
+
+    /// <summary>Follows relinked nodes in order and declines incomplete windows without publishing a header.</summary>
+    [Theory]
+    [InlineData(15)]
+    [InlineData(256)]
+    [InlineData(257)]
+    [InlineData(1000)]
+    public void RawWritesRespectRelinkedNodesAndExactWindows(int length)
+    {
+        var items = Enumerable.Range(0, length).ToArray();
+        var wide = items.Select(i => (long)i << 32 | (uint)~i).ToArray();
+        var list = new LinkedList<int>(items);
+        var chain = new LinkedList<long>(wide);
+        Relink(list);
+        Relink(chain);
+        byte[] expected = LuminPackSerializer.Serialize(list.ToArray());
+        byte[] expectedWide = LuminPackSerializer.Serialize(chain.ToArray());
+        Assert.Equal(expected, LuminPackSerializer.Serialize(list));
+        Assert.Equal(expectedWide, LuminPackSerializer.Serialize(chain));
+        CheckWindows(list, expected);
+        CheckWindows(chain, expectedWide);
+
+        static void Relink<T>(LinkedList<T> source)
+        {
+            var moved = source.First!;
+            source.Remove(moved);
+            source.AddBefore(source.Last!, moved);
+        }
+    }
+
+    /// <summary>Checks the raw helper's exact output or unchanged fallback on the current closed layout.</summary>
+    /// <typeparam name="T">The native element type.</typeparam>
+    /// <param name="list">The relinked source.</param>
+    /// <param name="expected">The reference array record.</param>
+    private static void CheckWindows<T>(LinkedList<T> list, byte[] expected) where T : unmanaged
+    {
+        var moved = list.Last!.Previous;
+        bool verified = LuminPackCollectionAccess.BeginLinkedList(new LinkedList<T>()).Direct;
+        foreach (int size in new[] { expected.Length - 1, expected.Length })
+        {
+            byte[] storage = Enumerable.Repeat((byte)0xB7, expected.Length + 8).ToArray();
+            var output = storage.AsSpan(3, size);
+            var writer = new LuminPackWriter(ref output);
+            bool written = LuminPackCollectionAccess.TryWriteLinkedListRaw(ref writer, list);
+            if (size < expected.Length)
+                Assert.False(written);
+            else if (verified)
+                Assert.True(written);
+            Assert.Equal(written ? expected.Length : 0, writer.Position);
+            if (written)
+                Assert.True(output.SequenceEqual(expected));
+            Assert.False(storage.AsSpan(0, 3).ContainsAnyExcept((byte)0xB7));
+            Assert.False(storage.AsSpan(3 + writer.Position).ContainsAnyExcept((byte)0xB7));
+            Assert.Same(moved, list.Last!.Previous);
         }
     }
 
