@@ -72,7 +72,7 @@ namespace LuminPack.Core
     /// <summary>Provides xjb float64 tables functionality.</summary>
     internal static class XjbFloat64Tables
     {
-        /// <summary>Pairs of (high, low) 64-bit words of 10^(-e10) fixed-point values.
+        /// <summary>Pairs of (high, low) 64-bit words of normalized 10^e10 fixed-point values.
         /// The pair for e10 is at [2 * (e10 + 293)], e10 in [-293, 323]; the scalar core indexes it as 584 - 2k.</summary>
         internal static readonly ulong[] Pow10 =
         {

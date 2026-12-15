@@ -1112,6 +1112,15 @@ namespace LuminPack.Core
                     if (negative)
                         result = -result;
                 }
+#if NET8_0_OR_GREATER
+                else if (IntPtr.Size == 8 && CanReadBuiltInFloat<TOptions>() &&
+                    TryRoundScaled<float>(mantissa, exponent, exact, out ulong bits))
+                {
+                    result = BitConverter.UInt32BitsToSingle((uint)bits);
+                    if (negative)
+                        result = -result;
+                }
+#endif
                 else
                 {
                     result = (Unsafe.SizeOf<TCodeUnit>() == 1) ? FallbackParseFloatUtf8(Buffer.Slice(Position, end - Position)) : FallbackParseFloatUtf16(NumberChars(Position, end));
@@ -1204,6 +1213,15 @@ namespace LuminPack.Core
                     if (negative)
                         result = -result;
                 }
+#if NET8_0_OR_GREATER
+                else if (IntPtr.Size == 8 && CanReadBuiltInFloat<TOptions>() &&
+                    TryRoundScaled<double>(mantissa, exponent, exact, out ulong bits))
+                {
+                    result = BitConverter.UInt64BitsToDouble(bits);
+                    if (negative)
+                        result = -result;
+                }
+#endif
                 else
                 {
                     result = (Unsafe.SizeOf<TCodeUnit>() == 1) ? FallbackParseDoubleUtf8(Buffer.Slice(Position, end - Position)) : FallbackParseDoubleUtf16(NumberChars(Position, end));

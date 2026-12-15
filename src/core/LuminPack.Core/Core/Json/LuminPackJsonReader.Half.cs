@@ -17,7 +17,7 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Half ReadHalf<TOptions>() where TOptions : struct, ILuminPackOptions
         {
-            if (!CanReadExactHalf<TOptions>())
+            if (!CanReadBuiltInFloat<TOptions>())
                 return (Half)Read<float, TOptions>();
 
             if (CurrentTokenType is not (JsonTokenType.String or JsonTokenType.Number or JsonTokenType.True or JsonTokenType.False or JsonTokenType.Null or JsonTokenType.PropertyName) && !Read<TOptions>())
@@ -103,16 +103,6 @@ namespace LuminPack.Core
 
             return value;
         }
-
-        /// <summary>Identifies built-in codecs without changing custom Single callbacks.</summary>
-        /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
-        /// <returns>Whether Half can be parsed directly.</returns>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool CanReadExactHalf<TOptions>() where TOptions : struct, ILuminPackOptions =>
-            CanReadQuotedScalarToken<TOptions>() ||
-            typeof(TOptions) == typeof(LuminPackUtf8VarIntOptions) || typeof(TOptions) == typeof(LuminPackUtf16VarIntOptions) ||
-            typeof(TOptions) == typeof(LuminPackFixedOptions<LuminPackUtf8VarIntOptions>) ||
-            typeof(TOptions) == typeof(LuminPackFixedOptions<LuminPackUtf16VarIntOptions>);
     }
 }
 #endif

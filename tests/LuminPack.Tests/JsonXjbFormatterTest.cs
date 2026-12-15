@@ -49,6 +49,22 @@ public class JsonXjbFormatterTest
 
     // ---------------------------------------------------------------- upstream tables
 
+    /// <summary>Proves the reader's fixed-point exponent and high-word error bound at every table index.</summary>
+    [Fact]
+    public void DecimalPowerHighWordsAreNormalizedFloors()
+    {
+        for (int power = -293; power <= 323; power++)
+        {
+            int scale = (power * 217707) >> 16;
+            int shift = 63 - scale;
+            BigInteger numerator = BigInteger.Pow(10, System.Math.Max(0, power)) << System.Math.Max(0, shift);
+            BigInteger denominator = BigInteger.Pow(10, System.Math.Max(0, -power)) << System.Math.Max(0, -shift);
+            BigInteger high = numerator / denominator;
+            Assert.InRange(high, BigInteger.One << 63, (BigInteger.One << 64) - 1);
+            Assert.Equal((ulong)high, XjbFloat64Tables.Pow10[2 * (power + 293)]);
+        }
+    }
+
     /// <summary>Verifies tables match the locked upstream commit.</summary>
     [Fact]
     public void TablesMatchTheLockedUpstreamCommit()

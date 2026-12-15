@@ -303,6 +303,55 @@ public class JsonNumberSyntaxTest
         }
     }
 
+    /// <summary>Verifies both built-in codecs on near ties, carries and long discarded decimal tails.</summary>
+    [Fact]
+    public void ScaledDecimalPrefixesRoundOnlyWhenUnambiguous()
+    {
+        foreach (string literal in new[]
+        {
+            "1.0000000596046447753906249", "1.000000059604644775390625", "1.0000000596046447753906251",
+            "1.00000000000000011102230246251565404236316680908203124",
+            "1.00000000000000011102230246251565404236316680908203125",
+            "1.00000000000000011102230246251565404236316680908203126",
+            "3.9999999999999999999999999999999999", "0.0000000000000000000000000000001234",
+            "12345678901234567890123456789e-22", "9007199254740995.00000000000000000001",
+            "0.0000000000000000000001e22", "0.0e999999", "1e-999999", "1e-293", "6.53125e-294"
+        })
+        {
+            VerifyScaledDecimal(literal);
+            VerifyScaledDecimal("-" + literal);
+        }
+
+        var random = new System.Random(191223);
+        for (int i = 0; i < 4096; i++)
+        {
+            string digits = random.NextInt64(1, long.MaxValue).ToString(CultureInfo.InvariantCulture);
+            if ((i & 1) != 0)
+                digits += "." + random.NextInt64().ToString(CultureInfo.InvariantCulture);
+            int power = (i & 2) == 0 ? random.Next(-65, 20) : random.Next(-332, 289);
+            VerifyScaledDecimal(digits + "e" + power.ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
+    /// <summary>Checks each finite result including the sign of a rounded zero.</summary>
+    /// <param name="literal">The complete decimal token.</param>
+    private static void VerifyScaledDecimal(string literal)
+    {
+        byte[] bytes = System.Text.Encoding.UTF8.GetBytes(literal);
+        double expected = double.Parse(literal, NumberStyles.Float, CultureInfo.InvariantCulture);
+        ulong bits = System.BitConverter.DoubleToUInt64Bits(expected);
+        Assert.Equal(bits, System.BitConverter.DoubleToUInt64Bits(LuminPackSerializer.DeserializeJson<double, LuminPackUtf8LengthOptions>(bytes)));
+        Assert.Equal(bits, System.BitConverter.DoubleToUInt64Bits(LuminPackSerializer.DeserializeJson<double, LuminPackUtf16LengthOptions>(literal)));
+
+        float single = float.Parse(literal, NumberStyles.Float, CultureInfo.InvariantCulture);
+        if (!float.IsFinite(single))
+            return;
+
+        uint singleBits = System.BitConverter.SingleToUInt32Bits(single);
+        Assert.Equal(singleBits, System.BitConverter.SingleToUInt32Bits(LuminPackSerializer.DeserializeJson<float, LuminPackUtf8LengthOptions>(bytes)));
+        Assert.Equal(singleBits, System.BitConverter.SingleToUInt32Bits(LuminPackSerializer.DeserializeJson<float, LuminPackUtf16LengthOptions>(literal)));
+    }
+
     /// <summary>Verifies random double literals match the reference parser.</summary>
     [Fact]
     public void RandomDoubleLiteralsMatchTheReferenceParser()

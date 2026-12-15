@@ -730,10 +730,10 @@ namespace LuminPack.Core
         // A failed scan leaves the cursor unchanged for the general grammar/error path.
         /// <summary>Attempts to scan floating point and reports whether it succeeded.</summary>
         /// <param name = "mantissa">Receives the mantissa produced by the operation.</param>
-        /// <param name = "exponent10">Receives the exponent10 produced by the operation.</param>
+        /// <param name = "exponent10">The adjusted base-ten exponent, or Int32.MinValue outside the supported range.</param>
         /// <param name = "negative">Receives the negative produced by the operation.</param>
         /// <param name = "end">Receives the end produced by the operation.</param>
-        /// <param name = "exactMantissa">Receives the exact mantissa produced by the operation.</param>
+        /// <param name = "exactMantissa">Whether all digits and the adjusted exponent are available for direct conversion.</param>
         /// <returns>Whether the requested condition or operation succeeded.</returns>
         private bool TryScanFloatingPoint(out ulong mantissa, out int exponent10, out bool negative, out int end, out bool exactMantissa)
         {
@@ -1465,10 +1465,10 @@ namespace LuminPack.Core
 
         /// <summary>Attempts to scan floating point and reports whether it succeeded.</summary>
         /// <param name = "mantissa">Receives the mantissa produced by the operation.</param>
-        /// <param name = "exponent10">Receives the exponent10 produced by the operation.</param>
+        /// <param name = "exponent10">The adjusted base-ten exponent, or Int32.MinValue outside the supported range.</param>
         /// <param name = "negative">Receives the negative produced by the operation.</param>
         /// <param name = "end">Receives the end produced by the operation.</param>
-        /// <param name = "exactMantissa">Receives the exact mantissa produced by the operation.</param>
+        /// <param name = "exactMantissa">Whether all digits and the adjusted exponent are available for direct conversion.</param>
         /// <returns>Whether the requested condition or operation succeeded.</returns>
         /// <typeparam name = "TOptions">The stateless serialization profile specialized by the runtime compiler.</typeparam>
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -1497,12 +1497,8 @@ namespace LuminPack.Core
                 if (first == 0)
                     return false;
                 if (digits < 19)
-                {
                     mantissa = mantissa * 10 + digit;
-                    digits++;
-                }
-                else
-                    exactMantissa = false;
+                digits++;
                 index += step;
             }
 
@@ -1513,12 +1509,8 @@ namespace LuminPack.Core
                 while ((digit = NumberDigitOrNonDigit<TOptions>(index)) <= 9)
                 {
                     if (digits < 19)
-                    {
                         mantissa = mantissa * 10 + digit;
-                        digits++;
-                    }
-                    else
-                        exactMantissa = false;
+                    digits++;
                     places++;
                     index += step;
                 }
@@ -1556,11 +1548,23 @@ namespace LuminPack.Core
 
             if (!IsValueDelimiterAt<TOptions>(index))
                 return false;
+
+            // A truncated decimal is in [mantissa, mantissa + 1) at the adjusted power.
+            // A saturated exponent cannot prove such an interval, even when the fraction is long.
             long scale = (long)exponent - places;
-            if (scale < -400 || scale > 400)
+            if (digits > 19)
+                scale += digits - 19;
+            if (!exactMantissa || scale is < -400 or > 400)
+            {
                 exactMantissa = false;
+                exponent10 = int.MinValue;
+            }
             else
+            {
+                exactMantissa = digits <= 19;
                 exponent10 = (int)scale;
+            }
+
             end = index;
             return true;
         }
