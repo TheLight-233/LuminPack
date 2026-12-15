@@ -14,12 +14,17 @@ internal static class SerializerImmutablePayloadRegression
     {
         const string List = "CreateImmutableList";
         const string Dictionary = "CreateImmutableDictionary";
+        const string Queue = "CreateImmutableQueue";
+        const string Traversal = "TryGetImmutableQueueTraversal";
+        const string Reversal = "RentImmutableQueueReversal";
+        const string Borrow = "TryReadSmallNativeSpan";
         var parse = new CSharpParseOptions(LanguageVersion.Preview,
             preprocessorSymbols: ["NET8_0_OR_GREATER", "NET9_0_OR_GREATER", "NET10_0_OR_GREATER", "NET11_0_OR_GREATER"])
             .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
-        string[][] omissions = [[], [List], [Dictionary], [List, Dictionary], []];
+        string[][] omissions = [[], [List], [Dictionary], [Queue], [Traversal], [Reversal], [Borrow],
+            [List, Dictionary, Queue, Traversal, Reversal, Borrow], []];
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("ImmutablePayload" + mode,
@@ -41,10 +46,15 @@ internal static class SerializerImmutablePayloadRegression
                 if (!generated.SequenceEqual(Sources(Create().RunGenerators(input))))
                     throw new InvalidOperationException("Stale immutable capability in " + mode);
                 string all = string.Join("\n", generated);
-                foreach (string helper in new[] { List, Dictionary })
+                foreach (string helper in new[] { List, Dictionary, Queue })
                     if (all.Contains("." + helper + "(", StringComparison.Ordinal) ==
                         missing.Contains(helper))
                         throw new InvalidOperationException("Incorrect selection of " + helper + " in " + mode);
+                bool traversal = !missing.Contains(Traversal) && !missing.Contains(Reversal);
+                if (all.Contains("." + Traversal + "(", StringComparison.Ordinal) != traversal ||
+                    all.Contains("." + Reversal + "(", StringComparison.Ordinal) != traversal ||
+                    all.Contains("." + Borrow + "<", StringComparison.Ordinal) != (traversal && !missing.Contains(Borrow)))
+                    throw new InvalidOperationException("Stale queue traversal or borrowing capability in " + mode);
                 if (!all.Contains("LuminImmutablePayload.TryRead<global::System.Collections.Immutable.ImmutableList<int>>", StringComparison.Ordinal) ||
                     all.Contains("LuminImmutablePayload.TryRead<global::System.Collections.Immutable.ImmutableList<bool>>", StringComparison.Ordinal))
                     throw new InvalidOperationException("Incorrect checked scalar gate in " + mode);
@@ -73,7 +83,14 @@ internal static class SerializerImmutablePayloadRegression
         {
             public IImmutableList<int> Items;
             public IImmutableStack<long> Reversed;
+            public ImmutableQueue<bool> Queue;
             public int After;
+        }
+
+        [LuminPackable]
+        public sealed partial class Envelope
+        {
+            public ImmutableQueue<int> Numbers;
         }
 
         public static class PayloadCases
@@ -111,6 +128,42 @@ internal static class SerializerImmutablePayloadRegression
                 LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(stamp.Reversed), ref concrete);
                 if (!ReferenceEquals(first.Reversed, concrete))
                     throw new Exception("Stack entries did not share a verified payload.");
+                stamp.Queue = ImmutableQueue.CreateRange(Enumerable.Repeat(true, 36)).Enqueue(false);
+                binary = LuminPackSerializer.Serialize(stamp);
+                LuminPackSerializer.Deserialize(binary, ref first);
+                if (!stamp.Queue.SequenceEqual(first.Queue) || first.After != 123)
+                    throw new Exception("Boolean queue member or following cursor changed.");
+                var rawJson = LuminPackSerializer.SerializeJson(stamp.Queue);
+                LuminPackSerializer.DeserializeJson(rawJson, ref first.Queue);
+                if (!stamp.Queue.SequenceEqual(first.Queue))
+                    throw new Exception("Boolean queue changed.");
+                var envelope = new Envelope { Numbers = ImmutableQueue.CreateRange(Enumerable.Range(0, 7)) };
+                LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(envelope), ref envelope);
+                var numbers = LuminPackSerializer.Serialize(envelope.Numbers);
+                ImmutableQueue<int> small = null;
+                LuminPackSerializer.Deserialize(numbers, ref small);
+                if (!small.SequenceEqual(Enumerable.Range(0, 7)))
+                    throw new Exception("Short queue changed.");
+                var names = Enumerable.Range(0, 40).Select(i => "name" + i).ToArray();
+                var queue = ImmutableQueue.CreateRange(names);
+                var queueWire = LuminPackSerializer.Serialize(queue);
+                IImmutableQueue<string> view = null;
+                LuminPackSerializer.Deserialize(queueWire, ref view);
+                if (!view.SequenceEqual(names))
+                    throw new Exception("Incorrect queue order.");
+                var queueJson = LuminPackSerializer.SerializeJson(view);
+                LuminPackSerializer.DeserializeJson(queueJson, ref queue);
+                if (!queue.SequenceEqual(names))
+                    throw new Exception("Incorrect JSON queue order.");
+                IImmutableList<string> textList = ImmutableList.CreateRange(names);
+                IImmutableStack<string> textStack = ImmutableStack.CreateRange(names.Reverse());
+                var strings = LuminPackSerializer.Serialize(names);
+                LuminPackSerializer.Deserialize(strings, ref textList);
+                LuminPackSerializer.Deserialize(strings, ref textStack);
+                LuminPackSerializer.DeserializeJson(queueJson, ref textList);
+                LuminPackSerializer.DeserializeJson(queueJson, ref textStack);
+                if (!textList.SequenceEqual(names) || !textStack.SequenceEqual(names))
+                    throw new Exception("Immutable text sequence changed.");
                 var flags = ImmutableList.CreateRange(Enumerable.Repeat(true, 32));
                 var encoded = LuminPackSerializer.Serialize(flags);
                 ImmutableList<bool> result = null;

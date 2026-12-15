@@ -7,7 +7,7 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 /// element is a string, and of the interfaces whose element is a raw scalar.</summary>
 /// <remarks>Known framework instances may select an exact traversal. Interface fallbacks count their enumeration.
 /// Readers publish the completed framework collection and return any temporary element storage.</remarks>
-internal static class ImmutableInterfaceOwnerFile
+internal static partial class ImmutableInterfaceOwnerFile
 {
     private const string Namespace = "global::System.Collections.Immutable.";
 
@@ -174,6 +174,14 @@ internal static class ImmutableInterfaceOwnerFile
             "global::System.Buffers.ArrayPool<" + c.Scalar + ">.Shared";
         string clear = staging ? "count" : "global::System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<" + c.Scalar + ">()";
         bool guardedCulture = sorted && c.Text;
+        bool textRun = linear && staging && CanSeedText(c, family);
+        string weak = "LuminImmutableCandidate<" + concrete + ">.Last";
+        if (textRun)
+        {
+            BeginJsonText(c, family, concrete, weak);
+            if (family == "ImmutableList")
+                clear = "global::System.Math.Max(seeded, count)";
+        }
         if (guardedCulture)
         {
             // A custom profile or culture can run user code while the builder compares successive strings.
@@ -196,7 +204,9 @@ internal static class ImmutableInterfaceOwnerFile
         w.Line("    break;");
         w.Line("if (reader.CurrentTokenType == " + reader + ".JsonTokenType.ObjectEnd)");
         w.Line("    continue;");
-        if (family == "ImmutableList" && integerRead != null)
+        if (textRun)
+            ReadJsonTextItem(c, family, owner, pool);
+        else if (family == "ImmutableList" && integerRead != null)
             w.Line(c.Scalar + " item = " + integerRead + ";");
         else
         {
@@ -244,12 +254,25 @@ internal static class ImmutableInterfaceOwnerFile
         }
         else if (linear)
         {
+            if (textRun)
+            {
+                w.Line("if (same && " + (family == "ImmutableList" ? "count == candidate!.Count" : "remaining!.IsEmpty") + " &&");
+                w.Line("    reader.CurrentTokenType == " + reader + ".JsonTokenType.ArrayEnd)");
+                w.Open();
+                w.Line("value = candidate!;");
+                w.Line("return;");
+                w.Close();
+            }
             if (family == "ImmutableStack")
                 BuildStack(c, "count");
+            else if (family == "ImmutableQueue" && c.Supports("ImmutableQueueConstruction"))
+                w.Line("value = global::LuminPack.Code.LuminPackCollectionAccess.CreateImmutableQueue(items!, count);");
             else if (family == "ImmutableList" && c.Supports("ImmutableListConstruction"))
                 w.Line("value = global::LuminPack.Utility.LuminTreeStorage.CreateImmutableList(items!, count);");
             else
                 w.Line("value = " + Namespace + family + ".Create(" + c.Marshal + ".CreateReadOnlySpan(ref first, count));");
+            if (textRun)
+                w.Line("if (track && count >= 16 && reader.CurrentTokenType == " + reader + ".JsonTokenType.ArrayEnd) " + weak + ".SetTarget((" + concrete + ")value);");
         }
         else
             w.Line("value = global::LuminPack.Utility.LuminTreeStorage.CreateFrameworkImmutableHashSet(items!, count);");
@@ -272,7 +295,7 @@ internal static class ImmutableInterfaceOwnerFile
     private static void QueueWrite(EnumerableOwnerContext c)
     {
         var w = c.W;
-        bool traversal = c.Supports("ImmutableQueueTraversal") || c.Text && c.Sequence.StartsWith(Namespace + "ImmutableQueue<", System.StringComparison.Ordinal);
+        bool traversal = c.Supports("ImmutableQueueTraversal");
         if (traversal)
         {
             ImmutableTreeTraversal.Select(w, c.Sequence, c.Scalar, "ImmutableQueue", source =>
@@ -426,6 +449,11 @@ internal static class ImmutableInterfaceOwnerFile
         bool buildFrameworkInterface = c.Sequence.StartsWith(Namespace + "IImmutableSet<", System.StringComparison.Ordinal) &&
             c.Supports("BuildFrameworkImmutableHashSet");
         string family = Concrete(c);
+        if (CanSeedText(c, family))
+        {
+            ReadLinearText(c, family, build);
+            return;
+        }
         bool remember = c.RawTreeElements && c.Supports("ImmutableScalarPayload") &&
             (family is "ImmutableList" or "ImmutableQueue" || buildFrameworkInterface);
         if (remember)

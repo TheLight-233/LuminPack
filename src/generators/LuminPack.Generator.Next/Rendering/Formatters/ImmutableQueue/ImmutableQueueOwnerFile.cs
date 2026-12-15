@@ -16,6 +16,9 @@ internal static class ImmutableQueueOwnerFile
     /// <returns>The complete source.</returns>
     internal static string Render(SharedFormatterSet set, SequenceOwnerFact fact, GeneratedOperations operations)
     {
+        if (set.FindFormatter(fact.DeclaredType)?.Supports("ImmutableQueueTraversal") != true)
+            return ImmutableInterfaceOwnerFile.RenderQueue(set, fact, operations);
+
         using var w = new CodeWriter(set.AvailableAliases);
         string serializer = w.A("LuminPackSerializer");
         const string writer = "LuminPackWriter";
@@ -155,7 +158,7 @@ internal static class ImmutableQueueOwnerFile
                     w.Line("return;");
                     w.Close();
                     w.Blank();
-                    if (!boolean && set.FindFormatter(queue)?.Supports("ImmutableSpan") == true)
+                    if (!boolean && set.FindFormatter(queue)?.Supports("ImmutableQueueSmallNativeRead") == true)
                     {
                         // Borrow the validated bytes on 64-bit targets. A typed span never escapes construction.
                         w.Line("if (reader.TryReadSmallNativeSpan<" + scalar + ">(length, out var items))");

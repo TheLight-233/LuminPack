@@ -388,7 +388,8 @@ internal sealed partial class EnumerableOwnerContext
     /// <param name="onReadFailure">The action used to process on read failure.</param>
     /// <param name="rawBlock">Whether to enable raw block for this operation.</param>
     /// <param name="outline">Whether a faster read already expands the element operation in the caller.</param>
-    internal void PooledRead(Action consume, Action? onReadFailure = null, bool rawBlock = false, bool outline = false)
+    /// <param name="fill">An optional checked decoder for the rented block.</param>
+    internal void PooledRead(Action consume, Action? onReadFailure = null, bool rawBlock = false, bool outline = false, Action? fill = null)
     {
         if (outline)
         {
@@ -406,7 +407,9 @@ internal sealed partial class EnumerableOwnerContext
         W.Line("var pooled = " + pool + ".Rent(length);");
         W.Line("try");
         W.Open();
-        if (rawBlock)
+        if (fill != null)
+            fill();
+        else if (rawBlock)
         {
             W.Line("ref var firstItem = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(pooled);");
             W.Line("operationState.Read(ref " + Memory + ".As<" + Scalar + ", byte>(ref firstItem), checked(length * " +

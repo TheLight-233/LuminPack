@@ -44,7 +44,7 @@ namespace LuminPack
     {
         static partial void CheckCompleteBinaryInput(int consumed, long length);
 
-        // One weak set candidate per closed type for decoded element comparisons.
+        // One weak immutable candidate per closed type for decoded element comparisons.
         private static class LuminImmutableCandidate<TValue> where TValue : class
         {
             internal static readonly global::System.WeakReference<TValue> Last = new global::System.WeakReference<TValue>(null!);
