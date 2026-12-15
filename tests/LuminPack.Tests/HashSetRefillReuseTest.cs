@@ -8,6 +8,41 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class HashSetRefillReuseTest
 {
+    /// <summary>Direct bucket publication invalidates earlier enumerators even when storage and count stay the same.</summary>
+    [Fact]
+    public void SameSizeRefillsInvalidatePriorEnumerators()
+    {
+        var numbers = new HashSet<int>(Enumerable.Range(0, 64));
+        var raw = numbers.GetEnumerator();
+        Assert.True(raw.MoveNext());
+        var wire = LuminPackSerializer.Serialize(new HashSet<int>(Enumerable.Range(64, 64)));
+        LuminPackSerializer.Deserialize(wire, ref numbers);
+        Assert.Throws<InvalidOperationException>(() => raw.MoveNext());
+        Assert.Equal(Enumerable.Range(64, 64), numbers);
+
+        var initial = Enumerable.Range(0, 64).Select(i => "key-" + i).ToArray();
+        var changed = initial.Select(item => item + "-new").ToHashSet();
+        var strings = new HashSet<string>(initial);
+        var old = strings.GetEnumerator();
+        var textWire = LuminPackSerializer.Serialize(changed);
+        LuminPackSerializer.Deserialize(textWire, ref strings);
+        Assert.Throws<InvalidOperationException>(() => old.MoveNext());
+        Assert.Equal(changed.ToArray(), strings.ToArray());
+
+        var mutable = new HashSet<string>(initial);
+        ISet<string> set = mutable;
+        var beforeSet = mutable.GetEnumerator();
+        LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize((ISet<string>)changed), ref set);
+        Assert.Same(mutable, set);
+        Assert.Throws<InvalidOperationException>(() => beforeSet.MoveNext());
+
+        IReadOnlySet<string> readOnly = mutable;
+        var beforeSame = mutable.GetEnumerator();
+        LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize((IReadOnlySet<string>)changed), ref readOnly);
+        Assert.Same(mutable, readOnly);
+        Assert.Throws<InvalidOperationException>(() => beforeSame.MoveNext());
+    }
+
     /// <summary>Reuses the exact set, keeps its arrays and replaces the contents.</summary>
     [Fact]
     public void ScalarSetsRefillWithoutAllocation()

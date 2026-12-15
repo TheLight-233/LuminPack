@@ -2049,6 +2049,9 @@ public static partial class LuminPackMarshal
             source = ref Unsafe.Add(ref source, (nint)(uint)width);
         } while (++index < count);
         view._count = uniqueCount;
+        // Direct entry publication bypasses Add, and Clear alone can leave enumerators live.
+        if (LuminCollectionLayouts.HashSetLayout.Version >= 0)
+            view._version = unchecked(view._version + uniqueCount);
     }
 #endif
 
@@ -2107,6 +2110,9 @@ public static partial class LuminPackMarshal
             if (uniqueCount != count && RuntimeHelpers.IsReferenceOrContainsReferences<T>())
                 Array.Clear(entries, uniqueCount, count - uniqueCount);
             view._count = uniqueCount;
+            // Direct entry publication bypasses Add, and Clear alone can leave enumerators live.
+            if (LuminCollectionLayouts.HashSetLayout.Version >= 0)
+                view._version = unchecked(view._version + uniqueCount);
 #if NETSTANDARD2_1
             view._lastIndex = uniqueCount;
 #endif
