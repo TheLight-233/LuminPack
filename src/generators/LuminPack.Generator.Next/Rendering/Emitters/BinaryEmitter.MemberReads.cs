@@ -64,7 +64,7 @@ internal static partial class BinaryEmitter
             body.Add(w.A("LuminPackSerializer") + ".FormatterDispatch.Deserialize" + MemberArguments(member, profile) + "(ref " + state + ", ref " + target + "!);");
             return;
         }
-        if (member.Kind == RenderMemberKind.Array && member.Scalar == "bool" && !model.Trusted)
+        if (!model.Trusted && member.IsBooleanCollection)
         {
             body.Add(w.A("LuminPackInputPolicy") + ".ReadBooleans(ref " + state + ", ref " + target + "!);");
             return;

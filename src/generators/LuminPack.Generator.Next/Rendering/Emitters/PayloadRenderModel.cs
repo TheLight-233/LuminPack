@@ -320,6 +320,15 @@ internal sealed class RenderMember : IEquatable<RenderMember>
     /// <summary>Whether the scalar is a Boolean.</summary>
     internal bool IsBoolean => Kind == RenderMemberKind.Fixed && Scalar == "bool";
 
+    /// <summary>Whether an ordinary Boolean block can use the checked copy, including a shared framework owner.</summary>
+    internal bool IsBooleanCollection => Kind switch
+    {
+        RenderMemberKind.Array or RenderMemberKind.List => Scalar == "bool",
+        RenderMemberKind.Special => Formatter.IndexOf(CompressedOwner) < 0 &&
+            GeneratedNames.PayloadKey(TypeName) is "bool[]" or "System.Collections.Generic.List<bool>",
+        _ => false,
+    };
+
     /// <summary>Whether the member is a JSON floating-point read site.</summary>
     internal bool IsFloating => Kind == RenderMemberKind.Fixed && Scalar is "float" or "double";
 
@@ -435,8 +444,7 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
         member.Kind == RenderMemberKind.Object && member.Nested.ElementList);
     /// <summary>Whether a Boolean array or list member takes the checked read completion, whose inlined root renames the
     /// instance local.</summary>
-    internal bool BooleanCollection => Members.Any(member => member.Kind is RenderMemberKind.Array or RenderMemberKind.List &&
-        member.Scalar == "bool");
+    internal bool BooleanCollection => Members.Any(member => member.IsBooleanCollection);
     /// <summary>Whether a dictionary member takes the cursor write path with fused entries or paired records.</summary>
     internal bool HasDictionary => Members.Any(member => member.Kind == RenderMemberKind.Dictionary ||
         member.Kind == RenderMemberKind.Object && member.Nested.HasDictionary);

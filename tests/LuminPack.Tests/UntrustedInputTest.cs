@@ -185,6 +185,31 @@ public class UntrustedInputTest
         }
     }
 
+    /// <summary>Checked Boolean blocks respect the declared limit and reuse exact destinations.</summary>
+    [Fact]
+    public void BoundedBooleanSequencesReuseStorageAndCheckBothLengths()
+    {
+        var source = new BoundedBooleans { Bits = [true, false], List = [false, true] };
+        bool[] bits = new bool[2];
+        var list = new List<bool>(2);
+        BoundedBooleans? target = new BoundedBooleans { Bits = bits, List = list };
+        LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(source), ref target);
+        Assert.Same(bits, target!.Bits);
+        Assert.Same(list, target.List);
+        Assert.Equal(source.Bits, bits);
+        Assert.Equal(source.List, list);
+
+        foreach (var oversized in new[]
+                 {
+                     new BoundedBooleans { Bits = [false, true, false] },
+                     new BoundedBooleans { List = [false, true, false] }
+                 })
+        {
+            byte[] bytes = LuminPackSerializer.Serialize(oversized);
+            Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize(bytes, ref target));
+        }
+    }
+
     /// <summary>Collection and string limits apply before a read can publish an oversized value.</summary>
     [Fact]
     public void UntrustedLimitsRejectOversizedValues()
@@ -525,6 +550,14 @@ public partial class UntrustedScalars
 /// <summary>Boolean sequences.</summary>
 [LuminPackable, LuminPackOption(UntrustedData = true)]
 public partial class UntrustedBooleans
+{
+    public bool[] Bits = [];
+    public List<bool> List = new();
+}
+
+/// <summary>Boolean sequences with the same frozen bound on both storage shapes.</summary>
+[LuminPackable, LuminPackOption(UntrustedData = true, MaxCollectionLength = 2)]
+public partial class BoundedBooleans
 {
     public bool[] Bits = [];
     public List<bool> List = new();

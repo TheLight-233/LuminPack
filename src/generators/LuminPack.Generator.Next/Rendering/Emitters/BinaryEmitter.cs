@@ -3254,7 +3254,7 @@ internal static partial class BinaryEmitter
             else if (member.Kind == RenderMemberKind.Text)
                 // Included non-public fields pass their mirror storage by reference, as public fields do.
                 body.Add("reader.Read<" + ReadProfile(model, w, member) + ">(ref instance." + member.Name + ");");
-            else if (member.Kind == RenderMemberKind.Array && member.Scalar == "bool" && !trusted)
+            else if (!trusted && member.IsBooleanCollection)
             {
                 body.Add(Policy() + ".ReadBooleans(ref reader, ref instance." + member.Name + "!);");
             }
@@ -3262,9 +3262,6 @@ internal static partial class BinaryEmitter
             {
                 AddCollectionCheck(body, member, "reader");
                 body.Add(member.BinaryFormatter + ".Read<" + ReadProfile(model, w, member) + ">(ref reader, ref instance." + member.Name + "!);");
-                // A Boolean list carries unmanaged values, so an untrusted read still checks the decoded bytes.
-                if (member.Kind == RenderMemberKind.List && member.Scalar == "bool" && !trusted)
-                    body.Add(Policy() + ".CheckBooleans(instance." + member.Name + "!);");
             }
         }
         // The presentation keeps no blank line between a mirrored string read and an unproven fixed run's cursor.
@@ -3487,7 +3484,7 @@ internal static partial class BinaryEmitter
             // An array or list member reads through its generated formatter, which keeps its own framing and profile.
             if (member.Kind is RenderMemberKind.Array or RenderMemberKind.List)
             {
-                if (member.Kind == RenderMemberKind.Array && member.Scalar == "bool" && !trusted)
+                if (!trusted && member.IsBooleanCollection)
                 {
                     body.Add(Policy() + ".ReadBooleans(ref reader, ref " + owner + "." + member.Name + "!);");
                 }
@@ -3495,8 +3492,6 @@ internal static partial class BinaryEmitter
                 {
                     AddCollectionCheck(body, member, "reader");
                     body.Add(member.BinaryFormatter + ".Read<" + ReadProfile(model, w, member) + ">(ref reader, ref " + owner + "." + member.Name + "!);");
-                    if (member.Kind == RenderMemberKind.List && member.Scalar == "bool" && !trusted)
-                        body.Add(Policy() + ".CheckBooleans(" + owner + "." + member.Name + "!);");
                 }
                 continue;
             }
