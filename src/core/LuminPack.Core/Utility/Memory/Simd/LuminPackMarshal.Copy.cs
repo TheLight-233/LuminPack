@@ -86,7 +86,11 @@ public static partial class LuminPackMarshal
         {
             if (LuminKernelPolicy.UseShortCopy(true, true, Vector256.IsHardwareAccelerated, Vector512.IsHardwareAccelerated, byteCount))
             {
-                CopyShortBlock(ref destination, ref src, byteCount);
+                // A fixed field group of exactly one lane needs neither a scalar pair nor a tail.
+                if (byteCount == Vector128<byte>.Count)
+                    Vector128.LoadUnsafe(ref src).StoreUnsafe(ref destination);
+                else
+                    CopyShortBlock(ref destination, ref src, byteCount);
                 return;
             }
 

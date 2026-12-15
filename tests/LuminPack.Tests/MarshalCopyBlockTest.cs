@@ -301,7 +301,7 @@ public unsafe class MarshalCopyBlockTest
             Assert.True(ProtectPages(sourcePages + page, capacity, 0x02, out _));
             RangeCopy publicReference = LuminPackMarshal.CopyBlockUnaligned;
 
-            foreach (int length in new[] { 64, 65, 95, 96, 97, 127, 128, 129, 159, 160, 161, 191, 192, 193, 223, 224, 225, 255, 256, 257, 511, 512, 513, 767, 768, 769, 1023, 1024, 1025, 4095, 4096, 4097, 8191, 8192, 8193, 16383, 16384, 16385, 32767, 32768, 32769, 1048575, 1048576, 1048577 })
+            foreach (int length in new[] { 15, 16, 17, 31, 32, 33, 64, 65, 95, 96, 97, 127, 128, 129, 159, 160, 161, 191, 192, 193, 223, 224, 225, 255, 256, 257, 511, 512, 513, 767, 768, 769, 1023, 1024, 1025, 4095, 4096, 4097, 8191, 8192, 8193, 16383, 16384, 16385, 32767, 32768, 32769, 1048575, 1048576, 1048577 })
             foreach (bool sourceEnd in new[] { false, true })
             foreach (bool destinationEnd in new[] { false, true })
             {
