@@ -312,6 +312,30 @@ public sealed class CompactStringRecordTest
         }
     }
 
+    /// <summary>Checks exact reservations, including the three-byte catalog identifier of the UTC zone.</summary>
+    /// <param name="text">The compact or raw text following the marker.</param>
+    [Theory]
+    [InlineData("\u00FF")]
+    [InlineData("\u00E9Z")]
+    [InlineData("UTC")]
+    [InlineData("\u00E4\0\u00FF")]
+    [InlineData("\u6771\u4EAC")]
+    [InlineData("a\u0100c")]
+    public void ExactReservedTextNeverWritesPastItsPayload(string text)
+    {
+        int width = LuminPack.Code.LuminPackTimeZoneInfoCache.Utf16SnapshotRecordLength(text);
+        byte[] storage = Enumerable.Repeat((byte)0xCD, width + 10).ToArray();
+        Span<byte> window = storage.AsSpan(5, width);
+        var writer = new LuminPackWriter(ref window);
+        LuminPack.Code.LuminPackTimeZoneInfoCache.WriteTimeZoneText<LuminPackUtf16LengthOptions>(
+            ref writer, text, 1, capacityReserved: true);
+        Assert.Equal(width, writer.Position);
+        Assert.Equal(1, window[0]);
+        Assert.True(window[1..].SequenceEqual(LuminPackSerializer.Serialize(text)));
+        Assert.False(storage.AsSpan(0, 5).ContainsAnyExcept((byte)0xCD));
+        Assert.False(storage.AsSpan(5 + width).ContainsAnyExcept((byte)0xCD));
+    }
+
     /// <summary>Checks every classification failure position around grouped vector tails against literal records.</summary>
     [Fact]
     public void ReservedLongRecordsPreserveLiteralBytesAndRawBoundCanaries()
