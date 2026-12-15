@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using LuminPack.Code;
+using LuminPack.Core;
 using Xunit;
 
 namespace LuminPackUnitTest;
@@ -11,6 +12,28 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public unsafe class MarshalCopyBlockTest
 {
+    /// <summary>Checks unaligned collection writes at every tail and both sides of the bounded vector loop.</summary>
+    [Fact]
+    public void ReservedCollectionsUseExactlyTheDeclaredWidth()
+    {
+        var source = new byte[513 + 32];
+        var destination = new byte[source.Length + sizeof(int) + 1];
+        var expected = new byte[destination.Length];
+        new Random(17231).NextBytes(source);
+        for (int count = 0; count <= 513; count++)
+        for (int offset = 1; offset <= 32; offset++)
+        {
+            Array.Fill(destination, (byte)0xD7);
+            Array.Fill(expected, (byte)0xD7);
+            var payload = source.AsSpan(32 - offset, count);
+            BitConverter.TryWriteBytes(expected.AsSpan(offset), count);
+            payload.CopyTo(expected.AsSpan(offset + sizeof(int)));
+            int written = LuminPackWriter.WriteReservedSpan<byte>(ref destination[offset], false, payload);
+            Assert.Equal(sizeof(int) + count, written);
+            Assert.True(destination.AsSpan().SequenceEqual(expected));
+        }
+    }
+
     /// <summary>Checks every changed byte across unaligned comparison groups including overlapping tails.</summary>
     [Fact]
     public void ByteComparisonStaysInsideBothRanges()

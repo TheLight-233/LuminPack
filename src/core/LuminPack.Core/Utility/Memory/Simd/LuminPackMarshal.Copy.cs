@@ -47,8 +47,22 @@ public static partial class LuminPackMarshal
     /// <param name="source">The first readable byte of the complete source.</param>
     /// <param name="count">The complete payload width.</param>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void CopyCollectionPayloadFallback(ref byte destination, ref byte source, uint count) =>
+    private static void CopyCollectionPayloadFallback(ref byte destination, ref byte source, uint count)
+    {
+#if NET8_0_OR_GREATER
+        // Keep variable records that interleave wide strings and small lists out of the runtime memcpy helper.
+        if (Unsafe.SizeOf<IntPtr>() == 8 && Vector256.IsHardwareAccelerated && count is > 32 and < 256)
+        {
+            // Only the last vector may overlap an earlier store. Source and destination are disjoint.
+            nuint tail = count - (nuint)Vector256<byte>.Count;
+            for (nuint p = 0; p < tail; p += (nuint)Vector256<byte>.Count)
+                Vector256.LoadUnsafe(ref source, p).StoreUnsafe(ref destination, p);
+            Vector256.LoadUnsafe(ref source, tail).StoreUnsafe(ref destination, tail);
+            return;
+        }
+#endif
         CopyBlockUnaligned(ref destination, ref source, count);
+    }
 
     /// <summary>Copies the exact bytes into a destination that was just allocated and will be fully overwritten.</summary>
     /// <param name="destination">The first writable byte of the complete fresh destination range.</param>
