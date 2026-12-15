@@ -246,6 +246,8 @@ internal static class ImmutableInterfaceOwnerFile
         {
             if (family == "ImmutableStack")
                 BuildStack(c, "count");
+            else if (family == "ImmutableList" && c.Supports("ImmutableListConstruction"))
+                w.Line("value = global::LuminPack.Utility.LuminTreeStorage.CreateImmutableList(items!, count);");
             else
                 w.Line("value = " + Namespace + family + ".Create(" + c.Marshal + ".CreateReadOnlySpan(ref first, count));");
         }
@@ -505,7 +507,9 @@ internal static class ImmutableInterfaceOwnerFile
         w.Blank();
         if (Concrete(c) == "ImmutableList")
         {
-            w.Line(c.Supports("ImmutableSpan") ?
+            w.Line(c.Supports("ImmutableListConstruction") ?
+                "value = global::LuminPack.Utility.LuminTreeStorage.CreateImmutableList(pooled, length);" :
+                c.Supports("ImmutableSpan") ?
                 "value = global::System.Collections.Immutable.ImmutableList.Create(new global::System.ReadOnlySpan<" + c.Scalar + ">(pooled, 0, length));" :
                 "value = global::System.Collections.Immutable.ImmutableList.CreateRange(length == pooled.Length ? " +
                 "(global::System.Collections.Generic.IEnumerable<" + c.Scalar + ">)pooled : " +

@@ -183,7 +183,9 @@ internal static class ImmutableListOwnerFile
                         });
                     });
                     w.Blank();
-                    w.Line(set.FindFormatter(sequence)?.Supports("ImmutableSpan") == true ?
+                    w.Line(set.FindFormatter(sequence)?.Supports("ImmutableListConstruction") == true ?
+                        "value = global::LuminPack.Utility.LuminTreeStorage.CreateImmutableList(pooled, length);" :
+                        set.FindFormatter(sequence)?.Supports("ImmutableSpan") == true ?
                         "value = global::System.Collections.Immutable.ImmutableList.Create(new global::System.ReadOnlySpan<" + scalar + ">(pooled, 0, length));" :
                         "value = global::System.Collections.Immutable.ImmutableList.CreateRange(length == pooled.Length ? " +
                         "(global::System.Collections.Generic.IEnumerable<" + scalar + ">)pooled : " +
@@ -382,7 +384,9 @@ internal static class ImmutableListOwnerFile
                     w.Line("return;");
                     w.Close();
                     w.Blank();
-                    w.Line(set.FindFormatter(sequence)?.Supports("ImmutableSpan") == true ?
+                    w.Line(set.FindFormatter(sequence)?.Supports("ImmutableListConstruction") == true ?
+                        "value = global::LuminPack.Utility.LuminTreeStorage.CreateImmutableList(buffer, count);" :
+                        set.FindFormatter(sequence)?.Supports("ImmutableSpan") == true ?
                         "value = global::System.Collections.Immutable.ImmutableList.Create(new global::System.ReadOnlySpan<" + scalar + ">(buffer, 0, count));" :
                         "value = global::System.Collections.Immutable.ImmutableList.CreateRange(count == buffer.Length ? " +
                         "(global::System.Collections.Generic.IEnumerable<" + scalar + ">)buffer : " +

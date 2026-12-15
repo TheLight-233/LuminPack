@@ -46,6 +46,71 @@ public sealed class ImmutableAvlTraversalTest
         Check(hashed.ToArray(), new KeyValuePair<int, long>(-1, 0), output => LuminTreeStorage.CopyTo(hashed, output));
     }
 
+#if NET10_0_OR_GREATER
+    /// <summary>Checks every short split, partial array ownership, nulls and edits by a builder.</summary>
+    [Fact]
+    public void StagedListConstructionOwnsOnlyItsLivePrefix()
+    {
+        for (int count = 0; count <= 260; count++)
+        {
+            object?[] items = Enumerable.Range(0, count + 2).Select(i => i % 11 == 7 ? null : new object()).ToArray();
+            var expected = items[..count];
+            var list = LuminTreeStorage.CreateImmutableList(items, count);
+            Array.Clear(items);
+            Assert.Equal(count, list.Count);
+            var builder = list.ToBuilder();
+            for (int index = 0; index < count; index++)
+            {
+                Assert.Same(expected[index], list.ItemRef(index));
+                builder[index] = new object();
+            }
+            var changed = builder.ToImmutable();
+            for (int index = 0; index < count; index++)
+            {
+                Assert.Same(expected[index], list[index]);
+                Assert.NotSame(changed[index], list[index]);
+            }
+        }
+        Assert.ThrowsAny<Exception>(() => LuminTreeStorage.CreateImmutableList(new int[8], -1));
+        Assert.ThrowsAny<Exception>(() => LuminTreeStorage.CreateImmutableList(new int[8], 9));
+    }
+#endif
+
+    /// <summary>Exercises signed order, shuffled input, AVL height boundaries and persistent hash nodes after edits.</summary>
+    [Fact]
+    public void DistinctHashTreesRemainBalancedAndIndependent()
+    {
+        var random = new Random(31594);
+        foreach (int count in Enumerable.Range(1, 135).Concat(new[] { 255, 256, 257, 1023, 1024, 1025 }))
+        {
+            int[] items = Enumerable.Range(0, count).Select(i => i * 7311 - 78210).ToArray();
+            if ((count & 1) == 0)
+                items[0] = int.MinValue;
+            if (count % 3 == 1)
+                random.Shuffle(items);
+            var pairs = items.Select(i => new KeyValuePair<int, long>(i, (long)i * i)).ToArray();
+            var expected = items.ToImmutableHashSet();
+            var original = LuminTreeStorage.CreateFrameworkImmutableHashSet(items, count);
+            var map = LuminTreeStorage.CreateImmutableDictionary(pairs, count);
+            var setBuilder = original.ToBuilder();
+            var mapBuilder = map.ToBuilder();
+            for (int i = 0; i < count; i += 2)
+            {
+                Assert.True(setBuilder.Remove(items[i]));
+                Assert.True(mapBuilder.Remove(items[i]));
+            }
+            for (int i = 0; i < count; i++)
+            {
+                Assert.True(original.Contains(items[i]));
+                Assert.Equal(pairs[i].Value, map[items[i]]);
+                Assert.Equal((i & 1) != 0, setBuilder.Contains(items[i]));
+                Assert.Equal((i & 1) != 0, mapBuilder.ContainsKey(items[i]));
+            }
+            Assert.Equal(expected.ToArray(), original.ToArray());
+            Assert.Equal(expected.ToArray(), map.Keys.ToArray());
+        }
+    }
+
     /// <summary>Ensures that the leaf shortcuts preserve the stored references and nulls.</summary>
     [Fact]
     public void ManagedPairsKeepValueIdentity()

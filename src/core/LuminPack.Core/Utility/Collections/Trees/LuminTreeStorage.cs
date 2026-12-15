@@ -1366,14 +1366,43 @@ public static partial class LuminTreeStorage
         if (start > end)
             return empty;
         int middle = start + ((end - start) >> 1);
+        object left = start == middle ? empty : start + 1 == middle
+            ? CreateHashNode(emptyList, in offsets, items, keys[start], empty, empty, 1)
+            : LinkHash(empty, emptyList, in offsets, items, keys, start, middle - 1);
+        object right = middle == end ? empty : middle + 1 == end
+            ? CreateHashNode(emptyList, in offsets, items, keys[end], empty, empty, 1)
+            : LinkHash(empty, emptyList, in offsets, items, keys, middle + 1, end);
+        return CreateHashNode(emptyList, in offsets, items, keys[middle], left, right, end - start + 1);
+    }
+
+    /// <summary>Completes one frozen node of a median-split tree with one item per hash.</summary>
+    /// <typeparam name="T">The item or dictionary pair.</typeparam>
+    /// <param name="emptyList">The shared empty collision list.</param>
+    /// <param name="offsets">The validated field offsets for this tree.</param>
+    /// <param name="items">The decoded items in input order.</param>
+    /// <param name="indexedHash">The signed hash and its original item index.</param>
+    /// <param name="left">The subtree of smaller hashes.</param>
+    /// <param name="right">The subtree of larger hashes.</param>
+    /// <param name="count">The number of nodes in this subtree.</param>
+    /// <returns>The newly linked node.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static object CreateHashNode<T>(object emptyList, in HashOffsets offsets, T[] items, long indexedHash,
+        object left, object right, int count)
+    {
         object node = offsets.Tree.New();
-        Field<int>(node, offsets.Tree.Key) = (int)(keys[middle] >> 32);
+        Field<int>(node, offsets.Tree.Key) = (int)(indexedHash >> 32);
         ref byte bucket = ref Field<byte>(node, offsets.Tree.Value);
-        Field<T>(ref bucket, offsets.First) = items[(int)(uint)keys[middle]];
+        Field<T>(ref bucket, offsets.First) = items[(int)(uint)indexedHash];
         Field<object>(ref bucket, offsets.Additional) = emptyList;
-        object left = LinkHash(empty, emptyList, in offsets, items, keys, start, middle - 1);
-        object right = LinkHash(empty, emptyList, in offsets, items, keys, middle + 1, end);
-        Seal(node, left, right, in offsets.Tree);
+        Field<object>(node, offsets.Tree.Left) = left;
+        Field<object>(node, offsets.Tree.Right) = right;
+#if NET8_0_OR_GREATER
+        // The larger child of a median split always has count / 2 nodes.
+        Field<byte>(node, offsets.Tree.Height) = (byte)(1 + global::System.Numerics.BitOperations.Log2((uint)count));
+#else
+        Field<byte>(node, offsets.Tree.Height) = (byte)(1 + Math.Max(Field<byte>(left, offsets.Tree.Height), Field<byte>(right, offsets.Tree.Height)));
+#endif
+        Field<bool>(node, offsets.Tree.Frozen) = true;
         return node;
     }
 
@@ -1519,12 +1548,19 @@ public static partial class LuminTreeStorage
         if (count > 0)
         {
             var comparer = EqualityComparer<T>.Default;
+            long previous = long.MinValue;
+            bool ordered = true;
             int i = 0;
             do
             {
                 var item = items[i];
-                keys[i] = ((long)(item is null ? 0 : comparer.GetHashCode(item)) << 32) | (uint)i;
+                long current = (long)(item is null ? 0 : comparer.GetHashCode(item)) << 32;
+                ordered &= previous < current;
+                keys[i] = current | (uint)i;
+                previous = current;
             } while (++i < count);
+            if (ordered)
+                return true;
         }
         return SortDistinct(keys, count);
     }
@@ -1541,14 +1577,21 @@ public static partial class LuminTreeStorage
         if (count > 0)
         {
             var comparer = EqualityComparer<TKey>.Default;
+            long previous = long.MinValue;
+            bool ordered = true;
             int i = 0;
             do
             {
                 var key = pairs[i].Key;
                 if (key is null)
                     return false;
-                keys[i] = ((long)comparer.GetHashCode(key) << 32) | (uint)i;
+                long current = (long)comparer.GetHashCode(key) << 32;
+                ordered &= previous < current;
+                keys[i] = current | (uint)i;
+                previous = current;
             } while (++i < count);
+            if (ordered)
+                return true;
         }
         return SortDistinct(keys, count);
     }
