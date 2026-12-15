@@ -411,6 +411,8 @@ internal static class ContiguousOwnerFile
                 FormatterStorageEmitter.Validate(w, layout, "length");
             bool directRawSlice = raw && element.Type != "bool" &&
                 shape is ContiguousShape.Memory or ContiguousShape.ArraySegment;
+            if (set.Options?.Net8 == true && shape == ContiguousShape.ImmutableArray && element.Type == "string")
+                ReadImmutableStrings(w, json: false);
             Prepare(w, directRawSlice);
             if (raw)
             {
@@ -463,6 +465,52 @@ internal static class ContiguousOwnerFile
             }
 
             Publish(w);
+        }
+
+        void ReadImmutableStrings(CodeWriter w, bool json)
+        {
+            // Equal immutable strings can keep the original storage. A replacement is never published until
+            // the full payload has been validated, including the JSON closing token.
+            const string options = "global::LuminPack.Option.";
+            const string profile = "typeof(TLuminProfile)";
+            w.Line("if (!value.IsDefault && value.Length == length &&");
+            if (json)
+                w.Line("    global::LuminPack.Core.LuminPackJsonReader.CanStageCollection<TLuminProfile>(includeTokens: true))");
+            else
+            {
+                w.Line("    (" + profile + " == typeof(" + options + "LuminPackUtf16LengthOptions) ||");
+                w.Line("     " + profile + " == typeof(" + options + "LuminPackDefaultOptions) ||");
+                w.Line("     " + profile + " == typeof(" + options + "LuminPackFixedOptions<" + options + "LuminPackUtf16LengthOptions>) ||");
+                w.Line("     " + profile + " == typeof(" + options + "LuminPackFixedOptions<" + options + "LuminPackDefaultOptions>)))");
+            }
+            w.Open();
+            w.Line("var prior = value.AsSpan();");
+            w.Line("string[]? changed = null;");
+            w.Line("for (int i = 0; i < length; i++)");
+            w.Open();
+            w.Line("string? previous = prior[i];");
+            w.Line("string? decoded = previous;");
+            if (json)
+            {
+                w.Line("reader.Read<TLuminProfile>();");
+                w.Line(FormatterElementEmitter.Owner(set, element) + ".Read<TLuminProfile>(ref reader, ref decoded);");
+            }
+            else
+                w.Line("reader.Read<TLuminProfile>(ref decoded);");
+            w.Line("if (global::System.Object.ReferenceEquals(decoded, previous)) continue;");
+            w.Line("changed ??= prior.ToArray();");
+            w.Line("changed[i] = decoded!;");
+            if (!json)
+            {
+                w.Line("reader.ReadStrings<TLuminProfile>(new global::System.Span<string>(changed).Slice(i + 1));");
+                w.Line("break;");
+            }
+            w.Close();
+            if (json)
+                w.Line("reader.ConsumeArrayEnd<TLuminProfile>();");
+            w.Line("if (changed is not null) value = global::System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray(changed);");
+            w.Line("return;");
+            w.Close();
         }
 
         void ReadReadOnlyStringPrefix(CodeWriter w, bool json = false)
@@ -694,6 +742,8 @@ internal static class ContiguousOwnerFile
                 w.Open();
             }
             w.Line("int length = reader.CountArrayElements<TLuminProfile>();");
+            if (set.Options?.Net8 == true && shape == ContiguousShape.ImmutableArray && element.Type == "string")
+                ReadImmutableStrings(w, json: true);
             Prepare(w);
             if (set.Options?.Net8 == true && element.Type == "string" &&
                 shape is ContiguousShape.ReadOnlyMemory or ContiguousShape.ReadOnlySequence)
