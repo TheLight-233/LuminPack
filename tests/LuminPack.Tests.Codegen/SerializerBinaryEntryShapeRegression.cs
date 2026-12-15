@@ -20,6 +20,7 @@ internal static class SerializerBinaryEntryShapeRegression
             using System.Linq;
             using System.Reflection;
             using System.Runtime.CompilerServices;
+            using System.Runtime.InteropServices;
             using LuminPack;
             using LuminPack.Attribute;
             using LuminPack.Core;
@@ -173,10 +174,15 @@ internal static class SerializerBinaryEntryShapeRegression
                     }
 
                     buffer.ResetWrittenCount();
-                    byte[] expectedAlias = LuminPackSerializer.Serialize(nullable);
                     ref byte start = ref buffer.TryBeginFixedRoot(64);
+                    MemoryMarshal.CreateSpan(ref start, Unsafe.SizeOf<NativeCell?>()).Fill(0xA5);
                     Unsafe.WriteUnaligned(ref start, nullable);
                     ref NativeCell? inputAlias = ref Unsafe.As<byte, NativeCell?>(ref start);
+                    // The JIT can store only X and Y into the retained window. Native serialization includes
+                    // its actual padding, which can differ from the padding of the original stack value.
+                    byte[] expectedAlias = new byte[1 + Unsafe.SizeOf<NativeCell>()];
+                    ref readonly NativeCell payload = ref Nullable.GetValueRefOrDefaultRef(in inputAlias);
+                    MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(in payload, 1)).CopyTo(expectedAlias.AsSpan(1));
                     LuminPackSerializer.Serialize(in inputAlias, buffer);
                     if (!buffer.GetSpan().SequenceEqual(expectedAlias))
                         throw new Exception("A native nullable root corrupted an input in its retained output window.");
