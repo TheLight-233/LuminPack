@@ -304,6 +304,46 @@ public sealed class CompactStringRecordTest
         }
     }
 
+    /// <summary>Checks equal instances and every mismatching byte at both ends of the vector comparison range.</summary>
+    [Fact]
+    public void RawUtf16ReuseRequiresEveryCodeUnitToMatch()
+    {
+        for (int length = 15; length <= 34; length++)
+        {
+            string text = new string(Enumerable.Range(0, length).Select(i => (char)(0x4100 + 17 * i)).ToArray());
+            byte[] wire = LuminPackSerializer.Serialize(text);
+            Assert.Equal(sizeof(int) + length * sizeof(char), wire.Length);
+            byte[] buffer = new byte[wire.Length + 3];
+            wire.CopyTo(buffer, 3);
+            ReadOnlySpan<byte> input = buffer.AsSpan(3);
+            var existing = new string(text.ToCharArray());
+            string? current = existing;
+            Assert.Equal(input.Length, LuminPackSerializer.Deserialize(input, ref current));
+            Assert.Same(existing, current);
+
+            for (int i = 0; i < length; i++)
+            {
+                foreach (int mask in new[] { 1, 256 })
+                {
+                    char[] chars = text.ToCharArray();
+                    chars[i] = (char)(chars[i] ^ mask);
+                    string different = new string(chars);
+                    current = different;
+                    Assert.Equal(input.Length, LuminPackSerializer.Deserialize(input, ref current));
+                    Assert.NotSame(different, current);
+                    Assert.Equal(text, current);
+                }
+            }
+
+            for (int end = sizeof(int); end < wire.Length; end++)
+            {
+                current = existing;
+                Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(buffer.AsSpan(3, end), ref current));
+                Assert.Same(existing, current);
+            }
+        }
+    }
+
     /// <summary>Checks exact framing, fresh reads and equal-storage reuse for both payload forms.</summary>
     [Fact]
     public void RecordsUseTheCompactFormExactlyForLatin1Text()

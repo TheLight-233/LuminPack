@@ -435,6 +435,14 @@ public static partial class StringSerializer
     internal static bool MatchesUtf16Payload(ref byte source, string text)
     {
         int bytes = text.Length * sizeof(char);
+        if (Vector256.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && bytes is > 32 and <= 64)
+        {
+            // The leading and trailing blocks cover the entire record and stay inside both strings.
+            ref byte candidate = ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(text.AsSpan()));
+            nuint tail = (nuint)(uint)(bytes - Vector256<byte>.Count);
+            return Vector256.EqualsAll(Vector256.LoadUnsafe(ref source), Vector256.LoadUnsafe(ref candidate)) &&
+                Vector256.EqualsAll(Vector256.LoadUnsafe(ref source, tail), Vector256.LoadUnsafe(ref candidate, tail));
+        }
         return LuminPackMarshal.MemoryCompare(MemoryMarshal.CreateReadOnlySpan(ref source, bytes), MemoryMarshal.AsBytes(text.AsSpan()));
     }
 
