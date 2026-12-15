@@ -6,6 +6,49 @@ using ModelBasedGenerator = ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminP
 
 internal static partial class SerializerIssueRegression
 {
+    /// <summary>Checks scalar blocking writes with and without the runtime's cursor-based record store.</summary>
+    /// <param name="references">Platform and runtime references.</param>
+    private static void VerifyBlockingScalarWriter(MetadataReference[] references)
+    {
+        const string source = """
+            using System;
+            using System.Collections.Concurrent;
+            using LuminPack;
+            using LuminPack.Attribute;
+            using LuminPack.Option;
+            [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
+            public static class Entry
+            {
+                public static void Check()
+                {
+                    int[] rows = { 23, -47, 0, int.MinValue };
+                    using var values = new BlockingCollection<int>(new ConcurrentQueue<int>(rows));
+                    if (!LuminPackSerializer.Serialize(values).AsSpan().SequenceEqual(LuminPackSerializer.Serialize(rows)))
+                        throw new InvalidOperationException("Unexpected blocking scalar records.");
+                    Guid[] ids = { Guid.Empty, new Guid("12345678-9abc-def0-1111-222233334444") };
+                    using var wide = new BlockingCollection<Guid>(new ConcurrentQueue<Guid>(ids));
+                    if (!LuminPackSerializer.Serialize(wide).AsSpan().SequenceEqual(LuminPackSerializer.Serialize(ids)))
+                        throw new InvalidOperationException("Unexpected wide blocking records.");
+                }
+            }
+            """;
+        string path = typeof(LuminPack.Core.LuminPackWriter).Assembly.Location;
+        var runtime = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
+        var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackWriter.WriteRecord"));
+        foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
+        foreach (bool available in new[] { true, false })
+        {
+            var input = available ? references : references.Select(item => item == runtime ? reduced : item).ToArray();
+            Execute(input, source.Replace("MODE", mode, StringComparison.Ordinal), "BlockingScalar" + mode + available, result =>
+            {
+                const string store = "writer.Cursor = ref writer.WriteRecord(ref writer.Cursor, in item);";
+                int selected = result.GeneratedTrees.Sum(tree => tree.GetText().ToString().Split(store, StringSplitOptions.None).Length - 1);
+                if (selected != (available ? 1 : 0))
+                    throw new InvalidOperationException("Incorrect blocking scalar writer availability for " + mode);
+            });
+        }
+    }
+
     /// <summary>Checks framework scalar collection dependencies in both binary and JSON output.</summary>
     /// <param name="references">Platform and runtime references.</param>
     internal static void RunFrameworkCollections(MetadataReference[] references)
@@ -98,6 +141,7 @@ internal static partial class SerializerIssueRegression
         Execute(references, singleOperation.Replace("OPERATION", "if (LuminPackSerializer.Serialize(value).Length != 20) throw new Exception();", StringComparison.Ordinal), "VectorBinaryOnly");
         Execute(references, singleOperation.Replace("OPERATION", "if (LuminPackSerializer.SerializeJson(value) != \"[[1,2,3,4]]\") throw new Exception();", StringComparison.Ordinal), "VectorJsonOnly");
         VerifyMemoryStorageInitializer(references);
+        VerifyBlockingScalarWriter(references);
         Console.WriteLine("Passed framework scalar arrays, lists and nested collections across four generation modes.");
     }
 

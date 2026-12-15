@@ -163,6 +163,23 @@ internal static class FormatterConcurrentTraits
                 HasBinaryWriterOperation(helper, "ThrowCollectionModifiedDuringSerialization", true, 0, SpecialType.System_Void));
     }
 
+    /// <summary>Checks the writable cursor and the checked single-record scalar store.</summary>
+    /// <param name="compilation">The consuming project's runtime references.</param>
+    /// <returns>Whether an enumerated scalar can advance the writer directly.</returns>
+    internal static bool HasScalarRecordWriter(Compilation compilation)
+    {
+        var writer = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackWriter");
+        return writer != null && HasRecordWindow(writer) &&
+            writer.GetMembers("WriteRecord").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: false, DeclaredAccessibility: Accessibility.Public, Arity: 1,
+                    ReturnsByRef: true, ReturnType.SpecialType: SpecialType.System_Byte } &&
+                method.TypeParameters[0].HasUnmanagedTypeConstraint && method.TypeParameters[0].ConstraintTypes.IsEmpty &&
+                method.Parameters.Length == 2 &&
+                method.Parameters[0] is { RefKind: RefKind.Ref, Type.SpecialType: SpecialType.System_Byte } &&
+                method.Parameters[1].RefKind == RefKind.In &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, method.TypeParameters[0]));
+    }
+
     /// <summary>Checks the common cursor and record limit API.</summary>
     /// <param name="writer">The actual runtime writer.</param>
     /// <returns>Whether the current byte and its remaining record width are both available.</returns>

@@ -544,6 +544,11 @@ internal static class FormatterCapabilities
                 result.Add("BagRawWrite");
         }
 
+        // Wider framework values showed inconsistent results in tiered enumeration loops.
+        if (definition == "System.Collections.Concurrent.BlockingCollection" && modern && !unity &&
+            (RawCallbackFreeSetElement(named.TypeArguments[0]) || named.TypeArguments[0].SpecialType == SpecialType.System_Boolean) &&
+            FormatterConcurrentTraits.HasScalarRecordWriter(compilation))
+            result.Add("BlockingScalarRecord");
         if (definition is "System.Collections.Concurrent.BlockingCollection" or "System.Collections.Concurrent.ConcurrentQueue" && modern && !unity)
         {
             string factory = "Create" + named.Name;

@@ -47,9 +47,18 @@ internal static class BlockingCollectionOwnerFile
             w.Close();
             w.Line("int position = writer.BeginCollection();");
             w.Line("int count = 0;");
-            var window = BinaryObjectWindow.Create(set, set.FindFormatter(type), itemContract);
+            var container = set.FindFormatter(type);
+            var window = BinaryObjectWindow.Create(set, container, itemContract);
             BinaryObjectWindow.Enumerate(w, window, "writer", "value", () =>
             {
+                // The producer can supply its own enumerator. Publish the cursor before each MoveNext.
+                if (raw && container?.Supports("BlockingScalarRecord") == true &&
+                    set.Options is { Net8: true, PointerCursor: false, SpanCursor: false })
+                {
+                    w.Line("writer.Cursor = ref writer.WriteRecord(ref writer.Cursor, in item);");
+                    w.Line("count++;");
+                    return;
+                }
                 if (item != "string" && !nativeNullable)
                     w.Line("writer.CheckBuffer();");
                 w.Line("count++;");

@@ -17,6 +17,49 @@ using Xunit;
 /// <summary>Protects bounded scalar facades independently of unchecked address-only storage kernels.</summary>
 public sealed class RawScalarSpanSafetyTest
 {
+    /// <summary>Checks complete elements, producer order and growth of a counted blocking write.</summary>
+    [Fact]
+    public void BlockingScalarRecordsRespectTheWriterWindow()
+    {
+        long[] input = [long.MinValue, -7, 0, 1, long.MaxValue];
+        using var values = new BlockingCollection<long>(new ConcurrentStack<long>(input));
+        values.CompleteAdding();
+        byte[] wire = LuminPackSerializer.Serialize(Enumerable.Reverse(input).ToArray());
+        for (int length = 0; length <= wire.Length + 1; length++)
+        {
+            var buffer = Enumerable.Repeat((byte)0xBD, wire.Length + 11).ToArray();
+            var span = buffer.AsSpan(5, length);
+            var writer = new LuminPackWriter(ref span);
+            Exception? failure = null;
+            try { LuminPackSerializer.Serialize(ref writer, in values); }
+            catch (Exception ex) { failure = ex; }
+            if (length < wire.Length)
+            {
+                Assert.NotNull(failure);
+                Assert.StartsWith("Span out of range", failure.Message);
+                int payload = Math.Max(0, length - sizeof(int)) / sizeof(long) * sizeof(long);
+                Assert.True(buffer.AsSpan(5 + sizeof(int), payload).SequenceEqual(wire.AsSpan(sizeof(int), payload)));
+                Assert.False(buffer.AsSpan(5 + sizeof(int) + payload).ContainsAnyExcept((byte)0xBD));
+            }
+            else
+            {
+                Assert.Null(failure);
+                Assert.Equal(wire.Length, writer.Position);
+                Assert.True(span[..wire.Length].SequenceEqual(wire));
+            }
+            Assert.False(buffer.AsSpan(0, 5).ContainsAnyExcept((byte)0xBD));
+            Assert.False(buffer.AsSpan(5 + Math.Min(length, wire.Length)).ContainsAnyExcept((byte)0xBD));
+        }
+        Assert.Equal(input.Length, values.Count);
+        Assert.True(values.IsAddingCompleted);
+
+        var large = Enumerable.Range(0, 32_769).Select(i => (long)i * int.MaxValue).ToArray();
+        using var queue = new BlockingCollection<long>(new ConcurrentQueue<long>(large));
+        using var output = new LuminBufferWriter(true);
+        LuminPackSerializer.Serialize(in queue, output);
+        Assert.True(output.GetSpan().SequenceEqual(LuminPackSerializer.Serialize(large)));
+    }
+
     /// <summary>Checks frozen and immutable dictionary interface writes with both string encodings.</summary>
     [Fact]
     public void DictionaryPairRunsKeepTheOriginalRecordSequence()
