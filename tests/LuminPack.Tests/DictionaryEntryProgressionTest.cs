@@ -71,6 +71,41 @@ public class DictionaryEntryProgressionTest
         }
     }
 
+#if LUMINPACK_NEXT_GENERATOR
+    /// <summary>Keeps the heap's captured order through a collection and checks its version before the next pair.</summary>
+    [Fact]
+    public void HeapEntriesSurviveCollectionAndRejectMidWriteMutation()
+    {
+        var heap = new PriorityQueue<ProgressionValue, int>();
+        Assert.Equal(BitConverter.GetBytes(0), LuminPackSerializer.Serialize(heap));
+        for (int index = 0; index < 33; index++)
+            heap.Enqueue(new ProgressionValue { Value = index * 17 }, (index * 11) % 37);
+        var expected = BitConverter.GetBytes(heap.Count).Concat(heap.UnorderedItems.SelectMany(pair =>
+            LuminPackSerializer.Serialize(pair.Element).Concat(BitConverter.GetBytes(pair.Priority)))).ToArray();
+        int calls = 0;
+        try
+        {
+            ProgressionValue.BeforeWrite = () =>
+            {
+                if (++calls == 9)
+                    GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+            };
+            Assert.Equal(expected, LuminPackSerializer.Serialize(heap));
+            Assert.Equal(heap.Count, calls);
+
+            calls = 0;
+            ProgressionValue.BeforeWrite = () =>
+            {
+                if (++calls == 9)
+                    heap.Enqueue(new ProgressionValue(), -1);
+            };
+            Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.Serialize(heap));
+            Assert.Equal(9, calls);
+        }
+        finally { ProgressionValue.BeforeWrite = null; }
+    }
+#endif
+
     /// <summary>A removal allowed by the set enumerator must also shorten the emitted header.</summary>
     [Fact]
     public void SetRemovalDuringWriteUsesTheEnumeratedCount()

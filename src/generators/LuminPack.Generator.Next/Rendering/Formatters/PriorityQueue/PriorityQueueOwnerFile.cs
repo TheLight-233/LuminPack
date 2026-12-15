@@ -43,13 +43,23 @@ internal static class PriorityQueueOwnerFile
             w.Line("operationState.EnsureAdditionalCapacity(sizeof(int));");
             w.Line("operationState.WriteCollectionHeader(nodes.Length);");
             w.Line(access + ".CheckPriorityQueueTraversalVersion(value, version);");
-            w.Line("foreach (var pair in nodes)");
+            w.Line("int remaining = nodes.Length;");
+            w.Line("if (remaining != 0)");
             w.Open();
+            w.Line("ref var current = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(nodes);");
+            w.Line("do");
+            w.Open();
+            // Capture both members before an element formatter can run user code.
+            w.Line("var pair = current;");
             w.Line("var key = pair.Element;");
             c.WriteMember(c.Key, "key");
             w.Line("var itemValue = pair.Priority;");
             c.WriteMember(c.Value, "itemValue");
             w.Line(access + ".CheckPriorityQueueTraversalVersion(value, version);");
+            w.Line("if (--remaining == 0) break;");
+            w.Line("current = ref global::System.Runtime.CompilerServices.Unsafe.Add(ref current, 1);");
+            w.Close();
+            w.Line("while (true);");
             w.Close();
             w.Line("operationState.CheckBuffer();");
             w.Line("goto operationComplete_RootWrite;");
