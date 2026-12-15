@@ -60,6 +60,11 @@ try
         SerializerImmutableListWriteRegression.RunFrozen(references);
         return 0;
     }
+    if (args is ["--verify-queue-observation"])
+    {
+        SerializerQueueObservationRegression.Run(references);
+        return 0;
+    }
     if (args is ["--verify-concurrent-collections"])
     {
         SerializerImmutableListWriteRegression.RunConcurrent(references);
@@ -531,6 +536,7 @@ try
     SerializerImmutableQueueConstructionRegression.Run(references);
     SerializerImmutableQueueConstructionRegression.RunLists(references);
     SerializerImmutableListWriteRegression.RunFrozen(references);
+    SerializerQueueObservationRegression.Run(references);
     SerializerImmutableListWriteRegression.RunConcurrent(references);
     SerializerImmutableQueueConstructionRegression.RunBuilders(references);
     SerializerImmutableListWriteRegression.RunInterfaces(references);

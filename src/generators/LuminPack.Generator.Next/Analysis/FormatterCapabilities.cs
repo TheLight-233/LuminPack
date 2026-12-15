@@ -423,6 +423,9 @@ internal static class FormatterCapabilities
         if (definition == "System.Collections.Concurrent.ConcurrentQueue" && modern && !unity &&
             FormatterConcurrentTraits.HasSizedConcurrentQueueClear(compilation, named))
             result.Add("ClearConcurrentQueue");
+        if (definition == "System.Collections.Concurrent.ConcurrentQueue" && modern && !unity &&
+            CallbackFree(named.TypeArguments[0]) && FormatterConcurrentTraits.HasQueueObservation(compilation, named))
+            result.Add("ObserveQueue");
         if (definition == "System.Collections.Concurrent.ConcurrentQueue" && FormatterConcurrentTraits.HasQueueDrain(compilation, named))
             result.Add("DrainConcurrentQueue");
         if (definition == "System.Collections.Concurrent.ConcurrentQueue" && named.TypeArguments[0].IsUnmanagedType &&

@@ -616,6 +616,26 @@ internal static class FormatterConcurrentTraits
                 method.Parameters[1].Type.SpecialType == SpecialType.System_Int32);
     }
 
+    /// <summary>Checks the optional single-observation queue writer after the reserved count header.</summary>
+    /// <param name="compilation">The consumer's Core and framework references.</param>
+    /// <param name="queue">The closed framework queue.</param>
+    /// <returns>Whether the referenced helper accepts the writer, queue and observed count.</returns>
+    internal static bool HasQueueObservation(Compilation compilation, INamedTypeSymbol queue)
+    {
+        var access = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
+        var writer = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackWriter");
+        return access is { DeclaredAccessibility: Accessibility.Public, IsStatic: true } && writer != null &&
+            access.GetMembers("TryWriteConcurrentQueueItems").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1,
+                    ReturnsByRef: false, ReturnsByRefReadonly: false, Parameters.Length: 3 } &&
+                method.ReturnType.SpecialType == SpecialType.System_Boolean &&
+                method.TypeParameters[0].HasUnmanagedTypeConstraint && method.TypeParameters[0].ConstraintTypes.IsEmpty &&
+                method.Parameters[0].RefKind == RefKind.Ref && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, writer) &&
+                method.Parameters[1].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type,
+                    queue.OriginalDefinition.Construct(method.TypeParameters[0])) &&
+                method.Parameters[2] is { RefKind: RefKind.Out, Type.SpecialType: SpecialType.System_Int32 });
+    }
+
     /// <summary>Checks the optional reused-queue drain operation.</summary>
     /// <param name="compilation">The consumer's Core and framework references.</param>
     /// <param name="queue">The exact closed framework queue.</param>

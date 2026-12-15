@@ -118,7 +118,13 @@ internal static class ConcurrentQueueOwnerFile
                     w.Line("goto operationComplete_RootWrite;");
                     w.Close();
                     w.Line("int countPosition = operationState.BeginCollection();");
-                    w.Line("int count = 0;");
+                    bool observe = set.FindFormatter(queue)?.Supports("ObserveQueue") == true;
+                    if (observe)
+                    {
+                        w.Line("if (!global::LuminPack.Code.LuminPackCollectionAccess.TryWriteConcurrentQueueItems(ref operationState, value, out int count))");
+                        w.Open();
+                    }
+                    w.Line(observe ? "count = 0;" : "int count = 0;");
                     w.Line("foreach (var item in value)");
                     w.Open();
                     w.Line("operationState.CheckBuffer();");
@@ -132,6 +138,8 @@ internal static class ConcurrentQueueOwnerFile
                     else
                         w.Line("operationState.Write(in v);");
                     w.Close();
+                    if (observe)
+                        w.Close();
                     w.Blank();
                     w.Line("operationState.EndCollection(countPosition, count);");
                     w.Line("operationState.CheckBuffer();");

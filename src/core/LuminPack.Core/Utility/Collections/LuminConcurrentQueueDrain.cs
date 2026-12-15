@@ -74,7 +74,7 @@ public static partial class LuminPackCollectionAccess
     /// published item its position plus one, and a released slot its position plus the segment length. Head and tail are
     /// claimed with compare-exchange and sequence numbers are read and written with acquire and release semantics, as the
     /// framework segment does.</remarks>
-    private static class ConcurrentQueueSegments<T>
+    private static partial class ConcurrentQueueSegments<T>
     {
         internal static readonly int Head, Tail;
         private static readonly int Slots, Mask, Positions, PositionHead, PositionTail, Preserved, Item, Sequence, Stride;
