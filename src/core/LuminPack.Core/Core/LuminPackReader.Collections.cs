@@ -43,12 +43,9 @@ namespace LuminPack.Core
         /// <summary>Reports a payload that does not fit the input, without overflowing for a forged length.</summary>
         /// <param name = "index">The first payload byte.</param>
         /// <param name = "byteLength">The requested payload length.</param>
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ThrowPayloadOutOfRange(int index, int byteLength)
-        {
-            long end = (long)index + byteLength;
-            LuminPackExceptionHelper.ThrowSpanOutOfRange(end > int.MaxValue ? int.MaxValue : end < 0 ? 0 : (int)end);
-        }
+            => LuminPackExceptionHelper.ThrowPayloadOutOfRange(index, byteLength);
 
         /// <summary>Examines the current collection marker without advancing.</summary>
         /// <returns>Whether the header represents a nonnull value.</returns>

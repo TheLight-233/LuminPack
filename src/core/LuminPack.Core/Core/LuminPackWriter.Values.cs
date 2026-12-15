@@ -31,8 +31,8 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Write(scoped ref byte source, int byteCount)
         {
-            LuminPackMarshal.CopyBlockUnaligned(ref Current, ref source, (uint)byteCount);
-            Advance(byteCount);
+            EnsureWritableAdvance(Position, byteCount);
+            CommitRecords(ref WriteReservedBlock(ref Current, ref source, byteCount));
         }
 
         /// <summary>Writes and advances past a null object header.</summary>
@@ -190,8 +190,8 @@ namespace LuminPack.Core
             if (referenceId <= VarIntCodes.MaxSingleValue)
             {
                 EnsureAdditionalCapacity(2);
-                LuminPackWriter.Write(ref Current, (ushort)(LuminPackCode.ReferenceId | (referenceId << 8)));
-                AdvanceProven(2);
+                ushort pair = (ushort)(LuminPackCode.ReferenceId | (referenceId << 8));
+                Write(BitConverter.IsLittleEndian ? pair : BinaryPrimitives.ReverseEndianness(pair));
                 return;
             }
             WriteExtendedObjectReferenceId(referenceId);
@@ -264,8 +264,10 @@ namespace LuminPack.Core
         public void Write<T>(in T value)
             where T : unmanaged
         {
-            LuminPackWriter.Write(ref Current, value);
-            Advance(Unsafe.SizeOf<T>());
+            // Advance from the captured destination. A store through an arbitrary byref can otherwise force
+            // the JIT to reload the writer's cursor before increasing it.
+            EnsureWritableAdvance(Position, Unsafe.SizeOf<T>());
+            CommitRecords(ref WriteReserved(ref Current, in value));
         }
 
         /// <summary>Forwards writable source storage to the single contiguous </summary>

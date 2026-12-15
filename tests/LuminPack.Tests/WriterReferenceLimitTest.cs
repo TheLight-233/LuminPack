@@ -23,6 +23,15 @@ public sealed class WriterReferenceLimitTest
         var last = new object();
         Assert.Equal((false, (uint)int.MaxValue), state.GetOrAddReference(last));
         Assert.Equal(int.MinValue, state.TrackReference(last));
+        var rejected = new object();
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            Exception? failure = Record.Exception(() => state.TrackReference(rejected));
+            Assert.NotNull(failure);
+            Assert.Contains("Too many tracked references", failure.Message);
+            Assert.Equal(~0, state.TrackReference(first));
+            Assert.Equal(int.MinValue, state.TrackReference(last));
+        }
 
         var smallSlots = (ReferenceSlot[])Field("_small").GetValue(state)!;
         Assert.All(smallSlots, slot => Assert.NotNull(slot.Value));
@@ -30,6 +39,29 @@ public sealed class WriterReferenceLimitTest
         Assert.All(smallSlots, slot => Assert.Null(slot.Value));
         Assert.Equal((false, 0u), state.GetOrAddReference(first));
         Assert.Equal((false, 1u), state.GetOrAddReference(last));
+    }
+
+    /// <summary>Preserves reference identity through the small table, hashing, growth and reuse.</summary>
+    [Fact]
+    public void EqualStringsKeepSeparateIdsAcrossTableGrowth()
+    {
+        using var state = new LuminPackWriterOptionalState();
+        var keys = new string[257];
+        for (int i = 0; i < keys.Length; i++)
+            keys[i] = new string('a', 8);
+        for (int pass = 0; pass < 2; pass++)
+        {
+            for (int i = 0; i < keys.Length; i++)
+            {
+                Assert.Equal(i, state.TrackReference(keys[i]));
+                Assert.Equal(~i, state.TrackReference(keys[i]));
+                Assert.Equal(~(i / 2), state.TrackReference(keys[i / 2]));
+            }
+            for (int i = keys.Length - 1; i >= 0; i--)
+                Assert.Equal(~i, state.TrackReference(keys[i]));
+            state.Reset();
+            Array.Reverse(keys);
+        }
     }
 
     /// <summary>Finds a private writer state field used by the fixture.</summary>

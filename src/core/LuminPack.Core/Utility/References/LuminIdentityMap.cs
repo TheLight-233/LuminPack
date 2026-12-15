@@ -30,17 +30,23 @@ internal sealed class LuminIdentityMap
     /// <summary>Gets the number of registered identities.</summary>
     internal int Count => _count;
 
-    /// <summary>Finds an identity's identifier, or reserves a slot for a new one.</summary>
+    /// <summary>Finds an existing writer id, or assigns the next id before returning the new reference.</summary>
     /// <param name="key">The object identity.</param>
-    /// <param name="exists">Whether the identity was already registered.</param>
-    /// <returns>The identifier slot, which the caller assigns for a new identity.</returns>
+    /// <param name="nextId">The writer's next available sequential id.</param>
+    /// <returns>The new id or the complement of an existing id.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal ref uint GetValueRefOrAddDefault(object key, out bool exists)
+    internal int Track(object key, ref uint nextId)
     {
-        int index = PrepareSlot(key, out exists);
-        if (!exists)
-            AddKey(index, key);
-        return ref _values![index];
+        if (TryLocate(key, out int index))
+            return ~(int)_values![index];
+        if (nextId > int.MaxValue)
+            LuminPackExceptionHelper.ThrowMessage("Too many tracked references in one operation.");
+        if (_count >= _keys.Length >> 1)
+            index = GrowAndFindSlot(key);
+        AddKey(index, key);
+        uint id = nextId++;
+        _values![index] = id;
+        return (int)id;
     }
 
     /// <summary>Finds an existing identity or makes room for one without publishing it.</summary>
@@ -50,23 +56,29 @@ internal sealed class LuminIdentityMap
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal int PrepareSlot(object key, out bool exists)
     {
+        exists = TryLocate(key, out int index);
+        return !exists && _count >= _keys.Length >> 1 ? GrowAndFindSlot(key) : index;
+    }
+
+    /// <summary>Locates an identity or its first free slot without publishing or growing the table.</summary>
+    /// <param name="key">The identity to probe.</param>
+    /// <param name="index">The matching or empty slot in the current table.</param>
+    /// <returns>Whether the identity has already been registered.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryLocate(object key, out int index)
+    {
         var keys = _keys;
         int mask = keys.Length - 1;
-        int index = Slot(key, mask);
+        index = Slot(key, mask);
         while (true)
         {
             object? current = Unsafe.Add(ref LuminPackMarshal.GetNotNullArrayReference(keys), (nint)(uint)index).Value;
             if (ReferenceEquals(current, key))
-            {
-                exists = true;
-                return index;
-            }
+                return true;
             if (current is null)
-                break;
+                return false;
             index = (index + 1) & mask;
         }
-        exists = false;
-        return _count >= keys.Length >> 1 ? GrowAndFindSlot(key) : index;
     }
 
     /// <summary>Publishes an identity in a previously prepared empty slot.</summary>
@@ -93,28 +105,18 @@ internal sealed class LuminIdentityMap
     /// <param name="value">The identifier.</param>
     internal void TryAdd(object key, uint value)
     {
-        ref uint slot = ref GetValueRefOrAddDefault(key, out bool exists);
-        if (!exists)
-            slot = value;
+        int index = PrepareSlot(key, out bool exists);
+        if (exists)
+            return;
+        AddKey(index, key);
+        _values![index] = value;
     }
 
     /// <summary>Checks whether an identity is registered.</summary>
     /// <param name="key">The object identity.</param>
     /// <returns>Whether the identity is present.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal bool Contains(object key)
-    {
-        var keys = _keys;
-        int mask = keys.Length - 1;
-        for (int index = Slot(key, mask);; index = (index + 1) & mask)
-        {
-            object? current = Unsafe.Add(ref LuminPackMarshal.GetNotNullArrayReference(keys), (nint)(uint)index).Value;
-            if (ReferenceEquals(current, key))
-                return true;
-            if (current is null)
-                return false;
-        }
-    }
+    internal bool Contains(object key) => TryLocate(key, out _);
 
     /// <summary>Removes every identity while keeping the capacity.</summary>
     internal void Clear()
@@ -134,12 +136,20 @@ internal sealed class LuminIdentityMap
         _count = 0;
     }
 
-    /// <summary>Spreads the runtime identity hash over the table.</summary>
+    /// <summary>Selects a slot in the power-of-two identity table.</summary>
     /// <param name="key">The object identity.</param>
     /// <param name="mask">The table size minus one.</param>
     /// <returns>The first probe index.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int Slot(object key, int mask) => (int)((uint)RuntimeHelpers.GetHashCode(key) * 0x9E3779B9u >> 7) & mask;
+    private static int Slot(object key, int mask)
+    {
+        int hash = RuntimeHelpers.GetHashCode(key);
+#if NET8_0_OR_GREATER
+        return hash & mask;
+#else
+        return (int)((uint)hash * 0x9E3779B9u >> 7) & mask;
+#endif
+    }
 
     /// <summary>Doubles the table and finds an empty slot for the new identity.</summary>
     /// <param name="key">The new object identity.</param>

@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using LuminPack.Code;
 using LuminPack.Utility;
 
 namespace LuminPack.Option
@@ -127,40 +126,34 @@ namespace LuminPack.Option
         [EditorBrowsable(EditorBrowsableState.Never)]
         public int TrackReference(object value)
         {
-            if (!_hashed)
-            {
-                var small = _small ??= new ReferenceSlot[SmallReferences];
-                int count = (int)_nextId;
-                int limit = Math.Min(small.Length, count);
-                for (int i = 0; i < limit; i++)
-                    if (ReferenceEquals(small[i].Value, value))
-                        return ~i;
-                if ((uint)count < (uint)small.Length)
-                {
-                    small[count].Value = value;
-                    _nextId = (uint)count + 1;
-                    return count;
-                }
-                HashSmallReferences();
-            }
-            ref var id = ref _objectToRef!.GetValueRefOrAddDefault(value, out var exists);
-            if (exists)
-                return ~(int)id;
-            if (_nextId > int.MaxValue)
-                LuminPackExceptionHelper.ThrowMessage("Too many tracked references in one operation.");
-            id = _nextId++;
-            return (int)id;
+            if (_hashed)
+                return _objectToRef!.Track(value, ref _nextId);
+
+            var small = _small ??= new ReferenceSlot[SmallReferences];
+            // Before promotion the assigned ids are exactly the initialized prefix of the small table.
+            var assigned = small.AsSpan(0, (int)_nextId);
+            for (int i = 0; i < assigned.Length; i++)
+                if (ReferenceEquals(assigned[i].Value, value))
+                    return ~i;
+            if (assigned.Length == small.Length)
+                return HashSmallReferences(value);
+            small[assigned.Length].Value = value;
+            _nextId = (uint)assigned.Length + 1;
+            return assigned.Length;
         }
 
         /// <summary>Moves the scanned first identities into the identity table once an operation outgrows the scan.</summary>
+        /// <param name="value">The first object outside the small table.</param>
+        /// <returns>The identifier assigned to the new object.</returns>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private void HashSmallReferences()
+        private int HashSmallReferences(object value)
         {
             var map = _objectToRef ??= new LuminIdentityMap(SmallReferences + 1);
             var small = _small!;
             for (int i = 0; i < small.Length; i++)
                 map.TryAdd(small[i].Value!, (uint)i);
             _hashed = true;
+            return map.Track(value, ref _nextId);
         }
 
         /// <summary>Releases the resources or pooled state owned by this instance.</summary>

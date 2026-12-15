@@ -216,6 +216,17 @@ namespace LuminPack.Code
             throw new LuminPackException($"Span out of range with {index}.");
         }
 
+        /// <summary>Reports an invalid collection range with the original saturated end position.</summary>
+        /// <param name="index">The first byte of the header or payload.</param>
+        /// <param name="byteLength">The required width, potentially larger than any input span.</param>
+        [DoesNotReturn]
+        internal static void ThrowPayloadOutOfRange(int index, long byteLength)
+        {
+            long end = index + byteLength;
+            int position = end > int.MaxValue ? int.MaxValue : end < 0 ? 0 : (int)end;
+            throw new LuminPackException($"Span out of range with {position}.");
+        }
+
         /// <summary>Preserves checked JSON cursor diagnostics without importing overflow handling into successful advances.</summary>
         /// <param name="position">The original buffer-relative cursor position.</param>
         /// <param name="count">The unchanged signed request width.</param>

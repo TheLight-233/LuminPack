@@ -36,6 +36,7 @@ namespace LuminPack.Core
 #endif
         private Span<byte> _buffer;
         private uint _bufferCheckLimit = uint.MaxValue;
+        private bool _usesOwnerState;
         /// <summary>The first byte no unchecked record may reach: the storage end or the owner's growth threshold.</summary>
         /// <remarks>Cached with every storage or threshold change, so a record check is one subtraction from the cursor.</remarks>
 #if NET8_0_OR_GREATER
@@ -73,13 +74,17 @@ namespace LuminPack.Core
         private LuminPackWriterOptionalState? _options;
         /// <summary>The explicit or materialized reference context, or null before an implicit scope requests state.</summary>
         /// <remarks>An explicit context wins over the owning buffer's context. Writers constructed from a buffer
-        /// resolve the buffer's own context without storing it, so construction leaves this unset.</remarks>
+        /// resolve and cache that buffer's context on first use, until the owner is replaced.</remarks>
         public LuminPackWriterOptionalState? Options
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => _options ?? Owner?.WriterState;
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            set => _options = value;
+            set
+            {
+                _usesOwnerState = false;
+                _options = value;
+            }
         }
 
         #region Constructors
@@ -170,6 +175,7 @@ namespace LuminPack.Core
         public readonly void CopyTo(ref LuminPackWriter destination)
         {
             destination._options = _options;
+            destination._usesOwnerState = _usesOwnerState;
 #if NET8_0_OR_GREATER
             destination.Cursor = ref Cursor;
 #else
@@ -191,13 +197,21 @@ namespace LuminPack.Core
         public LuminPackWriterOptionalState OptionState
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => Options ?? (Options = CreateReferenceState());
+            get => _options ?? ResolveReferenceState();
         }
 
-        /// <summary>Creates reference storage outside the hot cursor operation.</summary>
-        /// <returns>An independent reference context owned by the requesting writer.</returns>
+        /// <summary>Resolves the owner's context or creates independent storage on first use.</summary>
+        /// <returns>The context for this operation.</returns>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static LuminPackWriterOptionalState CreateReferenceState() => new LuminPackWriterOptionalState();
+        private LuminPackWriterOptionalState ResolveReferenceState()
+        {
+            if (Owner is { } owner)
+            {
+                _usesOwnerState = true;
+                return _options = owner.WriterState;
+            }
+            return _options = new LuminPackWriterOptionalState();
+        }
 
         /// <summary>Gets the current index.</summary>
         public int CurrentIndex {[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -210,13 +224,27 @@ namespace LuminPack.Core
         public void EnsureAdditionalCapacity(int count)
         {
 #if NET8_0_OR_GREATER
-            if (IntPtr.Size == 8 && (long)RecordDistance() >= (long)(uint)count &&
-                !Unsafe.IsAddressLessThan(ref Cursor, ref MemoryMarshal.GetReference(_buffer)))
+            if (IntPtr.Size == 8)
+            {
+                // Capacity-only requests may cross the record threshold. Widen both inputs before the addition
+                // so a negative position, a negative count and a short physical buffer all take the same exit.
+                int position = Position;
+                if ((ulong)(uint)position + (uint)count > (uint)_buffer.Length)
+                    GrowAtCursor(position, count);
                 return;
+            }
 #endif
-            // The threshold can precede the physical end. Reaching it alone must not trigger owner growth.
             EnsureCapacity(Position, count);
         }
+
+#if NET8_0_OR_GREATER
+        /// <summary>Applies successful capacity growth without spilling a growth result at every header.</summary>
+        /// <param name="position">The committed position to preserve across growth.</param>
+        /// <param name="count">The requested width at the current cursor.</param>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void GrowAtCursor(int position, int count) =>
+            Apply(GrowForCapacity(Owner, position, position, count));
+#endif
 
         /// <summary>Ensures that the buffer can accommodate the requested write.</summary>
         /// <param name = "index">The position at which the operation starts.</param>
@@ -428,6 +456,8 @@ namespace LuminPack.Core
         {
             if (bufferWriter == null)
                 LuminPackExceptionHelper.ThrowBufferWriterNull();
+            if (_usesOwnerState)
+                Options = null;
             Owner = bufferWriter;
             BufferCheckLimit = (uint)bufferWriter.BufferCheckLimit + 1;
         }
@@ -489,7 +519,7 @@ namespace LuminPack.Core
         public void CheckBuffer()
         {
             // Position >= threshold exactly when the cursor is past the cached limit; a limit at the storage end never is.
-            if (Owner is not null && RecordDistance() < 0)
+            if (RecordDistance() < 0 && Owner is not null)
                 GrowThresholdInPlace(ref this, Position);
         }
 

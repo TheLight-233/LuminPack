@@ -118,14 +118,27 @@ namespace LuminPack.Core
             ref byte input = ref Current;
             int room = ValidateCurrentCollectionPayload(ref input, sizeof(int));
             LuminPackReader.Read(ref input, out int count);
-            if (count < -1)
-                LuminPackExceptionHelper.ThrowInvalidCollectionLength(count);
-            if (minimumElementSize != 0 && count >= 0)
+            if (minimumElementSize > 0)
             {
-                // Keep the existing overflow limit and range diagnostic for a forged count.
-                int width = CollectionPayloadWidth(count, minimumElementSize);
-                if ((uint)width > (uint)room)
-                    ThrowPayloadOutOfRange(_buffer.Length - room, width);
+                // A negative count also fails this unsigned test. Only the null marker may then advance.
+                ulong required = (ulong)(uint)count * (uint)minimumElementSize;
+                if (required > (uint)room && count != LuminPackCode.NullCollection)
+                {
+                    if (count < 0)
+                        LuminPackExceptionHelper.ThrowInvalidCollectionLength(count);
+                    LuminPackExceptionHelper.ThrowPayloadOutOfRange(_buffer.Length - room, (long)required);
+                }
+            }
+            else
+            {
+                if (count < LuminPackCode.NullCollection)
+                    LuminPackExceptionHelper.ThrowInvalidCollectionLength(count);
+                if (minimumElementSize != 0 && count >= 0)
+                {
+                    int width = CollectionPayloadWidth(count, minimumElementSize);
+                    if ((uint)width > (uint)room)
+                        ThrowPayloadOutOfRange(_buffer.Length - room, width);
+                }
             }
             AdvanceValidated(sizeof(int));
             return count;
@@ -173,7 +186,7 @@ namespace LuminPack.Core
             if (IntPtr.Size == 8)
             {
                 long room = (long)Unsafe.ByteOffset(ref input, ref _end);
-                if (!ContainsEndRange(room, byteCount, _buffer.Length))
+                if (room < (long)(uint)byteCount || room > _buffer.Length)
                     ThrowPayloadOutOfRange((int)Unsafe.ByteOffset(ref MemoryMarshal.GetReference(_buffer), ref input), byteCount);
                 return (int)room - byteCount;
             }
@@ -398,27 +411,9 @@ namespace LuminPack.Core
             if (size == 1)
                 EnsureReadableByte(ref Current);
             else
-                EnsureReadableScalar(size);
+                EnsureReadable(size);
             Read(ref Current, out value);
             AdvanceValidated(size);
-        }
-
-        /// <summary>Validates a fixed scalar against both ends of the active reader window.</summary>
-        /// <param name="size">The width of the scalar storage.</param>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void EnsureReadableScalar(int size)
-        {
-#if NET8_0_OR_GREATER
-            long remaining = (long)Unsafe.ByteOffset(ref Cursor, ref _end);
-            int length = _buffer.Length;
-            if (IntPtr.Size == 8 ? !ContainsEndRange(remaining, size, length) : remaining < size || remaining > length)
-                LuminPackExceptionHelper.ThrowReaderWindowOutOfRange(remaining, length, size);
-#else
-            long remaining = (long)Unsafe.ByteOffset(ref Current, ref MemoryMarshal.GetReference(_end));
-            // A cursor before the buffer has more than its full length remaining.
-            if (remaining < size || remaining > _buffer.Length)
-                LuminPackExceptionHelper.ThrowSpanOutOfRange((long)Position + size);
-#endif
         }
 
 #if NET8_0_OR_GREATER
@@ -440,7 +435,7 @@ namespace LuminPack.Core
                 BitConverter.IsLittleEndian && Vector128.IsHardwareAccelerated &&
                 Unsafe.AreSame(ref Unsafe.Add(ref Unsafe.As<T?, byte>(ref value), 4), ref Unsafe.As<T, byte>(ref payload)))
             {
-                EnsureReadableScalar(12);
+                EnsureReadable(12);
                 ref byte source = ref Cursor;
                 // The native value starts four bytes after HasValue. Read exactly twelve input bytes.
                 ulong low = 1u | ((ulong)Unsafe.ReadUnaligned<uint>(ref source) << 32);

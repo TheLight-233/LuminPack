@@ -8,6 +8,56 @@ namespace LuminPackUnitTest;
 /// <summary>Protects cached capacity, caller storage lifetimes, and original cursor publication boundaries.</summary>
 public class WriterCapacityCacheTest
 {
+    /// <summary>Rejects invalid capacities without changing a fixed span or publishing an uncommitted cursor.</summary>
+    [Fact]
+    public void CursorCapacityRejectsNegativeAndExcessRequestsWithoutMoving()
+    {
+        Span<byte> span = new byte[32];
+        var writer = new LuminPackWriter(ref span);
+        writer.Write(127);
+        writer.EnsureAdditionalCapacity(span.Length - sizeof(int));
+        foreach (int count in new[] { -1, int.MinValue, span.Length - sizeof(int) + 1, int.MaxValue })
+        {
+            Exception? failure = null;
+            try { writer.EnsureAdditionalCapacity(count); }
+            catch (Exception error) { failure = error; }
+            Assert.NotNull(failure);
+            Assert.Equal(sizeof(int), writer.Position);
+            Assert.Equal(127, BitConverter.ToInt32(span));
+        }
+    }
+
+    /// <summary>Only a context resolved from the previous owner follows an owner replacement.</summary>
+    [Fact]
+    public void CachedOwnerStateFollowsTheBufferAndPreservesOverrides()
+    {
+        using var first = new LuminBufferWriter(true);
+        using var second = new LuminBufferWriter(true);
+        var writer = new LuminPackWriter(first);
+        Assert.Same(first.WriterState, writer.OptionState);
+        LuminPackWriter copy = default;
+        writer.CopyTo(ref copy);
+        copy.SetWriteBuffer(second);
+        Assert.Same(second.WriterState, copy.Options);
+        Assert.Same(second.WriterState, copy.OptionState);
+        Assert.Same(first.WriterState, writer.OptionState);
+
+        // An explicit choice must win even when it is equal to the old owner's context.
+        writer.Options = first.WriterState;
+        writer.CopyTo(ref copy);
+        copy.SetWriteBuffer(second);
+        Assert.Same(first.WriterState, copy.OptionState);
+        copy.Options = null;
+        Assert.Same(second.WriterState, copy.OptionState);
+        copy.SetWriteBuffer(first);
+        Assert.Same(first.WriterState, copy.OptionState);
+
+        var standalone = new LuminPackWriter();
+        var state = standalone.OptionState;
+        standalone.SetWriteBuffer(first);
+        Assert.Same(state, standalone.OptionState);
+    }
+
     /// <summary>Checks the unpublished collection cursor and refreshes cached limits after repeated growth.</summary>
     [Fact]
     public void ExplicitCursorCheckRefreshesBufferWithoutHotPublication()

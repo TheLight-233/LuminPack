@@ -85,28 +85,18 @@ namespace LuminPack.Core
 
         /// <summary>Writes a value using the smallest tagged variable-width integer record.</summary>
         /// <param name = "x">The value to encode.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteVarInt(uint x)
         {
             if (x <= VarIntCodes.MaxSingleValue)
             {
-                Advance(LuminPackWriter.Write(ref Current, (sbyte)x));
+                Current = (byte)x;
+                Advance(1);
+                return;
             }
-            else if (x <= ushort.MaxValue)
-            {
-                ref byte destination = ref Current;
-                int length = 0;
-                length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), VarIntCodes.UInt16);
-                length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), (ushort)x);
-                Advance(length);
-            }
-            else
-            {
-                ref byte destination = ref Current;
-                int length = 0;
-                length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), VarIntCodes.UInt32);
-                length += LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)length), (uint)x);
-                Advance(length);
-            }
+            ref byte destination = ref Current;
+            ref byte end = ref StoreExtendedVarInt(ref destination, x);
+            Advance((int)Unsafe.ByteOffset(ref destination, ref end));
         }
 
         /// <summary>Writes a value using the smallest tagged variable-width integer record.</summary>
