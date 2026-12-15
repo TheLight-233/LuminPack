@@ -458,6 +458,7 @@ internal static class ListScalarOwnerFile
                     w.Close();
                     w.Blank();
                     w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
+                    JsonIntegerRunReader.Emit(w, set, collection, scalar, ContiguousShape.List);
                     w.Line("if (value is null || value.GetType() != typeof(" + collection + "))");
                     w.Open();
                     w.Line("value = new " + collection + "(reader.GetArrayCapacityHint<TLuminProfile>(10));");

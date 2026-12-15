@@ -699,6 +699,7 @@ internal static class ContiguousOwnerFile
             w.Line("return;");
             w.Close();
             w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
+            JsonIntegerRunReader.Emit(w, set, model.Type, element.Type, shape);
             if (shape == ContiguousShape.List)
             {
                 // The original list read streams its elements once: no lookahead count, existing elements are read in place and

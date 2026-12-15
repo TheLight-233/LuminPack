@@ -460,6 +460,16 @@ internal static class RectangularArrayOwnerFile
             w.Open();
             w.Line("hasValues = true;");
             w.Line("reader.TryConsumeArrayStart<" + Profile + ">();");
+            if (JsonIntegerRunReader.Supports(set, type, item))
+            {
+                w.Line("if (reader.TryRentIntegerArray<" + Profile + ", " + item + ">(out var staged, out int stagedCount))");
+                w.Open();
+                w.Line("if (items.Length != 0) " + release);
+                w.Line("items = staged;");
+                w.Line("itemCount = stagedCount;");
+                w.Line("continue;");
+                w.Close();
+            }
             w.Line("int counted = reader.CountArrayElements<" + Profile + ">();");
             w.Line("if (items.Length < counted)");
             w.Open();

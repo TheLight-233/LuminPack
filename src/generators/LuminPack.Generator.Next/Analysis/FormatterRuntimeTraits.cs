@@ -473,6 +473,25 @@ internal static class FormatterRuntimeTraits
             access.GetMembers("CheckSortedListTraversalVersion").OfType<IMethodSymbol>().Any(method => Matches(method, false));
     }
 
+    /// <summary>Checks the full reader contract for a pooled integer array.</summary>
+    /// <param name="compilation">The consumer metadata.</param>
+    /// <returns>Whether the locally referenced runtime exposes the complete contract.</returns>
+    internal static bool HasJsonIntegerRunReader(Compilation compilation)
+    {
+        var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
+        return options != null && reader?.GetMembers("TryRentIntegerArray").OfType<IMethodSymbol>().Any(method =>
+            method is { IsStatic: false, Arity: 2, DeclaredAccessibility: Accessibility.Public, RefKind: RefKind.None } &&
+            method.ReturnType.SpecialType == SpecialType.System_Boolean &&
+            method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
+            SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&
+            method.TypeParameters[1] is { HasValueTypeConstraint: false, HasReferenceTypeConstraint: false, HasConstructorConstraint: false, ConstraintTypes.Length: 0 } &&
+            method.Parameters.Length == 2 && method.Parameters[0].RefKind == RefKind.Out &&
+            method.Parameters[0].Type is IArrayTypeSymbol { IsSZArray: true } array &&
+            SymbolEqualityComparer.Default.Equals(array.ElementType, method.TypeParameters[1]) &&
+            method.Parameters[1].RefKind == RefKind.Out && method.Parameters[1].Type.SpecialType == SpecialType.System_Int32) == true;
+    }
+
     /// <summary>Checks the read-only structural hint before emitting a presized JSON list.</summary>
     /// <param name="compilation">The consuming compilation and its runtime references.</param>
     /// <returns>Whether the runtime exposes the profile-aware array capacity hint.</returns>

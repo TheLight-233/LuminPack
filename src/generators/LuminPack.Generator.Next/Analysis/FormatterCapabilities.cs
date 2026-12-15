@@ -179,7 +179,7 @@ internal static class FormatterCapabilities
                 result.Add("JsonIntegerPair");
         }
         if (definition is "System.Collections.Generic.List" or "System.Memory" or "System.ReadOnlyMemory" or
-            "System.ArraySegment" or "System.Buffers.ReadOnlySequence")
+            "System.ArraySegment" or "System.Buffers.ReadOnlySequence" or "System.Collections.Immutable.ImmutableArray")
             ContiguousCapabilities(compilation, named.TypeArguments[0], result);
         if (definition == "System.Memory" && modern && !unity && FormatterRuntimeTraits.HasMemoryStorageInitializer(compilation))
             result.Add("InitializeMemoryStorage");
@@ -797,6 +797,10 @@ internal static class FormatterCapabilities
         if (element.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 &&
             FormatterRuntimeTraits.HasReadOnlySpanWriter(compilation, "LuminPackJsonWriter", "WriteIntegerRun", element, withCaptureOrder: true))
             result.Add("JsonIntegerRun");
+        if (element.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_UInt32 or
+            SpecialType.System_UInt64 or SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Byte or SpecialType.System_SByte &&
+            FormatterRuntimeTraits.HasJsonIntegerRunReader(compilation))
+            result.Add("ReadJsonIntegerRun");
     }
 
     /// <summary>Recognizes a callback-free fixed framework key or a raw enum.</summary>

@@ -1,0 +1,80 @@
+using LuminPack.SourceGenerator.Next.Rendering.Emitters;
+
+namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
+
+/// <summary>Shares checked JSON integer array staging across exact built-in scalar collections.</summary>
+internal static class JsonIntegerRunReader
+{
+    /// <summary>Checks the selected element contract and the referenced reader.</summary>
+    /// <param name="set">The framework formatter set.</param>
+    /// <param name="collection">The exact collection type.</param>
+    /// <param name="scalar">The element spelling.</param>
+    /// <returns>Whether the runtime can stage this collection.</returns>
+    internal static bool Supports(SharedFormatterSet set, string collection, string scalar) =>
+        (GenericFormatterReuse.Real(scalar) is "int" or "long" or "uint" or "ulong" or "short" or "ushort" or "byte" or "sbyte") &&
+        set.FindFormatter(GenericFormatterReuse.Real(scalar)) is { Definition: FormatterDefinitions.Scalar, Underlying: null } &&
+        set.FindFormatter(collection)?.Supports("ReadJsonIntegerRun") == true;
+
+    /// <summary>Publishes a complete array with the owner's exact storage and version behavior.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="set">The framework formatter set.</param>
+    /// <param name="collection">The exact collection type.</param>
+    /// <param name="scalar">The element spelling.</param>
+    /// <param name="shape">The contiguous storage contract.</param>
+    internal static void Emit(CodeWriter w, SharedFormatterSet set, string collection, string scalar, ContiguousShape shape)
+    {
+        if (!Supports(set, collection, scalar))
+            return;
+        w.Line("if (reader.TryRentIntegerArray<TLuminProfile, " + scalar + ">(out var runBuffer, out int runCount))");
+        w.Open();
+        w.Line("try");
+        w.Open();
+        if (shape != ContiguousShape.List)
+            w.Line("var run = new global::System.ReadOnlySpan<" + scalar + ">(runBuffer, 0, runCount);");
+        switch (shape)
+        {
+            case ContiguousShape.Array:
+                w.Line("if (value is not null && value.Length == runCount && value.GetType() == typeof(" + collection + "))");
+                w.Indented(() => w.Line("run.CopyTo(value);"));
+                w.Line("else");
+                w.Indented(() => w.Line("value = run.ToArray();"));
+                break;
+            case ContiguousShape.ImmutableArray:
+                const string bytes = "global::System.Runtime.InteropServices.MemoryMarshal.AsBytes";
+                w.Line("if (value.IsDefault || !global::System.MemoryExtensions.SequenceEqual(" + bytes + "(value.AsSpan()), " + bytes + "(run)))");
+                w.Indented(() => w.Line("value = global::System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray(run.ToArray());"));
+                break;
+            case ContiguousShape.List:
+                w.Line("if (value is null || value.GetType() != typeof(" + collection + "))");
+                w.Indented(() => w.Line("value = new " + collection + "(runCount);"));
+                w.Line("int shared = global::System.Math.Min(value.Count, runCount);");
+                w.Line("for (int i = 0; i < shared; i++) value[i] = runBuffer[i];");
+                w.Line("for (int i = shared; i < runCount; i++) value.Add(runBuffer[i]);");
+                w.Line("if (runCount < value.Count) value.RemoveRange(runCount, value.Count - runCount);");
+                break;
+            case ContiguousShape.Memory:
+                w.Line("if (global::LuminPack.Code.LuminPackMarshal.TryGetExactArray(value, out var runStorage, out var offset, out var size) && size == runCount)");
+                w.Indented(() => w.Line("run.CopyTo(new global::System.Span<" + scalar + ">(runStorage, offset, size));"));
+                w.Line("else");
+                w.Indented(() => w.Line("value = new " + collection + "(run.ToArray());"));
+                break;
+            case ContiguousShape.ArraySegment:
+                w.Line("if (value.Array is { } runStorage && runStorage.GetType() == typeof(" + scalar + "[]) && value.Count == runCount)");
+                w.Indented(() => w.Line("run.CopyTo(new global::System.Span<" + scalar + ">(runStorage, value.Offset, runCount));"));
+                w.Line("else");
+                w.Indented(() => w.Line("value = new " + collection + "(run.ToArray());"));
+                break;
+            case ContiguousShape.ReadOnlyMemory:
+            case ContiguousShape.ReadOnlySequence:
+                w.Line("value = new " + collection + "(run.ToArray());");
+                break;
+        }
+        w.Line("return;");
+        w.Close();
+        w.Line("finally");
+        w.Open();
+        w.Line("global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Return(runBuffer);");
+        w.Close();
+        w.Close();
+    }
+}

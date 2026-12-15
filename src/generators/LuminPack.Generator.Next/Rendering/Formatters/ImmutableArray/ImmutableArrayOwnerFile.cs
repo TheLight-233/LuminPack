@@ -371,6 +371,7 @@ internal static class ImmutableArrayOwnerFile
                     w.Close();
                     w.Blank();
                     w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
+                    JsonIntegerRunReader.Emit(w, set, sequence, scalar, ContiguousShape.ImmutableArray);
                     w.Line("if (!reader.Read<TLuminProfile>() || reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ArrayEnd)");
                     w.Open();
                     w.Line("value = " + sequence + ".Empty;");

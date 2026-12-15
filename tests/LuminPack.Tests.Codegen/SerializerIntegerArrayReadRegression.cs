@@ -1,0 +1,82 @@
+extern alias ModelBasedAnalyzer;
+
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using ModelBasedGenerator = ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator;
+
+/// <summary>Checks that integer array runs follow the actual Core surface through incremental edits.</summary>
+internal static class SerializerIntegerArrayReadRegression
+{
+    /// <summary>Compiles the integer runs with individual reader operations omitted and restored.</summary>
+    /// <param name="references">The consumer's framework and runtime metadata.</param>
+    internal static void Run(MetadataReference[] references)
+    {
+        var parse = new CSharpParseOptions(LanguageVersion.Preview,
+            preprocessorSymbols: ["NET8_0_OR_GREATER", "NET9_0_OR_GREATER", "NET10_0_OR_GREATER"])
+            .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
+        string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
+        var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
+        var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentIntegerArray"));
+        foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
+        {
+            var current = CSharpCompilation.Create("IntegerArrayRead" + mode,
+                [CSharpSyntaxTree.ParseText(Source.Replace("MODE", mode, StringComparison.Ordinal), parse, "IntegerArrays.cs")],
+                references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
+            GeneratorDriver driver = Create();
+            foreach (bool intact in new[] { true, false, true })
+            {
+                var input = intact ? current : current.ReplaceReference(original, reduced);
+                driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
+                using var image = new MemoryStream();
+                var emit = output.Emit(image);
+                if (!emit.Success || diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error))
+                    throw new InvalidOperationException(string.Join("\n", emit.Diagnostics.Concat(diagnostics)
+                        .Where(item => item.Severity == DiagnosticSeverity.Error)));
+                string[] generated = Sources(driver);
+                if (!generated.SequenceEqual(Sources(Create().RunGenerators(input))))
+                    throw new InvalidOperationException("Stale integer run capability in " + mode);
+                string all = string.Join("\n", generated);
+                int calls = all.Split(".TryRentIntegerArray<", StringSplitOptions.None).Length - 1;
+                if (intact ? calls < 8 : calls != 0)
+                    throw new InvalidOperationException("Incorrect integer run selection in " + mode + " for intact=" + intact + " with " + calls + " calls.");
+                if (!all.Contains("CountArrayElements<", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Missing array fallback in " + mode);
+            }
+        }
+        Console.WriteLine("Verified checked integer array calls and fallback in four tiers.");
+
+        GeneratorDriver Create() => CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
+
+        static string[] Sources(GeneratorDriver driver) =>
+            driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()).ToArray();
+    }
+
+    private const string Source = """
+        using System;
+        using System.Buffers;
+        using System.Collections.Generic;
+        using System.Collections.Immutable;
+        using LuminPack;
+        using LuminPack.Attribute;
+        using LuminPack.Option;
+        [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
+        public static class IntegerEntry
+        {
+            public static void Read(string json, ref int[] numbers, ref long[,] rectangle, ref List<ushort> list,
+                ref Memory<short> memory, ref ReadOnlyMemory<uint> readOnly, ref ReadOnlySequence<ulong> sequence,
+                ref ArraySegment<byte> segment, ref ImmutableArray<sbyte> immutable, ref short[] other, ref uint[] shared)
+            {
+                LuminPackSerializer.DeserializeJson(json, ref numbers);
+                LuminPackSerializer.DeserializeJson(json, ref rectangle);
+                LuminPackSerializer.DeserializeJson(json, ref list);
+                LuminPackSerializer.DeserializeJson(json, ref memory);
+                LuminPackSerializer.DeserializeJson(json, ref readOnly);
+                LuminPackSerializer.DeserializeJson(json, ref sequence);
+                LuminPackSerializer.DeserializeJson(json, ref segment);
+                LuminPackSerializer.DeserializeJson(json, ref immutable);
+                LuminPackSerializer.DeserializeJson(json, ref other);
+                LuminPackSerializer.DeserializeJson(json, ref shared);
+            }
+        }
+        """;
+}

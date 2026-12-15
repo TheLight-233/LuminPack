@@ -356,6 +356,7 @@ internal static class ArrayScalarOwnerFile
                     w.Close();
                     w.Blank();
                     w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
+                    JsonIntegerRunReader.Emit(w, set, collection, scalar, ContiguousShape.Array);
                     w.Line("if (value is not null && value.GetType() == typeof(" + collection + ") && reader.CountArrayElements<TLuminProfile>() == value.Length)");
                     w.Open();
                     w.Line("int length = value.Length;");

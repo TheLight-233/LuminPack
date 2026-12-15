@@ -180,6 +180,11 @@ try
         SerializerScalarStorageReuseRegression.Run(references);
         return 0;
     }
+    if (args is ["--verify-integer-array-read"])
+    {
+        SerializerIntegerArrayReadRegression.Run(references);
+        return 0;
+    }
     if (args is ["--verify-core-type-name"])
     {
         SerializerCoreTypeNameRegression.Run(references);
@@ -563,6 +568,7 @@ try
     SerializerImmutableListWriteRegression.RunFrozen(references);
     SerializerSetRefillRegression.Run(references);
     SerializerCoreTypeNameRegression.Run(references);
+    SerializerIntegerArrayReadRegression.Run(references);
     SerializerBagOrderRegression.Run(references);
     SerializerQueueObservationRegression.Run(references);
     SerializerImmutableListWriteRegression.RunConcurrent(references);
