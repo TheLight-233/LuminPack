@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using LuminPack.Core;
 
 namespace LuminPack.Code;
@@ -77,8 +78,11 @@ public static partial class LuminPackCollectionAccess
     public static int WriteConcurrentRawPairs<TKey, TValue>(ref LuminPackWriter writer, ConcurrentDictionary<TKey, TValue> dictionary)
         where TKey : unmanaged where TValue : unmanaged
     {
-        int keyWidth = Unsafe.SizeOf<TKey>(), valueWidth = Unsafe.SizeOf<TValue>();
-        int width = keyWidth + valueWidth;
+#if NET8_0_OR_GREATER
+        if (ConcurrentDictionaryStorage<TKey, TValue>.Available && ConcurrentDictionaryTiming.Available)
+            return WritePublishedPairs(ref writer, dictionary);
+#endif
+        int keyWidth = Unsafe.SizeOf<TKey>(), width = keyWidth + Unsafe.SizeOf<TValue>();
         var items = EnumerateConcurrentDictionary(dictionary);
         int count = 0;
         try
@@ -90,14 +94,7 @@ public static partial class LuminPackCollectionAccess
                 if (capacity <= 0)
                 {
                     var pair = items.Current;
-                    writer.CheckBuffer();
-                    writer.EnsureAdditionalCapacity(keyWidth);
-                    TKey key = pair.Key;
-                    writer.Write(in key);
-                    writer.CheckBuffer();
-                    writer.EnsureAdditionalCapacity(valueWidth);
-                    TValue value = pair.Value;
-                    writer.Write(in value);
+                    WritePairAcrossLimit(ref writer, pair.Key, pair.Value);
                     count++;
                     more = items.MoveNext();
                     continue;
@@ -123,6 +120,75 @@ public static partial class LuminPackCollectionAccess
             items.Dispose();
         }
         return count;
+    }
+
+#if NET8_0_OR_GREATER
+    /// <summary>Consumes validated buckets once, holding only one pair across a capacity check.</summary>
+    /// <typeparam name="TKey">The raw key type.</typeparam>
+    /// <typeparam name="TValue">The raw value type.</typeparam>
+    /// <param name="writer">The state after the counted header.</param>
+    /// <param name="dictionary">The dictionary whose published buckets are acquired on entry.</param>
+    /// <returns>The number of pairs observed in the weakly consistent traversal.</returns>
+    private static int WritePublishedPairs<TKey, TValue>(ref LuminPackWriter writer, ConcurrentDictionary<TKey, TValue> dictionary)
+        where TKey : unmanaged where TValue : unmanaged
+    {
+        object tables = Volatile.Read(ref LuminFieldLayout.Field<object>(dictionary, ConcurrentBucketStorage<TKey, TValue>.Tables));
+        var buckets = LuminFieldLayout.Field<System.Array>(tables, ConcurrentBucketStorage<TKey, TValue>.Buckets);
+        ref byte first = ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(buckets);
+        int keyWidth = Unsafe.SizeOf<TKey>(), width = keyWidth + Unsafe.SizeOf<TValue>();
+        int room = writer.RecordRoom();
+        ref byte cursor = ref writer.Cursor;
+        int count = 0;
+        for (int index = 0; index < buckets.Length; index++)
+        {
+            ref byte slot = ref Unsafe.AddByteOffset(ref first, (nint)index * System.IntPtr.Size);
+            object? node = Volatile.Read(ref Unsafe.As<byte, object?>(ref slot));
+            while (node is not null)
+            {
+                TKey key = LuminFieldLayout.Field<TKey>(node, ConcurrentDictionaryStorage<TKey, TValue>.Key);
+                TValue value = LuminFieldLayout.Field<TValue>(node, ConcurrentDictionaryStorage<TKey, TValue>.Value);
+                object? next = ConcurrentDictionaryTiming.ReadNextBeforeYield
+                    ? Volatile.Read(ref LuminFieldLayout.Field<object?>(node, ConcurrentDictionaryStorage<TKey, TValue>.Next)) : null;
+                if (room >= width)
+                {
+                    LuminPackWriter.Write(ref cursor, key);
+                    LuminPackWriter.Write(ref Unsafe.Add(ref cursor, keyWidth), value);
+                    cursor = ref Unsafe.Add(ref cursor, width);
+                    room -= width;
+                }
+                else
+                {
+                    writer.Cursor = ref cursor;
+                    WritePairAcrossLimit(ref writer, key, value);
+                    cursor = ref writer.Cursor;
+                    room = writer.RecordRoom();
+                }
+                count++;
+                node = ConcurrentDictionaryTiming.ReadNextBeforeYield
+                    ? next : Volatile.Read(ref LuminFieldLayout.Field<object?>(node, ConcurrentDictionaryStorage<TKey, TValue>.Next));
+            }
+        }
+        writer.Cursor = ref cursor;
+        return count;
+    }
+#endif
+
+    /// <summary>Preserves the individual key and value capacity checks on a split pair.</summary>
+    /// <typeparam name="TKey">The raw key type.</typeparam>
+    /// <typeparam name="TValue">The raw value type.</typeparam>
+    /// <param name="writer">The current output state.</param>
+    /// <param name="key">The captured key.</param>
+    /// <param name="value">The value captured with the key.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void WritePairAcrossLimit<TKey, TValue>(ref LuminPackWriter writer, TKey key, TValue value)
+        where TKey : unmanaged where TValue : unmanaged
+    {
+        writer.CheckBuffer();
+        writer.EnsureAdditionalCapacity(Unsafe.SizeOf<TKey>());
+        writer.Write(in key);
+        writer.CheckBuffer();
+        writer.EnsureAdditionalCapacity(Unsafe.SizeOf<TValue>());
+        writer.Write(in value);
     }
 
     /// <summary>Writes the immutable stack in enumeration order with a local cursor within each proven output window.</summary>
