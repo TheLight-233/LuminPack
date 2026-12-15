@@ -157,6 +157,20 @@ internal static class FormatterBuiltinCapabilities
                 result.Add("CanReadJsonTimeZoneInfo");
         }
 
+        if (display == "global::System.Type" &&
+            compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCoreTypeName") is
+                { IsStatic: true, DeclaredAccessibility: Accessibility.Public } typeCache &&
+            typeCache.GetMembers("Seed").OfType<IMethodSymbol>().Any(m => Method(m, 0) && m.ReturnType.SpecialType == SpecialType.System_String) &&
+            typeCache.GetMembers("Match").OfType<IMethodSymbol>().Any(m => Method(m, 1) && SymbolEqualityComparer.Default.Equals(m.ReturnType, type)) &&
+            typeCache.GetMembers("Remember").OfType<IMethodSymbol>().Any(m => Method(m, 2) && m.ReturnsVoid &&
+                SymbolEqualityComparer.Default.Equals(m.Parameters[1].Type, type)))
+            result.Add("CoreTypeName");
+
+        static bool Method(IMethodSymbol method, int parameters) =>
+            method is { DeclaredAccessibility: Accessibility.Public, IsStatic: true, Arity: 0, RefKind: RefKind.None } &&
+            method.Parameters.Length == parameters && method.Parameters.All(p => p.RefKind == RefKind.None) &&
+            (parameters == 0 || method.Parameters[0].Type.SpecialType == SpecialType.System_String);
+
         if (display == "global::System.Numerics.BigInteger")
         {
             if (CanWriteBinaryBigInteger(compilation, type))

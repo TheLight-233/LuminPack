@@ -12,6 +12,35 @@ internal static class LuminPackTypeNameText
 #if NET8_0_OR_GREATER
     private static readonly SearchValues<char> TokenDigits = SearchValues.Create("0123456789abcdef");
 #endif
+#if NET8_0_OR_GREATER
+    [ThreadStatic]
+    private static (string Source, int Length) _previousSuffix;
+#endif
+
+    /// <summary>Locates the first qualifier, reusing an exact bounded string with a terminal suffix.</summary>
+    /// <param name="name">The immutable assembly-qualified name.</param>
+    /// <param name="start">The beginning of the matched qualifier.</param>
+    /// <param name="end">The end of the matched qualifier.</param>
+    /// <returns>Whether the ordinary compacting grammar found a qualifier.</returns>
+    internal static bool LocateQualifier(string name, out int start, out int end)
+    {
+#if NET8_0_OR_GREATER
+        if (name is not null && ReferenceEquals(name, _previousSuffix.Source))
+        {
+            start = _previousSuffix.Length;
+            end = name.Length;
+            return true;
+        }
+        if (!FindRemoval(name.AsSpan(), out start, out end))
+            return false;
+        if (name is { Length: <= 512 } && end == name.Length)
+            _previousSuffix = (name, start);
+        return true;
+#else
+        return FindRemoval(name.AsSpan(), out start, out end);
+#endif
+    }
+
     /// <summary>Copies the unchanged name fragments around every complete qualifier match.</summary>
     /// <param name="source">The complete assembly-qualified name.</param>
     /// <param name="destination">Scratch with at least the source character count.</param>
@@ -133,3 +162,74 @@ internal static class LuminPackTypeNameText
             UnicodeCategory.DecimalDigitNumber or UnicodeCategory.ConnectorPunctuation;
     }
 }
+
+#if NET8_0_OR_GREATER
+/// <summary>Retains a bounded set of canonical non-generic core library names per thread.</summary>
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+public static class LuminPackCoreTypeName
+{
+    [ThreadStatic]
+    private static (string Name, Type Value) _last;
+    [ThreadStatic]
+    private static (string Name, Type Value)[]? _recent;
+    [ThreadStatic]
+    private static int _next;
+
+    /// <summary>Offers the last name for comparison by a checked string reader.</summary>
+    /// <returns>The previous canonical name, if any.</returns>
+    public static string? Seed() => _last.Name;
+
+    /// <summary>Gets a matching core library type outside contextual reflection.</summary>
+    /// <param name="name">A name decoded by the ordinary string reader.</param>
+    /// <returns>The previously resolved type for an exact name match, or null to use ordinary resolution.</returns>
+    public static Type? Match(string name)
+    {
+        if (System.Runtime.Loader.AssemblyLoadContext.CurrentContextualReflectionContext is not null)
+            return null;
+        if (ReferenceEquals(name, _last.Name))
+            return _last.Value;
+        return Lookup(name);
+    }
+
+    /// <summary>Searches the small rotation of previously resolved framework names.</summary>
+    /// <param name="name">The complete input name.</param>
+    /// <returns>The matching type or null.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Type? Lookup(string name)
+    {
+        if (_recent is not { } entries)
+            return null;
+        foreach (var pair in entries)
+        {
+            if (pair.Name is null)
+                break;
+            if (pair.Name == name)
+            {
+                _last = pair;
+                return pair.Value;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Checks the runtime type and its exact shortened name before remembering a resolution.</summary>
+    /// <param name="name">The input supplied to the original calling assembly's name resolution.</param>
+    /// <param name="value">The resolved runtime type.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void Remember(string name, Type value)
+    {
+        if (name.Length > 256 || value.GetType() != typeof(object).GetType() || value.IsGenericType || value.HasElementType ||
+            value.IsGenericParameter || value.IsFunctionPointer || value.IsCollectible || value.Assembly != typeof(object).Assembly ||
+            System.Runtime.Loader.AssemblyLoadContext.CurrentContextualReflectionContext is not null)
+            return;
+        string? qualified = value.AssemblyQualifiedName;
+        if (qualified != null && LuminPackTypeNameText.FindRemoval(qualified.AsSpan(), out int prefix, out int end) &&
+            end == qualified.Length && name.AsSpan().SequenceEqual(qualified.AsSpan(0, prefix)))
+        {
+            var entries = _recent ??= new (string, Type)[16];
+            _last = entries[_next] = (name, value);
+            _next = (_next + 1) & (entries.Length - 1);
+        }
+    }
+}
+#endif

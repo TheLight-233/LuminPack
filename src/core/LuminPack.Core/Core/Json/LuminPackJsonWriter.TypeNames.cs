@@ -24,19 +24,19 @@ public ref partial struct LuminPackJsonWriter
     [MethodImpl(MethodImplOptions.NoInlining)]
     public void WriteTypeName<TOptions>(string fullName) where TOptions : struct, ILuminPackOptions
     {
-        if (!LuminPackTypeNameText.FindRemoval(fullName.AsSpan(), out int start, out int end))
+        if (!LuminPackTypeNameText.LocateQualifier(fullName, out int start, out int end))
         {
             Write<TOptions>(fullName);
             return; }
-        char[]? rented = null;
-        scoped Span<char> scratch;
-        if (fullName.Length <= 512)
-            scratch = stackalloc char[fullName.Length];
-        else if (end == fullName.Length)
+        if (end == fullName.Length)
         {
             WriteStringSnapshot<TOptions>(fullName.AsSpan(0, start));
             return;
         }
+        char[]? rented = null;
+        scoped Span<char> scratch;
+        if (fullName.Length <= 512)
+            scratch = stackalloc char[fullName.Length];
         else
             scratch = rented = ArrayPool<char>.Shared.Rent(fullName.Length);
         try

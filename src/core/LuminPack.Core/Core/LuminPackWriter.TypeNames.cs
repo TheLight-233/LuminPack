@@ -27,19 +27,19 @@ public ref partial struct LuminPackWriter
 #endif
     public void WriteTypeName<TOptions>(string fullName) where TOptions : struct, ILuminPackOptions
     {
-        if (!LuminPackTypeNameText.FindRemoval(fullName.AsSpan(), out int start, out int end))
+        if (!LuminPackTypeNameText.LocateQualifier(fullName, out int start, out int end))
         {
             WriteUnshortenedTypeName<TOptions>(fullName);
             return; }
-        char[]? rented = null;
-        scoped Span<char> scratch;
-        if (fullName.Length <= 512)
-            scratch = stackalloc char[fullName.Length];
-        else if (end == fullName.Length)
+        if (end == fullName.Length)
         {
             WriteTypeNameSnapshot<TOptions>(fullName.AsSpan(0, start));
             return;
         }
+        char[]? rented = null;
+        scoped Span<char> scratch;
+        if (fullName.Length <= 512)
+            scratch = stackalloc char[fullName.Length];
         else
             scratch = rented = ArrayPool<char>.Shared.Rent(fullName.Length);
         try
