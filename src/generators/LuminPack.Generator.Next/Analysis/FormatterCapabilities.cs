@@ -405,7 +405,11 @@ internal static class FormatterCapabilities
 
         if (definition == "System.Collections.Concurrent.ConcurrentBag")
         {
-            if (modern && !unity && FormatterConcurrentTraits.HasBagFreshSizing(compilation, named))
+            if (modern && !unity && FormatterConcurrentTraits.HasBagTransfer(compilation, named, write: true))
+                result.Add("BagRetainedWrite");
+            if (modern && !unity && FormatterConcurrentTraits.HasBagTransfer(compilation, named, write: false))
+                result.Add("BagStagedAppend");
+            else if (modern && !unity && FormatterConcurrentTraits.HasBagFreshSizing(compilation, named))
                 result.Add("BagFreshSizing");
             if (FormatterConcurrentTraits.HasBagSnapshot(compilation, false))
                 result.Add("BagSnapshot");

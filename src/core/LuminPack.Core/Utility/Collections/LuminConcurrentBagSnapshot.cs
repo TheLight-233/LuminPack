@@ -131,8 +131,16 @@ public static partial class LuminPackCollectionAccess
             return false;
 #if NET10_0_OR_GREATER
         if (ConcurrentBagSizing<T>.Available && bag.GetType() == typeof(ConcurrentBag<T>) &&
-            TryWriteSingleBag(ref writer, bag))
-            return true;
+            writer.RecordRoom() >= sizeof(int) && writer.Position >= 0)
+        {
+            int bytes = TryWriteSingleBag(ref writer.Cursor, writer.RecordRoom(), bag);
+            if (bytes != 0)
+            {
+                writer.Advance(bytes);
+                writer.CheckBuffer();
+                return true;
+            }
+        }
 #endif
         WriteFrozenBag(ref writer, bag, addOrder: true);
         return true;
@@ -190,12 +198,34 @@ public static partial class LuminPackCollectionAccess
     }
 
 #if NET10_0_OR_GREATER
+    /// <summary>Writes a complete raw bag root when the retained writer has an empty, sufficient window.</summary>
+    /// <typeparam name="T">The callback-free raw scalar.</typeparam>
+    /// <param name="writer">The retained destination, unchanged on failure.</param>
+    /// <param name="bag">The bag to snapshot.</param>
+    /// <returns>Whether the root has already been published.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool TryWriteRetainedBag<T>(global::LuminPack.Utility.LuminBufferWriter writer, ConcurrentBag<T> bag) where T : unmanaged
+    {
+        if (writer is null || bag is null || !ConcurrentBagSizing<T>.Available || bag.GetType() != typeof(ConcurrentBag<T>))
+            return false;
+        ref byte destination = ref writer.TryBeginFixedRoot(sizeof(int));
+        if (Unsafe.IsNullRef(ref destination))
+            return false;
+        int bytes = TryWriteSingleBag(ref destination, writer.BufferCheckLimit, bag);
+        if (bytes == 0)
+            return false;
+        writer.CompleteWrite(bytes);
+        return true;
+    }
+
     /// <summary>Writes a single contiguous local queue under the same global and queue freeze.</summary>
     /// <typeparam name="T">The callback-free raw element type.</typeparam>
-    /// <param name="writer">The destination state, unchanged on a declined layout.</param>
+    /// <param name="destination">The start of a validated output window.</param>
+    /// <param name="room">The number of bytes available without growth.</param>
     /// <param name="bag">The exact bag on a verified runtime.</param>
-    /// <returns>Whether the full snapshot was written.</returns>
-    private static bool TryWriteSingleBag<T>(ref LuminPackWriter writer, ConcurrentBag<T> bag) where T : unmanaged
+    /// <returns>The complete byte count, or zero without writing on a declined window or layout.</returns>
+    private static int TryWriteSingleBag<T>(ref byte destination, int room, ConcurrentBag<T> bag) where T : unmanaged
     {
         object gate = LuminFieldLayout.Field<object>(bag, ConcurrentBagStorage<T>.Gate);
         lock (gate)
@@ -203,43 +233,43 @@ public static partial class LuminPackCollectionAccess
             object? queue = LuminFieldLayout.Field<object?>(bag, ConcurrentBagStorage<T>.Queues);
             if (queue is null)
             {
-                writer.EnsureAdditionalCapacity(sizeof(int));
-                writer.WriteCollectionHeader(0);
-                writer.CheckBuffer();
-                return true;
+                Unsafe.WriteUnaligned(ref destination, 0);
+                return sizeof(int);
             }
             if (LuminFieldLayout.Field<object?>(queue, ConcurrentBagStorage<T>.Next) is not null)
-                return false;
+                return 0;
 
             ref bool frozen = ref LuminFieldLayout.Field<bool>(queue, ConcurrentBagStorage<T>.Frozen);
-            Monitor.Enter(queue, ref frozen);
+            if (Volatile.Read(ref frozen))
+                return 0;
+            Monitor.Enter(queue);
             try
             {
+                Volatile.Write(ref frozen, true);
                 // Only this queue's owner can start a local operation outside the monitor.
                 // A foreign owner needs the same store/load fence as the general freeze.
                 if (LuminFieldLayout.Field<int>(queue, ConcurrentBagSizing<T>.OwnerThread) != Environment.CurrentManagedThreadId)
                     Interlocked.MemoryBarrier();
                 if (Volatile.Read(ref LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.Operation)) != 0)
-                    return false;
+                    return 0;
 
                 T[] items = LuminFieldLayout.Field<T[]>(queue, ConcurrentBagStorage<T>.Array);
                 int mask = LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.Mask);
                 int head = LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.HeadIndex) & mask;
                 int count = QueueCount<T>(queue);
                 if (mask != items.Length - 1 || (items.Length & mask) != 0 || (uint)count > (uint)(items.Length - head))
-                    return false;
+                    return 0;
 
                 int bytes = checked(count * Unsafe.SizeOf<T>() + sizeof(int));
-                writer.EnsureAdditionalCapacity(bytes);
-                Unsafe.WriteUnaligned(ref writer.Cursor, count);
+                if (room < bytes)
+                    return 0;
+                Unsafe.WriteUnaligned(ref destination, count);
                 if (count != 0)
                 {
                     ref byte source = ref Unsafe.As<T, byte>(ref items[head]);
-                    LuminPackMarshal.CopyCollectionPayload(ref Unsafe.Add(ref writer.Cursor, sizeof(int)), ref source, (uint)(bytes - sizeof(int)));
+                    LuminPackMarshal.CopyCollectionPayload(ref Unsafe.Add(ref destination, sizeof(int)), ref source, (uint)(bytes - sizeof(int)));
                 }
-                writer.Advance(bytes);
-                writer.CheckBuffer();
-                return true;
+                return bytes;
             }
             finally
             {

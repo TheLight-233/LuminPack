@@ -14,12 +14,14 @@ internal static class SerializerBagOrderRegression
     {
         const string Raw = "TryWriteConcurrentBagRawInAddOrder";
         const string Lease = "RentConcurrentBagInAddOrder";
+        const string Root = "TryWriteRetainedBag";
+        const string Append = "TryAppendStagedBag";
         var parse = new CSharpParseOptions(LanguageVersion.Preview,
             preprocessorSymbols: ["NET8_0_OR_GREATER", "NET9_0_OR_GREATER", "NET10_0_OR_GREATER", "NET11_0_OR_GREATER"])
             .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
-        string[][] omissions = [[], [Raw], [Lease], [Raw, Lease], []];
+        string[][] omissions = [[], [Raw], [Lease], [Root], [Append], [Raw, Lease, Root, Append], []];
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("BagOrder" + mode,
@@ -41,8 +43,9 @@ internal static class SerializerBagOrderRegression
                 if (!generated.SequenceEqual(Sources(Create().RunGenerators(input))))
                     throw new InvalidOperationException("Stale bag order capability in " + mode);
                 string all = string.Join("\n", generated);
-                foreach (string helper in new[] { Raw, Lease })
-                    if (all.Contains("." + helper + "(", StringComparison.Ordinal) == missing.Contains(helper))
+                foreach (string helper in new[] { Raw, Lease, Root, Append })
+                    if (all.Contains("." + helper + "(", StringComparison.Ordinal) ==
+                        (missing.Contains(helper) || helper == Root && missing.Contains(Raw)))
                         throw new InvalidOperationException("Incorrect selection of " + helper + " in " + mode);
                 Assembly.Load(image.ToArray()).GetType("BagCases")!.GetMethod("Check")!.Invoke(null, null);
             }
@@ -87,6 +90,27 @@ internal static class SerializerBagOrderRegression
         {
             public static void Check()
             {
+                using var buffer = new LuminPack.Utility.LuminBufferWriter(true);
+                foreach (int size in new[] { 0, 7, 8, 31, 32, 64, 1024, 4097 })
+                {
+                    int[] numbers = Enumerable.Range(0, size).ToArray();
+                    var bag = new ConcurrentBag<int>(numbers);
+                    byte[] expected = LuminPackSerializer.Serialize(numbers);
+                    buffer.ResetWrittenCount();
+                    LuminPackSerializer.Serialize(bag, buffer);
+                    LuminPackSerializer.Serialize(bag, buffer);
+                    if (!buffer.GetSpan().SequenceEqual(expected.Concat(expected).ToArray()))
+                        throw new Exception("Bag retained root or append changed.");
+                    ConcurrentBag<int> target = null;
+                    LuminPackSerializer.Deserialize(expected, ref target);
+                    var retained = target;
+                    if (!bag.SequenceEqual(target)) throw new Exception("Bag staged read changed.");
+                    target.Add(-71);
+                    LuminPackSerializer.Deserialize(expected, ref target);
+                    if (!ReferenceEquals(retained, target) || !bag.SequenceEqual(target)) throw new Exception("Bag reuse changed.");
+                    target.Add(101);
+                    if (!target.TryTake(out int last) || last != 101) throw new Exception("Lost owner state.");
+                }
                 int[] values = { 5, -1, 3, 3, 99 };
                 string[] names = { "one", null, "", "three" };
                 foreach (bool json in new[] { false, true })

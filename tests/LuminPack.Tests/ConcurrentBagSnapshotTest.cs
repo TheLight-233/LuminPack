@@ -22,6 +22,41 @@ public sealed class ConcurrentBagSnapshotTest
         Check<Triple>();
     }
 
+#if NET10_0_OR_GREATER
+    /// <summary>Checks the first growth, a retained ring, foreign steals and declined first-item proofs.</summary>
+    [Fact]
+    public void StagedAppendPreservesCountsAndSubsequentOwnerOperations()
+    {
+        var bag = new ConcurrentBag<string?>();
+        foreach (int count in new[] { 2, 7, 8, 31, 32, 33, 63, 64, 65, 4096, 4097, 17 })
+        {
+            bag.Clear();
+            string?[] items = Enumerable.Range(0, count).Select(i => i % 9 == 5 ? null : i.ToString()).ToArray();
+            bag.Add(items[0]);
+            if (!LuminPackCollectionAccess.TryAppendStagedBag(bag, items, count))
+                for (int i = 1; i < count; i++)
+                    bag.Add(items[i]);
+            Assert.Equal(count, bag.Count);
+            Assert.Equal(items.Reverse(), bag.ToArray());
+            bag.Add("last");
+            Assert.True(bag.TryTake(out string? last));
+            Assert.Equal("last", last);
+            string? first = null;
+            var thief = new Thread(() => bag.TryTake(out first)) { IsBackground = true };
+            thief.Start();
+            Assert.True(thief.Join(TimeSpan.FromSeconds(10)));
+            Assert.Equal(items[0], first);
+            Assert.Equal(items.Skip(1).Reverse(), bag.ToArray());
+        }
+
+        bag.Clear();
+        bag.Add("first");
+        bag.Add("concurrent");
+        Assert.False(LuminPackCollectionAccess.TryAppendStagedBag(bag, new[] { "first", "second" }, 2));
+        Assert.Equal(new[] { "concurrent", "first" }, bag.ToArray());
+    }
+#endif
+
     /// <summary>Wraps several independent queues by stealing from each owner before its next push.</summary>
     [Fact]
     public void WrappedQueuesRebuildThePublicSnapshot()

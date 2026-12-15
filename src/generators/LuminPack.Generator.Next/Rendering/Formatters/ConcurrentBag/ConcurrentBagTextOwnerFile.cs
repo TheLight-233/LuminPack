@@ -28,6 +28,7 @@ internal static class ConcurrentBagTextOwnerFile
     private static void Read(EnumerableOwnerContext c)
     {
         var w = c.W;
+        bool append = c.Supports("BagStagedAppend");
         bool presize = c.Supports("BagFreshSizing");
         if (presize)
             w.Line(c.Sequence + "? fresh = null;");
@@ -39,10 +40,12 @@ internal static class ConcurrentBagTextOwnerFile
         w.Line("if (length == 0)");
         w.Indented(() => w.Line("goto operationComplete_RootRead;"));
         w.Blank();
+        if (append)
+            w.Line("var stagedBag = value;");
         c.PooledRead(() =>
         {
             w.Line("ref var first = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(pooled);");
-            ConcurrentBagOwnerFile.AddStagedItems(w, c.Memory, presize);
+            ConcurrentBagOwnerFile.AddStagedItems(w, c.Memory, presize, append);
         });
     }
 }

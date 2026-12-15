@@ -706,7 +706,9 @@ namespace System.Runtime.CompilerServices
         if (!shape.RetainedDirect)
             return BinaryBufferWrite;
         string hot;
-        if (shape.Kind is EntryKind.RootString or EntryKind.RootUri or EntryKind.RootCulture or EntryKind.LazyString)
+        if (shape.Kind == EntryKind.RawBag)
+            hot = "                if (global::LuminPack.Code.LuminPackCollectionAccess.TryWriteRetainedBag(writerBuffer, value)) return;\n";
+        else if (shape.Kind is EntryKind.RootString or EntryKind.RootUri or EntryKind.RootCulture or EntryKind.LazyString)
         {
             hot = shape.Kind switch
             {

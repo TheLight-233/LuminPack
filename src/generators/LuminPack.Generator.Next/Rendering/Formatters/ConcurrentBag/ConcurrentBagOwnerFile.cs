@@ -61,10 +61,21 @@ internal static class ConcurrentBagOwnerFile
     /// <param name="w">The generated source writer.</param>
     /// <param name="memory">The source-ready Unsafe name.</param>
     /// <param name="presize">Whether the referenced Core offers the exact sizing helper.</param>
-    internal static void AddStagedItems(CodeWriter w, string memory, bool presize)
+    /// <param name="append">Whether a stable target can receive the whole staged tail under a freeze.</param>
+    internal static void AddStagedItems(CodeWriter w, string memory, bool presize, bool append)
     {
         w.Line("int index = 0;");
-        if (presize)
+        if (append)
+        {
+            w.Line("if (length >= 8 && global::System.Object.ReferenceEquals(value, stagedBag))");
+            w.Open();
+            w.Line("value.Add(first);");
+            w.Line("if (global::LuminPack.Code.LuminPackCollectionAccess.TryAppendStagedBag(value, pooled, length))");
+            w.Indented(() => w.Line("goto operationComplete_RootRead;"));
+            w.Line("index = 1;");
+            w.Close();
+        }
+        else if (presize)
         {
             w.Line("if (length >= 64 && fresh is not null && global::System.Object.ReferenceEquals(value, fresh))");
             w.Open();
@@ -231,6 +242,7 @@ internal static class ConcurrentBagOwnerFile
                     w.Line("goto operationComplete_RootRead;");
                     w.Close();
                     w.Blank();
+                    bool append = set.FindFormatter(bag)?.Supports("BagStagedAppend") == true;
                     bool presize = set.FindFormatter(bag)?.Supports("BagFreshSizing") == true;
                     if (presize)
                         w.Line(bag + "? fresh = null;");
@@ -241,6 +253,8 @@ internal static class ConcurrentBagOwnerFile
                     w.Blank();
                     w.Line("if (length == 0)");
                     w.Indented(() => w.Line("goto operationComplete_RootRead;"));
+                    if (append)
+                        w.Line("var stagedBag = value;");
                     w.Line("var pooled = global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Rent(length);");
                     w.Line("try");
                     w.Open();
@@ -251,7 +265,7 @@ internal static class ConcurrentBagOwnerFile
                         w.Line("ref " + memory + ".As<" + scalar + ", byte>(ref first),");
                         w.Line("unchecked(length * " + memory + ".SizeOf<" + scalar + ">()));");
                     });
-                    AddStagedItems(w, memory, presize);
+                    AddStagedItems(w, memory, presize, append);
                     w.Close();
                     w.Line("finally");
                     w.Open();

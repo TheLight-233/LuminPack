@@ -178,6 +178,11 @@ internal static partial class TypeModelFactory
                     { IsSealed: true, IsGenericType: false } && FixedRootObject(nested) is { } fixedNested)
                     return new EntryShape(EntryKind.FixedObjectArray, fixedNested.Readable);
             }
+            if (HasRetainedDirectWrite && member is SpecialMember { Formatter: { Arguments.Length: 1 } formatter } &&
+                formatter.Supports("BagRetainedWrite") && formatter.Supports("BagRawWrite") &&
+                type is INamedTypeSymbol { TypeArguments.Length: 1 } bag && IsKnownScalar(bag.TypeArguments[0]) &&
+                formatter.Arguments[0] is { RawCollection: true, Layout: null })
+                return new EntryShape(EntryKind.RawBag);
             if (HasRetainedDirectWrite && type is INamedTypeSymbol { TypeArguments.Length: 1 } list &&
                 IsFrameworkCollection(list, "System.Collections.Generic.List`1") && IsKnownScalar(list.TypeArguments[0]))
                 return new EntryShape(EntryKind.RawList, FormatterName(list.TypeArguments[0]));

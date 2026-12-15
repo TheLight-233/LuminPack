@@ -743,6 +743,41 @@ internal static class FormatterConcurrentTraits
                 method.Parameters[2].Type.SpecialType == SpecialType.System_Int32);
     }
 
+    /// <summary>Identifies the exact API for copying a staged tail or writing into a retained root.</summary>
+    /// <param name="compilation">The project's framework and Core references.</param>
+    /// <param name="bag">The concrete bag type.</param>
+    /// <param name="write">Whether to check the retained writer instead of the staged reader.</param>
+    /// <returns>Whether the requested operation can be called for this bag.</returns>
+    internal static bool HasBagTransfer(Compilation compilation, INamedTypeSymbol bag, bool write)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
+        var buffer = write ? compilation.GetTypeByMetadataName("LuminPack.Utility.LuminBufferWriter") : null;
+        if (owner is not { IsStatic: true, DeclaredAccessibility: Accessibility.Public })
+            return false;
+        foreach (var method in owner.GetMembers(write ? "TryWriteRetainedBag" : "TryAppendStagedBag").OfType<IMethodSymbol>())
+        {
+            if (!method.IsStatic || method.Arity != 1 || method.DeclaredAccessibility != Accessibility.Public ||
+                method.ReturnType.SpecialType != SpecialType.System_Boolean || method.ReturnsByRef || method.ReturnsByRefReadonly ||
+                method.Parameters.Length != (write ? 2 : 3) || method.Parameters.Any(parameter => parameter.RefKind != RefKind.None))
+                continue;
+            var element = method.TypeParameters[0];
+            if (!element.ConstraintTypes.IsEmpty || element.HasReferenceTypeConstraint || element.HasNotNullConstraint ||
+                !SymbolEqualityComparer.Default.Equals(method.Parameters[write ? 1 : 0].Type, bag.OriginalDefinition.Construct(element)))
+                continue;
+            if (write)
+            {
+                if (element.HasUnmanagedTypeConstraint && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, buffer))
+                    return true;
+            }
+            else if (!element.HasValueTypeConstraint && !element.HasConstructorConstraint &&
+                method.Parameters[1].Type is IArrayTypeSymbol { IsSZArray: true } array &&
+                SymbolEqualityComparer.Default.Equals(array.ElementType, element) &&
+                method.Parameters[2].Type.SpecialType == SpecialType.System_Int32)
+                return true;
+        }
+        return false;
+    }
+
     /// <summary>Checks the optional initial work-queue sizing operation.</summary>
     /// <param name="compilation">The consumer's Core and framework references.</param>
     /// <param name="bag">The exact framework bag definition.</param>

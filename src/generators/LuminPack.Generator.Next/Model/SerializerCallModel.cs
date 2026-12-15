@@ -176,6 +176,9 @@ internal enum EntryKind
 
     /// <summary>An exact integer priority queue with an optional packed allocating writer.</summary>
     PackedPriorityQueue,
+
+    /// <summary>A callback-free raw bag eligible for a retained binary destination.</summary>
+    RawBag,
 }
 
 /// <summary>The write and read forms of a closed binary entry.</summary>
