@@ -16,15 +16,17 @@ internal static class SerializerQueueObservationRegression
             .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
-        var without = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "TryWriteConcurrentQueueItems"));
+        string[] operations = ["TryWriteConcurrentQueueItems", "TryBeginPriorityStringRefill", "PriorityStringRefill`1.Enqueue", "PriorityStringRefill`1.Finish"];
+        var variants = operations.Select(name => MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, name))).ToArray();
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("QueueObservation" + mode,
                 [CSharpSyntaxTree.ParseText(Source.Replace("MODE", mode, StringComparison.Ordinal), parse, "Observed.cs")],
                 references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
             GeneratorDriver driver = Create();
-            foreach (var input in new[] { current, current.ReplaceReference(original, without), current })
+            for (int missing = -1; missing <= variants.Length; missing++)
             {
+                var input = (uint)missing < (uint)variants.Length ? current.ReplaceReference(original, variants[missing]) : current;
                 driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
                 using var image = new MemoryStream();
                 var emit = output.Emit(image);
@@ -36,7 +38,9 @@ internal static class SerializerQueueObservationRegression
                 if (!generated.SequenceEqual(Sources(Create().RunGenerators(input))))
                     throw new InvalidOperationException("Stale queue observation capability in " + mode);
                 string all = string.Join("\n", generated);
-                bool expected = input == current;
+                bool expected = missing != 0;
+                if (all.Contains(".TryBeginPriorityStringRefill(", StringComparison.Ordinal) != (missing == 0 || input == current))
+                    throw new InvalidOperationException("Unexpected priority queue refill after changing helper " + missing + " in " + mode);
                 if (all.Contains(".TryWriteConcurrentQueueItems(ref operationState,", StringComparison.Ordinal) != expected ||
                     !all.Contains(".Write(ref writer, value.Numbers)", StringComparison.Ordinal) ||
                     !all.Contains("foreach (var item in value)", StringComparison.Ordinal) ||
@@ -73,6 +77,14 @@ internal static class SerializerQueueObservationRegression
 
         public static class Calls
         {
+            public static void Heap(byte[] data, string json, ref System.Collections.Generic.PriorityQueue<string, int> queue,
+                ref System.Collections.ObjectModel.ReadOnlyDictionary<string, string> words)
+            {
+                LuminPackSerializer.Deserialize(data, ref queue);
+                LuminPackSerializer.DeserializeJson(json, ref queue);
+                LuminPackSerializer.DeserializeJson(json, ref words);
+            }
+
             public static void Check(Queues value)
             {
                 LuminPackSerializer.Serialize(value.Numbers);

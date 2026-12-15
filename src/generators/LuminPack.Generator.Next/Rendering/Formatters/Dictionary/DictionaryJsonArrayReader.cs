@@ -15,8 +15,9 @@ internal static class DictionaryJsonArrayReader
     /// <param name="store">The statement committing this pair.</param>
     /// <param name="seedValue">An optional seed applied only when a value token is present.</param>
     /// <param name="beforeStore">An optional emitter preparing storage for this pair.</param>
+    /// <param name="seedKey">An optional seed applied only when an entry key is present.</param>
     internal static void Emit(CodeWriter w, string keyOwner, string valueOwner, string key, string value, string jsonReader,
-        string store, string? seedValue = null, System.Action<CodeWriter>? beforeStore = null)
+        string store, string? seedValue = null, System.Action<CodeWriter>? beforeStore = null, string? seedKey = null)
     {
         w.Line("while (reader.Read<TLuminProfile>())");
         w.Open();
@@ -34,6 +35,8 @@ internal static class DictionaryJsonArrayReader
         w.Line(value + " itemValue = default !;");
         w.Line("if (reader.Read<TLuminProfile>() && reader.CurrentTokenType != " + jsonReader + ".JsonTokenType.ArrayEnd)");
         w.Open();
+        if (seedKey != null)
+            w.Line(seedKey);
         w.Line(keyOwner + ".Read<TLuminProfile>(ref reader, ref key);");
         w.Line("if (reader.Read<TLuminProfile>() && reader.CurrentTokenType != " + jsonReader + ".JsonTokenType.ArrayEnd)");
         w.Open();

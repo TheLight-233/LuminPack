@@ -43,6 +43,44 @@ internal static class ReadOnlyDictionaryOwnerFile
     internal static string Concrete(DictionaryOwnerFact fact) =>
         "global::System.Collections.Generic.Dictionary<" + fact.Key + ", " + fact.Value + ">";
 
+    /// <summary>Seeds immutable strings from an exact backing while constructing an independent JSON dictionary.</summary>
+    /// <param name="c">The scalar dictionary owner.</param>
+    /// <param name="keyOwner">The key reader.</param>
+    /// <param name="valueOwner">The value reader.</param>
+    /// <param name="reader">The JSON reader type spelling.</param>
+    internal static void ReadJsonStrings(PairedDictionaryContext c, string keyOwner, string valueOwner, string reader)
+    {
+        var w = c.W;
+        bool properties = c.Key == "string";
+        const string access = "global::LuminPack.Code.LuminPackCollectionAccess.";
+        const string generic = "global::System.Collections.Generic.";
+        w.Line("if (value is not null && reader.CurrentTokenType == " + reader + ".JsonTokenType." +
+            (properties ? "ObjectStart" : "ArrayStart") + " &&");
+        w.Line("    " + reader + ".CanStageCollection<TLuminProfile>(includeTokens: true) &&");
+        w.Line("    " + access + "GetReadOnlyDictionaryStorage(value) is { Count: >= 8 and <= 4096 } previous &&");
+        w.Line("    global::System.Object.ReferenceEquals(previous.Comparer, " + generic + "EqualityComparer<" + c.Key + ">.Default))");
+        w.Open();
+        w.Line("var slots = previous.GetEnumerator();");
+        w.Line("var result = new " + generic + "Dictionary<" + c.Key + ", " + c.Value + ">();");
+        const string add = "result.Add(key!, itemValue);";
+        if (properties)
+            DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, c.Value, reader, add,
+                seedKey: "slots.MoveNext() ? slots.Current.Key : default!",
+                seedValue: c.Value == "string" ? "if (result.Count < previous.Count) itemValue = slots.Current.Value;" : null,
+                beforeStore: output => output.Line("if (result.Count == 0 && global::System.Object.ReferenceEquals(key, slots.Current.Key)) result.EnsureCapacity(previous.Count);"));
+        else
+        {
+            w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
+            DictionaryJsonArrayReader.Emit(w, keyOwner, valueOwner, c.Key, c.Value, reader, add,
+                seedValue: "if (slots.MoveNext()) itemValue = slots.Current.Value;",
+                beforeStore: output => output.Line("if (result.Count == 0 && " + generic + "EqualityComparer<" + c.Key +
+                    ">.Default.Equals(key, slots.Current.Key)) result.EnsureCapacity(previous.Count);"));
+        }
+        w.Line("value = new " + c.Dictionary + "(result);");
+        w.Line("return;");
+        w.Close();
+    }
+
     /// <summary>Handles read for <c>ReadOnlyDictionaryOwnerFile</c>.</summary>
     /// <param name="c">The case or formatter context in scope.</param>
     private static void Read(PairedDictionaryContext c)

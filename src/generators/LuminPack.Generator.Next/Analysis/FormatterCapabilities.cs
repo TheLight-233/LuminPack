@@ -136,11 +136,21 @@ internal static class FormatterCapabilities
             FormatterRuntimeTraits.HasReadOnlyStringDictionaryStorage(compilation, named) &&
             FormatterConcurrentTraits.HasBinaryTextPairWriter(compilation))
             result.Add("ReadOnlyStringDictionaryStorage");
+        if (definition == "System.Collections.ObjectModel.ReadOnlyDictionary" && modern && !unity &&
+            named.TypeArguments.Any(type => type.SpecialType == SpecialType.System_String) &&
+            named.TypeArguments.All(type => type.SpecialType == SpecialType.System_String ||
+                type.TypeKind != TypeKind.Enum && RawCallbackFreeSetElement(type)))
+            result.Add("ReadOnlyJsonStrings");
         if (definition == "System.Collections.Generic.PriorityQueue" && FormatterOrderedCollectionTraits.HasPriorityTraversal(compilation, named))
         {
             result.Add("PriorityQueueTraversal");
             if (named.TypeArguments[0].SpecialType == SpecialType.System_String && named.TypeArguments[1].SpecialType == SpecialType.System_Int32)
                 result.Add("PriorityQueueStringReuse");
+            if (modern && !unity && named.TypeArguments[0].SpecialType == SpecialType.System_String &&
+                named.TypeArguments[1].SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or
+                    SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_Single or SpecialType.System_Double &&
+                FormatterOrderedCollectionTraits.HasPriorityStringRefill(compilation, named))
+                result.Add("PriorityStringSlots");
             if (FormatterOrderedCollectionTraits.HasPriorityReader(compilation, named))
                 result.Add("ReadPriorityQueueStorage");
             if (FormatterOrderedCollectionTraits.HasPriorityWriter(compilation, named))

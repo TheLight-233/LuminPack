@@ -1182,6 +1182,10 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Close();
                         w.Blank();
                     }
+                    if (context.UsesRawOrStringEntries && context.Supports("PriorityStringSlots") && key == "string")
+                        PriorityQueueOwnerFile.ReadExistingJsonStrings(context, keyOwner, valueOwner, jsonReader);
+                    if (context.UsesRawOrStringEntries && context.ReadOnlyDictionaryRefill && context.Supports("ReadOnlyJsonStrings"))
+                        ReadOnlyDictionaryOwnerFile.ReadJsonStrings(context, keyOwner, valueOwner, jsonReader);
                     if (context.UsesRawOrStringEntries && context.Supports("JsonSortedConstruction"))
                         SortedDictionaryOwnerFile.ReadFreshJson(context, keyOwner, valueOwner, jsonReader);
                     if (context.Supports("JsonImmutableMap"))

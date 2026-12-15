@@ -122,6 +122,88 @@ public static partial class LuminPackCollectionAccess
     private static bool IsPackedPriorityInteger<T>() => typeof(T) == typeof(int) || typeof(T) == typeof(uint) ||
         typeof(T) == typeof(long) || typeof(T) == typeof(ulong);
 
+    /// <summary>Starts a string refill of an exact numeric heap without copying its old element array.</summary>
+    /// <typeparam name="TPriority">A supported intrinsic priority type.</typeparam>
+    /// <param name="queue">The existing non-null destination.</param>
+    /// <param name="refill">The active refill to finish even if an item fails to decode.</param>
+    /// <returns>Whether the checked heap has been logically cleared for the incoming entries.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static bool TryBeginPriorityStringRefill<TPriority>(PriorityQueue<string, TPriority> queue,
+        out PriorityStringRefill<TPriority> refill)
+    {
+        if (IntPtr.Size == 8 && queue.Count >= 8 && queue.GetType() == typeof(PriorityQueue<string, TPriority>) &&
+            (typeof(TPriority) == typeof(int) || typeof(TPriority) == typeof(long) ||
+             typeof(TPriority) == typeof(uint) || typeof(TPriority) == typeof(ulong) ||
+             typeof(TPriority) == typeof(float) || typeof(TPriority) == typeof(double)) &&
+            ReferenceEquals(queue.Comparer, Comparer<TPriority>.Default) && PriorityQueueTraversal.Available &&
+            PriorityQueueParents.Available && TryGetPriorityQueueNodes(queue, out var nodes, out int count))
+        {
+            refill = new PriorityStringRefill<TPriority>(queue, nodes!, count);
+            return true;
+        }
+        refill = default;
+        return false;
+    }
+
+    /// <summary>Reads only the unconsumed suffix of an exact string heap and publishes each completed pair in order.</summary>
+    /// <typeparam name="TPriority">The verified numeric priority.</typeparam>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public readonly ref struct PriorityStringRefill<TPriority>
+    {
+        private readonly PriorityQueue<string, TPriority> _queue;
+        private readonly (string Element, TPriority Priority)[] _nodes;
+        private readonly int _count;
+        private readonly int _version;
+
+        /// <summary>Performs the destination clear while keeping old strings for the duration of the read.</summary>
+        /// <param name="queue">The validated queue.</param>
+        /// <param name="nodes">Its active heap array.</param>
+        /// <param name="count">The original number of entries.</param>
+        internal PriorityStringRefill(PriorityQueue<string, TPriority> queue, (string, TPriority)[] nodes, int count)
+        {
+            _queue = queue;
+            _nodes = nodes;
+            _count = count;
+            LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.PriorityQueueLayout.Size) = 0;
+            ref int version = ref LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.PriorityQueueLayout.Version);
+            version = unchecked(version + 1);
+            _version = version;
+        }
+
+        /// <summary>Gets the prior string at the next insertion index, if present.</summary>
+        public string? Next => _queue.Count < _count ? _nodes[_queue.Count].Element : null;
+
+        /// <summary>Appends an accepted child directly or delegates to the framework for promotion and growth.</summary>
+        /// <param name="element">The checked incoming string.</param>
+        /// <param name="priority">The decoded numeric priority.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Enqueue(string element, TPriority priority)
+        {
+            int index = _queue.Count;
+            if (index < _count)
+            {
+                CheckPriorityQueueTraversalVersion(_queue, unchecked(_version + index));
+                // An ordinary enqueue can only promote through ancestors in the already filled prefix.
+                if (index == 0 || Comparer<TPriority>.Default.Compare(priority, _nodes[(index - 1) >> 2].Priority) >= 0)
+                {
+                    _nodes[index] = (element, priority);
+                    LuminFieldLayout.Field<int>(_queue, LuminCollectionLayouts.PriorityQueueLayout.Size) = index + 1;
+                    LuminFieldLayout.Field<int>(_queue, LuminCollectionLayouts.PriorityQueueLayout.Version) = unchecked(_version + index + 1);
+                    return;
+                }
+            }
+            _queue.Enqueue(element, priority);
+        }
+
+        /// <summary>Releases unread string references on shorter input and exceptional exits.</summary>
+        public void Finish()
+        {
+            int count = _queue.Count;
+            if (count < _count)
+                Array.Clear(_nodes, count, _count - count);
+        }
+    }
+
     /// <summary>Fills a default-comparer heap directly while each pair already belongs in the next heap slot.</summary>
     /// <typeparam name="TElement">The reference-free element.</typeparam>
     /// <typeparam name="TPriority">The callback-free priority.</typeparam>
@@ -265,9 +347,13 @@ public static partial class LuminPackCollectionAccess
             try
             {
                 var queue = new PriorityQueue<int, int>(8);
+                if (LuminCollectionLayouts.PriorityQueueLayout.Version < 0)
+                    return false;
+                int version = LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.PriorityQueueLayout.Version);
                 foreach (int priority in new[] { 0, 4, 4, 4, 4, 1, 1, 4 })
                     queue.Enqueue(queue.Count, priority);
-                if (!TryGetPriorityQueueNodes(queue, out var nodes, out int count) || count != 8)
+                if (LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.PriorityQueueLayout.Version) != unchecked(version + 8) ||
+                    !TryGetPriorityQueueNodes(queue, out var nodes, out int count) || count != 8)
                     return false;
                 return nodes![1].Element == 5 && nodes[2].Element == 2 && nodes[4].Element == 4 &&
                     nodes[5].Element == 1 && nodes[6].Element == 6 && nodes[7].Element == 7;

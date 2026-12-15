@@ -164,11 +164,75 @@ internal static class PriorityQueueOwnerFile
         w.Close();
     }
 
+    /// <summary>Reuses checked JSON strings while preserving the original per-pair queue mutations.</summary>
+    /// <param name="c">The scalar priority queue owner.</param>
+    /// <param name="keyOwner">The element reader.</param>
+    /// <param name="valueOwner">The priority reader.</param>
+    /// <param name="reader">The JSON reader type spelling.</param>
+    internal static void ReadExistingJsonStrings(PairedDictionaryContext c, string keyOwner, string valueOwner, string reader)
+    {
+        var w = c.W;
+        const string access = "global::LuminPack.Code.LuminPackCollectionAccess.";
+        w.Line("if (value is { Count: >= 8 } && " + reader + ".CanStageCollection<TLuminProfile>(includeTokens: true) &&");
+        w.Line("    TryRefillJson(ref reader, value))");
+        w.Indented(() => w.Line("return;"));
+        w.Line(w.MethodImpl("NoInlining"));
+        w.Line("static bool TryRefillJson(scoped ref " + reader + " reader, " + c.Dictionary + " value)");
+        w.Open();
+        w.Line("if (!" + access + "TryBeginPriorityStringRefill(value, out var refill))");
+        w.Indented(() => w.Line("return false;"));
+        w.Line("try");
+        w.Open();
+        w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
+        w.Line("bool seed = true;");
+        DictionaryJsonArrayReader.Emit(w, keyOwner, valueOwner, c.Key, c.Value, reader, "refill.Enqueue(key!, itemValue);",
+            beforeStore: output => output.Line("if (value.Count == 0) seed = global::System.Object.ReferenceEquals(key, refill.Next);"),
+            seedKey: "if (seed) key = refill.Next!;");
+        w.Close();
+        w.Line("finally");
+        w.Open();
+        w.Line("refill.Finish();");
+        w.Close();
+        w.Line("return true;");
+        w.Close();
+    }
+
+    /// <summary>Prepares a built-in string heap before the ordinary create or clear.</summary>
+    /// <param name="c">The priority queue formatter context.</param>
+    private static void RefillStrings(PairedDictionaryContext c)
+    {
+        var w = c.W;
+        const string profile = "typeof(TLuminProfile) == typeof(global::LuminPack.Option.";
+        w.Line("if (value is not null && length >= 8 && (" + profile + "LuminPackUtf16LengthOptions) ||");
+        w.Line("    " + profile + "LuminPackDefaultOptions) || " + profile + "LuminPackUtf8LengthOptions)) &&");
+        w.Line("    global::LuminPack.Code.LuminPackCollectionAccess.TryBeginPriorityStringRefill(value, out var refill))");
+        w.Open();
+        w.Line("try");
+        w.Open();
+        w.Line("for (int index = 0; index < length; index++)");
+        w.Open();
+        w.Line("string element = refill.Next!;");
+        w.Line(c.Value + " priority = default!;");
+        c.ReadMember(c.Key, "element");
+        c.ReadMember(c.Value, "priority", readInt32: true);
+        w.Line("refill.Enqueue(element!, priority);");
+        w.Close();
+        w.Close();
+        w.Line("finally");
+        w.Open();
+        w.Line("refill.Finish();");
+        w.Close();
+        w.Line("goto operationComplete_RootRead;");
+        w.Close();
+    }
+
     /// <summary>Handles read for <c>PriorityQueueOwnerFile</c>.</summary>
     /// <param name="c">The case or formatter context in scope.</param>
     private static void Read(PairedDictionaryContext c)
     {
         var w = c.W;
+        if (c.UsesRawOrStringEntries && c.Key == "string" && c.Supports("PriorityStringSlots"))
+            RefillStrings(c);
         bool seedStrings = c.Key == "string" && c.Supports("PriorityQueueStringReuse");
         w.Line("if (value is null)");
         w.Indented(() => w.Line("value = new " + c.Dictionary + "(length);"));

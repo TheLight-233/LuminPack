@@ -34,6 +34,8 @@ LuminPackSerializer.Deserialize(nextPayload, ref target);   // 仍然是同一�
 | 序列接口（`IEnumerable<T>`、`ICollection<T>`、`IList<T>`、`IReadOnlyList<T>`、`IReadOnlyCollection<T>`） | 元素为字符串、标量或普通对象时，复用背后的精确 `List<T>` 或 `T[]`。 |
 | `IDictionary<K,V>`、`IReadOnlyDictionary<K,V>` | 复用背后的精确 `Dictionary<K,V>`。 |
 | `HashSet<T>`、`ISet<T>`、`IReadOnlySet<T>` | Next 二进制读取可原位回填使用默认比较器的精确 `HashSet<T>`，只在必要时扩容。自定义比较器或派生类型走原有替换路径。内置定长前缀配置下，紧凑字符串集合可保留相同前缀。JSON 仍会给集合接口独立的结果，具体集合原位更新。 |
+| JSON `ReadOnlyDictionary<K,V>` | 成功读取非空对象时始终创建新的包装器和字典。Next 可从已有的精确类型字典复用内容相同的字符串，原后备字典保持不变。 |
+| `PriorityQueue<string, TPriority>` | 使用默认数值比较器的受支持堆可按堆的枚举顺序复用相同位置的字符串。元素和优先级全部读取成功后才入队。即使读取失败，也会释放未读槽位的引用。 |
 | `ConcurrentQueue<T>` | 使用 Next 时，队列先通过框架出队操作清空再重新填充，从而复用最后一个段，而不是重新分配整条增长链。 |
 | `ConcurrentQueue<string>`、`ConcurrentBag<string>` | Next 使用内置定长前缀配置时可保留有限前缀内相等的字符串，已有快照内容不变。队列读取和 Bag 的 JSON 读取失败时可留下成功前缀。二进制 Bag 清空后若字符串解码失败则保持空集合。 |
 | `ConcurrentDictionary<K,V>` | Next 可按枚举顺序匹配数量相同的二进制记录，并按键复用对象。在 .NET 9 及以后，对于超过 64 项、使用默认或序数比较器的精确字符串键字典，固定 UTF-16 长度记录和内置配置的 JSON 对象还可按键匹配原始标量或字符串。完全匹配时保留原表，发生变化时保留字典实例及比较器。批量发布前，并发读取者可能仍看到旧表。 |

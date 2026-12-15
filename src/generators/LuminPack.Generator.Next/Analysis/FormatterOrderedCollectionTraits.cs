@@ -133,6 +133,39 @@ internal static class FormatterOrderedCollectionTraits
                 method.Parameters[2].Type.SpecialType == SpecialType.System_Int32)) == true;
     }
 
+    /// <summary>Checks the complete typed contract for a string heap refill.</summary>
+    /// <param name="compilation">The actual runtime metadata.</param>
+    /// <param name="collection">The priority queue declaration.</param>
+    /// <returns>Whether every generated operation is available.</returns>
+    internal static bool HasPriorityStringRefill(Compilation compilation, INamedTypeSymbol collection)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
+        var handle = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess+PriorityStringRefill`1");
+        if (owner is not { DeclaredAccessibility: Accessibility.Public, IsStatic: true } ||
+            handle is not { IsRefLikeType: true, DeclaredAccessibility: Accessibility.Public } || !Open(handle.TypeParameters[0]))
+            return false;
+        var text = compilation.GetSpecialType(SpecialType.System_String);
+        return owner.GetMembers("TryBeginPriorityStringRefill").OfType<IMethodSymbol>().Any(m =>
+                m is { DeclaredAccessibility: Accessibility.Public, IsStatic: true, Arity: 1, RefKind: RefKind.None,
+                    ReturnType.SpecialType: SpecialType.System_Boolean, Parameters.Length: 2 } && Open(m.TypeParameters[0]) &&
+                m.Parameters[0].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(m.Parameters[0].Type,
+                    collection.OriginalDefinition.Construct(text, m.TypeParameters[0])) &&
+                m.Parameters[1].RefKind == RefKind.Out && SymbolEqualityComparer.Default.Equals(m.Parameters[1].Type, handle.Construct(m.TypeParameters[0]))) &&
+            handle.GetMembers("Next").OfType<IPropertySymbol>().Any(p => p is { IsStatic: false, Parameters.Length: 0,
+                GetMethod.DeclaredAccessibility: Accessibility.Public, Type.SpecialType: SpecialType.System_String }) &&
+            handle.GetMembers("Enqueue").OfType<IMethodSymbol>().Any(m => Mutator(m, 2) &&
+                m.Parameters[0].Type.SpecialType == SpecialType.System_String &&
+                SymbolEqualityComparer.Default.Equals(m.Parameters[1].Type, handle.TypeParameters[0])) &&
+            handle.GetMembers("Finish").OfType<IMethodSymbol>().Any(m => Mutator(m, 0));
+
+        static bool Mutator(IMethodSymbol method, int length) =>
+            method is { DeclaredAccessibility: Accessibility.Public, IsStatic: false, ReturnsVoid: true, Arity: 0 } &&
+            method.Parameters.Length == length && method.Parameters.All(p => p.RefKind == RefKind.None);
+
+        static bool Open(ITypeParameterSymbol type) => type.ConstraintTypes.IsEmpty && !type.HasUnmanagedTypeConstraint &&
+            !type.HasValueTypeConstraint && !type.HasReferenceTypeConstraint && !type.HasConstructorConstraint && !type.HasNotNullConstraint;
+    }
+
     /// <summary>Checks the checked heap-span and version operations against the actual framework tuple.</summary>
     /// <param name="compilation">The consuming compilation.</param>
     /// <param name="collection">The closed priority queue.</param>
