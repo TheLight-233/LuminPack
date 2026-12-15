@@ -579,7 +579,7 @@ namespace LuminPack.Core
         /// <param name="first">The first string field.</param>
         /// <param name="second">The second string field.</param>
         [EditorBrowsable(EditorBrowsableState.Never)]
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void ReadStringPair<TOptions>(scoped ref string? first, scoped ref string? second)
             where TOptions : struct, ILuminPackOptions => default(TOptions).ReadPair(ref this, ref first, ref second);
 
@@ -592,18 +592,20 @@ namespace LuminPack.Core
 #if NET8_0_OR_GREATER
             if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8)
             {
-                const int pairCapacity = 2 * (sizeof(int) + 16);
+                // A variable first payload may precede a short second field. Keep room for the entire second
+                // short record before advancing or publishing the first, even when the first exceeds 16 bytes.
+                const int overhead = 2 * sizeof(int) + 16;
                 nint available = Unsafe.ByteOffset(ref Cursor, ref _end);
-                if (unchecked((nuint)(available - pairCapacity)) <= int.MaxValue - pairCapacity)
+                if (available >= overhead && available <= _buffer.Length)
                 {
                     int firstHeader = Read<int>(ref Current);
-                    if (IsShortLatin1Header(firstHeader))
+                    if (firstHeader > 1 && (firstHeader & 1) != 0 && (firstHeader >> 1) <= available - overhead)
                     {
-                        ReadProvenShortString(firstHeader, ref first);
+                        ReadProvenLatin1String(firstHeader, ref first, false);
                         int secondHeader = Read<int>(ref Current);
                         if (IsShortLatin1Header(secondHeader))
                         {
-                            ReadProvenShortString(secondHeader, ref second);
+                            ReadProvenLatin1String(secondHeader, ref second, true);
                             return;
                         }
                         ReadStringPairTail<LuminPackUtf16LengthOptions>(ref second);
@@ -635,17 +637,20 @@ namespace LuminPack.Core
             where TOptions : struct, ILuminPackOptions => Read<TOptions>(ref slot);
 
 #if NET8_0_OR_GREATER
-        /// <summary>Publishes one short Latin-1 payload whose complete byte range has been checked.</summary>
-        /// <param name="header">The validated short Latin-1 header.</param>
+        /// <summary>Publishes one Latin-1 payload whose complete byte range has been checked.</summary>
+        /// <param name="header">The validated Latin-1 header.</param>
         /// <param name="slot">The destination and optional retained string.</param>
+        /// <param name="shortPayload">Whether the header already proves a payload of four to sixteen bytes.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void ReadProvenShortString(int header, scoped ref string? slot)
+        private void ReadProvenLatin1String(int header, scoped ref string? slot, bool shortPayload)
         {
             int length = header >> 1;
             ref byte payload = ref Unsafe.Add(ref Current, sizeof(int));
             AdvanceValidated(sizeof(int) + length);
             string? current = slot;
-            string decoded = StringSerializer.ReadShortLatin1Payload(ref payload, length, current);
+            string decoded = shortPayload
+                ? StringSerializer.ReadShortLatin1Payload(ref payload, length, current)
+                : StringSerializer.ReadLatin1Payload(ref payload, length, current);
             if (!ReferenceEquals(current, decoded))
                 slot = decoded;
         }
@@ -674,7 +679,7 @@ namespace LuminPack.Core
                 !strings.IsEmpty)
             {
                 nint available = Unsafe.ByteOffset(ref Cursor, ref _end);
-                if (unchecked((nuint)(available - sizeof(int))) <= int.MaxValue - sizeof(int))
+                if (available >= sizeof(int) && available <= _buffer.Length)
                 {
                     int header = Read<int>(ref Current);
                     if (IsShortLatin1Header(header))
@@ -773,30 +778,33 @@ namespace LuminPack.Core
         internal string? ReadUtf16LengthString(string? current)
         {
 #if NET8_0_OR_GREATER
-            // Complete nonempty records validate before comparison or allocation. Equal candidates retain
-            // their immutable storage; null, empty and malformed records keep the shared reader's failures.
+            // Check both ends before the first load. Keep the measured window through the payload check.
             nint available = Unsafe.ByteOffset(ref Cursor, ref _end);
-            if (unchecked((nuint)(available - sizeof(int))) <= int.MaxValue - sizeof(int))
+            if (available < sizeof(int) || available > _buffer.Length)
+                LuminPackExceptionHelper.ThrowSpanOutOfRange(sizeof(int));
+            int header = LuminPackReader.Read<int>(ref Current);
+            if (header > 1)
             {
-                int header = LuminPackReader.Read<int>(ref Current);
-                if (header > 1)
+                ref byte text = ref Unsafe.Add(ref Current, sizeof(int));
+                if ((header & 1) != 0)
                 {
-                    ref byte text = ref Unsafe.Add(ref Current, sizeof(int));
-                    if ((header & 1) == 0)
-                    {
-                        AdvanceInStringWindow(unchecked(sizeof(int) + header), (uint)available);
-                        return StringSerializer.ReadUtf16Payload(ref text, header, current);
-                    }
-
                     int length = header >> 1;
                     AdvanceInStringWindow(sizeof(int) + length, (uint)available);
                     return StringSerializer.ReadLatin1Payload(ref text, length, current);
                 }
+
+                AdvanceInStringWindow(unchecked(sizeof(int) + header), (uint)available);
+                return StringSerializer.ReadUtf16Payload(ref text, header, current);
             }
-#endif
+            if (header < LuminPackCode.NullCollection)
+                LuminPackExceptionHelper.ThrowInvalidStringLength(header);
+            AdvanceValidated(sizeof(int));
+            return header == LuminPackCode.NullCollection ? null : string.Empty;
+#else
             string? value = StringSerializer.ReadUtf16Record(ref Current, RemainingWindowBytes, current, out int bytes);
             Advance(bytes);
             return value;
+#endif
         }
 
         /// <summary>Reads one Utf8Length string record with the existing reuse and validation boundaries.</summary>

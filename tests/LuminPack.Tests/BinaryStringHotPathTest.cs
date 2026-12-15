@@ -11,6 +11,94 @@ namespace LuminPackUnitTest;
 /// <summary>Provides binary string hot path test functionality.</summary>
 public partial class BinaryStringHotPathTest
 {
+    /// <summary>Checks complete reserved records, including a wide last code unit after a compact prefix.</summary>
+    [Fact]
+    public void ReservedLengthRecordsKeepExactWireAndReuse()
+    {
+        foreach (int length in Enumerable.Range(0, 70).Concat(new[] { 95, 96, 97, 127, 128, 129, 257 }))
+        foreach (string? text in new[] { null, new string('\u00ff', length), new string('x', length) + '\u4e2d', "\ud800" + new string('x', length) })
+        {
+            bool compact = text is { Length: > 0 } && text.All(c => c <= 255);
+            int header = text == null ? -1 : text.Length * 2 + (compact ? 1 : 0);
+            byte[] payload = text == null ? [] : compact ? Encoding.Latin1.GetBytes(text) : MemoryMarshal.AsBytes(text.AsSpan()).ToArray();
+            byte[] bytes = Enumerable.Repeat((byte)0xCC, LuminPackWriter.Utf16RecordBound(text) + 2).ToArray();
+            int written = LuminPackWriter.WriteReservedUtf16Record(ref bytes[1], text);
+            Assert.Equal(sizeof(int) + payload.Length, written);
+            Assert.Equal(header, BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(1)));
+            Assert.Equal(payload, bytes.AsSpan(1 + sizeof(int), payload.Length).ToArray());
+            Assert.Equal(0xCC, bytes[0]);
+            Assert.Equal(0xCC, bytes[^1]);
+            ReadOnlySpan<byte> input = bytes.AsSpan(1, written);
+            var reader = new LuminPackReader(ref input);
+            string? decoded = reader.Read<LuminPackUtf16LengthOptions>((string?)null);
+            Assert.Equal(text, decoded);
+            Assert.Equal(written, reader.Position);
+            reader.Position = 0;
+            Assert.Same(text, reader.Read<LuminPackUtf16LengthOptions>(text));
+            Assert.Equal(written, reader.Position);
+        }
+    }
+
+    /// <summary>Checks every truncated tail after a long compact record and sequential writes to one slot.</summary>
+    [Fact]
+    public void PairedStringsCommitTheFirstSlotBeforeTheTail()
+    {
+        string first = new string('\u00f1', 73);
+        foreach (string? second in new[] { null, "", "ab", "abcd", new string('y', 16), new string('x', 17), "\u0100" })
+        {
+            byte[] storage = new byte[LuminPackWriter.Utf16RecordBound(first) + LuminPackWriter.Utf16RecordBound(second)];
+            int firstWidth = LuminPackWriter.WriteReservedUtf16Record(ref storage[0], first);
+            int width = firstWidth + LuminPackWriter.WriteReservedUtf16Record(ref storage[firstWidth], second);
+            for (int length = firstWidth; length < width; length++)
+            {
+                ReadOnlySpan<byte> window = storage.AsSpan(0, length);
+                var reader = new LuminPackReader(ref window);
+                string? left = first;
+                string? right = "unchanged";
+                Exception? failure = null;
+                try { reader.ReadStringPair<LuminPackUtf16LengthOptions>(ref left, ref right); }
+                catch (Exception error) { failure = error; }
+                Assert.NotNull(failure);
+                Assert.Same(first, left);
+                Assert.Equal("unchanged", right);
+                Assert.Equal(firstWidth, reader.Position);
+            }
+
+            // Retain enough bytes beyond a short final token to exercise the complete pair window.
+            ReadOnlySpan<byte> source = storage;
+            var pair = new LuminPackReader(ref source);
+            string? shared = first;
+            pair.ReadStringPair<LuminPackUtf16LengthOptions>(ref shared, ref shared);
+            Assert.Equal(second, shared);
+            Assert.Equal(width, pair.Position);
+        }
+    }
+
+    /// <summary>Publishes only the completed string if the second header or its payload is malformed.</summary>
+    /// <param name="header">The invalid second record header.</param>
+    [Theory]
+    [InlineData(-2)]
+    [InlineData(int.MaxValue)]
+    [InlineData(int.MaxValue - 1)]
+    public void PairRejectsTheSecondRecordBeforeMoving(int header)
+    {
+        byte[] input = new byte[80];
+        int firstWidth = LuminPackWriter.WriteReservedUtf16Record(ref input[0], "valid");
+        BinaryPrimitives.WriteInt32LittleEndian(input.AsSpan(firstWidth), header);
+        string? first = null;
+        string? second = "retained";
+        ReadOnlySpan<byte> source = input;
+        var reader = new LuminPackReader(ref source);
+        Exception? failure = null;
+        try { reader.ReadStringPair<LuminPackUtf16LengthOptions>(ref first, ref second); }
+        catch (Exception error) { failure = error; }
+        Assert.NotNull(failure);
+        Assert.IsNotType<OverflowException>(failure);
+        Assert.Equal(firstWidth, reader.Position);
+        Assert.Equal("valid", first);
+        Assert.Equal("retained", second);
+    }
+
     /// <summary>Uses different closed kernels over the same state without retaining a mutable mode snapshot.</summary>
     [Fact]
     public void WriterModeSnapshotsFollowOptionMutationsAndCopies()

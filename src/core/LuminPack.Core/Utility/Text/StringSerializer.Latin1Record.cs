@@ -274,17 +274,8 @@ public static partial class StringSerializer
         int length = value.Length;
         ref char source = ref MemoryMarshal.GetReference(value.AsSpan());
 #if NET8_0_OR_GREATER
-        if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 17) <= 47)
-        {
-            if (Vector256.IsHardwareAccelerated && length > 32)
-                return WriteMediumUtf16RecordPayload256(ref destination, ref source, length);
-            ref ushort chars = ref Unsafe.As<char, ushort>(ref source);
-            if (length <= 32
-                ? TryNarrowLatin1Medium128(ref chars, ref destination, length)
-                : TryNarrowLatin1Long(ref chars, ref destination, (nuint)(uint)length))
-                return Latin1Header(length);
-        }
-        else
+        if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && length > 16)
+            return WriteLongUtf16RecordPayload(ref destination, ref source, length, reserved: false);
 #endif
         if (TryNarrowLatin1(ref source, ref destination, length))
             return Latin1Header(length);
@@ -399,7 +390,39 @@ public static partial class StringSerializer
 #endif
 
 #if NET8_0_OR_GREATER
-    /// <summary>Narrows 17 to 64 characters with a leading and an overlapping trailing block and no loop.</summary>
+    /// <summary>Encodes a long record on an accelerated 64-bit target without reclassifying small widths.</summary>
+    /// <param name="destination">The first payload byte, with room for the raw form.</param>
+    /// <param name="source">The first UTF-16 character.</param>
+    /// <param name="length">The character count, greater than sixteen.</param>
+    /// <param name="reserved">Whether the reserved writer already handled 17 to 64 characters on a 256-bit target.</param>
+    /// <returns>The compact or raw header.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int WriteLongUtf16RecordPayload(ref byte destination, ref char source, int length, bool reserved)
+    {
+        if (!reserved && Vector256.IsHardwareAccelerated && length > 32 && length <= 64)
+            return WriteMediumUtf16RecordPayload256(ref destination, ref source, length);
+        ref ushort chars = ref Unsafe.As<char, ushort>(ref source);
+        if ((!reserved || !Vector256.IsHardwareAccelerated) && length <= 32
+            ? TryNarrowLatin1Medium128(ref chars, ref destination, length)
+            : TryNarrowLatin1Long(ref chars, ref destination, (nuint)(uint)length))
+            return Latin1Header(length);
+        return WriteRawUtf16RecordPayload(ref destination, ref source, length);
+    }
+
+    /// <summary>Overwrites any compact prefix when classification finds a wide code unit.</summary>
+    /// <param name="destination">The reserved raw payload.</param>
+    /// <param name="source">The first character.</param>
+    /// <param name="length">The number of characters to copy.</param>
+    /// <returns>The raw byte length.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int WriteRawUtf16RecordPayload(ref byte destination, ref char source, int length)
+    {
+        int bytes = length * sizeof(char);
+        SerializeUtf16(ref destination, ref Unsafe.As<char, byte>(ref source), (uint)bytes);
+        return bytes;
+    }
+
+    /// <summary>Narrows 17 to 32 characters with a leading and an overlapping trailing block and no loop.</summary>
     /// <param name="source">The first character.</param>
     /// <param name="destination">Room for <paramref name="length"/> bytes.</param>
     /// <param name="length">The character count, from 17 to 32.</param>
@@ -481,16 +504,15 @@ public static partial class StringSerializer
         if (Vector256.IsHardwareAccelerated && length >= 32)
         {
             var high = Vector256.Create((ushort)0xFF00);
-            // All lanes are in 0..255 after classification, where unsigned saturating pack equals truncation.
-            // Retain the existing 256-bit width: the change removes redundant masks and per-block tail selection.
-            // The bounded 128-bit path below remains the portable and ARM64 fallback.
-            while (i + 64 <= length)
+            // A signed last offset also covers the 32..63 code unit tail with no full iteration.
+            nint lastBlock = (nint)length - 64;
+            while ((nint)i <= lastBlock)
             {
                 var a = Vector256.LoadUnsafe(ref source, i);
                 var b = Vector256.LoadUnsafe(ref source, i + 16);
                 var c = Vector256.LoadUnsafe(ref source, i + 32);
                 var d = Vector256.LoadUnsafe(ref source, i + 48);
-                if (((a | b | c | d) & high) != Vector256<ushort>.Zero)
+                if ((((a | b) | (c | d)) & high) != Vector256<ushort>.Zero)
                     return false;
                 StringSerializer.NarrowValidatedLatin1(a, b).StoreUnsafe(ref destination, i);
                 StringSerializer.NarrowValidatedLatin1(c, d).StoreUnsafe(ref destination, i + 32);
@@ -499,14 +521,13 @@ public static partial class StringSerializer
             if (i == length)
                 return true;
             nuint last = length - 32;
-            while (i < last)
+            if (i < last)
             {
                 var a = Vector256.LoadUnsafe(ref source, i);
                 var b = Vector256.LoadUnsafe(ref source, i + 16);
                 if (((a | b) & high) != Vector256<ushort>.Zero)
                     return false;
                 StringSerializer.NarrowValidatedLatin1(a, b).StoreUnsafe(ref destination, i);
-                i += 32;
             }
             {
                 var a = Vector256.LoadUnsafe(ref source, last);
@@ -566,9 +587,24 @@ public static partial class StringSerializer
     /// <param name="length">The positive character count, equal to the payload width.</param>
     /// <param name="current">The immutable storage available for reuse.</param>
     /// <returns>The existing equal string or a fresh one.</returns>
-    /// <remarks>Only 1 to 16 characters are handled inline; other lengths use the outlined decoder.</remarks>
+    /// <remarks>Only 4 to 16 characters are handled inline. Other lengths use the outlined decoder.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static string ReadLatin1Payload(ref byte payload, int length, string? current)
+    {
+#if NET8_0_OR_GREATER
+        if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 4) <= 12)
+            return ReadShortLatin1Payload(ref payload, length, current);
+#endif
+        return ReadLatin1PayloadSlow(ref payload, length, current);
+    }
+
+    /// <summary>Decodes or reuses a validated nonempty Latin-1 payload outside inlined record sites.</summary>
+    /// <param name="payload">The first payload byte.</param>
+    /// <param name="length">The positive character count.</param>
+    /// <param name="current">The immutable storage available for reuse.</param>
+    /// <returns>The existing equal string or a fresh one.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
+    private static string ReadLatin1PayloadSlow(ref byte payload, int length, string? current)
     {
 #if NET8_0_OR_GREATER
         if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 1) <= 2)
@@ -598,10 +634,17 @@ public static partial class StringSerializer
             return small;
         }
 
-        if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 4) <= 12)
-            return ReadShortLatin1Payload(ref payload, length, current);
+        if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 17) <= 47 && (length <= 32 || Vector256.IsHardwareAccelerated))
+        {
+            if (current is not null && current.Length == length &&
+                Latin1Medium(ref payload, ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(current.AsSpan())), length, compare: true))
+                return current;
+            string result = FastString.Allocate(length);
+            Latin1Medium(ref payload, ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in result.GetPinnableReference())), length, compare: false);
+            return result;
+        }
 #endif
-        return ReadLatin1PayloadSlow(ref payload, length, current);
+        return ReadLatin1PayloadCore(ref payload, length, current);
     }
 
 #if NET8_0_OR_GREATER
@@ -652,31 +695,7 @@ public static partial class StringSerializer
         global::System.Runtime.Intrinsics.X86.Sse2.IsSupported
             ? Vector128.WidenLower(Vector128.CreateScalarUnsafe(bytes).AsByte())
             : Vector128.CreateScalarUnsafe(WidenLatin1(bytes)).AsUInt16();
-#endif
 
-    /// <summary>Decodes or reuses a validated nonempty Latin-1 payload outside inlined record sites.</summary>
-    /// <param name="payload">The first payload byte.</param>
-    /// <param name="length">The positive character count.</param>
-    /// <param name="current">The immutable storage available for reuse.</param>
-    /// <returns>The existing equal string or a fresh one.</returns>
-    [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
-    private static string ReadLatin1PayloadSlow(ref byte payload, int length, string? current)
-    {
-#if NET8_0_OR_GREATER
-        if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 17) <= 47 && (length <= 32 || Vector256.IsHardwareAccelerated))
-        {
-            if (current is not null && current.Length == length &&
-                Latin1Medium(ref payload, ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(current.AsSpan())), length, compare: true))
-                return current;
-            string result = FastString.Allocate(length);
-            Latin1Medium(ref payload, ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in result.GetPinnableReference())), length, compare: false);
-            return result;
-        }
-#endif
-        return ReadLatin1PayloadCore(ref payload, length, current);
-    }
-
-#if NET8_0_OR_GREATER
     /// <summary>Widens or compares 17 to 64 Latin-1 bytes with a leading and an overlapping trailing block.</summary>
     /// <param name="source">The first of <paramref name="length"/> readable payload bytes.</param>
     /// <param name="chars">The first character of the candidate or of the unpublished destination string.</param>
@@ -717,16 +736,17 @@ public static partial class StringSerializer
         }
 
         nuint tail = (nuint)(uint)(length - 32);
+        if (!compare)
+        {
+            WidenLatin1Block(ref source, ref chars, 0);
+            WidenLatin1Block(ref source, ref chars, tail);
+            return true;
+        }
+
         var (e, f) = Vector256.Widen(Vector256.LoadUnsafe(ref source));
         var (g, h) = Vector256.Widen(Vector256.LoadUnsafe(ref source, tail));
-        if (compare)
-            return ((e ^ Vector256.LoadUnsafe(ref chars)) | (f ^ Vector256.LoadUnsafe(ref chars, 16)) |
-                (g ^ Vector256.LoadUnsafe(ref chars, tail)) | (h ^ Vector256.LoadUnsafe(ref chars, tail + 16))) == Vector256<ushort>.Zero;
-        e.StoreUnsafe(ref chars);
-        f.StoreUnsafe(ref chars, 16);
-        g.StoreUnsafe(ref chars, tail);
-        h.StoreUnsafe(ref chars, tail + 16);
-        return true;
+        return ((e ^ Vector256.LoadUnsafe(ref chars)) | (f ^ Vector256.LoadUnsafe(ref chars, 16)) |
+            (g ^ Vector256.LoadUnsafe(ref chars, tail)) | (h ^ Vector256.LoadUnsafe(ref chars, tail + 16))) == Vector256<ushort>.Zero;
     }
 #endif
 
@@ -852,28 +872,43 @@ public static partial class StringSerializer
         nuint i = 0;
         if (Vector256.IsHardwareAccelerated && length >= 32)
         {
-            while (true)
-            {
-                nuint at = i + 32 <= length ? i : length - 32;
-                var (lower, upper) = Vector256.Widen(Vector256.LoadUnsafe(ref source, at));
-                lower.StoreUnsafe(ref destination, at);
-                upper.StoreUnsafe(ref destination, at + 16);
-                if (at + 32 == length)
-                    return;
-                i = at + 32;
-            }
+            nuint last = length - 32;
+            for (; i < last; i += 32)
+                WidenLatin1Block(ref source, ref destination, i);
+            WidenLatin1Block(ref source, ref destination, last);
+            return;
         }
 
-        while (true)
+        nuint tail = length - 16;
+        for (; i < tail; i += 16)
         {
-            nuint at = i + 16 <= length ? i : length - 16;
-            var (lower, upper) = Vector128.Widen(Vector128.LoadUnsafe(ref source, at));
-            lower.StoreUnsafe(ref destination, at);
-            upper.StoreUnsafe(ref destination, at + 8);
-            if (at + 16 == length)
-                return;
-            i = at + 16;
+            var (lower, upper) = Vector128.Widen(Vector128.LoadUnsafe(ref source, i));
+            lower.StoreUnsafe(ref destination, i);
+            upper.StoreUnsafe(ref destination, i + 8);
         }
+        var (first, second) = Vector128.Widen(Vector128.LoadUnsafe(ref source, tail));
+        first.StoreUnsafe(ref destination, tail);
+        second.StoreUnsafe(ref destination, tail + 8);
+    }
+
+    /// <summary>Widens one complete 32-byte block in the validated Latin-1 input.</summary>
+    /// <param name="source">The first readable byte of the payload.</param>
+    /// <param name="destination">The first writable character in the new string.</param>
+    /// <param name="offset">The start of a full block in code units.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void WidenLatin1Block(ref byte source, ref ushort destination, nuint offset)
+    {
+        if (Avx2.IsSupported)
+        {
+            var first = Avx2.ConvertToVector256Int16(Vector128.LoadUnsafe(ref source, offset)).AsUInt16();
+            var last = Avx2.ConvertToVector256Int16(Vector128.LoadUnsafe(ref source, offset + 16)).AsUInt16();
+            first.StoreUnsafe(ref destination, offset);
+            last.StoreUnsafe(ref destination, offset + 16);
+            return;
+        }
+        var (lower, upper) = Vector256.Widen(Vector256.LoadUnsafe(ref source, offset));
+        lower.StoreUnsafe(ref destination, offset);
+        upper.StoreUnsafe(ref destination, offset + 16);
     }
 #endif
 

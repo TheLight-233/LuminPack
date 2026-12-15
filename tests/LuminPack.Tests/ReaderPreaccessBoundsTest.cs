@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using LuminPack;
 using LuminPack.Attribute;
 using LuminPack.Core;
+using LuminPack.Option;
 using Xunit;
 
 namespace LuminPackUnitTest;
@@ -15,8 +16,6 @@ public sealed class ReaderPreaccessBoundsTest
     [Fact]
     public void CursorRangesStayInsideTheLogicalSlice()
     {
-        if (IntPtr.Size != 8)
-            return;
         byte[] storage = new byte[32];
         for (int length = 0; length <= 8; length++)
         for (int offset = -1; offset <= length + 1; offset++)
@@ -46,7 +45,71 @@ public sealed class ReaderPreaccessBoundsTest
             Assert.Equal(valid ? offset + width : offset, reader.Position);
         }
     }
+
+    /// <summary>Rejects a readable-looking header just before the caller's logical input.</summary>
+    [Fact]
+    public void TextWindowsRejectCursorsBeforeTheSlice()
+    {
+        byte[] storage = new byte[80];
+        int width = LuminPackWriter.WriteReservedUtf16Record(ref storage[3], "first");
+        LuminPackWriter.WriteReservedUtf16Record(ref storage[3 + width], "second");
+        for (int operation = 0; operation < 3; operation++)
+        {
+            Span<byte> window = storage.AsSpan(4);
+            var reader = new LuminPackReader(ref window);
+            reader.Cursor = ref storage[3];
+            string?[] values = ["old", "retained"];
+            Exception? failure = null;
+            try
+            {
+                if (operation == 0)
+                    reader.Read<LuminPackUtf16LengthOptions>(ref values[0]);
+                else if (operation == 1)
+                    reader.ReadStringPair<LuminPackUtf16LengthOptions>(ref values[0], ref values[1]);
+                else
+                    reader.ReadStrings<LuminPackUtf16LengthOptions>(values);
+            }
+            catch (Exception error) { failure = error; }
+            Assert.NotNull(failure);
+            Assert.Equal(-1, reader.Position);
+            Assert.Equal("old", values[0]);
+            Assert.Equal("retained", values[1]);
+        }
+    }
 #endif
+
+    /// <summary>Validates count times minimum width before committing a nonzero header offset.</summary>
+    [Fact]
+    public void CollectionLengthUsesTheRemainingWindowAndWideProducts()
+    {
+        byte[] storage = new byte[16];
+        foreach (int width in new[] { 0, 1, 4, int.MaxValue })
+        foreach (int count in new[] { int.MinValue, -2, -1, 0, 1, 2, 3, 8, 9, int.MaxValue })
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(storage.AsSpan(4), count);
+            ReadOnlySpan<byte> window = storage;
+            var reader = new LuminPackReader(ref window);
+            reader.Advance(4);
+            Exception? failure = null;
+            int result = 0;
+            try { result = reader.ReadLength(width); }
+            catch (Exception error) { failure = error; }
+            if (count >= -1 && (long)count * width <= 8)
+            {
+                Assert.Null(failure);
+                Assert.Equal(count, result);
+                Assert.Equal(8, reader.Position);
+            }
+            else
+            {
+                Assert.NotNull(failure);
+                Assert.IsNotType<OverflowException>(failure);
+                Assert.Equal(4, reader.Position);
+                if (count > 0)
+                    Assert.Contains(Math.Min(int.MaxValue, 8L + (long)count * width).ToString(), failure.Message);
+            }
+        }
+    }
 
     /// <summary>Out-of-range end positions use wide diagnostics without changing the cursor or exception family.</summary>
     [Fact]

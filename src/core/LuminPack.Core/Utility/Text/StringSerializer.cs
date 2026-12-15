@@ -514,7 +514,7 @@ public static partial class StringSerializer
     /// <param name = "bytes">The positive even payload width.</param>
     /// <param name = "current">The immutable storage available for reuse.</param>
     /// <returns>The existing equal string or a fresh one.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
     internal static string ReadUtf16Payload(ref byte payload, int bytes, string? current)
     {
 #if NET8_0_OR_GREATER
@@ -530,16 +530,8 @@ public static partial class StringSerializer
             return result;
         }
 #endif
-        return ReadOtherUtf16Payload(ref payload, bytes, current);
+        return ReadUtf16PayloadCore(ref payload, bytes, current);
     }
-
-    /// <summary>Decodes raw UTF-16 payloads outside the short vector path.</summary>
-    /// <param name="payload">The first validated payload byte.</param>
-    /// <param name="bytes">The positive even byte length.</param>
-    /// <param name="current">The string available for reuse.</param>
-    /// <returns>The decoded string.</returns>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static string ReadOtherUtf16Payload(ref byte payload, int bytes, string? current) => ReadUtf16PayloadCore(ref payload, bytes, current);
 
     /// <summary>Decodes or reuses a validated nonempty raw UTF-16 payload.</summary>
     /// <param name = "payload">The first payload byte.</param>

@@ -399,19 +399,47 @@ namespace LuminPack.Core
             if (typeof(TUnit) == typeof(char) && typeof(TFraming) == typeof(LengthStringFraming))
             {
                 int index = 0;
-                while (true)
+                uint room = PrefixRoom();
+#if NET8_0_OR_GREATER
+                if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 &&
+                    values.Length >= 2 && values[0] is { Length: >= 8 and <= 16 } first &&
+                    values[1] is { Length: >= 8 and <= 16 } second &&
+                    room >= 2 * sizeof(int) + (uint)(first.Length + second.Length) * sizeof(char))
                 {
-                    uint limit = Math.Min((uint)_buffer.Length, BufferCheckLimit - 1);
-                    uint position = (uint)Position;
-                    Advance(WriteUtf16Run(ref Current, position < limit ? limit - position : 0, values, ref index));
-                    if (index >= values.Length)
-                        return;
-                    default(TCodec).Write(ref this, values[index++]);
+                    int width = TryWriteShortLatin1Pair(ref Current, first, second);
+                    if (width != 0)
+                    {
+                        Advance(width);
+                        if (values.Length == 2)
+                            return;
+                        room -= (uint)width;
+                        index = 2;
+                    }
                 }
+#endif
+                Advance(WriteUtf16Run(ref Current, room, values, ref index));
+                if (index < values.Length)
+                    WriteRemainingUtf16Slots<TCodec>(values, index);
+                return;
             }
 
             foreach (string? value in values)
                 default(TCodec).Write(ref this, value);
+        }
+
+        /// <summary>Continues a short window after publishing all the complete records that fit.</summary>
+        /// <typeparam name="TCodec">The original UTF-16 length codec.</typeparam>
+        /// <param name="values">The complete sequence of records.</param>
+        /// <param name="index">The first record that needs the growing writer.</param>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void WriteRemainingUtf16Slots<TCodec>(scoped ReadOnlySpan<string?> values, int index)
+            where TCodec : struct, ILuminPackStringCodec
+        {
+            do
+            {
+                default(TCodec).Write(ref this, values[index++]);
+                Advance(WriteUtf16Run(ref Current, PrefixRoom(), values, ref index));
+            } while (index < values.Length);
         }
 
         /// <summary>Writes a contiguous segment of strings whose original traversal checks the buffer before every record.</summary>
@@ -1058,20 +1086,20 @@ namespace LuminPack.Core
         public static int WriteReservedUtf16Record(ref byte destination, string? value)
         {
 #if NET8_0_OR_GREATER
-            if (value is not null && Unsafe.SizeOf<IntPtr>() == 8 && Vector128.IsHardwareAccelerated)
+            if (Unsafe.SizeOf<IntPtr>() == 8 && Vector128.IsHardwareAccelerated)
             {
+                if (value is null)
+                {
+                    Write(ref destination, LuminPackCode.NullCollection);
+                    return sizeof(int);
+                }
                 int length = value.Length;
                 if ((uint)(length - 8) <= 8)
                     return WriteShortUtf16Record(ref destination, value, length);
                 if (Vector256.IsHardwareAccelerated && (uint)(length - 17) <= 15)
                     return WriteMediumUtf16Record(ref destination, value, length);
-                if ((uint)(length - 1) <= 6)
+                if (length < 8)
                     return WriteSmallUtf16Record(ref destination, value, length);
-                if (length == 0)
-                {
-                    Write(ref destination, 0);
-                    return sizeof(int);
-                }
             }
 #endif
             return WriteOtherUtf16Record(ref destination, value);
@@ -1081,12 +1109,13 @@ namespace LuminPack.Core
         /// <summary>Writes the header of a bounded scalar record with room for both forms.</summary>
         /// <param name="record">The start of the reserved record.</param>
         /// <param name="value">The captured string on a 64-bit target.</param>
-        /// <param name="length">The character count from one through seven.</param>
+        /// <param name="length">The character count from zero through seven.</param>
         /// <returns>The complete record width.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int WriteSmallUtf16Record(ref byte record, string value, int length)
         {
-            int header = StringSerializer.WriteSmallUtf16Payload(ref Unsafe.Add(ref record, sizeof(int)), value, length, allowRaw: true);
+            int header = length == 0 ? 0 :
+                StringSerializer.WriteSmallUtf16Payload(ref Unsafe.Add(ref record, sizeof(int)), value, length, allowRaw: true);
             Write(ref record, header);
             return sizeof(int) + ((header & 1) == 0 ? length * sizeof(char) : length);
         }
@@ -1123,9 +1152,39 @@ namespace LuminPack.Core
         /// <param name="destination">The record start, followed by room for the raw form.</param>
         /// <param name="value">The nullable text.</param>
         /// <returns>The complete record width.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
+        private static int WriteOtherUtf16Record(ref byte destination, string? value)
+        {
+#if NET8_0_OR_GREATER
+            // Accelerated callers have already handled all small, empty and null records.
+            if (Unsafe.SizeOf<IntPtr>() == 8 && Vector128.IsHardwareAccelerated)
+            {
+                int length = value!.Length;
+                if (!Vector256.IsHardwareAccelerated || length > 64)
+                    return WriteLongUtf16Record(ref destination, value);
+                int header = StringSerializer.WriteMediumUtf16RecordPayload256(ref Unsafe.Add(ref destination, sizeof(int)),
+                    ref Unsafe.AsRef(in value.GetPinnableReference()), length);
+                Write(ref destination, header);
+                return sizeof(int) + StringSerializer.Utf16RecordPayload(header);
+            }
+#endif
+            return WriteUtf16Record(ref destination, value, outlineMedium: true);
+        }
+
+#if NET8_0_OR_GREATER
+        /// <summary>Encodes a long record after the fixed-width 256-bit kernels have been ruled out.</summary>
+        /// <param name="destination">The reserved record start.</param>
+        /// <param name="value">A captured string longer than sixteen characters.</param>
+        /// <returns>The complete record width.</returns>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int WriteOtherUtf16Record(ref byte destination, string? value) =>
-            WriteUtf16Record(ref destination, value, outlineMedium: true);
+        private static int WriteLongUtf16Record(ref byte destination, string value)
+        {
+            int header = StringSerializer.WriteLongUtf16RecordPayload(ref Unsafe.Add(ref destination, sizeof(int)),
+                ref Unsafe.AsRef(in value.GetPinnableReference()), value.Length, reserved: true);
+            Write(ref destination, header);
+            return sizeof(int) + StringSerializer.Utf16RecordPayload(header);
+        }
+#endif
 
         /// <summary>Writes a raw contiguous collection record into reserved room.</summary>
         /// <typeparam name = "T">The raw element storage type.</typeparam>
@@ -1400,17 +1459,17 @@ namespace LuminPack.Core
 #endif
         }
 
-#if NET8_0_OR_GREATER
         /// <summary>Returns the bytes between an in-range cursor and the next capacity or completion limit.</summary>
         /// <returns>Available bytes, or zero for a cursor outside the window.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private uint PrefixRoom()
         {
-            nuint offset = (nuint)Unsafe.ByteOffset(ref MemoryMarshal.GetReference(_buffer), ref Current);
-            uint limit = Math.Min((uint)_buffer.Length, BufferCheckLimit - 1);
-            return offset < limit ? limit - (uint)offset : 0;
+            nint remaining = RecordDistance();
+            return remaining > 0 && !Unsafe.IsAddressLessThan(ref Current, ref MemoryMarshal.GetReference(_buffer))
+                ? (uint)remaining : 0;
         }
 
+#if NET8_0_OR_GREATER
         /// <summary>Writes complete captured key/value pairs while both raw record bounds fit the current window.</summary>
         /// <param name="pairs">The captured pairs.</param>
         /// <returns>The number of complete pairs written.</returns>
@@ -1482,12 +1541,15 @@ namespace LuminPack.Core
         private static int WriteUtf16Run(ref byte current, uint room, scoped ReadOnlySpan<string?> values, ref int index)
         {
 #if NET8_0_OR_GREATER
-            if (Vector256.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)index < (uint)values.Length &&
-                values[index] is { Length: >= 17 and <= 32 })
-                return WriteMediumUtf16Run(ref current, room, values, ref index);
             if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)index < (uint)values.Length &&
-                values[index] is { Length: >= 4 and <= 16 })
-                return WriteShortUtf16Run(ref current, room, values, ref index);
+                values[index] is { } first)
+            {
+                int length = first.Length;
+                if ((uint)(length - 4) <= 12)
+                    return WriteShortUtf16Run(ref current, room, values, ref index);
+                if (Vector256.IsHardwareAccelerated && (uint)(length - 17) <= 15)
+                    return WriteMediumUtf16Run(ref current, room, values, ref index);
+            }
 #endif
             return WriteGeneralUtf16Run(ref current, room, values, ref index);
         }
