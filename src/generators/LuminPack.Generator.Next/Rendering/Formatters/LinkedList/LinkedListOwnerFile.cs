@@ -39,6 +39,22 @@ internal static class LinkedListOwnerFile
         w.Line("int countPosition = operationState.BeginCollection();");
         w.Line("int count = 0;");
         w.Line("var node = value.First;");
+        if (c.ObjectWindow is { } window)
+        {
+            w.Line("int remaining = value.Count;");
+            w.Line("if (remaining > 0 && operationState.RecordRoom() >= (long)remaining * " + window.Width + ")");
+            w.Open();
+            w.Line("ref byte cursor = ref operationState.Cursor;");
+            w.Line("while (node is not null && count < remaining)");
+            w.Open();
+            w.Line("var item = node.Value;");
+            window.WriteItem(w);
+            w.Line("node = node.Next;");
+            w.Line("count++;");
+            w.Close();
+            w.Line("operationState.Cursor = ref cursor;");
+            w.Close();
+        }
         if (!c.Text && !c.Forwarded && c.Supports("LinkedListRawWindow"))
         {
             w.Line("int expectedCount = value.Count;");

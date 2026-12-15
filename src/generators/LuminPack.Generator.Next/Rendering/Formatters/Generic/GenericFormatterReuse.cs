@@ -292,11 +292,10 @@ internal static class GenericFormatterReuse
             FormatterModel item = model.Arguments[0];
             // A closed owner of a forwarded element is published by its family's forwarding template.
             bool forwardedFact = fact is { ForwardedType: not null };
-            // A shared placeholder has no concrete record body for an array window or exact List reservation.
+            // The loop needs concrete positional fields to write a bounded record window.
             // Keep that write root concrete while sharing the other eligible operations.
             GeneratedOperations closedOperations = (operations & GeneratedOperations.BinaryWrite) != 0 &&
-                (shape == ArrayFamily && FormatterElementEmitter.FixedObject(_set, item) != null ||
-                    shape.Definition == "System.Collections.Generic.List" && FormatterElementEmitter.BoundedNullableObject(_set, item) ||
+                (BinaryObjectWindow.Create(_set, model, item) != null ||
                     FormatterCapabilities.SequenceInterface(shape.Definition) &&
                     FormatterElementEmitter.ReservableCollectionElement(_set, item) != null)
                 ? GeneratedOperations.BinaryWrite : GeneratedOperations.None;

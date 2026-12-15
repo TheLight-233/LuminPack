@@ -283,7 +283,7 @@ internal static class RenderModelFactory
                     dictionary: ReservedPairs(special, extension),
                     seedExisting: special.Formatter?.Payload is StructModel { Storage: StructStorage.ManagedRecord },
                     reservableSpan: reserveRawSpans && special.ReservableSpan,
-                    nativeNullablePayload: special.Formatter?.NativeNullablePayload,
+                    nativeNullablePayload: special.Formatter?.Supports("NullableRecordWindow") == true ? special.Formatter.NativeNullablePayload : null,
                     originalSpanReservation: special.Formatter is { Definition: FormatterDefinitions.Array, Arguments.Length: 1 } vector &&
                         vector.Arguments[0] is { Definition: FormatterDefinitions.Scalar, Underlying: null });
             case PayloadMember { Shape: PayloadShape.ReferenceTracked } payload:

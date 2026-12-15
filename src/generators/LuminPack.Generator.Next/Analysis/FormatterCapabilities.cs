@@ -20,6 +20,9 @@ internal static class FormatterCapabilities
         if (type is IArrayTypeSymbol array)
         {
             ContiguousCapabilities(compilation, array.ElementType, result);
+            if (modern && !unity && array.Rank == 1 && array.ElementType.IsReferenceType &&
+                array.ElementType.SpecialType != SpecialType.System_String && FormatterConcurrentTraits.HasObjectWindow(compilation, set: false))
+                result.Add("BinaryObjectWindow");
             if (array.Rank == 1 && array.ElementType.SpecialType == SpecialType.System_String &&
                 FormatterRuntimeTraits.HasReadOnlySpanWriter(compilation, "LuminPackWriter", "WriteStrings", array.ElementType))
                 result.Add("WriteArrayStrings");
@@ -36,6 +39,10 @@ internal static class FormatterCapabilities
         if (type is not INamedTypeSymbol { IsGenericType: true } named)
             return result.ToArray();
         string definition = named.OriginalDefinition.ContainingNamespace.ToDisplayString() + "." + named.Name;
+        if (modern && !unity && named.TypeArguments.Length == 1 && named.TypeArguments[0].IsReferenceType &&
+            named.TypeArguments[0].SpecialType != SpecialType.System_String && ObjectWindowSequence(definition) &&
+            FormatterConcurrentTraits.HasObjectWindow(compilation, definition is "System.Collections.Generic.ISet" or "System.Collections.Generic.IReadOnlySet"))
+            result.Add("BinaryObjectWindow");
         if (modern && !unity && definition is "System.Tuple" or "System.ValueTuple" or "System.Collections.Generic.KeyValuePair" &&
             named.TypeArguments.Count(argument => argument.SpecialType == SpecialType.System_String) == 1 &&
             FormatterRuntimeTraits.HasTextFieldAllocation(compilation))
@@ -45,8 +52,13 @@ internal static class FormatterCapabilities
                 result.Add("WriteTextField");
         }
         if (modern && !unity && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
-            named.TypeArguments[0].IsUnmanagedType && FormatterRuntimeTraits.HasNativeNullablePayloadReader(compilation))
-            result.Add("ReadNativeNullablePayload");
+            named.TypeArguments[0].IsUnmanagedType)
+        {
+            if (FormatterRuntimeTraits.HasNativeNullablePayloadReader(compilation))
+                result.Add("ReadNativeNullablePayload");
+            if (FormatterConcurrentTraits.HasObjectWindow(compilation, set: false))
+                result.Add("NullableRecordWindow");
+        }
         if (definition == "System.Collections.Concurrent.ConcurrentQueue" && modern && !unity &&
             FormatterRuntimeTraits.HasFramedNullableInt32Reader(compilation, named.TypeArguments[0]))
             result.Add("ReadFramedNullableInt32s");
@@ -817,6 +829,18 @@ internal static class FormatterCapabilities
 
         return result.ToArray();
     }
+
+    /// <summary>Identifies sequences with bounded positional element loops.</summary>
+    /// <param name="definition">The open framework name.</param>
+    /// <returns>Whether the family publishes a binary object window.</returns>
+    private static bool ObjectWindowSequence(string definition) => SequenceInterface(definition) || definition is
+        "System.Collections.Generic.List" or "System.Collections.Generic.Queue" or "System.Collections.Generic.Stack" or
+        "System.Collections.Generic.ISet" or "System.Collections.Generic.IReadOnlySet" or "System.Collections.Generic.HashSet" or
+        "System.Collections.Generic.LinkedList" or "System.Collections.Generic.SortedSet" or "System.Collections.Immutable.ImmutableArray" or
+        "System.Collections.Concurrent.ConcurrentBag" or "System.Collections.ObjectModel.ReadOnlyCollection" or
+        "System.Collections.ObjectModel.Collection" or "System.Collections.ObjectModel.ObservableCollection" or
+        "System.Collections.ObjectModel.ReadOnlyObservableCollection" or "System.Runtime.CompilerServices.ReadOnlyCollectionBuilder" or
+        "System.Memory" or "System.ReadOnlyMemory" or "System.ArraySegment" or "System.Buffers.ReadOnlySequence";
 
     /// <summary>Identifies the five sequence interfaces whose exact list and array lanes share traversal.</summary>
     /// <param name="definition">The open framework definition name.</param>

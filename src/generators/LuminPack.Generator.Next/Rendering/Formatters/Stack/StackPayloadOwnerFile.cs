@@ -22,6 +22,13 @@ internal static class StackPayloadOwnerFile
     /// <param name="c">The generated stack writer context.</param>
     private static void Write(EnumerableOwnerContext c)
     {
+        if (c.Supports("GetBottomFirstStackItems") && c.ObjectWindow is { } window)
+        {
+            c.W.Line("if (operationState.Owner is not null && global::LuminPack.Code.LuminPackCollectionAccess.TryGetBottomFirstStackItems(value, out var block))");
+            c.W.Open();
+            window.Write(c.W, "operationState", "block", "block.Length", "goto operationComplete_RootWrite;", header: true);
+            c.W.Close();
+        }
         if (c.Supports("GetBottomFirstStackItems") && c.ReservableListElement() is { } element)
         {
             var w = c.W;

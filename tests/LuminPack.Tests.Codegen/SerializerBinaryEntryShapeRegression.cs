@@ -692,7 +692,7 @@ internal static class SerializerBinaryEntryShapeRegression
                 throw new InvalidOperationException("Generated platform dispatch in " + tree.FilePath);
         }
         var declarations = driver.GetRunResult().GeneratedTrees.SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()).ToArray();
-        VerifyCollectionReadBoundaries(declarations);
+        VerifyCollectionReadBoundaries(output, declarations);
         foreach (var (root, shared, state) in new[] { ("RootWrite", "Write", "LuminPackWriter"), ("RootRead", "Read", "LuminPackReader") })
         {
             var bodies = declarations.Where(method => (method.Identifier.ValueText == root || method.Identifier.ValueText == shared) &&
@@ -835,20 +835,27 @@ internal static class SerializerBinaryEntryShapeRegression
             ? document : entry;
 
     /// <summary>Checks the inlining flags on the published binary collection bodies themselves.</summary>
+    /// <param name="compilation">The generated compilation for resolving shared owners.</param>
     /// <param name="declarations">The generated Next method declarations.</param>
-    private static void VerifyCollectionReadBoundaries(MethodDeclarationSyntax[] declarations)
+    private static void VerifyCollectionReadBoundaries(Compilation compilation, MethodDeclarationSyntax[] declarations)
     {
         foreach (string expectedType in new[] { "IList<int>", "ICollection<int>", "IReadOnlyList<int>", "List<ReadBoundaryCell>", "List<int>" })
         {
-            // Method names depend on whether publication compacts the owner. Reading the length identifies the body,
-            // excluding both the static facade and lightweight reader forwarding methods.
+            // A closed write can leave the read on a shared generic owner. Resolve the actual target
+            // of the typed forwarding method so a different List<T> reader cannot satisfy this check.
             var roots = declarations.Where(method => (method.Identifier.ValueText is "Read" or "RootRead") &&
                 method.ParameterList.Parameters.Count == 2 &&
                 method.ParameterList.Parameters[0].Type?.ToString().EndsWith("LuminPackReader", StringComparison.Ordinal) == true &&
                 method.ParameterList.Parameters[1].Type?.DescendantNodesAndSelf().OfType<GenericNameSyntax>().Any(name =>
-                    name.ToString().Replace("global::", "", StringComparison.Ordinal) == expectedType) == true &&
-                method.Body?.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(call =>
-                    call.Expression is MemberAccessExpressionSyntax access && access.Name.Identifier.ValueText == "ReadLength") == true)
+                    name.ToString().Replace("global::", "", StringComparison.Ordinal) == expectedType) == true)
+                .Select(method => method.ExpressionBody?.Expression is InvocationExpressionSyntax invocation &&
+                    compilation.GetSemanticModel(method.SyntaxTree).GetSymbolInfo(invocation).Symbol is IMethodSymbol target &&
+                    target.OriginalDefinition.DeclaringSyntaxReferences.SingleOrDefault()?.GetSyntax() is MethodDeclarationSyntax body
+                        ? body : method)
+                .Where(method => method.Identifier.ValueText is "Read" or "RootRead" &&
+                    method.Body?.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(call =>
+                        call.Expression is MemberAccessExpressionSyntax access && access.Name.Identifier.ValueText == "ReadLength") == true)
+                .DistinctBy(method => (method.SyntaxTree, method.Span))
                 .ToArray();
             if (roots.Length != 1)
                 throw new InvalidOperationException("Expected one binary read body for " + expectedType + ", found " + roots.Length + ".");

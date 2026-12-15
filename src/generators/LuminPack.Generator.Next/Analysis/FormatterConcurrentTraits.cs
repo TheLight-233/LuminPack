@@ -150,15 +150,34 @@ internal static class FormatterConcurrentTraits
             method.Parameters[2] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32 });
     }
 
+    /// <summary>Checks the live byte cursor and the complete bounds needed by positional class windows.</summary>
+    /// <param name="compilation">The consumer's runtime references.</param>
+    /// <param name="set">Whether an interface also needs the mutation guard.</param>
+    /// <returns>Whether a writer can keep a cursor for the duration of one bounded loop.</returns>
+    internal static bool HasObjectWindow(Compilation compilation, bool set)
+    {
+        var writer = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackWriter");
+        return writer != null && HasRecordWindow(writer) &&
+            HasBinaryWriterOperation(writer, "RecordRoom", false, 0, SpecialType.System_Int32, (SpecialType.System_Byte, RefKind.Ref)) &&
+            (!set || compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackExceptionHelper") is { } helper &&
+                HasBinaryWriterOperation(helper, "ThrowCollectionModifiedDuringSerialization", true, 0, SpecialType.System_Void));
+    }
+
+    /// <summary>Checks the common cursor and record limit API.</summary>
+    /// <param name="writer">The actual runtime writer.</param>
+    /// <returns>Whether the current byte and its remaining record width are both available.</returns>
+    private static bool HasRecordWindow(INamedTypeSymbol writer) =>
+        writer.GetMembers("Cursor").OfType<IFieldSymbol>().Any(field =>
+            field is { IsStatic: false, RefKind: RefKind.Ref, DeclaredAccessibility: Accessibility.Public, Type.SpecialType: SpecialType.System_Byte }) &&
+        HasBinaryWriterOperation(writer, "RecordRoom", false, 0, SpecialType.System_Int32);
+
     /// <summary>Checks direct access to the current byte and the default string record operations.</summary>
     /// <param name="compilation">The consumer's runtime references.</param>
     /// <returns>Whether the writer exposes a mutable byte cursor and the bounded record operations.</returns>
     internal static bool HasTextFieldWriter(Compilation compilation)
     {
         var writer = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackWriter");
-        return writer != null && writer.GetMembers("Cursor").OfType<IFieldSymbol>().Any(field =>
-            field is { IsStatic: false, RefKind: RefKind.Ref, DeclaredAccessibility: Accessibility.Public, Type.SpecialType: SpecialType.System_Byte }) &&
-            HasBinaryWriterOperation(writer, "RecordRoom", false, 0, SpecialType.System_Int32) &&
+        return writer != null && HasRecordWindow(writer) &&
             HasBinaryWriterOperation(writer, "WriteReservedUtf16Record", true, 0, SpecialType.System_Int32,
                 (SpecialType.System_Byte, RefKind.Ref), (SpecialType.System_String, RefKind.None)) &&
             HasBinaryWriterOperation(writer, "CompleteRun", false, 0, SpecialType.System_Void,

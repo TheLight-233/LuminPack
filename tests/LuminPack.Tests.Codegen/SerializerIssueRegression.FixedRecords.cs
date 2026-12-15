@@ -302,6 +302,66 @@ internal static partial class SerializerIssueRegression
             if (versioned.Split("scope = writer.EnterVersionScope();", StringSplitOptions.None).Length != 2)
                 throw new InvalidOperationException("Only the profile-dependent string dictionary should open a writer schema scope.");
         });
+        CheckObjectWindows(references);
         Console.WriteLine("Passed fixed class and array reservations, callbacks, profile observation order, and version descriptor widths and scoped lengths.");
+    }
+
+    /// <summary>Verifies bounded record loops and the scalar fallbacks on runtimes without cursor limits.</summary>
+    /// <param name="references">The runtime references used by the consuming project.</param>
+    private static void CheckObjectWindows(MetadataReference[] references)
+    {
+        const string source = """
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            using LuminPack;
+            using LuminPack.Attribute;
+            using LuminPack.Option;
+            [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
+            [LuminPackable] public sealed class Coordinates { public int X; public int Y; }
+            [LuminPackable] public sealed class OptionalPoint { public int X; public long? Y; }
+            [LuminPackable] public sealed class ObservedPoint
+            {
+                public int Number;
+                [LuminPackOnSerializing] public void Visit() => Number++;
+            }
+            public static class Entry
+            {
+                public static void Check()
+                {
+                    var point = new Coordinates { X = 71, Y = -9 };
+                    var list = new List<Coordinates> { point, null, point };
+                    IList<Coordinates> contract = list;
+                    var expected = new byte[] { 3, 0, 0, 0, 2, 71, 0, 0, 0, 247, 255, 255, 255,
+                        255, 2, 71, 0, 0, 0, 247, 255, 255, 255 };
+                    if (!expected.SequenceEqual(LuminPackSerializer.Serialize(list)) ||
+                        !expected.SequenceEqual(LuminPackSerializer.Serialize(contract)) ||
+                        !expected.SequenceEqual(LuminPackSerializer.Serialize(new ReadOnlyMemory<Coordinates>(list.ToArray()))))
+                        throw new Exception("Incorrect record bytes in a contiguous writer.");
+                    var nullable = new[] { new OptionalPoint { X = 1 }, null, new OptionalPoint { Y = -1 } };
+                    if (!LuminPackSerializer.Serialize(nullable).SequenceEqual(LuminPackSerializer.Serialize(new Stack<OptionalPoint>(nullable))))
+                        throw new Exception("Nullable stack record order changed.");
+                    var observed = new ObservedPoint();
+                    LuminPackSerializer.Serialize(new List<ObservedPoint> { observed, null, observed });
+                    if (observed.Number != 2)
+                        throw new Exception("An observed point skipped its callback.");
+                }
+            }
+            """;
+        string path = typeof(LuminPack.Core.LuminPackWriter).Assembly.Location;
+        var runtime = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
+        var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackWriter.RecordRoom"));
+        foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
+        foreach (bool available in new[] { true, false })
+        {
+            var input = available ? references : references.Select(item => item == runtime ? reduced : item).ToArray();
+            Execute(input, source.Replace("MODE", mode, StringComparison.Ordinal), "ObjectWindows" + mode + available, result =>
+            {
+                string generated = string.Join("\n", result.GeneratedTrees.Select(tree => tree.GetText().ToString()));
+                if (generated.Contains(".RecordRoom(ref cursor)", StringComparison.Ordinal) != available ||
+                    generated.Contains(".WriteBoundedNullableRoot(ref cursor, item)", StringComparison.Ordinal) != available)
+                    throw new InvalidOperationException("Incorrect bounded writer availability for " + mode);
+            });
+        }
     }
 }

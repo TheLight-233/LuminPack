@@ -7,6 +7,9 @@ internal sealed partial class EnumerableOwnerContext
 {
     private const string PackMarshal = "global::LuminPack.Code.LuminPackMarshal";
 
+    /// <summary>Gets the fixed or nullable class window available for this concrete sequence.</summary>
+    internal BinaryObjectWindow? ObjectWindow => BinaryObjectWindow.Create(_set, _set.FindFormatter(Sequence), _element);
+
     /// <summary>Finds a concrete record that the legacy exact List writer can reserve and write together.</summary>
     /// <returns>The resulting <c>PayloadRenderModel</c>, or null when unavailable.</returns>
     internal PayloadRenderModel? ReservableListElement() => FormatterElementEmitter.ReservableCollectionElement(_set, _element);
@@ -189,6 +192,11 @@ internal sealed partial class EnumerableOwnerContext
         }
         else
         {
+            if (ObjectWindow is { } window)
+            {
+                window.Write(W, "operationState", "blockItems", "blockItems.Length", null);
+                W.Line("else");
+            }
             W.Line("foreach (ref readonly var item in blockItems)");
             W.Open();
             WriteElement("item");
@@ -502,6 +510,12 @@ internal sealed partial class EnumerableOwnerContext
             W.Line("var segment = first;");
             W.Line("do");
             W.Open();
+            if (ObjectWindow is { } window)
+            {
+                window.Write(W, "operationState", "segment", "segment.Length", null,
+                    afterItem: access + ".CheckQueueTraversalVersion(" + local + ", version);");
+                W.Line("else");
+            }
             W.Line("foreach (var item in segment)");
             W.Open();
             WriteElement("item");

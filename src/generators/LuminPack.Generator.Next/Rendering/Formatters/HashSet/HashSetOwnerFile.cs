@@ -96,6 +96,23 @@ internal static class HashSetOwnerFile
         w.Line("int position = operationState.Position;");
         w.Line("operationState.WriteCollectionHeader(expected);");
         w.Line("int written = 0;");
+        var window = c.ObjectWindow;
+        if (window != null)
+        {
+            w.Line("if (operationState.RecordRoom() >= (long)expected * " + window.Width + ")");
+            w.Open();
+            w.Line("ref byte cursor = ref operationState.Cursor;");
+            WriteLiveEntries(w, () =>
+            {
+                w.Line("if (written == expected)");
+                w.Indented(() => w.Line("global::LuminPack.Code.LuminPackExceptionHelper.ThrowCollectionModifiedDuringSerialization();"));
+                window.WriteItem(w);
+                w.Line("written++;");
+            });
+            w.Line("operationState.Cursor = ref cursor;");
+            w.Close();
+            w.Line("else");
+        }
         WriteLiveEntries(w, () =>
         {
             c.WriteElement("item");

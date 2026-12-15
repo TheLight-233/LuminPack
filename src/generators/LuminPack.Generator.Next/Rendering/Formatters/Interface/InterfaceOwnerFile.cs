@@ -71,6 +71,7 @@ internal static class InterfaceOwnerFile
         var immutableSets = new[] { "ImmutableHashSet", "ImmutableSortedSet" };
         bool stringSpan = !setInterface && c.Text && c.Supports("WriteInterfaceStrings");
         var reservedElement = setInterface ? null : c.ReservableListElement();
+        var window = setInterface ? null : c.ObjectWindow;
         bool rawSpan = !setInterface && (!c.Counted || c.NativeNullableElement);
         bool wrappedRaw = rawSpan && c.Supports("InterfaceWrapperStorage");
         bool wrappedText = c.Text && !setInterface && c.Supports("WriteWrappedStrings");
@@ -84,6 +85,16 @@ internal static class InterfaceOwnerFile
             w.Line("global::System.ReadOnlySpan<" + scalar + "> items;");
         w.Line("if (value.GetType() == typeof(" + type + "))");
         w.Open();
+        if (setInterface && c.ObjectWindow is { } setWindow)
+        {
+            w.Line("var records = " + c.Memory + ".As<" + type + ">(value);");
+            setWindow.WriteSet(w, "records");
+        }
+        if (window != null)
+        {
+            w.Line("var records = global::LuminPack.Code.LuminPackMarshal.GetListSpan(" + c.Memory + ".As<" + type + ">(value));");
+            window.Write(w, "operationState", "records", "records.Length", "goto operationComplete_RootWrite;", header: true);
+        }
         if (stringSpan)
             w.Line("WriteStringSpan(ref operationState, global::LuminPack.Code.LuminPackMarshal.GetListSpan(" + c.Memory + ".As<" + type + ">(value)));");
         else if (reservedElement != null)
@@ -118,6 +129,11 @@ internal static class InterfaceOwnerFile
             w.Line("else if (value.GetType() == typeof(" + arrayType + "))");
             w.Open();
             string array = c.Memory + ".As<" + arrayType + ">(value)";
+            if (window != null)
+            {
+                w.Line("var records = " + array + ";");
+                window.Write(w, "operationState", "records", "records.Length", "goto operationComplete_RootWrite;", header: true);
+            }
             if (stringSpan)
                 w.Line("WriteStringSpan(ref operationState, new global::System.ReadOnlySpan<string>(" + array + "));");
             else if (rawSpan)
