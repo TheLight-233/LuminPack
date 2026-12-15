@@ -97,23 +97,27 @@ internal static class ConcurrentQueueStringOwnerFile
                     w.Close();
                     w.Line("int countPosition = operationState.BeginCollection();");
                     w.Line("int count = 0;");
-                    w.Line("foreach (var item in " + (set.FindFormatter(queue)?.Supports("ConcurrentTraversal") == true ? "global::LuminPack.Code.LuminPackCollectionAccess.EnumerateConcurrentQueue(value)" : "value") + ")");
-                    w.Open();
-                    w.Line("count++;");
-                    w.Line("var v = item;");
-                    if (stringElement)
+                    var contract = set.FindFormatter(queue);
+                    var window = BinaryObjectWindow.Create(set, contract, itemContract);
+                    string source = contract?.Supports("ConcurrentTraversal") == true
+                        ? "global::LuminPack.Code.LuminPackCollectionAccess.EnumerateConcurrentQueue(value)" : "value";
+                    BinaryObjectWindow.Enumerate(w, window, "operationState", source, () =>
                     {
-                        w.Line("ref readonly string value2 = ref v;");
-                        w.Line("operationState.Write<TLuminProfile>(value2);");
-                    }
-                    else if (nativeNullable)
-                        FormatterElementEmitter.WriteCollectionElement(w, set, itemContract!, "v", "operationState");
-                    else
-                    {
-                        w.Line("operationState.CheckBuffer();");
-                        w.Line(element + ".Write<TLuminProfile>(ref operationState, in v);");
-                    }
-                    w.Close();
+                        w.Line("count++;");
+                        w.Line("var v = item;");
+                        if (stringElement)
+                        {
+                            w.Line("ref readonly string value2 = ref v;");
+                            w.Line("operationState.Write<TLuminProfile>(value2);");
+                        }
+                        else if (nativeNullable)
+                            FormatterElementEmitter.WriteCollectionElement(w, set, itemContract!, "v", "operationState");
+                        else
+                        {
+                            w.Line("operationState.CheckBuffer();");
+                            w.Line(element + ".Write<TLuminProfile>(ref operationState, in v);");
+                        }
+                    });
                     w.Blank();
                     w.Line("operationState.EndCollection(countPosition, count);");
                     w.Line("operationState.CheckBuffer();");

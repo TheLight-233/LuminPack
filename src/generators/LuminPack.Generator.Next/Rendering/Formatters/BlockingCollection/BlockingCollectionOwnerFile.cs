@@ -47,22 +47,23 @@ internal static class BlockingCollectionOwnerFile
             w.Close();
             w.Line("int position = writer.BeginCollection();");
             w.Line("int count = 0;");
-            w.Line("foreach (var item in value)");
-            w.Open();
-            if (item != "string" && !nativeNullable)
-                w.Line("writer.CheckBuffer();");
-            w.Line("count++;");
-            w.Line("var current = item;");
-            if (nativeNullable)
-                FormatterElementEmitter.WriteCollectionElement(w, set, itemContract!, "current", profile: "TOptions");
-            else if (raw)
+            var window = BinaryObjectWindow.Create(set, set.FindFormatter(type), itemContract);
+            BinaryObjectWindow.Enumerate(w, window, "writer", "value", () =>
             {
-                w.Line("writer.EnsureAdditionalCapacity(" + w.A("Unsafe") + ".SizeOf<" + item + ">());");
-                w.Line("writer.Write(in current);");
-            }
-            else
-                w.Line(element + ".Write<TOptions>(ref writer, in current);");
-            w.Close();
+                if (item != "string" && !nativeNullable)
+                    w.Line("writer.CheckBuffer();");
+                w.Line("count++;");
+                w.Line("var current = item;");
+                if (nativeNullable)
+                    FormatterElementEmitter.WriteCollectionElement(w, set, itemContract!, "current", profile: "TOptions");
+                else if (raw)
+                {
+                    w.Line("writer.EnsureAdditionalCapacity(" + w.A("Unsafe") + ".SizeOf<" + item + ">());");
+                    w.Line("writer.Write(in current);");
+                }
+                else
+                    w.Line(element + ".Write<TOptions>(ref writer, in current);");
+            });
             w.Line("writer.EndCollection(position, count);");
             w.Line("writer.CheckBuffer();");
             w.Close();

@@ -338,6 +338,11 @@ internal static partial class SerializerIssueRegression
                         !expected.SequenceEqual(LuminPackSerializer.Serialize(contract)) ||
                         !expected.SequenceEqual(LuminPackSerializer.Serialize(new ReadOnlyMemory<Coordinates>(list.ToArray()))))
                         throw new Exception("Incorrect record bytes in a contiguous writer.");
+                    var queue = new System.Collections.Concurrent.ConcurrentQueue<Coordinates>(list);
+                    var tree = System.Collections.Immutable.ImmutableList.CreateRange(list);
+                    if (!expected.SequenceEqual(LuminPackSerializer.Serialize(queue)) ||
+                        !expected.SequenceEqual(LuminPackSerializer.Serialize(tree)))
+                        throw new Exception("Incorrect record bytes in a streamed or staged writer.");
                     var nullable = new[] { new OptionalPoint { X = 1 }, null, new OptionalPoint { Y = -1 } };
                     if (!LuminPackSerializer.Serialize(nullable).SequenceEqual(LuminPackSerializer.Serialize(new Stack<OptionalPoint>(nullable))))
                         throw new Exception("Nullable stack record order changed.");
@@ -359,6 +364,7 @@ internal static partial class SerializerIssueRegression
             {
                 string generated = string.Join("\n", result.GeneratedTrees.Select(tree => tree.GetText().ToString()));
                 if (generated.Contains(".RecordRoom(ref cursor)", StringComparison.Ordinal) != available ||
+                    generated.Contains("int remainingRoom = operationState.RecordRoom(ref cursor);", StringComparison.Ordinal) != available ||
                     generated.Contains(".WriteBoundedNullableRoot(ref cursor, item)", StringComparison.Ordinal) != available)
                     throw new InvalidOperationException("Incorrect bounded writer availability for " + mode);
             });

@@ -36,7 +36,11 @@ internal sealed class BinaryObjectWindow
             return null;
         if (BinaryEmitter.CanReserveFixedObject(rendered))
             return new BinaryObjectWindow(rendered, null);
-        if (rendered.DeclaredProfile != null || !BinaryEmitter.CanReserveBoundedNullableObject(rendered))
+        // On immutable chains the per-link nullable bound costs more than the existing field writer.
+        if (rendered.DeclaredProfile != null || container.Definition is
+            "System.Collections.Immutable.ImmutableQueue" or "System.Collections.Immutable.IImmutableQueue" or
+            "System.Collections.Immutable.ImmutableStack" or "System.Collections.Immutable.IImmutableStack" ||
+            !BinaryEmitter.CanReserveBoundedNullableObject(rendered))
             return null;
         string root = "global::LuminPack.LuminPackSerializer.LuminRoots_" + ReadableTypeName.Of(GeneratedNames.PayloadKey(element.Type));
         return new BinaryObjectWindow(rendered, root);
@@ -103,6 +107,43 @@ internal sealed class BinaryObjectWindow
             JsonEmitter.Lines(w, stores);
         }
         w.Close();
+    }
+
+    /// <summary>Writes a single enumeration, refreshing the local bound after any ordinary writer operation.</summary>
+    /// <param name="w">The source writer.</param>
+    /// <param name="window">The positional record proof, when available.</param>
+    /// <param name="state">The binary writer.</param>
+    /// <param name="source">The original enumeration expression.</param>
+    /// <param name="write">The existing checked operation, including the item count.</param>
+    internal static void Enumerate(CodeWriter w, BinaryObjectWindow? window, string state, string source, System.Action write)
+    {
+        if (window != null)
+        {
+            w.Line("ref byte cursor = ref " + state + ".Cursor;");
+            w.Line("int remainingRoom = " + state + ".RecordRoom(ref cursor);");
+        }
+        w.Line("foreach (var item in " + source + ")");
+        w.Open();
+        if (window != null)
+        {
+            w.Line("if (remainingRoom >= " + window.Width + ")");
+            w.Open();
+            window.WriteItem(w);
+            w.Line("remainingRoom -= " + window.Width + ";");
+            w.Line("count++;");
+            w.Line("continue;");
+            w.Close();
+            w.Line(state + ".Cursor = ref cursor;");
+        }
+        write();
+        if (window != null)
+        {
+            w.Line("cursor = ref " + state + ".Cursor;");
+            w.Line("remainingRoom = " + state + ".RecordRoom(ref cursor);");
+        }
+        w.Close();
+        if (window != null)
+            w.Line(state + ".Cursor = ref cursor;");
     }
 
     /// <summary>Uses the concrete set enumerator and checks the available slot count before each write.</summary>

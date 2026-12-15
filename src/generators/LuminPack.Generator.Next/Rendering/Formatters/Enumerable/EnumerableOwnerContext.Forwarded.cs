@@ -8,7 +8,8 @@ internal sealed partial class EnumerableOwnerContext
     private const string PackMarshal = "global::LuminPack.Code.LuminPackMarshal";
 
     /// <summary>Gets the fixed or nullable class window available for this concrete sequence.</summary>
-    internal BinaryObjectWindow? ObjectWindow => BinaryObjectWindow.Create(_set, _set.FindFormatter(Sequence), _element);
+    internal BinaryObjectWindow? ObjectWindow => BinaryObjectWindow.Create(_set, _set.FindFormatter(Sequence),
+        _element ?? (Payload == null ? null : _set.FindFormatter(Scalar)));
 
     /// <summary>Finds a concrete record that the legacy exact List writer can reserve and write together.</summary>
     /// <returns>The resulting <c>PayloadRenderModel</c>, or null when unavailable.</returns>

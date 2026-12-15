@@ -837,7 +837,12 @@ internal static class FormatterCapabilities
         "System.Collections.Generic.List" or "System.Collections.Generic.Queue" or "System.Collections.Generic.Stack" or
         "System.Collections.Generic.ISet" or "System.Collections.Generic.IReadOnlySet" or "System.Collections.Generic.HashSet" or
         "System.Collections.Generic.LinkedList" or "System.Collections.Generic.SortedSet" or "System.Collections.Immutable.ImmutableArray" or
-        "System.Collections.Concurrent.ConcurrentBag" or "System.Collections.ObjectModel.ReadOnlyCollection" or
+        "System.Collections.Immutable.ImmutableHashSet" or "System.Collections.Immutable.ImmutableSortedSet" or
+        "System.Collections.Immutable.ImmutableList" or "System.Collections.Immutable.ImmutableQueue" or "System.Collections.Immutable.ImmutableStack" or
+        "System.Collections.Immutable.IImmutableList" or "System.Collections.Immutable.IImmutableQueue" or
+        "System.Collections.Immutable.IImmutableSet" or "System.Collections.Immutable.IImmutableStack" or "System.Collections.Frozen.FrozenSet" or
+        "System.Collections.Concurrent.ConcurrentQueue" or "System.Collections.Concurrent.ConcurrentStack" or
+        "System.Collections.Concurrent.BlockingCollection" or "System.Collections.Concurrent.ConcurrentBag" or "System.Collections.ObjectModel.ReadOnlyCollection" or
         "System.Collections.ObjectModel.Collection" or "System.Collections.ObjectModel.ObservableCollection" or
         "System.Collections.ObjectModel.ReadOnlyObservableCollection" or "System.Runtime.CompilerServices.ReadOnlyCollectionBuilder" or
         "System.Memory" or "System.ReadOnlyMemory" or "System.ArraySegment" or "System.Buffers.ReadOnlySequence";

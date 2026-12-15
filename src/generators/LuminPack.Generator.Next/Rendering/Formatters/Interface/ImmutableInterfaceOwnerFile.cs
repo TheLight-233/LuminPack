@@ -105,6 +105,14 @@ internal static partial class ImmutableInterfaceOwnerFile
                     {
                         if (c.Text && c.Supports("ImmutableStringRun"))
                             w.Line("operationState.WriteStrings<TLuminProfile>(" + ImmutableTreeTraversal.CapturedSpan + ");");
+                        else if (c.ObjectWindow is { } window)
+                        {
+                            window.Write(w, "operationState", ImmutableTreeTraversal.CapturedSpan, "capturedCount", null);
+                            w.Line("else");
+                            w.Open();
+                            c.CountedWrite(source, payloadOnly: true);
+                            w.Close();
+                        }
                         else
                             c.CountedWrite(source, payloadOnly: true);
                     });

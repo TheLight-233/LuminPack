@@ -88,11 +88,11 @@ internal sealed partial class EnumerableOwnerContext
                 ImmutableTreeTraversal.Items(W, () => WriteElement("item"));
             else
             {
-                W.Line("foreach (var item in " + Source(local) + ")");
-                W.Open();
-                W.Line("count++;");
-                WriteElement("item");
-                W.Close();
+                BinaryObjectWindow.Enumerate(W, ObjectWindow, "operationState", Source(local), () =>
+                {
+                    W.Line("count++;");
+                    WriteElement("item");
+                });
             }
             if (!payloadOnly)
             {
@@ -132,10 +132,8 @@ internal sealed partial class EnumerableOwnerContext
             ImmutableTreeTraversal.Items(W, () => WriteCountedElement("item"));
         else
         {
-            W.Line("foreach (var item in " + local + ")");
-            W.Open();
-            WriteCountedElement("item", incrementCount: true);
-            W.Close();
+            BinaryObjectWindow.Enumerate(W, ObjectWindow, "operationState", local, () =>
+                WriteCountedElement("item", incrementCount: true));
         }
         W.Blank();
         if (!payloadOnly)

@@ -85,21 +85,22 @@ internal static class ConcurrentQueuePayloadOwnerFile
                     w.Close();
                     w.Line("int countPosition = operationState.BeginCollection();");
                     w.Line("int count = 0;");
-                    w.Line("foreach (var item in value)");
-                    w.Open();
-                    var writeBody = new List<string>();
-                    int ends = 0, cursors = 0, spans = 0;
-                    var names = new Dictionary<string, int>(StringComparer.Ordinal) { ["value"] = 1, ["input"] = 1 };
-                    string elementExit = "end" + ends.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                    ends++;
-                    writeBody.Add("operationState.CheckBuffer();");
-                    writeBody.Add("count++;");
-                    writeBody.Add("var v = item;");
-                    BinaryEmitter.AddSequenceElementWrite(writeBody, element, "v", elementExit, "operationState", 0, w, names, ref ends,
-                        ref cursors, ref spans);
-                    foreach (string line in writeBody)
-                        w.Line(line);
-                    w.Close();
+                    var window = BinaryObjectWindow.Create(set, set.FindFormatter(queue), set.FindFormatter(element.GlobalName));
+                    BinaryObjectWindow.Enumerate(w, window, "operationState", "value", () =>
+                    {
+                        var writeBody = new List<string>();
+                        int ends = 0, cursors = 0, spans = 0;
+                        var names = new Dictionary<string, int>(StringComparer.Ordinal) { ["value"] = 1, ["input"] = 1 };
+                        string elementExit = "end" + ends.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        ends++;
+                        writeBody.Add("operationState.CheckBuffer();");
+                        writeBody.Add("count++;");
+                        writeBody.Add("var v = item;");
+                        BinaryEmitter.AddSequenceElementWrite(writeBody, element, "v", elementExit, "operationState", 0, w, names, ref ends,
+                            ref cursors, ref spans);
+                        foreach (string line in writeBody)
+                            w.Line(line);
+                    });
                     w.Blank();
                     w.Line("operationState.EndCollection(countPosition, count);");
                     w.Line("operationState.CheckBuffer();");

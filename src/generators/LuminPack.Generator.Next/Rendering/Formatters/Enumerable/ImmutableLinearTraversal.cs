@@ -27,11 +27,11 @@ internal static class ImmutableLinearTraversal
                 (c.Forwarded ? "true" : "false") + ");"));
         }
         w.Line("int count = 0;");
-        w.Line("foreach (var item in stack)");
-        w.Open();
-        w.Line("count++;");
-        c.WriteCountedElement("item");
-        w.Close();
+        BinaryObjectWindow.Enumerate(w, c.ObjectWindow, "operationState", "stack", () =>
+        {
+            w.Line("count++;");
+            c.WriteCountedElement("item");
+        });
         w.Line("return count;");
         w.Close();
         w.Blank();
@@ -54,6 +54,7 @@ internal static class ImmutableLinearTraversal
                 w.Line("return count;");
                 w.Close();
             }
+            c.ObjectWindow?.Write(w, "operationState", c.Marshal + ".CreateReadOnlySpan(ref first, count)", "count", "return count;");
             EmitItems(c, () => c.WriteCountedElement("item"));
         });
         w.Line("return count;");

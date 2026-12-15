@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
@@ -80,6 +81,52 @@ public sealed class BoundedObjectCollectionTest
         Assert.Equal(values.Length, bag.Count);
     }
 
+    /// <summary>Repeatedly crosses the retained capacity while preserving each single-pass snapshot.</summary>
+    [Fact]
+    public void ConcurrentWindowsResumeAfterGrowth()
+    {
+        var rows = Rows(11_013);
+        var queue = new ConcurrentQueue<WindowItem?>(rows);
+        var stack = new ConcurrentStack<WindowItem?>(rows);
+        using var blocking = new BlockingCollection<WindowItem?>(queue);
+        blocking.CompleteAdding();
+        var expected = Counted(rows);
+        using var destination = new LuminBufferWriter(true);
+        LuminPackSerializer.Serialize(in queue, destination);
+        Assert.True(destination.GetSpan().SequenceEqual(expected));
+        Assert.Equal(expected, LuminPackSerializer.Serialize(blocking));
+        Assert.Equal(Counted(Enumerable.Reverse(rows)), LuminPackSerializer.Serialize(stack));
+        Assert.Equal(rows.Length, queue.Count);
+        Assert.Equal(rows.Length, stack.Count);
+    }
+
+    /// <summary>Exercises tree capture, hash and sorted ordering, two queue stacks and interface dispatch.</summary>
+    [Fact]
+    public void ImmutableWindowsRetainTheirTraversal()
+    {
+        var values = Rows(423);
+        var list = values.ToImmutableList();
+        var hash = values.ToImmutableHashSet();
+        var sorted = values.ToImmutableSortedSet(Comparer<WindowItem?>.Create((a, b) => (b?.Id ?? -1).CompareTo(a?.Id ?? -1)));
+        var frozen = values.ToFrozenSet();
+        Assert.Equal(Counted(list), LuminPackSerializer.Serialize(list));
+        Assert.Equal(Counted(list), LuminPackSerializer.Serialize((IImmutableList<WindowItem?>)list));
+        Assert.Equal(Counted(hash), LuminPackSerializer.Serialize(hash));
+        Assert.Equal(Counted(hash), LuminPackSerializer.Serialize((IImmutableSet<WindowItem?>)hash));
+        Assert.Equal(Counted(sorted), LuminPackSerializer.Serialize(sorted));
+        Assert.Equal(Counted(sorted), LuminPackSerializer.Serialize((IImmutableSet<WindowItem?>)sorted));
+        Assert.Equal(Counted(frozen), LuminPackSerializer.Serialize(frozen));
+        var stack = ImmutableStack.CreateRange(values);
+        var queue = ImmutableQueue.CreateRange(values[..91]).Dequeue();
+        foreach (var value in values[91..])
+            queue = queue.Enqueue(value);
+        var expected = Counted(values[1..]);
+        Assert.Equal(expected, LuminPackSerializer.Serialize(queue));
+        Assert.Equal(expected, LuminPackSerializer.Serialize((IImmutableQueue<WindowItem?>)queue));
+        Assert.Equal(Counted(stack), LuminPackSerializer.Serialize(stack));
+        Assert.Equal(Counted(stack), LuminPackSerializer.Serialize((IImmutableStack<WindowItem?>)stack));
+    }
+
     /// <summary>Verifies holes, duplicate references, sorted views and concrete and interface set order.</summary>
     [Fact]
     public void SetWindowsRespectLiveEntriesAndOrdering()
@@ -110,12 +157,20 @@ public sealed class BoundedObjectCollectionTest
         var expected = BitConverter.GetBytes(list.Count).Concat(list.SelectMany(value => LuminPackSerializer.Serialize(value))).ToArray();
         Assert.Equal(expected, LuminPackSerializer.Serialize(list));
         Assert.Equal(expected, LuminPackSerializer.Serialize(new Stack<WindowOptional?>(list)));
+        var queue = new ConcurrentQueue<WindowOptional?>(list);
+        Assert.Equal(expected, LuminPackSerializer.Serialize(queue));
+        Assert.Equal(expected, LuminPackSerializer.Serialize(list.ToImmutableList()));
         foreach (int extra in new[] { 0, 1, 19, 8_192 })
         {
             var bytes = Enumerable.Repeat((byte)0xBD, expected.Length + 18 + extra).ToArray();
             var slice = bytes.AsSpan(9, expected.Length + extra);
             var writer = new LuminPackWriter(ref slice);
             LuminPackSerializer.Serialize(ref writer, in list);
+            Assert.Equal(expected.Length, writer.Position);
+            Assert.True(slice[..expected.Length].SequenceEqual(expected));
+            slice.Fill(0xBD);
+            writer = new LuminPackWriter(ref slice);
+            LuminPackSerializer.Serialize(ref writer, in queue);
             Assert.Equal(expected.Length, writer.Position);
             Assert.True(slice[..expected.Length].SequenceEqual(expected));
             Assert.All(bytes.Take(9).Concat(bytes.Skip(expected.Length + 9)), value => Assert.Equal(0xBD, value));
