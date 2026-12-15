@@ -11,6 +11,42 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class ConcurrentDictionaryRefillReuseTest
 {
+    /// <summary>Ordered scalar and bulk refills must preserve the incoming floating-point representation.</summary>
+    /// <param name="count">The number of pairs in the record.</param>
+    [Theory]
+    [InlineData(2)]
+    [InlineData(16)]
+    public void OrderedRefillPreservesSignedZeroAndNaNPayloads(int count)
+    {
+        var source = new ConcurrentDictionary<int, double>(1, 31);
+        var target = new ConcurrentDictionary<int, double>(1, 31);
+        for (int key = 0; key < count; key++)
+        {
+            source[key] = key == 0 ? -0d : BitConverter.Int64BitsToDouble(0x7ff8000000000000L + key);
+            target[key] = key == 0 ? 0d : double.NaN;
+        }
+        var original = target;
+        byte[] wire = LuminPackSerializer.Serialize(source);
+        LuminPackSerializer.Deserialize(wire, ref target);
+
+        Assert.Same(original, target);
+        foreach (var pair in source)
+            Assert.Equal(BitConverter.DoubleToInt64Bits(pair.Value), BitConverter.DoubleToInt64Bits(target![pair.Key]));
+    }
+
+    /// <summary>A struct containing references can also have equal but differently represented fields.</summary>
+    [Fact]
+    public void OrderedRefillPublishesManagedStructs()
+    {
+        var source = new ConcurrentDictionary<int, KeyValuePair<string, double>> { [0] = new("key", -0d) };
+        var target = new ConcurrentDictionary<int, KeyValuePair<string, double>> { [0] = new("key", 0d) };
+
+        LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(source), ref target);
+
+        Assert.Equal("key", target![0].Key);
+        Assert.Equal(long.MinValue, BitConverter.DoubleToInt64Bits(target[0].Value));
+    }
+
     /// <summary>Keeps the dictionary, its keys and its value objects in enumeration order, allocating only the enumerator.</summary>
     [Fact]
     public void RepeatedInputKeepsKeysAndValues()

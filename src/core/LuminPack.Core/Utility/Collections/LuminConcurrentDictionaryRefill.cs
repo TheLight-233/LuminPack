@@ -3,6 +3,7 @@ using System.Buffers;
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace LuminPack.Code;
 
@@ -124,8 +125,25 @@ public struct ConcurrentDictionaryRefill<TKey, TValue> : IDisposable where TKey 
             return;
         }
         _matched++;
-        if (typeof(TValue).IsValueType ? !EqualityComparer<TValue>.Default.Equals(value, previous) : !ReferenceEquals(value, previous))
+        if (!SameValue(ref value, ref previous))
             _map[key] = value;
+    }
+
+    /// <summary>Checks whether skipping a store would preserve the decoded value's exact representation.</summary>
+    /// <param name="value">The newly decoded value.</param>
+    /// <param name="previous">The value in the existing entry.</param>
+    /// <returns>True for identical references or identical reference-free storage.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool SameValue(ref TValue value, ref TValue previous)
+    {
+        if (!typeof(TValue).IsValueType)
+            return ReferenceEquals(value, previous);
+        // Value equality can hide a changed sign bit, NaN payload, DateTime kind or user-defined field.
+        // A struct containing references cannot be compared as bytes, so publish it conservatively.
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<TValue>())
+            return false;
+        return MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<TValue, byte>(ref value), Unsafe.SizeOf<TValue>())
+            .SequenceEqual(MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<TValue, byte>(ref previous), Unsafe.SizeOf<TValue>()));
     }
 
     /// <summary>Publishes the staged pairs, if the record left the dictionary's order.</summary>
