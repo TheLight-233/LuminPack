@@ -534,7 +534,7 @@ public static class PublicationFixture
 
         Check(LuminPackSerializer.SerializeJson<ConcurrentQueue<int>, TOptions>(queue) == "[-2147483648,0,2147483647]");
         Check(LuminPackSerializer.SerializeJson<ConcurrentStack<long>, TOptions>(stack) == "[9223372036854775807,0,-9223372036854775808]");
-        Check(LuminPackSerializer.SerializeJson<ConcurrentBag<int>, TOptions>(bag) == "[" + string.Join(",", bag) + "]");
+        Check(LuminPackSerializer.SerializeJson<ConcurrentBag<int>, TOptions>(bag) == "[1,2,3]");
         Check(LuminPackSerializer.SerializeJson<ConcurrentDictionary<int, int>, TOptions>(ints) == PairArray(ints));
         Check(LuminPackSerializer.SerializeJson<ConcurrentDictionary<int, long>, TOptions>(longs) == PairArray(longs));
         Check(LuminPackSerializer.SerializeJson<ConcurrentDictionary<long, long>, TOptions>(other) == PairArray(other));
