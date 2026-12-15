@@ -681,6 +681,18 @@ internal static class FormatterCapabilities
             if (FormatterFrozenTraits.Available(compilation, "Dictionary", 2))
                 result.Add("RentFrozenDictionary");
         }
+        if (modern && !unity && (definition == "System.Collections.Frozen.FrozenSet" && result.Contains("RentFrozenSet") &&
+            FormatterFrozenTraits.Available(compilation, "Dictionary", 2) ||
+            definition == "System.Collections.Frozen.FrozenDictionary" && result.Contains("RentFrozenDictionary")))
+        {
+            if (named.TypeArguments.All(t => t.SpecialType == SpecialType.System_String ||
+                t.TypeKind != TypeKind.Enum && RawCallbackFreeSetElement(t) &&
+                t.SpecialType is not (SpecialType.System_Single or SpecialType.System_Double)))
+                result.Add("FrozenOrder");
+            if (definition == "System.Collections.Frozen.FrozenDictionary" &&
+                named.TypeArguments.All(t => CanCompareImmutableBytes(compilation, t)))
+                result.Add("FrozenScalarPayload");
+        }
         bool concreteFrozenDictionary = definition == "System.Collections.Frozen.FrozenDictionary";
         if (concreteFrozenDictionary || ((definition is "System.Collections.Generic.IDictionary" or "System.Collections.Generic.IReadOnlyDictionary") &&
             modern && !unity && compilation.GetTypeByMetadataName("System.Collections.Frozen.FrozenDictionary`2") is { } frozenDictionary &&

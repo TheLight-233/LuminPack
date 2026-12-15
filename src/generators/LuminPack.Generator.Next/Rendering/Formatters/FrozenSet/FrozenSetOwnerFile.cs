@@ -64,14 +64,29 @@ internal static class FrozenSetOwnerFile
             w.Line("goto operationComplete_RootRead;");
             w.Close();
         }
-        w.Line(rented ? "var hashSet = global::LuminPack.Utility.LuminFrozenConstruction.RentSet<" + c.Scalar + ">(length);" :
+        bool ordered = c.Text && c.Supports("FrozenOrder");
+        if (ordered)
+            FrozenOrderEmitter.Start(w, c.Sequence, json: false);
+        w.Line(rented ? "var hashSet = " + (ordered ? "matching ? null : " : "") + "global::LuminPack.Utility.LuminFrozenConstruction.RentSet<" + c.Scalar + ">(length);" :
             "var hashSet = new global::System.Collections.Generic.HashSet<" + c.Scalar + ">(length);");
         if (rented)
         {
             w.Line("try");
             w.Open();
         }
-        if (raw)
+        if (ordered)
+        {
+            w.Line("do");
+            w.Open();
+            w.Line("string item = " + FrozenOrderEmitter.Seed("Items") + ";");
+            c.ReadElement("item");
+            FrozenOrderEmitter.Compare(w, c.Scalar, builder: "hashSet");
+            w.Line("if (!matching) hashSet.Add(item);");
+            w.Close();
+            w.Line("while (frozenIndex < length);");
+            FrozenOrderEmitter.Finish(w, "hashSet", c.Scalar, map: false);
+        }
+        else if (raw)
         {
             w.Line("global::LuminPack.Utility.LuminFrozenConstruction.AddRawSetItems(ref operationState, hashSet, length);");
             w.Line("value = global::System.Collections.Frozen.FrozenSet.ToFrozenSet(hashSet);");
@@ -96,6 +111,8 @@ internal static class FrozenSetOwnerFile
             w.Close();
             w.Line("finally");
             w.Open();
+            if (ordered)
+                w.Line("if (hashSet is not null)");
             w.Line(raw && c.Supports("ReturnRawFrozenSet")
                 ? "global::LuminPack.Utility.LuminFrozenConstruction.ReturnRawSet(hashSet, length);"
                 : "global::LuminPack.Utility.LuminFrozenConstruction.ReturnSet(hashSet);");
@@ -107,6 +124,8 @@ internal static class FrozenSetOwnerFile
     /// <param name="c">The case or formatter context in scope.</param>
     private static void BeforeJson(EnumerableOwnerContext c)
     {
+        if (c.Supports("FrozenOrder"))
+            FrozenOrderEmitter.Start(c.W, c.Sequence, json: true);
         c.W.Line(c.Supports("RentFrozenSet") ?
             "var staged = global::LuminPack.Utility.LuminFrozenConstruction.RentSet<" + c.Scalar + ">(0);" :
             "var staged = new global::System.Collections.Generic.HashSet<" + c.Scalar + ">();");
@@ -121,7 +140,10 @@ internal static class FrozenSetOwnerFile
     /// <param name="c">The case or formatter context in scope.</param>
     private static void AfterJson(EnumerableOwnerContext c)
     {
-        c.W.Line("value = global::System.Collections.Frozen.FrozenSet.ToFrozenSet(staged);");
+        if (c.Supports("FrozenOrder"))
+            FrozenOrderEmitter.Finish(c.W, "staged", c.Scalar, map: false);
+        else
+            c.W.Line("value = global::System.Collections.Frozen.FrozenSet.ToFrozenSet(staged);");
         if (!c.Supports("RentFrozenSet"))
             return;
         c.W.Close();

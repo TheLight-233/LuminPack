@@ -1199,11 +1199,16 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Indented(() => w.Line("value.Clear();"));
                     }
                     w.Blank();
+                    bool ordered = context.UsesRawOrStringEntries && context.Supports("FrozenOrder");
+                    string store = ordered ? "if (!matching) " + spec.JsonAdd : spec.JsonAdd;
+                    string? seedValue = ordered && value == "string" ? "itemValue = " + FrozenOrderEmitter.Seed("Values") + ";" : null;
+                    System.Action<CodeWriter>? match = ordered ? output => FrozenOrderEmitter.Compare(output, key, value) : null;
                     if (propertyKeys)
                     {
                         w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ObjectStart)");
                         w.Open();
-                        DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, value, jsonReader, spec.JsonAdd);
+                        DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, value, jsonReader, store,
+                            ordered ? FrozenOrderEmitter.Seed("Keys") : null, seedValue, match);
                         w.Close();
                         w.Line("else");
                         w.Open();
@@ -1217,7 +1222,7 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Line("if (capacity >= 1024) value.EnsureCapacity(capacity);");
                         w.Close();
                     }
-                    DictionaryJsonArrayReader.Emit(w, keyOwner, valueOwner, key, value, jsonReader, spec.JsonAdd);
+                    DictionaryJsonArrayReader.Emit(w, keyOwner, valueOwner, key, value, jsonReader, store, seedValue, match);
                     if (propertyKeys)
                         w.Close();
                     spec.JsonAfter?.Invoke(context);

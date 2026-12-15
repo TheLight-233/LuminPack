@@ -50,6 +50,74 @@ namespace LuminPack
             internal static readonly global::System.WeakReference<TValue> Last = new global::System.WeakReference<TValue>(null!);
         }
 
+        // One weak frozen result per thread. Only positions in its public arrays survive the read.
+        private sealed class LuminFrozenOrder
+        {
+            [ThreadStatic] private static LuminFrozenOrder? s_last;
+            private readonly global::System.WeakReference<object> _result = new global::System.WeakReference<object>(null!);
+            private ushort[] _positions = global::System.Array.Empty<ushort>();
+            private int _count;
+            private int _hint;
+            private global::System.Type? _family;
+
+            internal static T? Find<T>(T? current, int count, out global::System.ReadOnlySpan<ushort> order) where T : class
+            {
+                var slot = s_last;
+                if (slot is not null && slot._count != 0 && (count < 0 || count == slot._count) &&
+                    slot._result.TryGetTarget(out var target) && target is T candidate &&
+                    (current is null || global::System.Object.ReferenceEquals(current, candidate)))
+                {
+                    order = slot._positions.AsSpan(0, slot._count);
+                    return candidate;
+                }
+                order = default;
+                return null;
+            }
+
+            // This hint only skips indexing changing inputs. A hit always requires every decoded item to match.
+            internal static bool Admit<T>(T result, int hint)
+            {
+                var slot = s_last ??= new LuminFrozenOrder();
+                bool admit = slot._family != typeof(T) || slot._hint == hint;
+                slot._hint = hint;
+                slot._family = typeof(T);
+                slot._count = 0;
+                return admit;
+            }
+
+            // The builder enumerates in insertion order. Freezing can reorder even already frozen input.
+            internal static void Remember<TKey, TCursor>(object result, global::System.ReadOnlySpan<TKey> keys,
+                TCursor cursor, global::System.Collections.Generic.Dictionary<TKey, int> index)
+                where TKey : notnull where TCursor : struct, global::System.Collections.Generic.IEnumerator<TKey>
+            {
+                int count = keys.Length;
+                int nullPosition = -1;
+                for (int i = 0; i < count; i++)
+                {
+                    if (keys[i] is null)
+                        nullPosition = i;
+                    else
+                        index.Add(keys[i], i);
+                }
+                var slot = s_last ??= new LuminFrozenOrder();
+                slot._count = 0;
+                if (slot._positions.Length < count)
+                    slot._positions = new ushort[global::System.Math.Max(count, global::System.Math.Min(4096, slot._positions.Length * 2))];
+                for (int i = 0; i < count; i++)
+                {
+                    if (!cursor.MoveNext())
+                        return;
+                    TKey key = cursor.Current;
+                    int position = nullPosition;
+                    if (key is null ? position < 0 : !index.TryGetValue(key, out position))
+                        return;
+                    slot._positions[i] = (ushort)position;
+                }
+                slot._result.SetTarget(result);
+                slot._count = count;
+            }
+        }
+
         // A single bounded record per thread, shared by all closed immutable scalar readers.
         private sealed class LuminImmutablePayload
         {
@@ -115,6 +183,34 @@ namespace LuminPack
                 source.CopyTo(slot._bytes);
                 slot._result.SetTarget(value);
                 slot._length = source.Length;
+            }
+
+            // Reconstruct the packed bytes in insertion order while the builder is still exclusively held.
+            internal static void RecordMap<TMap, TKey, TValue>(TMap result, global::System.Collections.Generic.Dictionary<TKey, TValue> builder)
+                where TMap : class where TKey : unmanaged where TValue : unmanaged
+            {
+                int keyWidth = global::System.Runtime.CompilerServices.Unsafe.SizeOf<TKey>();
+                int width = keyWidth + global::System.Runtime.CompilerServices.Unsafe.SizeOf<TValue>();
+                int count = builder.Count;
+                if (count < 16 || count > Limit / width)
+                    return;
+                var entries = builder.GetEnumerator();
+                if (!entries.MoveNext() || !LuminFrozenOrder.Admit(result,
+                    unchecked(global::System.Collections.Generic.EqualityComparer<TKey>.Default.GetHashCode(entries.Current.Key) * 397) ^
+                    global::System.Collections.Generic.EqualityComparer<TValue>.Default.GetHashCode(entries.Current.Value)))
+                    return;
+                var slot = Prepare(count * width);
+                ref byte start = ref slot._bytes[0];
+                for (int i = 0; i < count; i++)
+                {
+                    if (i != 0 && !entries.MoveNext())
+                        return;
+                    ref byte record = ref global::System.Runtime.CompilerServices.Unsafe.Add(ref start, i * width);
+                    LuminPackWriter.Write(ref record, entries.Current.Key);
+                    LuminPackWriter.Write(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref record, keyWidth), entries.Current.Value);
+                }
+                slot._result.SetTarget(result);
+                slot._length = count * width;
             }
 
             // Snapshot the decoded fields, never native padding or an input buffer that may already have changed.

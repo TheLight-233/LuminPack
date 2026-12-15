@@ -44,6 +44,7 @@ What is kept:
 | Immutable JSON dictionaries | Trusted built-in profiles may retain a matching map of 16 to 4,096 entries with string, character or integral keys and values. The last value for a repeated key wins. |
 | Immutable string lists, queues and stacks, including their interfaces | Built-in binary and trusted UTF-16 JSON profiles may return an existing framework instance after decoding every item and checking the length and contents. A weak reference can supply a candidate even without a destination. |
 | Binary `FrozenSet<T>` of supported raw scalars | Next can retain a set after verifying that a prior reuse read on the current thread produced the exact incoming item bytes and order. This optimization applies on supported .NET 10 and 11 runtimes. |
+| Frozen sets and dictionaries of text or integral values | Next can reuse a prior framework result after matching 16 to 4,096 decoded entries in their original input order on the same thread. Binary needs at least one string side for this comparison. Raw scalar binary dictionaries can instead match a complete recorded payload of up to 32 KiB. A supplied target must be the previously verified result. |
 | Strings | An unchanged string keeps its reference, in every string profile. |
 | Union | Only a case of the exact same type is reused; another tag constructs the new case. |
 | Version-tolerant objects | Reused, with missing members reset to `default`. |

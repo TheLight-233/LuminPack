@@ -1251,6 +1251,14 @@ internal static class EnumerableOwnerTemplate
                         w.Line("ReadPortableJson<TLuminProfile>(ref reader, staged);");
                         w.Close();
                     }
+                    else if (context.Supports("FrozenOrder"))
+                    {
+                        ReadJsonItems(() =>
+                        {
+                            FrozenOrderEmitter.Compare(w, scalar);
+                            w.Line("if (!matching) " + spec.JsonAdd);
+                        }, spec.JsonEmptyBeforeStaging, context.Text ? FrozenOrderEmitter.Seed("Items") : "default !");
+                    }
                     else
                         ReadJsonItems(AppendJsonItem, spec.JsonEmptyBeforeStaging);
                     spec.JsonAfter?.Invoke(context);
