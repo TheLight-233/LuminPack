@@ -36,6 +36,14 @@ internal static class FormatterCapabilities
         if (type is not INamedTypeSymbol { IsGenericType: true } named)
             return result.ToArray();
         string definition = named.OriginalDefinition.ContainingNamespace.ToDisplayString() + "." + named.Name;
+        if (modern && !unity && definition is "System.Tuple" or "System.ValueTuple" or "System.Collections.Generic.KeyValuePair" &&
+            named.TypeArguments.Count(argument => argument.SpecialType == SpecialType.System_String) == 1 &&
+            FormatterRuntimeTraits.HasTextFieldAllocation(compilation))
+        {
+            result.Add("AllocateTextField");
+            if (FormatterConcurrentTraits.HasTextFieldWriter(compilation))
+                result.Add("WriteTextField");
+        }
         if (modern && !unity && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
             named.TypeArguments[0].IsUnmanagedType && FormatterRuntimeTraits.HasNativeNullablePayloadReader(compilation))
             result.Add("ReadNativeNullablePayload");

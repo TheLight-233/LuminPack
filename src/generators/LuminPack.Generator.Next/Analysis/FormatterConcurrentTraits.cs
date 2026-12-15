@@ -150,6 +150,21 @@ internal static class FormatterConcurrentTraits
             method.Parameters[2] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32 });
     }
 
+    /// <summary>Checks direct access to the current byte and the default string record operations.</summary>
+    /// <param name="compilation">The consumer's runtime references.</param>
+    /// <returns>Whether the writer exposes a mutable byte cursor and the bounded record operations.</returns>
+    internal static bool HasTextFieldWriter(Compilation compilation)
+    {
+        var writer = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackWriter");
+        return writer != null && writer.GetMembers("Cursor").OfType<IFieldSymbol>().Any(field =>
+            field is { IsStatic: false, RefKind: RefKind.Ref, DeclaredAccessibility: Accessibility.Public, Type.SpecialType: SpecialType.System_Byte }) &&
+            HasBinaryWriterOperation(writer, "RecordRoom", false, 0, SpecialType.System_Int32) &&
+            HasBinaryWriterOperation(writer, "WriteReservedUtf16Record", true, 0, SpecialType.System_Int32,
+                (SpecialType.System_Byte, RefKind.Ref), (SpecialType.System_String, RefKind.None)) &&
+            HasBinaryWriterOperation(writer, "CompleteRun", false, 0, SpecialType.System_Void,
+                (SpecialType.System_Int32, RefKind.None));
+    }
+
     /// <summary>Checks the binary writer operations for a bounded UTF-16 key and raw value.</summary>
     /// <param name="compilation">The consuming compilation and its runtime references.</param>
     /// <returns>Whether all fixed record operations required by the generated loop are available.</returns>

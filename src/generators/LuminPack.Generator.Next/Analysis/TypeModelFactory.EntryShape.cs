@@ -63,7 +63,9 @@ internal static partial class TypeModelFactory
             return new EntryShape(write.Kind, write.Element, write.Width, stateless, nullObject, HasRetainedDirectWrite,
                 outlineNonNullRead: nullObject && HasLargeRootRead(payload!),
                 allocatesText: write.Kind is (EntryKind.RootString or EntryKind.RootUri or EntryKind.RootCulture or
-                    EntryKind.LazyString or EntryKind.TimeZoneCatalog or EntryKind.TimeZoneSnapshot) && HasTextAllocation);
+                    EntryKind.LazyString or EntryKind.TimeZoneCatalog or EntryKind.TimeZoneSnapshot) && HasTextAllocation ||
+                    write.Kind == EntryKind.CompoundDirect && member is SpecialMember { Formatter: { } compound } &&
+                    ClosedGenericOwnerFile.CanAllocateTextField(compound));
         }
 
         /// <summary>Estimates when a positional reader has enough work to outline the nonnull path.</summary>

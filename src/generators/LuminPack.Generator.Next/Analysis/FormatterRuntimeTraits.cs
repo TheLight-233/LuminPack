@@ -172,6 +172,19 @@ internal static class FormatterRuntimeTraits
                 : result.Construct(method.TypeParameters[1])));
     }
 
+    /// <summary>Checks the exact array allocator for an embedded UTF-16 length record.</summary>
+    /// <param name="compilation">The consumer metadata.</param>
+    /// <returns>Whether a captured string and its two fixed widths can be passed by value.</returns>
+    internal static bool HasTextFieldAllocation(Compilation compilation) =>
+        compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackWriter")?.GetMembers("AllocateUtf16Field")
+            .OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 0, RefKind: RefKind.None,
+                    Parameters.Length: 3, ReturnType: IArrayTypeSymbol { IsSZArray: true, ElementType.SpecialType: SpecialType.System_Byte } } &&
+                method.Parameters.All(item => item.RefKind == RefKind.None) &&
+                method.Parameters[0].Type.SpecialType == SpecialType.System_String &&
+                method.Parameters[1].Type.SpecialType == SpecialType.System_Int32 &&
+                method.Parameters[2].Type.SpecialType == SpecialType.System_Int32) == true;
+
     /// <summary>Checks the framework grouping copy source's exact public signature.</summary>
     /// <param name="compilation">The referenced runtime and framework metadata.</param>
     /// <param name="grouping">The closed grouping being projected.</param>

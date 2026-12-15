@@ -13,6 +13,15 @@ internal static class ClosedGenericOwnerFile
     internal static bool ReusesStringComponents(string definition) =>
         definition is GenericIdentity.KeyValuePair or GenericIdentity.Tuple or GenericIdentity.ValueTuple;
 
+    /// <summary>Recognizes a fixed compound with one string and no field-level callbacks or layout conversions.</summary>
+    /// <param name="model">The closed formatter model.</param>
+    /// <returns>Whether an exact text allocation can include all surrounding fixed fields.</returns>
+    internal static bool CanAllocateTextField(FormatterModel model) => model.Supports("AllocateTextField") &&
+        ReusesStringComponents(model.Definition) && model.Layout == null && !model.Raw &&
+        model.Arguments.Count(argument => argument.Type == "string") == 1 &&
+        model.Arguments.All(argument => argument.Type == "string" ||
+            argument.Raw && argument.RawStorage && argument.Payload == null && argument.Layout == null);
+
     /// <summary>Renders the shared string reader once per consuming assembly.</summary>
     /// <param name="set">The shared formatter publication facts.</param>
     /// <returns>The source for the reusable string operation.</returns>
@@ -64,8 +73,53 @@ internal static class ClosedGenericOwnerFile
                 FormatterStorageEmitter.Support(w, model.Layout);
         }, binaryWriteEntries: fixedCompound ? DirectEntries : null);
 
+        static string Width(string type) => "global::System.Runtime.CompilerServices.Unsafe.SizeOf<" + type + ">()";
+
+        void AllocateStringCompound(CodeWriter w)
+        {
+            w.Line(w.Preserve);
+            w.Line(w.MethodImpl("AggressiveInlining"));
+            w.Line("internal static byte[] AllocateCompound_" + suffix + "(scoped in " + model.Type + " value)");
+            w.Open();
+            if (reference)
+                w.Line("if (value is null) return new byte[] { global::LuminPack.Code.LuminPackCode.NullObject };");
+            int text = Array.FindIndex(model.Arguments, argument => argument.Type == "string");
+            string before = reference ? "1" : "0";
+            string after = "0";
+            for (int i = 0; i < model.Arguments.Length; i++)
+            {
+                w.Line("var item" + i + " = value." + names[i] + ";");
+                if (i < text)
+                    before += " + " + Width(model.Arguments[i].Type);
+                else if (i > text)
+                    after += " + " + Width(model.Arguments[i].Type);
+            }
+            w.Line("int trailing = " + after + ";");
+            w.Line("byte[] record = global::LuminPack.Core.LuminPackWriter.AllocateUtf16Field(item" + text + ", " + before + ", trailing);");
+            w.Line("ref byte first = ref global::System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(record);");
+            if (reference)
+                w.Line("first = " + model.Arguments.Length + ";");
+            string offset = reference ? "1" : "0";
+            for (int i = 0; i < model.Arguments.Length; i++)
+            {
+                if (i == text)
+                {
+                    offset = "record.Length - trailing";
+                    continue;
+                }
+                w.Line("global::LuminPack.Core.LuminPackWriter.Write(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref first, " +
+                    offset + "), in item" + i + ");");
+                offset += " + " + Width(model.Arguments[i].Type);
+            }
+            w.Line("return record;");
+            w.Close();
+            w.Blank();
+        }
+
         void DirectEntries(CodeWriter w)
         {
+            if (CanAllocateTextField(model))
+                AllocateStringCompound(w);
             w.Line(w.Preserve);
             w.Line(w.MethodImpl("AggressiveInlining"));
             w.Line("internal static void MeasureRecord_" + suffix + "<TLuminProfile>(scoped ref global::LuminPack.Core.LuminPackEvaluator evaluator, scoped ref " + model.Type + " value)");
@@ -108,8 +162,44 @@ internal static class ClosedGenericOwnerFile
             BinaryWrite(w, new SpecialOwnerContext(w.A("LuminPackUtf16LengthOptions"), "", ""), exact: true);
             w.Close();
             w.Blank();
+        }
 
-            static string Width(string type) => "global::System.Runtime.CompilerServices.Unsafe.SizeOf<" + type + ">()";
+        void WriteStringCompound(CodeWriter w, SpecialOwnerContext c)
+        {
+            int text = Array.FindIndex(model.Arguments, argument => argument.Type == "string");
+            string fixedWidth = "0";
+            string before = "0";
+            for (int i = 0; i < model.Arguments.Length; i++)
+            {
+                if (i == text)
+                    before = fixedWidth;
+                else
+                    fixedWidth += " + " + Width(model.Arguments[i].Type);
+            }
+            const string add = "global::System.Runtime.CompilerServices.Unsafe.Add";
+            w.Line("if (typeof(" + c.Profile + ") == typeof(" + w.A("LuminPackUtf16LengthOptions") + "))");
+            w.Open();
+            w.Line("string? text = value." + names[text] + ";");
+            w.Line("if ((long)writer.RecordRoom() - (" + fixedWidth + ") >= sizeof(int) + (long)(text?.Length ?? 0) * sizeof(char))");
+            w.Open();
+            w.Line("ref byte start = ref writer.Cursor;");
+            string offset = "0";
+            for (int i = 0; i < model.Arguments.Length; i++)
+            {
+                if (i == text)
+                {
+                    w.Line("int written = global::LuminPack.Core.LuminPackWriter.WriteReservedUtf16Record(ref " + add + "(ref start, " + before + "), text);");
+                    offset += " + written";
+                    continue;
+                }
+                w.Line("var field" + i + " = value." + names[i] + ";");
+                w.Line("global::LuminPack.Core.LuminPackWriter.Write(ref " + add + "(ref start, " + offset + "), in field" + i + ");");
+                offset += " + " + Width(model.Arguments[i].Type);
+            }
+            w.Line("writer.CompleteRun(" + offset + ");");
+            w.Line("return;");
+            w.Close();
+            w.Close();
         }
 
         void BinaryWrite(CodeWriter w, SpecialOwnerContext c, bool exact)
@@ -145,6 +235,9 @@ internal static class ClosedGenericOwnerFile
                 w.Close();
                 w.Line("writer.WriteObjectHeader(" + (tuple ? model.Arguments.Length : 0) + ");");
             }
+
+            if (!exact && model.Supports("WriteTextField") && CanAllocateTextField(model))
+                WriteStringCompound(w, c);
 
             for (int i = 0; i < model.Arguments.Length; i++)
             {

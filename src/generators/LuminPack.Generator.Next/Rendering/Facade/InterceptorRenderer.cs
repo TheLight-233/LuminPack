@@ -459,6 +459,9 @@ namespace System.Runtime.CompilerServices
                 case "WRITE":
                     writer.Append(target).Append("(ref writer, in value);");
                     break;
+                case "ALLOCATECOMPOUND":
+                    writer.Append("LuminPackSerializer.AllocateCompound_").Append(rootName).Append("(in value)");
+                    break;
                 case "WRITEDIRECT":
                     writer.Append("LuminPackSerializer.WriteExact_").Append(rootName).Append("(ref writer, in directValue);");
                     break;
@@ -590,7 +593,9 @@ namespace System.Runtime.CompilerServices
     /// <returns>The write statements.</returns>
     private static string AllocatingWrite(EntryShape shape, bool measured)
     {
-        if (shape.AllocatesText)
+        if (shape.Kind == EntryKind.CompoundDirect && shape.AllocatesText && measured)
+            return "                return %ALLOCATECOMPOUND%;\n";
+        if (shape.AllocatesText && shape.Kind != EntryKind.CompoundDirect)
             return AllocatingTextWrite(shape.Kind);
         if (shape.Kind == EntryKind.RawScalar)
             return RawWrite;

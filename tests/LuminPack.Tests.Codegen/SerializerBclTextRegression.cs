@@ -18,16 +18,18 @@ internal static class SerializerBclTextRegression
             .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
-        var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, helper));
+        var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, helper, "AllocateUtf16Field"));
+        var scalar = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "WriteReservedUtf16Record"));
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("Text" + mode,
                 [CSharpSyntaxTree.ParseText(Source.Replace("MODE", mode, StringComparison.Ordinal), parse, "Text.cs")],
                 references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
             GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-            foreach (bool present in new[] { true, false, true })
+            foreach (var runtime in new[] { original, reduced, scalar, original })
             {
-                var input = present ? current : current.ReplaceReference(original, reduced);
+                bool present = runtime != reduced;
+                var input = runtime == original ? current : current.ReplaceReference(original, runtime);
                 driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
                 using var image = new MemoryStream();
                 var emit = output.Emit(image);
@@ -35,7 +37,11 @@ internal static class SerializerBclTextRegression
                     throw new InvalidOperationException(string.Join("\n", emit.Diagnostics.Concat(diagnostics)
                         .Where(item => item.Severity == DiagnosticSeverity.Error)));
                 string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()));
-                if (generated.Contains("." + helper + "(", StringComparison.Ordinal) != present)
+                if (generated.Contains("." + helper + "(", StringComparison.Ordinal) != present ||
+                    generated.Contains(".AllocateUtf16Field(", StringComparison.Ordinal) != present ||
+                    generated.Contains(".AllocateCompound_", StringComparison.Ordinal) != present ||
+                    generated.Contains(".WriteReservedUtf16Record(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref start,", StringComparison.Ordinal)
+                        != (runtime == original))
                     throw new InvalidOperationException("Incorrect text allocation capability in " + mode);
                 Assembly.Load(image.ToArray()).GetType("TextCases")!.GetMethod("Check")!.Invoke(null, null);
             }
@@ -66,6 +72,18 @@ internal static class SerializerBclTextRegression
                     !LuminPackSerializer.Serialize<Uri, LuminPackUtf8VarIntOptions>(uri).SequenceEqual(prefix.Concat(profiled)) ||
                     !LuminPackSerializer.Serialize(culture).SequenceEqual(prefix.Concat(LuminPackSerializer.Serialize(culture.Name))))
                     throw new Exception("The text profile or object header changed.");
+                var pair = new System.Collections.Generic.KeyValuePair<string, long>("relative/path", -9);
+                var reference = Tuple.Create(11, "relative/path", true);
+                var tuple = (11, "relative/path", true);
+                var pairBytes = bare.Concat(BitConverter.GetBytes(-9L)).ToArray();
+                var tupleBytes = BitConverter.GetBytes(11).Concat(bare).Append((byte)1).ToArray();
+                if (!LuminPackSerializer.Serialize(pair).SequenceEqual(pairBytes) ||
+                    !LuminPackSerializer.Serialize(tuple).SequenceEqual(tupleBytes) ||
+                    !LuminPackSerializer.Serialize(reference).SequenceEqual(tupleBytes.Prepend((byte)3)) ||
+                    !LuminPackSerializer.Serialize(new[] { pair, pair }).SequenceEqual(BitConverter.GetBytes(2).Concat(pairBytes).Concat(pairBytes)) ||
+                    !LuminPackSerializer.Serialize<(int, string, bool), LuminPackUtf8VarIntOptions>(tuple)
+                        .SequenceEqual(BitConverter.GetBytes(11).Concat(profiled).Append((byte)1)))
+                    throw new Exception("A compound field used the wrong profile, width or header.");
                 var lazy = new Lazy<string>(() => null);
                 var first = LuminPackSerializer.Serialize(lazy);
                 if (!first.SequenceEqual(new byte[] { 0, 255, 255, 255, 255 }) ||
