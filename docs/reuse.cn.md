@@ -34,6 +34,7 @@ LuminPackSerializer.Deserialize(nextPayload, ref target);   // 仍然是同一�
 | `IDictionary<K,V>`、`IReadOnlyDictionary<K,V>` | 复用背后的精确 `Dictionary<K,V>`。 |
 | 二进制 `HashSet<T>`、`ISet<T>`、`IReadOnlySet<T>` | 使用 Next 时，精确类型且使用默认比较器的 `HashSet<T>` 会被清空后原位重新填充并保留其存储；只有传入元素数超过容量时才扩容。使用自定义比较器的集合和派生集合会被替换。 |
 | `ConcurrentQueue<T>` | 使用 Next 时，队列先通过框架出队操作清空再重新填充，从而复用最后一个段，而不是重新分配整条增长链。 |
+| `ConcurrentQueue<string>`、`ConcurrentBag<string>` | Next 使用内置定长前缀配置时可保留有限前缀内相等的字符串，已有快照内容不变。队列读取和 Bag 的 JSON 读取失败时可留下成功前缀。二进制 Bag 清空后若字符串解码失败则保持空集合。 |
 | `ConcurrentDictionary<K,V>` | Next 可按枚举顺序匹配数量相同的二进制记录，并按键复用对象。在 .NET 9 及以后，对于超过 64 项、使用默认或序数比较器的精确字符串键字典，固定 UTF-16 长度记录和内置配置的 JSON 对象还可按键匹配原始标量或字符串。完全匹配时保留原表，发生变化时保留字典实例及比较器。批量发布前，并发读取者可能仍看到旧表。 |
 | 元素为对象的二进制 `ConcurrentStack<T>` | Next 捕获现有对象并清空栈，按栈顶优先顺序解码，已有对象仍从栈底对齐。全部成功后一次性批量压入。 |
 | `ConcurrentStack<string>` | 内置配置可在二进制和 JSON 读取时从原栈顶部开始复用匹配的字符串。每次重新填充都创建新节点。 |

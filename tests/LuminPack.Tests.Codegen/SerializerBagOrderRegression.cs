@@ -28,8 +28,9 @@ internal static class SerializerBagOrderRegression
         const string Publish = "PublishConcurrentStack";
         string[] helpers = [Raw, Lease, Root, Append, Top, Traverse, Push, Seed, Publish];
         string[] scalar = ["TryBeginConcurrentDictionaryKeyRefill", "ReadScalarKey", "ReadJsonKey", "StageScalar", "RestorePrefix"];
-        string[][] omissions = [[], [Raw, Top, scalar[0]], [Lease, Traverse, scalar[1]], [Root, Push, scalar[2]],
-            [Append, Seed, scalar[3]], [Publish, scalar[4]], [.. helpers, .. scalar], []];
+        string[] queue = ["DrainConcurrentQueueStrings", "AppendConcurrentQueueStrings"];
+        string[][] omissions = [[], [Raw, Top, scalar[0], queue[0]], [Lease, Traverse, scalar[1], queue[1]], [Root, Push, scalar[2]],
+            [Append, Seed, scalar[3]], [Publish, scalar[4]], [.. helpers, .. scalar, .. queue], []];
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("BagOrder" + mode,
@@ -55,6 +56,9 @@ internal static class SerializerBagOrderRegression
                     if (all.Contains("." + helper + "(", StringComparison.Ordinal) ==
                         (missing.Contains(helper) || helper == Root && missing.Contains(Raw)))
                         throw new InvalidOperationException("Incorrect selection of " + helper + " in " + mode);
+                foreach (string helper in queue)
+                    if (all.Contains("." + helper + "(", StringComparison.Ordinal) == missing.Any(queue.Contains))
+                        throw new InvalidOperationException("Incomplete string queue transfer in " + mode);
                 foreach (string helper in scalar)
                     if (all.Contains("." + helper + (helper == "ReadJsonKey" ? "<" : "("), StringComparison.Ordinal) ==
                         missing.Any(scalar.Contains))
@@ -62,7 +66,7 @@ internal static class SerializerBagOrderRegression
                 Assembly.Load(image.ToArray()).GetType("BagCases")!.GetMethod("Check")!.Invoke(null, null);
             }
         }
-        Console.WriteLine("Verified bag and stack order and scalar map reuse with and without each helper in four tiers.");
+        Console.WriteLine("Verified bag and stack order, string queue transfer and scalar map reuse with and without each helper in four tiers.");
 
         GeneratorDriver Create() => CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
 
@@ -166,6 +170,15 @@ internal static class SerializerBagOrderRegression
             public static void Check()
             {
                 Stacks.Check();
+                var queueItems = Enumerable.Range(0, 129).Select(i => "item-" + i).ToArray();
+                var sourceQueue = new ConcurrentQueue<string>(queueItems);
+                var targetQueue = new ConcurrentQueue<string>(queueItems.Reverse());
+                LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(sourceQueue), ref targetQueue);
+                if (!targetQueue.SequenceEqual(queueItems))
+                    throw new Exception("Binary string queue transfer changed order.");
+                LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(sourceQueue), ref targetQueue);
+                if (!targetQueue.SequenceEqual(queueItems))
+                    throw new Exception("JSON string queue transfer changed order.");
                 var entries = Enumerable.Range(0, 80).ToDictionary(i => "k" + i, i => i);
                 var sourceMap = new ConcurrentDictionary<string, int>(entries);
                 var targetMap = new ConcurrentDictionary<string, int>(entries.Reverse());

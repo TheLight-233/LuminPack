@@ -1237,6 +1237,8 @@ internal static class EnumerableOwnerTemplate
                         w.Line("    typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf16LengthOptions)) && TryReadRetainedStrings<TLuminProfile>(ref reader, ref value))");
                         w.Indented(() => w.Line("return;"));
                     }
+                    if (concurrentBag && context.Text && context.Supports("BagStringRefill"))
+                        ConcurrentBagTextOwnerFile.Refill(context, (append, seed) => ReadJsonItems(append, false, seed));
                     if (spec.JsonBefore != null)
                         spec.JsonBefore(context);
                     else

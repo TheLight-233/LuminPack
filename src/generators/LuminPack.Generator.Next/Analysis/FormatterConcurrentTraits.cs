@@ -679,6 +679,26 @@ internal static class FormatterConcurrentTraits
                 SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, queue.OriginalDefinition.Construct(method.TypeParameters[0])));
     }
 
+    /// <summary>Checks both operations needed for a string queue transfer.</summary>
+    /// <param name="compilation">The consumer's Core and framework references.</param>
+    /// <param name="queue">The exact closed string queue.</param>
+    /// <returns>Whether both signatures are available in this Core.</returns>
+    internal static bool HasQueueStringTransfer(Compilation compilation, INamedTypeSymbol queue)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
+        return owner is { DeclaredAccessibility: Accessibility.Public, IsStatic: true } &&
+            Has("DrainConcurrentQueueStrings", SpecialType.System_Int32) && Has("AppendConcurrentQueueStrings", SpecialType.System_Void);
+
+        bool Has(string name, SpecialType result) =>
+            owner!.GetMembers(name).OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 0, RefKind: RefKind.None } &&
+                method.ReturnType.SpecialType == result && method.Parameters.Length == 3 &&
+                method.Parameters.All(parameter => parameter.RefKind == RefKind.None) &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, queue) &&
+                method.Parameters[1].Type is IArrayTypeSymbol { IsSZArray: true, ElementType.SpecialType: SpecialType.System_String } &&
+                method.Parameters[2].Type.SpecialType == SpecialType.System_Int32);
+    }
+
     /// <summary>Checks the optional reused-queue refill operation.</summary>
     /// <param name="compilation">The consumer's Core and framework references.</param>
     /// <param name="queue">The exact closed framework queue.</param>

@@ -440,7 +440,11 @@ internal static class FormatterCapabilities
             else if (modern && !unity && FormatterConcurrentTraits.HasBagFreshSizing(compilation, named))
                 result.Add("BagFreshSizing");
             if (FormatterConcurrentTraits.HasBagSnapshot(compilation, false))
+            {
                 result.Add("BagSnapshot");
+                if (modern && !unity && named.TypeArguments[0].SpecialType == SpecialType.System_String)
+                    result.Add("BagStringRefill");
+            }
             if (FormatterConcurrentTraits.HasBagSnapshot(compilation, true))
                 result.Add("BagRawWrite");
         }
@@ -458,6 +462,10 @@ internal static class FormatterCapabilities
         if (definition == "System.Collections.Concurrent.ConcurrentQueue" && modern && !unity &&
             CallbackFree(named.TypeArguments[0]) && FormatterConcurrentTraits.HasQueueObservation(compilation, named))
             result.Add("ObserveQueue");
+        if (definition == "System.Collections.Concurrent.ConcurrentQueue" && modern && !unity &&
+            named.TypeArguments[0].SpecialType == SpecialType.System_String && FormatterRuntimeTraits.HasStaging(compilation) &&
+            FormatterConcurrentTraits.HasQueueStringTransfer(compilation, named))
+            result.Add("QueueStringTransfer");
         if (definition == "System.Collections.Concurrent.ConcurrentQueue" && FormatterConcurrentTraits.HasQueueDrain(compilation, named))
             result.Add("DrainConcurrentQueue");
         if (definition == "System.Collections.Concurrent.ConcurrentQueue" && named.TypeArguments[0].IsUnmanagedType &&

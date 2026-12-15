@@ -47,6 +47,8 @@ internal static class ConcurrentQueueStringOwnerFile
         string readable = ReadableTypeName.Of(GeneratedNames.PayloadKey(queue));
         string roots = "LuminRoots_" + readable;
         var itemContract = set.FindFormatter(itemType);
+        // The forwarding owner can also reach this renderer for a closed string queue.
+        bool transferStrings = set.FindFormatter(queue)?.Supports("QueueStringTransfer") == true;
         bool nativeNullable = itemContract?.NativeNullableElement == true;
         bool framedNullableInt32 = !nativeNullable && set.FindFormatter(queue)?.Supports("ReadFramedNullableInt32s") == true &&
             itemContract?.NativeNullablePayload == "int";
@@ -140,6 +142,77 @@ internal static class ConcurrentQueueStringOwnerFile
             }
         }
 
+        // The same lease holds the claimed prefix and the completed strings. Keep the
+        // finished prefix visible on failure and never drain again when publishing it.
+        void EmitStringRefill(bool json)
+        {
+            const string pool = "global::LuminPack.Utility.LuminStaging<string>.";
+            const string access = "global::LuminPack.Code.LuminPackCollectionAccess.";
+            const string profile = "typeof(TLuminProfile) == typeof(global::LuminPack.Option.";
+            w.Line("if ((" + profile + "LuminPackDefaultOptions) || " + profile + "LuminPackUtf16LengthOptions) ||");
+            w.Line("    " + profile + "LuminPackUtf8LengthOptions)) && value.GetType() == typeof(" + queue + ") &&");
+            w.Line(json ? "    value.Count is int size && size is >= 16 and <= 4096)" : "    length is >= 16 and <= 4096)");
+            w.Open();
+            if (!json)
+                w.Line("int size = length;");
+            w.Line("var buffer = " + pool + "Rent(size);");
+            w.Line("try");
+            w.Open();
+            w.Line("int saved = " + access + "DrainConcurrentQueueStrings(value, buffer, size);");
+            w.Line("int filled = 0;");
+            w.Line("try");
+            w.Open();
+            if (json)
+            {
+                w.Line("while (reader.Read<TLuminProfile>())");
+                w.Open();
+                w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ArrayEnd) break;");
+                w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ObjectEnd) continue;");
+                w.Line("if (filled == size)");
+                w.Open();
+                w.Line("saved = 0;");
+                w.Line("filled = 0;");
+                w.Line(access + "AppendConcurrentQueueStrings(value, buffer, size);");
+                w.Close();
+                w.Line("string item = filled < saved ? buffer[filled] : default!;");
+                w.Line(element + ".Read<TLuminProfile>(ref reader, ref item);");
+                w.Line("if (filled < saved && !global::System.Object.ReferenceEquals(buffer[filled], item)) saved = 0;");
+                w.Line("buffer[filled++] = item;");
+                w.Close();
+            }
+            else
+            {
+                w.Line("while (filled < saved)");
+                w.Open();
+                w.Line("string? prior = buffer[filled];");
+                w.Line("string? item = operationState.Read<TLuminProfile>(prior);");
+                w.Line("if (!global::System.Object.ReferenceEquals(prior, item))");
+                w.Open();
+                w.Line("buffer[filled++] = item!;");
+                w.Line("break;");
+                w.Close();
+                w.Line("filled++;");
+                w.Close();
+                w.Line("while (filled < size)");
+                w.Open();
+                w.Line("string? item = operationState.Read<TLuminProfile>((string?)null);");
+                w.Line("buffer[filled++] = item!;");
+                w.Close();
+            }
+            w.Close();
+            w.Line("finally");
+            w.Open();
+            w.Line(access + "AppendConcurrentQueueStrings(value, buffer, filled);");
+            w.Close();
+            w.Close();
+            w.Line("finally");
+            w.Open();
+            w.Line(pool + "Return(buffer, size);");
+            w.Close();
+            w.Line(json ? "return;" : "goto operationComplete_RootRead;");
+            w.Close();
+        }
+
         void EmitBinaryRead(FormatterSection section)
         {
             switch (section)
@@ -219,6 +292,8 @@ internal static class ConcurrentQueueStringOwnerFile
                     w.Line("goto operationComplete_RootRead;");
                     w.Close();
                     w.Blank();
+                    if (transferStrings)
+                        EmitStringRefill(false);
                     w.Line(ConcurrentQueueOwnerFile.ResetLine(set, queue));
                     w.Line("if (length == 0)");
                     w.Indented(() => w.Line("goto operationComplete_RootRead;"));
@@ -383,6 +458,8 @@ internal static class ConcurrentQueueStringOwnerFile
                     w.Close();
                     w.Line("else");
                     w.Open();
+                    if (transferStrings)
+                        EmitStringRefill(true);
                     w.Line(ConcurrentQueueOwnerFile.ResetLine(set, queue));
                     w.Close();
                     w.Blank();

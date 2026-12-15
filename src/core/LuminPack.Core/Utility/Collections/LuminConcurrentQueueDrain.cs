@@ -49,6 +49,59 @@ public static partial class LuminPackCollectionAccess
         if ((uint)count > (uint)items.Length)
             LuminPackExceptionHelper.ThrowSpanOutOfRange(count);
         DrainConcurrentQueue(queue);
+        AppendConcurrentQueue(queue, items, count);
+    }
+
+    /// <summary>Drains a string queue and saves a bounded prefix of the removed values in dequeue order.</summary>
+    /// <param name="queue">The existing queue.</param>
+    /// <param name="previous">The caller's private staging array.</param>
+    /// <param name="count">The maximum number of old strings to keep.</param>
+    /// <returns>The number of captured strings, including nulls.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static int DrainConcurrentQueueStrings(ConcurrentQueue<string> queue, string[] previous, int count)
+    {
+        if ((uint)count > (uint)previous.Length)
+            LuminPackExceptionHelper.ThrowSpanOutOfRange(count);
+        int saved = 0;
+#if NET10_0_OR_GREATER
+        if (ConcurrentQueueSegments<string>.Available && queue.GetType() == typeof(ConcurrentQueue<string>))
+        {
+            while (true)
+            {
+                object segment = Volatile.Read(ref LuminFieldLayout.Field<object>(queue, ConcurrentQueueSegments<string>.Head));
+                saved += ConcurrentQueueSegments<string>.DequeueAll(segment, previous.AsSpan(saved, count - saved));
+                if (!queue.TryDequeue(out var item))
+                    return saved;
+                if (saved < count)
+                    previous[saved++] = item;
+            }
+        }
+#endif
+        while (queue.TryDequeue(out var next))
+            if (saved < count)
+                previous[saved++] = next;
+        return saved;
+    }
+
+    /// <summary>Publishes a decoded string prefix without draining the queue again.</summary>
+    /// <param name="queue">The destination queue.</param>
+    /// <param name="items">The caller's private staging array.</param>
+    /// <param name="count">The number of fully decoded items to publish.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static void AppendConcurrentQueueStrings(ConcurrentQueue<string> queue, string[] items, int count)
+    {
+        if ((uint)count > (uint)items.Length)
+            LuminPackExceptionHelper.ThrowSpanOutOfRange(count);
+        AppendConcurrentQueue(queue, items, count);
+    }
+
+    /// <summary>Claims free positions in the current tail before falling back to framework segment growth.</summary>
+    /// <typeparam name="T">A supported raw scalar or string.</typeparam>
+    /// <param name="queue">The destination queue.</param>
+    /// <param name="items">The validated source array.</param>
+    /// <param name="count">The number of items to publish.</param>
+    private static void AppendConcurrentQueue<T>(ConcurrentQueue<T> queue, T[] items, int count)
+    {
         int index = 0;
 #if NET10_0_OR_GREATER
         if (ConcurrentQueueSegments<T>.Available && queue.GetType() == typeof(ConcurrentQueue<T>))
@@ -68,6 +121,15 @@ public static partial class LuminPackCollectionAccess
     }
 
 #if NET10_0_OR_GREATER
+    /// <summary>Addresses one slot using the stride already verified for this closed queue.</summary>
+    /// <param name="first">The first slot of the segment.</param>
+    /// <param name="index">The masked position within the segment.</param>
+    /// <param name="stride">The size of one slot in bytes.</param>
+    /// <returns>The first byte of the selected slot.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ref byte QueueSlot(ref byte first, int index, int stride) =>
+        ref Unsafe.Add(ref first, (nint)(uint)index * stride);
+
     /// <summary>Locates the ring storage of the framework queue segments of one closed element type.</summary>
     /// <typeparam name="T">The queue element type.</typeparam>
     /// <remarks>Each slot's sequence number is the position that may next use it: a free slot holds its enqueue position, a
@@ -200,34 +262,46 @@ public static partial class LuminPackCollectionAccess
 
         /// <summary>Dequeues every published item of one segment as consecutive dequeues would.</summary>
         /// <param name="segment">A segment of a queue of the located type.</param>
-        internal static void DequeueAll(object segment)
+        /// <param name="previous">Optional storage for a prefix of claimed items.</param>
+        /// <returns>The number of saved items.</returns>
+        internal static int DequeueAll(object segment, Span<T> previous = default)
         {
             var slots = LuminFieldLayout.Field<Array>(segment, Slots);
             int mask = LuminFieldLayout.Field<int>(segment, Mask);
+            // Hoist the closed layout out of the shared reference-type loop.
+            ref byte first = ref MemoryMarshal.GetArrayDataReference(slots);
+            int stride = Stride;
+            int itemOffset = Item;
+            int sequenceOffset = Sequence;
             ref int head = ref LuminFieldLayout.Field<int>(ref LuminFieldLayout.Field<byte>(segment, Positions), PositionHead);
             while (true)
             {
                 int current = Volatile.Read(ref head);
                 int count = 0;
                 // A dequeue at position p claims its slot only once the slot's sequence number is p + 1, the published item.
-                while (count <= mask && Volatile.Read(ref LuminFieldLayout.Field<int>(ref Slot(slots, (current + count) & mask), Sequence)) == current + count + 1)
+                while (count <= mask &&
+                       Volatile.Read(ref LuminFieldLayout.Field<int>(ref QueueSlot(ref first, (current + count) & mask, stride), sequenceOffset)) == current + count + 1)
                     count++;
                 if (count == 0)
-                    return;
+                    return 0;
                 if (Interlocked.CompareExchange(ref head, current + count, current) != current)
                     continue;
+                // Only this consumer owns the claimed positions. Copy before releasing any slots to producers.
+                int saved = Math.Min(count, previous.Length);
+                for (int i = 0; i < saved; i++)
+                    previous[i] = LuminFieldLayout.Field<T>(ref QueueSlot(ref first, (current + i) & mask, stride), itemOffset);
                 // As in each dequeue, a segment preserved for an enumeration or snapshot keeps its slots.
                 if (Volatile.Read(ref LuminFieldLayout.Field<bool>(segment, Preserved)))
-                    return;
+                    return saved;
                 int length = mask + 1;
                 for (int i = 0; i < count; i++)
                 {
-                    ref byte slot = ref Slot(slots, (current + i) & mask);
+                    ref byte slot = ref QueueSlot(ref first, (current + i) & mask, stride);
                     if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-                        LuminFieldLayout.Field<T>(ref slot, Item) = default!;
-                    Volatile.Write(ref LuminFieldLayout.Field<int>(ref slot, Sequence), current + i + length);
+                        LuminFieldLayout.Field<T>(ref slot, itemOffset) = default!;
+                    Volatile.Write(ref LuminFieldLayout.Field<int>(ref slot, sequenceOffset), current + i + length);
                 }
-                return;
+                return saved;
             }
         }
 
@@ -242,11 +316,14 @@ public static partial class LuminPackCollectionAccess
             if (slots.Length < count || LuminFieldLayout.Field<int>(segment, Mask) != slots.Length - 1)
                 return false;
             ref byte first = ref MemoryMarshal.GetArrayDataReference(slots);
+            int stride = Stride;
+            int itemOffset = Item;
+            int sequenceOffset = Sequence;
             for (int i = 0; i < count; i++)
             {
-                ref byte slot = ref Unsafe.Add(ref first, (nint)(uint)i * Stride);
-                LuminFieldLayout.Field<T>(ref slot, Item) = items[i];
-                LuminFieldLayout.Field<int>(ref slot, Sequence) = i + 1;
+                ref byte slot = ref QueueSlot(ref first, i, stride);
+                LuminFieldLayout.Field<T>(ref slot, itemOffset) = items[i];
+                LuminFieldLayout.Field<int>(ref slot, sequenceOffset) = i + 1;
             }
             Volatile.Write(ref LuminFieldLayout.Field<int>(ref LuminFieldLayout.Field<byte>(segment, Positions), PositionTail), count);
             return true;
@@ -262,6 +339,11 @@ public static partial class LuminPackCollectionAccess
         {
             var slots = LuminFieldLayout.Field<Array>(segment, Slots);
             int mask = LuminFieldLayout.Field<int>(segment, Mask);
+            // Hoist the closed layout out of the shared reference-type loop.
+            ref byte first = ref MemoryMarshal.GetArrayDataReference(slots);
+            int stride = Stride;
+            int itemOffset = Item;
+            int sequenceOffset = Sequence;
             ref int tail = ref LuminFieldLayout.Field<int>(ref LuminFieldLayout.Field<byte>(segment, Positions), PositionTail);
             while (true)
             {
@@ -270,7 +352,7 @@ public static partial class LuminPackCollectionAccess
                 // An enqueue at position p claims its slot only once the slot's sequence number is p; a frozen segment's tail
                 // is offset past every sequence number, so nothing is claimed.
                 while (claimed < count && claimed <= mask &&
-                       Volatile.Read(ref LuminFieldLayout.Field<int>(ref Slot(slots, (current + claimed) & mask), Sequence)) == current + claimed)
+                       Volatile.Read(ref LuminFieldLayout.Field<int>(ref QueueSlot(ref first, (current + claimed) & mask, stride), sequenceOffset)) == current + claimed)
                     claimed++;
                 if (claimed == 0)
                     return 0;
@@ -278,9 +360,9 @@ public static partial class LuminPackCollectionAccess
                     continue;
                 for (int i = 0; i < claimed; i++)
                 {
-                    ref byte slot = ref Slot(slots, (current + i) & mask);
-                    LuminFieldLayout.Field<T>(ref slot, Item) = items[start + i];
-                    Volatile.Write(ref LuminFieldLayout.Field<int>(ref slot, Sequence), current + i + 1);
+                    ref byte slot = ref QueueSlot(ref first, (current + i) & mask, stride);
+                    LuminFieldLayout.Field<T>(ref slot, itemOffset) = items[start + i];
+                    Volatile.Write(ref LuminFieldLayout.Field<int>(ref slot, sequenceOffset), current + i + 1);
                 }
                 return claimed;
             }
