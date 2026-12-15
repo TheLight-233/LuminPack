@@ -145,6 +145,11 @@ internal static class HashSetOwnerFile
         w.Line("goto operationComplete_RootRead;");
         w.Close();
         w.Blank();
+        if (c.HashSetRefill && c.Text && c.Supports("StringSetRefill"))
+        {
+            w.Line("if (global::LuminPack.Code.LuminPackMarshal.TryRefillStringSet<TLuminProfile>(ref operationState, value, length))");
+            w.Indented(() => w.Line("goto operationComplete_RootRead;"));
+        }
         bool nativeBlock = c.NativeNullableElement && c.Supports("ReadNullableHashSetRaw");
         if (nativeBlock)
             c.ValidateNativeNullableElements();

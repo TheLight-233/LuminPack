@@ -1,0 +1,148 @@
+#if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
+using System.Text;
+using LuminPack;
+using LuminPack.Option;
+using Xunit;
+
+namespace LuminPackUnitTest;
+
+/// <summary>Checks dense, sparse and independent set storage during prefix reuse.</summary>
+[Collection(nameof(RuntimeStateCollection))]
+public sealed class HashSetStringRefillTest
+{
+    /// <summary>Repeated reads keep matching strings and invalidate old enumerators in both built-in encodings.</summary>
+    /// <param name="utf8">Whether to use the UTF-8 length profile.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RepeatedReadsMatchEverySlotAndPreserveCapacity(bool utf8)
+    {
+        var items = Enumerable.Range(0, 257).Select(i => i == 1 ? null! : "key-" + i).ToArray();
+        var target = new HashSet<string>(items);
+        var alias = target;
+        int capacity = target.EnsureCapacity(0);
+        using var beforeBinary = target.GetEnumerator();
+        if (utf8)
+        {
+            var bytes = LuminPackSerializer.Serialize<HashSet<string>, LuminPackUtf8LengthOptions>(target);
+            LuminPackSerializer.Deserialize<HashSet<string>, LuminPackUtf8LengthOptions>(bytes, ref target);
+        }
+        else
+            LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(target), ref target);
+        Assert.Throws<InvalidOperationException>(() => beforeBinary.MoveNext());
+        Assert.Same(alias, target);
+        Assert.Equal(capacity, target.EnsureCapacity(0));
+        Assert.Equal(items, target);
+        int index = 0;
+        foreach (string item in target)
+            Assert.Same(items[index++], item);
+
+        string json = LuminPackSerializer.SerializeJson(items).Replace("key-0", "\\u006bey-0");
+        using var beforeJson = target.GetEnumerator();
+        if (utf8)
+            LuminPackSerializer.DeserializeJson<HashSet<string>, LuminPackUtf8LengthOptions>(Encoding.UTF8.GetBytes(json), ref target);
+        else
+            LuminPackSerializer.DeserializeJson(json, ref target);
+        Assert.Throws<InvalidOperationException>(() => beforeJson.MoveNext());
+        Assert.Same(alias, target);
+        Assert.Equal(items, target);
+        Assert.Equal(capacity, target.EnsureCapacity(0));
+        var values = target.ToArray();
+        for (int i = 0; i < values.Length; i++)
+            Assert.Same(items[i], values[i]);
+    }
+
+    /// <summary>Exercises a late change followed by duplicate items and a null, with normal lookup after compaction.</summary>
+    /// <param name="json">Whether to decode a JSON array.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FirstDifferenceRebuildsCorrectBuckets(bool json)
+    {
+        var prior = Enumerable.Range(0, 48).Select(i => "word-" + i).ToArray();
+        var set = new HashSet<string>(prior);
+        var wire = prior.ToArray();
+        wire[29] = wire[4];
+        wire[30] = null!;
+        wire[31] = null!;
+        wire[41] = "changed";
+        if (json)
+            LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(wire), ref set);
+        else
+            LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(wire), ref set);
+        var expected = wire.Distinct().ToArray();
+        Assert.Equal(expected, set);
+        Assert.Same(prior[4], set.ElementAt(4));
+        Assert.DoesNotContain("word-41", set);
+        Assert.True(set.Add("extra"));
+        foreach (var item in expected)
+            Assert.True(set.Remove(item));
+        Assert.Equal("extra", Assert.Single(set));
+    }
+
+    /// <summary>A binary element failure leaves no published entries and JSON preserves exactly the decoded prefix.</summary>
+    [Fact]
+    public void FailedReadsKeepTheFormatSpecificPublicationBoundary()
+    {
+        var prior = Enumerable.Range(0, 32).Select(i => "item-" + i).ToArray();
+        var set = new HashSet<string>(prior);
+        var bytes = LuminPackSerializer.Serialize(set);
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref set));
+        Assert.Empty(set);
+        set.UnionWith(prior);
+        const string invalid = "[\"item-0\",\"item-1\",42]";
+        Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.DeserializeJson(invalid, ref set));
+        Assert.Equal(prior.Take(2), set);
+        Assert.True(set.Remove(prior[0]));
+        Assert.True(set.Add(prior[^1]));
+        Assert.True(set.Remove(prior[1]));
+        Assert.Equal(prior[^1], Assert.Single(set));
+    }
+
+    /// <summary>Interface JSON results own their storage and only replace the target after a successful read.</summary>
+    [Fact]
+    public void JsonInterfacesLeavePriorStorageUntouched()
+    {
+        var prior = Enumerable.Range(0, 80).Select(i => "item-" + i).ToArray();
+        var old = new HashSet<string>(prior);
+        ISet<string> mutable = old;
+        IReadOnlySet<string> readOnly = old;
+        LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(prior), ref mutable);
+        Assert.NotSame(old, mutable);
+        Assert.Same(prior[7], mutable.ElementAt(7));
+        var changed = prior.Take(31).Append("extra").ToArray();
+        LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(changed), ref readOnly);
+        Assert.NotSame(old, readOnly);
+        Assert.Equal(changed, readOnly);
+        Assert.Same(prior[3], readOnly.ElementAt(3));
+        var alias = readOnly;
+        Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.DeserializeJson("[\"item-0\",42]", ref readOnly));
+        Assert.Same(alias, readOnly);
+        mutable.Clear();
+        Assert.Equal(prior, old);
+        Assert.Equal(changed, readOnly);
+    }
+
+    /// <summary>Preserves sparse fallback, custom JSON equality and the binary replacement policy.</summary>
+    [Fact]
+    public void SparseAndCaseInsensitiveDestinationsKeepTheirOwnPolicy()
+    {
+        var prior = Enumerable.Range(0, 50).Select(i => "key-" + i).ToArray();
+        var sparse = new HashSet<string>(prior);
+        sparse.Remove(prior[1]);
+        LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(prior[1..]), ref sparse);
+        Assert.Equal(prior[1..], sparse);
+        var target = new HashSet<string>(prior, StringComparer.OrdinalIgnoreCase);
+        var original = target;
+        LuminPackSerializer.DeserializeJson("[\"Aa\",\"aa\"]", ref target);
+        Assert.Same(original, target);
+        Assert.Equal("Aa", Assert.Single(target));
+        target.Clear();
+        target.UnionWith(prior);
+        LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(prior), ref target);
+        Assert.NotSame(original, target);
+        Assert.True(target.Add("KEY-0"));
+        Assert.False(original.Add("KEY-0"));
+    }
+}
+#endif

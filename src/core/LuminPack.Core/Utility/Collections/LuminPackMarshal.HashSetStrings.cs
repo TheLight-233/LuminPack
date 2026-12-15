@@ -9,6 +9,151 @@ namespace LuminPack.Code;
 
 public static partial class LuminPackMarshal
 {
+#if NET8_0_OR_GREATER
+    /// <summary>Refills an exact dense default-comparer set from a validated count, keeping equal strings.</summary>
+    /// <typeparam name="TOptions">The compiled binary string profile.</typeparam>
+    /// <param name="reader">The checked reader immediately after the count.</param>
+    /// <param name="set">The original destination, or null.</param>
+    /// <param name="count">The validated item count.</param>
+    /// <returns>True after consuming the payload, or false before consuming any item.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static bool TryRefillStringSet<TOptions>(scoped ref LuminPackReader reader, HashSet<string?>? set, int count)
+        where TOptions : struct, ILuminPackOptions
+    {
+        if (set is null || count < 16 || set.Count != count ||
+            (typeof(TOptions) != typeof(LuminPackDefaultOptions) && typeof(TOptions) != typeof(LuminPackUtf16LengthOptions) &&
+             typeof(TOptions) != typeof(LuminPackUtf8LengthOptions)) || !CanRetainStringSet(set, out var view))
+            return false;
+
+        ref var first = ref GetNotNullArrayReference(view._entries);
+        bool complete = false;
+        try
+        {
+            int index = 0;
+            do
+            {
+                ref var slot = ref Unsafe.Add(ref first, (nint)(uint)index).Value;
+                string? decoded = reader.Read<TOptions>(slot);
+                index++;
+                if (ReferenceEquals(decoded, slot))
+                    continue;
+                slot = decoded;
+                for (; index < count; index++)
+                    Unsafe.Add(ref first, (nint)(uint)index).Value = reader.Read<TOptions>((string?)null);
+                Array.Clear(view._buckets);
+                RebuildHashSetBuckets(view, count);
+                complete = true;
+                return true;
+            } while (index < count);
+            view._version = unchecked(view._version + count);
+            complete = true;
+            return true;
+        }
+        finally
+        {
+            // A normal binary refill clears before the checked element loop and publishes only after it.
+            if (!complete)
+                set.Clear();
+        }
+    }
+
+    /// <summary>Reads a JSON array over the string prefix of an existing dense set.</summary>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    /// <param name="reader">The checked reader after the opening bracket.</param>
+    /// <param name="set">The original implementation, or null.</param>
+    /// <param name="reuse">Whether the destination contract refills the original set.</param>
+    /// <returns>The completed result, or null when the ordinary loop must read the whole array.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static HashSet<string?>? TryReadJsonStringSet<TOptions>(scoped ref LuminPackJsonReader reader, HashSet<string?>? set, bool reuse)
+        where TOptions : struct, ILuminPackOptions
+    {
+        if (set is null || set.Count is < 16 or > 4096 || !LuminPackJsonReader.CanStageCollection<TOptions>() ||
+            !CanRetainStringSet(set, out var view))
+            return null;
+        int count = view._count;
+        ref var first = ref GetNotNullArrayReference(view._entries);
+        HashSet<string?>? target = null;
+        int matched = 0;
+        try
+        {
+            while (reader.Read<TOptions>())
+            {
+                if (reader.CurrentTokenType == LuminPackJsonReader.JsonTokenType.ArrayEnd)
+                    break;
+                if (reader.CurrentTokenType == LuminPackJsonReader.JsonTokenType.ObjectEnd)
+                    continue;
+                string? prior = target is null && matched < count ? Unsafe.Add(ref first, (nint)(uint)matched).Value : null;
+                string item = prior!;
+                if (reader.CurrentTokenType == LuminPackJsonReader.JsonTokenType.Null)
+                    item = null!;
+                else
+                {
+                    if (reader.CurrentTokenType != LuminPackJsonReader.JsonTokenType.String)
+                        LuminPackExceptionHelper.ThrowInvalidOperationException("Expected string token");
+                    reader.Read<TOptions>(ref item);
+                }
+                if (target is null)
+                {
+                    if (matched < count && ReferenceEquals(prior, item))
+                    {
+                        matched++;
+                        continue;
+                    }
+                    target = PublishStringSetPrefix(set, view, matched, count, reuse);
+                }
+                target.Add(item);
+            }
+        }
+        finally
+        {
+            if (target is null && reuse)
+                target = PublishStringSetPrefix(set, view, matched, count, true);
+        }
+        return target ?? PublishStringSetPrefix(set, view, matched, count, false);
+    }
+
+    /// <summary>Checks the exact set, default equality, layout and dense slot bounds before any decoding.</summary>
+    /// <param name="set">A nonempty previously populated set.</param>
+    /// <param name="view">The checked modern entry view.</param>
+    /// <returns>Whether every slot through Count is live and safe to read.</returns>
+    private static bool CanRetainStringSet(HashSet<string?> set, out HashSetView<string?> view) =>
+        TryGetHashSetTraversal(set, out view) && view._freeCount == 0 && view._buckets is { Length: > 0 } &&
+        ReferenceEquals(set.Comparer, EqualityComparer<string?>.Default);
+
+    /// <summary>Publishes the matched prefix with the same ownership as the ordinary JSON reader.</summary>
+    /// <param name="set">The exact dense set.</param>
+    /// <param name="view">Its verified entry view.</param>
+    /// <param name="matched">The number of decoded elements identical to the old prefix.</param>
+    /// <param name="count">The original element count.</param>
+    /// <param name="reuse">Whether the original instance must receive the new items.</param>
+    /// <returns>The set to receive any additional items.</returns>
+    private static HashSet<string?> PublishStringSetPrefix(HashSet<string?> set, HashSetView<string?> view, int matched, int count, bool reuse)
+    {
+        if (!reuse)
+        {
+            // JSON set interfaces always publish an independent implementation.
+            if (matched == count)
+                return new HashSet<string?>(set);
+            var copy = new HashSet<string?>(count);
+            ref var first = ref GetNotNullArrayReference(view._entries);
+            for (int i = 0; i < matched; i++)
+                copy.Add(Unsafe.Add(ref first, (nint)(uint)i).Value);
+            return copy;
+        }
+        if (matched == count)
+            view._version = unchecked(view._version + matched);
+        else if (matched == 0)
+            set.Clear();
+        else
+        {
+            Array.Clear(view._buckets);
+            Array.Clear(view._entries, matched, count - matched);
+            RebuildHashSetBuckets(view, matched);
+        }
+        return set;
+    }
+#endif
+
     /// <summary>Encodes a string set in enumeration order, using one cursor update for each proven output window.</summary>
     /// <typeparam name="TOptions">A built-in UTF-16 length profile selected by the caller.</typeparam>
     /// <param name="writer">The output state before the header.</param>

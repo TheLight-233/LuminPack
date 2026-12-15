@@ -19,7 +19,7 @@ internal static class InterfaceOwnerFile
         interfaceListReuse: true, readInlining: "NoInlining", outlineJson: true);
 
     private static readonly EnumerableOwnerSpec SetSpec = new EnumerableOwnerSpec(c => WriteLines(c, true), ReadSet, "staged.Add(item);",
-        c => c.W.Line("var staged = new global::System.Collections.Generic.HashSet<" + c.Scalar + ">();"),
+        PrepareJsonSet,
         c => c.W.Line("value = staged;"), readInlining: "NoInlining", outlineJson: true, interfaceSetTraversal: true);
 
     /// <summary>Renders an <c>IEnumerable&lt;T&gt;</c> owner, whose count is unknown.</summary>
@@ -354,6 +354,20 @@ internal static class InterfaceOwnerFile
         w.Line("value = list;");
     }
 
+    /// <summary>Sizes the independently owned JSON set from a bounded hint on built-in profiles.</summary>
+    /// <param name="c">The current interface set.</param>
+    private static void PrepareJsonSet(EnumerableOwnerContext c)
+    {
+        bool sizing = c.Supports("HashSetJsonCapacity");
+        if (sizing)
+        {
+            c.W.Line("int capacity = global::LuminPack.Core.LuminPackJsonReader.CanStageCollection<TLuminProfile>()");
+            c.W.Line("    ? reader.GetArrayCapacityHint<TLuminProfile>(128) : 0;");
+        }
+        c.W.Line("var staged = new global::System.Collections.Generic.HashSet<" + c.Scalar + ">(" +
+            (sizing ? "(uint)capacity <= 4096u ? capacity : 0" : "") + ");");
+    }
+
     /// <summary>Reads set.</summary>
     /// <param name="c">The case or formatter context in scope.</param>
     private static void ReadSet(EnumerableOwnerContext c)
@@ -371,6 +385,11 @@ internal static class InterfaceOwnerFile
         bool nativeBlock = c.NativeNullableElement && c.Supports("ReadNullableHashSetRaw");
         if (nativeBlock)
             c.ValidateNativeNullableElements();
+        if (c.HashSetRefill && c.Text && c.Supports("StringSetRefill"))
+        {
+            w.Line("if (global::LuminPack.Code.LuminPackMarshal.TryRefillStringSet<TLuminProfile>(ref operationState, value as " + set + ", length))");
+            w.Indented(() => w.Line("goto operationComplete_RootRead;"));
+        }
         w.Line(c.HashSetRefill
             ? "var hashSet = global::LuminPack.Code.LuminPackCollectionAccess.PrepareHashSetForRefill(value as " + set + ", length);"
             : "var hashSet = new " + set + "(length);");

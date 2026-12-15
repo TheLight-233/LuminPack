@@ -352,6 +352,30 @@ internal static class FormatterConcurrentTraits
             (!checksCapacity || method.Parameters[2] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Boolean }));
     }
 
+    /// <summary>Checks one optional string set reader including its profile and result shape.</summary>
+    /// <param name="compilation">The consumer's Core and framework references.</param>
+    /// <param name="json">Whether to check the JSON reader.</param>
+    /// <returns>Whether the corresponding checked string loop is available.</returns>
+    internal static bool HasStringSetReader(Compilation compilation, bool json)
+    {
+        var marshal = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
+        var reader = compilation.GetTypeByMetadataName(json ? "LuminPack.Core.LuminPackJsonReader" : "LuminPack.Core.LuminPackReader");
+        var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        var set = compilation.GetTypeByMetadataName("System.Collections.Generic.HashSet`1");
+        if (marshal is not { IsStatic: true, DeclaredAccessibility: Accessibility.Public } || reader is null || options is null || set is null)
+            return false;
+        var strings = set.Construct(compilation.GetSpecialType(SpecialType.System_String));
+        return marshal.GetMembers(json ? "TryReadJsonStringSet" : "TryRefillStringSet").OfType<IMethodSymbol>().Any(method =>
+            method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, RefKind: RefKind.None } &&
+            method.TypeParameters[0].HasValueTypeConstraint && !method.TypeParameters[0].HasUnmanagedTypeConstraint &&
+            method.TypeParameters[0].ConstraintTypes.Length == 1 && SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&
+            (json ? SymbolEqualityComparer.Default.Equals(method.ReturnType, strings) : method.ReturnType.SpecialType == SpecialType.System_Boolean) &&
+            method.Parameters.Length == 3 && method.Parameters[0].RefKind == RefKind.Ref &&
+            SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, reader) &&
+            method.Parameters[1].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, strings) &&
+            method.Parameters[2].RefKind == RefKind.None && method.Parameters[2].Type.SpecialType == (json ? SpecialType.System_Boolean : SpecialType.System_Int32));
+    }
+
     /// <summary>Checks the optional writer for an exact framework set of strings.</summary>
     /// <param name="compilation">The consumer's Core and framework references.</param>
     /// <returns>Whether the profile-aware writer has the expected public shape.</returns>

@@ -58,8 +58,8 @@ internal static class FormatterCapabilities
             FormatterOrderedCollectionTraits.Capture(compilation, named, definition == "System.Collections.Generic.Stack", result);
         if (definition == "System.Collections.Generic.Queue" && FormatterRuntimeTraits.HasJsonArrayCapacityHint(compilation))
             result.Add("QueueJsonCapacity");
-        if (definition == "System.Collections.Generic.HashSet" && modern && !unity &&
-            named.TypeArguments[0].SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_String &&
+        if (definition is "System.Collections.Generic.HashSet" or "System.Collections.Generic.ISet" or "System.Collections.Generic.IReadOnlySet" &&
+            modern && !unity && named.TypeArguments[0].SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_String &&
             FormatterRuntimeTraits.HasJsonArrayCapacityHint(compilation))
             result.Add("HashSetJsonCapacity");
         if (definition == "System.Collections.Generic.LinkedList")
@@ -520,9 +520,15 @@ internal static class FormatterCapabilities
             }
         }
         if (definition is "System.Collections.Generic.HashSet" or "System.Collections.Generic.ISet" or "System.Collections.Generic.IReadOnlySet" &&
-            modern && !unity && named.TypeArguments[0].SpecialType == SpecialType.System_String &&
-            FormatterConcurrentTraits.HasStringSetWriter(compilation))
-            result.Add("StringSetWriter");
+            modern && !unity && named.TypeArguments[0].SpecialType == SpecialType.System_String)
+        {
+            if (FormatterConcurrentTraits.HasStringSetWriter(compilation))
+                result.Add("StringSetWriter");
+            if (FormatterConcurrentTraits.HasStringSetReader(compilation, json: false))
+                result.Add("StringSetRefill");
+            if (FormatterConcurrentTraits.HasStringSetReader(compilation, json: true))
+                result.Add("JsonStringSetRefill");
+        }
         if ((definition is "System.Collections.Concurrent.ConcurrentQueue" or "System.Collections.Concurrent.ConcurrentStack" or "System.Collections.Concurrent.ConcurrentBag"
             or "System.Collections.Immutable.ImmutableArray" or "System.Collections.Immutable.ImmutableList" or "System.Collections.Immutable.ImmutableQueue"
             or "System.Collections.Immutable.ImmutableStack" or "System.Collections.Immutable.ImmutableHashSet" or "System.Collections.Immutable.ImmutableSortedSet" ||
