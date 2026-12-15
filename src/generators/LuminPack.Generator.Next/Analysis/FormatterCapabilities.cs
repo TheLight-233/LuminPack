@@ -203,6 +203,8 @@ internal static class FormatterCapabilities
                 "ImmutableSortedSet" or "ImmutableDictionary" or "ImmutableSortedDictionary") &&
                 named.TypeArguments.All(argument => CanCompareImmutableBytes(compilation, argument)))
                 result.Add("ImmutableScalarPayload");
+            if (named.Arity == 1 && result.Contains("ImmutableScalarPayload"))
+                CaptureIntegerRunReader(compilation, named.TypeArguments[0], result);
             if (modern && !unity && (concrete is "ImmutableDictionary" or "ImmutableSortedDictionary") &&
                 named.TypeArguments.All(argument => argument.SpecialType == SpecialType.System_String ||
                     argument.TypeKind != TypeKind.Enum && RawCallbackFreeSetElement(argument) &&

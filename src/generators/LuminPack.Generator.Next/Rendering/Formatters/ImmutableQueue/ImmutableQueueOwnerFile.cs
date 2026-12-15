@@ -351,6 +351,7 @@ internal static class ImmutableQueueOwnerFile
                     w.Close();
                     w.Blank();
                     w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
+                    JsonImmutableIntegerReader.Emit(set, w, queue, scalar, "ImmutableQueue");
                     w.Line("if (!reader.Read<TLuminProfile>() || reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ArrayEnd)");
                     w.Open();
                     w.Line("value = " + queue + ".Empty;");

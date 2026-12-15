@@ -1077,7 +1077,7 @@ internal static class EnumerableOwnerTemplate
                     JsonIntegerSequenceReader.Emit(set, context, fact.Family.Kind, spec.InterfaceListReuse, spec.InterfaceSetTraversal);
                     string? immutableIntegerRead = integerRead != null &&
                         set.FindFormatter(scalar) is { Definition: FormatterDefinitions.Scalar, Underlying: null } ? integerRead : null;
-                    if (ImmutableInterfaceOwnerFile.ReadJsonTree(context, elementOwner, jsonReader, immutableIntegerRead))
+                    if (ImmutableInterfaceOwnerFile.ReadJsonTree(set, context, elementOwner, jsonReader, immutableIntegerRead))
                     {
                         w.Close();
                         w.Blank();

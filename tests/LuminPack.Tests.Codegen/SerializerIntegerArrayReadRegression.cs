@@ -41,7 +41,10 @@ internal static class SerializerIntegerArrayReadRegression
                 int calls = all.Split(".TryRentIntegerArray<", StringSplitOptions.None).Length - 1;
                 if (all.Contains(".AppendConcurrentQueueValues(", StringComparison.Ordinal) != (metadata == original))
                     throw new InvalidOperationException("Incorrect queue publication in " + mode);
-                int minimum = metadata == noAppend ? 18 : 19;
+                int minimum = metadata == noAppend ? 27 : 28;
+                int matches = all.Split(".TryMatch<global::System.Collections.Immutable.", StringSplitOptions.None).Length - 1;
+                if (intact ? matches < 9 : matches != 0)
+                    throw new InvalidOperationException("Incorrect immutable run selection in " + mode + " with " + matches + " matches.");
                 if (intact ? calls < minimum : calls != 0)
                     throw new InvalidOperationException("Incorrect integer run selection in " + mode + " for intact=" + intact + " with " + calls + " calls.");
                 if (!all.Contains("CountArrayElements<", StringComparison.Ordinal))
@@ -74,7 +77,10 @@ internal static class SerializerIntegerArrayReadRegression
                 ref IList<long> mutable, ref IReadOnlyList<int> view, ref ISet<int> distinct, ref HashSet<short> set,
                 ref Queue<int> queue, ref Stack<int> stack, ref LinkedList<ushort> linked,
                 ref ConcurrentBag<int> bag, ref ConcurrentQueue<long> concurrent, ref ConcurrentStack<uint> lifo,
-                ref BlockingCollection<ushort> blocking)
+                ref BlockingCollection<ushort> blocking, ref ImmutableList<int> nodes, ref ImmutableStack<ushort> top,
+                ref ImmutableQueue<long> fifo, ref ImmutableHashSet<ulong> hashed, ref ImmutableSortedSet<int> sorted,
+                ref IImmutableList<uint> nodeView, ref IImmutableQueue<short> fifoView, ref IImmutableSet<int> setView,
+                ref IImmutableStack<sbyte> stackView)
             {
                 LuminPackSerializer.DeserializeJson(json, ref numbers);
                 LuminPackSerializer.DeserializeJson(json, ref rectangle);
@@ -97,6 +103,15 @@ internal static class SerializerIntegerArrayReadRegression
                 LuminPackSerializer.DeserializeJson(json, ref concurrent);
                 LuminPackSerializer.DeserializeJson(json, ref lifo);
                 LuminPackSerializer.DeserializeJson(json, ref blocking);
+                LuminPackSerializer.DeserializeJson(json, ref nodes);
+                LuminPackSerializer.DeserializeJson(json, ref top);
+                LuminPackSerializer.DeserializeJson(json, ref fifo);
+                LuminPackSerializer.DeserializeJson(json, ref hashed);
+                LuminPackSerializer.DeserializeJson(json, ref sorted);
+                LuminPackSerializer.DeserializeJson(json, ref nodeView);
+                LuminPackSerializer.DeserializeJson(json, ref fifoView);
+                LuminPackSerializer.DeserializeJson(json, ref setView);
+                LuminPackSerializer.DeserializeJson(json, ref stackView);
             }
         }
         """;

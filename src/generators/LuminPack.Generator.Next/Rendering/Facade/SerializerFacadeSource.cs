@@ -142,6 +142,20 @@ namespace LuminPack
                 return true;
             }
 
+            // A fully decoded integer run has the same storage order as the raw binary payload.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static bool TryMatch<T>(object? current, global::System.ReadOnlySpan<byte> decoded, out T value) where T : class
+            {
+                var slot = s_last;
+                value = null!;
+                if (slot is null || slot._length != decoded.Length || !slot._result.TryGetTarget(out object? target) ||
+                    target is not T same || (current is not null && !global::System.Object.ReferenceEquals(current, same)) ||
+                    !global::LuminPack.Code.LuminPackMarshal.MemoryCompare(decoded, slot._bytes.AsSpan(0, decoded.Length)))
+                    return false;
+                value = same;
+                return true;
+            }
+
             // Invalidate before replacing the storage. A failed copy cannot associate old results with new bytes.
             private static LuminImmutablePayload Prepare(int bytes)
             {

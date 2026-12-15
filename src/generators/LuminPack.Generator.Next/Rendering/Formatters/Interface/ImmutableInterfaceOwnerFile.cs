@@ -154,12 +154,13 @@ internal static partial class ImmutableInterfaceOwnerFile
     }
 
     /// <summary>Reads JSON tree.</summary>
+    /// <param name="set">The formatter owners and runtime capabilities.</param>
     /// <param name="c">The case or formatter context in scope.</param>
     /// <param name="owner">The type or declaration that owns the operation.</param>
     /// <param name="reader">The reader positioned at the input value.</param>
     /// <param name="integerRead">The integer read supplied to <c>ReadJsonTree</c>.</param>
     /// <returns>Whether the input satisfies the read JSON tree check.</returns>
-    internal static bool ReadJsonTree(EnumerableOwnerContext c, string owner, string reader, string? integerRead)
+    internal static bool ReadJsonTree(SharedFormatterSet set, EnumerableOwnerContext c, string owner, string reader, string? integerRead)
     {
         bool sorted = c.Supports("BuildOrderedImmutableSortedSet");
         string family = Concrete(c);
@@ -169,6 +170,7 @@ internal static partial class ImmutableInterfaceOwnerFile
 
         var w = c.W;
         string concrete = Namespace + family + "<" + c.Scalar + ">";
+        JsonImmutableIntegerReader.Emit(set, w, c.Sequence, c.Scalar, family);
         bool staging = c.Supports("CollectionStaging");
         string pool = staging ? "global::LuminPack.Utility.LuminStaging<" + c.Scalar + ">" :
             "global::System.Buffers.ArrayPool<" + c.Scalar + ">.Shared";
