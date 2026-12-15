@@ -35,6 +35,48 @@ public sealed class LinkedListAppendReadTest
         }
     }
 
+    /// <summary>Matches the forward sequence and node identities at the two-ended traversal boundaries.</summary>
+    [Fact]
+    public void RawRingRespectsWidthsAndBothEnds()
+    {
+        var random = new Random(293);
+        foreach (int length in new[] { 0, 1, 15, 16, 17, 63, 64, 127, 128, 129, 255, 256, 257, 511, 512, 513, 4097 })
+        {
+            int[] items = Enumerable.Range(0, length).Select(_ => random.Next()).ToArray();
+            var source = new LinkedList<int>(items);
+            byte[] payload = LuminPackSerializer.Serialize(source);
+            Assert.Equal(LuminPackSerializer.Serialize(items), payload);
+            var target = new LinkedList<int>(new int[length]);
+            var identity = target;
+            var nodes = new List<LinkedListNode<int>>();
+            for (var node = target.First; node != null; node = node.Next)
+                nodes.Add(node);
+            Assert.Equal(payload.Length, LuminPackSerializer.Deserialize(payload, ref target));
+            Assert.Same(identity, target);
+            Assert.Equal(items, target);
+            Assert.Equal(Enumerable.Reverse(items), target.Reverse());
+            for (int i = 0; i < length; i++)
+            {
+                Assert.Same(target, nodes[i].List);
+                Assert.Equal(items[i], nodes[i].Value);
+                Assert.Same(i == 0 ? null : nodes[i - 1], nodes[i].Previous);
+                Assert.Same(i == length - 1 ? null : nodes[i + 1], nodes[i].Next);
+            }
+
+            long[] wide = items.Select(i => (long)i << 32 | (uint)~i).ToArray();
+            var chain = new LinkedList<long>(wide);
+            var prior = chain.First;
+            byte[] bytes = LuminPackSerializer.Serialize(chain);
+            Assert.Equal(LuminPackSerializer.Serialize(wide), bytes);
+            long[] changed = wide.Select(i => ~i).ToArray();
+            LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(changed), ref chain);
+            Assert.Same(prior, chain.First);
+            Assert.Equal(changed, chain);
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref chain));
+            Assert.Equal(changed, chain);
+        }
+    }
+
     /// <summary>Fills an exact empty list from staged items and preserves ring ownership and order.</summary>
     [Fact]
     public void StagedFillLinksAnExactList()

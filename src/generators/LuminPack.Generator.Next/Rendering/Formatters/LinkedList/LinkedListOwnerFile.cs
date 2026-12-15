@@ -172,6 +172,11 @@ internal static class LinkedListOwnerFile
     private static void ReadExistingRaw(EnumerableOwnerContext c)
     {
         var w = c.W;
+        if (c.Supports("LinkedListRingReader"))
+        {
+            w.Line("if (length >= 16 && global::LuminPack.Code.LuminPackCollectionAccess.TryReadLinkedListRaw(ref operationState, value, length))");
+            w.Indented(() => w.Line("goto operationComplete_RootRead;"));
+        }
         ReadRawWindow(c);
         w.Line("int reuseIndex = 0;");
         w.Line("do");

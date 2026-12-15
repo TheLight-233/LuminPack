@@ -20,6 +20,9 @@ public static partial class LuminPackCollectionAccess
     {
         int count = list.Count;
         int width = Unsafe.SizeOf<T>();
+        if (count >= 16 && count <= (width <= 4 ? 256 : 128) &&
+            width <= 2 * Unsafe.SizeOf<IntPtr>() && LinkedListReadLayout<T>.CanAppendDirectly)
+            return TryWriteShortRing(ref writer, list, count);
         if (!LinkedListLinking.Available || list.GetType() != typeof(LinkedList<T>) || list.First is not { } node ||
             count == 0 || writer.Position < 0 || writer.RecordRoom() < sizeof(int) + (long)count * width)
             return false;
@@ -38,6 +41,78 @@ public static partial class LuminPackCollectionAccess
         writer.CompleteRun(written * width);
         writer.EndCollection(header, written);
         writer.CheckBuffer();
+        return true;
+    }
+
+    /// <summary>Writes the ends of a small native ring in parallel within a single checked output window.</summary>
+    /// <typeparam name="T">The raw element type.</typeparam>
+    /// <param name="writer">The current writer.</param>
+    /// <param name="list">The source list.</param>
+    /// <param name="count">The observed number of nodes.</param>
+    /// <returns>Whether the bounded ring was written.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool TryWriteShortRing<T>(scoped ref LuminPackWriter writer, LinkedList<T> list, int count) where T : unmanaged
+    {
+        int width = Unsafe.SizeOf<T>();
+        if (list.GetType() != typeof(LinkedList<T>) || list.First is not { } node || list.Last is not { } last ||
+            writer.Position < 0 || writer.RecordRoom() < sizeof(int) + count * width)
+            return false;
+        int header = writer.BeginCollection();
+        ref byte cursor = ref writer.CurrentReference;
+        // Each half has its own link dependency. The complete record already fits in the window.
+        int left = 0;
+        int right = count - 1;
+        do
+        {
+            var headItem = node.Value;
+            var tailItem = last.Value;
+            LuminPackWriter.Write(ref Unsafe.Add(ref cursor, (nint)(uint)(left * width)), in headItem);
+            LuminPackWriter.Write(ref Unsafe.Add(ref cursor, (nint)(uint)(right * width)), in tailItem);
+            node = Unsafe.As<LinkedNodeView<T>>(node).Next!;
+            last = Unsafe.As<LinkedNodeView<T>>(last).Previous!;
+            left++;
+            right--;
+        } while (left < right);
+        if (left == right)
+        {
+            var middle = node.Value;
+            LuminPackWriter.Write(ref Unsafe.Add(ref cursor, (nint)(uint)(left * width)), in middle);
+        }
+        writer.CompleteRun(count * width);
+        writer.EndCollection(header, count);
+        writer.CheckBuffer();
+        return true;
+    }
+
+    /// <summary>Refills an equal-length native ring from the two ends of a checked payload.</summary>
+    /// <typeparam name="T">The raw element type.</typeparam>
+    /// <param name="reader">The reader positioned after the count.</param>
+    /// <param name="list">The list with existing nodes.</param>
+    /// <param name="length">The decoded element count.</param>
+    /// <returns>Whether the complete payload was consumed and the target was refilled.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static bool TryReadLinkedListRaw<T>(scoped ref LuminPackReader reader, LinkedList<T> list, int length) where T : unmanaged
+    {
+        int width = Unsafe.SizeOf<T>();
+        if (length < 16 || width > 2 * Unsafe.SizeOf<IntPtr>() || list.Count != length || list.GetType() != typeof(LinkedList<T>) ||
+            !LinkedListReadLayout<T>.CanAppendDirectly || list.First is not { } node || list.Last is not { } last)
+            return false;
+
+        ref byte input = ref reader.PeekInput(0, out _);
+        reader.Advance(checked(length * width));
+        int left = 0;
+        int right = length - 1;
+        do
+        {
+            node.Value = LuminPackReader.Read<T>(ref Unsafe.Add(ref input, (nint)(uint)(left * width)));
+            last.Value = LuminPackReader.Read<T>(ref Unsafe.Add(ref input, (nint)(uint)(right * width)));
+            node = Unsafe.As<LinkedNodeView<T>>(node).Next!;
+            last = Unsafe.As<LinkedNodeView<T>>(last).Previous!;
+            left++;
+            right--;
+        } while (left < right);
+        if (left == right)
+            node.Value = LuminPackReader.Read<T>(ref Unsafe.Add(ref input, (nint)(uint)(left * width)));
         return true;
     }
 
