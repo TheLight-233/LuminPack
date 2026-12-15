@@ -475,12 +475,18 @@ internal static class FormatterRuntimeTraits
 
     /// <summary>Checks the read-only structural hint before emitting a presized JSON list.</summary>
     /// <param name="compilation">The consuming compilation and its runtime references.</param>
+    /// <returns>Whether the runtime exposes the profile-aware array capacity hint.</returns>
+    internal static bool HasJsonArrayCapacityHint(Compilation compilation) => HasJsonCapacityHint(compilation, "GetArrayCapacityHint");
+
+    /// <summary>Checks the exact capacity operation against the referenced JSON reader.</summary>
+    /// <param name="compilation">The consumer metadata.</param>
+    /// <param name="operation">The name of the checked capacity method.</param>
     /// <returns>Whether the runtime exposes the profile-aware capacity hint.</returns>
-    internal static bool HasJsonArrayCapacityHint(Compilation compilation)
+    internal static bool HasJsonCapacityHint(Compilation compilation, string operation)
     {
         var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
         var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
-        return options != null && reader?.GetMembers("GetArrayCapacityHint").OfType<IMethodSymbol>().Any(method =>
+        return options != null && reader?.GetMembers(operation).OfType<IMethodSymbol>().Any(method =>
             !method.IsStatic && method.Arity == 1 && method.DeclaredAccessibility == Accessibility.Public &&
             !method.ReturnsByRef && !method.ReturnsByRefReadonly && method.ReturnType.SpecialType == SpecialType.System_Int32 &&
             method.TypeParameters[0].HasValueTypeConstraint && !method.TypeParameters[0].HasUnmanagedTypeConstraint &&

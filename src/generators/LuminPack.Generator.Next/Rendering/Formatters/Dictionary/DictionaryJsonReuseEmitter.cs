@@ -20,12 +20,14 @@ internal static class DictionaryJsonReuseEmitter
     /// <param name="compactScalarLease">Whether built-in profiles and the default comparer can stage only incoming scalar entries.</param>
     /// <param name="matchScalars">Whether exact concurrent scalar maps can use order-independent key matching.</param>
     /// <param name="sortedTree">The exact sorted dictionary when a verified tree can be republished.</param>
+    /// <param name="stableKeys">Whether this exact mutable dictionary can retain its dense string key storage.</param>
     /// <param name="orderedPairs">Whether key and value reading use only intrinsic codecs.</param>
     /// <param name="appendSorted">Whether the sorted list can use its checked append.</param>
     internal static void Emit(CodeWriter w, string key, string value, string keyOwner, string valueOwner, string store, string jsonReader,
         string? sortedList = null, (string Type, string Source)? exactSnapshot = null,
         bool boundedSnapshot = false, bool stringProperties = false, bool stagedConcurrent = false, bool compactScalarLease = false,
-        bool matchScalars = false, string? sortedTree = null, bool orderedPairs = false, bool appendSorted = false)
+        bool matchScalars = false, string? sortedTree = null, bool orderedPairs = false, bool appendSorted = false,
+        bool stableKeys = false)
     {
         string pair = "global::System.Collections.Generic.KeyValuePair<" + key + ", " + value + ">";
         string pool = "global::System.Buffers.ArrayPool<" + pair + ">.Shared";
@@ -92,12 +94,17 @@ internal static class DictionaryJsonReuseEmitter
             w.Close();
         }
         const string tree = "global::LuminPack.Utility.LuminTreeStorage.";
-        bool ordered = orderedPairs && (sortedTree != null || sortedList != null && appendSorted);
+        bool ordered = orderedPairs && (stableKeys || sortedTree != null || sortedList != null && appendSorted);
         string lookup = "value.TryGetValue(key, out itemValue);";
         if (ordered)
         {
             w.Line("bool orderedKeys = " + jsonReader + ".CanStageCollection<TLuminProfile>() &&");
-            if (sortedTree != null)
+            if (stableKeys)
+            {
+                w.Line("    (global::System.Object.ReferenceEquals(value.Comparer, global::System.Collections.Generic.EqualityComparer<string>.Default) ||");
+                w.Line("     global::System.Object.ReferenceEquals(value.Comparer, global::System.StringComparer.Ordinal));");
+            }
+            else if (sortedTree != null)
             {
                 w.Line("    value.GetType() == typeof(" + sortedTree + ") &&");
                 if (key == "string")
@@ -112,7 +119,7 @@ internal static class DictionaryJsonReuseEmitter
                     "global::System.Collections.Generic.EqualityComparer<" + key + ">.Default.Equals(key, entries[count].Key)";
                 lookup = "if (orderedKeys && count < oldCount && " + matches + ") itemValue = entries[count].Value; else " + lookup;
             }
-            else if (value != "string")
+            else
                 lookup = "if (!orderedKeys" + (key == "string" ? " || key is null" : "") + ") " + lookup;
         }
         w.Line("var entries = " + pool + ".Rent(" + capacity + ");");
@@ -236,6 +243,11 @@ internal static class DictionaryJsonReuseEmitter
         {
             w.Close();
             w.Line(firstEntry);
+        }
+        if (stableKeys)
+        {
+            w.Line("if (count == oldCount && global::LuminPack.Code.LuminPackMarshal.TryCommitStableStringKeys(value, entries, count))");
+            w.Indented(() => w.Line("return;"));
         }
         if (stagedConcurrent)
         {

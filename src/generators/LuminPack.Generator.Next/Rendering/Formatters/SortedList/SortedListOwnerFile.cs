@@ -38,7 +38,8 @@ internal static partial class SortedListOwnerFile
         w.Line("bool appendOrdered = false;");
         w.Line("if (value is null)");
         w.Open();
-        w.Line("value = new " + c.Dictionary + "();");
+        w.Line("value = new " + c.Dictionary + "(" +
+            (c.Supports("JsonObjectCapacity") ? "reader.GetObjectCapacityHint<TLuminProfile>(512)" : "") + ");");
         w.Line("appendOrdered = global::LuminPack.Core.LuminPackJsonReader.CanStageCollection<TLuminProfile>() &&");
         w.Line("    global::LuminPack.Code.LuminPackCollectionAccess.CanAppendSortedListOrdered(value);");
         w.Close();

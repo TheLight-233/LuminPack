@@ -11,7 +11,8 @@ internal static class DictionaryInterfaceOwnerFile
 {
     private static readonly PairedDictionarySpec MutableSpec = new PairedDictionarySpec(WriteMutable, ReadMutable,
         "staged.Add(key!, itemValue);",
-        c => c.W.Line("var staged = new global::System.Collections.Generic.Dictionary<" + c.Key + ", " + c.Value + ">();"),
+        c => c.W.Line("var staged = new global::System.Collections.Generic.Dictionary<" + c.Key + ", " + c.Value + ">(" +
+            (c.Supports("JsonObjectCapacity") ? "reader.GetObjectCapacityHint<TLuminProfile>(1536)" : "") + ");"),
         c => c.W.Line("value = staged;"), readsHeader: true, outlineJson: true);
 
     private static readonly PairedDictionarySpec ImmutableSpec = new PairedDictionarySpec(WriteImmutable, ReadImmutable,

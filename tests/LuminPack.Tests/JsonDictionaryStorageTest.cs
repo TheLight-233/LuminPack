@@ -1,0 +1,121 @@
+#if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
+using System.Collections.ObjectModel;
+using System.Text;
+using LuminPack;
+using LuminPack.Core;
+using LuminPack.Option;
+using Xunit;
+
+namespace LuminPackUnitTest;
+
+/// <summary>Validates nonconsuming estimates and checked JSON dictionary publication.</summary>
+[Collection(nameof(RuntimeStateCollection))]
+public sealed class JsonDictionaryStorageTest
+{
+    /// <summary>Object capacity remains a bounded estimate independent of the eventual parse.</summary>
+    /// <param name="utf16">Whether the source uses UTF-16.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CapacityDoesNotReadOrValidateProperties(bool utf16)
+    {
+        foreach (int count in new[] { 0, 1, 15, 16, 31, 64, 199, 4096, 4097 })
+        {
+            string json = "{" + string.Join(",", Enumerable.Range(0, count).Select(i => $"\"key{i}\":{i}")) + "}";
+            Assert.Equal(count is >= 16 and <= 4096 ? count : 0, Hint(json, utf16));
+            Assert.Equal(0, Hint(json.Substring(0, json.Length - 1), utf16));
+        }
+        Assert.Equal(0, Hint("{\"k\":\"" + new string(':', 4095) + "\"}", utf16));
+        Assert.Equal(0, Hint("{\"k\":\"" + new string('x', 131072) + "\"}", utf16));
+        Assert.Equal(0, Hint("[{\"a\":0}]", utf16));
+        var source = Enumerable.Range(0, 256).ToDictionary(i => $"key:{i},", i => i == 48 ? "}" : $"\\\"π:{i},");
+        string text = LuminPackSerializer.SerializeJson(source);
+        var map = utf16 ? LuminPackSerializer.DeserializeJson<Dictionary<string, string>>(text) :
+            LuminPackSerializer.DeserializeJson<Dictionary<string, string>, LuminPackUtf8LengthOptions>(Encoding.UTF8.GetBytes(text));
+        Assert.Equal(source.ToArray(), map.ToArray());
+        var wrapper = LuminPackSerializer.DeserializeJson<ReadOnlyDictionary<string, string>>(text);
+        Assert.Equal(source.ToArray(), wrapper.ToArray());
+        var list = LuminPackSerializer.DeserializeJson<SortedList<string, string>>(text);
+        Assert.Equal(new SortedList<string, string>(source).ToArray(), list.ToArray());
+    }
+
+    /// <summary>Regular and interface views preserve old values by key when entries move or the input has holes.</summary>
+    [Fact]
+    public void MovedKeysLookupTheirOriginalValues()
+    {
+        var destination = Enumerable.Range(0, 256).ToDictionary(i => "k" + i, i => "v" + i, StringComparer.Ordinal);
+        var prior = destination.Values.ToArray();
+        var alias = destination;
+        using var iterator = alias.GetEnumerator();
+        Assert.True(iterator.MoveNext());
+        var json = LuminPackSerializer.SerializeJson(destination);
+        LuminPackSerializer.DeserializeJson(json, ref destination);
+        Assert.Same(alias, destination);
+        Assert.Throws<InvalidOperationException>(() => iterator.MoveNext());
+        Assert.Same(prior[7], destination["k7"]);
+        Assert.True(destination.Remove("k72"));
+        var reversed = destination.Reverse().ToDictionary(pair => pair.Key, pair => pair.Value);
+        IDictionary<string, string> mutable = destination;
+        LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(reversed), ref mutable);
+        Assert.Same(alias, mutable);
+        Assert.Equal(reversed.ToArray(), destination.ToArray());
+        Assert.Same(prior[7], destination["k7"]);
+        IReadOnlyDictionary<string, string> view = destination;
+        LuminPackSerializer.DeserializeJson("[[\"k7\",\"v7\"],[\"k1\",\"new\"],[\"k1\",\"last\"]]", ref view);
+        Assert.Same(alias, view);
+        Assert.Same(prior[7], view["k7"]);
+        Assert.Equal("last", view["k1"]);
+        Assert.Equal(2, view.Count);
+    }
+
+    /// <summary>Changed scalar values invalidate old iterators only after the entire JSON dictionary has been read.</summary>
+    [Fact]
+    public void ChangedValuesRespectTheCommitBoundary()
+    {
+        var destination = Enumerable.Range(0, 129).ToDictionary(i => "k" + i);
+        var expected = destination.ToDictionary(pair => pair.Key, pair => -pair.Value);
+        var previous = destination.ToArray();
+        var json = LuminPackSerializer.SerializeJson(expected);
+        using var iterator = destination.GetEnumerator();
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.DeserializeJson(json.Substring(0, json.Length - 1), ref destination));
+        Assert.Equal(previous, destination.ToArray());
+        Assert.True(iterator.MoveNext());
+        LuminPackSerializer.DeserializeJson(json, ref destination);
+        Assert.Throws<InvalidOperationException>(() => iterator.MoveNext());
+        Assert.Equal(expected.ToArray(), destination.ToArray());
+        var custom = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["A"] = 7, ["B"] = 8 };
+        LuminPackSerializer.DeserializeJson("{\"a\":1,\"A\":2}", ref custom);
+        Assert.Equal(2, Assert.Single(custom).Value);
+        Assert.Same(StringComparer.OrdinalIgnoreCase, custom.Comparer);
+        LuminPackSerializer.DeserializeJson("{\"a\":3,\"a\":5}", ref destination);
+        Assert.Equal(5, Assert.Single(destination).Value);
+    }
+
+    /// <summary>Returns an estimate while checking the caller's reader state.</summary>
+    /// <param name="json">The bounded document or prefix.</param>
+    /// <param name="utf16">Whether to read UTF-16 input.</param>
+    /// <returns>The initial capacity hint.</returns>
+    private static unsafe int Hint(string json, bool utf16)
+    {
+        var bytes = (utf16 ? Encoding.Unicode : Encoding.UTF8).GetBytes(json);
+        fixed (byte* pin = bytes)
+        {
+            ReadOnlySpan<byte> input = bytes;
+            var reader = new LuminPackJsonReader(ref input, null!);
+            if (utf16)
+                reader.Read<LuminPackUtf16LengthOptions>();
+            else
+                reader.Read<LuminPackUtf8LengthOptions>();
+            int position = reader.Position;
+            int depth = reader.Depth;
+            var token = reader.CurrentTokenType;
+            int count = utf16 ? reader.GetObjectCapacityHint<LuminPackUtf16LengthOptions>(0) :
+                reader.GetObjectCapacityHint<LuminPackUtf8LengthOptions>(0);
+            Assert.Equal(position, reader.Position);
+            Assert.Equal(depth, reader.Depth);
+            Assert.Equal(token, reader.CurrentTokenType);
+            return count;
+        }
+    }
+}
+#endif

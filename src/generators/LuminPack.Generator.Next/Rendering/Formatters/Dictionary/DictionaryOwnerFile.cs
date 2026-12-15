@@ -831,10 +831,13 @@ internal static class DictionaryOwnerFile
                     w.Indented(() => w.Line("value = null;"));
                     DictionaryJsonReuseEmitter.Emit(w, key, value, keyOwner, valueOwner, "value[key] = itemValue;", jsonReader,
                         stringProperties: key == "string",
+                        orderedPairs: contractModel?.Supports("JsonPositionalPairs") == true,
+                        stableKeys: key == "string" && contractModel?.Supports("JsonStableKeys") == true,
                         compactScalarLease: GenericIdentity.IsRaw(GenericFormatterReuse.Real(key)) &&
                             GenericIdentity.IsRaw(GenericFormatterReuse.Real(value)));
                     w.Line("if (value is null)");
-                    w.Indented(() => w.Line("value = new " + dictionary + "();"));
+                    w.Indented(() => w.Line("value = new " + dictionary + "(" +
+                        (contractModel?.Supports("JsonObjectCapacity") == true ? "reader.GetObjectCapacityHint<TLuminProfile>(1536)" : "") + ");"));
                     w.Line("else");
                     w.Indented(() => w.Line("value.Clear();"));
                     w.Blank();

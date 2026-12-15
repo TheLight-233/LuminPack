@@ -19,7 +19,8 @@ internal static class ReadOnlyDictionaryOwnerFile
             unwrapReferenceDictionary: c.Supports("ReadOnlyStringDictionaryStorage"),
             unwrapRawDictionary: c.Supports("BoundedReadOnlyRawPairs"),
             unwrapTypedDictionary: c.Supports("ReadOnlyTypedDictionaryStorage")), read, "staged.Add(key!, itemValue);",
-        c => c.W.Line("var staged = new global::System.Collections.Generic.Dictionary<" + c.Key + ", " + c.Value + ">();"),
+        c => c.W.Line("var staged = new global::System.Collections.Generic.Dictionary<" + c.Key + ", " + c.Value + ">(" +
+            (c.Supports("JsonObjectCapacity") ? "reader.GetObjectCapacityHint<TLuminProfile>(1536)" : "") + ");"),
         c => c.W.Line("value = new " + c.Dictionary + "(staged);"), readsHeader: true);
 
     /// <summary>Renders the file.</summary>

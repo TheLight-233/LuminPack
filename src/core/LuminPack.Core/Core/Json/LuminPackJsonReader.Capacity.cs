@@ -86,6 +86,41 @@ namespace LuminPack.Core
             return ScanHintChar(MemoryMarshal.Cast<byte, char>(tail));
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>Estimates capacity for a fresh dictionary of flat JSON properties.</summary>
+        /// <typeparam name="TOptions">The document's compiled profile.</typeparam>
+        /// <param name="minimum">The minimum remaining input units before estimating.</param>
+        /// <returns>A bounded capacity hint. Quoted punctuation can change the estimate and never affects parsing.</returns>
+        [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+        public readonly int GetObjectCapacityHint<TOptions>(int minimum)
+            where TOptions : struct, ILuminPackOptions
+        {
+            if (CurrentTokenType != JsonTokenType.ObjectStart || !CanStageCollection<TOptions>(includeTokens: true) ||
+                !HasArrayCapacityInput<TOptions>(minimum))
+                return 0;
+            var tail = Buffer.Slice(Position);
+            // The first closing brace is only a lookahead bound. All keys and values still go through their readers.
+            if (default(TOptions).JsonByteCount(1) == 1)
+                return Estimate(tail, (byte)'}', (byte)':', (byte)'"', minimum);
+            if ((tail.Length & 1) != 0)
+                return 0;
+            return Estimate(MemoryMarshal.Cast<byte, char>(tail), '}', ':', '"', minimum);
+
+            static int Estimate<T>(ReadOnlySpan<T> text, T end, T colon, T quote, int minimumLength) where T : IEquatable<T>
+            {
+                int length = text.Slice(0, Math.Min(text.Length, 131072)).IndexOf(end);
+                if (length < Math.Max(128, minimumLength))
+                    return 0;
+                var content = text.Slice(0, length);
+                int count = content.Count(colon);
+                if (count is < 16 or > 4096)
+                    return 0;
+                int hint = Math.Min(count, content.Count(quote) / 2);
+                return hint >= 16 ? hint : 0;
+            }
+        }
+#endif
+
         /// <summary>Gets a sizing hint for an array of flat scalar or string key/value pairs.</summary>
         /// <returns>A nonnegative hint, or zero when sizing is unavailable.</returns>
         [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]

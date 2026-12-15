@@ -21,8 +21,10 @@ internal static class SerializerStableStringDictionaryRegression
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         var previous = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "TryCommitStableStringKeys")));
+        var noCapacity = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+            FrameworkRuntimeMetadata.WithoutMethods(path, "GetObjectCapacityHint")));
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-        foreach (var input in new[] { compilation, previous, compilation })
+        foreach (var input in new[] { compilation, previous, noCapacity, compilation })
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
             using var stream = new MemoryStream();
@@ -32,8 +34,10 @@ internal static class SerializerStableStringDictionaryRegression
                     .Where(item => item.Severity == DiagnosticSeverity.Error)));
 
             string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()));
-            bool expected = input == compilation;
-            if (generated.Contains(".TryCommitStableStringKeys(destination, items, count)", StringComparison.Ordinal) != expected ||
+            bool expected = input != previous;
+            if (generated.Contains(".GetObjectCapacityHint<", StringComparison.Ordinal) != (input != noCapacity) ||
+                generated.Contains(".TryCommitStableStringKeys(value, entries, count)", StringComparison.Ordinal) != expected ||
+                generated.Contains(".TryCommitStableStringKeys(destination, items, count)", StringComparison.Ordinal) != expected ||
                 generated.Contains(".TryCommitStableStringKeys(value, pairs, length)", StringComparison.Ordinal) != expected ||
                 generated.Contains(".TryGetDenseDictionaryView(seedSource, out var slots)", StringComparison.Ordinal) != expected ||
                 !generated.Contains("destination.Add(slot.Key, slot.Value)", StringComparison.Ordinal) ||
@@ -126,6 +130,15 @@ internal static class SerializerStableStringDictionaryRegression
 
         public static class Calls
         {
+            public static void ReadJson(string json, ref Dictionary<string, int> numbers, ref IDictionary<string, string> mutable,
+                ref IReadOnlyDictionary<string, long> view, ref SortedList<string, string> list)
+            {
+                LuminPackSerializer.DeserializeJson(json, ref numbers);
+                LuminPackSerializer.DeserializeJson(json, ref mutable);
+                LuminPackSerializer.DeserializeJson(json, ref view);
+                LuminPackSerializer.DeserializeJson(json, ref list);
+            }
+
             public static void Read(byte[] bytes, ref Dictionary<string, int> numbers,
                 ref Dictionary<string, string> text, ref Dictionary<string, Entry> objects)
             {

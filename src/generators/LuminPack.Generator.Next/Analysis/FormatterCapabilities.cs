@@ -141,6 +141,23 @@ internal static class FormatterCapabilities
             named.TypeArguments.All(type => type.SpecialType == SpecialType.System_String ||
                 type.TypeKind != TypeKind.Enum && RawCallbackFreeSetElement(type)))
             result.Add("ReadOnlyJsonStrings");
+        if (modern && !unity && definition is "System.Collections.Generic.Dictionary" or "System.Collections.Generic.IDictionary" or
+            "System.Collections.Generic.IReadOnlyDictionary" or "System.Collections.ObjectModel.ReadOnlyDictionary" or
+            "System.Collections.Generic.SortedList" && named.TypeArguments[0].SpecialType == SpecialType.System_String)
+        {
+            var value = named.TypeArguments[1];
+            bool flat = value.SpecialType == SpecialType.System_String || value.TypeKind != TypeKind.Enum && RawCallbackFreeSetElement(value);
+            if (flat && FormatterRuntimeTraits.HasJsonCapacityHint(compilation, "GetObjectCapacityHint"))
+                result.Add("JsonObjectCapacity");
+            if (definition is "System.Collections.Generic.Dictionary" or "System.Collections.Generic.IDictionary" or "System.Collections.Generic.IReadOnlyDictionary" &&
+                compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") is { } mutableMap &&
+                FormatterConcurrentTraits.HasStableStringKeyCommit(compilation, mutableMap))
+            {
+                result.Add("JsonStableKeys");
+                if (flat)
+                    result.Add("JsonPositionalPairs");
+            }
+        }
         if (definition == "System.Collections.Generic.PriorityQueue" && FormatterOrderedCollectionTraits.HasPriorityTraversal(compilation, named))
         {
             result.Add("PriorityQueueTraversal");
