@@ -16,6 +16,7 @@ internal sealed partial class PairedDictionaryContext
         bool snapshotKeys = Key == "string" &&
             (Payload is { ReadBefore.Length: > 0 } or { ReadAfter.Length: > 0 } ||
              ReachesModeledReadCode(model?.Arguments[1]));
+        bool stableCommit = Key == "string" && model?.Supports("StableStringKeyCommit") == true;
         bool useEnumeratedValue = Key == "string" && !snapshotKeys && Supports("EnumeratedStringKey");
         W.Line("var pairs = global::System.Buffers.ArrayPool<" + Pair + ">.Shared.Rent(length);");
         W.Line("try");
@@ -24,11 +25,32 @@ internal sealed partial class PairedDictionaryContext
         {
             // User read code can resize the dictionary. Seed keys in the existing lease before invoking any formatter.
             W.Line("int seedCount = 0;");
+            if (stableCommit)
+            {
+                W.Line("var seedSource = value;");
+                W.Line("bool useSlots = global::LuminPack.Code.LuminPackMarshal.TryGetDenseDictionaryView(seedSource, out var slots) &&");
+                W.Line("    slots._count == length && slots._freeCount == 0 && seedSource.GetType() == typeof(" + Dictionary + ") &&");
+                W.Line("    (global::System.Object.ReferenceEquals(seedSource.Comparer, global::System.Collections.Generic.EqualityComparer<string>.Default) ||");
+                W.Line("     global::System.Object.ReferenceEquals(seedSource.Comparer, global::System.StringComparer.Ordinal));");
+                W.Line("if (useSlots)");
+                W.Open();
+                W.Line("var entries = slots._entries;");
+                W.Line("do");
+                W.Open();
+                W.Line("pairs[seedCount] = new " + Pair + "(entries[seedCount].Key, default!);");
+                W.Close();
+                W.Line("while (++seedCount < length);");
+                W.Close();
+                W.Line("else");
+                W.Open();
+            }
             W.Line("foreach (var priorPair in value)");
             W.Open();
             W.Line("pairs[seedCount++] = new " + Pair + "(priorPair.Key, default!);");
             W.Line("if (seedCount == length) break;");
             W.Close();
+            if (stableCommit)
+                W.Close();
         }
         else if (Key == "string")
         {
@@ -51,13 +73,25 @@ internal sealed partial class PairedDictionaryContext
         else
             W.Line(Key + " key = default!;");
         ReadMember(Key, "key");
-        W.Line(Value + " item = " + (useEnumeratedValue ? "useEnumeratedValue && key is not null && global::System.Object.ReferenceEquals(key, prior.Key) ? prior.Value : " : "") + (ValueKey ? "" : "key is not null && ") + "value.TryGetValue(key, out var existing) ? existing : default!;");
+        if (stableCommit && snapshotKeys)
+        {
+            // Reacquire the live entry after decoding each key. User code may replace the dictionary,
+            // resize its storage, move a key to another slot or install a new value for that key.
+            W.Line(Value + " item = useSlots && global::System.Object.ReferenceEquals(seedSource, value) && key is not null &&");
+            W.Line("    slots._count == length && slots._freeCount == 0 && global::System.Object.ReferenceEquals(slots._entries[index].Key, key)");
+            W.Line("    ? slots._entries[index].Value");
+            W.Line("    : key is not null && value.TryGetValue(key, out var existing) ? existing : default!;");
+        }
+        else
+            W.Line(Value + " item = " + (useEnumeratedValue ? "useEnumeratedValue && key is not null && global::System.Object.ReferenceEquals(key, prior.Key) ? prior.Value : " : "") + (ValueKey ? "" : "key is not null && ") + "value.TryGetValue(key, out var existing) ? existing : default!;");
         ReadMember(Value, "item");
         W.Line(Memory + ".Add(ref firstPair, (nint)(uint)index) = new " + Pair + "(key!, item);");
         W.Close();
         W.Line("while (++index < length);");
         if (Key == "string")
             DictionarySlotReuseEmitter.PreserveStringKeys(W, "value", "pairs", "length");
+        if (stableCommit)
+            W.Line("if (global::LuminPack.Code.LuminPackMarshal.TryCommitStableStringKeys(value, pairs, length)) return;");
         W.Line("value.Clear();");
         W.Line("index = 0;");
         W.Line("do");

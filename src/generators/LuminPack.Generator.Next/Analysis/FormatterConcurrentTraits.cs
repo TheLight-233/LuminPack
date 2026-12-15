@@ -68,6 +68,36 @@ internal static class FormatterConcurrentTraits
         });
     }
 
+    /// <summary>Checks the optional value-only commit for a staged string-key dictionary.</summary>
+    /// <param name="compilation">The consuming project's Core and framework references.</param>
+    /// <param name="dictionary">The open framework dictionary definition.</param>
+    /// <returns>Whether Core can accept an arbitrary value type and its complete staged pair array.</returns>
+    internal static bool HasStableStringKeyCommit(Compilation compilation, INamedTypeSymbol dictionary)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
+        var pair = compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2");
+        if (owner is not { IsStatic: true, DeclaredAccessibility: Accessibility.Public } || pair is null)
+            return false;
+
+        var key = compilation.GetSpecialType(SpecialType.System_String);
+        return owner.GetMembers("TryCommitStableStringKeys").OfType<IMethodSymbol>().Any(method =>
+        {
+            if (method is not { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1,
+                    ReturnsByRef: false, ReturnsByRefReadonly: false, Parameters.Length: 3 } ||
+                method.ReturnType.SpecialType != SpecialType.System_Boolean)
+                return false;
+
+            var value = method.TypeParameters[0];
+            return !value.HasReferenceTypeConstraint && !value.HasValueTypeConstraint && !value.HasNotNullConstraint &&
+                !value.HasConstructorConstraint && value.ConstraintTypes.IsEmpty &&
+                method.Parameters.All(parameter => parameter.RefKind == RefKind.None) &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, dictionary.Construct(key, value)) &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type,
+                    compilation.CreateArrayTypeSymbol(pair.Construct(key, value))) &&
+                method.Parameters[2].Type.SpecialType == SpecialType.System_Int32;
+        });
+    }
+
     /// <summary>Recognizes the optional bounded raw reader of a rented or concurrent dictionary.</summary>
     /// <param name="compilation">The consumer's Core and framework references.</param>
     /// <param name="concurrent">Whether the helper owns the existing concurrent fresh or reuse operation.</param>

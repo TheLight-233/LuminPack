@@ -78,6 +78,7 @@ internal static class DictionaryOwnerFile
         bool stringPairCursor = !rawKey && contractModel?.Supports("BinaryStringPairCursor") == true;
         bool localRead = set.Options?.Net8 == true && !pair;
         bool enumeratedStringKey = key == "string" && contractModel?.Supports("EnumeratedStringKey") == true;
+        bool stableCommit = key == "string" && contractModel?.Supports("StableStringKeyCommit") == true;
         bool completeRawValue = enumeratedStringKey && rawValue && !sparse && CallbackFree(value);
         string rawWidth = memory + ".SizeOf<" + (rawKey ? key : value) + ">()";
         string keyWidth = memory + ".SizeOf<" + key + ">()";
@@ -604,6 +605,11 @@ internal static class DictionaryOwnerFile
                             w.Close();
                         if (key == "string")
                             DictionarySlotReuseEmitter.PreserveStringKeys(w, "destination", "items", "count");
+                        if (stableCommit)
+                        {
+                            w.Line("if (!global::LuminPack.Code.LuminPackMarshal.TryCommitStableStringKeys(destination, items, count))");
+                            w.Open();
+                        }
                         w.Line("destination.Clear();");
                         w.Line("slot = ref firstPair;");
                         w.Line("remaining = count;");
@@ -613,6 +619,8 @@ internal static class DictionaryOwnerFile
                         w.Line("slot = ref " + memory + ".Add(ref slot, 1);");
                         w.Close();
                         w.Line("while (--remaining != 0);");
+                        if (stableCommit)
+                            w.Close();
                         w.Close();
                         w.Line("finally");
                         w.Open();

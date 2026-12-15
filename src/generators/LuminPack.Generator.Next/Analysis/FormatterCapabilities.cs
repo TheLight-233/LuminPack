@@ -262,8 +262,14 @@ internal static class FormatterCapabilities
             FormatterImmutableTraits.HasTreeCopy(compilation, "ImmutableDictionary", 2) &&
             FormatterRuntimeTraits.HasEnumeratedStringKeyCheck(compilation))
             result.Add("SeedImmutableStringKeys");
-        if (definition == "System.Collections.Generic.Dictionary" && named.TypeArguments[0].SpecialType == SpecialType.System_String && FormatterRuntimeTraits.HasEnumeratedStringKeyCheck(compilation))
-            result.Add("EnumeratedStringKey");
+        if (definition == "System.Collections.Generic.Dictionary" && named.TypeArguments[0].SpecialType == SpecialType.System_String)
+        {
+            if (FormatterRuntimeTraits.HasEnumeratedStringKeyCheck(compilation))
+                result.Add("EnumeratedStringKey");
+            if (modern && !unity && FormatterConcurrentTraits.HasStableStringKeyCommit(compilation, named.OriginalDefinition) &&
+                FormatterConcurrentTraits.HasDictionaryView(compilation, named.OriginalDefinition, "TryGetDenseDictionaryView"))
+                result.Add("StableStringKeyCommit");
+        }
         if (definition == "System.Collections.Generic.Dictionary" && modern && !unity && CallbackFree(named.TypeArguments[0]))
         {
             ITypeSymbol value = named.TypeArguments[1];

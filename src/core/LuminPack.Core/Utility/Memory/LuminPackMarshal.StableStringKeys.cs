@@ -123,14 +123,70 @@ public static partial class LuminPackMarshal
 #endif
     }
 
+#if NET8_0_OR_GREATER
+    /// <summary>Publishes an already decoded dictionary record when the same keys occupy the same dense slots.</summary>
+    /// <typeparam name="TValue">The complete staged value type, including any managed references.</typeparam>
+    /// <param name="destination">The current destination after all key and value callbacks have returned.</param>
+    /// <param name="items">The exclusive lease of fully decoded pairs in input order.</param>
+    /// <param name="count">The validated positive pair count.</param>
+    /// <returns>True after publishing all values, or false before mutation to retain the original Clear/Add path.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static bool TryCommitStableStringKeys<TValue>(Dictionary<string, TValue> destination,
+        KeyValuePair<string, TValue>[] items, int count)
+    {
+        if (destination is null || items is null || count <= 0 || count > items.Length ||
+            UsesLegacyHashTableFreeEntryEncoding ||
+            destination.GetType() != typeof(Dictionary<string, TValue>) ||
+            !TryGetDenseDictionaryView(destination, out var view))
+            return false;
+
+        var comparer = destination.Comparer;
+        if (!ReferenceEquals(comparer, EqualityComparer<string>.Default) && !ReferenceEquals(comparer, StringComparer.Ordinal))
+            return false;
+
+        // Finish the cold version probe before inspecting any live slots. A decoder may have resized,
+        // cleared or repopulated the dictionary after the original key snapshot.
+        long policy = StableStringKeyVersion<TValue>.Policy;
+        var entries = view._entries;
+        if (view._count != count || view._freeCount != 0 || entries is null || entries.Length < count)
+            return false;
+
+        // The reader may already have updated every object in place. Only reference identity
+        // can prove that no assignment remains. Struct values always need their complete storage.
+        bool changed = typeof(TValue).IsValueType;
+        for (int index = 0; index < count; index++)
+        {
+            ref var entry = ref entries[index];
+            // Clear and Add produce backward-only links. A reused hole can have a different bucket order.
+            if (entry.Key is null || !ReferenceEquals(entry.Key, items[index].Key) ||
+                entry.Next >= index || entry.Next < -1)
+                return false;
+            if (!typeof(TValue).IsValueType)
+                changed |= !ReferenceEquals(entry.Value, items[index].Value);
+        }
+        if (count > 101 && !StableStringKeyChains(entries, count))
+            return false;
+
+        if (changed)
+        {
+            for (int index = 0; index < count; index++)
+                entries[index].Value = items[index].Value;
+        }
+        // An enumerator obtained before a successful refill must still be invalidated.
+        view._freeList = -1;
+        view._version = unchecked(view._version + (int)(policy >> 32) + count * (int)policy);
+        return true;
+    }
+#endif
+
     /// <summary>Declines bucket chains that must revisit the original public Add collision policy.</summary>
-    /// <typeparam name="TValue">The certified raw scalar stored beside each immutable key.</typeparam>
+    /// <typeparam name="TValue">The value stored beside each immutable key.</typeparam>
     /// <param name="entries">The validated dense entry array.</param>
     /// <param name="count">The validated occupied entry count.</param>
     /// <returns>Whether every chain stays within the existing bucket-rebuild collision bound.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool StableStringKeyChains<TValue>(DictionaryView<string, TValue>.Entry[] entries, int count)
-        where TValue : unmanaged
     {
         for (int index = 0; index < count; index++)
         {
@@ -161,8 +217,8 @@ public static partial class LuminPackMarshal
         typeof(TOptions) == typeof(LuminPackFixedOptions<LuminPackDefaultOptions>);
 
     /// <summary>Observes the actual public Clear/Add version deltas once, without retaining the probe dictionary.</summary>
-    /// <typeparam name="TValue">The certified scalar storage in the probe dictionary.</typeparam>
-    private static class StableStringKeyVersion<TValue> where TValue : unmanaged
+    /// <typeparam name="TValue">The closed value type in the probe dictionary.</typeparam>
+    private static class StableStringKeyVersion<TValue>
     {
         /// <summary>The measured increments; no probe dictionary or user data is retained.</summary>
         internal static readonly long Policy = Probe();
@@ -172,10 +228,10 @@ public static partial class LuminPackMarshal
         private static long Probe()
         {
             var dictionary = new Dictionary<string, TValue>(3);
-            var view = GetDictionaryView(dictionary);
-            dictionary.Add(string.Empty, default);
+            var view = new DictionaryView<string, TValue>(dictionary);
+            dictionary.Add(string.Empty, default!);
             int before = view._version;
-            dictionary.Add("x", default);
+            dictionary.Add("x", default!);
             int addDelta = unchecked(view._version - before);
             before = view._version;
             dictionary.Clear();

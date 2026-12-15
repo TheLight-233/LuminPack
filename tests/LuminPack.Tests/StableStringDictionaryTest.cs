@@ -1,0 +1,201 @@
+using LuminPack;
+using LuminPack.Code;
+using Xunit;
+
+namespace LuminPackUnitTest;
+
+/// <summary>Checks staged string-key publication independently of a particular generated value reader.</summary>
+[Collection(nameof(RuntimeStateCollection))]
+public sealed class StableStringDictionaryTest
+{
+    /// <summary>Requires ordinary version changes and reference identity even when no value needs a store.</summary>
+    /// <param name="count">The number of dense entries, including the collision-check boundary.</param>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(8)]
+    [InlineData(101)]
+    [InlineData(102)]
+    [InlineData(256)]
+    public void StableRefillInvalidatesEnumeratorsLikePublicRebuild(int count)
+    {
+        foreach (var comparer in new[] { EqualityComparer<string>.Default, (IEqualityComparer<string>)StringComparer.Ordinal })
+        {
+            var target = new Dictionary<string, string>(count, comparer);
+            var control = new Dictionary<string, string>(count, comparer);
+            for (int index = 0; index < count; index++)
+            {
+                string key = "key-" + index;
+                string value = "value-" + index;
+                target.Add(key, value);
+                control.Add(key, value);
+            }
+
+            var retained = target.ToArray();
+            var previous = target.GetEnumerator();
+            Assert.True(previous.MoveNext());
+            byte[] bytes = LuminPackSerializer.Serialize(target);
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref target));
+            control.Clear();
+            foreach (var pair in retained)
+                control.Add(pair.Key, pair.Value);
+            Assert.Throws<InvalidOperationException>(() => previous.MoveNext());
+            if (LuminPackMarshal.TryGetDenseDictionaryView(target, out var view) &&
+                LuminPackMarshal.TryGetDenseDictionaryView(control, out var ordinary))
+                Assert.Equal(ordinary._version, view._version);
+
+            int position = 0;
+            foreach (var pair in target)
+            {
+                Assert.Same(retained[position].Key, pair.Key);
+                Assert.Same(retained[position++].Value, pair.Value);
+            }
+            Assert.Equal(count, position);
+        }
+    }
+
+    /// <summary>Publishes complete struct values and changed object references with ordinary managed assignments.</summary>
+    [Fact]
+    public void CompleteValuesArePublishedOnlyAfterEverySlotMatches()
+    {
+        string key = new string('k', 4);
+        var before = new object();
+        var after = new object();
+        var target = new Dictionary<string, (object Item, long Number)> { ["first"] = (before, 1), [key] = (before, 2) };
+        if (!LuminPackMarshal.TryGetDenseDictionaryView(target, out var view))
+            return;
+
+        int version = view._version;
+        var items = new KeyValuePair<string, (object Item, long Number)>[]
+        {
+            new("first", (after, long.MinValue)), new(new string('k', 4), (after, long.MaxValue))
+        };
+        Assert.False(LuminPackMarshal.TryCommitStableStringKeys(target, items, items.Length));
+        Assert.Same(before, target["first"].Item);
+        Assert.Equal(1L, target["first"].Number);
+        Assert.Equal(version, view._version);
+        items[1] = new(key, (after, long.MaxValue));
+        Assert.True(LuminPackMarshal.TryCommitStableStringKeys(target, items, items.Length));
+        Assert.Same(after, target["first"].Item);
+        Assert.Equal(long.MinValue, target["first"].Number);
+        Assert.Same(after, target[key].Item);
+        Assert.Equal(long.MaxValue, target[key].Number);
+
+        var references = new Dictionary<string, object?> { [key] = before, ["last"] = before };
+        KeyValuePair<string, object?>[] changed = [new(key, after), new("last", null)];
+        Assert.True(LuminPackMarshal.TryCommitStableStringKeys(references, changed, changed.Length));
+        Assert.Same(after, references[key]);
+        Assert.Null(references["last"]);
+    }
+
+    /// <summary>Declines a comparer with observable semantics, a derived container, holes and nonmatching keys.</summary>
+    [Fact]
+    public void IneligibleDestinationsKeepTheirOriginalEntries()
+    {
+        var ordinary = new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 };
+        var insensitive = new Dictionary<string, int>(ordinary, StringComparer.OrdinalIgnoreCase);
+        var derived = new DerivedDictionary { ["a"] = 1, ["b"] = 2 };
+        var sparse = new Dictionary<string, int> { ["a"] = 1, ["extra"] = 3, ["b"] = 2 };
+        sparse.Remove("extra");
+        KeyValuePair<string, int>[] pairs = [new("a", 17), new("b", 21)];
+        foreach (var target in new[] { insensitive, derived, sparse })
+        {
+            Assert.False(LuminPackMarshal.TryCommitStableStringKeys(target, pairs, pairs.Length));
+            Assert.Equal(ordinary.ToArray(), target.ToArray());
+        }
+        Assert.False(LuminPackMarshal.TryCommitStableStringKeys(ordinary, pairs, 3));
+        Assert.False(LuminPackMarshal.TryCommitStableStringKeys(ordinary, pairs, 0));
+        Array.Reverse(pairs);
+        Assert.False(LuminPackMarshal.TryCommitStableStringKeys(ordinary, pairs, pairs.Length));
+        pairs[1] = pairs[0];
+        Assert.False(LuminPackMarshal.TryCommitStableStringKeys(ordinary, pairs, pairs.Length));
+        Assert.Equal(1, ordinary["a"]);
+        Assert.Equal(2, ordinary["b"]);
+    }
+
+    /// <summary>Forces a real capacity rehash to put 102 keys in one bucket before the staged commit.</summary>
+    [Fact]
+    public void CapacityOnlyCollisionsKeepThePublicInsertionPolicy()
+    {
+        var target = new Dictionary<string, int>(102);
+        var probe = new Dictionary<string, int>(3);
+        if (!LuminPackMarshal.TryGetDenseDictionaryView(probe, out var view))
+            return;
+
+        int capacity = new Dictionary<string, int>(257).EnsureCapacity(0);
+        for (int index = 0; target.Count < 102 && index < 500000; index++)
+        {
+            string key = "probe-" + index;
+            probe.Add(key, index);
+            if (view._entries[0].HashCode % (uint)capacity == 0)
+                target.Add(key, index);
+            probe.Clear();
+        }
+        Assert.Equal(102, target.Count);
+        Assert.Equal(capacity, target.EnsureCapacity(capacity));
+        var items = target.ToArray();
+        var previous = target.GetEnumerator();
+        Assert.False(LuminPackMarshal.TryCommitStableStringKeys(target, items, items.Length));
+        Assert.True(previous.MoveNext());
+        Assert.Equal(items, target.ToArray());
+    }
+
+    /// <summary>Observes storage replacement and a new live value installed by the preceding element callback.</summary>
+    /// <param name="reorder">Whether the callback changes enumeration order as well as capacity.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CallbackRefetchesTheMatchingLiveValue(bool reorder)
+    {
+        var first = new ReferenceReuseCallback { Number = 11 };
+        var old = new ReferenceReuseCallback { Number = 22 };
+        var installed = new ReferenceReuseCallback { Number = 33 };
+        var target = new Dictionary<string, ReferenceReuseCallback> { ["a"] = first, ["b"] = old };
+        var source = new Dictionary<string, ReferenceReuseCallback> { ["a"] = new() { Number = 77 }, ["b"] = new() { Number = 88 } };
+        byte[] bytes = LuminPackSerializer.Serialize(source);
+        ReferenceReuseCallback.OnRead = value =>
+        {
+            if (value.Number != 77)
+                return;
+            target.EnsureCapacity(400);
+            if (reorder)
+            {
+                target.Clear();
+                target.Add("b", installed);
+                target.Add("a", first);
+            }
+            else
+                target["b"] = installed;
+        };
+        try
+        {
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref target));
+            Assert.Equal(new[] { "a", "b" }, target.Keys);
+            Assert.Same(first, target["a"]);
+            Assert.Same(installed, target["b"]);
+            Assert.Equal(88, installed.Number);
+            Assert.Equal(22, old.Number);
+        }
+        finally
+        {
+            ReferenceReuseCallback.OnRead = null;
+        }
+    }
+
+    /// <summary>Checks public Add failure and prefix publication for duplicate wire keys.</summary>
+    [Fact]
+    public void DuplicateKeysReplayTheStagedPrefix()
+    {
+        var source = new Dictionary<string, int> { ["left"] = 11, ["right"] = 33 };
+        var target = new Dictionary<string, int> { ["left"] = 17, ["right"] = 27 };
+        var record = LuminPackSerializer.Serialize(source);
+        var first = LuminPackSerializer.Serialize(new Dictionary<string, int> { ["left"] = 11 });
+        var prefix = LuminPackSerializer.Serialize(new Dictionary<string, int>());
+        var duplicate = new byte[first.Length * 2 - prefix.Length];
+        record.AsSpan(0, first.Length).CopyTo(duplicate);
+        first.AsSpan(prefix.Length).CopyTo(duplicate.AsSpan(first.Length));
+        Assert.Throws<ArgumentException>(() => LuminPackSerializer.Deserialize(duplicate, ref target));
+        Assert.Equal(new KeyValuePair<string, int>("left", 11), Assert.Single(target));
+    }
+
+    private sealed class DerivedDictionary : Dictionary<string, int> { }
+}
