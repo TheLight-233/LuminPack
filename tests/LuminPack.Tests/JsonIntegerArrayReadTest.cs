@@ -16,6 +16,25 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class JsonIntegerArrayReadTest
 {
+    /// <summary>Nested values cannot be consumed as the first scalar of an inner container.</summary>
+    /// <param name="json">An array with two container-valued elements.</param>
+    [Theory]
+    [InlineData("[[0],[42,\"text\"]]")]
+    [InlineData("[[1],[2]]")]
+    [InlineData("[{},{}]")]
+    public void RejectContainersInIntegerSlots(string json)
+    {
+        foreach (var initial in new int[]?[] { null, new int[2], new int[3] })
+        {
+            int[]? target = initial;
+            Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson(json, ref target));
+            Assert.Same(initial, target);
+            var utf8 = Encoding.UTF8.GetBytes(json);
+            Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson<int[], StrictUtf8>(utf8, ref target));
+            Assert.Same(initial, target);
+        }
+    }
+
     /// <summary>Checks all integer widths in the shared formatter and both document encodings.</summary>
     [Fact]
     public void AllIntegerWidthsUseTheirFullRange()
