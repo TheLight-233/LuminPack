@@ -113,7 +113,8 @@ public static partial class LuminPackCollectionAccess
                 Sequence = LuminFieldLayout.ValueField(slot, "SequenceNumber");
                 Stride = LuminFieldLayout.ArrayStride(slot);
                 if ((Head | Tail | Slots | Mask | Positions | Preserved | PositionHead | PositionTail | Item | Sequence | Stride) < 0 ||
-                    Head == Tail || PositionHead == PositionTail)
+                    Head == Tail || PositionHead == PositionTail || Item > Stride - Unsafe.SizeOf<T>() ||
+                    Sequence > Stride - sizeof(int) || (Item < Sequence + sizeof(int) && Sequence < Item + Unsafe.SizeOf<T>()))
                     return;
                 Available = Probe();
             }
@@ -127,12 +128,25 @@ public static partial class LuminPackCollectionAccess
         /// <returns>Whether every observation matches the framework queue.</returns>
         private static bool Probe()
         {
-            // Reference elements cannot be constructed generically for the check, so they keep the framework operations.
-            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-                return false;
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && typeof(T) != typeof(object))
+            {
+                // Use live object sentinels without instantiating an arbitrary user type or calling its equality code.
+                return !typeof(T).IsValueType && ConcurrentQueueSegments<object>.Available &&
+                    Head == ConcurrentQueueSegments<object>.Head && Tail == ConcurrentQueueSegments<object>.Tail &&
+                    Slots == ConcurrentQueueSegments<object>.Slots && Mask == ConcurrentQueueSegments<object>.Mask &&
+                    Positions == ConcurrentQueueSegments<object>.Positions && Preserved == ConcurrentQueueSegments<object>.Preserved &&
+                    PositionHead == ConcurrentQueueSegments<object>.PositionHead && PositionTail == ConcurrentQueueSegments<object>.PositionTail &&
+                    Item == ConcurrentQueueSegments<object>.Item && Sequence == ConcurrentQueueSegments<object>.Sequence &&
+                    Stride == ConcurrentQueueSegments<object>.Stride;
+            }
             var items = new T[100];
             for (int i = 0; i < items.Length; i++)
-                Bytes(ref items[i]).Fill((byte)(i + 1));
+            {
+                if (typeof(T) == typeof(object))
+                    items[i] = (T)new object();
+                else
+                    Bytes(ref items[i]).Fill((byte)(i + 1));
+            }
             var queue = new ConcurrentQueue<T>();
             object first = LuminFieldLayout.Field<object>(queue, Head);
             for (int round = 0; round < 3; round++)
@@ -144,6 +158,13 @@ public static partial class LuminPackCollectionAccess
                 DequeueAll(LuminFieldLayout.Field<object>(queue, Head));
                 if (!queue.IsEmpty || queue.Count != 0)
                     return false;
+                if (typeof(T) == typeof(object))
+                {
+                    var slots = LuminFieldLayout.Field<Array>(first, Slots);
+                    for (int i = 0; i < slots.Length; i++)
+                        if (LuminFieldLayout.Field<T>(ref Slot(slots, i), Item) is not null)
+                            return false;
+                }
                 int index = EnqueueRange(LuminFieldLayout.Field<object>(queue, Tail), items, 0, count);
                 if (index != Math.Min(count, 32) || !ReferenceEquals(first, LuminFieldLayout.Field<object>(queue, Tail)))
                     return false;
@@ -156,7 +177,9 @@ public static partial class LuminPackCollectionAccess
                 if (queue.Count != count)
                     return false;
                 for (int i = 0; i < count; i++)
-                    if (!queue.TryDequeue(out T? item) || !Bytes(ref item!).SequenceEqual(Bytes(ref items[i])))
+                    if (!queue.TryDequeue(out T? item) || (typeof(T) == typeof(object)
+                        ? !ReferenceEquals(item, items[i])
+                        : !Bytes(ref item!).SequenceEqual(Bytes(ref items[i]))))
                         return false;
             }
             return queue.IsEmpty;
@@ -206,6 +229,27 @@ public static partial class LuminPackCollectionAccess
                 }
                 return;
             }
+        }
+
+        /// <summary>Populates an unpublished empty segment starting at position zero.</summary>
+        /// <param name="segment">The newly constructed segment with room for all items.</param>
+        /// <param name="items">The fully decoded items.</param>
+        /// <param name="count">The validated number of items.</param>
+        /// <returns>Whether the actual segment size matches the requested capacity.</returns>
+        internal static bool Initialize(object segment, T[] items, int count)
+        {
+            var slots = LuminFieldLayout.Field<Array>(segment, Slots);
+            if (slots.Length < count || LuminFieldLayout.Field<int>(segment, Mask) != slots.Length - 1)
+                return false;
+            ref byte first = ref MemoryMarshal.GetArrayDataReference(slots);
+            for (int i = 0; i < count; i++)
+            {
+                ref byte slot = ref Unsafe.Add(ref first, (nint)(uint)i * Stride);
+                LuminFieldLayout.Field<T>(ref slot, Item) = items[i];
+                LuminFieldLayout.Field<int>(ref slot, Sequence) = i + 1;
+            }
+            Volatile.Write(ref LuminFieldLayout.Field<int>(ref LuminFieldLayout.Field<byte>(segment, Positions), PositionTail), count);
+            return true;
         }
 
         /// <summary>Enqueues items into the free slots of one segment as consecutive enqueues would.</summary>

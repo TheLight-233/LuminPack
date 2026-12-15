@@ -27,7 +27,7 @@ public static partial class LuminPackCollectionAccess
 
     /// <summary>Binds the checked CoreLib queue reset for one closed element type.</summary>
     /// <typeparam name="T">The queue element type.</typeparam>
-    private static class SizedConcurrentQueue<T> where T : unmanaged
+    private static class SizedConcurrentQueue<T>
     {
         private const string SegmentType = "System.Collections.Concurrent.ConcurrentQueueSegment`1[[!0]], System.Private.CoreLib";
         private static readonly int Gate;
@@ -36,6 +36,9 @@ public static partial class LuminPackCollectionAccess
 
         /// <summary>Whether this runtime and closed type passed the reset probe.</summary>
         internal static readonly bool Available;
+
+        /// <summary>Whether a fresh queue can be assembled from one initialized segment.</summary>
+        internal static readonly bool CanConstruct;
 
         /// <summary>Checks the stock reset and proves that both accessors match the expected segment storage.</summary>
         static SizedConcurrentQueue()
@@ -95,6 +98,21 @@ public static partial class LuminPackCollectionAccess
 
                 probe.Enqueue(default!);
                 Available = probe.TryDequeue(out _) && probe.IsEmpty;
+                if (!Available || queueType.BaseType != typeof(object) ||
+                    queueType.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Length != 3 ||
+                    !ConcurrentQueueSegments<T>.Available)
+                    return;
+
+                var fresh = Create(new T[64], 64);
+                if (fresh is null || fresh.Count != 64 || !ReferenceEquals(LuminFieldLayout.Field<object>(fresh, Head), LuminFieldLayout.Field<object>(fresh, Tail)))
+                    return;
+                fresh.Enqueue(default!);
+                if (fresh.ToArray().Length != 65)
+                    return;
+                for (int i = 0; i < 65; i++)
+                    if (!fresh.TryDequeue(out _))
+                        return;
+                CanConstruct = fresh.IsEmpty;
             }
             catch
             {
@@ -107,6 +125,22 @@ public static partial class LuminPackCollectionAccess
         /// <returns>Whether the runtime field is declared volatile.</returns>
         private static bool VolatileField(FieldInfo field) =>
             !field.IsInitOnly && Array.IndexOf(field.GetRequiredCustomModifiers(), typeof(IsVolatile)) >= 0;
+
+        /// <summary>Creates the exact framework queue with one fully populated segment and a private lock.</summary>
+        /// <param name="items">The decoded source.</param>
+        /// <param name="count">The number of items, between 33 and the framework segment limit.</param>
+        /// <returns>The unpublished queue, or null if the new segment has unexpected storage.</returns>
+        internal static ConcurrentQueue<T>? Create(T[] items, int count)
+        {
+            object segment = CreateSegment((int)BitOperations.RoundUpToPowerOf2((uint)count));
+            if (!ConcurrentQueueSegments<T>.Initialize(segment, items, count))
+                return null;
+            var queue = (ConcurrentQueue<T>)RuntimeHelpers.GetUninitializedObject(typeof(ConcurrentQueue<T>));
+            LuminFieldLayout.Field<object>(queue, Gate) = new object();
+            LuminFieldLayout.Field<object>(queue, Head) = segment;
+            Volatile.Write(ref LuminFieldLayout.Field<object>(queue, Tail), segment);
+            return queue;
+        }
 
         /// <summary>Replays the stock Clear operation with the checked initial capacity.</summary>
         /// <param name="queue">An exact queue of the validated type.</param>

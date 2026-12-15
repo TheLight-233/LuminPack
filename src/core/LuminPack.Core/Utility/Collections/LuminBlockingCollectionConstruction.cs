@@ -33,12 +33,16 @@ public static partial class LuminPackCollectionAccess
             return new ConcurrentQueue<T>();
 
 #if NET10_0_OR_GREATER
+        if (count is > 32 and <= 1_048_576 && SizedConcurrentQueue<T>.CanConstruct &&
+            SizedConcurrentQueue<T>.Create(items, count) is { } populated)
+            return populated;
+
         // Both framework constructors use the default 32-item segment for a small source.
         if ((uint)(count - 1) < 32)
         {
             var queue = new ConcurrentQueue<T>();
             int index = 0;
-            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && ConcurrentQueueSegments<T>.Available)
+            if (ConcurrentQueueSegments<T>.Available)
             {
                 var segment = LuminFieldLayout.Field<object>(queue, ConcurrentQueueSegments<T>.Tail);
                 index = ConcurrentQueueSegments<T>.EnqueueRange(segment, items, 0, count);

@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
 using System.Collections.Concurrent;
 using LuminPack;
+using LuminPack.Code;
 using Xunit;
 
 namespace LuminPackUnitTest;
@@ -9,6 +10,65 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class ConcurrentQueueDrainReuseTest
 {
+    /// <summary>Checks a partially populated lease, ring wrap, growth, frozen snapshots and exact reference identity.</summary>
+    /// <param name="count">The live prefix of the source array.</param>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(32)]
+    [InlineData(33)]
+    [InlineData(63)]
+    [InlineData(64)]
+    [InlineData(65)]
+    [InlineData(1000)]
+    [InlineData(4097)]
+    public void FreshQueueAndBlockingCollectionOwnTheDecodedPrefix(int count)
+    {
+        object?[] items = Enumerable.Range(0, count + 3).Select(i => i % 5 == 1 ? null : new object()).ToArray();
+        object?[] expected = items[..count];
+        var queue = LuminPackCollectionAccess.CreateConcurrentQueue(items, count);
+        using var blocking = LuminPackCollectionAccess.CreateBlockingCollection(items, count);
+        Array.Clear(items);
+        Assert.Equal(count, queue.Count);
+        Assert.Equal(count, blocking.Count);
+        for (int i = 0; i < count; i++)
+        {
+            Assert.True(queue.TryDequeue(out object? item));
+            Assert.Same(expected[i], item);
+            Assert.True(blocking.TryTake(out object? other));
+            Assert.Same(expected[i], other);
+            queue.Enqueue(item);
+        }
+
+        object last = new object();
+        queue.Enqueue(last);
+        using var snapshot = queue.GetEnumerator();
+        LuminPackCollectionAccess.DrainConcurrentQueue(queue);
+        Assert.True(queue.IsEmpty);
+        queue.Enqueue(last);
+        foreach (object? item in expected)
+        {
+            Assert.True(snapshot.MoveNext());
+            Assert.Same(item, snapshot.Current);
+        }
+        Assert.True(snapshot.MoveNext());
+        Assert.Same(last, snapshot.Current);
+        Assert.False(snapshot.MoveNext());
+        Assert.Same(last, Assert.Single(queue));
+        Assert.Empty(blocking);
+    }
+
+    /// <summary>Verifies managed-struct fallback and validates a prefix before any allocation or transfer.</summary>
+    [Fact]
+    public void ManagedStructQueuePreservesValuesAndRejectsInvalidCounts()
+    {
+        var data = Enumerable.Range(0, 257).Select(i => (i, i.ToString())).ToArray();
+        var queue = LuminPackCollectionAccess.CreateConcurrentQueue(data, 256);
+        Assert.Equal(data[..256], queue.ToArray());
+        Assert.Throws<ArgumentOutOfRangeException>(() => LuminPackCollectionAccess.CreateConcurrentQueue(data, -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => LuminPackCollectionAccess.CreateConcurrentQueue(data, 258));
+    }
+
     /// <summary>Repeated binary reuse of the same shape keeps identity, order and allocates nothing for scalars.</summary>
     [Fact]
     public void RepeatedScalarReuseAllocatesNoSegments()
