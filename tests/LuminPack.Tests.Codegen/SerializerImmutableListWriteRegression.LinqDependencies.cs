@@ -133,6 +133,11 @@ internal static partial class SerializerImmutableListWriteRegression
             }
             """;
         var parse = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: ["NET8_0_OR_GREATER", "NET9_0_OR_GREATER", "NET10_0_OR_GREATER"]).WithFeatures([new KeyValuePair<string, string>("InterceptorsNamespaces", "LuminPack")]);
+        string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
+        var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
+        var noSpan = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "TryGetFrameworkGroupingSpan"));
+        var noLookup = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "TryGetFrameworkLookupEntries"));
+        var noNext = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "FrameworkLookupEntries`2.Next"));
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var compilation = CSharpCompilation.Create("LinqDependencies" + Guid.NewGuid().ToString("N"),
@@ -146,8 +151,25 @@ internal static partial class SerializerImmutableListWriteRegression
                     .Any(name => name.Identifier.ValueText == "IGrouping" && name.TypeArgumentList.Arguments.Count == 2 &&
                         name.TypeArgumentList.Arguments.All(argument => argument is PredefinedTypeSyntax scalar && scalar.Keyword.IsKind(SyntaxKind.IntKeyword))) == true) &&
                     method.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(call => call.Expression is MemberAccessExpressionSyntax access &&
-                        access.Name.Identifier.ValueText == "GetFrameworkGroupingCopySource")),
-                "The implicitly published lookup grouping did not retain its framework copy capability.");
+                        access.Name.Identifier.ValueText == "TryGetFrameworkGroupingSpan")),
+                "The implicitly published lookup grouping did not retain its verified span capability.");
+            GeneratorDriver driver = generated;
+            foreach (var reference in new[] { noSpan, noLookup, noNext, original })
+            {
+                var modified = reference == original ? compilation : compilation.ReplaceReference(original, reference);
+                driver = driver.RunGeneratorsAndUpdateCompilation(modified, out var result, out var changes);
+                using var binary = new MemoryStream();
+                var build = result.Emit(binary);
+                Require(build.Success && !changes.Any(item => item.Severity == DiagnosticSeverity.Error),
+                    string.Join(Environment.NewLine, build.Diagnostics.Concat(changes).Where(item => item.Severity == DiagnosticSeverity.Error)));
+                var calls = driver.GetRunResult().GeneratedTrees.SelectMany(tree => tree.GetRoot().DescendantNodes()
+                    .OfType<InvocationExpressionSyntax>()).Select(call => (call.Expression as MemberAccessExpressionSyntax)?.Name.Identifier.ValueText)
+                    .ToHashSet();
+                Require(calls.Contains("TryGetFrameworkGroupingSpan") == (reference != noSpan) &&
+                    calls.Contains("GetFrameworkGroupingCopySource"), "Missing grouping span fallback in " + mode);
+                Require(calls.Contains("TryGetFrameworkLookupEntries") == (reference != noLookup && reference != noNext),
+                    "Incorrect framework lookup traversal in " + mode);
+            }
             var entryLoops = generated.GetRunResult().GeneratedTrees.SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<LocalFunctionStatementSyntax>())
                 .Where(method => method.Identifier.ValueText == "WriteOwnedEntries").ToArray();
             Require(entryLoops.Any(method => method.ParameterList.Parameters[0].Type?.ToString().EndsWith(".LuminPackWriter", StringComparison.Ordinal) == true) &&

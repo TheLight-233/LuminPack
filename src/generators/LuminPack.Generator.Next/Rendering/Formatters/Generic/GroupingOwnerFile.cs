@@ -38,6 +38,7 @@ internal static class GroupingOwnerFile
         {
             bool canReadJsonStringChoice = contract?.Supports("CanReadJsonStringChoice") == true;
             bool capture = contract?.Supports("CopyFrameworkGrouping") == true;
+            bool direct = contract?.Supports("FrameworkGroupingSpan") == true;
             bool framed = set.Options.FramedGroupings;
             return SpecialOwnerFile.Render(set, operations, shortName, declared, true,
                 (w, c) =>
@@ -54,6 +55,8 @@ internal static class GroupingOwnerFile
                         w.Line("writer.WriteObjectHeader(0);");
                     w.Line(key + " key = value.Key;");
                     FormatterElementEmitter.Write(w, set, set.FindFormatter(key) ?? new FormatterModel(key, FormatterDefinitions.Scalar, raw: GenericIdentity.IsRaw(key)), "key");
+                    if (direct && set.FindFormatter(element) is { } groupElement)
+                        WriteBinaryGroupSpan(w, c, groupElement);
                     if (capture && set.FindFormatter(element) is { } elementModel)
                         WriteFrameworkGrouping(w, c, set, elementModel);
                     if (contract?.Supports("DirectGroupingStorage") == true && GenericIdentity.IsRaw(element))
@@ -95,6 +98,8 @@ internal static class GroupingOwnerFile
                     w.Line(keyOwner + ".Write<" + c.Profile + ">(ref writer, key);");
                     w.Line("writer.WritePropertyName<" + c.Profile + ">(\"Elements\");");
                     w.Line(Sequence(element) + " elements = value;");
+                    if (direct && (element == "string" || JsonIntegerRunWriter.Supports(set, declared, element)))
+                        WriteJsonGroupSpan(w, set, declared, element);
                     if (contract?.Supports("DirectGroupingStorage") == true)
                     {
                         w.Line("if (value is " + ownedGrouping + " ownedGrouping)");
@@ -150,7 +155,54 @@ internal static class GroupingOwnerFile
 
         return LookupOwner(set, operations, shortName, declared, grouping, groupingOwner, ownedLookup, key,
             contract?.Supports("CreateLookupWithNullKey") == true,
-            contract?.Supports("EnumerateLookupEntries") == true);
+            contract?.Supports("EnumerateLookupEntries") == true, contract?.Supports("FrameworkLookupEntries") == true);
+    }
+
+    /// <summary>Writes a callback-free framework grouping directly when its occupied storage is verified.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="context">The writer profile.</param>
+    /// <param name="element">The original grouping element contract.</param>
+    private static void WriteBinaryGroupSpan(CodeWriter w, SpecialOwnerContext context, FormatterModel element)
+    {
+        if (element.Type != "string" && !(element.Raw && element.RawStorage && element.Layout == null))
+            return;
+        w.Line("if (global::LuminPack.Code.LuminPackCollectionAccess.TryGetFrameworkGroupingSpan(value, out var groupItems))");
+        w.Open();
+        if (element.Type == "string")
+        {
+            w.Line("writer.EnsureAdditionalCapacity(sizeof(int));");
+            w.Line("writer.WriteCollectionHeader(groupItems.Length);");
+            w.Line("writer.WriteStrings<" + context.Profile + ">(groupItems);");
+        }
+        else
+            w.Line("writer.Write<" + element.Type + ">(groupItems, groupItems.Length);");
+        w.Line("writer.CheckBuffer();");
+        w.Line("return;");
+        w.Close();
+    }
+
+    /// <summary>Writes a complete JSON array for a verified framework grouping.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="set">The available formatter capabilities.</param>
+    /// <param name="declared">The declared grouping type.</param>
+    /// <param name="element">The element type.</param>
+    private static void WriteJsonGroupSpan(CodeWriter w, SharedFormatterSet set, string declared, string element)
+    {
+        w.Line("if (global::LuminPack.Code.LuminPackCollectionAccess.TryGetFrameworkGroupingSpan(value, out var groupItems))");
+        w.Open();
+        w.Line("writer.WriteArrayStart<TLuminProfile>();");
+        if (!JsonIntegerRunWriter.TryEmit(w, set, declared, element, "groupItems", readBeforeSeparator: true))
+        {
+            w.Line("bool isFirst = true;");
+            w.Line("foreach (var item in groupItems)");
+            w.Open();
+            JsonSequenceElementWriter.Emit(w, set, declared, element, GenericOwnerFile.Owner(set.Extension!, element));
+            w.Close();
+        }
+        w.Line("writer.WriteArrayEnd<TLuminProfile>();");
+        w.Line("writer.WriteObjectEnd<TLuminProfile>();");
+        w.Line("return;");
+        w.Close();
     }
 
     /// <summary>Writes a grouping's exact raw array or list through the original counted enumeration.</summary>
@@ -256,9 +308,10 @@ internal static class GroupingOwnerFile
     /// <param name="key">The key identifying the entry.</param>
     /// <param name="supportsNullKey">Whether the referenced runtime can preserve a null-key group.</param>
     /// <param name="enumerateEntries">Whether the referenced runtime exposes the owned lookup enumerator.</param>
+    /// <param name="frameworkEntries">Whether a verified framework grouping cursor is available.</param>
     /// <returns>The resulting text.</returns>
     private static string LookupOwner(SharedFormatterSet set, GeneratedOperations operations, string shortName, string declared,
-        string grouping, string groupingOwner, string ownedLookup, string key, bool supportsNullKey, bool enumerateEntries) =>
+        string grouping, string groupingOwner, string ownedLookup, string key, bool supportsNullKey, bool enumerateEntries, bool frameworkEntries) =>
         SpecialOwnerFile.Render(set, operations, shortName, declared, true,
             (w, c) =>
             {
@@ -270,7 +323,7 @@ internal static class GroupingOwnerFile
                 w.Blank();
                 w.Line("writer.EnsureAdditionalCapacity(4);");
                 w.Line("writer.WriteCollectionHeader(value.Count);");
-                WriteLookupItems(w, c, grouping, groupingOwner, ownedLookup, enumerateEntries, json: false);
+                WriteLookupItems(w, c, grouping, groupingOwner, ownedLookup, enumerateEntries, frameworkEntries, json: false);
                 w.Line("writer.CheckBuffer();");
             },
             (w, c) =>
@@ -331,7 +384,7 @@ internal static class GroupingOwnerFile
                 w.Close();
                 w.Blank();
                 w.Line("writer.WriteArrayStart<" + c.Profile + ">();");
-                WriteLookupItems(w, c, grouping, groupingOwner, ownedLookup, enumerateEntries, json: true);
+                WriteLookupItems(w, c, grouping, groupingOwner, ownedLookup, enumerateEntries, frameworkEntries, json: true);
                 w.Line("writer.WriteArrayEnd<" + c.Profile + ">();");
             },
             (w, c) =>
@@ -366,26 +419,42 @@ internal static class GroupingOwnerFile
     /// <param name="groupingOwner">The grouping writer.</param>
     /// <param name="ownedLookup">The sealed runtime lookup type.</param>
     /// <param name="enumerateEntries">Whether the unboxed entry operation is available.</param>
+    /// <param name="frameworkEntries">Whether a verified framework grouping cursor is available.</param>
     /// <param name="json">Whether the root is writing JSON.</param>
     private static void WriteLookupItems(CodeWriter w, SpecialOwnerContext context, string grouping, string groupingOwner,
-        string ownedLookup, bool enumerateEntries, bool json)
+        string ownedLookup, bool enumerateEntries, bool frameworkEntries, bool json)
     {
         if (enumerateEntries)
         {
             w.Line("if (value is " + ownedLookup + " ownedLookup)");
             w.Indented(() => w.Line("WriteOwnedEntries(ref writer, ownedLookup);"));
             w.Line("else");
-            w.Open();
         }
+        if (frameworkEntries)
+        {
+            w.Line("if (global::LuminPack.Code.LuminPackCollectionAccess.TryGetFrameworkLookupEntries(value, out var frameworkEntries))");
+            w.Open();
+            if (json)
+                w.Line("bool isFirst = true;");
+            w.Line("while (frameworkEntries.Next() is { } item)");
+            w.Open();
+            WriteItem();
+            w.Close();
+            w.Close();
+            w.Line("else");
+        }
+        if (frameworkEntries || enumerateEntries)
+            w.Open();
         if (json)
             w.Line("bool isFirst = true;");
         w.Line("foreach (var item in value)");
         w.Open();
         WriteItem();
         w.Close();
+        if (frameworkEntries || enumerateEntries)
+            w.Close();
         if (!enumerateEntries)
             return;
-        w.Close();
 
         string writer = json ? "LuminPackJsonWriter" : "LuminPackWriter";
         w.Line(w.MethodImpl("NoInlining"));

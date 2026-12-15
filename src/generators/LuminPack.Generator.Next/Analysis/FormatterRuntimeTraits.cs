@@ -136,6 +136,42 @@ internal static class FormatterRuntimeTraits
         static bool IsCount(IParameterSymbol parameter) => parameter.RefKind == RefKind.None && parameter.Type.SpecialType == SpecialType.System_Int32;
     }
 
+    /// <summary>Checks complete grouping spans and lookup cursors against the exact LINQ interfaces.</summary>
+    /// <param name="compilation">The consumer compilation.</param>
+    /// <param name="source">The grouping or lookup definition.</param>
+    /// <param name="lookup">Whether the method must return a bounded lookup cursor.</param>
+    /// <returns>Whether the requested traversal and its members are present.</returns>
+    internal static bool HasFrameworkTraversal(Compilation compilation, INamedTypeSymbol source, bool lookup)
+    {
+        const string accessName = "LuminPack.Code.LuminPackCollectionAccess";
+        var access = compilation.GetTypeByMetadataName(accessName);
+        var result = compilation.GetTypeByMetadataName(lookup ? accessName + "+FrameworkLookupEntries`2" : "System.ReadOnlySpan`1");
+        if (access is not { IsStatic: true, DeclaredAccessibility: Accessibility.Public } ||
+            result is not { DeclaredAccessibility: Accessibility.Public, TypeKind: TypeKind.Struct })
+            return false;
+        if (lookup)
+        {
+            var grouping = compilation.GetTypeByMetadataName("System.Linq.IGrouping`2");
+            if (grouping == null || !result.GetMembers("Next").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: false, DeclaredAccessibility: Accessibility.Public, Arity: 0, Parameters.Length: 0,
+                    ReturnsByRef: false, ReturnsByRefReadonly: false } && SymbolEqualityComparer.Default.Equals(method.ReturnType,
+                        grouping.Construct(result.TypeParameters[0], result.TypeParameters[1]))))
+                return false;
+        }
+        string name = lookup ? "TryGetFrameworkLookupEntries" : "TryGetFrameworkGroupingSpan";
+        return access.GetMembers(name).OfType<IMethodSymbol>().Any(method =>
+            method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 2, Parameters.Length: 2,
+                ReturnsByRef: false, ReturnsByRefReadonly: false, ReturnType.SpecialType: SpecialType.System_Boolean } &&
+            method.TypeParameters.All(t => t.ConstraintTypes.IsEmpty && !t.HasNotNullConstraint && !t.HasConstructorConstraint &&
+                !t.HasReferenceTypeConstraint && !t.HasValueTypeConstraint && !t.HasUnmanagedTypeConstraint) &&
+            method.Parameters[0].RefKind == RefKind.None && method.Parameters[1].RefKind == RefKind.Out &&
+            SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type,
+                source.OriginalDefinition.Construct(method.TypeParameters[0], method.TypeParameters[1])) &&
+            SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, lookup
+                ? result.Construct(method.TypeParameters[0], method.TypeParameters[1])
+                : result.Construct(method.TypeParameters[1])));
+    }
+
     /// <summary>Checks the framework grouping copy source's exact public signature.</summary>
     /// <param name="compilation">The referenced runtime and framework metadata.</param>
     /// <param name="grouping">The closed grouping being projected.</param>

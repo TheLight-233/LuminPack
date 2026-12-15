@@ -390,7 +390,18 @@ internal static class FormatterCapabilities
             FormatterRuntimeTraits.HasFrameworkGroupingCopy(compilation, grouping) &&
             (named.TypeArguments[1].SpecialType != SpecialType.System_String ||
                 FormatterRuntimeTraits.HasReadOnlySpanWriter(compilation, "LuminPackWriter", "WriteStrings", named.TypeArguments[1])))
+        {
             result.Add("CopyFrameworkGrouping");
+            // An implicit grouping synthesized for a lookup inherits the lookup capabilities.
+            if (modern && !unity && FormatterRuntimeTraits.HasFrameworkTraversal(compilation, grouping, lookup: false))
+            {
+                result.Add("FrameworkGroupingSpan");
+                var element = named.TypeArguments[1];
+                if (element.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 &&
+                    FormatterRuntimeTraits.HasReadOnlySpanWriter(compilation, "LuminPackJsonWriter", "WriteIntegerRun", element, withCaptureOrder: true))
+                    result.Add("JsonIntegerRun");
+            }
+        }
         if (definition == "System.Linq.ILookup" &&
             (!named.TypeArguments[0].IsValueType || named.TypeArguments[0] is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }) &&
             FormatterRuntimeTraits.CanCreateLookupWithNullKey(compilation))
@@ -399,6 +410,9 @@ internal static class FormatterCapabilities
             result.Add("DirectGroupingStorage");
         if (definition == "System.Linq.ILookup" && FormatterRuntimeTraits.CanEnumerateLookupEntries(compilation))
             result.Add("EnumerateLookupEntries");
+        if (definition == "System.Linq.ILookup" && modern && !unity &&
+            FormatterRuntimeTraits.HasFrameworkTraversal(compilation, named, lookup: true))
+            result.Add("FrameworkLookupEntries");
         if (definition == "System.Linq.ILookup" && FormatterRuntimeTraits.CanCreateEmptyLookup(compilation))
             result.Add("CreateEmptyLookup");
 
