@@ -9,6 +9,30 @@ namespace LuminPackUnitTest;
 /// <summary>Checks fresh concurrent dictionaries filled pair by pair while the pairs are decoded.</summary>
 public sealed class ConcurrentDictionaryBuilderReadTest
 {
+#if NET10_0_OR_GREATER
+    /// <summary>Checks the resource and table binding when the runtime moves the dictionary into CoreLib.</summary>
+    [Fact]
+    public void SupportedRuntimesUseTheUnpublishedBuilder()
+    {
+        if (System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeCompiled &&
+            System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.X64 &&
+            Environment.Version is { Major: 10 or 11, Minor: 0 } && Type.GetType("Mono.RuntimeStructs") is null)
+        {
+            Assert.True(LuminPackCollectionAccess.ConcurrentDictionaryDirect<int, int>());
+            Assert.True(LuminPackCollectionAccess.ConcurrentDictionaryDirect<string, long>());
+        }
+
+        var pairs = Enumerable.Range(0, 256).Select(i => KeyValuePair.Create("item" + (i % 131), (long)i)).ToArray();
+        var result = LuminPackCollectionAccess.CreateConcurrentDictionary(pairs, pairs.Length);
+        Assert.Equal(131, result.Count);
+        for (int i = 0; i < result.Count; i++)
+            Assert.Equal((long)i, result["item" + i]);
+        Assert.True(result.TryAdd("extra", -1));
+        Assert.True(result.TryRemove("item100", out long removed));
+        Assert.Equal(100L, removed);
+    }
+#endif
+
     /// <summary>Produces the collection constructor's contents for small and large inputs.</summary>
     [Fact]
     public void BuilderMatchesTheCollectionConstructor()

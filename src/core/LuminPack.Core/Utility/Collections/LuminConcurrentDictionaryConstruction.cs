@@ -203,7 +203,7 @@ public static partial class LuminPackCollectionAccess
                     LuminFieldLayout.Field<int>(linked, Hash) == -2 &&
                     ReferenceEquals(LuminFieldLayout.Field<object?>(linked, ConcurrentDictionaryStorage<TKey, TValue>.Next), inserted) &&
                     LuminFieldLayout.Field<int[]>(tables, Counts)[0] == 1 && LuminFieldLayout.Field<int>(map, Budget) == buckets.Length &&
-                    !string.IsNullOrEmpty(DuplicateKeyMessage(null));
+                    !string.IsNullOrEmpty(DuplicateKeyMessage());
             }
             catch { }
         }
@@ -255,7 +255,7 @@ public static partial class LuminPackCollectionAccess
                     }
                     // Pass the hash already obtained from the key. The BCL handles equality, rehashing and growth.
                     if (!Insert(map, tables, key, hash, pair.Value, false, false, out _))
-                        LuminPackExceptionHelper.ThrowArgumentException(DuplicateKeyMessage(null));
+                        LuminPackExceptionHelper.ThrowArgumentException(DuplicateKeyMessage());
                     if (!ReferenceEquals(tables, LuminFieldLayout.Field<object>(map, ConcurrentBucketStorage<TKey, TValue>.Tables)))
                         break;
                     budget = LuminFieldLayout.Field<int>(map, Budget);
@@ -290,10 +290,23 @@ public static partial class LuminPackCollectionAccess
     }
 
     /// <summary>Obtains the framework constructor's localized message before running the original duplicate filter.</summary>
-    /// <param name="owner">Identifies the concurrent collections resource type.</param>
     /// <returns>The current duplicate source key message.</returns>
+    private static string DuplicateKeyMessage() =>
+        typeof(ConcurrentDictionary<,>).Assembly == typeof(object).Assembly
+            ? CoreDuplicateKeyMessage(null)
+            : ConcurrentDuplicateKeyMessage(null);
+
+    /// <summary>Reads the resource when the framework dictionary lives in CoreLib.</summary>
+    /// <param name="owner">Identifies the CoreLib resource type.</param>
+    /// <returns>The localized duplicate source key message.</returns>
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "get_ConcurrentDictionary_SourceContainsDuplicateKeys")]
-    private static extern string DuplicateKeyMessage([UnsafeAccessorType("System.SR, System.Collections.Concurrent")] object? owner);
+    private static extern string CoreDuplicateKeyMessage([UnsafeAccessorType("System.SR, System.Private.CoreLib")] object? owner);
+
+    /// <summary>Reads the resource from the standalone concurrent collections assembly.</summary>
+    /// <param name="owner">Identifies the concurrent collections resource type.</param>
+    /// <returns>The localized duplicate source key message.</returns>
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "get_ConcurrentDictionary_SourceContainsDuplicateKeys")]
+    private static extern string ConcurrentDuplicateKeyMessage([UnsafeAccessorType("System.SR, System.Collections.Concurrent")] object? owner);
 #endif
 }
 
