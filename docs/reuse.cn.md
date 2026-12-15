@@ -29,7 +29,7 @@ LuminPackSerializer.Deserialize(nextPayload, ref target);   // 仍然是同一�
 | 二进制 `ReadOnlyDictionary<string, int>` 和 `ReadOnlyDictionary<string, string>` | 在受支持的 64 位 CoreCLR 布局上，Next 可以更新直接包装精确类型且使用默认比较器的字典。此路径使用内置 UTF-16 长度配置，输入包含 1 至 4096 个键，且键与后备字典的枚举顺序一致。字典读取成功后，持有包装器或后备字典的其他引用都能看到更新。传入 null 目标即可读取独立字典。 |
 | 二进制 `ReadOnlyDictionary<K,V>` | 其他情况下，使用 Next 时，精确类型包装器背后的精确 `Dictionary<K,V>` 会按复用字典的规则读取，包装器保持不变；持有后备字典的其他引用能看到更新。其他后备类型会换成新的包装器。 |
 | `SortedList<K,V>` | 同一位置的键可无回调比较且匹配时，复用符合条件的值。字符串键按序数比较。 |
-| 二进制 `SortedSet<T>` 和 `SortedDictionary<K,V>` | 在支持的 64 位运行时上，Next 可复用精确类型且采用默认比较器的树节点。要求至少 8 项、数目相同且输入键严格升序。匹配的字符串可保留原引用。自定义比较器或具有用户排序逻辑的键或元素仍走原路径。 |
+| 二进制和 JSON `SortedSet<T>` 和 `SortedDictionary<K,V>` | 在支持的 64 位运行时上，Next 可复用精确类型且采用默认比较器的树节点。要求至少 8 项、数目相同且输入键严格升序。匹配的字符串可保留原引用。JSON 集合读取失败时保留已成功解码的元素。已有的 JSON 字典和有序列表先暂存条目再清空，顺序改变时仍按键查找可复用的值。自定义比较器或具有用户排序逻辑的键或元素仍走原路径。 |
 | 二进制 `SortedList<string, int>` 和 `SortedList<string, long>` | 在受支持的运行时布局和内置字符串配置下，如果使用默认比较器的列表类型精确、条目数与输入相同且在 1 至 4096 之间，Next 可以保留内容匹配的字符串键引用。复用仍会先清空列表，再逐个发布读取完成的键值对。 |
 | 序列接口（`IEnumerable<T>`、`ICollection<T>`、`IList<T>`、`IReadOnlyList<T>`、`IReadOnlyCollection<T>`） | 元素为字符串、标量或普通对象时，复用背后的精确 `List<T>` 或 `T[]`。 |
 | `IDictionary<K,V>`、`IReadOnlyDictionary<K,V>` | 复用背后的精确 `Dictionary<K,V>`。 |

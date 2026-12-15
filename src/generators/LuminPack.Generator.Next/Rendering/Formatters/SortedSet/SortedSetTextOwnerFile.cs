@@ -19,6 +19,71 @@ internal static class SortedSetTextOwnerFile
     internal static string Render(SharedFormatterSet set, SequenceOwnerFact fact, GeneratedOperations operations) =>
         EnumerableOwnerTemplate.Render(set, fact, operations, Spec);
 
+    /// <summary>Stages an ordered JSON string set, preserving the parsed prefix on failure.</summary>
+    /// <param name="c">The exact string set context.</param>
+    /// <param name="read">The established JSON item loop and its optional prior string.</param>
+    internal static void ReadJson(EnumerableOwnerContext c, System.Action<System.Action, string> read)
+    {
+        var w = c.W;
+        const string tree = "global::LuminPack.Utility.LuminTreeStorage.";
+        const string pool = "global::LuminPack.Utility.LuminStaging<string>";
+        w.Line("if (global::LuminPack.Core.LuminPackJsonReader.CanStageCollection<TLuminProfile>())");
+        w.Open();
+        w.Line("int expected = value is { Count: >= 16 and <= 4096 } ? value.Count : reader.GetArrayCapacityHint<TLuminProfile>(128);");
+        w.Line("if (expected is >= 16 and <= 4096)");
+        w.Open();
+        w.Line("bool fresh = value is null;");
+        w.Line("value ??= new " + c.Sequence + "();");
+        w.Line("if (" + tree + "CanRebuildSortedSet(value))");
+        w.Open();
+        w.Line("var prior = fresh ? default : " + tree + "ClearSortedSet(value, expected);");
+        w.Line("var items = " + pool + ".Rent(expected);");
+        w.Line("int filled = 0;");
+        w.Line("bool streaming = false;");
+        w.Line("try");
+        w.Open();
+        w.Line("bool seeded = prior.TryCopyTo(items, expected);");
+        w.Line("try");
+        w.Open();
+        read(() =>
+        {
+            w.Line("if (filled < expected)");
+            w.Indented(() => w.Line("items[filled++] = item;"));
+            w.Line("else");
+            w.Open();
+            w.Line("if (!streaming)");
+            w.Open();
+            w.Line("streaming = true;");
+            Publish();
+            w.Close();
+            w.Line("value.Add(item);");
+            w.Close();
+        }, "seeded && filled < expected ? items[filled] : default!");
+        w.Close();
+        w.Line("finally");
+        w.Open();
+        w.Line("if (!streaming && filled != 0)");
+        w.Open();
+        Publish();
+        w.Close();
+        w.Close();
+        w.Close();
+        w.Line("finally");
+        w.Open();
+        w.Line(pool + ".Return(items, expected);");
+        w.Close();
+        w.Line("return;");
+        w.Close();
+        w.Close();
+        w.Close();
+
+        void Publish()
+        {
+            w.Line("if (!" + tree + "TryRefillSortedSet(value, items, filled, prior))");
+            w.Indented(() => w.Line("for (int i = 0; i < filled; i++) value.Add(items[i]);"));
+        }
+    }
+
     /// <summary>Handles write for <c>SortedSetTextOwnerFile</c>.</summary>
     /// <param name="c">The case or formatter context in scope.</param>
     private static void Write(EnumerableOwnerContext c)

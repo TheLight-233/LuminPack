@@ -397,6 +397,17 @@ internal static class FormatterCapabilities
             modern && !unity && (CallbackFree(named.TypeArguments[0]) || named.TypeArguments[0].SpecialType == SpecialType.System_String) &&
             FormatterOrderedCollectionTraits.HasSortedRefill(compilation, named))
             result.Add("RetainSortedNodes");
+        if (definition is "System.Collections.Generic.SortedDictionary" or "System.Collections.Generic.SortedList" &&
+            modern && !unity && named.TypeArguments.All(type => type.SpecialType == SpecialType.System_String ||
+                type.TypeKind != TypeKind.Enum && RawCallbackFreeSetElement(type) &&
+                type.SpecialType is not (SpecialType.System_Single or SpecialType.System_Double)) &&
+            FormatterRuntimeTraits.HasJsonArrayCapacityHint(compilation))
+        {
+            result.Add("JsonOrderedPairs");
+            if (definition == "System.Collections.Generic.SortedDictionary" && result.Contains("RetainSortedNodes") &&
+                FormatterRuntimeTraits.HasStaging(compilation))
+                result.Add("JsonSortedConstruction");
+        }
         if (definition == "System.Collections.Generic.SortedSet")
         {
             var element = named.TypeArguments[0];
@@ -404,6 +415,13 @@ internal static class FormatterCapabilities
                 result.Add("BuildSortedSet");
             if (FormatterRuntimeTraits.CanRebuildSortedSet(element, compilation))
                 result.Add("RebuildSortedSet");
+            if (element.SpecialType == SpecialType.System_String && result.Contains("RetainSortedNodes") && result.Contains("RebuildSortedSet") &&
+                result.Contains("CollectionStaging") && FormatterRuntimeTraits.HasJsonArrayCapacityHint(compilation))
+                result.Add("JsonStringTreeRefill");
+            if (element.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 && modern && !unity &&
+                FormatterRuntimeTraits.HasCollectionTransfer(compilation, named, "LuminPack.Utility.LuminTreeStorage",
+                    "TryReadRetainedIntegerSetJson", "LuminPackJsonReader", SpecialType.System_Boolean, takesCount: false))
+                result.Add("JsonIntegerSetRefill");
             if (element.SpecialType == SpecialType.System_String &&
                 FormatterRuntimeTraits.HasReadOnlySpanWriter(compilation, "LuminPackWriter", "WriteCheckedStrings", element))
                 result.Add("WriteCheckedStringSpan");

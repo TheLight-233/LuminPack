@@ -541,7 +541,7 @@ internal static class FormatterRuntimeTraits
     /// <returns>Whether generated reads may bypass a certified append's binary search.</returns>
     internal static bool CanAppendSortedListOrdered(ITypeSymbol key, Compilation compilation)
     {
-        if (key?.SpecialType != SpecialType.System_String)
+        if (key?.SpecialType is not (SpecialType.System_String or SpecialType.System_Int32 or SpecialType.System_Int64))
             return false;
         var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
         bool Common(IMethodSymbol method) => method.IsStatic && method.Arity == 2 && method.DeclaredAccessibility == Accessibility.Public && method.ReturnType.SpecialType == SpecialType.System_Boolean && method.Parameters.All(parameter => parameter.RefKind == RefKind.None) && method.Parameters[0].Type is INamedTypeSymbol { MetadataName: "SortedList`2", TypeArguments.Length: 2 } list && list.ContainingNamespace.ToDisplayString() == "System.Collections.Generic" && SymbolEqualityComparer.Default.Equals(list.TypeArguments[0], method.TypeParameters[0]) && SymbolEqualityComparer.Default.Equals(list.TypeArguments[1], method.TypeParameters[1]);

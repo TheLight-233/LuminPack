@@ -17,6 +17,7 @@ internal static class FormatterOrderedCollectionTraits
         var tree = compilation.GetTypeByMetadataName("LuminPack.Utility.LuminTreeStorage");
         var refill = compilation.GetTypeByMetadataName("LuminPack.Utility.LuminTreeStorage+SortedRefill");
         var pair = compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2");
+        var span = compilation.GetTypeByMetadataName("System.Span`1");
         if (tree is not { IsStatic: true, DeclaredAccessibility: Accessibility.Public } ||
             refill is not { IsRefLikeType: true, Arity: 0, DeclaredAccessibility: Accessibility.Public } || dictionary && pair is null)
             return false;
@@ -27,6 +28,9 @@ internal static class FormatterOrderedCollectionTraits
                     m.Parameters[1].Type is IArrayTypeSymbol { IsSZArray: true } array &&
                     Same(array.ElementType, dictionary ? pair!.Construct(m.TypeParameters[0], m.TypeParameters[1]) : m.TypeParameters[0]) &&
                     m.Parameters[2].Type.SpecialType == SpecialType.System_Int32 && Same(m.Parameters[3].Type, refill)) &&
+            (!dictionary || span != null && tree.GetMembers("CopyTo").OfType<IMethodSymbol>()
+                .Any(m => Matches(m, 2) && m.ReturnsVoid &&
+                    Same(m.Parameters[1].Type, span.Construct(pair!.Construct(m.TypeParameters[0], m.TypeParameters[1]))))) &&
             refill.GetMembers("TryCopyTo").OfType<IMethodSymbol>().Any(m =>
                 m is { IsStatic: false, DeclaredAccessibility: Accessibility.Public, Arity: 1, RefKind: RefKind.None,
                     ReturnType.SpecialType: SpecialType.System_Boolean, Parameters.Length: 2 } && Open(m.TypeParameters[0], false) &&

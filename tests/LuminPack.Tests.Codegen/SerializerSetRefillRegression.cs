@@ -17,7 +17,7 @@ internal static class SerializerSetRefillRegression
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         string[] helpers = ["TryRefillStringSet", "TryReadJsonStringSet", "ClearSortedSet", "TryRefillSortedSet",
-            "ClearSortedDictionary", "RefillSortedDictionary", "TryCopyTo"];
+            "ClearSortedDictionary", "RefillSortedDictionary", "TryCopyTo", "TryReadRetainedIntegerSetJson"];
         var variants = helpers.Select(name => MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, name))).ToArray();
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -44,7 +44,8 @@ internal static class SerializerSetRefillRegression
                 string removed = (uint)missing < (uint)helpers.Length ? helpers[missing] : "";
                 bool reuseSet = removed is not ("ClearSortedSet" or "TryRefillSortedSet" or "TryCopyTo");
                 bool reuseMap = removed is not ("ClearSortedDictionary" or "RefillSortedDictionary" or "TryCopyTo");
-                if (all.Contains(".TryRefillSortedSet(", StringComparison.Ordinal) != reuseSet ||
+                if (all.Contains(".TryReadRetainedIntegerSetJson<", StringComparison.Ordinal) != (removed != "TryReadRetainedIntegerSetJson") ||
+                    all.Contains(".TryRefillSortedSet(", StringComparison.Ordinal) != reuseSet ||
                     all.Contains(".RefillSortedDictionary(", StringComparison.Ordinal) != reuseMap ||
                     all.Contains("retained.TryCopyTo(", StringComparison.Ordinal) != (reuseSet || reuseMap))
                     throw new InvalidOperationException("Incomplete sorted tree contract in " + mode + " without " + removed);
@@ -79,7 +80,7 @@ internal static class SerializerSetRefillRegression
             }
 
             public static void Trees(byte[] bytes, string json, ref SortedSet<int> numbers, ref SortedSet<string> words,
-                ref SortedDictionary<string, int> map, ref SortedDictionary<long, string> other)
+                ref SortedDictionary<string, int> map, ref SortedDictionary<long, string> other, ref SortedList<int, string> list)
             {
                 LuminPackSerializer.Deserialize(bytes, ref numbers);
                 LuminPackSerializer.Deserialize(bytes, ref words);
@@ -89,6 +90,7 @@ internal static class SerializerSetRefillRegression
                 LuminPackSerializer.DeserializeJson(json, ref words);
                 LuminPackSerializer.DeserializeJson(json, ref map);
                 LuminPackSerializer.DeserializeJson(json, ref other);
+                LuminPackSerializer.DeserializeJson(json, ref list);
             }
         }
         """;

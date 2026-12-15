@@ -275,22 +275,37 @@ public static partial class LuminTreeStorage
         return ReadIntegerSortedSetJson<TOptions, T>(ref reader, set);
     }
 
+    /// <summary>Reuses an eligible integer tree after consuming the start of a JSON array.</summary>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    /// <typeparam name="T">The supported integer type.</typeparam>
+    /// <param name="reader">The reader positioned just after the array start.</param>
+    /// <param name="set">The previously supplied destination.</param>
+    /// <returns>Whether the entire array was read and published.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static bool TryReadRetainedIntegerSetJson<TOptions, T>(scoped ref LuminPackJsonReader reader, SortedSet<T> set)
+        where TOptions : struct, ILuminPackOptions where T : unmanaged =>
+        LuminPackJsonReader.CanStageCollection<TOptions>() && reader.HasArrayCapacityInput<TOptions>(128) &&
+        set.GetType() == typeof(SortedSet<T>) &&
+        set.Count is >= 16 and <= 4096 && ReadIntegerSortedSetJson<TOptions, T>(ref reader, set, true);
+
     /// <summary>Reads integer sorted set JSON.</summary>
     /// <typeparam name="TOptions">The compiled serialization options.</typeparam>
     /// <typeparam name="T">The value type processed by the operation.</typeparam>
     /// <param name="reader">The reader positioned at the input value.</param>
     /// <param name="set">The shared formatter owners and publication options.</param>
+    /// <param name="retain">Whether to use the existing count as the initial capacity before clearing.</param>
     /// <returns>Whether the input satisfies the read integer sorted set JSON check.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static bool ReadIntegerSortedSetJson<TOptions, T>(scoped ref LuminPackJsonReader reader, SortedSet<T> set)
+    private static bool ReadIntegerSortedSetJson<TOptions, T>(scoped ref LuminPackJsonReader reader, SortedSet<T> set, bool retain = false)
         where TOptions : struct, ILuminPackOptions where T : unmanaged
     {
-        if ((typeof(T) != typeof(int) && typeof(T) != typeof(long)) || !CanRebuildSortedSet(set) || set.Count != 0)
+        if ((typeof(T) != typeof(int) && typeof(T) != typeof(long)) || !CanRebuildSortedSet(set) || !retain && set.Count != 0)
             return false;
 
-        int capacity = reader.GetArrayLengthHint<TOptions>();
+        int capacity = retain ? set.Count : reader.GetArrayLengthHint<TOptions>();
         if (capacity < 16)
             return false;
+        var prior = retain ? ClearSortedSet(set, capacity) : default;
         var items = ArrayPool<T>.Shared.Rent(capacity);
         int count = 0;
         bool streaming = false;
@@ -328,7 +343,7 @@ public static partial class LuminTreeStorage
                 LuminPackExceptionHelper.Rethrow(exception);
             }
 
-            if (!streaming && count != 0)
+            if (!streaming && count != 0 && (!prior.Present || !prior.TryRestore(set, items, count, count)))
                 PublishOrderedSortedSet(set, items, count);
             return true;
         }

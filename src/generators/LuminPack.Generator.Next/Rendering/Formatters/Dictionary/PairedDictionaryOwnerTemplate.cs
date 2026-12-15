@@ -1160,7 +1160,10 @@ internal static class PairedDictionaryOwnerTemplate
                             boundedSnapshot: spec.BoundedJsonSnapshot,
                             stringProperties: propertyKeys,
                             stagedConcurrent: context.Supports("StagedStringPublication"),
-                            matchScalars: context.UsesRawOrStringEntries && context.Supports("ConcurrentDictionaryKeyRefill"));
+                            matchScalars: context.UsesRawOrStringEntries && context.Supports("ConcurrentDictionaryKeyRefill"),
+                            sortedTree: context.Supports("RetainSortedNodes") ? dictionary : null,
+                            orderedPairs: context.UsesRawOrStringEntries && context.Supports("JsonOrderedPairs"),
+                            appendSorted: context.Supports("AppendSortedList"));
                     else if (dictionary.StartsWith("global::System.Collections.Generic.IDictionary<", StringComparison.Ordinal) ||
                         dictionary.StartsWith("global::System.Collections.Generic.IReadOnlyDictionary<", StringComparison.Ordinal))
                     {
@@ -1179,6 +1182,8 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Close();
                         w.Blank();
                     }
+                    if (context.UsesRawOrStringEntries && context.Supports("JsonSortedConstruction"))
+                        SortedDictionaryOwnerFile.ReadFreshJson(context, keyOwner, valueOwner, jsonReader);
                     if (context.Supports("JsonImmutableMap"))
                         ImmutableDictionaryJsonRead.Emit(context, keyOwner, valueOwner, jsonReader);
                     if (spec.JsonBefore != null)

@@ -302,6 +302,11 @@ internal static class SortedSetOwnerFile
                     w.Close();
                     w.Blank();
                     w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
+                    if (set.FindFormatter(sequence)?.Supports("JsonIntegerSetRefill") == true)
+                    {
+                        w.Line("if (value is not null && " + tree + ".TryReadRetainedIntegerSetJson<TLuminProfile, " + scalar + ">(ref reader, value))");
+                        w.Indented(() => w.Line("return;"));
+                    }
                     w.Line("if (value is null)");
                     w.Indented(() => w.Line("value = new " + sequence + "();"));
                     w.Line("else");

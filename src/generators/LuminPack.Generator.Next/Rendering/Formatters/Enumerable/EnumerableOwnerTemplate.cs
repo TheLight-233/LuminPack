@@ -1247,6 +1247,8 @@ internal static class EnumerableOwnerTemplate
                         w.Line("    typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf16LengthOptions)) && TryReadRetainedStrings<TLuminProfile>(ref reader, ref value))");
                         w.Indented(() => w.Line("return;"));
                     }
+                    if (context.Text && context.Supports("JsonStringTreeRefill"))
+                        SortedSetTextOwnerFile.ReadJson(context, (append, seed) => ReadJsonItems(append, false, seed));
                     if (context.Text && context.Supports("JsonStringSetRefill"))
                     {
                         string destination = spec.InterfaceSetTraversal ? "value as global::System.Collections.Generic.HashSet<string>, false" : "value, true";
