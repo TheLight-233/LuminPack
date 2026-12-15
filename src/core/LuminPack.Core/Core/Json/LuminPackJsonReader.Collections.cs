@@ -22,7 +22,8 @@ namespace LuminPack.Core
         [MethodImpl(LuminPackJit.Optimized)]
         public int CountArrayElements<TOptions>() where TOptions : struct, ILuminPackOptions
         {
-            if (LuminPackMarshal.ConstantStringProfile<TOptions>() && !default(TOptions).TracksJsonGrammar())
+            if (LuminPackMarshal.ConstantStringProfile<TOptions>() && !default(TOptions).TracksJsonGrammar() &&
+                Depth < 192 && DeepContainerKinds is null)
             {
                 int count = 0;
 #if NET8_0_OR_GREATER
@@ -68,7 +69,7 @@ namespace LuminPack.Core
             scan.DeepContainerKinds = null;
             try
             {
-                if (default(TOptions).TracksJsonGrammar() && DeepContainerKinds is not null)
+                if (DeepContainerKinds is not null)
                 {
                     scan.DeepContainerKinds = ArrayPool<byte>.Shared.Rent(DeepContainerKinds.Length);
                     new ReadOnlySpan<byte>(DeepContainerKinds).CopyTo(scan.DeepContainerKinds);

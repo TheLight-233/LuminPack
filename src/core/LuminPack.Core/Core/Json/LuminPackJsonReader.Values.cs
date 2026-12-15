@@ -505,12 +505,9 @@ namespace LuminPack.Core
             CurrentTokenType = token;
             Advance(skip + step);
             if (head is '}' or ']')
-                Depth--;
+                CloseContainer(head == '}');
             else
-            {
-                Depth++;
-                default(TOptions).CheckJsonDepth(Depth);
-            }
+                OpenContainer<TOptions>(head == '{');
             return true;
         }
 
@@ -543,7 +540,7 @@ namespace LuminPack.Core
         {
             SkipWhitespace<TOptions>();
             if (Remaining <= 0)
-                return false;
+                return EndTrustedInput();
             char c;
             if ((Unsafe.SizeOf<TCodeUnit>() == 1))
             {
@@ -553,7 +550,7 @@ namespace LuminPack.Core
             else
             {
                 if (Remaining <= 1)
-                    return false;
+                    return EndTrustedInput();
                 c = LuminPackReader.Read<char>(ref Current);
             }
 
@@ -564,24 +561,22 @@ namespace LuminPack.Core
                     case '{':
                         CurrentTokenType = JsonTokenType.ObjectStart;
                         Advance(Unsafe.SizeOf<TCodeUnit>());
-                        Depth++;
-                        default(TOptions).CheckJsonDepth(Depth);
+                        OpenContainer<TOptions>(true);
                         return true;
                     case '}':
                         CurrentTokenType = JsonTokenType.ObjectEnd;
                         Advance(Unsafe.SizeOf<TCodeUnit>());
-                        Depth--;
+                        CloseContainer(true);
                         return true;
                     case '[':
                         CurrentTokenType = JsonTokenType.ArrayStart;
                         Advance(Unsafe.SizeOf<TCodeUnit>());
-                        Depth++;
-                        default(TOptions).CheckJsonDepth(Depth);
+                        OpenContainer<TOptions>(false);
                         return true;
                     case ']':
                         CurrentTokenType = JsonTokenType.ArrayEnd;
                         Advance(Unsafe.SizeOf<TCodeUnit>());
-                        Depth--;
+                        CloseContainer(false);
                         return true;
                     case '"':
                         CurrentTokenType = JsonTokenType.String;
@@ -597,13 +592,13 @@ namespace LuminPack.Core
                         Advance(Unsafe.SizeOf<TCodeUnit>());
                         SkipWhitespace<TOptions>();
                         if (Remaining <= 0)
-                            return false;
+                            return EndTrustedInput();
                         if ((Unsafe.SizeOf<TCodeUnit>() == 1))
                             c = (char)Current;
                         else
                         {
                             if (Remaining <= 1)
-                                return false;
+                                return EndTrustedInput();
                             c = LuminPackReader.Read<char>(ref Current);
                         }
 
@@ -617,9 +612,19 @@ namespace LuminPack.Core
                             return true;
                         }
 
-                        return false;
+                        return EndTrustedInput();
                 }
             }
+        }
+
+        /// <summary>Rejects an incomplete trusted container before a collection can publish a partial result.</summary>
+        /// <returns>False at the end of top-level input.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private readonly bool EndTrustedInput()
+        {
+            if (Depth > 0)
+                ThrowMalformedJson("Unterminated JSON object or array");
+            return false;
         }
 
         /// <summary>Reads the next JSON token with structural validation enabled.</summary>

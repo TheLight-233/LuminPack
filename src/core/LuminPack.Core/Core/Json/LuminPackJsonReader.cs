@@ -446,7 +446,7 @@ namespace LuminPack.Core
                 return (ObjectContainerBits & (1UL << (Depth - 1))) != 0;
             if (Depth <= 192)
                 return GetDeepContainerKind(Depth);
-            return DeepContainerKinds![Depth - 1] != 0;
+            return DeepContainerKinds is { } kinds && Depth <= kinds.Length && kinds[Depth - 1] != 0;
         }
 
         /// <summary>Reads the inline container kind used by depths 65 through 192.</summary>
@@ -503,10 +503,12 @@ namespace LuminPack.Core
             byte[] kinds = DeepContainerKinds!;
             if (kinds is null || depth > kinds.Length)
             {
-                int size = Math.Max(depth, 256);
+                int size = Math.Max(depth, kinds is { Length: >= 256 and <= int.MaxValue / 2 } ? kinds.Length * 2 : 256);
                 if (_pooledLookahead)
                 {
                     var next = ArrayPool<byte>.Shared.Rent(size);
+                    // A trusted array-only prefix may not have needed any backing storage.
+                    next.AsSpan().Clear();
                     if (kinds is not null)
                     {
                         kinds.AsSpan().CopyTo(next);
@@ -926,24 +928,37 @@ namespace LuminPack.Core
         private void PushContainer<TOptions>(bool isObject)
             where TOptions : struct, ILuminPackOptions
         {
+            OpenContainer<TOptions>(isObject, strict: true);
+            GrammarState = isObject ? JsonStateNameOrEnd : JsonStateValueOrEnd;
+        }
+
+        /// <summary>Remembers the matching delimiter for trusted and strict JSON containers.</summary>
+        /// <typeparam name="TOptions">The active depth profile.</typeparam>
+        /// <param name="isObject">Whether the opening delimiter starts an object.</param>
+        /// <param name="strict">Whether this is the full grammar path.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void OpenContainer<TOptions>(bool isObject, bool strict = false) where TOptions : struct, ILuminPackOptions
+        {
             Depth++;
             default(TOptions).CheckJsonDepth(Depth);
-            if (default(TOptions).TracksJsonGrammar())
+            if (Depth <= 64)
             {
-                if (Depth <= 64)
-                {
-                    if (isObject)
-                        ObjectContainerBits |= 1UL << (Depth - 1);
-                    else
-                        ObjectContainerBits &= ~(1UL << (Depth - 1));
-                }
-                else
-                {
-                    SetDeepContainerKind(Depth, isObject);
-                }
+                ulong mask = 1UL << (Depth - 1);
+                ObjectContainerBits = isObject ? ObjectContainerBits | mask : ObjectContainerBits & ~mask;
             }
+            // An absent deep mark denotes an array. Array-only trusted input needs no deep allocation.
+            else if (strict || isObject || Depth <= 192 || (DeepContainerKinds is { } kinds && Depth <= kinds.Length))
+                SetDeepContainerKind(Depth, isObject);
+        }
 
-            GrammarState = isObject ? JsonStateNameOrEnd : JsonStateValueOrEnd;
+        /// <summary>Rejects a mismatched closing delimiter before reporting a container end.</summary>
+        /// <param name="isObject">Whether the closing delimiter ends an object.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void CloseContainer(bool isObject)
+        {
+            if (Depth <= 0 || IsCurrentContainerObject() != isObject)
+                ThrowMalformedJson("Mismatched JSON closing bracket");
+            Depth--;
         }
 
         /// <summary>Performs the pop container step for the current operation.</summary>
@@ -953,10 +968,7 @@ namespace LuminPack.Core
         private void PopContainer<TOptions>(bool isObject)
             where TOptions : struct, ILuminPackOptions
         {
-            if (default(TOptions).TracksJsonGrammar() && (Depth == 0 || IsCurrentContainerObject() != isObject))
-                ThrowMalformedJson("Mismatched JSON closing bracket");
-            if (Depth > 0)
-                Depth--;
+            CloseContainer(isObject);
             GrammarState = JsonStateAfterValue;
         }
 
