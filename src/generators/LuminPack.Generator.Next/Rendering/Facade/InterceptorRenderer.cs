@@ -269,6 +269,8 @@ namespace System.Runtime.CompilerServices
         // The compound's exact writer encodes strings under its fixed profile. Read state follows the formatter graph.
         if (api == SerializerApi.SerializeArray && bodyKey.Shape.Kind == EntryKind.CompoundDirect && profile != RootEntry.DefaultProfile)
             bodyKey = (api, EntryShape.Pooled, false);
+        if (api == SerializerApi.SerializeArray && bodyKey.Shape.AllocatesText && profile != RootEntry.DefaultProfile)
+            bodyKey = (api, new EntryShape(bodyKey.Shape.Kind), measured);
         if (api == SerializerApi.SerializeBuffer && profile != RootEntry.DefaultProfile &&
             bodyKey.Shape.Kind is EntryKind.RootString or EntryKind.RootUri or EntryKind.RootCulture or EntryKind.LazyString)
             bodyKey = (api, EntryShape.Pooled, false);
@@ -588,6 +590,8 @@ namespace System.Runtime.CompilerServices
     /// <returns>The write statements.</returns>
     private static string AllocatingWrite(EntryShape shape, bool measured)
     {
+        if (shape.AllocatesText)
+            return AllocatingTextWrite(shape.Kind);
         if (shape.Kind == EntryKind.RawScalar)
             return RawWrite;
         if (shape.Kind == EntryKind.RawList)
@@ -648,6 +652,33 @@ namespace System.Runtime.CompilerServices
         return size + (exact ? "                var directBuffer = new byte[directLength];\n" :
             "                var directBuffer = global::LuminPack.Code.LuminPackMarshal.AllocateUninitializedArray<byte>(directLength);\n") +
             DirectWrite + (exact ? "                return directBuffer;\n" : MeasuredFallback);
+    }
+
+    /// <summary>Captures a nullable string or one BCL object's single text member for an allocating UTF-16 write.</summary>
+    /// <param name="kind">The closed root with the default built-in text profile.</param>
+    /// <returns>The complete write statements.</returns>
+    private static string AllocatingTextWrite(EntryKind kind)
+    {
+        const string allocate = "                return LuminPackWriter.AllocateUtf16Record(";
+        if (kind == EntryKind.RootString)
+            return allocate + "value, null);\n";
+
+        const string present = "                if (value is null) return new byte[] { LuminPackCode.NullObject };\n";
+        const string cache = "global::LuminPack.Code.LuminPackTimeZoneInfoCache";
+        if (kind == EntryKind.TimeZoneCatalog)
+            return present + "                string? snapshot = " + cache + ".GetBinaryText(value, out byte marker);\n" +
+                allocate + "snapshot, marker);\n";
+        if (kind == EntryKind.TimeZoneSnapshot)
+            return present + allocate + cache + ".GetText(value), 0);\n";
+        if (kind == EntryKind.RootUri)
+            return present + allocate + "value.OriginalString, 0);\n";
+
+        bool lazy = kind == EntryKind.LazyString;
+        string guard = lazy ? "value.IsValueCreated" : "value.GetType() == typeof(global::System.Globalization.CultureInfo)";
+        return present + "                if (" + guard + ")\n    " + allocate + (lazy ? "value.Value" : "value.Name") + ", 0);\n" +
+            "                return WriteOther(in value);\n\n" +
+            "                [MethodImpl(MethodImplOptions.NoInlining)]\n" +
+            "                static byte[] WriteOther(in %TYPE% value)\n                {\n" + Indent(PooledWrite) + "                }\n";
     }
 
     /// <summary>Returns the generated payload root that owns the proven fixed stores.</summary>

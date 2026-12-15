@@ -22,6 +22,10 @@ public static class LuminPackTimeZoneInfoCache
     private static readonly Entry?[] Entries = new Entry?[8];
     private static readonly int[] WriterAdmissionFingerprints = new int[64];
     private static int _victim;
+#if NET8_0_OR_GREATER
+    // Only a proven snapshot is remembered. Positive catalog entries must be rechecked after ClearCachedData.
+    private static readonly WeakReference<TimeZoneInfo> LastSnapshot = new(null!);
+#endif
 
     /// <summary>An atomically published complete text and its immutable parsed value.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
@@ -75,8 +79,19 @@ public static class LuminPackTimeZoneInfoCache
     /// <param name="value">The source zone.</param>
     /// <returns>Whether the current catalog resolves this exact immutable instance.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static bool IsSystemInstance(TimeZoneInfo value) =>
-        TimeZoneInfo.TryFindSystemTimeZoneById(value.Id, out var system) && ReferenceEquals(system, value);
+    private static bool IsSystemInstance(TimeZoneInfo value)
+    {
+        if (LastSnapshot.TryGetTarget(out var snapshot) && ReferenceEquals(snapshot, value))
+            return false;
+        if (!TimeZoneInfo.TryFindSystemTimeZoneById(value.Id, out var system))
+            return false;
+        if (ReferenceEquals(system, value))
+            return true;
+        // A distinct instance cannot be inserted into the system catalog by its caller. Missing zones
+        // and transient lookup failures never populate the hint. The weak reference keeps neither zone alive.
+        LastSnapshot.SetTarget(value);
+        return false;
+    }
 #endif
 
     /// <summary>Resolves a validated binary identifier against the receiving machine's current catalog.</summary>

@@ -205,6 +205,9 @@ internal readonly struct EntryShape : IEquatable<EntryShape>
     /// <summary>Whether the runtime exposes direct storage access for an empty retained writer.</summary>
     internal readonly bool RetainedDirect;
 
+    /// <summary>Whether a single text record can use the runtime's exact allocation helper.</summary>
+    internal readonly bool AllocatesText;
+
     /// <summary>Initializes a <c>EntryShape</c> from the supplied data.</summary>
     /// <param name="kind">The kind supplied to <c>EntryShape</c>.</param>
     /// <param name="element">The collection element or its formatter contract.</param>
@@ -213,8 +216,9 @@ internal readonly struct EntryShape : IEquatable<EntryShape>
     /// <param name="nullObject">Whether the entry can handle an ordinary null marker directly.</param>
     /// <param name="retainedDirect">Whether the runtime exports the retained root destination check.</param>
     /// <param name="outlineNonNullRead">Whether the ordinary object span entry outlines its nonnull reader.</param>
+    /// <param name="allocatesText">Whether the runtime can allocate the complete text record.</param>
     internal EntryShape(EntryKind kind, string? element = null, int? width = null, bool statelessRead = false,
-        bool nullObject = false, bool retainedDirect = false, bool outlineNonNullRead = false)
+        bool nullObject = false, bool retainedDirect = false, bool outlineNonNullRead = false, bool allocatesText = false)
     {
         Kind = kind;
         Element = element;
@@ -223,6 +227,7 @@ internal readonly struct EntryShape : IEquatable<EntryShape>
         NullObject = nullObject;
         RetainedDirect = retainedDirect;
         OutlineNonNullRead = outlineNonNullRead;
+        AllocatesText = allocatesText;
     }
 
     /// <summary>Compares this value with the supplied value.</summary>
@@ -230,7 +235,7 @@ internal readonly struct EntryShape : IEquatable<EntryShape>
     /// <returns>Whether the values compare equal.</returns>
     public bool Equals(EntryShape other) => Kind == other.Kind && Element == other.Element && Width == other.Width &&
         StatelessRead == other.StatelessRead && NullObject == other.NullObject && RetainedDirect == other.RetainedDirect &&
-        OutlineNonNullRead == other.OutlineNonNullRead;
+        OutlineNonNullRead == other.OutlineNonNullRead && AllocatesText == other.AllocatesText;
 
     /// <summary>Compares this value with the supplied value.</summary>
     /// <param name="obj">The obj supplied to <c>Equals</c>.</param>
@@ -240,7 +245,7 @@ internal readonly struct EntryShape : IEquatable<EntryShape>
     /// <summary>Computes a hash code from this value's comparison fields.</summary>
     /// <returns>The hash code.</returns>
     public override int GetHashCode() => unchecked((int)Kind * 397 ^ (Element?.GetHashCode() ?? Width.GetValueOrDefault()) ^
-        StatelessRead.GetHashCode() ^ (NullObject ? 2 : 0) ^ (RetainedDirect ? 4 : 0) ^ (OutlineNonNullRead ? 8 : 0));
+        StatelessRead.GetHashCode() ^ (NullObject ? 2 : 0) ^ (RetainedDirect ? 4 : 0) ^ (OutlineNonNullRead ? 8 : 0) ^ (AllocatesText ? 16 : 0));
 }
 
 /// <summary>Normalized root facts shared by all facade calls of one payload.</summary>

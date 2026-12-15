@@ -61,7 +61,9 @@ internal static partial class TypeModelFactory
                 { Callbacks: null, Recursive: false, Versioned: false, SequenceBase: null, Rejection: null } &&
                 !payload.Policy.TrackReferences && payload.Policy.Bound == null && !payload.Policy.Limits.Explicit;
             return new EntryShape(write.Kind, write.Element, write.Width, stateless, nullObject, HasRetainedDirectWrite,
-                outlineNonNullRead: nullObject && HasLargeRootRead(payload!));
+                outlineNonNullRead: nullObject && HasLargeRootRead(payload!),
+                allocatesText: write.Kind is (EntryKind.RootString or EntryKind.RootUri or EntryKind.RootCulture or
+                    EntryKind.LazyString or EntryKind.TimeZoneCatalog or EntryKind.TimeZoneSnapshot) && HasTextAllocation);
         }
 
         /// <summary>Estimates when a positional reader has enough work to outline the nonnull path.</summary>
@@ -91,6 +93,18 @@ internal static partial class TypeModelFactory
 
         private bool? _hasRetainedDirectWrite;
         private bool? _hasScalarHeader;
+        private bool? _hasTextAllocation;
+
+        /// <summary>Checks the runtime's exact UTF-16 length record allocator, including its optional marker.</summary>
+        private bool HasTextAllocation => _hasTextAllocation ??=
+            _compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackWriter")?.GetMembers("AllocateUtf16Record")
+                .OfType<IMethodSymbol>().Any(method => method.IsStatic && method.DeclaredAccessibility == Accessibility.Public &&
+                    method.Arity == 0 && method.RefKind == RefKind.None &&
+                    method.ReturnType is IArrayTypeSymbol { IsSZArray: true, ElementType.SpecialType: SpecialType.System_Byte } &&
+                    method.Parameters.Length == 2 && method.Parameters[0].RefKind == RefKind.None &&
+                    method.Parameters[0].Type.SpecialType == SpecialType.System_String && method.Parameters[1].RefKind == RefKind.None &&
+                    method.Parameters[1].Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } marker &&
+                    marker.TypeArguments[0].SpecialType == SpecialType.System_Byte) == true;
 
         /// <summary>Checks the referenced Core before using its combined marker and scalar field write.</summary>
         private bool HasScalarHeader => _hasScalarHeader ??=

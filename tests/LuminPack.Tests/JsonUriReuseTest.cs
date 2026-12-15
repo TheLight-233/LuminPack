@@ -7,9 +7,37 @@ using Xunit;
 
 namespace LuminPackUnitTest;
 
-/// <summary>Checks URI text reuse through the generated JSON reader.</summary>
+/// <summary>Checks URI text reuse through the generated binary and JSON readers.</summary>
 public sealed class JsonUriReuseTest
 {
+    /// <summary>Retains the original text without carrying over the source URI's nondefault parsing options.</summary>
+    [Fact]
+    public void BinaryReuseReparsesOnlyAfterValidatingTheWholeString()
+    {
+        Check<LuminPackUtf16LengthOptions>();
+        Check<LuminPackUtf8LengthOptions>();
+
+        static void Check<TOptions>() where TOptions : struct, ILuminPackOptions
+        {
+            string original = new string("https://example.com/area/a/../asset?mode=7".AsSpan());
+            var previous = new Uri(original, new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true });
+            Uri? value = previous;
+            var bytes = LuminPackSerializer.Serialize<Uri, TOptions>(previous);
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize<Uri?, TOptions>(bytes.AsSpan(0, bytes.Length - 1), ref value));
+            Assert.Same(previous, value);
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize<Uri?, TOptions>(bytes, ref value));
+            var copy = Assert.IsType<Uri>(value);
+            Assert.NotSame(previous, copy);
+            Assert.Same(original, copy.OriginalString);
+            Assert.Equal("https://example.com/area/asset?mode=7", copy.AbsoluteUri);
+            var changed = new Uri(original[..^1] + "3");
+            var other = LuminPackSerializer.Serialize<Uri, TOptions>(changed);
+            LuminPackSerializer.Deserialize<Uri?, TOptions>(other, ref value);
+            Assert.Equal(changed.OriginalString, value!.OriginalString);
+            Assert.NotSame(original, value.OriginalString);
+        }
+    }
+
     /// <summary>Retains equal text while reparsing each URI and consuming the following value.</summary>
     [Fact]
     public void Utf16UriReadKeepsEqualTextAndReconstructsTheUri()

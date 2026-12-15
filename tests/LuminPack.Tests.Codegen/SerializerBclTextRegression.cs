@@ -1,0 +1,86 @@
+extern alias ModelBasedAnalyzer;
+
+using System.Reflection;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using ModelBasedGenerator = ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator;
+
+/// <summary>Checks the Next text allocation shapes across profile, mode and runtime metadata changes.</summary>
+internal static class SerializerBclTextRegression
+{
+    /// <summary>Compiles and executes mixed-profile calls with and without the runtime allocator.</summary>
+    /// <param name="references">The consumer's actual references.</param>
+    internal static void Run(MetadataReference[] references)
+    {
+        const string helper = "AllocateUtf16Record";
+        var parse = new CSharpParseOptions(LanguageVersion.Preview,
+            preprocessorSymbols: ["NET8_0_OR_GREATER", "NET9_0_OR_GREATER", "NET10_0_OR_GREATER", "NET11_0_OR_GREATER"])
+            .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
+        string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
+        var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
+        var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, helper));
+        foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
+        {
+            var current = CSharpCompilation.Create("Text" + mode,
+                [CSharpSyntaxTree.ParseText(Source.Replace("MODE", mode, StringComparison.Ordinal), parse, "Text.cs")],
+                references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
+            GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
+            foreach (bool present in new[] { true, false, true })
+            {
+                var input = present ? current : current.ReplaceReference(original, reduced);
+                driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
+                using var image = new MemoryStream();
+                var emit = output.Emit(image);
+                if (!emit.Success || diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error))
+                    throw new InvalidOperationException(string.Join("\n", emit.Diagnostics.Concat(diagnostics)
+                        .Where(item => item.Severity == DiagnosticSeverity.Error)));
+                string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()));
+                if (generated.Contains("." + helper + "(", StringComparison.Ordinal) != present)
+                    throw new InvalidOperationException("Incorrect text allocation capability in " + mode);
+                Assembly.Load(image.ToArray()).GetType("TextCases")!.GetMethod("Check")!.Invoke(null, null);
+            }
+        }
+        Console.WriteLine("Verified allocating BCL text and optional API selection in four tiers.");
+    }
+
+    private const string Source = """
+        using System;
+        using System.Globalization;
+        using System.Linq;
+        using LuminPack;
+        using LuminPack.Attribute;
+        using LuminPack.Option;
+        [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
+
+        public static class TextCases
+        {
+            public static void Check()
+            {
+                var uri = new Uri("relative/path", UriKind.Relative);
+                var culture = CultureInfo.GetCultureInfo("en-US");
+                var bare = LuminPackSerializer.Serialize("relative/path");
+                var profiled = LuminPackSerializer.Serialize<string, LuminPackUtf8VarIntOptions>("relative/path");
+                var prefix = new byte[] { 0 };
+                if (bare.Length != 17 || profiled.Length != 15 ||
+                    !LuminPackSerializer.Serialize(uri).SequenceEqual(prefix.Concat(bare)) ||
+                    !LuminPackSerializer.Serialize<Uri, LuminPackUtf8VarIntOptions>(uri).SequenceEqual(prefix.Concat(profiled)) ||
+                    !LuminPackSerializer.Serialize(culture).SequenceEqual(prefix.Concat(LuminPackSerializer.Serialize(culture.Name))))
+                    throw new Exception("The text profile or object header changed.");
+                var lazy = new Lazy<string>(() => null);
+                var first = LuminPackSerializer.Serialize(lazy);
+                if (!first.SequenceEqual(new byte[] { 0, 255, 255, 255, 255 }) ||
+                    !LuminPackSerializer.Serialize(lazy).SequenceEqual(first) ||
+                    !LuminPackSerializer.Serialize((Lazy<string>)null).SequenceEqual(new byte[] { 255 }) ||
+                    !LuminPackSerializer.Serialize((string)null).SequenceEqual(new byte[] { 255, 255, 255, 255 }) ||
+                    !LuminPackSerializer.Serialize((Uri)null).SequenceEqual(new byte[] { 255 }))
+                    throw new Exception("Nullable text framing changed.");
+                var zone = TimeZoneInfo.CreateCustomTimeZone(TimeZoneInfo.Utc.Id, TimeSpan.Zero, "Custom", "Local");
+                var system = LuminPackSerializer.Serialize(TimeZoneInfo.Utc);
+                var snapshot = LuminPackSerializer.Serialize(zone);
+                if (system[0] != 1 || snapshot[0] != 0 || !snapshot.SequenceEqual(LuminPackSerializer.Serialize(zone)) ||
+                    !system.SequenceEqual(LuminPackSerializer.Serialize(TimeZoneInfo.Utc)))
+                    throw new Exception("System and custom zones with the same id were confused.");
+            }
+        }
+        """;
+}

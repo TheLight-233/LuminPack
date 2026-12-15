@@ -40,7 +40,12 @@ internal static class UriOwnerFile
         w.Line("return;");
         w.Close();
         w.Blank();
-        w.Line("var str = reader.Read<" + context.Profile + ">(null);");
+        const string options = "global::LuminPack.Option.";
+        w.Line("var current = (typeof(" + context.Profile + ") == typeof(" + options + "LuminPackUtf16LengthOptions) ||");
+        w.Line("    typeof(" + context.Profile + ") == typeof(" + options + "LuminPackUtf8LengthOptions) ||");
+        w.Line("    typeof(" + context.Profile + ") == typeof(" + options + "LuminPackDefaultOptions)) &&");
+        w.Line("    value?.GetType() == typeof(global::System.Uri) ? value.OriginalString : null;");
+        w.Line("var str = reader.Read<" + context.Profile + ">(current);");
         w.Line("value = str == null ? null : new global::System.Uri(str, global::System.UriKind.RelativeOrAbsolute);");
     }
 

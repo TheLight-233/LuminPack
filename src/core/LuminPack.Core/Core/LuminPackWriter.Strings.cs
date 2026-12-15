@@ -989,6 +989,52 @@ namespace LuminPack.Core
             where T : unmanaged
             => isNull ? sizeof(int) : checked(sizeof(int) + length * Unsafe.SizeOf<T>());
 
+#if NET8_0_OR_GREATER
+        /// <summary>Allocates a single UTF-16 length record with an optional nonnull object marker.</summary>
+        /// <param name="text">The string payload, which can be null independently of the enclosing object.</param>
+        /// <param name="marker">The enclosing marker, or null for a bare string record.</param>
+        /// <returns>The exact compact or raw record, including its headers.</returns>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static byte[] AllocateUtf16Record(string? text, byte? marker)
+        {
+            int offset = marker.HasValue ? 1 : 0;
+            int length = text?.Length ?? 0;
+            if (text is { Length: > 0 } && StringSerializer.IsLatin1(text))
+            {
+                byte[] compact = AllocateUninitializedArray<byte>(offset + sizeof(int) + length);
+                ref byte first = ref MemoryMarshal.GetArrayDataReference(compact);
+                if (marker.HasValue)
+                    first = marker.GetValueOrDefault();
+                Write(ref Unsafe.Add(ref first, offset), StringSerializer.Latin1Header(length));
+                ref byte payload = ref Unsafe.Add(ref first, offset + sizeof(int));
+                if (StringSerializer.TryNarrowLatin1(ref MemoryMarshal.GetReference(text.AsSpan()), ref payload, length))
+                    return compact;
+            }
+            return AllocateRawUtf16Record(text, marker);
+        }
+
+        /// <summary>Writes null, empty and uncompressed records into a single exact allocation.</summary>
+        /// <param name="text">The nullable string payload.</param>
+        /// <param name="marker">The object marker, or null to omit it.</param>
+        /// <returns>The complete record.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static byte[] AllocateRawUtf16Record(string? text, byte? marker)
+        {
+            int offset = marker.HasValue ? 1 : 0;
+            int bytes = (text?.Length ?? 0) * sizeof(char);
+            byte[] record = AllocateUninitializedArray<byte>(checked(offset + sizeof(int) + bytes));
+            ref byte first = ref MemoryMarshal.GetArrayDataReference(record);
+            if (marker.HasValue)
+                first = marker.GetValueOrDefault();
+            Write(ref Unsafe.Add(ref first, offset), text is null ? LuminPackCode.NullCollection : bytes);
+            if (bytes != 0)
+                CopyBlockUnaligned(ref Unsafe.Add(ref first, offset + sizeof(int)),
+                    ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(text.AsSpan())), (uint)bytes, destinationIsNew: true);
+            return record;
+        }
+#endif
+
         /// <summary>Writes a UTF-16 length string record into reserved room of its raw bound.</summary>
         /// <param name = "destination">The record position, followed by room for its raw bound.</param>
         /// <param name = "value">The string, including null or empty.</param>
