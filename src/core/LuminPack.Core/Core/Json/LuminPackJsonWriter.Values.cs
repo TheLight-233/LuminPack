@@ -11,6 +11,13 @@ namespace LuminPack.Core
 {
     public ref partial struct LuminPackJsonWriter
     {
+        // Portable writers enter the regular span path directly.
+#if NET8_0_OR_GREATER
+        private const MethodImplOptions FragmentFallback = MethodImplOptions.NoInlining;
+#else
+        private const MethodImplOptions FragmentFallback = MethodImplOptions.AggressiveInlining;
+#endif
+
         /// <summary>Writes byte raw to the current output.</summary>
         /// <param name = "value">The value consumed or produced by this operation.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -23,6 +30,18 @@ namespace LuminPack.Core
         /// <param name = "value">The value consumed or produced by this operation.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteRaw(scoped ReadOnlySpan<byte> value)
+        {
+#if NET8_0_OR_GREATER
+            if (TryWriteFragment(value))
+                return;
+#endif
+            WriteRawSlow(value);
+        }
+
+        /// <summary>Preserves the original byte fragment growth and output chunk boundaries.</summary>
+        /// <param name="value">The complete byte fragment.</param>
+        [MethodImpl(FragmentFallback)]
+        private void WriteRawSlow(scoped ReadOnlySpan<byte> value)
         {
             if (Output is not null)
             {
@@ -38,6 +57,37 @@ namespace LuminPack.Core
         /// <param name = "value">The value consumed or produced by this operation.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteRaw(scoped ReadOnlySpan<char> value)
+        {
+#if NET8_0_OR_GREATER
+            if (TryWriteFragment(value))
+                return;
+#endif
+            WriteRawSlow(value);
+        }
+
+#if NET8_0_OR_GREATER
+        /// <summary>Copies a complete property head or fragment that fits in the current contiguous or segmented window.</summary>
+        /// <typeparam name="T">The physical byte or UTF-16 code unit.</typeparam>
+        /// <param name="value">The original fragment, which can overlap the destination.</param>
+        /// <returns>Whether the entire fragment was published without growing the writer.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private bool TryWriteFragment<T>(scoped ReadOnlySpan<T> value) where T : unmanaged
+        {
+            ref byte start = ref Cursor;
+            nint available = Unsafe.ByteOffset(ref start, ref _end);
+            long count = (long)value.Length * Unsafe.SizeOf<T>();
+            if (available < count || available > Buffer.Length)
+                return false;
+            MemoryMarshal.AsBytes(value).CopyTo(MemoryMarshal.CreateSpan(ref start, (int)count));
+            Cursor = ref Unsafe.Add(ref start, (nint)count);
+            return true;
+        }
+#endif
+
+        /// <summary>Preserves the original UTF-16 fragment growth and output chunk boundaries.</summary>
+        /// <param name="value">The complete UTF-16 fragment.</param>
+        [MethodImpl(FragmentFallback)]
+        private void WriteRawSlow(scoped ReadOnlySpan<char> value)
         {
             if (Output is not null)
             {
@@ -95,13 +145,29 @@ namespace LuminPack.Core
         {
             if ((uint)(byteCount - 8) > 8)
                 LuminPackExceptionHelper.ThrowSpanOutOfRange(byteCount);
-            if ((uint)Position > (uint)Buffer.Length)
-                LuminPackExceptionHelper.ThrowSpanOutOfRange(Position);
-            EnsureCapacity(byteCount);
+#if NET8_0_OR_GREATER
+            nint available = Unsafe.ByteOffset(ref Cursor, ref _end);
+            if (available < byteCount || available > Buffer.Length)
+#endif
+                ReserveLiteral(byteCount);
             ref byte destination = ref Current;
             LuminPackWriter.Write(ref destination, first);
             LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)(byteCount - 8)), last);
+#if NET8_0_OR_GREATER
+            Cursor = ref Unsafe.Add(ref destination, (nint)(uint)byteCount);
+#else
             Advance(byteCount);
+#endif
+        }
+
+        /// <summary>Rejects an invalid public cursor before growing for a generated literal.</summary>
+        /// <param name="byteCount">The complete validated literal width.</param>
+        [MethodImpl(FragmentFallback)]
+        private void ReserveLiteral(int byteCount)
+        {
+            if ((uint)Position > (uint)Buffer.Length)
+                LuminPackExceptionHelper.ThrowSpanOutOfRange(Position);
+            EnsureCapacity(byteCount);
         }
 
         /// <summary>Writes a generated native-word UTF-8 property prefix and its integer value.</summary>

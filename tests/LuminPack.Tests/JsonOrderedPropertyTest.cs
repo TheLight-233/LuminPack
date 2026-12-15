@@ -109,6 +109,47 @@ public class JsonOrderedPropertyTest
         }
     }
 
+    /// <summary>Validates property names and both closing characters within an unaligned input slice.</summary>
+    [Fact]
+    public void OrderedNamesRequireCompleteMatchingPunctuation()
+    {
+        Check<TestStrictUtf8Length>(Encoding.UTF8);
+        Check<TestStrictUtf16Length>(Encoding.Unicode);
+
+        static void Check<TOptions>(Encoding encoding) where TOptions : struct, ILuminPackOptions
+        {
+            foreach (int length in new[] { 0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 32 })
+            foreach (string separator in new[] { "", "," })
+            foreach (string suffix in new[] { "\":", "x:", "\";" })
+            {
+                string name = length == 0 ? "" : new string('p', length - 1) + '\u4e2d';
+                string prefix = separator + "\"" + name + suffix;
+                byte[] backing = new byte[1 + encoding.GetByteCount(prefix + "1}")];
+                encoding.GetBytes(prefix + "1}", backing.AsSpan(1));
+                int width = encoding.GetByteCount(prefix);
+                for (int cut = 0; cut <= width; cut++)
+                {
+                    bool complete = cut == width;
+                    ReadOnlySpan<byte> input = backing.AsSpan(1, complete ? width + encoding.GetByteCount("1}") : cut);
+                    var reader = new LuminPackJsonReader(ref input, new LuminPackReaderOptionalState());
+                    reader.Depth = 1;
+                    reader.ObjectContainerBits = 1;
+                    var state = separator.Length == 0 ? LuminPackJsonReader.JsonStateNameOrEnd : LuminPackJsonReader.JsonStateAfterValue;
+                    reader.GrammarState = state;
+                    bool matched = reader.TryReadPropertyName<TOptions>(Encoding.UTF8.GetBytes(name), name.AsSpan());
+                    Assert.Equal(complete && suffix == "\":", matched);
+                    if (matched)
+                        Assert.Equal(1, reader.Read<int, TOptions>());
+                    else
+                    {
+                        Assert.Equal(0, reader.Position);
+                        Assert.Equal(state, reader.GrammarState);
+                    }
+                }
+            }
+        }
+    }
+
     /// <summary>Compares short complete and truncated property windows with the original token reader.</summary>
     [Fact]
     public void AdjacentPropertyValuesMatchCanonicalTokenSelection()

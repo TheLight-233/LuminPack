@@ -1131,12 +1131,18 @@ namespace LuminPack.Core
             if ((default(TOptions).JsonByteCount(1) == 1))
             {
                 comma = Buffer[index] == ',';
-                if (comma)
-                    index++;
-                var remaining = Buffer.Slice(index);
-                if (remaining.Length < utf8Name.Length + 3 || remaining[0] != '"' || remaining[utf8Name.Length + 1] != '"' || remaining[utf8Name.Length + 2] != ':' || !MatchesShortName(remaining.Slice(1, utf8Name.Length), utf8Name))
+                // Prove the opening quote, name and closing pair before deriving any unaligned addresses.
+                int start = index + (comma ? 1 : 0);
+                int size = utf8Name.Length;
+                if (unchecked((uint)(size + 3)) > (uint)(Buffer.Length - start))
                     return false;
-                end = index + utf8Name.Length + 3;
+                ref byte opening = ref Unsafe.Add(ref MemoryMarshal.GetReference(Buffer), (nint)(uint)start);
+                ref byte name = ref Unsafe.Add(ref opening, 1);
+                if (opening != '"' || LuminPackReader.Read<ushort>(ref Unsafe.Add(ref name, (nint)(uint)size)) !=
+                    (BitConverter.IsLittleEndian ? 0x3A22 : 0x223A) ||
+                    !MatchesShortName(MemoryMarshal.CreateReadOnlySpan(ref name, size), utf8Name))
+                    return false;
+                end = start + size + 3;
             }
             else
             {
@@ -1144,11 +1150,17 @@ namespace LuminPack.Core
                 if (remaining.IsEmpty)
                     return false;
                 comma = remaining[0] == ',';
-                if (comma)
-                    remaining = remaining.Slice(1);
-                if (remaining.Length < utf16Name.Length + 3 || remaining[0] != '"' || remaining[utf16Name.Length + 1] != '"' || remaining[utf16Name.Length + 2] != ':' || !MatchesShortName(MemoryMarshal.AsBytes(remaining.Slice(1, utf16Name.Length)), MemoryMarshal.AsBytes(utf16Name)))
+                int start = comma ? 1 : 0;
+                int size = utf16Name.Length;
+                if (unchecked((uint)(size + 3 + start)) > (uint)remaining.Length)
                     return false;
-                end = index + (utf16Name.Length + 3 + (comma ? 1 : 0)) * 2;
+                ref char opening = ref Unsafe.Add(ref MemoryMarshal.GetReference(remaining), start);
+                ref char name = ref Unsafe.Add(ref opening, 1);
+                if (opening != '"' || LuminPackReader.Read<uint>(ref Unsafe.As<char, byte>(ref Unsafe.Add(ref name, (nint)(uint)size))) !=
+                    (BitConverter.IsLittleEndian ? 0x003A0022u : 0x0022003Au) ||
+                    !MatchesShortName(MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref name, size)), MemoryMarshal.AsBytes(utf16Name)))
+                    return false;
+                end = index + (size + 3 + start) * sizeof(char);
             }
 
             if (default(TOptions).TracksJsonGrammar())
