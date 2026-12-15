@@ -20,9 +20,8 @@ public static partial class LuminPackCollectionAccess
     {
         int count = list.Count;
         int width = Unsafe.SizeOf<T>();
-        if (count >= 16 && count <= (width <= 4 ? 256 : 128) &&
-            width <= 2 * Unsafe.SizeOf<IntPtr>() && LinkedListReadLayout<T>.CanAppendDirectly)
-            return TryWriteShortRing(ref writer, list, count);
+        if (count >= 16 && width <= 2 * Unsafe.SizeOf<IntPtr>() && LinkedListReadLayout<T>.CanAppendDirectly)
+            return TryWriteVerifiedRing(ref writer, list, count);
         // A closed node layout can move its links when T requires stricter alignment.
         if (!LinkedListReadLayout<T>.CanLink || list.GetType() != typeof(LinkedList<T>) || list.First is not { } node ||
             count == 0 || writer.Position < 0 || writer.RecordRoom() < sizeof(int) + (long)count * width)
@@ -45,39 +44,56 @@ public static partial class LuminPackCollectionAccess
         return true;
     }
 
-    /// <summary>Writes the ends of a small native ring in parallel within a single checked output window.</summary>
+    /// <summary>Writes a verified native ring in one checked window, walking short rings from both ends.</summary>
     /// <typeparam name="T">The raw element type.</typeparam>
     /// <param name="writer">The current writer.</param>
     /// <param name="list">The source list.</param>
     /// <param name="count">The observed number of nodes.</param>
-    /// <returns>Whether the bounded ring was written.</returns>
+    /// <returns>Whether the record was written.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static bool TryWriteShortRing<T>(scoped ref LuminPackWriter writer, LinkedList<T> list, int count) where T : unmanaged
+    private static bool TryWriteVerifiedRing<T>(scoped ref LuminPackWriter writer, LinkedList<T> list, int count) where T : unmanaged
     {
         int width = Unsafe.SizeOf<T>();
         if (list.GetType() != typeof(LinkedList<T>) || list.First is not { } node || list.Last is not { } last ||
-            writer.Position < 0 || writer.RecordRoom() < sizeof(int) + count * width)
+            writer.Position < 0 || writer.RecordRoom() < sizeof(int) + (long)count * width)
             return false;
         int header = writer.BeginCollection();
         ref byte cursor = ref writer.CurrentReference;
-        // Each half has its own link dependency. The complete record already fits in the window.
-        int left = 0;
-        int right = count - 1;
-        do
+        if (count > (width <= 4 ? 256 : 128))
         {
-            var headItem = node.Value;
-            var tailItem = last.Value;
-            LuminPackWriter.Write(ref Unsafe.Add(ref cursor, (nint)(uint)(left * width)), in headItem);
-            LuminPackWriter.Write(ref Unsafe.Add(ref cursor, (nint)(uint)(right * width)), in tailItem);
-            node = Unsafe.As<LinkedNodeView<T>>(node).Next!;
-            last = Unsafe.As<LinkedNodeView<T>>(last).Previous!;
-            left++;
-            right--;
-        } while (left < right);
-        if (left == right)
+            // Preserve the forward walk for long rings, using the verified view for each next link.
+            int written = 0;
+            do
+            {
+                var item = node.Value;
+                LuminPackWriter.Write(ref cursor, in item);
+                cursor = ref Unsafe.Add(ref cursor, (nint)(uint)width);
+                node = Unsafe.As<LinkedNodeView<T>>(node).Next;
+            }
+            while (++written < count && node is not null);
+            count = written;
+        }
+        else
         {
-            var middle = node.Value;
-            LuminPackWriter.Write(ref Unsafe.Add(ref cursor, (nint)(uint)(left * width)), in middle);
+            // Each half has its own link dependency. The complete record already fits in the window.
+            int left = 0;
+            int right = count - 1;
+            do
+            {
+                var headItem = node.Value;
+                var tailItem = last.Value;
+                LuminPackWriter.Write(ref Unsafe.Add(ref cursor, (nint)(uint)(left * width)), in headItem);
+                LuminPackWriter.Write(ref Unsafe.Add(ref cursor, (nint)(uint)(right * width)), in tailItem);
+                node = Unsafe.As<LinkedNodeView<T>>(node).Next!;
+                last = Unsafe.As<LinkedNodeView<T>>(last).Previous!;
+                left++;
+                right--;
+            } while (left < right);
+            if (left == right)
+            {
+                var middle = node.Value;
+                LuminPackWriter.Write(ref Unsafe.Add(ref cursor, (nint)(uint)(left * width)), in middle);
+            }
         }
         writer.CompleteRun(count * width);
         writer.EndCollection(header, count);
