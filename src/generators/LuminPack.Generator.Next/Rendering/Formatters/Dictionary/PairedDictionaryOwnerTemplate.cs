@@ -1159,7 +1159,8 @@ internal static class PairedDictionaryOwnerTemplate
                             context.Supports("ConcurrentTraversal") ? (dictionary, context.Source) : null,
                             boundedSnapshot: spec.BoundedJsonSnapshot,
                             stringProperties: propertyKeys,
-                            stagedConcurrent: context.Supports("StagedStringPublication"));
+                            stagedConcurrent: context.Supports("StagedStringPublication"),
+                            matchScalars: context.UsesRawOrStringEntries && context.Supports("ConcurrentDictionaryKeyRefill"));
                     else if (dictionary.StartsWith("global::System.Collections.Generic.IDictionary<", StringComparison.Ordinal) ||
                         dictionary.StartsWith("global::System.Collections.Generic.IReadOnlyDictionary<", StringComparison.Ordinal))
                     {

@@ -18,9 +18,11 @@ internal static class DictionaryJsonReuseEmitter
     /// <param name="stringProperties">Whether this family accepts the object form for string keys.</param>
     /// <param name="stagedConcurrent">Whether the runtime can publish this concrete string-keyed concurrent dictionary.</param>
     /// <param name="compactScalarLease">Whether built-in profiles and the default comparer can stage only incoming scalar entries.</param>
+    /// <param name="matchScalars">Whether exact concurrent scalar maps can use order-independent key matching.</param>
     internal static void Emit(CodeWriter w, string key, string value, string keyOwner, string valueOwner, string store, string jsonReader,
         string? sortedList = null, (string Type, string Source)? exactSnapshot = null,
-        bool boundedSnapshot = false, bool stringProperties = false, bool stagedConcurrent = false, bool compactScalarLease = false)
+        bool boundedSnapshot = false, bool stringProperties = false, bool stagedConcurrent = false, bool compactScalarLease = false,
+        bool matchScalars = false)
     {
         string pair = "global::System.Collections.Generic.KeyValuePair<" + key + ", " + value + ">";
         string pool = "global::System.Buffers.ArrayPool<" + pair + ">.Shared";
@@ -66,6 +68,25 @@ internal static class DictionaryJsonReuseEmitter
         else
         {
             w.Line("int oldCount = value.Count;");
+        }
+        if (matchScalars && stringProperties)
+        {
+            w.Line("if (objectForm && oldCount > 64 && " + jsonReader + ".CanStageCollection<TLuminProfile>(includeTokens: true) &&");
+            w.Line("    global::LuminPack.Code.LuminPackCollectionAccess.TryBeginConcurrentDictionaryKeyRefill(value, oldCount, out var keyRefill))");
+            w.Open();
+            w.Line("try");
+            w.Open();
+            DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, value, jsonReader,
+                "keyRefill.StageScalar(key, itemValue, previousValue);", seedValue: "itemValue = previousValue;",
+                firstPropertySelected: true, matchScalar: true);
+            w.Line("keyRefill.Complete();");
+            w.Line("return;");
+            w.Close();
+            w.Line("finally");
+            w.Open();
+            w.Line("keyRefill.Dispose();");
+            w.Close();
+            w.Close();
         }
         w.Line("var entries = " + pool + ".Rent(" + capacity + ");");
         w.Line("int count = 0;");

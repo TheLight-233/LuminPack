@@ -140,7 +140,7 @@ internal static class ConcurrentDictionaryOwnerFile
             w.Line("value.Clear();");
             w.Line("goto operationComplete_RootRead;");
             w.Close();
-            if (c.Key == "string" && (c.OrdinaryObjectValue || c.Payload is { IsStruct: false }) &&
+            if (c.Key == "string" && (c.UsesRawOrStringEntries || c.OrdinaryObjectValue || c.Payload is { IsStruct: false }) &&
                 c.Supports("ConcurrentDictionaryKeyRefill"))
                 ReadKeyRefill(c);
             // Only objects read in place are worth staging once the order no longer matches.
@@ -233,15 +233,33 @@ internal static class ConcurrentDictionaryOwnerFile
         w.Indented(() => w.Line("return false;"));
         w.Line("try");
         w.Open();
+        if (c.UsesRawOrStringEntries)
+        {
+            w.Line("try");
+            w.Open();
+        }
         w.Line("int keysRemaining = length;");
         w.Line("do");
         w.Open();
-        w.Line("string key = keyRefill.ReadKey(ref operationState, out var previousValue);");
+        w.Line(c.UsesRawOrStringEntries
+            ? "string key = keyRefill.ReadScalarKey(ref operationState, out var previousValue);"
+            : "string key = keyRefill.ReadKey(ref operationState, out var previousValue);");
         w.Line("var updatedValue = previousValue;");
         c.ReadMember(c.Value, "updatedValue");
-        w.Line("keyRefill.Store(key, updatedValue, previousValue);");
+        w.Line(c.UsesRawOrStringEntries
+            ? "keyRefill.StageScalar(key, updatedValue, previousValue);"
+            : "keyRefill.Store(key, updatedValue, previousValue);");
         w.Close();
         w.Line("while (--keysRemaining != 0);");
+        if (c.UsesRawOrStringEntries)
+        {
+            w.Close();
+            w.Line("catch (global::System.Exception error)");
+            w.Open();
+            w.Line("keyRefill.RestorePrefix();");
+            w.Line("global::LuminPack.Code.LuminPackExceptionHelper.Rethrow(error);");
+            w.Close();
+        }
         w.Line("keyRefill.Complete();");
         w.Close();
         w.Line("finally");

@@ -164,7 +164,7 @@ public struct ConcurrentDictionaryRefill<TKey, TValue> : IDisposable where TKey 
     /// <param name="previous">The value in the existing entry.</param>
     /// <returns>True for identical references or identical reference-free storage.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool SameValue(ref TValue value, ref TValue previous)
+    internal static bool SameValue(ref TValue value, ref TValue previous)
     {
         if (!typeof(TValue).IsValueType)
             return ReferenceEquals(value, previous);

@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using ModelBasedGenerator = ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator;
 
-/// <summary>Checks bag Add order and concurrent stack pop order on the shipped generator's root, member and fallback paths.</summary>
+/// <summary>Checks concurrent collection order and optional Core helpers on the shipped generator.</summary>
 internal static class SerializerBagOrderRegression
 {
     /// <summary>Runs the same binary and JSON fixture after changing only the Core API surface.</summary>
@@ -27,7 +27,9 @@ internal static class SerializerBagOrderRegression
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         const string Publish = "PublishConcurrentStack";
         string[] helpers = [Raw, Lease, Root, Append, Top, Traverse, Push, Seed, Publish];
-        string[][] omissions = [[], [Raw, Top], [Lease, Traverse], [Root, Push], [Append, Seed], [Publish], helpers, []];
+        string[] scalar = ["TryBeginConcurrentDictionaryKeyRefill", "ReadScalarKey", "ReadJsonKey", "StageScalar", "RestorePrefix"];
+        string[][] omissions = [[], [Raw, Top, scalar[0]], [Lease, Traverse, scalar[1]], [Root, Push, scalar[2]],
+            [Append, Seed, scalar[3]], [Publish, scalar[4]], [.. helpers, .. scalar], []];
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("BagOrder" + mode,
@@ -53,10 +55,14 @@ internal static class SerializerBagOrderRegression
                     if (all.Contains("." + helper + "(", StringComparison.Ordinal) ==
                         (missing.Contains(helper) || helper == Root && missing.Contains(Raw)))
                         throw new InvalidOperationException("Incorrect selection of " + helper + " in " + mode);
+                foreach (string helper in scalar)
+                    if (all.Contains("." + helper + (helper == "ReadJsonKey" ? "<" : "("), StringComparison.Ordinal) ==
+                        missing.Any(scalar.Contains))
+                        throw new InvalidOperationException("Incorrect selection of " + helper + " in " + mode);
                 Assembly.Load(image.ToArray()).GetType("BagCases")!.GetMethod("Check")!.Invoke(null, null);
             }
         }
-        Console.WriteLine("Verified raw, string and object bag and stack wire order with and without each helper in four tiers.");
+        Console.WriteLine("Verified bag and stack order and scalar map reuse with and without each helper in four tiers.");
 
         GeneratorDriver Create() => CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
 
@@ -160,6 +166,16 @@ internal static class SerializerBagOrderRegression
             public static void Check()
             {
                 Stacks.Check();
+                var entries = Enumerable.Range(0, 80).ToDictionary(i => "k" + i, i => i);
+                var sourceMap = new ConcurrentDictionary<string, int>(entries);
+                var targetMap = new ConcurrentDictionary<string, int>(entries.Reverse());
+                var retainedMap = targetMap;
+                LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(sourceMap), ref targetMap);
+                sourceMap["k37"] = -1;
+                LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(sourceMap), ref targetMap);
+                if (!ReferenceEquals(retainedMap, targetMap) || targetMap.Count != 80 || targetMap["k37"] != -1)
+                    throw new Exception("Concurrent scalar refill changed.");
+
                 using var buffer = new LuminPack.Utility.LuminBufferWriter(true);
                 foreach (int size in new[] { 0, 7, 8, 31, 32, 64, 1024, 4097 })
                 {

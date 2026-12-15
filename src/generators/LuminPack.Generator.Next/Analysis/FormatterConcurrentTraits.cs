@@ -15,7 +15,8 @@ internal static class FormatterConcurrentTraits
         var access = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
         var state = compilation.GetTypeByMetadataName("LuminPack.Code.ConcurrentDictionaryKeyRefill`1");
         var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader");
-        if (access is null || state is null || reader is null)
+        if (access is not { DeclaredAccessibility: Accessibility.Public, IsStatic: true } ||
+            state is not { DeclaredAccessibility: Accessibility.Public, IsValueType: true } || reader is null)
             return false;
 
         var value = dictionary.TypeArguments[1];
@@ -24,7 +25,11 @@ internal static class FormatterConcurrentTraits
         bool factory = access.GetMembers("TryBeginConcurrentDictionaryKeyRefill").OfType<IMethodSymbol>().Any(method =>
         {
             if (!method.IsStatic || method.DeclaredAccessibility != Accessibility.Public || method.Arity != 1 ||
-                method.Parameters.Length != 3 || method.ReturnType.SpecialType != SpecialType.System_Boolean)
+                method.Parameters.Length != 3 || method.ReturnType.SpecialType != SpecialType.System_Boolean ||
+                method.ReturnsByRef || method.ReturnsByRefReadonly || !method.TypeParameters[0].ConstraintTypes.IsEmpty ||
+                method.TypeParameters[0].HasValueTypeConstraint || method.TypeParameters[0].HasReferenceTypeConstraint ||
+                method.TypeParameters[0].HasUnmanagedTypeConstraint || method.TypeParameters[0].HasNotNullConstraint ||
+                method.TypeParameters[0].HasConstructorConstraint)
                 return false;
             var bound = method.Construct(value);
             return SymbolEqualityComparer.Default.Equals(bound.Parameters[0].Type, dictionary) &&
@@ -32,13 +37,34 @@ internal static class FormatterConcurrentTraits
                 bound.Parameters[1].Type.SpecialType == SpecialType.System_Int32 && bound.Parameters[1].RefKind == RefKind.None &&
                 bound.Parameters[2].RefKind == RefKind.Out && SymbolEqualityComparer.Default.Equals(bound.Parameters[2].Type, closed);
         });
-        return factory && Instance("ReadKey", text, (reader, RefKind.Ref), (value, RefKind.Out)) &&
+        bool direct = value.SpecialType == SpecialType.System_String || value.IsUnmanagedType;
+        if (direct)
+        {
+            var json = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
+            var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+            var empty = compilation.GetSpecialType(SpecialType.System_Void);
+            if (!Instance("ReadScalarKey", text, (reader, RefKind.Ref), (value, RefKind.Out)) ||
+                !Instance("StageScalar", empty, (text, RefKind.None), (value, RefKind.None), (value, RefKind.None)) ||
+                !Instance("RestorePrefix", empty) || json is null || options is null ||
+                !closed.GetMembers("ReadJsonKey").OfType<IMethodSymbol>().Any(method =>
+                    method is { IsStatic: false, DeclaredAccessibility: Accessibility.Public, Arity: 1, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
+                    method.TypeParameters[0].HasValueTypeConstraint && !method.TypeParameters[0].HasUnmanagedTypeConstraint &&
+                    method.TypeParameters[0].ConstraintTypes.Length == 1 && SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&
+                    method.Parameters.Length == 2 && method.Parameters[0].RefKind == RefKind.Ref && method.Parameters[1].RefKind == RefKind.Out &&
+                    SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, json) &&
+                    SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, value) &&
+                    SymbolEqualityComparer.Default.Equals(method.ReturnType, text)))
+                return false;
+        }
+        return factory &&
+            Instance("ReadKey", text, (reader, RefKind.Ref), (value, RefKind.Out)) &&
             Instance("Store", compilation.GetSpecialType(SpecialType.System_Void), (text, RefKind.None), (value, RefKind.None), (value, RefKind.None)) &&
             Instance("Complete", compilation.GetSpecialType(SpecialType.System_Void)) &&
             Instance("Dispose", compilation.GetSpecialType(SpecialType.System_Void));
 
         bool Instance(string name, ITypeSymbol result, params (ITypeSymbol Type, RefKind Ref)[] arguments) =>
             closed.GetMembers(name).OfType<IMethodSymbol>().Any(method => !method.IsStatic && method.Arity == 0 &&
+                !method.ReturnsByRef && !method.ReturnsByRefReadonly &&
                 method.DeclaredAccessibility == Accessibility.Public && SymbolEqualityComparer.Default.Equals(method.ReturnType, result) &&
                 method.Parameters.Length == arguments.Length && method.Parameters.Zip(arguments, (parameter, argument) =>
                     parameter.RefKind == argument.Ref && SymbolEqualityComparer.Default.Equals(parameter.Type, argument.Type)).All(match => match));

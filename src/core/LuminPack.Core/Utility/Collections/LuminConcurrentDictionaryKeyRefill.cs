@@ -3,13 +3,15 @@ using System.Buffers;
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Text;
 using LuminPack.Core;
+using LuminPack.Option;
 
 namespace LuminPack.Code;
 
 public static partial class LuminPackCollectionAccess
 {
-    /// <summary>Starts an order-independent refill of a nonempty fixed UTF-16 length record.</summary>
+    /// <summary>Starts an order-independent refill of an ordinal string dictionary.</summary>
     /// <param name="map">The existing dictionary.</param>
     /// <param name="count">The validated pair count.</param>
     /// <param name="refill">The refill state to release after reading.</param>
@@ -19,8 +21,9 @@ public static partial class LuminPackCollectionAccess
     public static bool TryBeginConcurrentDictionaryKeyRefill<TValue>(ConcurrentDictionary<string, TValue> map, int count,
         out ConcurrentDictionaryKeyRefill<TValue> refill)
     {
-        // Shared generic owners call this without a reference-type constraint; value types keep the ordered refill.
-        if (typeof(TValue).IsValueType)
+        // A value type containing references cannot use the raw staging contract.
+        if (typeof(TValue).IsValueType && RuntimeHelpers.IsReferenceOrContainsReferences<TValue>() ||
+            (typeof(TValue).IsValueType || typeof(TValue) == typeof(string)) && map.GetType() != typeof(ConcurrentDictionary<string, TValue>))
         {
             refill = default;
             return false;
@@ -55,6 +58,7 @@ public struct ConcurrentDictionaryKeyRefill<TValue> : IDisposable
     private KeyValuePair<string, TValue>[]? _pairs;
     private int _written;
     private bool _sameKeys;
+    private bool _freshKeys;
 
     /// <summary>Rents the staging storage and the duplicate detector for this read.</summary>
     /// <param name="map">The target dictionary.</param>
@@ -66,12 +70,13 @@ public struct ConcurrentDictionaryKeyRefill<TValue> : IDisposable
         _map = map;
         _lookup = lookup;
         _count = count;
-        _keys = _cachedKeys ?? new HashSet<string>(ReferenceEqualityComparer.Instance);
+        _keys = _cachedKeys ?? new HashSet<string>(System.Collections.Generic.ReferenceEqualityComparer.Instance);
         _cachedKeys = null;
         _keys.EnsureCapacity(count);
         _pairs = ArrayPool<KeyValuePair<string, TValue>>.Shared.Rent(count);
         _written = 0;
         _sameKeys = true;
+        _freshKeys = false;
     }
 
     /// <summary>Reads a key and finds its prior value when this is the key's first occurrence.</summary>
@@ -80,13 +85,124 @@ public struct ConcurrentDictionaryKeyRefill<TValue> : IDisposable
     /// <returns>The decoded key or the existing equal key instance.</returns>
     public string ReadKey(scoped ref LuminPackReader reader, out TValue previous)
     {
-        string key = reader.ReadConcurrentDictionaryKey(_lookup, out bool found, out previous);
+        return MatchBinaryKey(ref reader, out previous, deferNull: false);
+    }
+
+    /// <summary>Looks up the next direct scalar key until the input first differs from the destination.</summary>
+    /// <param name="reader">The reader positioned at a fixed UTF-16 key.</param>
+    /// <param name="previous">The old scalar value, when available.</param>
+    /// <returns>The decoded key. A null key is rejected after its value is decoded.</returns>
+    public string ReadScalarKey(scoped ref LuminPackReader reader, out TValue previous)
+    {
+        if (_freshKeys)
+        {
+            previous = default!;
+            return reader.Read<LuminPackUtf16LengthOptions>((string?)null)!;
+        }
+        return MatchBinaryKey(ref reader, out previous, deferNull: true);
+    }
+
+    /// <summary>Finds a binary key once and records a missing or repeated key.</summary>
+    /// <param name="reader">The reader positioned at a fixed UTF-16 key.</param>
+    /// <param name="previous">The old value, when available.</param>
+    /// <param name="deferNull">Whether null keys are diagnosed after decoding the value.</param>
+    /// <returns>The existing key or the decoded name.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private string MatchBinaryKey(scoped ref LuminPackReader reader, out TValue previous, bool deferNull)
+    {
+        string key = reader.ReadConcurrentDictionaryKey(_lookup, out bool found, out previous, deferNull);
         if (!found || !_keys.Add(key))
         {
             _sameKeys = false;
             previous = default!;
         }
         return key;
+    }
+
+    /// <summary>Matches an unescaped JSON property name against the current ordinal key set.</summary>
+    /// <typeparam name="TOptions">The selected built-in document profile.</typeparam>
+    /// <param name="reader">The reader positioned on a string property.</param>
+    /// <param name="previous">The existing scalar for the first occurrence of a matching key.</param>
+    /// <returns>The stored key or a newly materialized property name.</returns>
+    public string ReadJsonKey<TOptions>(scoped ref LuminPackJsonReader reader, out TValue previous)
+        where TOptions : struct, ILuminPackOptions
+    {
+        string result = default(TOptions).JsonByteCount(1) == 1
+            ? MatchUtf8Key(reader.ReadStringUtf8<TOptions>(), out previous)
+            : MatchKey(reader.ReadStringUtf16<TOptions>(), out previous);
+        reader.CompleteValue();
+        return result;
+    }
+
+    /// <summary>Decodes a UTF-8 property using the same replacement behavior as the string reader.</summary>
+    /// <param name="bytes">The unescaped property text.</param>
+    /// <param name="previous">The matching scalar, when available.</param>
+    /// <returns>The stored or decoded key.</returns>
+    [SkipLocalsInit]
+    private string MatchUtf8Key(ReadOnlySpan<byte> bytes, out TValue previous)
+    {
+        // Each UTF-8 input byte produces at most one UTF-16 code unit.
+        if (bytes.Length <= 128)
+        {
+            Span<char> text = stackalloc char[128];
+            int written = Encoding.UTF8.GetChars(bytes, text);
+            return MatchKey(text[..written], out previous);
+        }
+        var buffer = ArrayPool<char>.Shared.Rent(bytes.Length);
+        try
+        {
+            int written = Encoding.UTF8.GetChars(bytes, buffer);
+            return MatchKey(buffer.AsSpan(0, written), out previous);
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(buffer);
+        }
+    }
+
+    /// <summary>Matches a JSON property once, regardless of the target's enumeration order.</summary>
+    /// <param name="text">The complete property name.</param>
+    /// <param name="previous">The matching scalar, when available.</param>
+    /// <returns>The stored or decoded key.</returns>
+    private string MatchKey(scoped ReadOnlySpan<char> text, out TValue previous)
+    {
+        if (_lookup.TryGetValue(text, out string? key, out previous!) && (!_sameKeys || _keys.Add(key)))
+            return key;
+        _sameKeys = false;
+        previous = default!;
+        return key ?? new string(text);
+    }
+
+    /// <summary>Stages a callback-free value. Binary reads can skip further lookups after the first change.</summary>
+    /// <param name="key">The nonnull decoded key.</param>
+    /// <param name="value">The decoded value.</param>
+    /// <param name="previous">The old value from the key lookup.</param>
+    public void StageScalar(string key, TValue value, TValue previous)
+    {
+        if (key is null)
+            LuminPackExceptionHelper.ThrowArgumentNullException("key");
+        var pairs = _pairs!;
+        if (_written == pairs.Length)
+            pairs = Grow(pairs);
+        pairs[_written++] = new(key, value);
+        if (!_sameKeys || !ConcurrentDictionaryRefill<string, TValue>.SameValue(ref value, ref previous))
+        {
+            _sameKeys = false;
+            _freshKeys = true;
+        }
+    }
+
+    /// <summary>Extends a full JSON lease without retaining the replaced reference slots.</summary>
+    /// <param name="pairs">The full lease.</param>
+    /// <returns>The larger active lease.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private KeyValuePair<string, TValue>[] Grow(KeyValuePair<string, TValue>[] pairs)
+    {
+        var larger = ArrayPool<KeyValuePair<string, TValue>>.Shared.Rent(checked(_written * 2));
+        Array.Copy(pairs, larger, _written);
+        _pairs = larger;
+        ArrayPool<KeyValuePair<string, TValue>>.Shared.Return(pairs, clearArray: true);
+        return larger;
     }
 
     /// <summary>Stages one pair and publishes a changed value while all keys still match.</summary>
@@ -96,20 +212,28 @@ public struct ConcurrentDictionaryKeyRefill<TValue> : IDisposable
     public void Store(string key, TValue value, TValue previous)
     {
         _pairs![_written++] = new(key, value);
-        if (_sameKeys && !ReferenceEquals(value, previous))
+        if (_sameKeys && !ConcurrentDictionaryRefill<string, TValue>.SameValue(ref value, ref previous))
             _map[key] = value;
     }
 
-    /// <summary>Replaces the set of keys only when the decoded record changed that set.</summary>
+    /// <summary>Keeps a complete match or replaces the table with the staged entries.</summary>
     public void Complete()
     {
-        if (_sameKeys && _map.Count == _count)
+        if (_sameKeys && _written == _count && _map.Count == _count)
             return;
 
         var pairs = _pairs!;
         if (LuminPackCollectionAccess.TryRefillStagedConcurrentDictionary(_map, pairs, _written))
             return;
 
+        RestorePrefix();
+    }
+
+    /// <summary>Replays only complete pairs to preserve the scalar failure prefix and first-key semantics.</summary>
+    public void RestorePrefix()
+    {
+        if (_pairs is not { } pairs)
+            return;
         _map.Clear();
         for (int i = 0; i < _written; i++)
             _map.TryAdd(pairs[i].Key, pairs[i].Value);

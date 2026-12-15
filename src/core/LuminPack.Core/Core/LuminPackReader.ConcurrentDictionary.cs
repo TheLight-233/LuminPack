@@ -15,9 +15,10 @@ public ref partial struct LuminPackReader
     /// <param name="lookup">The existing dictionary's alternate lookup.</param>
     /// <param name="found">Whether the existing key matched.</param>
     /// <param name="value">The existing value when the key matched.</param>
+    /// <param name="deferNull">Whether the scalar reader checks for a null key after reading the value.</param>
     /// <returns>The matching key or a newly decoded key.</returns>
     internal string ReadConcurrentDictionaryKey<TValue>(
-        ConcurrentDictionary<string, TValue>.AlternateLookup<ReadOnlySpan<char>> lookup, out bool found, out TValue value)
+        ConcurrentDictionary<string, TValue>.AlternateLookup<ReadOnlySpan<char>> lookup, out bool found, out TValue value, bool deferNull)
     {
         ref byte source = ref Current;
         int remaining = ValidateCurrentCollectionPayload(ref source, sizeof(int));
@@ -26,7 +27,13 @@ public ref partial struct LuminPackReader
         {
             string? key = Read<LuminPackUtf16LengthOptions>((string?)null);
             if (key is null)
-                LuminPackExceptionHelper.ThrowArgumentNullException("key");
+            {
+                if (!deferNull)
+                    LuminPackExceptionHelper.ThrowArgumentNullException("key");
+                found = false;
+                value = default!;
+                return null!;
+            }
 
             return LookupConcurrentDictionaryKey(lookup, key.AsSpan(), out found, out value);
         }

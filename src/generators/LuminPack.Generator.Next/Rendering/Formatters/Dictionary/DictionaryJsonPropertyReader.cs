@@ -24,9 +24,10 @@ internal static class DictionaryJsonPropertyReader
     /// <param name="seedValue">An optional statement seeding the value from the existing destination.</param>
     /// <param name="beforeStore">An optional emitter preparing storage for the decoded entry.</param>
     /// <param name="firstPropertySelected">Whether the first property token has already been selected.</param>
+    /// <param name="matchScalar">Whether a concurrent key lookup supplies both the key and scalar seed.</param>
     internal static void Emit(CodeWriter w, string keyOwner, string valueOwner, string valueType, string jsonReader,
         string store, string? seedKey = null, string? seedValue = null, System.Action<CodeWriter>? beforeStore = null,
-        bool firstPropertySelected = false)
+        bool firstPropertySelected = false, bool matchScalar = false)
     {
         const string exception = "global::LuminPack.Code.LuminPackExceptionHelper";
         string tokens = jsonReader + ".JsonTokenType.";
@@ -36,8 +37,13 @@ internal static class DictionaryJsonPropertyReader
         w.Open();
         w.Line("if (reader.CurrentTokenType != " + tokens + "String)");
         w.Indented(() => w.Line(exception + ".ThrowFormatException(\"Expected a JSON dictionary property name.\");"));
-        w.Line("string key = " + (seedKey ?? "default!") + ";");
-        w.Line(keyOwner + ".Read<TLuminProfile>(ref reader, ref key);");
+        if (matchScalar)
+            w.Line("string key = keyRefill.ReadJsonKey<TLuminProfile>(ref reader, out var previousValue);");
+        else
+        {
+            w.Line("string key = " + (seedKey ?? "default!") + ";");
+            w.Line(keyOwner + ".Read<TLuminProfile>(ref reader, ref key);");
+        }
         w.Line("if (!reader.Read<TLuminProfile>() || reader.CurrentTokenType is " + tokens + "ObjectEnd or " + tokens + "ArrayEnd)");
         w.Indented(() => w.Line(exception + ".ThrowFormatException(\"Expected a value for the JSON dictionary property.\");"));
         w.Line(valueType + " itemValue = default!;");
