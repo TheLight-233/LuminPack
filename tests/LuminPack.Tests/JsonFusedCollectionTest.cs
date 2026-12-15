@@ -114,9 +114,26 @@ public class JsonFusedCollectionTest
             byte[] extra = System.Text.Encoding.UTF8.GetBytes("[[" + entry + ",0,[],{}]]");
             Measure(normal, read);
             Measure(extra, read);
-            long expected = Measure(normal, read);
-            long actual = Measure(extra, read);
-            Assert.Equal(expected, actual);
+            // Tiered compilation can charge one sample an isolated allocation. Require the
+            // same steady-state byte count in both orders, including escaped strings.
+            long[] ordinary = new long[5];
+            long[] extended = new long[5];
+            for (int index = 0; index < ordinary.Length; index++)
+            {
+                if ((index & 1) == 0)
+                {
+                    ordinary[index] = Measure(normal, read);
+                    extended[index] = Measure(extra, read);
+                }
+                else
+                {
+                    extended[index] = Measure(extra, read);
+                    ordinary[index] = Measure(normal, read);
+                }
+            }
+            Array.Sort(ordinary);
+            Array.Sort(extended);
+            Assert.Equal(ordinary[2], extended[2]);
         }
 
         // <summary>Warms reusable state and measures only fresh result reads on this thread.</summary>
