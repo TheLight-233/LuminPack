@@ -127,6 +127,8 @@ Besides `[LuminPackable]` types, these are built in, for binary and JSON:
 
 For a concrete `ConcurrentBag<T>`, Next writes the reverse of a single `ToArray()` snapshot in binary and JSON. A bag filled on one thread with `0`, `1`, `2` writes `[0,1,2]` in JSON. Adding the decoded elements in sequence reconstructs the snapshot on .NET. Multiple producers have no global insertion order. Serializing through an enumerable interface follows that interface's traversal.
 
+A concrete `ConcurrentStack<T>` stores its top element first in both binary and JSON. Pushing `0`, `1`, `2` produces `[2,1,0]` in JSON. The next pop after deserialization returns `2`.
+
 Engine and UI value types (Unity, MonoGame, WPF, Avalonia, MAUI, SkiaSharp, System.Drawing, ASP.NET Core) are provided by the optional platform packages listed in the [README](../README.md#-platform-packages).
 
 In JSON, `Index` uses a signed integer. An index from the start uses its value and an index from the end uses the bitwise complement of its value, so `^0` is `-1`. A `Range` uses a two-element array of these indexes in start and end order.

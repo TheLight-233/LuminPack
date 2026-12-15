@@ -46,7 +46,23 @@ public static partial class LuminPackCollectionAccess
     /// element on a 32-bit process (whose in-place reversal would use typed unaligned access) and an unsupported layout write
     /// the reversed public snapshot with the original reservation.</remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public static void WriteConcurrentStack<T>(ref LuminPackWriter writer, ConcurrentStack<T> stack) where T : unmanaged
+    public static void WriteConcurrentStack<T>(ref LuminPackWriter writer, ConcurrentStack<T> stack) where T : unmanaged =>
+        WriteConcurrentStackCore(ref writer, stack, topFirst: false);
+
+    /// <summary>Writes the count and one captured raw chain in enumeration order.</summary>
+    /// <typeparam name="T">The raw element storage.</typeparam>
+    /// <param name="writer">The binary writer.</param>
+    /// <param name="stack">The nonnull source stack.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static void WriteConcurrentStackTopFirst<T>(ref LuminPackWriter writer, ConcurrentStack<T> stack) where T : unmanaged =>
+        WriteConcurrentStackCore(ref writer, stack, topFirst: true);
+
+    /// <summary>Copies a captured chain into the current window and commits only a complete record.</summary>
+    /// <typeparam name="T">The raw element storage.</typeparam>
+    /// <param name="writer">The binary writer.</param>
+    /// <param name="stack">The nonnull source stack.</param>
+    /// <param name="topFirst">Whether to retain capture order.</param>
+    private static void WriteConcurrentStackCore<T>(ref LuminPackWriter writer, ConcurrentStack<T> stack, bool topFirst) where T : unmanaged
     {
         if (ConcurrentStackStorage<T>.Available && (IntPtr.Size == 8 || Unsafe.SizeOf<T>() <= 4))
         {
@@ -65,24 +81,27 @@ public static partial class LuminPackCollectionAccess
                 }
                 if (node is null)
                 {
-                    // The framework already uses a scalar reverse for uncommon widths.
-                    if (Unsafe.SizeOf<T>() is 1 or 2 or 4 && (uint)(count - 2) <= 6u)
+                    if (!topFirst)
                     {
-                        ref T front = ref items;
-                        ref T back = ref Unsafe.Add(ref items, count - 1);
-                        for (int pairs = count >> 1; pairs != 0; pairs--)
+                        // The framework already uses a scalar reverse for uncommon widths.
+                        if (Unsafe.SizeOf<T>() is 1 or 2 or 4 && (uint)(count - 2) <= 6u)
                         {
-                            T first = LuminPackReader.Read<T>(ref Unsafe.As<T, byte>(ref front));
-                            T last = LuminPackReader.Read<T>(ref Unsafe.As<T, byte>(ref back));
-                            LuminPackWriter.Write(ref Unsafe.As<T, byte>(ref front), in last);
-                            LuminPackWriter.Write(ref Unsafe.As<T, byte>(ref back), in first);
-                            front = ref Unsafe.Add(ref front, 1);
-                            back = ref Unsafe.Subtract(ref back, 1);
+                            ref T front = ref items;
+                            ref T back = ref Unsafe.Add(ref items, count - 1);
+                            for (int pairs = count >> 1; pairs != 0; pairs--)
+                            {
+                                T first = LuminPackReader.Read<T>(ref Unsafe.As<T, byte>(ref front));
+                                T last = LuminPackReader.Read<T>(ref Unsafe.As<T, byte>(ref back));
+                                LuminPackWriter.Write(ref Unsafe.As<T, byte>(ref front), in last);
+                                LuminPackWriter.Write(ref Unsafe.As<T, byte>(ref back), in first);
+                                front = ref Unsafe.Add(ref front, 1);
+                                back = ref Unsafe.Subtract(ref back, 1);
+                            }
                         }
-                    }
-                    else
-                    {
-                        MemoryExtensions.Reverse(LuminPackMarshal.CreateSpan(ref items, count));
+                        else
+                        {
+                            MemoryExtensions.Reverse(LuminPackMarshal.CreateSpan(ref items, count));
+                        }
                     }
                     LuminPackWriter.Write(ref writer.CurrentReference, count);
                     writer.CompleteRun(sizeof(int) + count * Unsafe.SizeOf<T>());
@@ -90,21 +109,23 @@ public static partial class LuminPackCollectionAccess
                 }
             }
         }
-        WriteConcurrentStackSnapshot(ref writer, stack);
+        WriteConcurrentStackSnapshot(ref writer, stack, topFirst);
     }
 
-    /// <summary>Writes the reversed snapshot of a stack, reserving its record as the contiguous writer does.</summary>
+    /// <summary>Writes a leased snapshot of a stack, reserving its record as the contiguous writer does.</summary>
     /// <typeparam name="T">The raw element storage.</typeparam>
     /// <param name="writer">The binary writer.</param>
     /// <param name="stack">The nonnull source stack.</param>
+    /// <param name="topFirst">Whether to retain capture order.</param>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void WriteConcurrentStackSnapshot<T>(ref LuminPackWriter writer, ConcurrentStack<T> stack) where T : unmanaged
+    private static void WriteConcurrentStackSnapshot<T>(ref LuminPackWriter writer, ConcurrentStack<T> stack, bool topFirst) where T : unmanaged
     {
         T[] snapshot = RentSnapshot(stack, out int count);
         try
         {
             var items = snapshot.AsSpan(0, count);
-            items.Reverse();
+            if (!topFirst)
+                items.Reverse();
             writer.Write<T>(items, count);
         }
         finally

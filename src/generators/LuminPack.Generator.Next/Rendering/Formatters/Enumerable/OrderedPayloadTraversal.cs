@@ -8,7 +8,7 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 /// roots and inline members.</summary>
 internal static class OrderedPayloadTraversal
 {
-    /// <summary>Writes a nonnull stack through the caller's isolated operation state, bottom element first.</summary>
+    /// <summary>Writes a nonnull stack through the caller's isolated operation state.</summary>
     /// <param name="body">The generated statements.</param>
     /// <param name="element">The element's render model.</param>
     /// <param name="local">The nonnull stack expression.</param>
@@ -18,7 +18,7 @@ internal static class OrderedPayloadTraversal
     /// <param name="ends">The exit label counter shared by the whole method.</param>
     /// <param name="cursors">The cursor local counter shared by the whole method.</param>
     /// <param name="spans">The span counter shared by the whole method.</param>
-    /// <remarks>Both stacks copy their top-first snapshot once and walk it from the last slot, which is the stored order.</remarks>
+    /// <remarks>Concurrent stacks retain enumeration order. Mutable stacks use bottom-first order.</remarks>
     internal static void WriteStack(List<string> body, PayloadRenderModel element, string local, bool concurrent, CodeWriter w,
         Dictionary<string, int> names, ref int ends, ref int cursors, ref int spans)
     {
@@ -38,16 +38,16 @@ internal static class OrderedPayloadTraversal
         body.Add("if (count != 0)");
         body.Add("{");
         body.Add("ref var snapshotFirst = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(snapshot);");
-        body.Add("int remaining = count;");
+        body.Add(concurrent ? "int stackIndex = 0;" : "int remaining = count;");
         body.Add("do");
         body.Add("{");
         string elementExit = "end" + ends.ToString(System.Globalization.CultureInfo.InvariantCulture);
         ends++;
         body.Add("operationState.CheckBuffer();");
-        body.Add("var v = " + w.A("Unsafe") + ".Add(ref snapshotFirst, (nint)(uint)--remaining);");
+        body.Add("var v = " + w.A("Unsafe") + ".Add(ref snapshotFirst, (nint)(uint)" + (concurrent ? "stackIndex++" : "--remaining") + ");");
         BinaryEmitter.AddSequenceElementWrite(body, element, "v", elementExit, "operationState", 0, w, names, ref ends, ref cursors, ref spans);
         body.Add("}");
-        body.Add("while (remaining != 0);");
+        body.Add(concurrent ? "while (stackIndex < count);" : "while (remaining != 0);");
         body.Add("}");
         body.Add("operationState.EndCollection(countPosition, count);");
         body.Add("operationState.CheckBuffer();");

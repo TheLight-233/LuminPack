@@ -564,11 +564,16 @@ internal sealed partial class EnumerableOwnerContext
         W.Close();
     }
 
-    /// <summary>Writes the leased stack snapshot bottom first and returns every reference-bearing slot to its pool safely.</summary>
+    /// <summary>Writes mutable stacks bottom first and concurrent stacks in capture order.</summary>
     /// <param name = "local">The local used by this operation.</param>
-    /// <param name = "concurrent">The concurrent used by this operation.</param>
+    /// <param name = "concurrent">Whether traversal captures an immutable chain.</param>
     private void ForwardedStackWrite(string local, bool concurrent)
     {
+        if (concurrent && !(Contiguous && (_element!.RawCollection || ContiguousLayout)) && !NativeNullableElement)
+        {
+            CountedWrite(local);
+            return;
+        }
         if (!concurrent && Text && Supports("WriteStringStackStorage"))
         {
             W.Line("if (global::LuminPack.Code.LuminPackCollectionAccess.TryWriteStringStackStorage<TLuminProfile>(ref operationState, " + local + ", true))");
@@ -590,17 +595,6 @@ internal sealed partial class EnumerableOwnerContext
         {
             W.Line("operationState.EnsureAdditionalCapacity(sizeof(int));");
             W.Line("operationState.WriteCollectionHeader(count);");
-            bool checkedRun = concurrent && Supports("WriteCheckedStringSpan");
-            if (checkedRun)
-            {
-                W.Line("if (default(TLuminProfile).SupportsUtf16Runs())");
-                W.Open();
-                W.Line("var items = new global::System.Span<string>(snapshot, 0, count);");
-                W.Line("global::System.MemoryExtensions.Reverse(items);");
-                W.Line("operationState.WriteCheckedStrings<TLuminProfile>(items);");
-                W.Close();
-                W.Line("else");
-            }
             W.Line("if (count != 0)");
             W.Open();
             W.Line("ref var first = ref " + PackMarshal + ".GetNotNullArrayReference(snapshot);");
@@ -617,7 +611,8 @@ internal sealed partial class EnumerableOwnerContext
         else if (Contiguous)
         {
             W.Line("var active = " + PackMarshal + ".CreateSpan(ref " + PackMarshal + ".GetNotNullArrayReference(snapshot), count);");
-            W.Line("global::System.MemoryExtensions.Reverse(active);");
+            if (!concurrent)
+                W.Line("global::System.MemoryExtensions.Reverse(active);");
             WriteSpan("active");
         }
         else

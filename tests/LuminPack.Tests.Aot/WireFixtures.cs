@@ -259,6 +259,7 @@ internal static partial class WireFixtures
         File.WriteAllText(Path.Combine(directory, "references.json"), ReferenceJson());
         File.WriteAllText(Path.Combine(directory, "union-hash.json"), LuminPackSerializer.SerializeJson<Choice>(new Selected { Value = 123 }));
         WriteBagFixtures(directory);
+        WriteStackFixtures(directory);
         WriteVersionFixtures(directory);
         WriteRecursivePackedFixture(directory);
 #endif
@@ -280,6 +281,7 @@ internal static partial class WireFixtures
     {
 #if LUMINPACK_NEXT_WIRE
         VerifyBagFixtures(directory);
+        VerifyStackFixtures(directory);
         VerifyJsonDictionary(directory);
         VerifyReferenceJson(directory);
         Check(LuminPackSerializer.DeserializeJson<Choice, LuminPackUtf8LengthOptions>(
@@ -322,6 +324,40 @@ internal static partial class WireFixtures
     }
 
 #if LUMINPACK_NEXT_WIRE
+    /// <summary>Stores one stack in top-first enumeration order in both formats.</summary>
+    /// <param name="directory">The destination fixture directory.</param>
+    private static void WriteStackFixtures(string directory)
+    {
+        var stack = new ConcurrentStack<int>(new[] { 0, -2, 3, 3, 999 });
+        File.WriteAllBytes(Path.Combine(directory, "concurrent-stack.bin"),
+            LuminPackSerializer.Serialize<ConcurrentStack<int>, LuminPackUtf8LengthOptions>(stack));
+        var json = new System.Buffers.ArrayBufferWriter<byte>();
+        LuminPackSerializer.SerializeJson<ConcurrentStack<int>, LuminPackUtf8LengthOptions>(stack, json);
+        File.WriteAllBytes(Path.Combine(directory, "concurrent-stack.json"), json.WrittenSpan.ToArray());
+    }
+
+    /// <summary>Verifies the exact binary order and both pop sequences, including an existing target.</summary>
+    /// <param name="directory">The retained fixture directory.</param>
+    private static void VerifyStackFixtures(string directory)
+    {
+        int[] topFirst = { 999, 3, 3, -2, 0 };
+        var bytes = File.ReadAllBytes(Path.Combine(directory, "concurrent-stack.bin"));
+        Check(bytes.AsSpan().SequenceEqual(LuminPackSerializer.Serialize<int[], LuminPackUtf8LengthOptions>(topFirst)), "concurrent-stack.bin order");
+        var binary = new ConcurrentStack<int>(new[] { 42 });
+        var retained = binary;
+        LuminPackSerializer.Deserialize<ConcurrentStack<int>, LuminPackUtf8LengthOptions>(bytes, ref binary);
+        ConcurrentStack<int> json = null!;
+        LuminPackSerializer.DeserializeJson<ConcurrentStack<int>, LuminPackUtf8LengthOptions>(
+            File.ReadAllBytes(Path.Combine(directory, "concurrent-stack.json")), ref json);
+        Check(ReferenceEquals(retained, binary), "concurrent-stack.bin reuse");
+        foreach (int expected in topFirst)
+        {
+            Check(binary.TryPop(out int value) && value == expected, "concurrent-stack.bin pop order");
+            Check(json.TryPop(out int item) && item == expected, "concurrent-stack.json pop order");
+        }
+        Check(binary.IsEmpty && json.IsEmpty, "concurrent-stack count");
+    }
+
     /// <summary>Retains the binary and UTF-8 Add order of one local queue, including a duplicate.</summary>
     /// <param name="directory">The destination fixture directory.</param>
     private static void WriteBagFixtures(string directory)

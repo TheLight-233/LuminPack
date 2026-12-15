@@ -8,8 +8,7 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 /// <summary>Owns the family's inline record write and its cursor publication boundaries.</summary>
 internal static class ConcurrentStackMemberWriter
 {
-    /// <summary>Expands a concurrent-stack member's shared write body in place: the null collection header, then one snapshot
-    /// reversed to the bottom-up order the record stores.</summary>
+    /// <summary>Expands a concurrent-stack member's shared write body in place: the null collection header, then a top-first snapshot.</summary>
     /// <param name="body">The body lines.</param>
     /// <param name="member">The concurrent-stack member.</param>
     /// <param name="owner">The expression holding the record being written.</param>
@@ -36,7 +35,6 @@ internal static class ConcurrentStackMemberWriter
         body.Add("{");
         body.Add("{");
         body.Add("var items = global::LuminPack.Code.LuminPackMarshal.CreateSpan(ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(snapshot), count);");
-        body.Add("global::System.MemoryExtensions.Reverse(items);");
         body.Add("writer.Write<" + member.Scalar + ">(items, items.Length);");
         body.Add("}");
         body.Add("}");

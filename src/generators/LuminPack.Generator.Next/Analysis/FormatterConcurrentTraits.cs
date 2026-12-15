@@ -715,11 +715,12 @@ internal static class FormatterConcurrentTraits
         var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
         var writer = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackWriter");
         return owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && writer is not null &&
-            owner.GetMembers("WriteConcurrentStack").OfType<IMethodSymbol>().Any(method =>
+            owner.GetMembers("WriteConcurrentStackTopFirst").OfType<IMethodSymbol>().Any(method =>
                 method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, ReturnsVoid: true } &&
                 method.Parameters.Length == 2 && method.Parameters[0].RefKind == RefKind.Ref &&
                 SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, writer) &&
                 method.Parameters[1].RefKind == RefKind.None && method.TypeParameters[0].HasUnmanagedTypeConstraint &&
+                method.TypeParameters[0].ConstraintTypes.IsEmpty &&
                 SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, stack.OriginalDefinition.Construct(method.TypeParameters[0])));
     }
 

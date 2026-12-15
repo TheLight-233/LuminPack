@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using ModelBasedGenerator = ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator;
 
-/// <summary>Checks Add order on the shipped generator's root, member and fallback paths.</summary>
+/// <summary>Checks bag Add order and concurrent stack pop order on the shipped generator's root, member and fallback paths.</summary>
 internal static class SerializerBagOrderRegression
 {
     /// <summary>Runs the same binary and JSON fixture after changing only the Core API surface.</summary>
@@ -16,12 +16,18 @@ internal static class SerializerBagOrderRegression
         const string Lease = "RentConcurrentBagInAddOrder";
         const string Root = "TryWriteRetainedBag";
         const string Append = "TryAppendStagedBag";
+        const string Top = "WriteConcurrentStackTopFirst";
+        const string Traverse = "EnumerateConcurrentStack";
+        const string Push = "PushConcurrentStackRange";
+        const string Seed = "SeedConcurrentStack";
         var parse = new CSharpParseOptions(LanguageVersion.Preview,
             preprocessorSymbols: ["NET8_0_OR_GREATER", "NET9_0_OR_GREATER", "NET10_0_OR_GREATER", "NET11_0_OR_GREATER"])
             .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
-        string[][] omissions = [[], [Raw], [Lease], [Root], [Append], [Raw, Lease, Root, Append], []];
+        const string Publish = "PublishConcurrentStack";
+        string[] helpers = [Raw, Lease, Root, Append, Top, Traverse, Push, Seed, Publish];
+        string[][] omissions = [[], [Raw, Top], [Lease, Traverse], [Root, Push], [Append, Seed], [Publish], helpers, []];
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("BagOrder" + mode,
@@ -41,16 +47,16 @@ internal static class SerializerBagOrderRegression
 
                 string[] generated = Sources(driver);
                 if (!generated.SequenceEqual(Sources(Create().RunGenerators(input))))
-                    throw new InvalidOperationException("Stale bag order capability in " + mode);
+                    throw new InvalidOperationException("Stale concurrent order capability in " + mode);
                 string all = string.Join("\n", generated);
-                foreach (string helper in new[] { Raw, Lease, Root, Append })
+                foreach (string helper in helpers)
                     if (all.Contains("." + helper + "(", StringComparison.Ordinal) ==
                         (missing.Contains(helper) || helper == Root && missing.Contains(Raw)))
                         throw new InvalidOperationException("Incorrect selection of " + helper + " in " + mode);
                 Assembly.Load(image.ToArray()).GetType("BagCases")!.GetMethod("Check")!.Invoke(null, null);
             }
         }
-        Console.WriteLine("Verified raw, string and object bag wire order with and without each helper in four tiers.");
+        Console.WriteLine("Verified raw, string and object bag and stack wire order with and without each helper in four tiers.");
 
         GeneratorDriver Create() => CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
 
@@ -86,10 +92,74 @@ internal static class SerializerBagOrderRegression
             public void BeforeWrite() => OnWrite?.Invoke(Id);
         }
 
+        [LuminPackable]
+        public sealed partial class Stacks
+        {
+            public ConcurrentStack<int> Raw;
+            public ConcurrentStack<int?> Nullable;
+            public ConcurrentStack<string> Text;
+            public ConcurrentStack<Item> Items;
+            public int Tail;
+
+            public static void Check()
+            {
+                int[] values = { 5, -1, 3, 3, 99 };
+                string[] names = { "one", null, "", "three" };
+                int?[] nullable = { 7, null, -11, 0 };
+                foreach (bool json in new[] { false, true })
+                {
+                    var source = new Stacks
+                    {
+                        Raw = new ConcurrentStack<int>(values),
+                        Text = new ConcurrentStack<string>(names),
+                        Nullable = new ConcurrentStack<int?>(nullable),
+                        Items = new ConcurrentStack<Item>(values.Select(id => new Item { Id = id })),
+                        Tail = 723
+                    };
+                    if (!LuminPackSerializer.Serialize(source.Raw).SequenceEqual(LuminPackSerializer.Serialize(source.Raw.ToArray())) ||
+                        !LuminPackSerializer.Serialize(source.Text).SequenceEqual(LuminPackSerializer.Serialize(source.Text.ToArray())) ||
+                        LuminPackSerializer.SerializeJson(source.Raw) != "[99,3,3,-1,5]" ||
+                        LuminPackSerializer.SerializeJson(source.Text) != LuminPackSerializer.SerializeJson(source.Text.ToArray()))
+                        throw new Exception("Concurrent stack root order changed.");
+
+                    int index = values.Length;
+                    Item.OnWrite = id =>
+                    {
+                        if (id != values[--index]) throw new Exception("Stack callback order changed.");
+                        source.Items.Clear();
+                        source.Items.Push(new Item { Id = 123 });
+                    };
+                    Stacks copy = null;
+                    if (json)
+                        LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(source), ref copy);
+                    else
+                        LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(source), ref copy);
+                    Item.OnWrite = null;
+                    if (copy.Tail != 723 || !copy.Raw.SequenceEqual(Enumerable.Reverse(values)) || !copy.Text.SequenceEqual(Enumerable.Reverse(names)) ||
+                        !copy.Nullable.SequenceEqual(Enumerable.Reverse(nullable)) || !copy.Items.Select(item => item.Id).SequenceEqual(Enumerable.Reverse(values)) ||
+                        index != (json ? values.Length : 0))
+                        throw new Exception("Concurrent stack snapshot changed, JSON " + json + ", remaining " + index);
+                }
+
+                int[] data = Enumerable.Range(0, 4097).ToArray();
+                var large = new ConcurrentStack<int>(data);
+                var buffer = new System.Buffers.ArrayBufferWriter<byte>(5);
+                LuminPackSerializer.Serialize(large, buffer);
+                if (!buffer.WrittenSpan.SequenceEqual(LuminPackSerializer.Serialize(large.ToArray())))
+                    throw new Exception("Stack window fallback changed.");
+                var existing = new ConcurrentStack<int>(values);
+                var retained = existing;
+                LuminPackSerializer.Deserialize(buffer.WrittenSpan, ref existing);
+                if (!ReferenceEquals(retained, existing) || !large.SequenceEqual(existing))
+                    throw new Exception("Stack range publication changed.");
+            }
+        }
+
         public static class BagCases
         {
             public static void Check()
             {
+                Stacks.Check();
                 using var buffer = new LuminPack.Utility.LuminBufferWriter(true);
                 foreach (int size in new[] { 0, 7, 8, 31, 32, 64, 1024, 4097 })
                 {

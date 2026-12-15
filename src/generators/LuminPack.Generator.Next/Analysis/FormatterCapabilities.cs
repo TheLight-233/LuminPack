@@ -469,7 +469,7 @@ internal static class FormatterCapabilities
             result.Add("PushConcurrentStackRange");
         if (definition == "System.Collections.Concurrent.ConcurrentStack" && named.TypeArguments[0].IsUnmanagedType &&
             FormatterConcurrentTraits.HasStackRawWrite(compilation, named))
-            result.Add("WriteConcurrentStack");
+            result.Add("WriteConcurrentStackTopFirst");
         if (definition is "System.Collections.Generic.ISet" or "System.Collections.Generic.IReadOnlySet" && modern)
         {
             var element = named.TypeArguments[0];

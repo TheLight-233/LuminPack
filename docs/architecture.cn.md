@@ -188,7 +188,9 @@ Int32/UInt32 引用长度和 id 保持较小的正数单字节路径，原有带
 
 二进制读取新建的 `ConcurrentQueue<T>` 和 `BlockingCollection<T>` 时会暂存已解码的有效前缀。在验证通过的 .NET 10 和 11 x64 CoreCLR 布局上，队列项数超过默认的 32 且不超过框架段上限时，可一次填充尚未发布的新段。赋值使用实际元素类型，队列有独立锁，不会保留暂存数组。
 
-具体类型 `ConcurrentQueue<T>`、`ConcurrentStack<T>` 和 `ConcurrentDictionary<TKey, TValue>` 的 JSON 写入在原有空集合分支使用公开 `IsEmpty` 查询，保留公开枚举器及其快照或并发观察行为，避免仅为判断空集合而遍历完整栈或获取所有字典锁。`ConcurrentBag<T>` 从捕获的快照获取数量。集合构造、元素回调和读取发布保持不变。JSON 枚举器及快照分配仍取决于 BCL 和运行时。
+具体类型 `ConcurrentQueue<T>`、`ConcurrentStack<T>` 和 `ConcurrentDictionary<TKey, TValue>` 的 JSON 写入在原有空集合分支使用公开 `IsEmpty` 查询，保留公开枚举器的快照或并发观察行为，避免仅为判断空集合而遍历完整栈或获取所有字典锁。`ConcurrentBag<T>` 从捕获的快照获取数量。集合构造、元素回调和读取发布保持不变。JSON 枚举器及快照分配仍取决于 BCL 和运行时。
+
+具体类型 `ConcurrentStack<T>` 在二进制和 JSON 写入时都按栈顶优先的顺序捕获节点链。逐项写入可直接遍历这条链。二进制对象读取从栈底对齐已有对象，再从租用缓冲的最后一个槽位向前解码。二进制和 JSON 字符串读取可与先前捕获的节点链逐项比较未变化的前缀。目标栈通过一次批量压入获得新节点。
 
 Set 接口写入器对精确的 `HashSet<T>` 和 `SortedSet<T>` 实现使用公开的值类型枚举器。如果引用框架的实际元数据提供 Frozen 的公开值类型枚举器，`IReadOnlySet<T>` 也采用该路径。具体循环放在独立的静态操作中。派生类型和未知实现使用接口遍历。JSON 保留原有的数量查询与数组 framing，二进制回退路径保留按实际写入数量发布头部的行为。精确 SortedSet 实现为空时，二进制写入在原有头部容量检查后跳过枚举器；非空集合仍保留公开 SortedSet 枚举器内部位于堆上的遍历栈。
 

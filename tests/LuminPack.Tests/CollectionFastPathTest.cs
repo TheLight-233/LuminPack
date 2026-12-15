@@ -374,7 +374,7 @@ public class CollectionFastPathTest
             var stack = new ConcurrentStack<int>(ints);
             var stackCopy = global::LuminPackUnitTest.ConcreteReads.Read<ConcurrentStack<int>>(LuminPackSerializer.Serialize(stack), static (global::System.ReadOnlySpan<byte> concreteReadInput, ref ConcurrentStack<int> concreteReadTarget) => LuminPackSerializer.Deserialize(concreteReadInput, ref concreteReadTarget))!;
             Assert.Equal(stack.ToArray(), stackCopy.ToArray());
-            Assert.Equal(LuminPackSerializer.Serialize(stack.Reverse().ToList()), LuminPackSerializer.Serialize(stack));
+            Assert.Equal(LuminPackSerializer.Serialize(stack.ToArray()), LuminPackSerializer.Serialize(stack));
 
             var strings = new ConcurrentStack<string?>(Strings(length));
             Assert.Equal(strings.ToArray(), global::LuminPackUnitTest.ConcreteReads.Read<ConcurrentStack<string?>>(LuminPackSerializer.Serialize(strings), static (global::System.ReadOnlySpan<byte> concreteReadInput, ref ConcurrentStack<string?> concreteReadTarget) => LuminPackSerializer.Deserialize(concreteReadInput, ref concreteReadTarget))!.ToArray());

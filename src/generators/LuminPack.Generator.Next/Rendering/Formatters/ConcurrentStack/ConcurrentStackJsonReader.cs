@@ -12,11 +12,21 @@ internal static class ConcurrentStackJsonReader
     /// <param name="owner">The JSON element formatter.</param>
     /// <param name="reader">The JSON reader type name.</param>
     /// <param name="clear">Whether the returned array can hold references.</param>
-    internal static void Emit(CodeWriter w, string stack, string element, string owner, string reader, bool clear)
+    /// <param name="seedText">Whether a captured traversal can supply existing strings.</param>
+    /// <param name="publishRange">Whether the checked publication helper is available.</param>
+    internal static void Emit(CodeWriter w, string stack, string element, string owner, string reader, bool clear, bool seedText = false,
+        bool publishRange = true)
     {
         string pool = "global::System.Buffers.ArrayPool<" + element + ">.Shared";
         string returnItems = pool + ".Return(items, " + (clear ? "true" : "false") + ");";
         const string publish = "global::LuminPack.Code.LuminPackCollectionAccess.PublishConcurrentStack";
+        if (seedText)
+        {
+            w.Line("bool compare = value is not null && " + reader + ".CanStageCollection<TLuminProfile>(includeTokens: true);");
+            w.Line("using var snapshot = compare");
+            w.Line("    ? global::LuminPack.Code.LuminPackCollectionAccess.EnumerateConcurrentStack(value!) : default;");
+            w.Line("var prior = snapshot;");
+        }
         w.Line("if (value is null)");
         w.Indented(() => w.Line("value = new " + stack + "();"));
         w.Line("else");
@@ -35,6 +45,23 @@ internal static class ConcurrentStackJsonReader
         w.Open();
         w.Line("try");
         w.Open();
+        if (seedText)
+        {
+            w.Line("bool pending = true;");
+            w.Line("while (compare && reader.CurrentTokenType != " + reader + ".JsonTokenType.ArrayEnd &&");
+            w.Line("    reader.CurrentTokenType != " + reader + ".JsonTokenType.ObjectEnd && prior.MoveNext())");
+            w.Open();
+            w.Line("string item = prior.Current;");
+            w.Line(owner + ".Read<TLuminProfile>(ref reader, ref item);");
+            Stage();
+            w.Line("compare = global::System.Object.ReferenceEquals(item, prior.Current);");
+            w.Line("pending = reader.Read<TLuminProfile>();");
+            w.Line("if (!pending)");
+            w.Indented(() => w.Line("break;"));
+            w.Close();
+            w.Line("if (pending)");
+            w.Open();
+        }
         w.Line("do");
         w.Open();
         w.Line("if (reader.CurrentTokenType == " + reader + ".JsonTokenType.ArrayEnd)");
@@ -43,27 +70,44 @@ internal static class ConcurrentStackJsonReader
         w.Indented(() => w.Line("continue;"));
         w.Line(element + " item = default!;");
         w.Line(owner + ".Read<TLuminProfile>(ref reader, ref item);");
-        w.Line("if (count == items.Length)");
-        w.Open();
-        w.Line("var larger = " + pool + ".Rent(checked(count * 2));");
-        w.Line("global::System.Array.Copy(items, larger, count);");
-        w.Line(returnItems);
-        w.Line("items = larger;");
-        w.Close();
-        w.Line("global::System.Runtime.CompilerServices.Unsafe.Add(ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(items), (nint)(uint)count++) = item;");
+        Stage();
         w.Close();
         w.Line("while (reader.Read<TLuminProfile>());");
+        if (seedText)
+            w.Close();
         w.Close();
         w.Line("catch (global::System.Exception error)");
         w.Open();
-        w.Line(publish + "(value, items, count, false);");
+        if (publishRange)
+            w.Line(publish + "(value, items, count, false);");
+        else
+            w.Line("if (count != 0) value.PushRange(items, 0, count);");
         w.Line("global::LuminPack.Code.LuminPackExceptionHelper.Rethrow(error);");
         w.Close();
-        w.Line(publish + "(value, items, count, true);");
+        if (publishRange)
+            w.Line(publish + "(value, items, count, true);");
+        else
+        {
+            w.Line("global::System.Array.Reverse(items, 0, count);");
+            w.Line("value.Clear();");
+            w.Line("if (count != 0) value.PushRange(items, 0, count);");
+        }
         w.Close();
         w.Line("finally");
         w.Open();
         w.Line(returnItems);
         w.Close();
+
+        void Stage()
+        {
+            w.Line("if (count == items.Length)");
+            w.Open();
+            w.Line("var larger = " + pool + ".Rent(checked(count * 2));");
+            w.Line("global::System.Array.Copy(items, larger, count);");
+            w.Line(returnItems);
+            w.Line("items = larger;");
+            w.Close();
+            w.Line("global::System.Runtime.CompilerServices.Unsafe.Add(ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(items), (nint)(uint)count++) = item;");
+        }
     }
 }

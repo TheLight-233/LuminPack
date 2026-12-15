@@ -3,10 +3,8 @@ using LuminPack.SourceGenerator.Next.Rendering.Emitters;
 namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 
 /// <summary>Renders the shared binary and JSON formatter owner of one closed <c>ConcurrentStack&lt;T&gt;</c> of raw scalars.</summary>
-/// <remarks>The members mirror the legacy formatter generator's concurrent-stack roots and extension methods. The binary write
-/// fills the bottom-up record from one captured chain through Core when Core provides it, and otherwise reverses one snapshot;
-/// the binary read pushes one pooled block, and the JSON read pushes the parsed elements and then restores their original order
-/// with one snapshot. Both JSON directions transfer their elements through the shared scalar owner.</remarks>
+/// <remarks>Both formats store a captured chain top first. Binary reads reverse the validated block in the lease
+/// for one bottom-first range push. Inline and fallback writers transfer the same top-first snapshot.</remarks>
 internal static class ConcurrentStackOwnerFile
 {
     /// <summary>Renders the file.</summary>
@@ -78,9 +76,9 @@ internal static class ConcurrentStackOwnerFile
                     w.Line("return;");
                     w.Close();
                     w.Blank();
-                    if (set.FindFormatter(stack)?.Supports("WriteConcurrentStack") == true)
+                    if (set.FindFormatter(stack)?.Supports("WriteConcurrentStackTopFirst") == true)
                     {
-                        w.Line("global::LuminPack.Code.LuminPackCollectionAccess.WriteConcurrentStack(ref writer, value);");
+                        w.Line("global::LuminPack.Code.LuminPackCollectionAccess.WriteConcurrentStackTopFirst(ref writer, value);");
                         w.Close();
                         w.Blank();
                         break;
@@ -89,7 +87,6 @@ internal static class ConcurrentStackOwnerFile
                     w.Line("try");
                     w.Open();
                     w.Line("var items = " + marshal + ".CreateSpan(ref " + marshal + ".GetNotNullArrayReference(snapshot), count);");
-                    w.Line("global::System.MemoryExtensions.Reverse(items);");
                     w.Line("writer.Write<" + scalar + ">(items, items.Length);");
                     w.Close();
                     w.Line("finally");
@@ -174,7 +171,10 @@ internal static class ConcurrentStackOwnerFile
                         w.Line("unchecked(length * " + memory + ".SizeOf<" + scalar + ">()));");
                     });
                     w.Blank();
-                    w.Line("value.PushRange(pooled, 0, length);");
+                    w.Line("global::System.MemoryExtensions.Reverse(new global::System.Span<" + scalar + ">(pooled, 0, length));");
+                    w.Line(set.FindFormatter(stack)?.Supports("PushConcurrentStackRange") == true ?
+                        "global::LuminPack.Code.LuminPackCollectionAccess.PushConcurrentStackRange(value, pooled, length);" :
+                        "value.PushRange(pooled, 0, length);");
                     w.Close();
                     w.Line("finally");
                     w.Open();
@@ -248,7 +248,9 @@ internal static class ConcurrentStackOwnerFile
                     w.Close();
                     w.Blank();
                     w.Line("bool isFirst = true;");
-                    w.Line("foreach (var item in global::LuminPack.Code.LuminPackCollectionAccess.EnumerateConcurrentStack(value))");
+                    w.Line(set.FindFormatter(stack)?.Supports("ConcurrentTraversal") == true
+                        ? "foreach (var item in global::LuminPack.Code.LuminPackCollectionAccess.EnumerateConcurrentStack(value))"
+                        : "foreach (var item in value)");
                     w.Open();
                     JsonSequenceElementWriter.Emit(w, set, stack, scalar, elementOwner);
                     w.Close();
@@ -311,7 +313,8 @@ internal static class ConcurrentStackOwnerFile
                     w.Close();
                     w.Blank();
                     w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
-                    ConcurrentStackJsonReader.Emit(w, stack, scalar, elementOwner, jsonReader, clear: false);
+                    ConcurrentStackJsonReader.Emit(w, stack, scalar, elementOwner, jsonReader, clear: false,
+                        publishRange: set.FindFormatter(stack)?.Supports("StageConcurrentStack") == true);
                     w.Close();
                     w.Blank();
                     break;

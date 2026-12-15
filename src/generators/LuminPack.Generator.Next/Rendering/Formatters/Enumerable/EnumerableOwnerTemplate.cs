@@ -189,7 +189,7 @@ internal sealed partial class EnumerableOwnerContext
             W.Line(line);
     }
 
-    /// <summary>Emits the bottom-first packable write of a nonnull stack through <c>operationState</c>.</summary>
+    /// <summary>Emits the ordered packable write of a nonnull stack through <c>operationState</c>.</summary>
     /// <param name="local">The nonnull stack expression.</param>
     /// <param name="concurrent">Whether the stack is a concurrent stack.</param>
     internal void StackPayloadWrite(string local, bool concurrent)
@@ -297,7 +297,8 @@ internal sealed partial class EnumerableOwnerContext
     /// <param name="span">The destination span expression.</param>
     /// <param name="foreign">Whether to enable foreign for this operation.</param>
     /// <param name="nativeValidated">Whether the enclosing reader already checked the complete native nullable range.</param>
-    internal void ReadBlock(string span, bool foreign = false, bool nativeValidated = false)
+    /// <param name="fromTop">Whether to place incoming stack elements into bottom-first push slots.</param>
+    internal void ReadBlock(string span, bool foreign = false, bool nativeValidated = false, bool fromTop = false)
     {
         if (!foreign && Text && Supports("ReadInterfaceStrings"))
         {
@@ -307,6 +308,8 @@ internal sealed partial class EnumerableOwnerContext
         if (Forwarded && Contiguous && (_element!.RawCollection || ContiguousLayout))
         {
             ReadContiguous(span);
+            if (fromTop)
+                W.Line("global::System.MemoryExtensions.Reverse(" + span + ");");
             return;
         }
         if (NativeNullableElement)
@@ -315,6 +318,8 @@ internal sealed partial class EnumerableOwnerContext
                 ValidateNativeNullableElements();
             W.Line("if (length != 0) operationState.Read(ref " + Memory + ".As<" + Scalar + ", byte>(ref " +
                 Marshal + ".GetReference(" + span + ")), checked(length * " + Memory + ".SizeOf<" + Scalar + ">()));");
+            if (fromTop)
+                W.Line("global::System.MemoryExtensions.Reverse(" + span + ");");
             return;
         }
         if (foreign && Text)
@@ -332,10 +337,10 @@ internal sealed partial class EnumerableOwnerContext
             W.Line("if (length != 0)");
             W.Open();
             W.Line("ref var firstBlockItem = ref " + Marshal + ".GetReference(" + span + ");");
-            W.Line("int blockIndex = 0;");
+            W.Line(fromTop ? "int blockIndex = length;" : "int blockIndex = 0;");
             W.Line("do");
             W.Open();
-            W.Line("ref var blockSlot = ref " + Memory + ".Add(ref firstBlockItem, (nint)(uint)blockIndex);");
+            W.Line("ref var blockSlot = ref " + Memory + ".Add(ref firstBlockItem, (nint)(uint)" + (fromTop ? "--blockIndex" : "blockIndex") + ");");
             if (foreign)
             {
                 W.Line(Scalar + " blockItem = default!;");
@@ -345,7 +350,7 @@ internal sealed partial class EnumerableOwnerContext
             else
                 ReadElement("blockSlot");
             W.Close();
-            W.Line("while (++blockIndex < length);");
+            W.Line(fromTop ? "while (blockIndex != 0);" : "while (++blockIndex < length);");
             W.Close();
             return;
         }
@@ -1111,7 +1116,8 @@ internal static class EnumerableOwnerTemplate
                     }
                     if (spec.ConcurrentStackStaging && context.Supports("StageConcurrentStack"))
                     {
-                        ConcurrentStackJsonReader.Emit(w, sequence, scalar, elementOwner, jsonReader, clear: true);
+                        ConcurrentStackJsonReader.Emit(w, sequence, scalar, elementOwner, jsonReader, clear: true,
+                            seedText: context.Text && context.Supports("ConcurrentTraversal"));
                         w.Close();
                         w.Blank();
                         break;

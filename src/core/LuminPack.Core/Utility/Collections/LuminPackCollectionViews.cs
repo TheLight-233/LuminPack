@@ -933,18 +933,43 @@ public static partial class LuminPackCollectionAccess
     /// <param name="stack">The existing stack.</param>
     /// <param name="destination">The read buffer, which holds at least <paramref name="length"/> slots.</param>
     /// <param name="length">The validated record length.</param>
-    /// <remarks>A record stores the stack bottom first, so the existing items line up with the incoming ones from the bottom
-    /// and can be read in place; slots beyond the existing items are cleared.</remarks>
+    /// <remarks>Reuse follows push order across count changes. A single traversal retains the bottom items
+    /// in the caller's buffer and clears the remaining slots.</remarks>
     [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
     public static void SeedConcurrentStack<T>(global::System.Collections.Concurrent.ConcurrentStack<T> stack, T[] destination, int length)
     {
-        T[] snapshot = RentSnapshotCore(stack, out int count);
-        int seeded = count < length ? count : length;
-        for (int i = 0; i < seeded; i++)
-            destination[i] = snapshot[count - 1 - i];
-        if (seeded < length)
-            global::System.Array.Clear(destination, seeded, length - seeded);
-        global::System.Buffers.ArrayPool<T>.Shared.Return(snapshot, global::System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<T>());
+        if ((uint)length > (uint)destination.Length)
+            LuminPackExceptionHelper.ThrowSpanOutOfRange(length);
+        if (length == 0)
+            return;
+
+        // Write the captured head into the end of the lease. The common equal-sized case needs no shift.
+        int cursor = length;
+        bool wrapped = false;
+        foreach (T item in EnumerateConcurrentStack(stack))
+        {
+            if (cursor == 0)
+            {
+                cursor = length;
+                wrapped = true;
+            }
+            destination[--cursor] = item;
+        }
+        if (cursor == 0)
+            return;
+        if (!wrapped)
+        {
+            int seeded = length - cursor;
+            if (seeded != 0)
+                global::System.Array.Copy(destination, cursor, destination, 0, seeded);
+            global::System.Array.Clear(destination, seeded, cursor);
+            return;
+        }
+
+        // The last length nodes are the bottom of a larger stack. Rotate the two runs into push order.
+        global::System.Array.Reverse(destination, 0, cursor);
+        global::System.Array.Reverse(destination, cursor, length - cursor);
+        global::System.Array.Reverse(destination, 0, length);
     }
 
     /// <summary>Leases a top-first snapshot of a stack.</summary>

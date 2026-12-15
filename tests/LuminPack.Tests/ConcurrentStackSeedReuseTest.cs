@@ -34,6 +34,67 @@ public sealed class ConcurrentStackSeedReuseTest
         }
     }
 
+    /// <summary>A wrapped capture retains only the bottom values and never touches unused lease slots.</summary>
+    [Fact]
+    public void CapturedSeedsStayWithinTheValidatedWindow()
+    {
+        var sentinel = new object();
+        foreach (int existing in new[] { 0, 1, 2, 9, 17, 34, 71, 1025 })
+        {
+            object[] source = Enumerable.Range(0, existing).Select(_ => new object()).ToArray();
+            var stack = new ConcurrentStack<object>(source);
+            for (int length = 0; length <= 36; length++)
+            {
+                var target = Enumerable.Repeat(sentinel, length + 2).ToArray();
+                LuminPack.Code.LuminPackCollectionAccess.SeedConcurrentStack(stack, target, length);
+                for (int i = 0; i < length; i++)
+                    Assert.Same(i < existing ? source[i] : null, target[i]);
+                Assert.Same(sentinel, target[length]);
+                Assert.Same(sentinel, target[length + 1]);
+            }
+            Assert.Equal(Enumerable.Reverse(source), stack);
+        }
+    }
+
+    /// <summary>Unchanged strings precede a fresh tail without losing the old stack snapshot.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CapturedTextSurvivesClearAndStopsAtTheFirstChange(bool json)
+    {
+        string[] incoming = Enumerable.Range(0, 45).Select(i => "value-" + i).ToArray();
+        incoming[2] = "";
+        var source = new ConcurrentStack<string>(incoming);
+        byte[] bytes = LuminPackSerializer.Serialize(source);
+        string text = LuminPackSerializer.SerializeJson(source);
+        Assert.Equal(LuminPackSerializer.Serialize(source.ToArray()), bytes);
+        Assert.Equal(LuminPackSerializer.SerializeJson(source.ToArray()), text);
+        foreach (int changed in new[] { -1, 0, 17, 44 })
+        {
+            var old = incoming.Select(value => new string(value.AsSpan())).ToArray();
+            if (changed >= 0)
+                old[changed] = "different";
+            var target = new ConcurrentStack<string>(old);
+            var retained = target;
+            using var snapshot = target.GetEnumerator();
+            if (json)
+                LuminPackSerializer.DeserializeJson(text, ref target);
+            else
+                LuminPackSerializer.Deserialize(bytes, ref target);
+            Assert.Same(retained, target);
+            for (int i = old.Length - 1; i >= 0; i--)
+            {
+                Assert.True(snapshot.MoveNext());
+                Assert.Same(old[i], snapshot.Current);
+                Assert.True(target!.TryPop(out var item));
+                Assert.Equal(incoming[i], item);
+                if (i > changed)
+                    Assert.Same(old[i], item);
+            }
+            Assert.False(snapshot.MoveNext());
+        }
+    }
+
     /// <summary>A truncated record leaves an empty usable stack.</summary>
     [Fact]
     public void TruncatedRecordLeavesAnEmptyStack()
