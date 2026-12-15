@@ -3,12 +3,29 @@ using LuminPack.SourceGenerator.Next.Rendering.Emitters;
 namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 
 /// <summary>Renders the shared binary and JSON formatter owner of one closed <c>ConcurrentBag&lt;T&gt;</c> of raw scalars.</summary>
-/// <remarks>The members mirror the legacy formatter generator's concurrent-bag roots and extension methods. The binary write
+/// <remarks>The binary write
 /// tries the validated raw freeze and otherwise writes one leased snapshot, the binary read adds one pooled block, and both JSON
 /// roots transfer their elements through the shared scalar owner.</remarks>
 internal static class ConcurrentBagOwnerFile
 {
-    /// <summary>Writes the established bag snapshot with locks released before element formatting.</summary>
+    /// <summary>Captures the bag in sequential Add order before calling an element formatter.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="local">The nonnull bag expression.</param>
+    /// <param name="pooledSnapshot">Whether Core exposes the checked snapshot lease.</param>
+    internal static void AcquireSnapshot(CodeWriter w, string local, bool pooledSnapshot)
+    {
+        if (pooledSnapshot)
+            w.Line("var snapshot = global::LuminPack.Code.LuminPackCollectionAccess.RentConcurrentBagInAddOrder(" + local + ", out int count, out bool pooled);");
+        else
+        {
+            w.Line("var snapshot = " + local + ".ToArray();");
+            w.Line("global::System.Array.Reverse(snapshot);");
+            w.Line("int count = snapshot.Length;");
+            w.Line("bool pooled = false;");
+        }
+    }
+
+    /// <summary>Writes the complete bag snapshot with locks released before element formatting.</summary>
     /// <param name="w">The generated source writer.</param>
     /// <param name="set">The available formatter capabilities.</param>
     /// <param name="bag">The closed bag type.</param>
@@ -17,14 +34,7 @@ internal static class ConcurrentBagOwnerFile
     /// <param name="pooledSnapshot">Whether Core exposes the checked snapshot lease.</param>
     internal static void WriteJsonSnapshot(CodeWriter w, SharedFormatterSet set, string bag, string scalar, string owner, bool pooledSnapshot)
     {
-        if (pooledSnapshot)
-            w.Line("var snapshot = global::LuminPack.Code.LuminPackCollectionAccess.RentConcurrentBagSnapshot(value, out int count, out bool pooled);");
-        else
-        {
-            w.Line("var snapshot = value.ToArray();");
-            w.Line("int count = snapshot.Length;");
-            w.Line("bool pooled = false;");
-        }
+        AcquireSnapshot(w, "value", pooledSnapshot);
         w.Line("try");
         w.Open();
         w.Line("if (count != 0)");
@@ -143,18 +153,11 @@ internal static class ConcurrentBagOwnerFile
                     w.Blank();
                     if (set.FindFormatter(bag)?.Supports("BagRawWrite") == true)
                     {
-                        w.Line("if (global::LuminPack.Code.LuminPackCollectionAccess.TryWriteConcurrentBagRaw(ref operationState, value))");
+                        w.Line("if (global::LuminPack.Code.LuminPackCollectionAccess.TryWriteConcurrentBagRawInAddOrder(ref operationState, value))");
                         w.Line("    goto operationComplete_RootWrite;");
                     }
                     w.Blank();
-                    if (set.FindFormatter(bag)?.Supports("BagSnapshot") == true)
-                        w.Line("var snapshot = global::LuminPack.Code.LuminPackCollectionAccess.RentConcurrentBagSnapshot(value, out int count, out bool pooled);");
-                    else
-                    {
-                        w.Line("var snapshot = value.ToArray();");
-                        w.Line("int count = snapshot.Length;");
-                        w.Line("bool pooled = false;");
-                    }
+                    AcquireSnapshot(w, "value", set.FindFormatter(bag)?.Supports("BagSnapshot") == true);
                     w.Line("try");
                     w.Open();
                     w.Line("global::System.ReadOnlySpan<" + scalar + "> items = new global::System.ReadOnlySpan<" + scalar +

@@ -25,12 +25,34 @@ public static partial class LuminPackCollectionAccess
     /// <param name="pooled">Whether the caller returns the array to the shared pool.</param>
     /// <returns>The complete snapshot in public ToArray order.</returns>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public static T[] RentConcurrentBagSnapshot<T>(ConcurrentBag<T> bag, out int count, out bool pooled)
+    public static T[] RentConcurrentBagSnapshot<T>(ConcurrentBag<T> bag, out int count, out bool pooled) =>
+        RentBag(bag, out count, out pooled, addOrder: false);
+
+    /// <summary>Copies one frozen bag snapshot into a native shared-pool lease before invoking any formatter.</summary>
+    /// <typeparam name="T">The stored element type.</typeparam>
+    /// <param name="bag">The source bag.</param>
+    /// <param name="count">The exact snapshot count.</param>
+    /// <param name="pooled">Whether the caller returns the array to the shared pool.</param>
+    /// <returns>The complete snapshot in reverse ToArray order for sequential Add calls.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static T[] RentConcurrentBagInAddOrder<T>(ConcurrentBag<T> bag, out int count, out bool pooled) =>
+        RentBag(bag, out count, out pooled, addOrder: true);
+
+    /// <summary>Captures either public enumeration order or the reverse order used to rebuild a bag.</summary>
+    /// <typeparam name="T">The stored element type.</typeparam>
+    /// <param name="bag">The source bag.</param>
+    /// <param name="count">The size of the valid snapshot prefix.</param>
+    /// <param name="pooled">Whether the caller returns the snapshot to the shared pool.</param>
+    /// <param name="addOrder">Whether to arrange items for a sequence of Add calls.</param>
+    /// <returns>The completed snapshot.</returns>
+    private static T[] RentBag<T>(ConcurrentBag<T> bag, out int count, out bool pooled, bool addOrder)
     {
         pooled = false;
         if (!ConcurrentBagStorage<T>.Available)
         {
             T[] fallback = bag.ToArray();
+            if (addOrder)
+                Array.Reverse(fallback);
             count = fallback.Length;
             return fallback;
         }
@@ -41,23 +63,35 @@ public static partial class LuminPackCollectionAccess
         T[] result = ArrayPool<T>.Shared.Rent(count);
         try
         {
-            int index = 0;
+            // Queue links run newest to oldest. Fill from the end to invert both the
+            // queue order and the order within each queue without reversing elements.
+            int written = 0;
             for (object? queue = frozen.Head; queue is not null; queue = LuminFieldLayout.Field<object?>(queue, ConcurrentBagStorage<T>.Next))
             {
                 T[] items = LuminFieldLayout.Field<T[]>(queue, ConcurrentBagStorage<T>.Array);
                 int size = QueueCount<T>(queue), mask = LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.Mask);
                 int head = LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.HeadIndex);
-                if (size >= ConcurrentBagSegmentCopyMinimumCount &&
+                int index = addOrder ? count - written - size : written;
+                written += size;
+                if ((addOrder || size >= ConcurrentBagSegmentCopyMinimumCount) &&
                     TryGetBagSegments(items, size, mask, head, out var first, out var second))
                 {
                     Span<T> target = result.AsSpan(index, size);
-                    CopyBagSegmentReverse(second, target);
-                    CopyBagSegmentReverse(first, target.Slice(second.Length));
-                    index += size;
+                    if (addOrder)
+                    {
+                        first.CopyTo(target);
+                        if (!second.IsEmpty)
+                            second.CopyTo(target.Slice(first.Length));
+                    }
+                    else
+                    {
+                        CopyBagSegmentReverse(second, target);
+                        CopyBagSegmentReverse(first, target.Slice(second.Length));
+                    }
                     continue;
                 }
-                for (int offset = size - 1; offset >= 0; offset--)
-                    result[index++] = items[unchecked(head + offset) & mask];
+                for (int offset = 0; offset < size; offset++)
+                    result[addOrder ? index + offset : index + size - 1 - offset] = items[unchecked(head + offset) & mask];
             }
             pooled = true;
             return result;
@@ -80,38 +114,141 @@ public static partial class LuminPackCollectionAccess
     {
         if (!ConcurrentBagStorage<T>.Available)
             return false;
+        WriteFrozenBag(ref writer, bag, addOrder: false);
+        return true;
+    }
+
+    /// <summary>Writes callback-free raw bag elements directly into reserved output while holding the original snapshot freeze.</summary>
+    /// <typeparam name="T">The raw unmanaged storage contract selected by the generator.</typeparam>
+    /// <param name="writer">The destination state.</param>
+    /// <param name="bag">The non-null source bag.</param>
+    /// <returns>Whether the validated layout wrote the entire bag in sequential Add order.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool TryWriteConcurrentBagRawInAddOrder<T>(ref LuminPackWriter writer, ConcurrentBag<T> bag) where T : unmanaged
+    {
+        if (!ConcurrentBagStorage<T>.Available)
+            return false;
+#if NET10_0_OR_GREATER
+        if (ConcurrentBagSizing<T>.Available && bag.GetType() == typeof(ConcurrentBag<T>) &&
+            TryWriteSingleBag(ref writer, bag))
+            return true;
+#endif
+        WriteFrozenBag(ref writer, bag, addOrder: true);
+        return true;
+    }
+
+    /// <summary>Writes a complete snapshot of any number of frozen, possibly wrapped queues.</summary>
+    /// <typeparam name="T">The callback-free raw element type.</typeparam>
+    /// <param name="writer">The destination state.</param>
+    /// <param name="bag">The source with a recognized queue layout.</param>
+    /// <param name="addOrder">Whether to arrange items for a sequence of Add calls.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void WriteFrozenBag<T>(ref LuminPackWriter writer, ConcurrentBag<T> bag, bool addOrder) where T : unmanaged
+    {
         using var frozen = new FrozenBag<T>(bag);
         int width = Unsafe.SizeOf<T>(), bytes = checked(frozen.Count * width);
         writer.EnsureAdditionalCapacity(checked(bytes + 4));
         writer.WriteCollectionHeader(frozen.Count);
-        ref byte destination = ref MemoryMarshal.GetReference(writer.Buffer.Slice(writer.Position, bytes));
+        Span<byte> payload = writer.Buffer.Slice(writer.Position, bytes);
+        // Assign each queue its final slice from the end. Each ring contributes at most two forward copies.
         int written = 0;
         for (object? queue = frozen.Head; queue is not null; queue = LuminFieldLayout.Field<object?>(queue, ConcurrentBagStorage<T>.Next))
         {
             T[] items = LuminFieldLayout.Field<T[]>(queue, ConcurrentBagStorage<T>.Array);
             int size = QueueCount<T>(queue), mask = LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.Mask);
             int head = LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.HeadIndex);
-            if (size >= ConcurrentBagSegmentCopyMinimumCount &&
+            int length = size * width;
+            Span<byte> target = payload.Slice(addOrder ? bytes - written - length : written, length);
+            written += length;
+            if ((addOrder || size >= ConcurrentBagSegmentCopyMinimumCount) &&
                 TryGetBagSegments(items, size, mask, head, out var first, out var second))
             {
-                ref byte target = ref Unsafe.Add(ref destination, (nint)(uint)written);
-                if (!second.IsEmpty)
-                    WriteBagSegmentReverse(second, ref target);
-                WriteBagSegmentReverse(first, ref Unsafe.Add(ref target, (nint)(uint)(second.Length * width)));
-                written += size * width;
+                if (addOrder)
+                {
+                    MemoryMarshal.AsBytes(first).CopyTo(target);
+                    if (!second.IsEmpty)
+                        MemoryMarshal.AsBytes(second).CopyTo(target.Slice(first.Length * width));
+                }
+                else
+                {
+                    ref byte destination = ref MemoryMarshal.GetReference(target);
+                    if (!second.IsEmpty)
+                        WriteBagSegmentReverse(second, ref destination);
+                    WriteBagSegmentReverse(first, ref Unsafe.Add(ref destination, second.Length * width));
+                }
                 continue;
             }
-            for (int offset = size - 1; offset >= 0; offset--)
+            for (int offset = 0; offset < size; offset++)
             {
                 ref T item = ref items[unchecked(head + offset) & mask];
-                LuminPackMarshal.CopyBlockUnaligned(ref Unsafe.Add(ref destination, (nint)(uint)written), ref Unsafe.As<T, byte>(ref item), (uint)width);
-                written += width;
+                LuminPackMarshal.CopyBlockUnaligned(ref target[(addOrder ? offset : size - 1 - offset) * width], ref Unsafe.As<T, byte>(ref item), (uint)width);
             }
         }
         writer.Advance(bytes);
         writer.CheckBuffer();
-        return true;
     }
+
+#if NET10_0_OR_GREATER
+    /// <summary>Writes a single contiguous local queue under the same global and queue freeze.</summary>
+    /// <typeparam name="T">The callback-free raw element type.</typeparam>
+    /// <param name="writer">The destination state, unchanged on a declined layout.</param>
+    /// <param name="bag">The exact bag on a verified runtime.</param>
+    /// <returns>Whether the full snapshot was written.</returns>
+    private static bool TryWriteSingleBag<T>(ref LuminPackWriter writer, ConcurrentBag<T> bag) where T : unmanaged
+    {
+        object gate = LuminFieldLayout.Field<object>(bag, ConcurrentBagStorage<T>.Gate);
+        lock (gate)
+        {
+            object? queue = LuminFieldLayout.Field<object?>(bag, ConcurrentBagStorage<T>.Queues);
+            if (queue is null)
+            {
+                writer.EnsureAdditionalCapacity(sizeof(int));
+                writer.WriteCollectionHeader(0);
+                writer.CheckBuffer();
+                return true;
+            }
+            if (LuminFieldLayout.Field<object?>(queue, ConcurrentBagStorage<T>.Next) is not null)
+                return false;
+
+            ref bool frozen = ref LuminFieldLayout.Field<bool>(queue, ConcurrentBagStorage<T>.Frozen);
+            Monitor.Enter(queue, ref frozen);
+            try
+            {
+                // Only this queue's owner can start a local operation outside the monitor.
+                // A foreign owner needs the same store/load fence as the general freeze.
+                if (LuminFieldLayout.Field<int>(queue, ConcurrentBagSizing<T>.OwnerThread) != Environment.CurrentManagedThreadId)
+                    Interlocked.MemoryBarrier();
+                if (Volatile.Read(ref LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.Operation)) != 0)
+                    return false;
+
+                T[] items = LuminFieldLayout.Field<T[]>(queue, ConcurrentBagStorage<T>.Array);
+                int mask = LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.Mask);
+                int head = LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.HeadIndex) & mask;
+                int count = QueueCount<T>(queue);
+                if (mask != items.Length - 1 || (items.Length & mask) != 0 || (uint)count > (uint)(items.Length - head))
+                    return false;
+
+                int bytes = checked(count * Unsafe.SizeOf<T>() + sizeof(int));
+                writer.EnsureAdditionalCapacity(bytes);
+                Unsafe.WriteUnaligned(ref writer.Cursor, count);
+                if (count != 0)
+                {
+                    ref byte source = ref Unsafe.As<T, byte>(ref items[head]);
+                    LuminPackMarshal.CopyCollectionPayload(ref Unsafe.Add(ref writer.Cursor, sizeof(int)), ref source, (uint)(bytes - sizeof(int)));
+                }
+                writer.Advance(bytes);
+                writer.CheckBuffer();
+                return true;
+            }
+            finally
+            {
+                Volatile.Write(ref frozen, false);
+                Monitor.Exit(queue);
+            }
+        }
+    }
+#endif
 
     /// <summary>Proves the frozen ring's active elements occupy at most two contiguous spans.</summary>
     /// <typeparam name="T">The stored element type.</typeparam>
@@ -265,6 +402,7 @@ public static partial class LuminPackCollectionAccess
     /// <typeparam name="T">The closed queue layout.</typeparam>
     /// <param name="queue">A frozen work queue.</param>
     /// <returns>The actual element count.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int QueueCount<T>(object queue) => checked(LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.AddTake) - LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.Steal));
 
     /// <summary>Owns the original global and local freeze locks until a complete snapshot is captured.</summary>

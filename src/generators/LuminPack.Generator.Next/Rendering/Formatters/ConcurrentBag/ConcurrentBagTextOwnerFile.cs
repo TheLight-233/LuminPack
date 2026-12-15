@@ -4,8 +4,8 @@ using LuminPack.SourceGenerator.Next.Rendering.Emitters;
 namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 
 /// <summary>Renders the shared owner of one closed <c>ConcurrentBag&lt;string&gt;</c>.</summary>
-/// <remarks>The write counts the enumeration of the bag as it writes each string; the read creates the bag or clears the reused one
-/// and adds each string read into a pooled block.</remarks>
+/// <remarks>Writes freeze one snapshot in sequential Add order before any callbacks. Reads create or clear the bag
+/// and then add the elements decoded into a pooled block.</remarks>
 internal static class ConcurrentBagTextOwnerFile
 {
     private static readonly EnumerableOwnerSpec Spec = new EnumerableOwnerSpec(Write, Read, "value.Add(item);", jsonCount: false,
@@ -21,13 +21,7 @@ internal static class ConcurrentBagTextOwnerFile
 
     /// <summary>Handles write for <c>ConcurrentBagTextOwnerFile</c>.</summary>
     /// <param name="c">The case or formatter context in scope.</param>
-    private static void Write(EnumerableOwnerContext c)
-    {
-        if (c.Forwarded)
-            c.BagSnapshotWrite("value");
-        else
-            c.CountedWrite("value");
-    }
+    private static void Write(EnumerableOwnerContext c) => c.BagSnapshotWrite("value");
 
     /// <summary>Handles read for <c>ConcurrentBagTextOwnerFile</c>.</summary>
     /// <param name="c">The case or formatter context in scope.</param>

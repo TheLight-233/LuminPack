@@ -60,6 +60,11 @@ try
         SerializerImmutableListWriteRegression.RunFrozen(references);
         return 0;
     }
+    if (args is ["--verify-bag-order"])
+    {
+        SerializerBagOrderRegression.Run(references);
+        return 0;
+    }
     if (args is ["--verify-queue-observation"])
     {
         SerializerQueueObservationRegression.Run(references);
@@ -536,6 +541,7 @@ try
     SerializerImmutableQueueConstructionRegression.Run(references);
     SerializerImmutableQueueConstructionRegression.RunLists(references);
     SerializerImmutableListWriteRegression.RunFrozen(references);
+    SerializerBagOrderRegression.Run(references);
     SerializerQueueObservationRegression.Run(references);
     SerializerImmutableListWriteRegression.RunConcurrent(references);
     SerializerImmutableQueueConstructionRegression.RunBuilders(references);

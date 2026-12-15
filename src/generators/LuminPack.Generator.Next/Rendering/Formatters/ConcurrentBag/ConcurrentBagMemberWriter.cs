@@ -8,8 +8,7 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 /// <summary>Owns the family's inline record write and its cursor publication boundaries.</summary>
 internal static class ConcurrentBagMemberWriter
 {
-    /// <summary>Expands a concurrent-bag member's shared write body in place: the null collection header, the validated raw
-    /// fast path, then one frozen snapshot.</summary>
+    /// <summary>Writes a bag member in Add order when the referenced runtime has no snapshot helpers.</summary>
     /// <param name="body">The body lines.</param>
     /// <param name="member">The concurrent-bag member.</param>
     /// <param name="owner">The expression holding the record being written.</param>
@@ -31,21 +30,10 @@ internal static class ConcurrentBagMemberWriter
         body.Add("writer.Advance(4);");
         body.Add("goto " + exit + ";");
         body.Add("}");
-        body.Add("if (global::LuminPack.Code.LuminPackCollectionAccess.TryWriteConcurrentBagRaw(ref writer, " + local + "))");
-        body.Add("    goto " + exit + ";");
-        body.Add("var snapshot = global::LuminPack.Code.LuminPackCollectionAccess.RentConcurrentBagSnapshot(" + local +
-            ", out int count, out bool pooled);");
-        body.Add("try");
-        body.Add("{");
-        body.Add("global::System.ReadOnlySpan<" + member.Scalar + "> items = new global::System.ReadOnlySpan<" + member.Scalar +
-            ">(snapshot, 0, count);");
-        body.Add("writer.Write<" + member.Scalar + ">(items, items.Length);");
-        body.Add("}");
-        body.Add("finally");
-        body.Add("{");
-        body.Add("if (pooled)");
-        body.Add("    global::System.Buffers.ArrayPool<" + member.Scalar + ">.Shared.Return(snapshot, false);");
-        body.Add("}");
+        string snapshot = BinaryEmitter.RoleName(names, "snapshot");
+        body.Add("var " + snapshot + " = " + local + ".ToArray();");
+        body.Add("global::System.Array.Reverse(" + snapshot + ");");
+        body.Add("writer.Write<" + member.Scalar + ">(" + snapshot + ", " + snapshot + ".Length);");
         body.Add(exit + ":");
         body.Add("\t;");
         body.Add("}");

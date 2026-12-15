@@ -7,10 +7,10 @@ using Xunit;
 
 namespace LuminPackUnitTest;
 
-/// <summary>Checks both destinations of a frozen bag snapshot at every vector boundary.</summary>
+/// <summary>Checks both destinations of a frozen bag snapshot across copy boundaries.</summary>
 public sealed class ConcurrentBagSnapshotTest
 {
-    /// <summary>Compares full lanes, partial lanes and unusual widths with the public snapshot.</summary>
+    /// <summary>Checks forward copies of common and unusual element widths against reverse snapshot order.</summary>
     [Fact]
     public void SnapshotPreservesElementBytesAndWriteBounds()
     {
@@ -22,7 +22,70 @@ public sealed class ConcurrentBagSnapshotTest
         Check<Triple>();
     }
 
-    /// <summary>Exposes every byte offset within a 512-bit group, including the scalar cutoff.</summary>
+    /// <summary>Wraps several independent queues by stealing from each owner before its next push.</summary>
+    [Fact]
+    public void WrappedQueuesRebuildThePublicSnapshot()
+    {
+        var bag = new ConcurrentBag<int>();
+        for (int owner = 0; owner < 3; owner++)
+        {
+            int start = owner * 100;
+            using var pushed = new ManualResetEventSlim();
+            using var taken = new ManualResetEventSlim();
+            var worker = new Thread(() =>
+            {
+                for (int i = 0; i < 24; i++)
+                    bag.Add(start + i);
+                pushed.Set();
+                taken.Wait();
+                for (int i = 24; i < 41; i++)
+                    bag.Add(start + i);
+            }) { IsBackground = true };
+            worker.Start();
+            try
+            {
+                Assert.True(pushed.Wait(TimeSpan.FromSeconds(10)));
+                for (int i = 0; i < 17; i++)
+                {
+                    Assert.True(bag.TryTake(out int item));
+                    Assert.Equal(start + i, item);
+                }
+            }
+            finally
+            {
+                taken.Set();
+                Assert.True(worker.Join(TimeSpan.FromSeconds(10)));
+            }
+        }
+
+        int[] snapshot = bag.ToArray();
+        Assert.Equal(72, snapshot.Length);
+        int[] lease = LuminPackCollectionAccess.RentConcurrentBagInAddOrder(bag, out int count, out bool pooled);
+        try
+        {
+            Assert.Equal(snapshot.Length, count);
+            var rebuilt = new ConcurrentBag<int>();
+            for (int i = 0; i < count; i++)
+                rebuilt.Add(lease[i]);
+            Assert.Equal(snapshot, rebuilt.ToArray());
+
+            Span<byte> window = new byte[(count + 1) * sizeof(int)];
+            var writer = new LuminPackWriter(ref window);
+            if (LuminPackCollectionAccess.TryWriteConcurrentBagRawInAddOrder(ref writer, bag))
+            {
+                Assert.Equal(window.Length, writer.Position);
+                Assert.Equal(count, BitConverter.ToInt32(window));
+                Assert.True(window.Slice(sizeof(int)).SequenceEqual(MemoryMarshal.AsBytes(lease.AsSpan(0, count))));
+            }
+        }
+        finally
+        {
+            if (pooled)
+                ArrayPool<int>.Shared.Return(lease);
+        }
+    }
+
+    /// <summary>Varies the payload length across small, full and partial vector groups.</summary>
     /// <typeparam name="T">An unmanaged value whose entire representation is meaningful.</typeparam>
     private static void Check<T>() where T : unmanaged
     {
@@ -34,8 +97,9 @@ public sealed class ConcurrentBagSnapshotTest
             if (length != 0)
                 bag.Add(items[length - 1]);
             T[] expected = bag.ToArray();
+            Array.Reverse(expected);
             ReadOnlySpan<byte> payload = MemoryMarshal.AsBytes(expected.AsSpan());
-            T[] lease = LuminPackCollectionAccess.RentConcurrentBagSnapshot(bag, out int count, out bool pooled);
+            T[] lease = LuminPackCollectionAccess.RentConcurrentBagInAddOrder(bag, out int count, out bool pooled);
             try
             {
                 Assert.Equal(length, count);
@@ -52,7 +116,7 @@ public sealed class ConcurrentBagSnapshotTest
             storage.AsSpan().Fill(0xA5);
             Span<byte> window = storage.AsSpan(3, sizeof(int) + payload.Length);
             var writer = new LuminPackWriter(ref window);
-            if (LuminPackCollectionAccess.TryWriteConcurrentBagRaw(ref writer, bag))
+            if (LuminPackCollectionAccess.TryWriteConcurrentBagRawInAddOrder(ref writer, bag))
             {
                 Assert.Equal(window.Length, writer.Position);
                 Assert.Equal(length, BitConverter.ToInt32(window));

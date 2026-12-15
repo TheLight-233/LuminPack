@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Text;
 using System.Runtime.CompilerServices;
 using LuminPack;
@@ -257,6 +258,7 @@ internal static partial class WireFixtures
         File.WriteAllBytes(Path.Combine(directory, "dictionary-string.json"), JsonDictionaryBytes());
         File.WriteAllText(Path.Combine(directory, "references.json"), ReferenceJson());
         File.WriteAllText(Path.Combine(directory, "union-hash.json"), LuminPackSerializer.SerializeJson<Choice>(new Selected { Value = 123 }));
+        WriteBagFixtures(directory);
         WriteVersionFixtures(directory);
         WriteRecursivePackedFixture(directory);
 #endif
@@ -277,6 +279,7 @@ internal static partial class WireFixtures
     internal static void Verify(string directory)
     {
 #if LUMINPACK_NEXT_WIRE
+        VerifyBagFixtures(directory);
         VerifyJsonDictionary(directory);
         VerifyReferenceJson(directory);
         Check(LuminPackSerializer.DeserializeJson<Choice, LuminPackUtf8LengthOptions>(
@@ -319,6 +322,38 @@ internal static partial class WireFixtures
     }
 
 #if LUMINPACK_NEXT_WIRE
+    /// <summary>Retains the binary and UTF-8 Add order of one local queue, including a duplicate.</summary>
+    /// <param name="directory">The destination fixture directory.</param>
+    private static void WriteBagFixtures(string directory)
+    {
+        var bag = new ConcurrentBag<int>(new[] { 0, 1, -2, 1, 999 });
+        File.WriteAllBytes(Path.Combine(directory, "concurrent-bag.bin"),
+            LuminPackSerializer.Serialize<ConcurrentBag<int>, LuminPackUtf8LengthOptions>(bag));
+        var json = new System.Buffers.ArrayBufferWriter<byte>();
+        LuminPackSerializer.SerializeJson<ConcurrentBag<int>, LuminPackUtf8LengthOptions>(bag, json);
+        File.WriteAllBytes(Path.Combine(directory, "concurrent-bag.json"), json.WrittenSpan.ToArray());
+    }
+
+    /// <summary>Checks that both fixtures reconstruct the original local take order.</summary>
+    /// <param name="directory">The retained fixture directory.</param>
+    private static void VerifyBagFixtures(string directory)
+    {
+        ConcurrentBag<int> binary = null!;
+        LuminPackSerializer.Deserialize<ConcurrentBag<int>, LuminPackUtf8LengthOptions>(
+            File.ReadAllBytes(Path.Combine(directory, "concurrent-bag.bin")), ref binary);
+        var json = new ConcurrentBag<int> { 13 };
+        var retained = json;
+        LuminPackSerializer.DeserializeJson<ConcurrentBag<int>, LuminPackUtf8LengthOptions>(
+            File.ReadAllBytes(Path.Combine(directory, "concurrent-bag.json")), ref json);
+        Check(ReferenceEquals(retained, json), "concurrent-bag.json reuse");
+        foreach (int expected in new[] { 999, 1, -2, 1, 0 })
+        {
+            Check(binary.TryTake(out int value) && value == expected, "concurrent-bag.bin take order");
+            Check(json.TryTake(out int item) && item == expected, "concurrent-bag.json take order");
+        }
+        Check(binary.IsEmpty && json.IsEmpty, "concurrent-bag count");
+    }
+
     /// <summary>Writes the string-key fixture directly into the UTF-8 destination.</summary>
     /// <returns>The exact property names, escapes and values emitted by the generated formatter.</returns>
     private static byte[] JsonDictionaryBytes()

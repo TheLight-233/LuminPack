@@ -380,7 +380,8 @@ public class CollectionFastPathTest
             Assert.Equal(strings.ToArray(), global::LuminPackUnitTest.ConcreteReads.Read<ConcurrentStack<string?>>(LuminPackSerializer.Serialize(strings), static (global::System.ReadOnlySpan<byte> concreteReadInput, ref ConcurrentStack<string?> concreteReadTarget) => LuminPackSerializer.Deserialize(concreteReadInput, ref concreteReadTarget))!.ToArray());
 
             var bag = new ConcurrentBag<int>(ints);
-            Assert.Equal(ints.OrderBy(i => i), global::LuminPackUnitTest.ConcreteReads.Read<ConcurrentBag<int>>(LuminPackSerializer.Serialize(bag), static (global::System.ReadOnlySpan<byte> concreteReadInput, ref ConcurrentBag<int> concreteReadTarget) => LuminPackSerializer.Deserialize(concreteReadInput, ref concreteReadTarget))!.OrderBy(i => i));
+            Assert.Equal(LuminPackSerializer.Serialize(ints.ToArray()), LuminPackSerializer.Serialize(bag));
+            Assert.Equal(bag.ToArray(), global::LuminPackUnitTest.ConcreteReads.Read<ConcurrentBag<int>>(LuminPackSerializer.Serialize(bag), static (global::System.ReadOnlySpan<byte> concreteReadInput, ref ConcurrentBag<int> concreteReadTarget) => LuminPackSerializer.Deserialize(concreteReadInput, ref concreteReadTarget))!.ToArray());
 
             var blocking = new BlockingCollection<int>();
             foreach (int value in ints) blocking.Add(value);
@@ -403,7 +404,6 @@ public class CollectionFastPathTest
         var source = new ConcurrentBag<string?>(Enumerable.Range(0, count).Select(index =>
             index % 8 == 0 ? null : $"item-{index:D6}"));
         string?[] expected = source.ToArray();
-        Array.Reverse(expected);
         byte[] payload = LuminPackSerializer.Serialize(source);
         ConcurrentBag<string?>? target = null;
         Assert.Equal(payload.Length, LuminPackSerializer.Deserialize(payload.AsSpan(), ref target));

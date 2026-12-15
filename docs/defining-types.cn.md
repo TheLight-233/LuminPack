@@ -125,6 +125,8 @@ public sealed partial class SmallRecord
 | Immutable 与 Frozen | `ImmutableArray`、`ImmutableList`、`ImmutableQueue`、`ImmutableStack`、`ImmutableDictionary`、`ImmutableHashSet`、`ImmutableSortedDictionary`、`ImmutableSortedSet`、`ReadOnlyCollectionBuilder`、`FrozenDictionary`、`FrozenSet`（.NET 8+） |
 | 接口 | `IEnumerable<T>`、`ICollection<T>`、`IReadOnlyCollection<T>`、`IList<T>`、`IReadOnlyList<T>`、`ISet<T>`、`IReadOnlySet<T>`、`IDictionary<K,V>`、`IReadOnlyDictionary<K,V>`、`ILookup<K,V>`、`IGrouping<K,V>` 以及 `IImmutable*` 接口 |
 
+对于具体的 `ConcurrentBag<T>`，Next 按一次 `ToArray()` 快照的逆序写入二进制和 JSON。在同一线程依次加入 `0`、`1`、`2` 时，JSON 为 `[0,1,2]`。在 .NET 上，读取时按顺序加入元素即可重建原快照。多个生产者没有全局插入顺序。通过可枚举接口序列化时遵循相应接口的遍历顺序。
+
 引擎和 UI 的值类型（Unity、MonoGame、WPF、Avalonia、MAUI、SkiaSharp、System.Drawing、ASP.NET Core）由 [README](README.cn.md#-平台扩展包) 中列出的可选平台包提供。
 
 JSON 中的 `Index` 使用有符号整数。从起点计算的索引直接使用其数值，从末尾计算的索引使用其数值的按位取反，因此 `^0` 表示为 `-1`。`Range` 使用包含两个索引的数组，顺序为起点、终点。

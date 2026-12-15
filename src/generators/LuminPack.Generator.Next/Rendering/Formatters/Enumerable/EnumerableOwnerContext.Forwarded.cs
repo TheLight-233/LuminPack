@@ -412,15 +412,7 @@ internal sealed partial class EnumerableOwnerContext
     /// <param name = "local">The local used by this operation.</param>
     internal void BagSnapshotWrite(string local)
     {
-        if (Supports("BagSnapshot"))
-            W.Line("var snapshot = global::LuminPack.Code.LuminPackCollectionAccess.RentConcurrentBagSnapshot(" + local + ", out int count, out bool pooled);");
-        else
-        {
-            W.Line("var snapshot = " + local + ".ToArray();");
-            W.Line("int count = snapshot.Length;");
-            W.Line("bool pooled = false;");
-        }
-
+        ConcurrentBagOwnerFile.AcquireSnapshot(W, local, Supports("BagSnapshot"));
         W.Line("try");
         W.Open();
         if (Text && Supports("WriteCheckedStringSpan"))
@@ -435,7 +427,18 @@ internal sealed partial class EnumerableOwnerContext
             W.Line("else");
             W.Open();
         }
-        WriteSpan("new global::System.ReadOnlySpan<" + Scalar + ">(snapshot, 0, count)");
+        if (Forwarded)
+            WriteSpan("new global::System.ReadOnlySpan<" + Scalar + ">(snapshot, 0, count)");
+        else
+        {
+            W.Line("operationState.EnsureAdditionalCapacity(4);");
+            W.Line("operationState.WriteCollectionHeader(count);");
+            W.Line("for (int index = 0; index < count; index++)");
+            W.Open();
+            WriteCountedElement("snapshot[index]");
+            W.Close();
+            W.Line("operationState.CheckBuffer();");
+        }
         if (Text && Supports("WriteCheckedStringSpan"))
             W.Close();
         W.Close();

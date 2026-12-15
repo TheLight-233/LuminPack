@@ -604,6 +604,7 @@ internal static class EnumerableOwnerTemplate
         string minimum = context.ContiguousLayout ? "0" :
             element != null && !(element.NativeNullableElement || context.Contiguous && element.RawCollection) ? FormatterElementEmitter.Minimum(element) :
             element == null && text ? "1" : memory + ".SizeOf<" + scalar + ">()";
+        bool concurrentBag = sequence.StartsWith("global::System.Collections.Concurrent.ConcurrentBag<", StringComparison.Ordinal);
         bool concurrentStack = sequence.StartsWith("global::System.Collections.Concurrent.ConcurrentStack<", StringComparison.Ordinal);
 
         return FormatterOwnerFile.Render(w, operations, "internal static partial class " + roots, "internal static partial class " + owner,
@@ -864,9 +865,9 @@ internal static class EnumerableOwnerTemplate
                         w.Close();
                     }
                     w.Blank();
-                    if (context.Supports("BagSnapshot"))
+                    if (concurrentBag)
                     {
-                        ConcurrentBagOwnerFile.WriteJsonSnapshot(w, set, sequence, scalar, elementOwner, pooledSnapshot: true);
+                        ConcurrentBagOwnerFile.WriteJsonSnapshot(w, set, sequence, scalar, elementOwner, context.Supports("BagSnapshot"));
                         w.Line("writer.WriteArrayEnd<TLuminProfile>();");
                         w.Close();
                         w.Blank();
