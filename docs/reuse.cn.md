@@ -38,7 +38,7 @@ LuminPackSerializer.Deserialize(nextPayload, ref target);   // 仍然是同一�
 | `ConcurrentStack<string>` | 内置配置可在二进制和 JSON 读取时从原栈顶部开始复用匹配的字符串。每次重新填充都创建新节点。 |
 | 元素为字符串或对象的二进制 `Queue<T>` 和 `Stack<T>` | 使用 Next 时，已有元素作为复用种子：未变化的字符串和已有对象原位读取，并复用后备数组。读取失败时集合为空。 |
 | `Memory<T>`、`ArraySegment<T>` | 长度相同时复用数组存储，保留 offset 和 count。 |
-| 二进制 `ReadOnlyMemory<string>` 和 `ReadOnlySequence<string>` | 在现代 .NET 上使用内置 UTF-16 长度配置时，如果原数组切片长度相同且首个字符串匹配，Next 可以复用内容相同的字符串引用。每个结果都有独立的后备数组。 |
+| `ReadOnlyMemory<string>` 和 `ReadOnlySequence<string>` | 在现代 .NET 上，内置二进制和 JSON 字符串读取器可以从等长数组切片复用匹配的字符串。先检查前 1 至 16 项，全部匹配时再尝试复用后续字符串。每次读取的结果都有独立的后备数组。 |
 | 标量或字符串的 Immutable 集合 | 传入内容完全相同时保留。 |
 | 含字符串的不可变字典 | 内置二进制配置可以逐项检查键值对，保留使用默认比较器且内容相同的字典。另一侧可以是字符串、字符或整数。有序字符串键需在当前区域性下保持顺序。 |
 | 不可变 JSON 字典 | 可信内置配置可以保留完全匹配的字典，范围为 16 至 4096 项，键和值限字符串、字符或整数。重复键以最后一个值为准。 |

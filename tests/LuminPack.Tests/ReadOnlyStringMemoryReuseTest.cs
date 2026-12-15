@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
 using System.Buffers;
+using System.Collections.Immutable;
 using System.IO;
 using System.Text;
 using LuminPack;
@@ -52,7 +53,7 @@ public sealed class ReadOnlyStringMemoryReuseTest
         Assert.Same(second, target.FirstSpan[1]);
     }
 
-    /// <summary>Reuses matching UTF-16 JSON strings in a new read-only backing with one changed element.</summary>
+    /// <summary>Reuses matching JSON strings in a new read-only backing with one changed element.</summary>
     /// <param name="utf8">Whether the JSON document uses UTF-8.</param>
     [Theory]
     [InlineData(true)]
@@ -83,23 +84,61 @@ public sealed class ReadOnlyStringMemoryReuseTest
         Assert.Equal(document.Length, sequenceBytes);
         Assert.Equal("previous", backing[3]);
         backing[1] = backing[2] = backing[3] = "overwritten";
-        if (utf8)
-        {
-            Assert.NotSame(first, memory.Span[0]);
-            Assert.NotSame(second, memory.Span[1]);
-            Assert.NotSame(first, sequence.FirstSpan[0]);
-            Assert.NotSame(second, sequence.FirstSpan[1]);
-        }
-        else
-        {
-            Assert.Same(first, memory.Span[0]);
-            Assert.Same(second, memory.Span[1]);
-            Assert.Same(first, sequence.FirstSpan[0]);
-            Assert.Same(second, sequence.FirstSpan[1]);
-        }
+        Assert.Same(first, memory.Span[0]);
+        Assert.Same(second, memory.Span[1]);
+        Assert.Same(first, sequence.FirstSpan[0]);
+        Assert.Same(second, sequence.FirstSpan[1]);
 
         Assert.Equal(new string?[] { first, second, "replacement" }, memory.ToArray());
         Assert.Equal(new string?[] { first, second, "replacement" }, sequence.FirstSpan.ToArray());
+    }
+
+    /// <summary>Checks detached slices and immutable array identity on both sides of the text prefix.</summary>
+    [Fact]
+    public void BinaryProfilesValidateTheWholePrefixBeforeSeedingTheSuffix()
+    {
+        Check<LuminPackUtf8LengthOptions>();
+        Check<LuminPackUtf8TokenOptions>();
+        Check<LuminPackUtf16TokenOptions>();
+        Check<LuminPackUtf8VarIntOptions>();
+        Check<LuminPackUtf16VarIntOptions>();
+
+        static void Check<TOptions>() where TOptions : struct, ILuminPackOptions
+        {
+            string[] source = Enumerable.Range(0, 33).Select(i => "slot-" + i + "-\u65e5").ToArray();
+            string[] backing = ["before", .. source, "after"];
+            ReadOnlyMemory<string> memory = backing.AsMemory(1, source.Length);
+            var sequence = new ReadOnlySequence<string>(backing, 1, source.Length);
+            var immutable = ImmutableArray.CreateRange(source);
+            var previous = immutable;
+            byte[] bytes = LuminPackSerializer.Serialize<string[], TOptions>(source);
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize<ReadOnlyMemory<string>, TOptions>(bytes, ref memory));
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize<ReadOnlySequence<string>, TOptions>(bytes, ref sequence));
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize<ImmutableArray<string>, TOptions>(bytes, ref immutable));
+            Assert.True(immutable.Equals(previous));
+            Array.Fill(backing, "changed");
+            for (int index = 0; index < source.Length; index++)
+            {
+                Assert.Same(source[index], memory.Span[index]);
+                Assert.Same(source[index], sequence.FirstSpan[index]);
+            }
+            foreach (int changed in new[] { 1, 15, 16, 32 })
+            {
+                source[changed] += "-new";
+                bytes = LuminPackSerializer.Serialize<string[], TOptions>(source);
+                var last = memory;
+                Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize<ReadOnlyMemory<string>, TOptions>(
+                    bytes.AsSpan(0, bytes.Length - 1), ref memory));
+                Assert.True(memory.Equals(last));
+                LuminPackSerializer.Deserialize<ReadOnlyMemory<string>, TOptions>(bytes, ref memory);
+                LuminPackSerializer.Deserialize<ReadOnlySequence<string>, TOptions>(bytes, ref sequence);
+                LuminPackSerializer.Deserialize<ImmutableArray<string>, TOptions>(bytes, ref immutable);
+                Assert.Equal(source, memory.ToArray());
+                Assert.Equal(source, sequence.FirstSpan.ToArray());
+                Assert.Equal(source, immutable.ToArray());
+                Assert.NotEqual(immutable[changed], previous[changed]);
+            }
+        }
     }
 
     /// <summary>Enforces the enclosing string quota even when a prior value is available.</summary>

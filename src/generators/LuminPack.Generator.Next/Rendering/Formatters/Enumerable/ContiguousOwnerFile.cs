@@ -467,6 +467,18 @@ internal static class ContiguousOwnerFile
             Publish(w);
         }
 
+        void ReadSeededString(CodeWriter w, bool json, string target, string seed)
+        {
+            if (json)
+            {
+                w.Line("string? " + target + " = " + seed + ";");
+                w.Line("reader.Read<TLuminProfile>();");
+                w.Line(FormatterElementEmitter.Owner(set, element) + ".Read<TLuminProfile>(ref reader, ref " + target + ");");
+            }
+            else
+                w.Line("string? " + target + " = reader.Read<TLuminProfile>(" + seed + ");");
+        }
+
         void ReadImmutableStrings(CodeWriter w, bool json)
         {
             // Equal immutable strings can keep the original storage. A replacement is never published until
@@ -480,6 +492,11 @@ internal static class ContiguousOwnerFile
             {
                 w.Line("    (" + profile + " == typeof(" + options + "LuminPackUtf16LengthOptions) ||");
                 w.Line("     " + profile + " == typeof(" + options + "LuminPackDefaultOptions) ||");
+                w.Line("     " + profile + " == typeof(" + options + "LuminPackUtf8LengthOptions) ||");
+                w.Line("     " + profile + " == typeof(" + options + "LuminPackUtf8TokenOptions) ||");
+                w.Line("     " + profile + " == typeof(" + options + "LuminPackUtf16TokenOptions) ||");
+                w.Line("     " + profile + " == typeof(" + options + "LuminPackUtf8VarIntOptions) ||");
+                w.Line("     " + profile + " == typeof(" + options + "LuminPackUtf16VarIntOptions) ||");
                 w.Line("     " + profile + " == typeof(" + options + "LuminPackFixedOptions<" + options + "LuminPackUtf16LengthOptions>) ||");
                 w.Line("     " + profile + " == typeof(" + options + "LuminPackFixedOptions<" + options + "LuminPackDefaultOptions>)))");
             }
@@ -489,14 +506,7 @@ internal static class ContiguousOwnerFile
             w.Line("for (int i = 0; i < length; i++)");
             w.Open();
             w.Line("string? previous = prior[i];");
-            w.Line("string? decoded = previous;");
-            if (json)
-            {
-                w.Line("reader.Read<TLuminProfile>();");
-                w.Line(FormatterElementEmitter.Owner(set, element) + ".Read<TLuminProfile>(ref reader, ref decoded);");
-            }
-            else
-                w.Line("reader.Read<TLuminProfile>(ref decoded);");
+            ReadSeededString(w, json, "decoded", "previous");
             w.Line("if (global::System.Object.ReferenceEquals(decoded, previous)) continue;");
             w.Line("changed ??= prior.ToArray();");
             w.Line("changed[i] = decoded!;");
@@ -517,20 +527,20 @@ internal static class ContiguousOwnerFile
         {
             // A checked first read cheaply rejects changing inputs before populating the remaining fresh slots.
             const string options = "global::LuminPack.Option.";
-            const string profile = "typeof(TLuminProfile)";
-            if (json)
+            const string test = "typeof(TLuminProfile) == typeof(global::LuminPack.Option.";
+            w.Line("bool probe = " + test + "LuminPackUtf8LengthOptions) || " + test + "LuminPackUtf8TokenOptions)" + (json ? ";" : " ||"));
+            if (!json)
             {
-                // Comparing the UTF-8 suffix with prior strings slows reads when those strings change.
-                w.Line("if (length != 0 && (" + profile + " == typeof(" + options + "LuminPackUtf16LengthOptions) ||");
-                w.Line("    " + profile + " == typeof(" + options + "LuminPackDefaultOptions) ||");
-                w.Line("    " + profile + " == typeof(" + options + "LuminPackUtf16TokenOptions)) &&");
+                w.Line("    " + test + "LuminPackUtf16TokenOptions) || " + test + "LuminPackUtf8VarIntOptions) ||");
+                w.Line("    " + test + "LuminPackUtf16VarIntOptions);");
             }
+            w.Line("if (length != 0 && (probe || " + test + "LuminPackUtf16LengthOptions) || " + test + "LuminPackDefaultOptions) ||");
+            if (json)
+                w.Line("    " + test + "LuminPackUtf16TokenOptions)) &&");
             else
             {
-                w.Line("if (length != 0 && (" + profile + " == typeof(" + options + "LuminPackUtf16LengthOptions) ||");
-                w.Line("    " + profile + " == typeof(" + options + "LuminPackDefaultOptions) ||");
-                w.Line("    " + profile + " == typeof(" + options + "LuminPackFixedOptions<" + options + "LuminPackUtf16LengthOptions>) ||");
-                w.Line("    " + profile + " == typeof(" + options + "LuminPackFixedOptions<" + options + "LuminPackDefaultOptions>)) &&");
+                w.Line("    " + test + "LuminPackFixedOptions<" + options + "LuminPackUtf16LengthOptions>) ||");
+                w.Line("    " + test + "LuminPackFixedOptions<" + options + "LuminPackDefaultOptions>)) &&");
             }
             if (shape == ContiguousShape.ReadOnlyMemory)
             {
@@ -545,20 +555,23 @@ internal static class ContiguousOwnerFile
             }
             w.Open();
             w.Line("string? firstPrevious = previous.Array![previous.Offset];");
-            w.Line("string? firstValue = firstPrevious;");
-            if (json)
-            {
-                w.Line("reader.Read<TLuminProfile>();");
-                w.Line(FormatterElementEmitter.Owner(set, element) + ".Read<TLuminProfile>(ref reader, ref firstValue);");
-            }
-            else
-                w.Line("reader.Read<TLuminProfile>(ref firstValue);");
+            ReadSeededString(w, json, "firstValue", "firstPrevious");
             w.Line("items[0] = firstValue!;");
-            w.Line("items = items.Slice(1);");
-            w.Line("if (global::System.Object.ReferenceEquals(firstValue, firstPrevious) && length > 1)");
-            w.Indented(() => w.Line("new global::System.ReadOnlySpan<string>(previous.Array, previous.Offset + 1, length - 1).CopyTo(items);"));
+            w.Line("int consumed = 1;");
+            w.Line("bool matched = global::System.Object.ReferenceEquals(firstValue, firstPrevious);");
+            // A common first item alone can make comparison of a changing UTF-8 suffix expensive.
+            w.Line("while (probe && matched && consumed < length && consumed < 16)");
+            w.Open();
+            w.Line("string? old = previous.Array![previous.Offset + consumed];");
+            ReadSeededString(w, json, "decoded", "old");
+            w.Line("items[consumed++] = decoded!;");
+            w.Line("matched = global::System.Object.ReferenceEquals(decoded, old);");
+            w.Close();
+            w.Line("items = items.Slice(consumed);");
+            w.Line("if (matched && consumed < length)");
+            w.Indented(() => w.Line("new global::System.ReadOnlySpan<string>(previous.Array, previous.Offset + consumed, length - consumed).CopyTo(items);"));
             if (json)
-                w.Line("length--;");
+                w.Line("length -= consumed;");
             w.Close();
         }
 

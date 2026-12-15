@@ -38,7 +38,7 @@ What is kept:
 | `ConcurrentStack<string>` | Built-in profiles can reuse matching strings from the top of the previous stack in binary and JSON. Each refill builds fresh nodes. |
 | Binary `Queue<T>` and `Stack<T>` of strings or objects | With Next, the existing items become seeds: unchanged strings and existing objects are read in place and the backing array is reused. A failed read leaves the collection empty. |
 | `Memory<T>`, `ArraySegment<T>` | Reuse array-backed storage of the same length, keeping offset and count. |
-| Binary `ReadOnlyMemory<string>` and `ReadOnlySequence<string>` | With a built-in UTF-16 length profile on modern .NET, Next can reuse matching string references from a same-length array slice when the first string matches. Each result has its own backing array. |
+| `ReadOnlyMemory<string>` and `ReadOnlySequence<string>` | On modern .NET, built-in binary and JSON string readers can reuse matching strings from an equal-length array slice. They check a prefix of one to 16 items before seeding the rest. Each result owns its backing array. |
 | Immutable sets of scalars or strings | Kept when the incoming contents are identical. |
 | Immutable dictionaries containing strings | Built-in binary profiles can retain a matching default-comparer map after checking each pair. Pair a string with another string, a character or an integer. Sorted string keys must remain ordered under the current culture. |
 | Immutable JSON dictionaries | Trusted built-in profiles may retain a matching map of 16 to 4,096 entries with string, character or integral keys and values. The last value for a repeated key wins. |
