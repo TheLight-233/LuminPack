@@ -412,7 +412,7 @@ namespace LuminPack.Core
             else
             {
                 matches = token ? MatchesUtf16Token(payload, current)
-                    : payload.SequenceEqual(MemoryMarshal.AsBytes(current.AsSpan()));
+                    : LuminPackMarshal.MemoryCompare(payload, MemoryMarshal.AsBytes(current.AsSpan()));
             }
 
             if (matches)
@@ -428,7 +428,7 @@ namespace LuminPack.Core
         [MethodImpl(LuminPackJit.Optimized)]
         private static bool MatchesUtf16Token(ReadOnlySpan<byte> payload, string current)
         {
-            if (!payload.SequenceEqual(MemoryMarshal.AsBytes(current.AsSpan())))
+            if (!LuminPackMarshal.MemoryCompare(payload, MemoryMarshal.AsBytes(current.AsSpan())))
                 return false;
             for (int i = 0; i < current.Length; i++)
             {

@@ -3,6 +3,9 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+#if NET8_0_OR_GREATER
+using System.Runtime.Intrinsics;
+#endif
 using LuminPack.Attribute;
 using LuminPack.Core;
 
@@ -1027,10 +1030,55 @@ public static partial class LuminPackMarshal
     /// <summary>
     /// Compares complete byte spans without pinning their storage.
     /// </summary>
-    /// <param name="a">The a used by this operation.</param>
-    /// <param name="b">The b used by this operation.</param>
-    /// <returns>Whether the requested condition or operation succeeded.</returns>
-    public static bool MemoryCompare(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b) => a.SequenceEqual(b);
+    /// <param name="a">The first byte range.</param>
+    /// <param name="b">The second byte range.</param>
+    /// <returns>Whether the two ranges have identical lengths and bytes.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool MemoryCompare(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b)
+    {
+#if NET8_0_OR_GREATER
+        if (IntPtr.Size == 8 && Vector256.IsHardwareAccelerated && !Vector512.IsHardwareAccelerated && a.Length >= 256)
+            return a.Length == b.Length && EqualBlocks(ref MemoryMarshal.GetReference(a), ref MemoryMarshal.GetReference(b), (nuint)a.Length);
+#endif
+        return a.SequenceEqual(b);
+    }
+
+#if NET8_0_OR_GREATER
+    /// <summary>Compares bounded 128-byte groups, including an overlapping final group for an incomplete tail.</summary>
+    /// <param name="a">The first input.</param>
+    /// <param name="b">The second input.</param>
+    /// <param name="length">The shared validated byte count, at least 256.</param>
+    /// <returns>Whether every byte matches.</returns>
+    private static bool EqualBlocks(ref byte a, ref byte b, nuint length)
+    {
+        if (Unsafe.AreSame(ref a, ref b))
+            return true;
+        nuint last = length - 128;
+        nuint i = 0;
+        do
+        {
+            if (!EqualBlock(ref a, ref b, i))
+                return false;
+            i += 128;
+        } while (i < last);
+        return EqualBlock(ref a, ref b, last);
+    }
+
+    /// <summary>Compares one complete group with a single combined equality test.</summary>
+    /// <param name="a">The first input.</param>
+    /// <param name="b">The second input.</param>
+    /// <param name="i">The start of this group in both inputs.</param>
+    /// <returns>Whether the group matches.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool EqualBlock(ref byte a, ref byte b, nuint i)
+    {
+        var x0 = Vector256.LoadUnsafe(ref a, i) ^ Vector256.LoadUnsafe(ref b, i);
+        var x1 = Vector256.LoadUnsafe(ref a, i + 32) ^ Vector256.LoadUnsafe(ref b, i + 32);
+        var x2 = Vector256.LoadUnsafe(ref a, i + 64) ^ Vector256.LoadUnsafe(ref b, i + 64);
+        var x3 = Vector256.LoadUnsafe(ref a, i + 96) ^ Vector256.LoadUnsafe(ref b, i + 96);
+        return ((x0 | x1) | (x2 | x3)) == Vector256<byte>.Zero;
+    }
+#endif
 
     /// <summary>Creates span from the supplied input.</summary>
     /// <param name="reference">The reference used by this operation.</param>

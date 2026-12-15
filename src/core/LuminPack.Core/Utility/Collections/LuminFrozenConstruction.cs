@@ -178,7 +178,7 @@ public static partial class LuminFrozenConstruction
             var existing = value;
             if (!input.IsEmpty && existing is not null && RawSetCertificate<T>.Last is { } previous &&
                 previous.TryGetTarget(out var known) && ReferenceEquals(known, existing) &&
-                input.SequenceEqual(MemoryMarshal.AsBytes(existing.Items.AsSpan())))
+                LuminPackMarshal.MemoryCompare(input, MemoryMarshal.AsBytes(existing.Items.AsSpan())))
             {
                 reader.Advance(bytes);
                 return;
@@ -192,7 +192,7 @@ public static partial class LuminFrozenConstruction
             var result = builder.ToFrozenSet();
             value = result;
             if (!input.IsEmpty && ReferenceEquals(result.Comparer, EqualityComparer<T>.Default) &&
-                input.SequenceEqual(MemoryMarshal.AsBytes(result.Items.AsSpan())))
+                LuminPackMarshal.MemoryCompare(input, MemoryMarshal.AsBytes(result.Items.AsSpan())))
                 RawSetCertificate<T>.Remember(result);
         }
         finally

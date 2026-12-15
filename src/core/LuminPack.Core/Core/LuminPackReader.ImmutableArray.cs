@@ -42,7 +42,7 @@ public ref partial struct LuminPackReader
 
         ref byte payload = ref Unsafe.Add(ref input, sizeof(int));
         if (!current.IsDefault && current.Length == count &&
-            MemoryMarshal.CreateReadOnlySpan(ref payload, bytes).SequenceEqual(MemoryMarshal.AsBytes(current.AsSpan())))
+            LuminPackMarshal.MemoryCompare(MemoryMarshal.CreateReadOnlySpan(ref payload, bytes), MemoryMarshal.AsBytes(current.AsSpan())))
         {
             AdvanceValidated(recordBytes);
             return current;

@@ -11,6 +11,34 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public unsafe class MarshalCopyBlockTest
 {
+    /// <summary>Checks every changed byte across unaligned comparison groups including overlapping tails.</summary>
+    [Fact]
+    public void ByteComparisonStaysInsideBothRanges()
+    {
+        var random = new Random(827);
+        var a = new byte[32768 + 57];
+        var b = new byte[32768 + 57];
+        random.NextBytes(a);
+        foreach (int length in Enumerable.Range(0, 514).Concat(new[] { 767, 768, 769, 1000, 4097, 32768 }))
+        {
+            int offset = 1 + length % 31;
+            var first = a.AsSpan(3, length);
+            var second = b.AsSpan(offset, length);
+            first.CopyTo(second);
+            b[offset - 1] = (byte)~a[2];
+            b[offset + length] = (byte)~a[length + 3];
+            Assert.True(LuminPackMarshal.MemoryCompare(first, second));
+            Assert.True(LuminPackMarshal.MemoryCompare(first, first));
+            Assert.False(LuminPackMarshal.MemoryCompare(first, b.AsSpan(offset, length + 1)));
+            for (int i = 0; i < length; i++)
+            {
+                second[i] ^= (byte)(1 << (i & 7));
+                Assert.False(LuminPackMarshal.MemoryCompare(first, second));
+                second[i] ^= (byte)(1 << (i & 7));
+            }
+        }
+    }
+
     /// <summary>Checks standard XXH3 outputs across all short/long boundaries and unaligned input slices.</summary>
     [Fact]
     public void RefHashKernelsRetainAllLengthBoundaries()

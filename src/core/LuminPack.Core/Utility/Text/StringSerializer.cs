@@ -435,7 +435,7 @@ public static partial class StringSerializer
     internal static bool MatchesUtf16Payload(ref byte source, string text)
     {
         int bytes = text.Length * sizeof(char);
-        return MemoryMarshal.CreateReadOnlySpan(ref source, bytes).SequenceEqual(MemoryMarshal.AsBytes(text.AsSpan()));
+        return LuminPackMarshal.MemoryCompare(MemoryMarshal.CreateReadOnlySpan(ref source, bytes), MemoryMarshal.AsBytes(text.AsSpan()));
     }
 
     /// <summary>Compares a short Unicode payload with one bounded platform decode instead of a scalar loop.</summary>
