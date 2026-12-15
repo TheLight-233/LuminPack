@@ -44,10 +44,76 @@ namespace LuminPack
     {
         static partial void CheckCompleteBinaryInput(int consumed, long length);
 
-        // One weak immutable candidate per closed generated set; every input is still fully decoded.
+        // One weak set candidate per closed type for decoded element comparisons.
         private static class LuminImmutableCandidate<TValue> where TValue : class
         {
             internal static readonly global::System.WeakReference<TValue> Last = new global::System.WeakReference<TValue>(null!);
+        }
+
+        // A single bounded record per thread, shared by all closed immutable scalar readers.
+        private sealed class LuminImmutablePayload
+        {
+            [ThreadStatic] private static LuminImmutablePayload? s_last;
+            private const int Limit = 32 * 1024;
+            private readonly global::System.WeakReference<object> _result = new global::System.WeakReference<object>(null!);
+            private byte[] _bytes = global::System.Array.Empty<byte>();
+            private int _length;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static bool TryRead<T>(ref LuminPackReader reader, object? current, int bytes, out T value) where T : class
+            {
+                var slot = s_last;
+                value = null!;
+                if (slot is null || slot._length != bytes || !slot._result.TryGetTarget(out object? target) ||
+                    target is not T same || (current is not null && !global::System.Object.ReferenceEquals(current, same)) ||
+                    !global::LuminPack.Code.LuminPackMarshal.MemoryCompare(
+                        reader.Buffer.Slice(reader.Position, bytes), slot._bytes.AsSpan(0, bytes)))
+                    return false;
+                reader.Advance(bytes);
+                value = same;
+                return true;
+            }
+
+            // Invalidate before replacing the storage. A failed copy cannot associate old results with new bytes.
+            private static LuminImmutablePayload Prepare(int bytes)
+            {
+                var slot = s_last ??= new LuminImmutablePayload();
+                slot._length = 0;
+                if (slot._bytes.Length < bytes)
+                    slot._bytes = new byte[global::System.Math.Max(bytes, global::System.Math.Min(Limit, slot._bytes.Length * 2))];
+                return slot;
+            }
+
+            internal static void Record<T>(object value, T[] items, int count) where T : unmanaged
+            {
+                if (count < 16 || count > Limit / global::System.Runtime.CompilerServices.Unsafe.SizeOf<T>())
+                    return;
+                var source = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(items.AsSpan(0, count));
+                var slot = Prepare(source.Length);
+                source.CopyTo(slot._bytes);
+                slot._result.SetTarget(value);
+                slot._length = source.Length;
+            }
+
+            // Snapshot the decoded fields, never native padding or an input buffer that may already have changed.
+            internal static void RecordPairs<TKey, TValue>(object value, global::System.Collections.Generic.KeyValuePair<TKey, TValue>[] pairs, int count)
+                where TKey : unmanaged where TValue : unmanaged
+            {
+                int keyWidth = global::System.Runtime.CompilerServices.Unsafe.SizeOf<TKey>();
+                int width = keyWidth + global::System.Runtime.CompilerServices.Unsafe.SizeOf<TValue>();
+                if (count < 16 || count > Limit / width)
+                    return;
+                var slot = Prepare(count * width);
+                ref byte start = ref slot._bytes[0];
+                for (int i = 0; i < count; i++)
+                {
+                    ref byte record = ref global::System.Runtime.CompilerServices.Unsafe.Add(ref start, i * width);
+                    LuminPackWriter.Write(ref record, pairs[i].Key);
+                    LuminPackWriter.Write(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref record, keyWidth), pairs[i].Value);
+                }
+                slot._result.SetTarget(value);
+                slot._length = count * width;
+            }
         }
 
         [ThreadStatic]

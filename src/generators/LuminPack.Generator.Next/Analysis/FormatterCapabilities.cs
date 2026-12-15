@@ -166,6 +166,15 @@ internal static class FormatterCapabilities
             }
             if (concrete == "ImmutableSet")
                 concrete = "ImmutableHashSet";
+            if (modern && !unity && (concrete is "ImmutableList" or "ImmutableQueue" or "ImmutableHashSet" or
+                "ImmutableSortedSet" or "ImmutableDictionary" or "ImmutableSortedDictionary") &&
+                named.TypeArguments.All(argument => CanCompareImmutableBytes(compilation, argument)))
+            {
+                result.Add("ImmutableScalarPayload");
+                if (definition == "System.Collections.Immutable.IImmutableDictionary" &&
+                    FormatterImmutableTraits.HasStagedDictionaryFactory(compilation))
+                    result.Add("ImmutableDictionaryConstruction");
+            }
             if (concrete.StartsWith("Immutable", StringComparison.Ordinal) && FormatterImmutableTraits.Available(compilation, concrete.Substring(9), named.Arity))
                 result.Add("ImmutableBuilder");
             if (concrete is "ImmutableQueue" or "ImmutableList" && FormatterRuntimeTraits.CanCreateImmutableSequenceFromSpan(compilation, concrete))
@@ -558,7 +567,8 @@ internal static class FormatterCapabilities
             FormatterConcurrentTraits.HasCapturedRawPairTransfer(compilation, interleave: false))
             result.Add("PackedTreeRawPairs");
         if (definition is "System.Collections.Generic.Dictionary" or "System.Collections.Generic.SortedDictionary" or
-            "System.Collections.Immutable.ImmutableDictionary" or "System.Collections.Immutable.ImmutableSortedDictionary" &&
+            "System.Collections.Immutable.ImmutableDictionary" or "System.Collections.Immutable.ImmutableSortedDictionary" or
+            "System.Collections.Immutable.IImmutableDictionary" &&
             modern && !unity && named.TypeArguments.All(argument => argument.IsUnmanagedType && argument.SpecialType != SpecialType.System_Boolean) &&
             FormatterConcurrentTraits.HasCapturedRawPairTransfer(compilation, interleave: false, read: true))
             result.Add("ReadPackedRawPairs");
@@ -695,6 +705,16 @@ internal static class FormatterCapabilities
     /// <param name = "type">The declared type or its source-ready spelling.</param>
     /// <returns>Whether the requested contract or capability is available.</returns>
     private static bool CallbackFree(ITypeSymbol type) => type is INamedTypeSymbol { IsValueType: true, IsGenericType: false } && (type.TypeKind == TypeKind.Enum || type.IsUnmanagedType && (type.SpecialType != SpecialType.None || Rendering.Formatters.FrameworkScalarBody.Contains(type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))));
+
+    /// <summary>Excludes user callbacks, nonraw fields and scalars with separate input domain checks.</summary>
+    /// <param name="compilation">The consuming compilation.</param>
+    /// <param name="type">A collection element, key or value.</param>
+    /// <returns>Whether byte identity proves the complete framework scalar value.</returns>
+    private static bool CanCompareImmutableBytes(Compilation compilation, ITypeSymbol type) =>
+        type.IsUnmanagedType && type.TypeKind != TypeKind.Enum &&
+        SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.GetSpecialType(SpecialType.System_Object).ContainingAssembly) &&
+        (RawCallbackFreeSetElement(type) || type.SpecialType is SpecialType.System_Decimal or SpecialType.System_DateTime ||
+            SymbolEqualityComparer.Default.Equals(type, compilation.GetTypeByMetadataName("System.Guid")));
 
     // These element moves preserve every wire byte and the default hash cannot invoke application code.
     // Boolean retains canonical validation. The caller separately selects the raw wire representation.

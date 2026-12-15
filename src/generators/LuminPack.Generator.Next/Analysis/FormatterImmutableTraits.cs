@@ -231,6 +231,25 @@ internal static class FormatterImmutableTraits
                 SymbolEqualityComparer.Default.Equals(method.Parameters[2].Type, set.Construct(method.TypeParameters[0])));
     }
 
+    /// <summary>Checks the exact staged hash dictionary factory before sharing a concrete reader with an interface.</summary>
+    /// <param name="compilation">The consuming compilation.</param>
+    /// <returns>Whether the two-parameter factory accepts a pair array and its live count.</returns>
+    internal static bool HasStagedDictionaryFactory(Compilation compilation)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Utility.LuminTreeStorage");
+        var result = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableDictionary`2");
+        var pair = compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2");
+        return owner is { DeclaredAccessibility: Accessibility.Public, IsStatic: true } && result != null && pair != null &&
+            owner.GetMembers("CreateImmutableDictionary").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 2, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
+                method.Parameters.Length == 2 && method.Parameters.All(parameter => parameter.RefKind == RefKind.None) &&
+                method.TypeParameters.All(Unconstrained) && !method.TypeParameters[1].HasNotNullConstraint &&
+                method.Parameters[0].Type is IArrayTypeSymbol { IsSZArray: true } array &&
+                SymbolEqualityComparer.Default.Equals(array.ElementType, pair.Construct(method.TypeParameters[0], method.TypeParameters[1])) &&
+                method.Parameters[1].Type.SpecialType == SpecialType.System_Int32 &&
+                SymbolEqualityComparer.Default.Equals(method.ReturnType, result.Construct(method.TypeParameters[0], method.TypeParameters[1])));
+    }
+
     // A nullable annotation such as 'notnull' does not change the storage constraints of the tree parameters.
     /// <summary>Handles unconstrained for <c>FormatterImmutableTraits</c>.</summary>
     /// <param name="parameter">The parameter supplied to <c>Unconstrained</c>.</param>

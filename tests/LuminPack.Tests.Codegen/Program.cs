@@ -60,6 +60,11 @@ try
         SerializerImmutableListWriteRegression.RunFrozen(references);
         return 0;
     }
+    if (args is ["--verify-immutable-payload"])
+    {
+        SerializerImmutablePayloadRegression.Run(references);
+        return 0;
+    }
     if (args is ["--verify-bag-order"])
     {
         SerializerBagOrderRegression.Run(references);

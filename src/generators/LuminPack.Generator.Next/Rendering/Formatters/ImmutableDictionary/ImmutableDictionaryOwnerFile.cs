@@ -28,6 +28,27 @@ internal static class ImmutableDictionaryOwnerFile
         ImmutableBuilderLifetime.End(c.W, "Dictionary", c.Supports("ImmutableBuilder"), "staged");
     }
 
+    /// <summary>Shares checked raw pair reads and immutable construction across concrete and interface declarations.</summary>
+    /// <param name="c">The closed dictionary owner.</param>
+    /// <param name="sorted">Whether to construct a sorted dictionary.</param>
+    internal static void ReadScalarPairs(PairedDictionaryContext c, bool sorted)
+    {
+        var w = c.W;
+        string family = sorted ? "ImmutableSortedDictionary" : "ImmutableDictionary";
+        string concrete = "global::System.Collections.Immutable." + family + "<" + c.Key + ", " + c.Value + ">";
+        w.Line("if (LuminImmutablePayload.TryRead<" + concrete + ">(ref operationState, value, checked(length * (" +
+            c.Memory + ".SizeOf<" + c.Key + ">() + " + c.Memory + ".SizeOf<" + c.Value + ">())), out var same))");
+        w.Open();
+        w.Line("value = same;");
+        w.Line("goto operationComplete_RootRead;");
+        w.Close();
+        c.ReadPairs(() =>
+        {
+            w.Line("value = global::LuminPack.Utility.LuminTreeStorage.Create" + family + "(pairs, length);");
+            w.Line("LuminImmutablePayload.RecordPairs(value, pairs, length);");
+        }, knownNonEmpty: true);
+    }
+
     /// <summary>Handles read for <c>ImmutableDictionaryOwnerFile</c>.</summary>
     /// <param name="c">The case or formatter context in scope.</param>
     private static void Read(PairedDictionaryContext c)
@@ -39,6 +60,11 @@ internal static class ImmutableDictionaryOwnerFile
         w.Line("goto operationComplete_RootRead;");
         w.Close();
         w.Blank();
+        if (c.RawPairReadStorage && c.Supports("ImmutableScalarPayload"))
+        {
+            ReadScalarPairs(c, sorted: false);
+            return;
+        }
         bool seedKeys = c.Key == "string" && c.Supports("SeedImmutableStringKeys");
         c.ReadPairs(() => w.Line("value = global::LuminPack.Utility.LuminTreeStorage.CreateImmutableDictionary(pairs, length);"),
             knownNonEmpty: c.UsesRawOrStringEntries, readInt32Value: seedKeys, seedStringKeys: seedKeys);

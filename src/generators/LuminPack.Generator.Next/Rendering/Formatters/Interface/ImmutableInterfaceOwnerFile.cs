@@ -337,6 +337,23 @@ internal static class ImmutableInterfaceOwnerFile
         }
     }
 
+    /// <summary>Emits the complete payload comparison shared by raw immutable sequence owners.</summary>
+    /// <param name="w">The generated writer.</param>
+    /// <param name="target">The actual immutable type published by this reader.</param>
+    /// <param name="memory">The alias for Unsafe.</param>
+    /// <param name="scalar">The checked raw element type.</param>
+    /// <param name="isolated">Whether the reader must publish its local state on a hit.</param>
+    internal static void TryReadPayload(CodeWriter w, string target, string memory, string scalar, bool isolated = false)
+    {
+        string reader = isolated ? "operationState" : "reader";
+        w.Line("if (LuminImmutablePayload.TryRead<" + target + ">(ref " + reader + ", value, checked(length * " +
+            memory + ".SizeOf<" + scalar + ">()), out var same))");
+        w.Open();
+        w.Line("value = same;");
+        w.Line(isolated ? "goto operationComplete_RootRead;" : "return;");
+        w.Close();
+    }
+
     /// <summary>Handles read for <c>ImmutableInterfaceOwnerFile</c>.</summary>
     /// <param name="c">The case or formatter context in scope.</param>
     /// <param name="build">The action used to process build.</param>
@@ -363,6 +380,11 @@ internal static class ImmutableInterfaceOwnerFile
         bool buildHashTree = c.Supports("BuildBinaryImmutableHashSet");
         bool buildFrameworkInterface = c.Sequence.StartsWith(Namespace + "IImmutableSet<", System.StringComparison.Ordinal) &&
             c.Supports("BuildFrameworkImmutableHashSet");
+        string family = Concrete(c);
+        bool remember = c.RawTreeElements && c.Supports("ImmutableScalarPayload") &&
+            (family is "ImmutableList" or "ImmutableQueue" || buildFrameworkInterface);
+        if (remember)
+            TryReadPayload(w, Namespace + family + "<" + c.Scalar + ">", c.Memory, c.Scalar, isolated: true);
         if (buildHashTree || buildFrameworkInterface)
         {
             w.Line("if (length == 1)");
@@ -374,12 +396,15 @@ internal static class ImmutableInterfaceOwnerFile
             w.Close();
             if (buildFrameworkInterface)
             {
-                c.PooledRead(() => w.Line("value = global::LuminPack.Utility.LuminTreeStorage.CreateFrameworkImmutableHashSet(pooled, length);"),
-                    rawBlock: c.RawTreeElements);
+                c.PooledRead(() =>
+                {
+                    w.Line("value = global::LuminPack.Utility.LuminTreeStorage.CreateFrameworkImmutableHashSet(pooled, length);");
+                    if (remember)
+                        w.Line("LuminImmutablePayload.Record(value, pooled, length);");
+                }, rawBlock: c.RawTreeElements);
                 return;
             }
         }
-        string family = Concrete(c);
         if (family == "ImmutableStack" && c.RawTreeElements)
         {
             w.Line("int width = " + c.Memory + ".SizeOf<" + c.Scalar + ">();");
@@ -397,7 +422,12 @@ internal static class ImmutableInterfaceOwnerFile
             w.Line("value = stack;");
             return;
         }
-        c.PooledRead(() => build(c), rawBlock: family == "ImmutableQueue" && c.RawTreeElements);
+        c.PooledRead(() =>
+        {
+            build(c);
+            if (remember)
+                w.Line("LuminImmutablePayload.Record(value, pooled, length);");
+        }, rawBlock: remember || family == "ImmutableQueue" && c.RawTreeElements);
     }
 
     /// <summary>Reads a concrete string set through the weak candidate cache, as the original read did: the destination or the

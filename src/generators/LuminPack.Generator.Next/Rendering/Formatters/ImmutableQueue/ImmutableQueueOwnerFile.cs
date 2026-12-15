@@ -164,6 +164,9 @@ internal static class ImmutableQueueOwnerFile
                         w.Line("return;");
                         w.Close();
                     }
+                    bool remember = set.FindFormatter(queue)?.Supports("ImmutableScalarPayload") == true;
+                    if (remember)
+                        ImmutableInterfaceOwnerFile.TryReadPayload(w, queue, memory, scalar);
                     w.Line("var pooled = global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Rent(length);");
                     w.Line("try");
                     w.Open();
@@ -176,6 +179,8 @@ internal static class ImmutableQueueOwnerFile
                         "value = " + factory + ".CreateRange(length == pooled.Length ? " +
                         "(global::System.Collections.Generic.IEnumerable<" + scalar + ">)pooled : " +
                         "new global::System.ArraySegment<" + scalar + ">(pooled, 0, length));");
+                    if (remember)
+                        w.Line("LuminImmutablePayload.Record(value, pooled, length);");
                     w.Close();
                     w.Line("finally");
                     w.Open();

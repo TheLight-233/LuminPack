@@ -38,6 +38,11 @@ internal static class ImmutableSortedDictionaryOwnerFile
         w.Line("goto operationComplete_RootRead;");
         w.Close();
         w.Blank();
+        if (c.RawPairReadStorage && c.Supports("ImmutableScalarPayload"))
+        {
+            ImmutableDictionaryOwnerFile.ReadScalarPairs(c, sorted: true);
+            return;
+        }
         c.ReadPairs(() => w.Line("value = global::LuminPack.Utility.LuminTreeStorage.CreateImmutableSortedDictionary(pairs, length);"),
             knownNonEmpty: c.UsesRawOrStringEntries);
     }
