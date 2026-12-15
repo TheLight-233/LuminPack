@@ -99,7 +99,7 @@ public partial class JsonFormattedScalarTest
         }
     }
 
-    /// <summary>Checks writes allocate no text and span reads allocate only their established Version result.</summary>
+    /// <summary>Checks read allocations for fresh and repeated versions and verifies text-free writes.</summary>
     [Fact]
     public void VersionJsonAvoidsIntermediateStrings()
     {
@@ -116,6 +116,29 @@ public partial class JsonFormattedScalarTest
         CheckVersionReadAllocation<LuminPackUtf16LengthOptions>(Encoding.Unicode.GetBytes("\"1.2.3.4\""), expected);
         CheckVersionReadAllocation<LuminPackUtf8LengthOptions>(Encoding.UTF8.GetBytes("\"1.2.3.4\""), expected);
     }
+
+#if LUMINPACK_NEXT_GENERATOR && NET8_0_OR_GREATER && !LUMINPACK_TEST_NETSTANDARD_CORE
+    /// <summary>Checks omitted, escaped, changed and out-of-range components before reusing a prior value.</summary>
+    [Fact]
+    public void VersionReuseRequiresEveryComponent()
+    {
+        foreach (string text in new[] { "1.2", "1.2.0", "1.2.0.0", "001.0002.0003", "2147483647.0.1.2147483647" })
+        {
+            var prior = Version.Parse(text);
+            string json = "\"" + text.Replace(".", "\\u002e", StringComparison.Ordinal) + "\"";
+            var target = prior;
+            LuminPackSerializer.DeserializeJson(json, ref target);
+            Assert.Same(prior, target);
+            LuminPackSerializer.DeserializeJson<Version, LuminPackUtf8TokenOptions>(Encoding.UTF8.GetBytes(json), ref target);
+            Assert.Same(prior, target);
+            Assert.Throws<OverflowException>(() => LuminPackSerializer.DeserializeJson("\"1.2.2147483648\"", ref target));
+            Assert.Same(prior, target);
+            LuminPackSerializer.DeserializeJson("\"1.2.0.1\"", ref target);
+            Assert.NotSame(prior, target);
+            Assert.Equal(new Version(1, 2, 0, 1), target);
+        }
+    }
+#endif
 
     /// <summary>Checks unselected UTF-8 reads avoid token strings for bounded and pooled decoder storage.</summary>
     [Fact]
@@ -206,11 +229,29 @@ public partial class JsonFormattedScalarTest
     /// <typeparam name="TOptions">The compiled document profile.</typeparam>
     private static void CheckVersionReadAllocation<TOptions>(byte[] input, long expected) where TOptions : struct, ILuminPackOptions
     {
-        var target = new Version(9, 8);
-        for (int i = 0; i < 256; i++) LuminPackSerializer.DeserializeJson<Version, TOptions>(input, ref target);
+        Version target = null!;
+        for (int i = 0; i < 256; i++)
+        {
+            target = null!;
+            LuminPackSerializer.DeserializeJson<Version, TOptions>(input, ref target);
+        }
         long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 256; i++) LuminPackSerializer.DeserializeJson<Version, TOptions>(input, ref target);
+        for (int i = 0; i < 256; i++)
+        {
+            target = null!;
+            LuminPackSerializer.DeserializeJson<Version, TOptions>(input, ref target);
+        }
         Assert.Equal(expected, GC.GetAllocatedBytesForCurrentThread() - before);
+#if LUMINPACK_NEXT_GENERATOR && NET8_0_OR_GREATER && !LUMINPACK_TEST_NETSTANDARD_CORE
+        var prior = target;
+        for (int i = 0; i < 256; i++)
+            LuminPackSerializer.DeserializeJson<Version, TOptions>(input, ref target);
+        before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 256; i++)
+            LuminPackSerializer.DeserializeJson<Version, TOptions>(input, ref target);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Same(prior, target);
+#endif
         GC.KeepAlive(target);
     }
 }

@@ -180,6 +180,11 @@ try
         SerializerScalarStorageReuseRegression.Run(references);
         return 0;
     }
+    if (args is ["--verify-bcl-json-runs"])
+    {
+        SerializerBclJsonRunRegression.Run(references);
+        return 0;
+    }
     if (args is ["--verify-integer-array-read"])
     {
         SerializerIntegerArrayReadRegression.Run(references);

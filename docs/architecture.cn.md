@@ -50,7 +50,7 @@ Core 的复用缓存共用 `Utility/Pool/AtomicSlotPool<T>`：可内联的首槽
 
 当实际引用的框架提供 span 版本 `CopyTo` 时，`StringBuilder` 二进制写入直接复制到完整预留的字符区间；旧框架回退仍然保留。JSON 写入在发布输出前取得完整快照，使用有界栈空间或用后归还的池化字符缓冲区。null 和空值不进入快照栈帧。`LuminPackJsonWriter.WriteStringBuilder` 与 `WriteStringBuilder<TOptions>` 提供此操作，不改变 `Write` 对 null 字面量的绑定。对应的 `LuminPackJsonReader.ReadStringBuilder` 重载把解码和构造保留在共享 Runtime 入口中。生成调用依据实际引用的 Runtime API 选择。JSON 读取消费完整且已反转义的 token span。UTF-8 内容通过有界栈空间或用后归还的字符缓冲解码，保留原解码器的替换行为。新建 builder 使用原字符串构造函数的容量，填充完成后才发布；复用 builder 仅在完整解码后清空并追加。池预热后，两种编码均避免中间字符串；池未命中仍可能分配。
 
-`Version` 保留固定二进制记录及两、三、四分量的 JSON 字符串。具名 JSON 操作 `WriteVersion`、`ReadVersion` 及其编译期配置重载不改变 `Write(null)` 的绑定。写入使用有界栈空间：.NET 8 及以上直接格式化为 UTF-8，其他路径格式化为字符。生成的读取代码解析完整 UTF-16 token span；.NET 10 及以上也直接解析 UTF-8 span，旧框架 UTF-8 则通过有界或池化字符 span 解码，再调用 BCL 解析器。现代目标尚未选中 token 的路径同样保留原字符解析器的异常行为，无需创建 token 字符串。格式化与解析位于共享 Runtime 方法中，生成器依据实际 API 选择调用，保留 BCL 验证、新建结果身份和失败发布顺序。
+`Version` 保留固定的二进制记录和含两个、三个或四个分量的 JSON 字符串。`WriteVersion` 使用有界栈空间，在 .NET 8 及以上可直接格式化为 UTF-8。`ReadVersion()` 和 `ReadVersion<TOptions>()` 读取非空令牌时返回新对象。在现代 .NET 上使用内置可信配置时，Next 可以将当前的 `Version` 传给读取器。完整解码字符串后，如果点分十进制各分量都相同，包括省略的生成号和修订号，就可以复用原实例。其他语法、无效分量和不支持的配置沿用框架解析器及原有的编码、验证和发布行为。旧框架 UTF-8 路径使用有界或池化字符缓冲区。生成器根据引用的 Core 方法签名选择调用。
 
 `Type` 写入器将既有程序集限定信息剔除到有界栈空间或可归还的池化字符缓冲区，然后直接编码该字符快照。共享匹配器保留原正则的 Unicode 数字及单词字符类别、版本中的非换行分隔符和 token 分支。二进制继续使用既有 Length/Token/VarInt 和紧凑 Latin-1 表示；JSON 复用普通字符串内容内核。二进制未缩短名称的回退独立成方法，避免普通字符串写入器占用名称处理方法的机器码预算。生成器根据实际 Runtime 元数据同时检查默认及编译配置写入签名，旧资产保留正则替换。类型解析、文化信息实例语义、URI 构造和 Lazy 求值行为保持不变。长名称的池未命中及 BCL 类型解析仍可能分配。
 

@@ -197,6 +197,12 @@ internal static class FormatterBuiltinCapabilities
                 result.Add("CanWriteJsonVersion");
             if (compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader")?.GetMembers("ReadVersion").OfType<IMethodSymbol>().Any(method => !method.IsStatic && method.Arity == 1 && method.DeclaredAccessibility == Accessibility.Public && method.Parameters.Length == 0 && SymbolEqualityComparer.Default.Equals(method.ReturnType, type)) == true)
                 result.Add("CanReadJsonVersion");
+            if (compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader")?.GetMembers("ReadVersion").OfType<IMethodSymbol>()
+                .Any(method => !method.IsStatic && method.Arity == 1 && method.DeclaredAccessibility == Accessibility.Public &&
+                    method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None &&
+                    SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, type) &&
+                    SymbolEqualityComparer.Default.Equals(method.ReturnType, type)) == true)
+                result.Add("CanReuseJsonVersion");
         }
 
         if (display == "global::System.Half" &&

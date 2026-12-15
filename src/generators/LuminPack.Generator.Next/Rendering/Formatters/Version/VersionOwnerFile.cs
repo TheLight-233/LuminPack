@@ -141,6 +141,11 @@ internal static class VersionOwnerFile
     /// <param name="context">The aliases and profile of the owning formatter.</param>
     private static void JsonRead(CodeWriter w, SpecialOwnerContext context)
     {
+        if (context.Supports("CanReuseJsonVersion"))
+        {
+            w.Line("value = reader.ReadVersion<" + context.Profile + ">(value);");
+            return;
+        }
         if (context.Supports("CanReadJsonVersion"))
         {
             w.Line("value = reader.ReadVersion<" + context.Profile + ">();");
