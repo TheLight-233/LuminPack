@@ -344,8 +344,12 @@ internal static class LuminCollectionLayouts
 #endif
     }
 
-    /// <summary>Performs the compiled bit array step.</summary>
-    /// <returns>The result.</returns>
+    /// <summary>Provides the compiled view when the runtime exposes no BitArray metadata.</summary>
+    /// <returns>The backing storage, length and mutation version offsets.</returns>
+#if NET5_0_OR_GREATER
+    // Keep the probe complete when NativeAOT would otherwise retain only some fields.
+    [System.Diagnostics.CodeAnalysis.DynamicDependency(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicFields, typeof(BitArray))]
+#endif
     private static int[] CompiledBitArray()
     {
         var view = new BitArrayMirror();

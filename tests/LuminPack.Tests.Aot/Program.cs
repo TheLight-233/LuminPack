@@ -36,6 +36,7 @@ internal static partial class Program
         CheckStringPaths();
         CheckLayoutPolicies();
         CheckBclJsonShapes();
+        CheckBitArrayStorage();
         CheckExternalInput();
 #if LUMINPACK_TYPE_CAPABILITY_CHECKS
         CheckTypeCapabilities();
@@ -213,6 +214,20 @@ internal static partial class Program
         var empty = new int[0, 3];
         var copy = global::LuminPackUnitTest.ConcreteReads.ReadJson<int[,]>(LuminPackSerializer.SerializeJson(empty), static (string concreteReadInput, ref int[,] concreteReadTarget) => LuminPackSerializer.DeserializeJson(concreteReadInput, ref concreteReadTarget));
         Check(copy.GetLength(0) == 0 && copy.GetLength(1) == 3, "Empty JSON dimensions were lost.");
+    }
+
+    /// <summary>Checks word-rounded bit storage and reuse when the native compiler trims framework metadata.</summary>
+    private static void CheckBitArrayStorage()
+    {
+        var bits = new System.Collections.BitArray(33);
+        bits[0] = bits[32] = true;
+        byte[] bytes = LuminPackSerializer.Serialize(bits);
+        Check(bytes.Length == 3 * sizeof(int), "BitArray storage lost its final word.");
+        var target = new System.Collections.BitArray(33, true);
+        var original = target;
+        LuminPackSerializer.Deserialize(bytes, ref target);
+        Check(ReferenceEquals(original, target) && target.Cast<bool>().SequenceEqual(bits.Cast<bool>()),
+            "BitArray data or reuse changed after publication.");
     }
 
     /// <summary>Exercises the untrusted external boundary without dynamic code or reflection.</summary>
