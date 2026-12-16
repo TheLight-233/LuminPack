@@ -111,3 +111,14 @@ LP_EXPORT int lp_write(const document* value, std::byte* target, size_t capacity
     });
 }
 LP_EXPORT void lp_free(document* value) noexcept { delete value; }
+
+// Generated bindings can consume the complete document without exporting a handle.
+LP_EXPORT int lp_transcode(const std::byte* input, size_t size, int source_encoding,
+                           std::byte* target, size_t capacity, int target_encoding, size_t* written,
+                           char* error, size_t error_capacity) noexcept
+{
+    return guarded(error, error_capacity, [&] {
+        const auto value = read({input, size}, static_cast<format>(source_encoding));
+        *written = write({target, capacity}, value, static_cast<format>(target_encoding)).size();
+    });
+}

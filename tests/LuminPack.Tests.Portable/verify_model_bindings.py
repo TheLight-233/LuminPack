@@ -6,6 +6,20 @@ import subprocess
 from luminpack import Codec, Format
 
 
+def check_conversion(codec, data, source_format, target_format, expected):
+    """Check the native one-call route against the owning document API."""
+    exact = bytearray(len(expected))
+    size = codec._transcode(data, source_format, exact, target_format)
+    if size != len(expected) or exact != expected:
+        raise AssertionError("Native conversion changed the document bytes")
+    for source, target in ((b"", exact), (data, bytearray(len(expected) - 1)), (data, bytearray())):
+        try:
+            codec._transcode(source, source_format, target, target_format)
+        except ValueError:
+            continue
+        raise AssertionError("Native conversion accepted missing input or insufficient space")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", type=Path)
@@ -24,7 +38,8 @@ def main():
             codec = Codec(library) if language == "python" else None
             for index, (fmt, name, suffix) in enumerate(formats):
                 source = args.fixtures / (model + suffix)
-                document = codec.decode(source.read_bytes(), fmt) if codec else None
+                data = source.read_bytes() if codec else None
+                document = codec.decode(data, fmt) if codec else None
                 for target in (index, (index + 1) % len(formats)):
                     target_format, target_name, target_suffix = formats[target]
                     route = "" if index == target else f".from-{index}"
@@ -32,7 +47,9 @@ def main():
                     if document is not None:
                         scratch = bytearray(262144)
                         size = document.encode_into(scratch, target_format)
-                        destination.write_bytes(memoryview(scratch)[:size])
+                        expected = memoryview(scratch)[:size]
+                        check_conversion(codec, data, fmt, target_format, expected)
+                        destination.write_bytes(expected)
                     else:
                         subprocess.run([args.rust_transcode.resolve(), library.resolve(), name, source,
                                         target_name, destination, "262144"], check=True)

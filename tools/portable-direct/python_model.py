@@ -223,14 +223,23 @@ def emit(s):
     fn(
         "def decode_json(codec,bytes data,bytearray binary_scratch,fmt=1)",
         [
-            "doc=codec.decode(data,fmt)",
-            "size=doc.encode_into(binary_scratch)",
+            "convert=getattr(codec,'_transcode',None)",
+            "if convert is None:",
+            "    doc=codec.decode(data,fmt)",
+            "    size=doc.encode_into(binary_scratch)",
+            "else:",
+            "    size=convert(data,fmt,binary_scratch,0)",
             "return decode_binary(bytes(memoryview(binary_scratch)[:size]))",
         ],
     )
     fn(
         "def encode_json_into(codec,value,bytearray output,fmt=1)",
-        ["return codec.decode(encode_binary(value)).encode_into(output,fmt)"],
+        [
+            "data=encode_binary(value)",
+            "convert=getattr(codec,'_transcode',None)",
+            "if convert is None: return codec.decode(data).encode_into(output,fmt)",
+            "return convert(data,0,output,fmt)",
+        ],
     )
     out.extend(["serialize = encode_binary", "deserialize = decode_binary"])
     return "\n\n".join(out) + "\n"

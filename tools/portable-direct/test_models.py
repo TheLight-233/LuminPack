@@ -80,6 +80,29 @@ assert message.decode_binary(wire) == value
 assert message.serialize(value) == wire
 assert message.deserialize(wire) == value
 assert message.decode_binary(bytes([255])) is None
+
+class LegacyCodec:
+    def decode(self, data, fmt=0):
+        self.data, self.fmt = data, fmt
+        return self
+    def encode_into(self, output, fmt=0):
+        assert (self.fmt, fmt) in ((0, 2), (2, 0))
+        output[:len(self.data)] = self.data
+        return len(self.data)
+
+class NativeCodec(LegacyCodec):
+    def decode(self, *args):
+        raise AssertionError("Unexpected document allocation")
+    def _transcode(self, data, source, output, target):
+        assert (source, target) in ((0, 2), (2, 0))
+        output[:len(data)] = data
+        return len(data)
+
+for codec in (LegacyCodec(), NativeCodec()):
+    scratch = bytearray(len(wire) + 10)
+    assert message.encode_json_into(codec, value, scratch, 2) == len(wire)
+    assert scratch[:len(wire)] == wire
+    assert message.decode_json(codec, wire, scratch, 2) == value
 for i in range(len(wire)):
     rejected(message.decode_binary, wire[:i])
 rejected(message.decode_binary, wire + bytes(1))

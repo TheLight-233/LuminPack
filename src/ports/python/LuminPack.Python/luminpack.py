@@ -90,6 +90,32 @@ class Codec:
         lib.lp_write.argtypes = [c.c_void_p, c.c_void_p, c.c_size_t, c.c_int, c.POINTER(c.c_size_t), c.c_char_p, c.c_size_t]
         lib.lp_free.argtypes = [c.c_void_p]
         lib.lp_free.restype = None
+        # Older ABI 1 libraries and custom Codec subclasses keep their document path.
+        if type(self) is Codec and hasattr(lib, "lp_transcode"):
+            lib.lp_transcode.argtypes = [
+                c.c_char_p, c.c_size_t, c.c_int, c.c_void_p, c.c_size_t, c.c_int,
+                c.POINTER(c.c_size_t), c.c_char_p, c.c_size_t,
+            ]
+            lib.lp_transcode.restype = c.c_int
+        else:
+            self._transcode = None
+
+    def _transcode(self, data, source_format, output, target_format):
+        """Keep both buffers alive while the native codec reads and writes one document."""
+        if type(data) is not bytes or type(output) is not bytearray:
+            return self.decode(data, source_format).encode_into(output, target_format)
+        written, error = c.c_size_t(), c.create_string_buffer(256)
+        if output:
+            target = c.c_ubyte.from_buffer(output)
+            capacity = len(output)
+        else:
+            target, capacity = c.c_ubyte(), 0
+        if self._lib.lp_transcode(
+            data, len(data), source_format, c.byref(target),
+            capacity, target_format, c.byref(written), error, len(error),
+        ):
+            raise ValueError(error.value.decode(errors="replace"))
+        return written.value
 
     def decode(self, data: bytes, fmt=Format.BINARY):
         if not isinstance(data, bytes):
