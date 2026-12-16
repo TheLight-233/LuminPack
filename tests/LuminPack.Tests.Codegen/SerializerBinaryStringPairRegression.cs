@@ -66,10 +66,12 @@ internal static class SerializerBinaryStringPairRegression
         if (!pairs.Contains(("A", "B")) || !pairs.Contains(("C", "D")) ||
             pairs.Any(pair => pair != ("A", "B") && pair != ("C", "D") && pair != ("Left", "Right")))
             throw new InvalidOperationException($"Unexpected grouping across roots, list elements, or excluded records: {string.Join(", ", pairs)}");
-        var types = driver.GetRunResult().GeneratedTrees.SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<StructDeclarationSyntax>());
-        if (!types.Any(type => type.Identifier.ValueText.StartsWith("ListOf", StringComparison.Ordinal) &&
-            Regex.IsMatch(type.ToString(), @"\.ReadStringPair<[^>]+>\(ref \w+\.Left, ref \w+\.Right\)")))
-            throw new InvalidOperationException("The concrete list reader did not group its element's consecutive fields.");
+        var methods = driver.GetRunResult().GeneratedTrees.SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>());
+        if (!generated.Contains("ListOfElementFormatter<global::PairItem, global::LuminPack.LuminPackSerializer.PairItemFormatter>", StringComparison.Ordinal) ||
+            !methods.Any(method => method.Identifier.ValueText == "Read" &&
+                method.ParameterList.Parameters.LastOrDefault()?.Type?.ToString() == "global::PairItem?" &&
+                Regex.IsMatch(method.ToString(), @"\.ReadStringPair<[^>]+>\(ref \w+\.Left, ref \w+\.Right\)")))
+            throw new InvalidOperationException("The shared list binding did not retain its element reader's consecutive string pair.");
         Assembly.Load(image.ToArray()).GetType("Cases")!.GetMethod("Verify")!.Invoke(null, null);
     }
 
