@@ -352,6 +352,13 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - uses: actions/setup-dotnet@v4
+        id: setup-sdk
+        continue-on-error: ${{ matrix.rid == 'win-arm64' }}
+        with:
+          dotnet-version: 11.0.x
+      - name: Retry .NET 11 setup after a Windows ARM64 installer failure
+        if: matrix.rid == 'win-arm64' && steps.setup-sdk.outcome == 'failure'
+        uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 11.0.x
       - name: Install native toolchain
