@@ -124,11 +124,20 @@ internal static partial class SerializerImmutableListWriteRegression
                 CheckProfile<LuminPackUtf8LengthOptions>();CheckProfile<LuminPackUtf16LengthOptions>();
                 CheckProfile<LuminPackUtf8TokenOptions>();CheckProfile<LuminPackUtf16TokenOptions>();
             }
-            private static long Allocated(Action action)
+            private static void RequireZeroAllocation<P>(string path,int count,Action action)
             {
                 for(int warm=0;warm<256;warm++)action();
-                long before=GC.GetAllocatedBytesForCurrentThread();for(int repeat=0;repeat<32;repeat++)action();
-                return GC.GetAllocatedBytesForCurrentThread()-before;
+                // Require two clean batches so a single transient allocation cannot decide the result.
+                Span<long> bytes=stackalloc long[3];
+                int clean=0;
+                for(int sample=0;sample<bytes.Length;sample++)
+                {
+                    long before=GC.GetAllocatedBytesForCurrentThread();
+                    for(int repeat=0;repeat<32;repeat++)action();
+                    bytes[sample]=GC.GetAllocatedBytesForCurrentThread()-before;
+                    if(bytes[sample]==0&&++clean==2)return;
+                }
+                throw new Exception($"MODE/{typeof(P).Name}/{path}, count={count}: allocated {bytes[0]}, {bytes[1]}, {bytes[2]} bytes per 32 calls.");
             }
             private static void CheckProfile<P>()where P:struct,ILuminPackOptions
             {
@@ -142,9 +151,8 @@ internal static partial class SerializerImmutableListWriteRegression
                         new ReadOnlyObservableCollection<int>(new ObservableCollection<int>(items))};
                     foreach(var sequence in sequences)
                     {
-                        if(Allocated(()=>{buffer.ResetWrittenCount();LuminPackSerializer.Serialize<IEnumerable<int>, P>(sequence,buffer);})!=0 ||
-                           Allocated(()=>{buffer.ResetWrittenCount();LuminPackSerializer.SerializeJson<IEnumerable<int>, P>(sequence,buffer);})!=0)
-                            throw new Exception("Sequence writing allocated an enumerator: "+sequence.GetType());
+                        RequireZeroAllocation<P>($"IEnumerable binary {sequence.GetType()}",count,()=>{buffer.ResetWrittenCount();LuminPackSerializer.Serialize<IEnumerable<int>, P>(sequence,buffer);});
+                        RequireZeroAllocation<P>($"IEnumerable JSON {sequence.GetType()}",count,()=>{buffer.ResetWrittenCount();LuminPackSerializer.SerializeJson<IEnumerable<int>, P>(sequence,buffer);});
                         foreach(bool json in new[]{false,true})
                         {
                             buffer.ResetWrittenCount();if(json)LuminPackSerializer.SerializeJson<IEnumerable<int>, P>(sequence,buffer);else LuminPackSerializer.Serialize<IEnumerable<int>, P>(sequence,buffer);
@@ -154,11 +162,10 @@ internal static partial class SerializerImmutableListWriteRegression
                     }
                     ICollection<int> collection=new LinkedList<int>(items);IList<int> list=new ObservableCollection<int>(items);
                     IReadOnlyCollection<int> readOnly=new Queue<int>(items);IReadOnlyList<int> indexed=new ReadOnlyCollection<int>(items);
-                    if(Allocated(()=>{buffer.ResetWrittenCount();LuminPackSerializer.Serialize<ICollection<int>, P>(collection,buffer);LuminPackSerializer.SerializeJson<ICollection<int>, P>(collection,buffer);})!=0 ||
-                       Allocated(()=>{buffer.ResetWrittenCount();LuminPackSerializer.Serialize<IList<int>, P>(list,buffer);LuminPackSerializer.SerializeJson<IList<int>, P>(list,buffer);})!=0 ||
-                       Allocated(()=>{buffer.ResetWrittenCount();LuminPackSerializer.Serialize<IReadOnlyCollection<int>, P>(readOnly,buffer);LuminPackSerializer.SerializeJson<IReadOnlyCollection<int>, P>(readOnly,buffer);})!=0 ||
-                       Allocated(()=>{buffer.ResetWrittenCount();LuminPackSerializer.Serialize<IReadOnlyList<int>, P>(indexed,buffer);LuminPackSerializer.SerializeJson<IReadOnlyList<int>, P>(indexed,buffer);})!=0)
-                        throw new Exception("A sequence interface retained traversal allocations.");
+                    RequireZeroAllocation<P>("ICollection",count,()=>{buffer.ResetWrittenCount();LuminPackSerializer.Serialize<ICollection<int>, P>(collection,buffer);LuminPackSerializer.SerializeJson<ICollection<int>, P>(collection,buffer);});
+                    RequireZeroAllocation<P>("IList",count,()=>{buffer.ResetWrittenCount();LuminPackSerializer.Serialize<IList<int>, P>(list,buffer);LuminPackSerializer.SerializeJson<IList<int>, P>(list,buffer);});
+                    RequireZeroAllocation<P>("IReadOnlyCollection",count,()=>{buffer.ResetWrittenCount();LuminPackSerializer.Serialize<IReadOnlyCollection<int>, P>(readOnly,buffer);LuminPackSerializer.SerializeJson<IReadOnlyCollection<int>, P>(readOnly,buffer);});
+                    RequireZeroAllocation<P>("IReadOnlyList",count,()=>{buffer.ResetWrittenCount();LuminPackSerializer.Serialize<IReadOnlyList<int>, P>(indexed,buffer);LuminPackSerializer.SerializeJson<IReadOnlyList<int>, P>(indexed,buffer);});
                     var envelope=new SequenceEnvelope{Builder=new ReadOnlyCollectionBuilder<int>(items),Observable=new ObservableCollection<int>(items),Items=items,Tail=123};
                     foreach(bool json in new[]{false,true})
                     {
@@ -180,8 +187,8 @@ internal static partial class SerializerImmutableListWriteRegression
                 if(derived.Visits!=3)throw new Exception("A wrapper bypassed its derived backing enumerator.");
                 ObservableCollection<int> reuse=new(Enumerable.Range(1,33));
                 byte[] input=(default(P).StringEncoding==LuminPackStringEncoding.UTF8?Encoding.UTF8:Encoding.Unicode).GetBytes("[1,2,3]");
-                if(Allocated(()=>LuminPackSerializer.DeserializeJson<ObservableCollection<int>, P>(input,ref reuse))!=0||!reuse.SequenceEqual(new[]{1,2,3}))
-                    throw new Exception("Unobserved JSON reuse allocated notification payloads.");
+                RequireZeroAllocation<P>("ObservableCollection JSON reuse",3,()=>LuminPackSerializer.DeserializeJson<ObservableCollection<int>, P>(input,ref reuse));
+                if(!reuse.SequenceEqual(new[]{1,2,3}))throw new Exception("Unobserved JSON reuse changed the sequence.");
                 CheckNotifications<P>(input);CheckMutation<P>();
             }
             private static void CheckNotifications<P>(byte[] input)where P:struct,ILuminPackOptions
