@@ -117,9 +117,12 @@ internal static class SerializerRawBufferSliceRegression
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, optimizationLevel: OptimizationLevel.Release, allowUnsafe: true));
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
+        var writerType = output.GetTypeByMetadataName("System.Buffers.IBufferWriter`1")!
+            .Construct(output.GetSpecialType(SpecialType.System_Byte));
         var interceptors = driver.GetRunResult().GeneratedTrees.SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>())
             .Where(method => method.Identifier.ValueText.StartsWith("LuminIntercept_", StringComparison.Ordinal) &&
-                method.ParameterList.Parameters.Any(parameter => parameter.Type?.ToString() == "global::System.Buffers.IBufferWriter<byte>"))
+                output.GetSemanticModel(method.SyntaxTree).GetDeclaredSymbol(method)!.Parameters.Any(parameter =>
+                    SymbolEqualityComparer.Default.Equals(parameter.Type, writerType)))
             .ToArray();
         if (interceptors.Count(method => method.ToString().Contains("WriteRawBufferSlice<", StringComparison.Ordinal)) != 2 ||
             interceptors.Count(method => method.ToString().Contains("ReadOnlyMemoryOfByte", StringComparison.Ordinal) &&

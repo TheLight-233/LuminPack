@@ -172,8 +172,10 @@ internal static partial class SerializerImmutableListWriteRegression
             }
             var entryLoops = generated.GetRunResult().GeneratedTrees.SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<LocalFunctionStatementSyntax>())
                 .Where(method => method.Identifier.ValueText == "WriteOwnedEntries").ToArray();
-            Require(entryLoops.Any(method => method.ParameterList.Parameters[0].Type?.ToString().EndsWith(".LuminPackWriter", StringComparison.Ordinal) == true) &&
-                entryLoops.Any(method => method.ParameterList.Parameters[0].Type?.ToString().EndsWith(".LuminPackJsonWriter", StringComparison.Ordinal) == true) &&
+            var writers = entryLoops.Select(method => output.GetSemanticModel(method.SyntaxTree)
+                .GetDeclaredSymbol(method)!.Parameters[0].Type).ToHashSet(SymbolEqualityComparer.Default);
+            Require(writers.Contains(output.GetTypeByMetadataName("LuminPack.Core.LuminPackWriter")) &&
+                writers.Contains(output.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonWriter")) &&
                 entryLoops.All(method => method.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(call =>
                     call.Expression is MemberAccessExpressionSyntax access && access.Name.Identifier.ValueText == "GetEntryEnumerator")),
                 "Owned lookup writers did not retain both outlined entry loops.");

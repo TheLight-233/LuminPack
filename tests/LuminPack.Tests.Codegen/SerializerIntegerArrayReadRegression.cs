@@ -2,6 +2,7 @@ extern alias ModelBasedAnalyzer;
 
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using ModelBasedGenerator = ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator;
 
 /// <summary>Checks that integer array runs follow the actual Core surface through incremental edits.</summary>
@@ -46,7 +47,12 @@ internal static class SerializerIntegerArrayReadRegression
                 if (metadata == noPrimitive ? primitives != 0 : primitives < 9)
                     throw new InvalidOperationException("Incorrect Boolean or nullable run in " + mode + " with " + primitives + " calls.");
                 int minimum = metadata == noAppend ? 27 : 28;
-                int matches = all.Split(".TryMatch<global::System.Collections.Immutable.", StringSplitOptions.None).Length - 1;
+                int matches = driver.GetRunResult().GeneratedTrees
+                    .SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
+                    .Count(call => call.Expression is MemberAccessExpressionSyntax
+                        { Name: GenericNameSyntax { Identifier.ValueText: "TryMatch" } method } &&
+                        output.GetSemanticModel(call.SyntaxTree).GetTypeInfo(method.TypeArgumentList.Arguments[0])
+                            .Type?.ContainingNamespace?.ToDisplayString() == "System.Collections.Immutable");
                 if (intact ? matches < 9 : matches != 0)
                     throw new InvalidOperationException("Incorrect immutable run selection in " + mode + " with " + matches + " matches.");
                 if (intact ? calls < minimum : calls != 0)
