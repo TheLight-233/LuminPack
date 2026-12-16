@@ -11,7 +11,8 @@ public static unsafe class LuminPackUtf8FallbackSmoke
     {
         byte[][] cases =
         {
-            Array.Empty<byte>(), Encoding.UTF8.GetBytes("\u00e9\u4e2d\ud83d\ude00"),
+            Array.Empty<byte>(), Encoding.UTF8.GetBytes("\u4e2d"), Encoding.UTF8.GetBytes("ab"),
+            Encoding.UTF8.GetBytes("\ud83d\ude00"), Encoding.UTF8.GetBytes("\u00e9\u4e2d\ud83d\ude00"),
             Encoding.UTF8.GetBytes(new string('\u00e9', 4096)), Encoding.UTF8.GetBytes(new string('\u4e2d', 257)),
             new byte[] { 0x80 }, new byte[] { 0xc0, 0x80 }, new byte[] { 0xc2 },
             new byte[] { 0xed, 0xa0, 0x80 }, new byte[] { 0xf0, 0x9f }, new byte[] { 0xf4, 0x90, 0x80, 0x80 }
@@ -30,12 +31,8 @@ public static unsafe class LuminPackUtf8FallbackSmoke
             if (!ReferenceEquals(retained, result) || result.ToString() != expected)
                 throw new InvalidOperationException("Platform UTF-8 builder replacement or reuse changed.");
 
-            Exception expectedError = null, actualError = null;
-            char[] chars = new char[2];
-            int count = 0;
-            try { count = Encoding.UTF8.GetChars(content, chars); }
-            catch (Exception error) { expectedError = error; }
-            char value = default;
+            // The host determines replacement characters, but a JSON char holds one UTF-16 code unit.
+            char value = '!';
             try
             {
                 fixed (byte* pointer = json)
@@ -44,11 +41,14 @@ public static unsafe class LuminPackUtf8FallbackSmoke
                     var reader = new LuminPackJsonReader(ref bytes, state);
                     reader.Read<LuminPackUtf8LengthOptions>(ref value);
                 }
+                if (expected.Length > 1 || value != (expected.Length == 0 ? '\0' : expected[0]))
+                    throw new InvalidOperationException("Platform UTF-8 character decoding changed.");
             }
-            catch (Exception error) { actualError = error; }
-            if (expectedError?.GetType() != actualError?.GetType() || expectedError?.Message != actualError?.Message ||
-                actualError == null && value != (count == 0 ? '\0' : chars[0]))
-                throw new InvalidOperationException("Platform UTF-8 character capacity behavior changed.");
+            catch (FormatException) when (expected.Length > 1)
+            {
+                if (value != '!')
+                    throw new InvalidOperationException("A rejected JSON character changed the destination.");
+            }
 
             byte[] first = new byte[expected.Length * 6 + 32], second = new byte[first.Length];
             var writerState = new LuminPackWriterOptionalState();
