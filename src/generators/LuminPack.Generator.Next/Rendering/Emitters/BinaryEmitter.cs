@@ -1177,6 +1177,9 @@ internal static partial class BinaryEmitter
                 body.Add("cursor = ref writer.WriteReservedRecordString<" + WriteProfile(model, w, member) + ">(ref cursor, " + snapshots[index] + ");");
             else if (member.NativeNullablePayload != null)
                 body.Add("cursor = ref " + w.A("LuminPackWriter") + ".WriteReservedNullable<" + member.NativeNullablePayload + ">(ref cursor, " + snapshots[index] + ");");
+            // One trailing span shares the fixed prefix's reservation. Keep multiple variable copies outlined.
+            else if (model.Net8 && index > 0 && index == members.Length - 1 && members[0].IsFixed && RunEnd(members, 0) == index - 1)
+                body.Add("cursor = ref " + w.A("LuminPackWriter") + ".WriteReservedSpanInline(ref cursor, " + snapshots[index] + ".IsNull, " + snapshots[index] + ".Elements);");
             else
                 body.Add("cursor = ref " + w.A("LuminPackWriter") + ".WriteReservedSpanRecord(ref cursor, " + snapshots[index] + ");");
         }

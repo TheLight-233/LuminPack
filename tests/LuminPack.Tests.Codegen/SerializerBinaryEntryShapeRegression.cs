@@ -80,6 +80,9 @@ internal static class SerializerBinaryEntryShapeRegression
                 public List<int> Items;
                 public uint[] Values;
             }
+            [LuminPackable] public abstract partial class Update { public int Id; }
+            [LuminPackable] public struct Sample { public int X; public int Y; }
+            [LuminPackable] public sealed partial class Batch : Update { public short Code; public List<Sample> Items; }
 
             [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Custom)] public struct CustomCell
             {
@@ -103,6 +106,22 @@ internal static class SerializerBinaryEntryShapeRegression
 
                 private static void CheckCapturedRecord()
                 {
+                    foreach (var items in new List<Sample>[] { null, new(), new() { new Sample { X = 7, Y = -9 } },
+                        Enumerable.Range(0, 5000).Select(i => new Sample { X = i, Y = -i }).ToList() })
+                    {
+                        Update update = new Batch { Id = 41, Code = -2, Items = items };
+                        var payload = LuminPackSerializer.Serialize(update);
+                        if (BitConverter.ToInt32(payload, 4) != 41 || BitConverter.ToInt16(payload, 8) != -2 ||
+                            BitConverter.ToInt32(payload, 10) != (items?.Count ?? -1) ||
+                            !payload.AsSpan(14).SequenceEqual(MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(items))))
+                            throw new Exception("The Union prefix or trailing list changed its wire bytes.");
+                        using var target = new LuminBufferWriter(true);
+                        LuminPackSerializer.Serialize(update, target);
+                        LuminPackSerializer.Serialize(update, target);
+                        if (!target.GetSpan().Slice(0, payload.Length).SequenceEqual(payload) ||
+                            !target.GetSpan().Slice(payload.Length).SequenceEqual(payload))
+                            throw new Exception("The trailing list did not publish its complete append.");
+                    }
                     var record = new CapturedRecord { Id = 31, Name = "wire", Items = new List<int> { 2, -7, 19 }, Values = new uint[] { 13, 17 } };
                     Span<byte> scratch = new byte[256];
                     var sequential = new LuminPackWriter(ref scratch);
@@ -739,6 +758,14 @@ internal static class SerializerBinaryEntryShapeRegression
             reservations.Any(call => !call.ToString().Contains("ItemsSnapshot.Bound + ValuesSnapshot.Bound", StringComparison.Ordinal)))
             throw new InvalidOperationException("The positional root did not reserve its captured vector and list together.\n" + capturedRoot);
         static string? Operation(InvocationExpressionSyntax call) => (call.Expression as MemberAccessExpressionSyntax)?.Name.Identifier.ValueText;
+        var batchType = output.GetTypeByMetadataName("Batch")!;
+        var batch = declarations.Single(method => method.Identifier.ValueText == "Write" && method.Body != null &&
+            method.ParameterList.Parameters.Count == 2 && SymbolEqualityComparer.Default.Equals(batchType,
+                output.GetSemanticModel(method.SyntaxTree).GetDeclaredSymbol(method)!.Parameters[1].Type));
+        var batchCalls = batch.DescendantNodes().OfType<InvocationExpressionSyntax>().Select(Operation).ToArray();
+        if (batchCalls.Count(name => name == "Capture") != 1 || batchCalls.Count(name => name == "WriteReservedSpanInline") != 1 ||
+            batchCalls.Contains("WriteReservedSpanRecord"))
+            throw new InvalidOperationException("The trailing list must use the captured span in the reserved Union payload.\n" + batch);
         var methods = declarations.Where(method => method.Identifier.ValueText.StartsWith("LuminIntercept_", StringComparison.Ordinal)).ToArray();
         VerifyNullReadBoundaries(output, methods);
         var native = methods.Where(method => method.Identifier.ValueText.StartsWith("LuminIntercept_NativeCell_", StringComparison.Ordinal)).ToArray();
