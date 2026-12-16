@@ -937,10 +937,24 @@ internal static class JsonEmitter
                 w.Close(";");
             else if (line == "{")
                 w.Open();
-            else if (line[0] == '\t')
-                w.IndentedLine(line.Substring(1));
             else
                 w.Line(line);
+        }
+    }
+
+    /// <summary>Names the expected property spans without shadowing payload type parameters.</summary>
+    /// <param name="model">The generic context enclosing the name table.</param>
+    /// <returns>The UTF-8 and UTF-16 local identifiers.</returns>
+    internal static (string Utf8, string Utf16) OrderedNameLocals(PayloadRenderModel model)
+    {
+        var reserved = new HashSet<string>(model.TypeParameters.Select(name => name.TrimStart('@')), StringComparer.Ordinal);
+        return (Available("expectedNameUtf8"), Available("expectedNameUtf16"));
+
+        string Available(string name)
+        {
+            while (reserved.Contains(name))
+                name += "_";
+            return name;
         }
     }
 
@@ -1040,14 +1054,7 @@ internal static class JsonEmitter
             return;
         }
         w.Indented(() => w.Line("where TLuminProfile : struct, " + w.A("ILuminPackOptions")));
-        // The ordered-name locals avoid the definition's type parameters, whose spelling the published text strips to the
-        // leading-underscore form shown below.
-        var identifiers = new System.Collections.Generic.HashSet<string>(model.TypeParameters.Select(name => name.TrimStart('@')), StringComparer.Ordinal);
-        string utf8Local = "luminOrderedNameUtf8", utf16Local = "luminOrderedNameUtf16";
-        while (!identifiers.Add("__" + utf8Local))
-            utf8Local += "_";
-        while (!identifiers.Add("__" + utf16Local))
-            utf16Local += "_";
+        var (utf8Local, utf16Local) = OrderedNameLocals(model);
         var body = new List<string>
         {
             (model.Utf8Literals ? "global::System.ReadOnlySpan<byte> " : "byte[] ") + utf8Local + ";",

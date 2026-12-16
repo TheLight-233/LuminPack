@@ -26,7 +26,7 @@ internal static class ImmutableQueueTraversal
         body.Add("{");
         body.Add("int countPosition = operationState.BeginCollection();");
         body.Add("int count = 0;");
-        WriteStack("forwards", "v", firstAlias);
+        WriteStack("forwards", "forwardItem", firstAlias);
         body.Add("if (reverse)");
         body.Add("{");
         body.Add("operationState.CopyTo(ref operationStateFallback);");
@@ -35,59 +35,59 @@ internal static class ImmutableQueueTraversal
         body.Add("}");
         body.Add("else");
         body.Add("{");
-        WriteStack("backwards", "v2", secondAlias);
+        WriteStack("backwards", "backwardItem", secondAlias);
         body.Add("}");
         body.Add("operationState.EndCollection(countPosition, count);");
         body.Add("operationState.CheckBuffer();");
         body.Add("}");
         body.Add("else");
         body.Add("{");
-        body.Add("int countPosition2 = operationState.BeginCollection();");
-        body.Add("int count2 = 0;");
-        body.Add("foreach (var item3 in " + local + ")");
+        body.Add("int fallbackCountPosition = operationState.BeginCollection();");
+        body.Add("int fallbackCount = 0;");
+        body.Add("foreach (var queuedItem in " + local + ")");
         body.Add("{");
         body.Add("operationState.CheckBuffer();");
         body.Add("operationState.EnsureAdditionalCapacity(" + w.A("Unsafe") + ".SizeOf<" + element + ">());");
-        body.Add("count2++;");
-        body.Add("var v3 = item3;");
+        body.Add("fallbackCount++;");
+        body.Add("var itemCopy = queuedItem;");
         body.Add(boolean
-            ? "ref readonly bool " + thirdAlias + " = ref v3;"
-            : "operationState.Write(in v3);");
+            ? "ref readonly bool " + thirdAlias + " = ref itemCopy;"
+            : "operationState.Write(in itemCopy);");
         if (boolean)
             body.Add("operationState.Write(in " + thirdAlias + ");");
         body.Add("}");
-        body.Add("operationState.EndCollection(countPosition2, count2);");
+        body.Add("operationState.EndCollection(fallbackCountPosition, fallbackCount);");
         body.Add("operationState.CheckBuffer();");
         body.Add("}");
         body.Add(w.MethodImpl("NoInlining"));
-        body.Add("static int WriteReversed(ref " + w.A("LuminPackWriter") + " writer2, global::System.Collections.Immutable.ImmutableStack<" +
+        body.Add("static int WriteReversed(ref " + w.A("LuminPackWriter") + " reverseWriter, global::System.Collections.Immutable.ImmutableStack<" +
             element + "> stack)");
         body.Add("{");
-        body.Add("var items = global::LuminPack.Code.LuminPackCollectionAccess.RentImmutableQueueReversal(stack, out int count3);");
+        body.Add("var items = global::LuminPack.Code.LuminPackCollectionAccess.RentImmutableQueueReversal(stack, out int reversedCount);");
         body.Add("try");
         body.Add("{");
-        body.Add("var reversed = new global::System.ReadOnlySpan<" + element + ">(items, 0, count3);");
+        body.Add("var reversed = new global::System.ReadOnlySpan<" + element + ">(items, 0, reversedCount);");
         body.Add("long reversedBytes = reversed.Length * (long)" + w.A("Unsafe") + ".SizeOf<" + element + ">();");
-        body.Add("if (writer2.RecordRoom() >= reversedBytes)");
+        body.Add("if (reverseWriter.RecordRoom() >= reversedBytes)");
         body.Add("{");
         body.Add("ref var first = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(reversed);");
-        body.Add("writer2.Write(ref " + w.A("Unsafe") + ".As<" + element + ", byte>(ref first), (int)reversedBytes);");
+        body.Add("reverseWriter.Write(ref " + w.A("Unsafe") + ".As<" + element + ", byte>(ref first), (int)reversedBytes);");
         body.Add("}");
         body.Add("else");
         body.Add("{");
-        body.Add("foreach (var item5 in reversed)");
+        body.Add("foreach (var reversedItem in reversed)");
         body.Add("{");
-        body.Add("writer2.CheckBuffer();");
-        body.Add("writer2.EnsureAdditionalCapacity(" + w.A("Unsafe") + ".SizeOf<" + element + ">());");
-        body.Add("var v5 = item5;");
+        body.Add("reverseWriter.CheckBuffer();");
+        body.Add("reverseWriter.EnsureAdditionalCapacity(" + w.A("Unsafe") + ".SizeOf<" + element + ">());");
+        body.Add("var reversedCopy = reversedItem;");
         body.Add(boolean
-            ? "ref readonly bool " + checkedAlias + " = ref v5;"
-            : "writer2.Write(in v5);");
+            ? "ref readonly bool " + checkedAlias + " = ref reversedCopy;"
+            : "reverseWriter.Write(in reversedCopy);");
         if (boolean)
-            body.Add("writer2.Write(in " + checkedAlias + ");");
+            body.Add("reverseWriter.Write(in " + checkedAlias + ");");
         body.Add("}");
         body.Add("}");
-        body.Add("return count3;");
+        body.Add("return reversedCount;");
         body.Add("}");
         body.Add("finally");
         body.Add("{");

@@ -284,14 +284,14 @@ internal static partial class BinaryEmitter
             body.Add("}");
             body.Add("");
             body.Add(w.MethodImpl("NoInlining"));
-            body.Add("static void ReadExisting(ref " + w.A("LuminPackReader") + " reader2, ref " + model.GlobalName + " value2)");
+            body.Add("static void ReadExisting(ref " + w.A("LuminPackReader") + " reuseReader, ref " + model.GlobalName + " existingValue)");
             body.Add("{");
             if (model.Mirror != null && mirrored.Length != 0)
-                body.Add("ref var reuseLocal = ref LuminPackMarshal.As<" + model.GlobalName + ", " + model.Mirror + ">(ref value2!);");
+                body.Add("ref var reuseLocal = ref LuminPackMarshal.As<" + model.GlobalName + ", " + model.Mirror + ">(ref existingValue!);");
             for (int index = 0; index < members.Length; index++)
                 AddStructExistingRead(body, model, members[index], index + 1 < members.Length, w);
             foreach (string callback in model.ReadAfter)
-                body.Add(callback.Replace("value.", "value2."));
+                body.Add(callback.Replace("value.", "existingValue."));
             body.Add("}");
             body.Add("");
         }
@@ -369,11 +369,11 @@ internal static partial class BinaryEmitter
     /// <param name="w">The generated source writer.</param>
     private static void AddStructExistingRead(List<string> body, PayloadRenderModel model, RenderMember member, bool hasNext, CodeWriter w)
     {
-        string owner = member.Mirrored ? "reuseLocal" : "value2!";
+        string owner = member.Mirrored ? "reuseLocal" : "existingValue!";
         if (member.Kind == RenderMemberKind.Text && member.Mirrored && member.Property)
         {
             body.Add("var currentString = " + owner + "." + member.Name + ";");
-            body.Add("var decodedString = reader2.Read<" + ReadProfile(model, w, member) + ">(currentString);");
+            body.Add("var decodedString = reuseReader.Read<" + ReadProfile(model, w, member) + ">(currentString);");
             body.Add("if (!object.ReferenceEquals(currentString, decodedString))");
             body.Add("\t" + owner + "." + member.Name + " = decodedString!;");
             if (hasNext)
@@ -382,11 +382,11 @@ internal static partial class BinaryEmitter
         }
         if (member.Kind == RenderMemberKind.Parameter)
         {
-            AddParameterReset(body, member, w, "reader2", owner + "." + member.Name);
-            body.Add(w.A("LuminPackSerializer") + ".FormatterDispatch.Deserialize" + MemberArguments(member, StructProfile) + "(ref reader2, ref " + owner + "." + member.Name + "!);");
+            AddParameterReset(body, member, w, "reuseReader", owner + "." + member.Name);
+            body.Add(w.A("LuminPackSerializer") + ".FormatterDispatch.Deserialize" + MemberArguments(member, StructProfile) + "(ref reuseReader, ref " + owner + "." + member.Name + "!);");
             return;
         }
-        AddMemberRead(body, model, member, w, "reader2", owner + "." + member.Name);
+        AddMemberRead(body, model, member, w, "reuseReader", owner + "." + member.Name);
     }
 
     /// <summary>Assigns the mirrored members of a fresh struct through its layout mirror.</summary>

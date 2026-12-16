@@ -180,11 +180,11 @@ internal enum InputReadKind
 internal static class InputReadRenderer
 {
     private const string Policy = "global::LuminPack.Security.LuminPackInputPolicy";
-    private static readonly string[] Readers = { "reader", "operationState", "state", "reader2", "loopReader" };
+    private static readonly string[] Readers = { "reader", "operationState", "state", "reuseReader", "loopReader" };
     private static readonly Regex StringOwners = new(
-        @"global::LuminPack\.Binary_\w+_String\.Read<([^>]+)>\(ref (reader|operationState|state|reader2|loopReader), (ref [^;]+)\);", RegexOptions.CultureInvariant);
+        @"global::LuminPack\.Binary_\w+_String\.Read<([^>]+)>\(ref (reader|operationState|state|reuseReader|loopReader), (ref [^;]+)\);", RegexOptions.CultureInvariant);
     private static readonly Regex BooleanCollections = new(
-        @"LuminPackInputPolicy\.ReadBooleans\(ref (?:reader|operationState|state|reader2|loopReader), ref [^;]+\);", RegexOptions.CultureInvariant);
+        @"LuminPackInputPolicy\.ReadBooleans\(ref (?:reader|operationState|state|reuseReader|loopReader), ref [^;]+\);", RegexOptions.CultureInvariant);
     /// <summary>Recognizes framework reads whose bounded or checked kernel needs no copied owner body.</summary>
     /// <param name="type">The normalized framework type key.</param>
     /// <param name="limits">The assembly's frozen limits.</param>

@@ -559,23 +559,34 @@ internal static class RectangularArrayOwnerFile
     /// <param name="w">The source writer.</param>
     private static void MatchProperty(CodeWriter w)
     {
-        string[] names = { "Lengths", "LowerBounds", "Values" };
-        string choice = string.Concat(names.Select((name, index) =>
-            "propertyName.Length == " + name.Length.ToString(CultureInfo.InvariantCulture) +
-            string.Concat(name.Select((character, position) => " && propertyName[" +
-                position.ToString(CultureInfo.InvariantCulture) + "] == " + ((int)character).ToString(CultureInfo.InvariantCulture))) +
-            " ? " + (index + 1).ToString(CultureInfo.InvariantCulture) + " : ")) + "0;";
         w.Line("int property;");
         w.Line("if (default(" + Profile + ").JsonByteCount(1) == 1)");
         w.Open();
         w.Line("var propertyName = reader.ReadStringUtf8<" + Profile + ">();");
-        w.Line("property = " + choice);
+        WriteChoice();
         w.Close();
         w.Line("else");
         w.Open();
         w.Line("var propertyName = reader.ReadStringUtf16<" + Profile + ">();");
-        w.Line("property = " + choice);
+        WriteChoice();
         w.Close();
         w.Line("reader.CompleteValue();");
+
+        void WriteChoice()
+        {
+            w.Line("property =");
+            string[] names = { "Lengths", "LowerBounds", "Values" };
+            for (int index = 0; index < names.Length; index++)
+            {
+                string name = names[index];
+                w.IndentedLine("propertyName.Length == " + name.Length.ToString(CultureInfo.InvariantCulture) + " &&");
+                for (int position = 0; position < name.Length; position++)
+                {
+                    string suffix = position + 1 == name.Length ? " ? " + (index + 1).ToString(CultureInfo.InvariantCulture) + " :" : " &&";
+                    w.IndentedLine("propertyName[" + position.ToString(CultureInfo.InvariantCulture) + "] == '" + name[position] + "'" + suffix);
+                }
+            }
+            w.IndentedLine("0;");
+        }
     }
 }

@@ -341,7 +341,7 @@ internal static class ImmutableHashSetOwnerFile
                     w.Line("WriteKnownElements0(ref writer, value);");
                     w.Line(w.MethodImpl("NoInlining"));
                     w.Line("static void WriteKnownElements0(");
-                    w.Line("    ref " + jsonWriter + " writer2,");
+                    w.Line("    ref " + jsonWriter + " elementWriter,");
                     w.Line("    " + sequence + " source)");
                     w.Open();
                     w.Line("int count = source.Count;");
@@ -354,7 +354,7 @@ internal static class ImmutableHashSetOwnerFile
                     w.Line("bool isFirst = true;");
                     w.Line("foreach (var item in new global::System.ReadOnlySpan<" + scalar + ">(items, 0, count))");
                     w.Open();
-                    JsonSequenceElementWriter.Emit(w, set, sequence, scalar, elementOwner, writer: "writer2");
+                    JsonSequenceElementWriter.Emit(w, set, sequence, scalar, elementOwner, writer: "elementWriter");
                     w.Close();
                     w.Close();
                     w.Line("finally");

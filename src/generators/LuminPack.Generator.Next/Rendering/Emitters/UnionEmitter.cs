@@ -841,28 +841,28 @@ internal static class UnionEmitter
         w.Indented(() => w.Line("return;"));
         w.Line("if (reader.CurrentTokenType != " + reader + ".JsonTokenType.String)");
         w.Indented(() => w.Line("continue;"));
-        w.Line("int local;");
+        w.Line("int propertyKind;");
         w.Line("if (default(" + Profile + ").JsonByteCount(1) == 1)");
         w.Open();
-        w.Line("var propertyName = reader.ReadStringUtf8<" + Profile + ">();");
-        PropertyMatch(w, "propertyName");
+        w.Line("var propertyNameUtf8 = reader.ReadStringUtf8<" + Profile + ">();");
+        PropertyMatch(w, "propertyNameUtf8");
         w.Close();
         w.Line("else");
         w.Open();
-        w.Line("var propertyName2 = reader.ReadStringUtf16<" + Profile + ">();");
-        PropertyMatch(w, "propertyName2");
+        w.Line("var propertyNameUtf16 = reader.ReadStringUtf16<" + Profile + ">();");
+        PropertyMatch(w, "propertyNameUtf16");
         w.Close();
         w.Blank();
         w.Line("reader.CompleteValue();");
         w.Line("if (!reader.Read<" + Profile + ">())");
         w.Indented(() => w.Line("break;"));
-        w.Line("if (local == 1)");
+        w.Line("if (propertyKind == 1)");
         w.Open();
         w.Line(nameHash ? "tag = reader.Read<uint, " + Profile + ">();" : "tag = (ushort)reader.Read<int, " + Profile + ">();");
         w.Line("continue;");
         w.Close();
         w.Blank();
-        w.Line("if (local != 2)");
+        w.Line("if (propertyKind != 2)");
         w.Open();
         w.Line("reader.Skip<" + Profile + ">();");
         w.Line("continue;");
@@ -878,7 +878,7 @@ internal static class UnionEmitter
     /// <param name="name">The name to look up or emit.</param>
     private static void PropertyMatch(CodeWriter w, string name)
     {
-        w.Line("local = " + name + ".Length == 5 &&");
+        w.Line("propertyKind = " + name + ".Length == 5 &&");
         w.Line("    " + name + "[0] == 36 &&");
         w.Line("    " + name + "[1] == 116 &&");
         w.Line("    " + name + "[2] == 121 &&");

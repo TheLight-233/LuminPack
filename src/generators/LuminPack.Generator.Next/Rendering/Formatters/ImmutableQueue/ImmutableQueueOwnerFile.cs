@@ -44,7 +44,7 @@ internal static class ImmutableQueueOwnerFile
         string elementOwner = "global::LuminPack.Binary_" + extension + "_" + readable;
         string owner = "Binary_" + extension + "_ImmutableQueueOf" + readable;
         bool boolean = scalar == "bool";
-        string firstAlias = "value2", secondAlias = "value3", thirdAlias = "value4", checkedAlias = "value5";
+        string firstAlias = "forwardValue", secondAlias = "backwardValue", thirdAlias = "enumeratedValue", checkedAlias = "reversedValue";
 
         return FormatterOwnerFile.Render(w, operations, "internal static partial class " + roots, "internal static partial class " + owner,
             null, EmitBinaryWrite, EmitBinaryRead, EmitJsonWrite, EmitJsonRead);
@@ -259,28 +259,28 @@ internal static class ImmutableQueueOwnerFile
                     w.Close();
                     w.Line("else");
                     w.Open();
-                    w.Line("foreach (var item3 in value)");
-                    EmitJsonElement("item3");
+                    w.Line("foreach (var queuedItem in value)");
+                    EmitJsonElement("queuedItem");
                     w.Close();
                     w.Blank();
                     w.Line(w.MethodImpl("NoInlining"));
-                    w.Line("static void WriteStack(ref " + jsonWriter + " writer2, " + stack + " stack, ref bool isFirst2)");
+                    w.Line("static void WriteStack(ref " + jsonWriter + " elementWriter, " + stack + " stack, ref bool isFirstElement)");
                     w.Open();
                     w.Line("foreach (var item in stack)");
                     w.Open();
-                    JsonSequenceElementWriter.Emit(w, set, queue, scalar, elementOwner, "writer2", "isFirst2");
+                    JsonSequenceElementWriter.Emit(w, set, queue, scalar, elementOwner, "elementWriter", "isFirstElement");
                     w.Close();
                     w.Close();
                     w.Blank();
                     w.Line(w.MethodImpl("NoInlining"));
-                    w.Line("static void WriteReversed(ref " + jsonWriter + " writer2, " + stack + " stack, ref bool isFirst2)");
+                    w.Line("static void WriteReversed(ref " + jsonWriter + " elementWriter, " + stack + " stack, ref bool isFirstElement)");
                     w.Open();
                     w.Line("var items = global::LuminPack.Code.LuminPackCollectionAccess.RentImmutableQueueReversal(stack, out int count);");
                     w.Line("try");
                     w.Open();
-                    w.Line("foreach (var item4 in new global::System.ReadOnlySpan<" + scalar + ">(items, 0, count))");
+                    w.Line("foreach (var reversedItem in new global::System.ReadOnlySpan<" + scalar + ">(items, 0, count))");
                     w.Open();
-                    JsonSequenceElementWriter.Emit(w, set, queue, scalar, elementOwner, "writer2", "isFirst2", "item4");
+                    JsonSequenceElementWriter.Emit(w, set, queue, scalar, elementOwner, "elementWriter", "isFirstElement", "reversedItem");
                     w.Close();
                     w.Close();
                     w.Line("finally { global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Return(items, " +

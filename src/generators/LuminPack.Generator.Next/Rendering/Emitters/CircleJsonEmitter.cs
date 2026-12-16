@@ -140,7 +140,7 @@ internal static class CircleJsonEmitter
     private static List<string> WriteBody(PayloadRenderModel model, CodeWriter w, string helper)
     {
         var body = new List<string>();
-        const string value = "value", isUtf8 = "isUtf8", exists = "existsReference", id = "id";
+        const string value = "value", isUtf8 = "isUtf8", exists = "alreadyTracked", id = "referenceId";
         if (model.Recursive)
             body.Add(w.A("LuminPackExceptionHelper") + ".EnsureSufficientStack();");
         body.Add("var " + value + " = input;");
@@ -151,7 +151,7 @@ internal static class CircleJsonEmitter
         body.Add("}");
         body.Add("");
         body.Add("bool " + isUtf8 + " = default(" + Profile + ").StringEncoding == " + w.A("LuminPackStringEncoding") + ".UTF8;");
-        body.Add("var(" + exists + ", " + id + ") = writer.OptionState.GetOrAddReference(" + value + ");");
+        body.Add("var (" + exists + ", " + id + ") = writer.OptionState.GetOrAddReference(" + value + ");");
         body.Add("if (" + exists + ")");
         body.Add("{");
         body.Add("writer.WriteObjectStart<" + Profile + ">();");
@@ -271,7 +271,7 @@ internal static class CircleJsonEmitter
         {
             var member = members[index];
             temps[index] = "member" + index.ToString(CultureInfo.InvariantCulture);
-            body.Add(member.TypeName + " " + temps[index] + " = default !;");
+            body.Add(member.TypeName + " " + temps[index] + " = default!;");
         }
         body.Add("reader.TryConsumeObjectStart<" + Profile + ">();");
         body.Add("bool isUtf8 = default(" + Profile + ").StringEncoding == " + w.A("LuminPackStringEncoding") + ".UTF8;");
@@ -288,29 +288,29 @@ internal static class CircleJsonEmitter
         body.Add("int propertyIndex;");
         body.Add("if (isUtf8)");
         body.Add("{");
-        body.Add("var propNameUtf8 = reader.ReadStringUtf8<" + Profile + ">();");
-        body.Add("propertyIndex = " + helper + ".GetJsonPropertyIndexUtf8(propNameUtf8);");
+        body.Add("var propertyNameUtf8 = reader.ReadStringUtf8<" + Profile + ">();");
+        body.Add("propertyIndex = " + helper + ".GetJsonPropertyIndexUtf8(propertyNameUtf8);");
         body.Add("}");
         body.Add("else");
         body.Add("{");
-        body.Add("var propNameUtf16 = reader.ReadStringUtf16<" + Profile + ">();");
-        body.Add("propertyIndex = " + helper + ".GetJsonPropertyIndexUtf16(propNameUtf16);");
+        body.Add("var propertyNameUtf16 = reader.ReadStringUtf16<" + Profile + ">();");
+        body.Add("propertyIndex = " + helper + ".GetJsonPropertyIndexUtf16(propertyNameUtf16);");
         body.Add("}");
         body.Add("");
         body.Add("if (!reader.Read<" + Profile + ">())");
         body.Add("\tbreak;");
         body.Add("if (propertyIndex == -2)");
         body.Add("{");
-        body.Add("var id = reader.Read<uint, " + Profile + ">();");
-        body.Add("reader.OptionState.AddObjectReference(id, preCreatedInstance);");
+        body.Add("var referenceId = reader.Read<uint, " + Profile + ">();");
+        body.Add("reader.OptionState.AddObjectReference(referenceId, preCreatedInstance);");
         body.Add("continue;");
         body.Add("}");
         body.Add("");
         body.Add("if (propertyIndex == -3)");
         body.Add("{");
-        body.Add("var rId = reader.Read<uint, " + Profile + ">();");
+        body.Add("var existingReferenceId = reader.Read<uint, " + Profile + ">();");
         body.Add("var reference = " + w.A("LuminPackInputPolicy") + ".ReadReference<" + type +
-            ">(reader.OptionState.GetObjectReference(rId));");
+            ">(reader.OptionState.GetObjectReference(existingReferenceId));");
         body.Add("int referenceDepth = reader.Depth;");
         body.Add("while (reader.Read<" + Profile + ">())");
         body.Add("{");
@@ -464,25 +464,26 @@ internal static class CircleJsonEmitter
         w.Blank();
         w.Line("internal static bool TryReadOrderedJsonProperty<" + Profile + ">(ref " + reader + " reader, int index)");
         w.Indented(() => w.Line("where TLuminProfile : struct, " + w.A("ILuminPackOptions")));
+        var (utf8Local, utf16Local) = JsonEmitter.OrderedNameLocals(model);
         var body = new List<string>
         {
-            (model.Utf8Literals ? "global::System.ReadOnlySpan<byte>" : "byte[]") + " luminOrderedNameUtf8;",
-            "global::System.ReadOnlySpan<char> luminOrderedNameUtf16;",
+            (model.Utf8Literals ? "global::System.ReadOnlySpan<byte> " : "byte[] ") + utf8Local + ";",
+            "global::System.ReadOnlySpan<char> " + utf16Local + ";",
             "switch (index)",
             "{",
         };
         for (int index = 0; index < members.Length; index++)
         {
             body.Add("case " + index.ToString(CultureInfo.InvariantCulture) + ":");
-            body.Add("\tluminOrderedNameUtf8 = Utf8." + Member(members[index]) + ";");
-            body.Add("\tluminOrderedNameUtf16 = Utf16." + Member(members[index]) + ";");
+            body.Add("\t" + utf8Local + " = Utf8." + Member(members[index]) + ";");
+            body.Add("\t" + utf16Local + " = Utf16." + Member(members[index]) + ";");
             body.Add("\tbreak;");
         }
         body.Add("default:");
         body.Add("\treturn false;");
         body.Add("}");
         body.Add("");
-        body.Add("return reader.TryReadPropertyName<" + Profile + ">(luminOrderedNameUtf8, luminOrderedNameUtf16);");
+        body.Add("return reader.TryReadPropertyName<" + Profile + ">(" + utf8Local + ", " + utf16Local + ");");
         w.Open();
         JsonEmitter.Lines(w, body);
         w.Close();
