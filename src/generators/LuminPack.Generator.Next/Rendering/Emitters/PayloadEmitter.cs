@@ -361,8 +361,14 @@ internal sealed class CodeWriter : IDisposable
         }
         if (!Scoped && text.Contains("scoped "))
             text = CompatibleCursorProjection.RemoveScopedModifiers(text);
-        _capture.Line(text, _body.Length, _indent);
-        _body.Append(' ', _indent * 4).Append(text).Append(Environment.NewLine);
+        // Statement templates can nest multiple indentation markers on a continuation line.
+        int extra = 0;
+        while (extra < text.Length && text[extra] == '\t')
+            extra++;
+        if (extra != 0)
+            text = text.Substring(extra);
+        _capture.Line(text, _body.Length, _indent + extra);
+        _body.Append(' ', (_indent + extra) * 4).Append(text).Append(Environment.NewLine);
     }
 
     /// <summary>Appends one line without the current indentation.</summary>

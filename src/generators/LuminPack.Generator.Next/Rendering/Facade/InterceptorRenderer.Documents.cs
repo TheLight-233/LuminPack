@@ -129,12 +129,12 @@ internal static partial class InterceptorRenderer
                 private static void WriteRawBufferSlice<T>(global::System.Buffers.ArrayBufferWriter<byte> writer,
                     scoped global::System.ReadOnlySpan<T> items, bool isNull) where T : unmanaged
                 {
-                    var payload = MemoryMarshal.AsBytes(items);
+                    var payload = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(items);
                     int length = checked(sizeof(int) + payload.Length);
                     var destination = writer.GetSpan(length);
                     // The source can alias the destination, including the bytes reserved for the count.
                     payload.CopyTo(destination.Slice(sizeof(int), payload.Length));
-                    LuminPackWriter.Write(ref MemoryMarshal.GetReference(destination), isNull ? LuminPackCode.NullCollection : items.Length);
+                    LuminPackWriter.Write(ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(destination), isNull ? LuminPackCode.NullCollection : items.Length);
                     writer.Advance(length);
                 }
 

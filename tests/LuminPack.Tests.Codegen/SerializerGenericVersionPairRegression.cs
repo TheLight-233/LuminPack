@@ -223,7 +223,103 @@ internal static class SerializerGenericVersionPairRegression
         _ = Verify(CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: portableParse),
             portable, compatible: true, execute: false);
         VerifyWriteOnly(references, parse);
+        VerifyAliases(references, parse, compiler);
         Console.WriteLine("Passed exact closed/open generic version wire, writer-only slots, incremental reader changes and older Core fallback.");
+    }
+
+    /// <summary>Checks writer slots, consumer declarations and model names containing Formatter on a retained driver.</summary>
+    /// <param name="references">Platform assemblies and Core.</param>
+    /// <param name="parse">Compiler options including interception support.</param>
+    /// <param name="compiler">Options for the consumer compilation.</param>
+    private static void VerifyAliases(MetadataReference[] references, CSharpParseOptions parse, CSharpCompilationOptions compiler)
+    {
+        const string source = """
+            using System;
+            using LuminPack;
+            using LuminPack.Attribute;
+            [assembly: LuminPackGeneratorOptions(LuminPackRegisterMode.Disabled)]
+            namespace Example.Contracts
+            {
+                [LuminPackable] public sealed class VersionSlot { public string Name = ""; }
+                [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
+                public sealed class Sample
+                {
+                    [LuminPackOldName("global::System.Collections.Generic.List")]
+                    public string Name = "";
+                    public System.Collections.Generic.List<int> Items = new();
+                }
+                [LuminPackable] public sealed class SampleFormatter { public int Count; }
+                [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
+                public sealed class Record
+                {
+                    public System.Version Api = new(1, 2);
+                    public VersionSlot Slot = new();
+                    public Sample Value = new();
+                    public SampleFormatter Other = new();
+                }
+                public static class Entry
+                {
+                    public static void Main() { }
+                    public static byte[] Write(Record value) => LuminPackSerializer.Serialize(value);
+                    public static byte[] WriteVersion(System.Version value) => LuminPackSerializer.Serialize(value);
+                    public static byte[] WriteSlot(VersionSlot value) => LuminPackSerializer.Serialize(value);
+                    public static byte[] WriteSample(Sample value) => LuminPackSerializer.Serialize(value);
+                    public static string WriteJson(Sample value) => LuminPackSerializer.SerializeJson(value);
+                    public static void ReadJson(string text, ref Sample value) => LuminPackSerializer.DeserializeJson(text, ref value);
+                    public static byte[] WriteFormatter(SampleFormatter value) => LuminPackSerializer.Serialize(value);
+                    public static void Read(byte[] bytes, ref Sample value) => LuminPackSerializer.Deserialize(bytes.AsSpan(), ref value);
+                }
+            }
+            """;
+        var tree = CSharpSyntaxTree.ParseText(source, parse, "Models.cs");
+        var input = CSharpCompilation.Create("AliasChecks", [tree], references, compiler.WithOutputKind(OutputKind.ConsoleApplication));
+        var collision = CSharpSyntaxTree.ParseText("""
+            global using SampleWriter = System.String;
+            global using Models = System.String;
+            global using Generic = System.String;
+            global using Unsafe = System.String;
+            global using CompilerServices = System.String;
+            global using MemoryMarshal = System.String;
+            namespace LuminPack
+            {
+                public static partial class LuminPackSerializer
+                {
+                    private sealed class SampleReader { }
+                    private sealed class VersionWriter { }
+                    private sealed class GeneratedExtensions { }
+                }
+            }
+            """, parse, "Conflicts.cs");
+        GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
+        var before = Check(input, false);
+        Check(input.AddSyntaxTrees(collision), true);
+        if (!before.SequenceEqual(Check(input, false)))
+            throw new InvalidOperationException("Removing consumer alias conflicts did not restore the original source.");
+
+        string[] Check(CSharpCompilation compilation, bool conflict)
+        {
+            driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
+            using var image = new MemoryStream();
+            var emitted = output.Emit(image);
+            if (!emitted.Success || diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error))
+                throw new InvalidOperationException(string.Join(Environment.NewLine, diagnostics.Concat(emitted.Diagnostics)
+                    .Where(item => item.Severity == DiagnosticSeverity.Error).Take(8)));
+            var trees = driver.GetRunResult().GeneratedTrees;
+            var aliases = trees.SelectMany(item => item.GetCompilationUnitRoot().Usings)
+                .Select(item => item.Alias?.Name.Identifier.ValueText).ToHashSet();
+            if (!trees.Any(item => item.ToString().Contains("class VersionSlotWriter", StringComparison.Ordinal)) ||
+                aliases.Contains("VersionSlotWriter") || !aliases.Contains("SampleFormatterWriter") ||
+                new[] { "SampleReader", "SampleWriter", "VersionWriter", "Models", "Generic", "GeneratedExtensions" }
+                    .Any(name => aliases.Contains(name) == conflict) ||
+                conflict && (aliases.Contains("Unsafe") || aliases.Contains("MemoryMarshal") || aliases.Contains("CompilerServices")))
+                throw new InvalidOperationException("Unexpected formatter alias selection: " + string.Join(", ", aliases));
+            if (trees.Any(item => item.GetText().Lines.Any(line => line.ToString().TakeWhile(char.IsWhiteSpace).Contains('\t'))))
+                throw new InvalidOperationException("A generated continuation mixed tabs with spaces.");
+            if (!trees.Any(item => item.GetRoot().DescendantTokens().Any(token =>
+                token.ValueText == "global::System.Collections.Generic.List")))
+                throw new InvalidOperationException("Shortening a qualified name changed a wire name literal.");
+            return trees.Select(item => item.ToString()).ToArray();
+        }
     }
 
     /// <summary>Checks shared writer slots, scoped ordinals and restoration of an indirect reader on the retained driver.</summary>

@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using LuminPack.SourceGenerator.Next.Analysis;
 using LuminPack.SourceGenerator.Next.Model;
+using LuminPack.SourceGenerator.Next.Rendering;
 using LuminPack.SourceGenerator.Next.Rendering.Emitters;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -83,9 +84,10 @@ internal static class GeneratorOptionsFactory
         bool ilRewrite = !interceptors && symbols.Contains("LUMINPACK_IL_REWRITE");
         var cursor = CursorType(compilation);
         int language = csharp == null ? 0 : (int)csharp.LanguageVersion;
+        var names = AmbiguousNames(compilation, out int availableAliases);
         return new GeneratorOptions(net8, language, csharp?.Options.AllowUnsafe ?? false, unity,
-            Registration(compilation), availableAliases: -1, compilation.AssemblyName ?? "Assembly", interceptors || ilRewrite, ilRewrite,
-            cursor is IPointerTypeSymbol || cursor == null && !net8, AmbiguousNames(compilation), FormatterInterfaces(compilation),
+            Registration(compilation), availableAliases, compilation.AssemblyName ?? "Assembly", interceptors || ilRewrite, ilRewrite,
+            cursor is IPointerTypeSymbol || cursor == null && !net8, names, FormatterInterfaces(compilation),
             compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackKnownFormatters") != null,
             FormatterBuiltinCapabilities.GetQuotedScalarSupport(compilation),
             cursor is INamedTypeSymbol { Name: "Span", Arity: 1 },
@@ -231,9 +233,16 @@ internal static class GeneratorOptionsFactory
     /// <summary>Finds the simple type names that the compilation's own declarations share across namespaces or with a common
     /// framework type, so generated names spelled from them would collide without their namespace.</summary>
     /// <param name="compilation">The consuming compilation.</param>
+    /// <param name="availableAliases">The fixed helper aliases left available by the consumer.</param>
     /// <returns>The immutable simple-name and qualification facts.</returns>
-    private static TypeNameAmbiguities AmbiguousNames(Compilation compilation)
+    private static TypeNameAmbiguities AmbiguousNames(Compilation compilation, out int availableAliases)
     {
+        var reserved = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var tree in compilation.SyntaxTrees)
+            foreach (var directive in tree.GetCompilationUnitRoot().Usings)
+                if (directive.GlobalKeyword.RawKind != 0 && directive.Alias != null &&
+                    PublicationAliases.IsCandidate(directive.Alias.Name.Identifier.ValueText))
+                    reserved.Add(directive.Alias.Name.Identifier.ValueText);
         var paths = new Dictionary<string, string>(StringComparer.Ordinal);
         HashSet<string>? ambiguous = null;
         Dictionary<string, string>? qualifications = null;
@@ -247,6 +256,9 @@ internal static class GeneratorOptionsFactory
             string? path = null;
             foreach (ISymbol member in container.GetMembers())
             {
+                if ((member is INamespaceSymbol or INamedTypeSymbol || container.Name == "LuminPackSerializer") &&
+                    PublicationAliases.IsCandidate(member.Name))
+                    reserved.Add(member.Name);
                 if (member is INamespaceSymbol nested)
                 {
                     pending.Push(nested);
@@ -254,6 +266,9 @@ internal static class GeneratorOptionsFactory
                 }
                 if (member is not INamedTypeSymbol type || type.IsImplicitlyDeclared)
                     continue;
+                foreach (var parameter in type.TypeParameters)
+                    if (PublicationAliases.IsCandidate(parameter.Name))
+                        reserved.Add(parameter.Name);
                 pending.Push(type);
                 path ??= container.ToDisplayString();
                 if (paths.TryGetValue(type.Name, out string? seen))
@@ -289,7 +304,11 @@ internal static class GeneratorOptionsFactory
                 }
             }
         }
-        if (ambiguous == null)
+        availableAliases = PublicationLayout.AllAliases;
+        for (int index = 0; index < PublicationLayout.AliasCount; index++)
+            if (reserved.Contains(PublicationLayout.AliasName(index)))
+                availableAliases &= ~(1 << index);
+        if (ambiguous == null && reserved.Count == 0)
             return TypeNameAmbiguities.Empty;
 
         Dictionary<string, string>? replacements = null;
@@ -307,7 +326,7 @@ internal static class GeneratorOptionsFactory
                 replacements.Add(identity, name);
             }
         }
-        return new TypeNameAmbiguities(ambiguous, replacements);
+        return new TypeNameAmbiguities(ambiguous, replacements, reserved);
 
         void ClaimQualification(string name, string container)
         {

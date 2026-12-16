@@ -60,7 +60,7 @@ internal static class ScalarOwnerFile
                     w.Line(inline);
                     w.Line("internal static void MeasureRecord_" + readable + "(");
                     w.Line("    scoped ref global::LuminPack.Core.LuminPackEvaluator evaluator,");
-                    w.Line("    scoped ref " + scalar + " value) => evaluator.Add(Unsafe.SizeOf<" + scalar + ">());");
+                    w.Line("    scoped ref " + scalar + " value) => evaluator.Add(" + w.A("Unsafe") + ".SizeOf<" + scalar + ">());");
                     w.Blank();
                     w.Line(preserve);
                     w.Line(inline);

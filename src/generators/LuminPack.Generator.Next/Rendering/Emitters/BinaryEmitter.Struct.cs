@@ -419,7 +419,7 @@ internal static partial class BinaryEmitter
         var result = new List<string>(body.Count + 1);
         foreach (string line in body)
             result.Add(Regex.Replace(line, pattern, "local.$1"));
-        result.Insert(1, "ref var local = ref LuminPackMarshal.As<" + model.GlobalName + ", " + model.Mirror + ">(ref Unsafe.AsRef(in value));");
+        result.Insert(1, "ref var local = ref LuminPackMarshal.As<" + model.GlobalName + ", " + model.Mirror + ">(ref global::System.Runtime.CompilerServices.Unsafe.AsRef(in value));");
         return result;
     }
 

@@ -1440,7 +1440,7 @@ namespace LuminPack
             if (encoding is LuminPackStringEncoding.UTF16)
             {
                 LuminPackInputPolicy.CheckCharacters(buffer, (int)encoding, limit);
-                return DeserializeJson<T, TLuminProfile>(MemoryMarshal.AsBytes(buffer), ref value);
+                return DeserializeJson<T, TLuminProfile>(global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(buffer), ref value);
             }
             if (buffer.Length <= 1024)
             {

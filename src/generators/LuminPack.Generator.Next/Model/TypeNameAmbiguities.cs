@@ -10,15 +10,23 @@ internal sealed class TypeNameAmbiguities : IEquatable<TypeNameAmbiguities>
 
     private readonly HashSet<string>? _simpleNames;
     private readonly Dictionary<string, string>? _qualifications;
+    private readonly HashSet<string>? _reservedAliases;
 
     /// <summary>Captures the complete ambiguity information for one consuming compilation.</summary>
     /// <param name="simpleNames">The repeated source and framework type names.</param>
     /// <param name="qualifications">The replacements for colliding flattened qualifications.</param>
-    internal TypeNameAmbiguities(HashSet<string>? simpleNames, Dictionary<string, string>? qualifications)
+    /// <param name="reservedAliases">Consumer declarations that can hide a generated alias.</param>
+    internal TypeNameAmbiguities(HashSet<string>? simpleNames, Dictionary<string, string>? qualifications, HashSet<string>? reservedAliases = null)
     {
         _simpleNames = simpleNames;
         _qualifications = qualifications;
+        _reservedAliases = reservedAliases;
     }
+
+    /// <summary>Copies the consumer's reserved spellings into a publication-local set.</summary>
+    /// <returns>An independent set for the generated declarations and bindings.</returns>
+    internal HashSet<string> ReservedAliases() => _reservedAliases == null
+        ? new(StringComparer.Ordinal) : new(_reservedAliases, StringComparer.Ordinal);
 
     /// <summary>Checks whether the readable name must include the enclosing namespaces or types.</summary>
     /// <param name="name">The simple source identifier.</param>
@@ -41,6 +49,9 @@ internal sealed class TypeNameAmbiguities : IEquatable<TypeNameAmbiguities>
             return true;
         if (other == null || (_simpleNames?.Count ?? 0) != (other._simpleNames?.Count ?? 0) ||
             (_qualifications?.Count ?? 0) != (other._qualifications?.Count ?? 0))
+            return false;
+        if ((_reservedAliases?.Count ?? 0) != (other._reservedAliases?.Count ?? 0) ||
+            _reservedAliases != null && !_reservedAliases.SetEquals(other._reservedAliases!))
             return false;
         if (_simpleNames != null && !_simpleNames.SetEquals(other._simpleNames!))
             return false;

@@ -89,7 +89,7 @@ internal static class JsonNameComparison
             text.Append(", uint word").Append(offset.ToString(CultureInfo.InvariantCulture));
         text.Append(")\n        {\n            if (name.Length != ").Append((utf8 ? length : length / 2).ToString(CultureInfo.InvariantCulture))
             .Append(")\n                return false;\n            ref byte start = ref ");
-        text.Append(utf8 ? "MemoryMarshal.GetReference(name)" : "Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(name))");
+        text.Append(utf8 ? "global::System.Runtime.InteropServices.MemoryMarshal.GetReference(name)" : "global::System.Runtime.CompilerServices.Unsafe.As<char, byte>(ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(name))");
         text.Append(";\n            return ");
         for (int offset = 0; offset < length;)
         {
@@ -98,8 +98,8 @@ internal static class JsonNameComparison
             if (offset != 0)
                 text.Append(" &&\n                ");
             if (width != 1)
-                text.Append("Unsafe.ReadUnaligned<").Append(width == 4 ? "uint" : "ushort").Append(">(ref ");
-            text.Append(offset == 0 ? "start" : "Unsafe.Add(ref start, " + index + ")");
+                text.Append("global::System.Runtime.CompilerServices.Unsafe.ReadUnaligned<").Append(width == 4 ? "uint" : "ushort").Append(">(ref ");
+            text.Append(offset == 0 ? "start" : "global::System.Runtime.CompilerServices.Unsafe.Add(ref start, " + index + ")");
             if (width != 1)
                 text.Append(')');
             text.Append(" == word").Append(index);

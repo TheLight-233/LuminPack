@@ -2753,7 +2753,7 @@ internal static partial class BinaryEmitter
                     }
                 }
             }
-            result.Insert(at, "ref var local = ref " + marshal + ".As<" + model.GlobalName + ", " + model.Mirror + ">(ref Unsafe.AsRef(in value));");
+            result.Insert(at, "ref var local = ref " + marshal + ".As<" + model.GlobalName + ", " + model.Mirror + ">(ref global::System.Runtime.CompilerServices.Unsafe.AsRef(in value));");
         }
         else
         {

@@ -205,7 +205,8 @@ internal static partial class NextPipeline
                         sources.Add(new GeneratedSource("LuminPackGen.Interceptors.g.cs", interceptors, GenerationKind.Binary));
                 }
                 token.ThrowIfCancellationRequested();
-                _sources = CompactPublication.Create(sources, token, snapshot.Compact);
+                var reserved = _options.AmbiguousNames.ReservedAliases();
+                _sources = CompactPublication.Create(sources, token, snapshot.Compact, reserved);
                 // Adapt generated references to the Core asset and language mode selected by the consumer.
                 bool compatibleCursor = _options.SpanCursor || _options.PointerCursor;
                 var referenceOptions = _options.ReadOnlyReferenceBridgeSymbols is { } symbols
@@ -237,6 +238,16 @@ internal static partial class NextPipeline
                     int index = _sources.Length;
                     Array.Resize(ref _sources, index + 1);
                     _sources[index] = new GeneratedSource("LuminPackGen.JsonNameComparison.g.cs", JsonNameComparison.Source, GenerationKind.Json);
+                }
+                // Cursor adaptation and JSON helper discovery above depend on the original qualified spellings.
+                snapshot.Aliases = SourceAliases.Create(_options.AssemblyName, retained, reserved, snapshot.Aliases);
+                for (int index = 0; index < _sources.Length; index++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    GeneratedSource source = _sources[index];
+                    string text = snapshot.Aliases.Apply(source.Text);
+                    if (!ReferenceEquals(text, source.Text))
+                        _sources[index] = new GeneratedSource(source.Hint, text, source.Kind);
                 }
                 _snapshot = snapshot;
                 cache.Snapshot = snapshot;
@@ -295,6 +306,7 @@ internal static partial class NextPipeline
     {
         internal readonly Dictionary<string, CachedPayload> Payloads;
         internal readonly CompactPublication.Cache Compact;
+        internal SourceAliases? Aliases;
         internal SharedFormatterInputs? SharedInputs;
         internal SharedFormatterSet? SharedSet;
         internal OwnerOperations? SharedOperations;
@@ -310,6 +322,7 @@ internal static partial class NextPipeline
         {
             Payloads = prior == null ? new(StringComparer.Ordinal) : new(prior.Payloads, StringComparer.Ordinal);
             Compact = new CompactPublication.Cache(prior?.Compact);
+            Aliases = prior?.Aliases;
             SharedInputs = prior?.SharedInputs;
             SharedSet = prior?.SharedSet;
             SharedOperations = prior?.SharedOperations;

@@ -162,9 +162,7 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
 ";
 
     /// <summary>The compiler interception attribute, declared file-local as the compiler requires.</summary>
-    private const string InterceptsLocation = @"using CompilerServices = global::System.Runtime.CompilerServices;
-
-namespace System.Runtime.CompilerServices
+    private const string InterceptsLocation = @"namespace System.Runtime.CompilerServices
 {
     [global::System.AttributeUsage(global::System.AttributeTargets.Method, AllowMultiple = true)]
     file sealed class InterceptsLocationAttribute : global::System.Attribute
@@ -473,9 +471,9 @@ namespace System.Runtime.CompilerServices
                     break;
                 case "RAWREAD":
                     if (checkedScalar == null)
-                        writer.Append("LuminPackReader.ReadComplete(ref MemoryMarshal.GetReference(buffer), ref value)");
+                        writer.Append("LuminPackReader.ReadComplete(ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(buffer), ref value)");
                     else
-                        writer.Append("LuminPackInputPolicy.").Append(checkedScalar).Append("(ref MemoryMarshal.GetReference(buffer), out value)");
+                        writer.Append("LuminPackInputPolicy.").Append(checkedScalar).Append("(ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(buffer), out value)");
                     break;
                 default:
                     writer.Append(body, marker, end - marker + 1);
@@ -605,11 +603,11 @@ namespace System.Runtime.CompilerServices
         {
             if (shape.Kind is not (EntryKind.RawArray or EntryKind.BigInteger or EntryKind.BitArray))
                 return fixedRoot.Prepare + "                var buffer = new byte[length];\n" +
-                    "                ref byte destination = ref MemoryMarshal.GetArrayDataReference(buffer);\n" +
+                    "                ref byte destination = ref global::System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(buffer);\n" +
                     fixedRoot.Store + "                return buffer;\n";
             return fixedRoot.Prepare +
                 "                var buffer = global::LuminPack.Code.LuminPackMarshal.AllocateUninitializedArray<byte>(length);\n" +
-                "                ref byte destination = ref MemoryMarshal.GetArrayDataReference(buffer);\n" +
+                "                ref byte destination = ref global::System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(buffer);\n" +
                 fixedRoot.Store + "                return buffer;\n";
         }
         if (shape.Kind == EntryKind.FixedObjectArray)
@@ -631,11 +629,11 @@ namespace System.Runtime.CompilerServices
             return ExactInterfaceWrite(shape);
         string? size = shape.Kind switch
         {
-            EntryKind.FixedEnum => "                int directLength = Unsafe.SizeOf<%TYPE%>();\n",
+            EntryKind.FixedEnum => "                int directLength = global::System.Runtime.CompilerServices.Unsafe.SizeOf<%TYPE%>();\n",
             EntryKind.NullableDirect => "                int directLength = value.HasValue ? 1 + " +
-                (shape.Width?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "Unsafe.SizeOf<" + shape.Element + ">()") + " : 1;\n",
+                (shape.Width?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "global::System.Runtime.CompilerServices.Unsafe.SizeOf<" + shape.Element + ">()") + " : 1;\n",
             EntryKind.FixedWidthRecord => "                int directLength = " + shape.Width!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) + ";\n",
-            EntryKind.RawSequence => "                int directLength = checked(sizeof(int) + checked((int)value.Length) * Unsafe.SizeOf<" + shape.Element + ">());\n",
+            EntryKind.RawSequence => "                int directLength = checked(sizeof(int) + checked((int)value.Length) * global::System.Runtime.CompilerServices.Unsafe.SizeOf<" + shape.Element + ">());\n",
             EntryKind.FixedRecord or EntryKind.FixedVersionedRecord or EntryKind.DirectRecord or EntryKind.RootString or EntryKind.RootUri or EntryKind.RootCulture
                 when measured => MeasureRecord,
             EntryKind.CompoundDirect when measured => MeasureRecord,
@@ -700,12 +698,12 @@ namespace System.Runtime.CompilerServices
         {
             case EntryKind.RawScalar:
             case EntryKind.FixedEnum:
-                return ("                int length = Unsafe.SizeOf<%TYPE%>();\n",
+                return ("                int length = global::System.Runtime.CompilerServices.Unsafe.SizeOf<%TYPE%>();\n",
                     "                LuminPackWriter.Write(ref destination, in value);\n");
             case EntryKind.NullableDirect when shape.Width == null && shape.RetainedDirect:
                 return ("                bool present = value.HasValue;\n" +
-                    "                int length = present ? 1 + Unsafe.SizeOf<" + shape.Element + ">() : 1;\n",
-                    "                if (present) LuminPackWriter.Write(ref Unsafe.Add(ref destination, 1), in global::System.Nullable.GetValueRefOrDefaultRef(in value));\n" +
+                    "                int length = present ? 1 + global::System.Runtime.CompilerServices.Unsafe.SizeOf<" + shape.Element + ">() : 1;\n",
+                    "                if (present) LuminPackWriter.Write(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref destination, 1), in global::System.Nullable.GetValueRefOrDefaultRef(in value));\n" +
                     "                destination = present ? (byte)0 : LuminPackCode.NullObject;\n");
             case EntryKind.FixedObject:
             case EntryKind.FixedVersion:
@@ -724,7 +722,7 @@ namespace System.Runtime.CompilerServices
                 return ("                int byteCount = value.GetByteCount();\n" +
                     "                int length = checked(sizeof(int) + byteCount);\n",
                     "                LuminPackWriter.Write(ref destination, byteCount);\n" +
-                    "                value.TryWriteBytes(MemoryMarshal.CreateSpan(ref Unsafe.Add(ref destination, sizeof(int)), byteCount), out _);\n");
+                    "                value.TryWriteBytes(global::System.Runtime.InteropServices.MemoryMarshal.CreateSpan(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref destination, sizeof(int)), byteCount), out _);\n");
             case EntryKind.RawArray:
                 return ("                var items = value;\n" +
                     "                int length = LuminPackWriter.SpanRecordBound<" + shape.Element + ">(items is null, items?.Length ?? 0);\n",
@@ -758,7 +756,7 @@ namespace System.Runtime.CompilerServices
         {
             hot = "                if (writerBuffer is not null)\n                {\n" + Indent(fixedRoot.Prepare) +
                 "                    ref byte destination = ref writerBuffer.TryBeginFixedRoot(length);\n" +
-                "                    if (!Unsafe.IsNullRef(ref destination))\n                    {\n" + Indent(Indent(fixedRoot.Store)) +
+                "                    if (!global::System.Runtime.CompilerServices.Unsafe.IsNullRef(ref destination))\n                    {\n" + Indent(Indent(fixedRoot.Store)) +
                 "                        writerBuffer.CompleteWrite(length);\n                        return;\n                    }\n                }\n";
         }
         else if (shape.Kind == EntryKind.FixedWidthRecord && shape.Element != null)
@@ -780,7 +778,7 @@ namespace System.Runtime.CompilerServices
                 if (writerBuffer is not null)
                 {
                     ref byte destination = ref writerBuffer.TryBeginFixedRoot(%WIDTH%);
-                    if (!Unsafe.IsNullRef(ref destination))
+                    if (!global::System.Runtime.CompilerServices.Unsafe.IsNullRef(ref destination))
                     {
                         %OWNER%.WriteFixedStorage(ref destination, in value);
                         writerBuffer.CompleteWrite(%WIDTH%);
@@ -795,7 +793,7 @@ namespace System.Runtime.CompilerServices
                 {
                     var record = value;
                     ref byte destination = ref writerBuffer.TryBeginFixedRoot(record is null ? 1 : %OWNER%.NullableRootBound());
-                    if (!Unsafe.IsNullRef(ref destination))
+                    if (!global::System.Runtime.CompilerServices.Unsafe.IsNullRef(ref destination))
                     {
                         int written;
                         if (record is null)
@@ -819,24 +817,24 @@ namespace System.Runtime.CompilerServices
                         long bound = sizeof(int) + (long)items.Length * width;
                         if (bound > Array.MaxLength) return WriteOversized(in value);
                         var buffer = global::LuminPack.Code.LuminPackMarshal.AllocateUninitializedArray<byte>((int)bound);
-                        ref byte start = ref MemoryMarshal.GetArrayDataReference(buffer);
+                        ref byte start = ref global::System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(buffer);
                         LuminPackWriter.Write(ref start, items.Length);
-                        ref byte destination = ref Unsafe.Add(ref start, sizeof(int));
+                        ref byte destination = ref global::System.Runtime.CompilerServices.Unsafe.Add(ref start, sizeof(int));
                         foreach (var item in items)
                         {
                             if (item is null)
                             {
                                 destination = LuminPackCode.NullObject;
-                                destination = ref Unsafe.Add(ref destination, 1);
+                                destination = ref global::System.Runtime.CompilerServices.Unsafe.Add(ref destination, 1);
                             }
                             else
                             {
                                 %ELEMENTOWNER%.WriteFixedRoot(ref destination, item);
-                                destination = ref Unsafe.Add(ref destination, width);
+                                destination = ref global::System.Runtime.CompilerServices.Unsafe.Add(ref destination, width);
                             }
                         }
-                        if (Unsafe.ByteOffset(ref start, ref destination) != (nint)bound)
-                            Array.Resize(ref buffer, (int)Unsafe.ByteOffset(ref start, ref destination));
+                        if (global::System.Runtime.CompilerServices.Unsafe.ByteOffset(ref start, ref destination) != (nint)bound)
+                            Array.Resize(ref buffer, (int)global::System.Runtime.CompilerServices.Unsafe.ByteOffset(ref start, ref destination));
                         return buffer;
         """ + "\n";
 
@@ -844,7 +842,7 @@ namespace System.Runtime.CompilerServices
                         if (value is null && writerBuffer is not null)
                         {
                             ref byte destination = ref writerBuffer.TryBeginFixedRoot(1);
-                            if (!Unsafe.IsNullRef(ref destination))
+                            if (!global::System.Runtime.CompilerServices.Unsafe.IsNullRef(ref destination))
                             {
                                 destination = LuminPackCode.NullObject;
                                 writerBuffer.CompleteWrite(1);
@@ -858,7 +856,7 @@ namespace System.Runtime.CompilerServices
                         {
                             var text = value;
                             ref byte destination = ref writerBuffer.TryBeginFixedRoot(LuminPackWriter.Utf16RecordBound(text));
-                            if (!Unsafe.IsNullRef(ref destination))
+                            if (!global::System.Runtime.CompilerServices.Unsafe.IsNullRef(ref destination))
                             {
                                 int written = LuminPackWriter.WriteReservedUtf16Record(ref destination, text);
                                 writerBuffer.CompleteWrite(written);
@@ -883,7 +881,7 @@ namespace System.Runtime.CompilerServices
                             if (record is null)
                             {
                                 ref byte marker = ref writerBuffer.TryBeginFixedRoot(1);
-                                if (!Unsafe.IsNullRef(ref marker))
+                                if (!global::System.Runtime.CompilerServices.Unsafe.IsNullRef(ref marker))
                                 {
                                     marker = LuminPackCode.NullObject;
                                     writerBuffer.CompleteWrite(1);
@@ -894,10 +892,10 @@ namespace System.Runtime.CompilerServices
                             {
         %EXACT%                        string text = %TEXT%;
                                 ref byte destination = ref writerBuffer.TryBeginFixedRoot(1 + LuminPackWriter.Utf16RecordBound(text));
-                                if (!Unsafe.IsNullRef(ref destination))
+                                if (!global::System.Runtime.CompilerServices.Unsafe.IsNullRef(ref destination))
                                 {
                                     destination = 0;
-                                    int written = LuminPackWriter.WriteReservedUtf16Record(ref Unsafe.Add(ref destination, 1), text);
+                                    int written = LuminPackWriter.WriteReservedUtf16Record(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref destination, 1), text);
                                     writerBuffer.CompleteWrite(1 + written);
                                     return;
                                 }
@@ -925,8 +923,8 @@ namespace System.Runtime.CompilerServices
                         var selectedValue = value;
                         if (selectedValue is not null && selectedValue.GetType() == typeof(%IMPLEMENTATION%))
                         {
-                            var exact = Unsafe.As<%IMPLEMENTATION%>(selectedValue);
-            %CAPTURE%                int directLength = checked(sizeof(int) + %COUNT% * Unsafe.SizeOf<%ELEMENT%>());
+                            var exact = global::System.Runtime.CompilerServices.Unsafe.As<%IMPLEMENTATION%>(selectedValue);
+            %CAPTURE%                int directLength = checked(sizeof(int) + %COUNT% * global::System.Runtime.CompilerServices.Unsafe.SizeOf<%ELEMENT%>());
                             var directBuffer = global::LuminPack.Code.LuminPackMarshal.AllocateUninitializedArray<byte>(directLength);
                             var directSpan = directBuffer.AsSpan();
                             var writer = new LuminPackWriter(ref directSpan);
@@ -1161,7 +1159,7 @@ namespace System.Runtime.CompilerServices
                         if (utf16)
                         {
                             LuminPackInputPolicy.CheckCharacters(buffer, (int)LuminPackStringEncoding.UTF16, %LIMIT%);
-                            return ReadBytes(MemoryMarshal.AsBytes(buffer), ref value);
+                            return ReadBytes(global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(buffer), ref value);
                         }
                         return ReadUtf8(buffer, ref value);
         """ + "\n";
@@ -1210,8 +1208,8 @@ namespace System.Runtime.CompilerServices
         """ + "\n";
 
     private const string RawRead = """
-                        if (buffer.Length < Unsafe.SizeOf<%TYPE%>())
-                            LuminPackExceptionHelper.ThrowSpanOutOfRange(Unsafe.SizeOf<%TYPE%>());
+                        if (buffer.Length < global::System.Runtime.CompilerServices.Unsafe.SizeOf<%TYPE%>())
+                            LuminPackExceptionHelper.ThrowSpanOutOfRange(global::System.Runtime.CompilerServices.Unsafe.SizeOf<%TYPE%>());
                         return %RAWREAD%;
         """ + "\n";
 
@@ -1222,13 +1220,13 @@ namespace System.Runtime.CompilerServices
         """ + "\n";
 
     private const string EnumCheck = """
-                        if (buffer.Length < Unsafe.SizeOf<%TYPE%>())
-                            LuminPackExceptionHelper.ThrowSpanOutOfRange(Unsafe.SizeOf<%TYPE%>());
+                        if (buffer.Length < global::System.Runtime.CompilerServices.Unsafe.SizeOf<%TYPE%>())
+                            LuminPackExceptionHelper.ThrowSpanOutOfRange(global::System.Runtime.CompilerServices.Unsafe.SizeOf<%TYPE%>());
         """ + "\n";
 
     private const string RawWrite = """
-                        var buffer = global::LuminPack.Code.LuminPackMarshal.AllocateUninitializedArray<byte>(Unsafe.SizeOf<%TYPE%>());
-                        LuminPackWriter.Write(ref MemoryMarshal.GetArrayDataReference(buffer), in value);
+                        var buffer = global::LuminPack.Code.LuminPackMarshal.AllocateUninitializedArray<byte>(global::System.Runtime.CompilerServices.Unsafe.SizeOf<%TYPE%>());
+                        LuminPackWriter.Write(ref global::System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(buffer), in value);
                         return buffer;
         """ + "\n";
 
@@ -1238,7 +1236,7 @@ namespace System.Runtime.CompilerServices
                             global::LuminPack.Code.LuminPackMarshal.GetListSpan(list);
                         int length = LuminPackWriter.SpanRecordBound<%ELEMENT%>(list is null, items.Length);
                         var buffer = global::LuminPack.Code.LuminPackMarshal.AllocateUninitializedArray<byte>(length);
-                        LuminPackWriter.WriteReservedSpan<%ELEMENT%>(ref MemoryMarshal.GetArrayDataReference(buffer), list is null, items);
+                        LuminPackWriter.WriteReservedSpan<%ELEMENT%>(ref global::System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(buffer), list is null, items);
                         return buffer;
         """ + "\n";
 

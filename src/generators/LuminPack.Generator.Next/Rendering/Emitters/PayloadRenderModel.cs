@@ -315,7 +315,7 @@ internal sealed class RenderMember : IEquatable<RenderMember>
     internal bool IsPayload => Kind is RenderMemberKind.Text or RenderMemberKind.Object;
 
     /// <summary>The member's packed width as the original template spells it: a constant, or the runtime size of a raw struct.</summary>
-    internal string Width => Raw ? "Unsafe.SizeOf<" + Scalar + ">()" : Size.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    internal string Width => Raw ? "global::System.Runtime.CompilerServices.Unsafe.SizeOf<" + Scalar + ">()" : Size.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>Whether the scalar is a Boolean.</summary>
     internal bool IsBoolean => Kind == RenderMemberKind.Fixed && Scalar == "bool";

@@ -101,7 +101,7 @@ internal sealed class CallEdit
 /// <summary>Publishes the source writers' explicit static operations without a second compiler pipeline.</summary>
 internal static partial class CompactPublication
 {
-    private static readonly Regex Imports = new(@"(?m)^using (?:(\w+) = )?([^\r\n;]+);\s*", RegexOptions.Compiled);
+    internal static readonly Regex Imports = new(@"(?m)^using (?:(\w+) = )?([^\r\n;]+);\s*", RegexOptions.Compiled);
     // Formatter owners are field-free readonly structs, so shared generic owners can take them as strategy type arguments.
     private static readonly Regex OwnerNames = new(@"\b(?:LuminRoots_|Binary_)\w+\b", RegexOptions.Compiled);
     private static readonly Regex DirectCalls = new(@"(?<![\w.:@])(?<target>(?:global::)?(?:LuminPack\.)?(?:LuminPackSerializer\.)?(?:LuminPackSerializer|LuminRoots_\w+|Binary_\w+)\.\w+|(?:Root|Serialize|Deserialize)\w*)\s*(?=<|\()", RegexOptions.Compiled);
@@ -109,12 +109,13 @@ internal static partial class CompactPublication
 
     /// <summary>Shares algorithms, eliminates pure adapters and groups closed formatter definitions.</summary>
     /// <param name="cache">The driver-owned publication cache.</param>
+    /// <param name="reserved">Consumer names that cannot be used for file aliases.</param>
     /// <param name="sources">The generated source contributions.</param>
     /// <param name="token">Cancels publication.</param>
     /// <returns>The final deterministic generated files.</returns>
     // AggressiveOptimization is available in newer hosts but unnamed by netstandard2.0.
     [MethodImpl((MethodImplOptions)512)]
-    internal static GeneratedSource[] Create(List<GeneratedSource> sources, CancellationToken token, Cache cache)
+    internal static GeneratedSource[] Create(List<GeneratedSource> sources, CancellationToken token, Cache cache, HashSet<string> reserved)
     {
         // An interrupted publication can leave this working cache partially updated.
         int catalogCapacity = cache.OperationCount;
@@ -225,6 +226,13 @@ internal static partial class CompactPublication
         foreach (Operation operation in catalog.Values)
             operation.SharedAlias = genericOwners.TryGetValue(operation.Method.Owner, out string? target) && target != null;
 
+        // A nested declaration in any part of the serializer hides an alias in every other part.
+        foreach (Document document in documents)
+            reserved.UnionWith(document.Reserved);
+        PublicationAliases.ReserveConflicts(names.Values, reserved);
+        if (cache.Reserved != null && !cache.Reserved.SetEquals(reserved))
+            cache.Outputs.Clear();
+        cache.Reserved = reserved;
         var groups = new Dictionary<SourceKey, (string First, List<string>? Joined)>();
         foreach (Document document in documents)
         {
@@ -235,7 +243,7 @@ internal static partial class CompactPublication
                 Add(previous.Hint, previous.Text, document.Source.Kind);
                 continue;
             }
-            var aliases = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            var aliases = new PublicationAliases(reserved, document.Imports);
             var bindings = new Dictionary<OperationKey, Operation>();
             var edits = new List<TextEdit>();
             var removed = new HashSet<GeneratedText.Method>();
@@ -299,7 +307,13 @@ internal static partial class CompactPublication
                 if (close < 0 || match.Index < lastCallEnd || Intersects(edits, declarationCount, ref declarationEdit, match.Index, close + 1))
                     continue;
                 var call = new GeneratedText.Call(target, types, GeneratedText.Split(document.Text, position + 1, close - position - 1));
-                edits.Add(new TextEdit(match.Index, close + 1, Resolve(call, owner, json, aliases, catalog, names, bindings, 0)));
+                var resolved = Resolve(call, owner, json, aliases, catalog, names, bindings, 0);
+                // Preserve the writer's multiline argument layout when only the target changes.
+                if (ReferenceEquals(resolved.Generics, call.Generics) && ReferenceEquals(resolved.Arguments, call.Arguments) &&
+                    document.Text.IndexOf('\n', position, close - position) >= 0)
+                    edits.Add((match.Index, match.Index + target.Length, resolved.Target));
+                else
+                    edits.Add(new TextEdit(match.Index, close + 1, resolved));
                 lastCallEnd = close + 1;
             }
             AddOwnerDeclarationEdits(document, names, edits);
@@ -357,10 +371,10 @@ internal static partial class CompactPublication
                     }
             }
             int firstNamespace = document.Text.IndexOf("namespace ", StringComparison.Ordinal);
-            if (firstNamespace >= 0 && aliases.Count != 0)
+            if (firstNamespace >= 0 && aliases.Imports.Count != 0)
             {
                 using var imports = new PooledTextBuffer(512);
-                foreach (var alias in aliases)
+                foreach (var alias in aliases.Imports)
                     imports.Append("using ").Append(alias.Key).Append(" = ").Append(alias.Value).Append(";\n");
                 imports.Append('\n');
                 edits.Add((firstNamespace, firstNamespace, imports.ToString()));
@@ -470,7 +484,7 @@ internal static partial class CompactPublication
     /// <param name="names">The final static-container names.</param>
     /// <param name="scope">The enclosing static container.</param>
     /// <returns>The invocation after eliminating safe forwarding operations.</returns>
-    private static CallEdit Resolve(GeneratedText.Call call, string scope, bool json, SortedDictionary<string, string> aliases,
+    private static CallEdit Resolve(GeneratedText.Call call, string scope, bool json, PublicationAliases aliases,
         Dictionary<OperationKey, Operation> catalog, Dictionary<string, string> names, Dictionary<OperationKey, Operation> bindings, int depth)
     {
         string target = call.Target;
@@ -515,11 +529,11 @@ internal static partial class CompactPublication
                 string alias = closedOwner + "Binding";
                 if (!operation.SharedAlias)
                 {
-                    alias = closedOwner.Replace("Formatter", string.Empty) + (operationName.Contains("Read") ? "Reader" : "Writer");
+                    alias = PublicationAliases.Stem(closedOwner) + (operationName.Contains("Read") ? "Reader" : "Writer");
                     if (operationName.EndsWith("Json", StringComparison.Ordinal))
                         alias += "Json";
                 }
-                aliases[alias] = forward.Target.Substring(0, member);
+                alias = aliases.Bind(alias, forward.Target.Substring(0, member));
                 return new CallEdit(alias + "." + operationName, generics, arguments);
             }
             return Resolve(new GeneratedText.Call(Substitute(forward.Target), generics, arguments),
@@ -527,8 +541,9 @@ internal static partial class CompactPublication
         }
         if (names.TryGetValue(owner, out string? renamed))
         {
-            target = renamed.Replace("Formatter", string.Empty) + (name.Contains("Read") ? "Reader" : "Writer");
-            aliases[target] = owner.StartsWith("LuminRoots_", StringComparison.Ordinal) ? "global::LuminPack.LuminPackSerializer." + renamed : "global::LuminPack." + renamed;
+            string alias = PublicationAliases.Stem(renamed) + (name.Contains("Read") ? "Reader" : "Writer");
+            target = aliases.Bind(alias, owner.StartsWith("LuminRoots_", StringComparison.Ordinal)
+                ? "global::LuminPack.LuminPackSerializer." + renamed : "global::LuminPack." + renamed);
         }
         else
             target = "global::LuminPack.LuminPackSerializer";
@@ -787,6 +802,7 @@ internal static partial class CompactPublication
     {
         /// <summary>The distinct operation count from a completed publication with unique source keys.</summary>
         internal int OperationCount;
+        internal HashSet<string>? Reserved;
         internal readonly Dictionary<SourceKey, Document> Documents;
         internal readonly Dictionary<SourceKey, CachedOutput> Outputs;
         internal Dictionary<SourceKey, JoinedGroup> JoinedGroups;
@@ -796,6 +812,7 @@ internal static partial class CompactPublication
         internal Cache(Cache? prior)
         {
             OperationCount = prior?.OperationCount ?? 0;
+            Reserved = prior?.Reserved;
             Documents = prior == null ? new() : new(prior.Documents);
             Outputs = prior == null ? new() : new(prior.Outputs);
             JoinedGroups = prior?.JoinedGroups ?? new();
@@ -829,6 +846,7 @@ internal static partial class CompactPublication
         internal readonly string Text;
         internal readonly List<GeneratedText.Method> Methods;
         internal readonly Dictionary<string, string> Imports = new(StringComparer.Ordinal);
+        internal readonly List<string> Reserved = new();
         internal readonly Dictionary<string, List<GeneratedText.Method>> Owners = new(StringComparer.Ordinal);
         internal readonly List<OperationKey> References = new();
 
@@ -841,6 +859,9 @@ internal static partial class CompactPublication
         {
             Source = source;
             Text = source.Text;
+            foreach (Match declaration in GeneratedText.Classes.Matches(Text))
+                if (PublicationAliases.IsCandidate(declaration.Groups[1].Value))
+                    Reserved.Add(declaration.Groups[1].Value);
             Methods = GeneratedText.ReadMethods(Text);
             foreach (GeneratedText.Method method in Methods)
             {
