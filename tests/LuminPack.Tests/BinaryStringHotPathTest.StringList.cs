@@ -11,6 +11,7 @@ namespace LuminPackUnitTest;
 public partial class BinaryStringHotPathTest
 {
     /// <summary>Token writers must never split one value into multiple records.</summary>
+    /// <param name="text">A string containing a zero code unit.</param>
     [Theory]
     [InlineData("\0")]
     [InlineData("\0first")]

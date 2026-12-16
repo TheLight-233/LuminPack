@@ -44,7 +44,7 @@ public class JsonFusedStringScannerTest
     /// <param name="encoding">The document encoding.</param>
     private static void CheckCharacterTokens<TOptions>(Encoding encoding) where TOptions : struct, ILuminPackOptions
     {
-        foreach (char expected in new[] { '\0', '\n', 'A', '雪', '\uD800', '\uDBFF', '\uDC00', '\uDFFF', '\uFFFF' })
+        foreach (char expected in new[] { '\0', '\n', 'A', '\u96EA', '\uD800', '\uDBFF', '\uDC00', '\uDFFF', '\uFFFF' })
         {
             using var owner = new LuminPack.Utility.LuminBufferWriter(true);
             var writer = new LuminPackJsonWriter(owner);
@@ -57,7 +57,7 @@ public class JsonFusedStringScannerTest
             Assert.Equal(input.Length, reader.Position);
         }
 
-        foreach (string token in new[] { "\"AB\"", "\"ABC\"", "\"😀\"", "\"\\uD83D\\uDE00\"", "\"\\uD800X\"", "\"\\uD8X0\"", "\"\\uD800" })
+        foreach (string token in new[] { "\"AB\"", "\"ABC\"", "\"\U0001F600\"", "\"\\uD83D\\uDE00\"", "\"\\uD800X\"", "\"\\uD8X0\"", "\"\\uD800" })
         {
             ReadOnlySpan<byte> input = encoding.GetBytes(token);
             var reader = new LuminPackJsonReader(ref input, new LuminPackReaderOptionalState());
