@@ -1226,8 +1226,9 @@ namespace LuminPack.Core
 
         /// <summary>Skips an open container through the same tokenizer and scalar validation as the outer reader.</summary>
         /// <typeparam name="TOptions">The compiled document profile.</typeparam>
+        /// <param name="counting">Whether array lookahead still has to determine the target type of each value.</param>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private void SkipContainer<TOptions>() where TOptions : struct, ILuminPackOptions
+        private void SkipContainer<TOptions>(bool counting = false) where TOptions : struct, ILuminPackOptions
         {
             int initialDepth = Depth;
             while (Read<TOptions>())
@@ -1241,7 +1242,7 @@ namespace LuminPack.Core
                         break;
                     case JsonTokenType.String:
                     case JsonTokenType.PropertyName:
-                        SkipStringToken<TOptions>();
+                        SkipStringToken<TOptions>(counting);
                         break;
                     case JsonTokenType.Number:
                         SkipNumberToken<TOptions>();

@@ -100,7 +100,9 @@ namespace LuminPack.Core
                     return count;
 
                 if (token is JsonTokenType.ObjectStart or JsonTokenType.ArrayStart)
-                    SkipContainer<TOptions>();
+                    SkipContainer<TOptions>(counting: true);
+                else if (token == JsonTokenType.String)
+                    SkipStringToken<TOptions>(counting: true);
                 else
                     SkipScalarToken<TOptions>();
 

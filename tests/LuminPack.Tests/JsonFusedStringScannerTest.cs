@@ -11,6 +11,65 @@ namespace LuminPackUnitTest;
 /// <summary>Provides json fused string scanner test functionality.</summary>
 public class JsonFusedStringScannerTest
 {
+    /// <summary>Preserves individual UTF-16 units without truncating longer strings to a character.</summary>
+    [Fact]
+    public void CharacterReadsRequireOneCodeUnitOrTheEmptyAlias()
+    {
+        CheckCharacterTokens<LuminPackUtf8LengthOptions>(Encoding.UTF8);
+        CheckCharacterTokens<LuminPackUtf16LengthOptions>(Encoding.Unicode);
+        CheckCharacterTokens<TestStrictUtf8Length>(Encoding.UTF8);
+        CheckCharacterTokens<TestStrictUtf16Length>(Encoding.Unicode);
+    }
+
+    /// <summary>Array lookahead accepts a possible char until the element formatter knows its type.</summary>
+    [Fact]
+    public void CharacterArrayLookaheadPreservesEscapedSurrogatesOnlyForCharacters()
+    {
+        char[] expected = ['a', '\uD800', '\uDC00', '\0'];
+        string json = LuminPackSerializer.SerializeJson<char[], LuminPackUtf8LengthOptions>(expected);
+        var bytes = Encoding.UTF8.GetBytes(json);
+        char[] target = new char[expected.Length];
+        var previous = target;
+        Assert.Equal(bytes.Length, LuminPackSerializer.DeserializeJson<char[], LuminPackUtf8LengthOptions>(bytes, ref target));
+        Assert.Same(previous, target);
+        Assert.Equal(expected, target);
+        var nested = LuminPackSerializer.DeserializeJson<char[][], TestStrictUtf16Length>("[" + json + "]");
+        Assert.Equal(expected, Assert.Single(nested));
+        Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson<string[], TestStrictUtf8Length>(json));
+        Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson<string, TestStrictUtf16Length>("\"\\ud800\""));
+    }
+
+    /// <summary>Exercises escaped code units and invalid character widths in unaligned input.</summary>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    /// <param name="encoding">The document encoding.</param>
+    private static void CheckCharacterTokens<TOptions>(Encoding encoding) where TOptions : struct, ILuminPackOptions
+    {
+        foreach (char expected in new[] { '\0', '\n', 'A', '雪', '\uD800', '\uDBFF', '\uDC00', '\uDFFF', '\uFFFF' })
+        {
+            using var owner = new LuminPack.Utility.LuminBufferWriter(true);
+            var writer = new LuminPackJsonWriter(owner);
+            writer.Write<TOptions>(expected);
+            byte[] guarded = new byte[writer.Position + 1];
+            writer.GetSpan().CopyTo(guarded.AsSpan(1));
+            ReadOnlySpan<byte> input = guarded.AsSpan(1);
+            var reader = new LuminPackJsonReader(ref input, new LuminPackReaderOptionalState());
+            Assert.Equal(expected, reader.Read<char, TOptions>());
+            Assert.Equal(input.Length, reader.Position);
+        }
+
+        foreach (string token in new[] { "\"AB\"", "\"ABC\"", "\"😀\"", "\"\\uD83D\\uDE00\"", "\"\\uD800X\"", "\"\\uD8X0\"", "\"\\uD800" })
+        {
+            ReadOnlySpan<byte> input = encoding.GetBytes(token);
+            var reader = new LuminPackJsonReader(ref input, new LuminPackReaderOptionalState());
+            char target = '!';
+            Exception? failure = null;
+            try { reader.Read<TOptions>(ref target); }
+            catch (FormatException error) { failure = error; }
+            Assert.NotNull(failure);
+            Assert.Equal('!', target);
+        }
+    }
+
     /// <summary>Reads literal and escaped UTF-16 characters from the same unaligned array input.</summary>
     [Fact]
     public void Utf16CharacterArrayKeepsLiteralAndEscapedValues()

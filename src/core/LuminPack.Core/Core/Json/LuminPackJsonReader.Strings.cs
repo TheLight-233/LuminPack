@@ -1484,13 +1484,17 @@ namespace LuminPack.Core
 
         /// <summary>Performs the skip string token step for the current operation.</summary>
         /// <typeparam name = "TOptions">The stateless serialization profile specialized by the runtime compiler.</typeparam>
+        /// <param name="counting">Allow a character escape during lookahead before the typed read.</param>
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        private void SkipStringToken<TOptions>()
+        private void SkipStringToken<TOptions>(bool counting = false)
             where TOptions : struct, ILuminPackOptions
         {
             // The scalar token switch already selected a string or a property name.
             // Keep the original encoding checks for profiles that can execute customer code.
-            if (default(TOptions).JsonByteCount(1) == 1)
+            bool utf8 = default(TOptions).JsonByteCount(1) == 1;
+            if (counting && CurrentTokenType == JsonTokenType.String && TryReadEscapedCodeUnit<TOptions>(utf8, out _))
+                return;
+            if (utf8)
             {
                 if (LuminPackMarshal.ConstantStringProfile<TOptions>())
                     _ = ReadSelectedStringUtf8<TOptions>(false);

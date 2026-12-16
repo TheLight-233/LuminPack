@@ -1378,22 +1378,61 @@ namespace LuminPack.Core
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         private char ReadCharEncoded<TOptions, TCodeUnit>() where TOptions : struct, ILuminPackOptions where TCodeUnit : unmanaged
         {
-            if ((Unsafe.SizeOf<TCodeUnit>() == 1))
+            const string tooLong = "A JSON character cannot contain more than one UTF-16 code unit.";
+            // A char can represent an isolated surrogate. Decode exactly one escaped
+            // code unit here so ordinary JSON strings still require surrogate pairs.
+            bool utf8Document = Unsafe.SizeOf<TCodeUnit>() == 1;
+            if (CurrentTokenType is JsonTokenType.String or JsonTokenType.PropertyName &&
+                TryReadEscapedCodeUnit<TOptions>(utf8Document, out char code))
+                return code;
+
+            if (utf8Document)
             {
                 var utf8 = ReadStringUtf8<TOptions>();
                 if (utf8.Length == 0)
                     return '\0';
                 if (utf8.Length == 1 && utf8[0] <= 0x7F)
                     return (char)utf8[0];
-                Span<char> chars = stackalloc char[2];
-                int len = Utf8PlatformDecoder.Decode(utf8, chars);
-                return len > 0 ? chars[0] : '\0';
+                Span<char> chars = stackalloc char[1];
+                if (!Utf8PlatformDecoder.TryDecode(utf8, chars, out int count) || count != 1)
+                    LuminPackExceptionHelper.ThrowFormatException(tooLong);
+                return chars[0];
             }
             else
             {
                 var utf16 = ReadStringUtf16<TOptions>(unescape: true, probeSingleCodeUnit: true);
+                if (utf16.Length > 1)
+                    LuminPackExceptionHelper.ThrowFormatException(tooLong);
                 return utf16.Length > 0 ? utf16[0] : '\0';
             }
+        }
+
+        /// <summary>Consumes a complete quoted Unicode escape for a character or untyped array lookahead.</summary>
+        /// <typeparam name="TOptions">The document profile.</typeparam>
+        /// <param name="utf8">Whether the token uses single-byte units.</param>
+        /// <param name="code">The decoded UTF-16 unit.</param>
+        /// <returns>Whether the entire token represents a single escape.</returns>
+        private bool TryReadEscapedCodeUnit<TOptions>(bool utf8, out char code) where TOptions : struct, ILuminPackOptions
+        {
+            code = default;
+            var token = Buffer.Slice(Position);
+            if (utf8)
+            {
+                if (token.Length < 8 || token[1] != '\\' || token[2] != 'u' || token[7] != '"' || token[0] != '"')
+                    return false;
+                default(TOptions).ValidateJsonUtf8(token.Slice(1, 6));
+                code = (char)ParseHex4(token, 3);
+                Advance(8);
+            }
+            else
+            {
+                ReadOnlySpan<char> text = MemoryMarshal.Cast<byte, char>(token);
+                if (text.Length < 8 || text[1] != '\\' || text[2] != 'u' || text[7] != '"' || text[0] != '"')
+                    return false;
+                code = (char)ParseHex4(text, 3);
+                Advance(8 * sizeof(char));
+            }
+            return true;
         }
 
         /// <summary>Consumes a true or false literal and updates the current token and reader position.</summary>

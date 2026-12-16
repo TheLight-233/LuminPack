@@ -77,7 +77,8 @@ The default text encoding is UTF-16; select UTF-8 with `[LuminPackOption(StringE
 | `null` | `null` |
 | Integers, floating point, `decimal` | number |
 | `bool` | `true` / `false` |
-| `string`, `char` | string, escaped by JSON rules |
+| `string` | JSON string with standard escapes |
+| `char` | One UTF-16 code unit. The .NET reader accepts a single `\uXXXX` escape even for a surrogate, reads `""` as U+0000 and rejects multiple units. Use `string` for supplementary characters. |
 | `Guid`, `DateTime`, `DateTimeOffset`, `TimeSpan` and similar | string |
 | `[LuminPackable]` object | object; property names are the C# member names |
 | Arrays and sequential collections | `[1, 2, 3]` |

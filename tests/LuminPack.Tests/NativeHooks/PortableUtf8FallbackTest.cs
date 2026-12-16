@@ -87,13 +87,10 @@ public sealed unsafe class PortableUtf8FallbackTest
             ReadBuilder(json, state, ref builder);
             Assert.Same(retained, builder);
             Assert.Equal(text, builder!.ToString());
-            char[] two = new char[2];
-            Exception? charError = Record.Exception(() => Encoding.UTF8.GetChars(content, two));
-            char actual = default;
-            Exception? readerError = Record.Exception(() => actual = ReadCharacter(json, state));
-            Assert.Equal(charError?.GetType(), readerError?.GetType());
-            Assert.Equal(charError?.Message, readerError?.Message);
-            if (charError is null) Assert.Equal(text.Length == 0 ? '\0' : text[0], actual);
+            if (text.Length > 1)
+                Assert.Throws<FormatException>(() => ReadCharacter(json, state));
+            else
+                Assert.Equal(text.Length == 0 ? '\0' : text[0], ReadCharacter(json, state));
             Exception? versionError = Record.Exception(() => Version.Parse(text));
             Exception? versionReaderError = Record.Exception(() => ReadVersion(json, state));
             Assert.Equal(versionError?.GetType(), versionReaderError?.GetType());

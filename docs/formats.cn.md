@@ -77,7 +77,8 @@ Token 模式用 U+0000 结束每个字符串。`null` 和 `""` 都会读成 `""`
 | `null` | `null` |
 | 整数、浮点数、`decimal` | number |
 | `bool` | `true` / `false` |
-| `string`、`char` | string，按 JSON 规则转义 |
+| `string` | 按 JSON 规则转义的字符串 |
+| `char` | 一个 UTF-16 码元。.NET 读取器接受单个 `\uXXXX` 转义，包括代理码元，将 `""` 读作 U+0000，并拒绝多个码元。补充平面字符请用 `string`。 |
 | `Guid`、`DateTime`、`DateTimeOffset`、`TimeSpan` 等 | string |
 | `[LuminPackable]` 对象 | object；属性名就是 C# 成员名 |
 | 数组和顺序集合 | `[1, 2, 3]` |
