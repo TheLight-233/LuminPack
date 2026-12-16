@@ -28,6 +28,7 @@ Writer return resets payload and reference state. A buffer whose logical capacit
 
 ## Ownership and maintenance
 
+- `LoadSequence` can reorder slices of memory obtained through the same writer's `IBufferWriter<byte>.GetMemory` during the current lease. Keep the segments stable during the load. Custom memory managers must supply storage independent of the destination. Discard borrowed views after loading.
 - Call `Dispose()` on a directly constructed writer when finished. Acquiring storage after disposal throws `ObjectDisposedException`. Use `ResetAndRelease()` to release the array and keep the writer reusable.
 - Return a lease exactly once to its originating pool, after every use has finished. Do not access an object or its borrowed spans after return. Pool thread safety does not make a rented object thread-safe.
 - `ObjectPool<T>.Return` runs the policy before publication. Rejected or excess items are disposed. If the policy throws, publication has not occurred; the caller still owns the item and its cleanup.

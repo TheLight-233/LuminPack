@@ -87,6 +87,7 @@ output.Reset();                                     // reset count and both oper
 
 - `Reset()` resets the written count and live cursor and clears the reader and writer operation states. The array rental stays with the writer.
 - `ResetWrittenCount()` resets the written count and live cursor while preserving the operation states and storage.
+- `LoadSequence` accepts reordered slices of memory obtained from the same writer's `IBufferWriter<byte>.GetMemory` during the current lease. Keep custom memory managers independent of the destination and discard borrowed views after the load.
 - `ResetAndRelease()` also returns the current array rental and leaves the writer usable. Dispose a directly constructed writer or call `LuminBufferWriterPool.Return(writer)` when finished with a rented writer. A disposed writer cannot reacquire storage.
 - After a failed write, call `Reset()` before the next independent write.
 - Appended JSON documents have no separator.

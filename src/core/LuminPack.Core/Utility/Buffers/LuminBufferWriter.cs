@@ -290,6 +290,9 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
 
     internal bool _disposed;
 
+    /// <summary>Whether this lease has handed out array-backed memory that can occur in a sequence.</summary>
+    private bool _memoryExposed;
+
     /// <summary>Whether this writer is the instance held by its thread's pool slot.</summary>
     internal bool _threadCached;
 
@@ -367,6 +370,7 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
     Memory<byte> IBufferWriter<byte>.GetMemory(int sizeHint)
     {
         int index = ReserveFree(sizeHint);
+        _memoryExposed = true;
         return new Memory<byte>(_buffer, _offset + index, _capacity - index);
     }
 
@@ -480,11 +484,100 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
     /// <param name="source">The input data to process.</param>
     public void LoadSequence(in ReadOnlySequence<byte> source)
     {
+        if (source.IsSingleSegment)
+        {
+            LoadSpan(source.FirstSpan);
+            return;
+        }
         int length = checked((int)source.Length);
         ResetWrittenCount();
+        if (length > _capacity)
+        {
+            int capacity = CalculateExpandedCapacity(_capacity, length, reserveWriteHeadroom: true);
+            if (capacity > _buffer.Length - _offset)
+            {
+                LoadIntoNewStorage(in source, length, capacity);
+                CompleteWrite(length);
+                return;
+            }
+        }
+        if (_memoryExposed && MayAlias(in source))
+        {
+            LoadOverlappingSequence(in source, length);
+            return;
+        }
         EnsureCapacity(length);
-        source.CopyTo(GetFullSpan().Slice(0, length));
+        CopySequence(in source, GetFullSpan().Slice(0, length));
         CompleteWrite(length);
+    }
+
+    /// <summary>Checks borrowed memory before a write can overwrite a later segment.</summary>
+    /// <param name="source">The complete input sequence.</param>
+    /// <returns>Whether a segment references this array or has opaque storage.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool MayAlias(in ReadOnlySequence<byte> source)
+    {
+        foreach (var segment in source)
+            if (!MemoryMarshal.TryGetArray(segment, out var array) || ReferenceEquals(array.Array, _buffer))
+                return true;
+        return false;
+    }
+
+    /// <summary>Snapshots all segments before writing into shared storage.</summary>
+    /// <param name="source">The potentially overlapping input.</param>
+    /// <param name="length">The checked payload length.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void LoadOverlappingSequence(in ReadOnlySequence<byte> source, int length)
+    {
+        var temporary = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            var payload = temporary.AsSpan(0, length);
+            CopySequence(in source, payload);
+            LoadSpan(payload);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(temporary);
+        }
+    }
+
+    /// <summary>Fills an unpublished rental while the old storage is still owned and pinned.</summary>
+    /// <param name="source">The complete input sequence.</param>
+    /// <param name="length">The checked payload length.</param>
+    /// <param name="capacity">The new logical capacity including headroom.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void LoadIntoNewStorage(in ReadOnlySequence<byte> source, int length, int capacity)
+    {
+        var next = RentAligned(capacity, out var pin, out int offset);
+        try
+        {
+            CopySequence(in source, next.AsSpan(offset, length));
+            next.AsSpan(offset + length, capacity - length).Clear();
+        }
+        catch (Exception error)
+        {
+            pin.Free();
+            ArrayPool<byte>.Shared.Return(next);
+            LuminPackExceptionHelper.Rethrow(error);
+        }
+        ReplaceStorage(next, pin, offset);
+        _capacity = capacity;
+        _threshold = capacity - (capacity >> 3);
+    }
+
+    /// <summary>Verifies complete initialization even for inconsistent segment running indices.</summary>
+    /// <param name="source">The input sequence.</param>
+    /// <param name="destination">The exact payload range in unpublished storage.</param>
+    private static void CopySequence(in ReadOnlySequence<byte> source, Span<byte> destination)
+    {
+        foreach (var segment in source)
+        {
+            segment.Span.CopyTo(destination);
+            destination = destination.Slice(segment.Length);
+        }
+        if (!destination.IsEmpty)
+            LuminPackExceptionHelper.ThrowInvalidDataException("The sequence length does not match its segments.");
     }
 
     #endregion
@@ -813,6 +906,7 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
     internal void ResetForPool()
     {
         Reset();
+        _memoryExposed = false;
     }
 
     /// <summary>Resets this writer and returns its backing storage to the array pool.</summary>
@@ -850,6 +944,7 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
     {
         var buffer = _buffer;
         _buffer = [];
+        _memoryExposed = false;
         _offset = 0;
         _capacity = 0;
         _threshold = 0;
@@ -906,8 +1001,6 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void Grow(int capacity, ReadOnlySpan<byte> replacement)
     {
-        if (_disposed)
-            LuminPackExceptionHelper.ThrowWriterDisposed();
         int current = _capacity;
         if (capacity <= current)
             return;
@@ -915,35 +1008,13 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
         var buffer = _buffer;
         if (capacity > buffer.Length - _offset)
         {
-            // The slack lets the usable range start on a cache-line boundary; only the largest arrays forgo it.
-            var next = ArrayPool<byte>.Shared.Rent(capacity <= MaxArrayLength - (Alignment - 1) ? capacity + (Alignment - 1) : capacity);
-            // Pin before measuring the offset so alignment stays valid until the array is returned.
-            GCHandle pin;
-            try
-            {
-                pin = GCHandle.Alloc(next, GCHandleType.Pinned);
-            }
-            catch (Exception exception)
-            {
-                ArrayPool<byte>.Shared.Return(next);
-                LuminPack.Code.LuminPackExceptionHelper.Rethrow(exception);
-                return;
-            }
+            var next = RentAligned(capacity, out var pin, out int offset);
             ref byte start = ref GetNotNullArrayReference(next);
-            int offset = (int)(-AddressOf(ref start) & (Alignment - 1));
-            if (next.Length - offset < capacity)
-                offset = 0;
             ref byte destination = ref Unsafe.Add(ref start, (nint)(uint)offset);
             if (replacement.IsEmpty && current != 0)
                 CopyBlockUnaligned(ref destination, ref Data, (uint)current);
             InitializeGrowth(ref destination, capacity, current, replacement);
-            _buffer = next;
-            _offset = offset;
-            if (_pin.IsAllocated)
-                _pin.Free();
-            _pin = pin;
-            if (buffer.Length != 0)
-                ArrayPool<byte>.Shared.Return(buffer);
+            ReplaceStorage(next, pin, offset);
         }
         else
         {
@@ -952,6 +1023,49 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
 
         _capacity = capacity;
         _threshold = capacity - (capacity >> 3);
+    }
+
+    /// <summary>Pins a new array before computing its cache-line alignment.</summary>
+    /// <param name="capacity">The requested logical capacity.</param>
+    /// <param name="pin">The new pin owned by the caller.</param>
+    /// <param name="offset">The start of the logical window.</param>
+    /// <returns>The rented array.</returns>
+    private byte[] RentAligned(int capacity, out GCHandle pin, out int offset)
+    {
+        if (_disposed)
+            LuminPackExceptionHelper.ThrowWriterDisposed();
+        pin = default;
+        var next = ArrayPool<byte>.Shared.Rent(capacity <= MaxArrayLength - (Alignment - 1) ? capacity + (Alignment - 1) : capacity);
+        try
+        {
+            pin = GCHandle.Alloc(next, GCHandleType.Pinned);
+        }
+        catch (Exception error)
+        {
+            ArrayPool<byte>.Shared.Return(next);
+            LuminPackExceptionHelper.Rethrow(error);
+        }
+        offset = (int)(-AddressOf(ref GetNotNullArrayReference(next)) & (Alignment - 1));
+        if (next.Length - offset < capacity)
+            offset = 0;
+        return next;
+    }
+
+    /// <summary>Transfers ownership of a fully initialized window and releases the old rental.</summary>
+    /// <param name="next">The replacement array.</param>
+    /// <param name="pin">The replacement pin.</param>
+    /// <param name="offset">The first usable byte.</param>
+    private void ReplaceStorage(byte[] next, GCHandle pin, int offset)
+    {
+        var previous = _buffer;
+        _buffer = next;
+        _offset = offset;
+        _memoryExposed = false;
+        if (_pin.IsAllocated)
+            _pin.Free();
+        _pin = pin;
+        if (previous.Length != 0)
+            ArrayPool<byte>.Shared.Return(previous);
     }
 
     /// <summary>Writes the replacement payload, when present, and clears the remaining newly exposed range.</summary>

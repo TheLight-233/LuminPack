@@ -28,6 +28,7 @@ writer 归还时重置负载和引用状态。逻辑缓冲容量达到 `MaxPoole
 
 ## 所有权与维护
 
+- `LoadSequence` 可以重排当前租约内通过同一 writer 的 `IBufferWriter<byte>.GetMemory` 取得的内存切片。加载期间请保持输入分段稳定。自定义内存管理器必须提供独立于目标缓冲区的存储。加载后请丢弃旧的借用视图。
 - 直接创建的 writer 用完后调用 `Dispose()`。释放后再次申请存储会抛出 `ObjectDisposedException`。如果还要复用 writer，请用 `ResetAndRelease()` 归还数组。
 - 使用结束后，将租约恰好归还一次到原池。归还后不得访问对象或其借用 Span。池的线程安全不代表租出对象线程安全。
 - `ObjectPool<T>.Return` 在发布前调用策略。策略拒绝或无空槽接收的对象会被释放。若策略抛异常，对象尚未发布，调用者仍负责所有权和清理。

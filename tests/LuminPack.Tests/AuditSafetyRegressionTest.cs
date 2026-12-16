@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using LuminPack.Option;
@@ -10,6 +11,72 @@ using LuminPack.Security;
 using Xunit;
 
 namespace LuminPackUnitTest;
+
+/// <summary>Exercises multi-segment loads with shared memory and unpublished replacement storage.</summary>
+public sealed class SequenceLoadSafetyTest
+{
+    /// <summary>Later segments must see the original data through reuse, in-place growth and relocation.</summary>
+    /// <param name="size">The size of each original half.</param>
+    /// <param name="repeat">The number of times the swapped halves are requested.</param>
+    [Theory]
+    [InlineData(3, 1)]
+    [InlineData(9000, 2)]
+    [InlineData(16000, 4)]
+    public void ReorderedSegmentsKeepTheirOriginalBytes(int size, int repeat)
+    {
+        using var owner = new LuminBufferWriter(true);
+        var memory = ((IBufferWriter<byte>)owner).GetMemory(2 * size).Slice(0, 2 * size);
+        memory.Span[..size].Fill(1);
+        memory.Span[size..].Fill(2);
+        owner.Advance(memory.Length);
+        var first = new Segment(ReadOnlyMemory<byte>.Empty);
+        var last = first;
+        for (int i = 0; i < repeat; i++)
+            last = last.Append(memory[size..]).Append(memory[..size]);
+        var source = new ReadOnlySequence<byte>(first, 0, last, last.Memory.Length);
+        var expected = source.ToArray();
+        owner.LoadSequence(in source);
+        Assert.True(owner.GetSpan().SequenceEqual(expected));
+        Assert.False(owner.GetFullSpan()[expected.Length..].ContainsAnyExcept((byte)0));
+    }
+
+    /// <summary>A gap in running indices cannot publish unwritten bytes or discard existing storage.</summary>
+    [Fact]
+    public void InconsistentSequenceDoesNotPublishAnUninitializedSuffix()
+    {
+        using var owner = new LuminBufferWriter(true);
+        int capacity = owner.TotalLength;
+        owner.LoadSpan([42]);
+        var first = new Segment(new byte[] { 1 });
+        var last = first.Append(new byte[] { 2 }, gap: capacity * 3);
+        var source = new ReadOnlySequence<byte>(first, 0, last, 1);
+        Assert.Throws<InvalidDataException>(() => owner.LoadSequence(source));
+        Assert.Equal(0, owner.CurrentIndex);
+        Assert.Equal(capacity, owner.TotalLength);
+        Assert.Equal(42, owner.GetFullSpan()[0]);
+        owner.LoadSequence(new ReadOnlySequence<byte>(new byte[] { 3, 4 }));
+        Assert.True(owner.GetSpan().SequenceEqual(new byte[] { 3, 4 }));
+    }
+
+    /// <summary>A segment that may refer to a slice of another writer's storage.</summary>
+    private sealed class Segment : ReadOnlySequenceSegment<byte>
+    {
+        /// <summary>Retains the supplied memory without copying it.</summary>
+        /// <param name="memory">The segment contents.</param>
+        public Segment(ReadOnlyMemory<byte> memory) => Memory = memory;
+
+        /// <summary>Appends a segment with an optional inconsistency in its logical offset.</summary>
+        /// <param name="memory">The next segment contents.</param>
+        /// <param name="gap">The number of missing bytes.</param>
+        /// <returns>The appended segment.</returns>
+        public Segment Append(ReadOnlyMemory<byte> memory, int gap = 0)
+        {
+            var next = new Segment(memory) { RunningIndex = RunningIndex + Memory.Length + gap };
+            Next = next;
+            return next;
+        }
+    }
+}
 
 /// <summary>Checks exclusive writer ownership across cache maintenance and release.</summary>
 [Collection(nameof(RuntimeStateCollection))]
