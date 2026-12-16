@@ -8,7 +8,11 @@ using Xunit;
 namespace LuminPackUnitTest;
 
 /// <summary>Checks the stateless concrete root entries of single framework values against the pooled reusable-buffer entries.</summary>
-/// <remarks>Every call names its concrete type, so it binds the generated concrete overload rather than the generic fallback.</remarks>
+/// <remarks>
+/// Every call names its concrete type, so it binds the generated concrete overload rather than the generic fallback.
+/// The culture identity check must not race other tests populating the framework's culture cache.
+/// </remarks>
+[Collection(nameof(RuntimeStateCollection))]
 public class ConcreteRootPathTest
 {
     /// <summary>Checks sixteen-byte scalars read with one complete-width store, including into array element storage.</summary>
