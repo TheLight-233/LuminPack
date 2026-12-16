@@ -62,35 +62,40 @@ public sealed class ConcurrentBagSnapshotTest
     public void WrappedQueuesRebuildThePublicSnapshot()
     {
         var bag = new ConcurrentBag<int>();
-        for (int owner = 0; owner < 3; owner++)
+        // Keep owners alive to prevent thread ID reuse. Drain each prefix before the next
+        // owner starts so a steal never depends on which nonempty queue the runtime visits first.
+        using var pushed = new AutoResetEvent(false);
+        using var refill = new ManualResetEventSlim();
+        var workers = new List<Thread>();
+        try
         {
-            int start = owner * 100;
-            using var pushed = new ManualResetEventSlim();
-            using var taken = new ManualResetEventSlim();
-            var worker = new Thread(() =>
+            for (int owner = 0; owner < 3; owner++)
             {
-                for (int i = 0; i < 24; i++)
-                    bag.Add(start + i);
-                pushed.Set();
-                taken.Wait();
-                for (int i = 24; i < 41; i++)
-                    bag.Add(start + i);
-            }) { IsBackground = true };
-            worker.Start();
-            try
-            {
-                Assert.True(pushed.Wait(TimeSpan.FromSeconds(10)));
+                int start = owner * 100;
+                var worker = new Thread(() =>
+                {
+                    for (int i = 0; i < 17; i++)
+                        bag.Add(start + i);
+                    pushed.Set();
+                    refill.Wait();
+                    for (int i = 17; i < 41; i++)
+                        bag.Add(start + i);
+                }) { IsBackground = true };
+                worker.Start();
+                workers.Add(worker);
+                Assert.True(pushed.WaitOne(TimeSpan.FromSeconds(10)));
                 for (int i = 0; i < 17; i++)
                 {
                     Assert.True(bag.TryTake(out int item));
                     Assert.Equal(start + i, item);
                 }
             }
-            finally
-            {
-                taken.Set();
+        }
+        finally
+        {
+            refill.Set();
+            foreach (var worker in workers)
                 Assert.True(worker.Join(TimeSpan.FromSeconds(10)));
-            }
         }
 
         int[] snapshot = bag.ToArray();
