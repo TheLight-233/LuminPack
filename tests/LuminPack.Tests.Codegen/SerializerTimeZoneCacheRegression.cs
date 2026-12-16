@@ -514,7 +514,13 @@ internal static class SerializerTimeZoneCacheRegression
                 {
                     if(default(T).StringEncoding!=LuminPackStringEncoding.UTF8||!text.Any(char.IsSurrogate))
                     {
-                        output.ResetWrittenCount();var writer=new LuminPackWriter(output);writer.WriteObjectHeader(0);writer.Write<T>(text);
+                        output.ResetWrittenCount();var writer=new LuminPackWriter(output);writer.WriteObjectHeader(0);
+                        // Preserve the malformed reader fixture: a zero ends one token and starts the next record.
+                        if(default(T).StringRecording==LuminPackStringRecording.Token && text.Contains('\0'))
+                        {
+                            foreach(string part in text.Split('\0'))writer.Write<T>(part);
+                        }
+                        else writer.Write<T>(text);
                         Compare<T>(writer.GetSpan().ToArray(),false);
                     }
                     Compare<T>(JsonBytes<T>(JsonSerializer.Serialize(text)),true);

@@ -105,6 +105,13 @@ public partial class CapacityTierTest
             {
                 var bounded = new LargeGuaranteed { Text = text! };
                 var ordinary = new LargeOrdinary { Text = text! };
+                if (option.StringRecording == LuminPackStringRecording.Token && text?.Contains('\0') == true)
+                {
+                    var expected = Assert.Throws<ArgumentException>("value", () => TestProfileSerializer.Serialize(ordinary, option));
+                    var actual = Assert.Throws<ArgumentException>("value", () => TestProfileSerializer.Serialize(bounded, option));
+                    Assert.Equal(expected.Message, actual.Message);
+                    continue;
+                }
                 Assert.Equal(TestProfileSerializer.Serialize(ordinary, option), TestProfileSerializer.Serialize(bounded, option));
             }
             foreach (string text in new[] { "\ud800", "x\udfffy" })
