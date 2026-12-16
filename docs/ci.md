@@ -65,6 +65,7 @@ For local fixture preparation and standalone runs, see the [shared language guid
 
 ### BenchmarkDotNet
 
+- Setting both `benchmark_jit` and `benchmark_satori` to `both` runs all four combinations on each host with a 330-minute limit per host. Other selections have a 180-minute limit.
 - The job selects `SimpleBenchmark`, `SerializeBenchmark`, `JsonBenchmark` and `PolymorphismBenchmark` on Linux x64, macOS Intel x64 and Linux ARM64 hosts. It checks the process and OS architecture and the Intel CPUID vendor before timing. Each host uploads its own `benchmark-artifacts-*` results and metadata; compare library ratios within a host.
 - Each job uses three processes, 8–30 adaptive warmup iterations and 15 measurements targeting one second each, keeping outliers. Fixed seeds and timestamps keep input bytes identical across processes; `--verify-fixtures` checks fresh instances and repeated setup before timing.
 - Full JSON and measurement CSV artifacts keep every process. `process-stability.md` and the job summary report process means, CV, max/min, allocations and LuminPack/reference ratios within the same operation and JIT job. A process spread above 10% produces a warning; inspect the distribution and native code before claiming a win. Independently launched libraries are not paired by process index.

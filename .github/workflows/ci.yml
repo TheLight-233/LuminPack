@@ -217,7 +217,8 @@ jobs:
     name: Benchmark (${{ matrix.host }})
     if: github.event_name == 'workflow_dispatch' && inputs.run_benchmarks
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 180
+    # Four JIT/runtime combinations share one host for comparable measurements.
+    timeout-minutes: ${{ inputs.benchmark_jit == 'both' && inputs.benchmark_satori == 'both' && 330 || 180 }}
     strategy:
       fail-fast: false
       matrix:

@@ -65,6 +65,7 @@ python3 benchmarks/LuminPack.Benchmark.Portable/publish.py .tmp/portable-benchma
 
 ### BenchmarkDotNet
 
+- 当 `benchmark_jit` 和 `benchmark_satori` 都设为 `both` 时，每台主机运行全部四种组合，限时 330 分钟。其他配置每台主机限时 180 分钟。
 - 任务在 Linux x64、macOS Intel x64 和 Linux ARM64 主机上运行 `SimpleBenchmark`、`SerializeBenchmark`、`JsonBenchmark` 和 `PolymorphismBenchmark`。计时前校验进程与系统架构，以及 Intel 主机的 CPUID 厂商。每台主机分别上传 `benchmark-artifacts-*` 结果和环境信息；各库的比值只在同一主机内比较。
 - 每个任务使用三个进程、8–30 次自适应预热和 15 次以一秒为目标的正式测量，保留离群值。固定随机种子和时间戳让各进程的输入字节一致；计时前用 `--verify-fixtures` 检查新实例和重复初始化。
 - 完整的 JSON 和测量 CSV 产物保留每个进程的数据。`process-stability.md` 和任务摘要列出进程均值、变异系数、最大值/最小值、分配量，以及同一操作、同一 JIT 任务内的 LuminPack/对照库比值。进程间差异超过 10% 会产生警告；在宣称更快之前先检查分布和原生代码。各库独立启动的进程不按进程编号配对。
