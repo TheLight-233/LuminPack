@@ -120,7 +120,7 @@ internal static class CoreTextProjection
         var methods = Read(root, file, Modern).DescendantNodes().OfType<MethodDeclarationSyntax>().ToArray();
         bool hasSpanClassifier = methods.Any(m => m.Identifier.ValueText == "IsLatin1" &&
             m.ParameterList.Parameters.FirstOrDefault()?.Type is GenericNameSyntax { Identifier.ValueText: "ReadOnlySpan" });
-        foreach (var method in methods.Where(m => m.Identifier.ValueText is "IsLatin1" or "IsLatin1Range" or "IsLatin1Long" or "TryNarrowLatin1" or "TryNarrowLatin1Long" or "PackLatin1" or "WritePackedLatin1" or "WidenLatin1" or "WidenShortLatin1" or "WidenFourLatin1" or "WidenLatin1Long" or "MatchesLatin1" or "MatchesLatin1Long"))
+        foreach (var method in methods.Where(m => m.Identifier.ValueText is "IsLatin1" or "IsLatin1Range" or "IsLatin1Long" or "TryNarrowLatin1" or "TryNarrowLatin1Long" or "PackLatin1" or "WritePackedLatin1" or "WidenLatin1" or "WidenShortLatin1" or "WidenFourLatin1" or "WidenLatin1Long" or "WidenLatin1Block" or "MatchesLatin1" or "MatchesLatin1Long"))
         {
             // Mapping the string forwarder to a span would duplicate the canonical span overload.
             if (hasSpanClassifier && method.Identifier.ValueText == "IsLatin1" &&
@@ -199,10 +199,13 @@ internal static class CoreTextProjection
         foreach (var field in type.Members.OfType<FieldDeclarationSyntax>().Where(f => !f.Declaration.Variables.Any(v => v.Identifier.ValueText is "_segments" or "_grouped")))
             output.AppendLine(Rewrite(field).Replace("readonly ", "", StringComparison.Ordinal));
         var constructor = type.Members.OfType<ConstructorDeclarationSyntax>().Single();
-        string body = Rewrite(constructor.Body!);
+        // Grouped layouts stay in Core. Remove their guards too so they cannot capture the following return.
+        var grouped = constructor.Body!.DescendantNodes().OfType<ExpressionStatementSyntax>()
+            .Where(statement => statement.Expression is AssignmentExpressionSyntax { Left: IdentifierNameSyntax { Identifier.ValueText: "_grouped" } })
+            .Select(statement => statement.Parent is IfStatementSyntax { Else: null } guard ? (StatementSyntax)guard : statement);
+        string body = Rewrite(constructor.Body.RemoveNodes(grouped, SyntaxRemoveOptions.KeepNoTrivia)!);
         body = body.Replace("LuminLayoutPlan.Create", "CoreLayoutPlan.Create", StringComparison.Ordinal);
         body = body.Replace("_segments = BuildSegments(source, destination);", "int segmentCount = CountSegments(source, destination, out _);", StringComparison.Ordinal)
-            .Replace("_grouped = LuminGroupedLayout.Create(source, sourceStride, destination, destinationStride);", "", StringComparison.Ordinal)
             .Replace("_segments.Length", "segmentCount", StringComparison.Ordinal);
         output.AppendLine("/// <summary>Builds Core's shuffle plan over complete native offset descriptors.</summary><param name=\"source\">Source offsets.</param><param name=\"sourceStride\">Input stride.</param><param name=\"destination\">Destination offsets.</param><param name=\"destinationStride\">Output stride.</param><param name=\"allowVectors\">Original vector policy.</param>");
         output.AppendLine("internal void Initialize(ReadOnlySpan<int> source, int sourceStride, ReadOnlySpan<int> destination, int destinationStride, bool allowVectors) " + body);

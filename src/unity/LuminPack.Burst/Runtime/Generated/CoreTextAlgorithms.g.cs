@@ -13,7 +13,7 @@ namespace LuminPack.Burst
 {
     internal static unsafe class CoreTextAlgorithms
     {
-// Core source SHA256: Utility/Text/StringSerializer.cs 9A864DB6FD7B66060A1B000E4BF77F30BA04477A1F66546B0B5387A70AF5CB95
+// Core source SHA256: Utility/Text/StringSerializer.cs 2314DF0692B04536934875E36E2F6168825A850C26D8B99AC3223D4EBC1150F9
 /// <summary>Performs the prefer custom simd step for the current operation.</summary>
 /// <param name = "source">The input data to process.</param>
 /// <param name = "destinationLength">The destination length used by this operation.</param>
@@ -1275,7 +1275,7 @@ internal static unsafe bool Matches(ReadOnlySpan<byte> bytes, ReadOnlySpan<char>
     return byteOffset == bytes.Length;
 }
     }
-// Core source SHA256: Core/Json/LuminPackJsonReader.Capacity.cs E9720AF7F2FC4A51741FBD1F0F0AE2B1DA5A8E72FE2DAB6AA2913A0BBCAD6434
+// Core source SHA256: Core/Json/LuminPackJsonReader.Capacity.cs 437DA31514E1541CEE543FAE56D1237240452E66287717E1FF99BF42AA8C400D
 internal static unsafe class CoreJsonCapacity
 {
 /// <summary>Scans complete UTF-8 blocks with cross-block quote and escape state.</summary>
@@ -2079,7 +2079,7 @@ internal static unsafe uint ReadUnaligned(ref byte b) => Unsafe.ReadUnaligned<ui
 [MethodImpl(MethodImplOptions.AggressiveInlining)]
 internal static unsafe void WriteUnaligned(ref byte b, uint value) => Unsafe.WriteUnaligned(ref b, value);
 }
-// Core source SHA256: Utility/Layout/LuminLayout.cs 47DBEC1248E82EC77A3429D97EB642B6700FC5FC543E61F20A0418ECE25D6180
+// Core source SHA256: Utility/Layout/LuminLayout.cs C659BD6360F2771F76F71EED25D7C0C2B03C688B7F5FEB32D77EE2C6D0152927
 internal unsafe struct CoreLayout
 {
 private int _sourceStride;
@@ -2103,7 +2103,10 @@ internal void Initialize(ReadOnlySpan<int> source, int sourceStride, ReadOnlySpa
         return;
     var plan = CoreLayoutPlan.Create(source, sourceStride, destination, destinationStride, segmentCount);
     if (plan.Mode == 0)
+    {
         return;
+    }
+
     _mode = plan.Mode;
     _perBlock = plan.PerBlock;
     _reserve = plan.Reserve;
@@ -2113,7 +2116,6 @@ internal void Initialize(ReadOnlySpan<int> source, int sourceStride, ReadOnlySpa
     _mask1 = Vector128.Create(plan.Mask1Low, plan.Mask1High).AsByte();
     _mask2 = Vector128.Create(plan.Mask2Low, plan.Mask2High).AsByte();
     _mask3 = Vector128.Create(plan.Mask3Low, plan.Mask3High).AsByte();
-    
 }
 /// <summary>Maps Core's already validated immutable plan without rebuilding masks.</summary><param name="plan">Pinned complete descriptor.</param>
 internal void Initialize(in global::LuminPack.Utility.LuminLayoutPlan plan) { _sourceStride = plan.SourceStride; _destinationStride = plan.DestinationStride; _mode = plan.Mode; _perBlock = plan.PerBlock; _reserve = plan.Reserve; _inputVectors = plan.InputVectors; _outputVectors = plan.OutputVectors; _mask0 = Vector128.Create(plan.Mask0Low, plan.Mask0High).AsByte(); _mask1 = Vector128.Create(plan.Mask1Low, plan.Mask1High).AsByte(); _mask2 = Vector128.Create(plan.Mask2Low, plan.Mask2High).AsByte(); _mask3 = Vector128.Create(plan.Mask3Low, plan.Mask3High).AsByte(); }
@@ -2437,7 +2439,7 @@ internal static unsafe void Copy256(ref byte input, ref byte output, ref nint bl
     }
 }
 }
-// Core source SHA256: Utility/Text/StringSerializer.Latin1Record.cs F62F5DCEB31A084584D0A982E148F25EF5F75A1AE1EA34EE7105FCDF75EAC199
+// Core source SHA256: Utility/Text/StringSerializer.Latin1Record.cs 3D7C633172E002F73E240B5F375BCB2DF6737D8DCE36F004CFEA56E95E2855C9
 internal static unsafe class CoreLatin1Records
 {
 /// <summary>Checks a character span using the same bounded Latin-1 kernels as string records.</summary>
@@ -2622,16 +2624,15 @@ internal static unsafe bool TryNarrowLatin1Long(ref ushort source, ref byte dest
     if (Vector256.IsHardwareAccelerated && length >= 32)
     {
         var high = Vector256.Create((ushort)0xFF00);
-        // All lanes are in 0..255 after classification, where unsigned saturating pack equals truncation.
-        // Retain the existing 256-bit width: the change removes redundant masks and per-block tail selection.
-        // The bounded 128-bit path below remains the portable and ARM64 fallback.
-        while (i + 64 <= length)
+        // A signed last offset also covers the 32..63 code unit tail with no full iteration.
+        nint lastBlock = (nint)length - 64;
+        while ((nint)i <= lastBlock)
         {
             var a = Vector256.LoadUnsafe(ref source, i);
             var b = Vector256.LoadUnsafe(ref source, i + 16);
             var c = Vector256.LoadUnsafe(ref source, i + 32);
             var d = Vector256.LoadUnsafe(ref source, i + 48);
-            if (((a | b | c | d) & high) != Vector256<ushort>.Zero)
+            if ((((a | b) | (c | d)) & high) != Vector256<ushort>.Zero)
                 return false;
             CoreTextAlgorithms.NarrowValidatedLatin1(a, b).StoreUnsafe(ref destination, i);
             CoreTextAlgorithms.NarrowValidatedLatin1(c, d).StoreUnsafe(ref destination, i + 32);
@@ -2641,14 +2642,13 @@ internal static unsafe bool TryNarrowLatin1Long(ref ushort source, ref byte dest
         if (i == length)
             return true;
         nuint last = length - 32;
-        while (i < last)
+        if (i < last)
         {
             var a = Vector256.LoadUnsafe(ref source, i);
             var b = Vector256.LoadUnsafe(ref source, i + 16);
             if (((a | b) & high) != Vector256<ushort>.Zero)
                 return false;
             CoreTextAlgorithms.NarrowValidatedLatin1(a, b).StoreUnsafe(ref destination, i);
-            i += 32;
         }
 
         {
@@ -2773,28 +2773,44 @@ internal static unsafe void WidenLatin1Long(ref byte source, ref ushort destinat
     nuint i = 0;
     if (Vector256.IsHardwareAccelerated && length >= 32)
     {
-        while (true)
-        {
-            nuint at = i + 32 <= length ? i : length - 32;
-            var(lower, upper) = Vector256.Widen(Vector256.LoadUnsafe(ref source, at));
-            lower.StoreUnsafe(ref destination, at);
-            upper.StoreUnsafe(ref destination, at + 16);
-            if (at + 32 == length)
-                return;
-            i = at + 32;
-        }
+        nuint last = length - 32;
+        for (; i < last; i += 32)
+            WidenLatin1Block(ref source, ref destination, i);
+        WidenLatin1Block(ref source, ref destination, last);
+        return;
     }
 
-    while (true)
+    nuint tail = length - 16;
+    for (; i < tail; i += 16)
     {
-        nuint at = i + 16 <= length ? i : length - 16;
-        var(lower, upper) = Vector128.Widen(Vector128.LoadUnsafe(ref source, at));
-        lower.StoreUnsafe(ref destination, at);
-        upper.StoreUnsafe(ref destination, at + 8);
-        if (at + 16 == length)
-            return;
-        i = at + 16;
+        var(lower, upper) = Vector128.Widen(Vector128.LoadUnsafe(ref source, i));
+        lower.StoreUnsafe(ref destination, i);
+        upper.StoreUnsafe(ref destination, i + 8);
     }
+
+    var(first, second) = Vector128.Widen(Vector128.LoadUnsafe(ref source, tail));
+    first.StoreUnsafe(ref destination, tail);
+    second.StoreUnsafe(ref destination, tail + 8);
+}
+/// <summary>Widens one complete 32-byte block in the validated Latin-1 input.</summary>
+/// <param name = "source">The first readable byte of the payload.</param>
+/// <param name = "destination">The first writable character in the new string.</param>
+/// <param name = "offset">The start of a full block in code units.</param>
+[MethodImpl(MethodImplOptions.AggressiveInlining)]
+internal static unsafe void WidenLatin1Block(ref byte source, ref ushort destination, nuint offset)
+{
+    if (Avx2.IsSupported)
+    {
+        var first = Avx2.ConvertToVector256Int16(Vector128.LoadUnsafe(ref source, offset)).AsUInt16();
+        var last = Avx2.ConvertToVector256Int16(Vector128.LoadUnsafe(ref source, offset + 16)).AsUInt16();
+        first.StoreUnsafe(ref destination, offset);
+        last.StoreUnsafe(ref destination, offset + 16);
+        return;
+    }
+
+    var(lower, upper) = Vector256.Widen(Vector256.LoadUnsafe(ref source, offset));
+    lower.StoreUnsafe(ref destination, offset);
+    upper.StoreUnsafe(ref destination, offset + 16);
 }
 /// <summary>Compares a validated Latin-1 payload with a same-length candidate.</summary>
 /// <param name = "source">The first of <c>text.Length</c> readable payload bytes.</param>

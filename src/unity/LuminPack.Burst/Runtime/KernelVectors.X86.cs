@@ -116,6 +116,11 @@ namespace LuminPack.Burst
     /// <summary>Maps exact Avx2 integer primitives used by Core text and cryptography algorithms.</summary>
     internal static unsafe partial class Avx2
     {
+        /// <summary>Zero-extends sixteen bytes into sixteen signed word lanes.</summary><param name="value">The input bytes.</param><returns>The widened nonnegative words.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static Vector256<short> ConvertToVector256Int16(Vector128<byte> value) =>
+            Vector256.WidenLower(Vector256.Create(value, default(Vector128<byte>))).AsInt16();
+
         /// <summary>Permutes four 32-bit lanes independently in each half.</summary><param name="a">Input.</param><param name="control">Lane selectors.</param><returns>The permuted vector.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static Vector256<uint> Shuffle(Vector256<uint> a, byte control)
