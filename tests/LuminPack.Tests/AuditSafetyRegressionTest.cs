@@ -11,6 +11,60 @@ using Xunit;
 
 namespace LuminPackUnitTest;
 
+/// <summary>Checks exclusive writer ownership across cache maintenance and release.</summary>
+[Collection(nameof(RuntimeStateCollection))]
+public sealed class WriterLeaseSafetyTest
+{
+    /// <summary>Returning on another thread must never publish a disposed writer.</summary>
+    [Fact]
+    public void ClearingLocalCacheCannotDisposeAnotherThreadsRental()
+    {
+        const int rounds = 2000;
+        using var barrier = new Barrier(2);
+        LuminBufferWriter? lease = null;
+        bool disposed = false;
+        LuminBufferWriterPool.ClearThreadLocalCache();
+        var worker = new Thread(() =>
+        {
+            for (int i = 0; i < rounds; i++)
+            {
+                barrier.SignalAndWait();
+                LuminBufferWriterPool.Return(lease!);
+                barrier.SignalAndWait();
+                var next = LuminBufferWriterPool.Rent();
+                disposed |= next._disposed;
+                LuminBufferWriterPool.Return(next);
+                LuminBufferWriterPool.ClearThreadLocalCache();
+            }
+        });
+        worker.Start();
+        for (int i = 0; i < rounds; i++)
+        {
+            lease = LuminBufferWriterPool.Rent();
+            barrier.SignalAndWait();
+            LuminBufferWriterPool.ClearThreadLocalCache();
+            barrier.SignalAndWait();
+        }
+        worker.Join();
+        Assert.False(disposed);
+    }
+
+    /// <summary>Disposal is terminal, while releasing storage alone permits another rental.</summary>
+    [Fact]
+    public void DisposedWriterCannotAcquireAnotherPin()
+    {
+        var writer = new LuminBufferWriter(true);
+        writer.ResetAndRelease();
+        Assert.False(writer.GetFullSpan().IsEmpty);
+        writer.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => { writer.GetFullSpan(); });
+        Assert.Throws<ObjectDisposedException>(() => { writer.LoadSpan([1]); });
+        Assert.Throws<ObjectDisposedException>(() => { ((System.Buffers.IBufferWriter<byte>)writer).GetMemory(); });
+        writer.Dispose();
+        Assert.Equal(0, writer.TotalLength);
+    }
+}
+
 /// <summary>Checks occupied reference slots and malformed string records.</summary>
 public class AuditSafetyRegressionTest
 {

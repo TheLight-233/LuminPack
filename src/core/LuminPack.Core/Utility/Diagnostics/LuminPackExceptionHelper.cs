@@ -12,6 +12,11 @@ namespace LuminPack.Code
     [Preserve]
     public static class LuminPackExceptionHelper
     {
+        /// <summary>Rejects storage acquisition after the writer has released its final pin.</summary>
+        [DoesNotReturn]
+        internal static void ThrowWriterDisposed() =>
+            throw new ObjectDisposedException(nameof(Utility.LuminBufferWriter));
+
         /// <summary>Reports disposal failures after every excess pooled item has been released.</summary>
         /// <param name="errors">The exceptions observed during the completed drain.</param>
         [DoesNotReturn]

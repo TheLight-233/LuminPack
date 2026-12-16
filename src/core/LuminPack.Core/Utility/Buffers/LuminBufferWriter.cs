@@ -126,7 +126,7 @@ public static class LuminBufferWriterPool
     {
         var previous = t_first;
         if (previous is not null)
-            previous._threadCached = false;
+            Volatile.Write(ref previous._threadCached, false);
 
         LuminBufferWriter? writer = null;
 #if LUMINPACK_BUFFERWRITER_SECOND_TLS
@@ -153,7 +153,10 @@ public static class LuminBufferWriterPool
     {
         writer.ResetForPool();
 
-        if (writer._threadCached)
+        if (writer._disposed)
+            return;
+
+        if (Volatile.Read(ref writer._threadCached))
         {
             // The writer remains its thread's cached instance, so an oversized buffer is released rather than the writer.
             if (writer.TotalLength >= MaxPooledBufferSize)
@@ -210,8 +213,11 @@ public static class LuminBufferWriterPool
         t_first = null;
         if (first is not null)
         {
-            first._threadCached = false;
-            if (Volatile.Read(ref first._rented))
+            // While attached, an idle writer still belongs exclusively to this slot.
+            // After detachment a concurrent return can publish it into another cache.
+            bool rented = Volatile.Read(ref first._rented);
+            Volatile.Write(ref first._threadCached, false);
+            if (rented)
                 first = null;
         }
 
@@ -900,6 +906,8 @@ public sealed class LuminBufferWriter : IBufferWriter<byte>, IDisposable
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void Grow(int capacity, ReadOnlySpan<byte> replacement)
     {
+        if (_disposed)
+            LuminPackExceptionHelper.ThrowWriterDisposed();
         int current = _capacity;
         if (capacity <= current)
             return;

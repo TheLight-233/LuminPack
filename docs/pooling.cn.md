@@ -28,6 +28,7 @@ writer 归还时重置负载和引用状态。逻辑缓冲容量达到 `MaxPoole
 
 ## 所有权与维护
 
+- 直接创建的 writer 用完后调用 `Dispose()`。释放后再次申请存储会抛出 `ObjectDisposedException`。如果还要复用 writer，请用 `ResetAndRelease()` 归还数组。
 - 使用结束后，将租约恰好归还一次到原池。归还后不得访问对象或其借用 Span。池的线程安全不代表租出对象线程安全。
 - `ObjectPool<T>.Return` 在发布前调用策略。策略拒绝或无空槽接收的对象会被释放。若策略抛异常，对象尚未发布，调用者仍负责所有权和清理。
 - `ObjectPool<T>.MaxSize`、`AvailableCount`、`GetAllItems()` 只涉及共享存储。容量为零时 TLS 仍然启用。并发计数是近似值；快照只是诊断引用，不是租约，不得据此修改、归还或释放对象。

@@ -28,6 +28,7 @@ Writer return resets payload and reference state. A buffer whose logical capacit
 
 ## Ownership and maintenance
 
+- Call `Dispose()` on a directly constructed writer when finished. Acquiring storage after disposal throws `ObjectDisposedException`. Use `ResetAndRelease()` to release the array and keep the writer reusable.
 - Return a lease exactly once to its originating pool, after every use has finished. Do not access an object or its borrowed spans after return. Pool thread safety does not make a rented object thread-safe.
 - `ObjectPool<T>.Return` runs the policy before publication. Rejected or excess items are disposed. If the policy throws, publication has not occurred; the caller still owns the item and its cleanup.
 - `ObjectPool<T>.MaxSize`, `AvailableCount` and `GetAllItems()` concern shared storage only. Setting capacity to zero leaves TLS enabled. Counts are approximate under concurrency; snapshots are diagnostic references, not leases, and must never be mutated, returned or disposed by the observer.
