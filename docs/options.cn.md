@@ -30,7 +30,7 @@ public partial class Message
 | `GeneratorType` | `Default` | 为单个 `[LuminPackable]` 类型选择 `Default`、`Version` 或 `Custom`。见[定义类型](defining-types.cn.md)。 |
 | `IncludeDerivedTypes` | `false` | 在带标记的类上启用，让源码中的派生类自动进入生成范围。见 [Union 根类型](polymorphism.cn.md#union-根类型)。 |
 | `StringEncoding` | `UTF16` | 二进制字符串编码，可按成员设置。对 JSON 而言是整份文档的编码，由根类型决定。 |
-| `StringRecording` | `Length` | 固定宽度长度头、可选的 `VarInt` 长度头，或 `Token`（以终止符结束；`null` 和 `""` 读回来都是 `""`）。 |
+| `StringRecording` | `Length` | 固定宽度长度头、可选的 `VarInt` 长度头，或 `Token`。Token 拒绝写入含 U+0000 的字符串，`null` 和 `""` 都读成 `""`。 |
 | `FramedGroupings` | `false` | Next 程序集选项，为二进制 `IGrouping<TKey, TElement>` 提供明确的分组帧，也适用于 `ILookup<TKey, TElement>` 内的分组。 |
 | `MaxJsonDepth` | `1024` | JSON 嵌套深度上限；小于等于 0 表示不限制。 |
 | `ValidateJsonSyntax` | `false` | 严格 JSON 语法校验。处理外部来源的 JSON 时请开启。 |

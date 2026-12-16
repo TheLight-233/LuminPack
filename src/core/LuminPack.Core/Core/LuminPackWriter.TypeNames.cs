@@ -74,6 +74,8 @@ public ref partial struct LuminPackWriter
         bool utf8 = typeof(TUnit) == typeof(byte);
         bool token = typeof(TFraming) == typeof(TokenStringFraming);
         bool variable = typeof(TFraming) == typeof(VarIntStringFraming);
+        if (token)
+            ValidateTokenText(text);
         if (utf8 && !variable)
         {
             WriteTypeNameUtf8(text, token);

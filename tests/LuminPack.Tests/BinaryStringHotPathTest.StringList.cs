@@ -10,6 +10,45 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public partial class BinaryStringHotPathTest
 {
+    /// <summary>Token writers must never split one value into multiple records.</summary>
+    [Theory]
+    [InlineData("\0")]
+    [InlineData("\0first")]
+    [InlineData("a\0b")]
+    [InlineData("last\0")]
+    public void TokenWritersRejectEmbeddedTerminators(string text)
+    {
+        Assert.Throws<ArgumentException>(() => LuminPackSerializer.Serialize<string[], LuminPackUtf8TokenOptions>([text, "next"]));
+        Assert.Throws<ArgumentException>(() => LuminPackSerializer.Serialize<string[], LuminPackUtf16TokenOptions>([text, "next"]));
+        CheckTokenWrites<LuminPackUtf8TokenOptions>(text);
+        CheckTokenWrites<LuminPackUtf16TokenOptions>(text);
+    }
+
+    /// <summary>Checks direct, reserved and snapshot writes before any part of the invalid record is published.</summary>
+    /// <typeparam name="TOptions">The binary token profile.</typeparam>
+    /// <param name="text">A value containing the terminator.</param>
+    private static void CheckTokenWrites<TOptions>(string text) where TOptions : struct, ILuminPackOptions
+    {
+        using var owner = new LuminPack.Utility.LuminBufferWriter(true);
+        var writer = new LuminPackWriter(owner);
+        writer.Write<TOptions>("prefix");
+        int start = writer.Position;
+        for (int mode = 0; mode < 3; mode++)
+        {
+            Exception? failure = null;
+            try
+            {
+                if (mode == 2)
+                    default(TOptions).WriteText(ref writer, text.AsSpan());
+                else
+                    writer.Write<TOptions>(text, capacityReserved: mode == 1);
+            }
+            catch (ArgumentException exception) { failure = exception; }
+            Assert.NotNull(failure);
+            Assert.Equal(start, writer.Position);
+        }
+    }
+
     /// <summary>Checks UTF-8 token boundaries, immutable reuse and replacement decoding at each short width.</summary>
     [Fact]
     public void Utf8TokensKeepTheirBoundariesAndReuseSemantics()

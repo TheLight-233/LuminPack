@@ -169,6 +169,15 @@ namespace LuminPack.Core
             }
         }
 
+        /// <summary>Rejects the unescaped record terminator before writing any payload bytes.</summary>
+        /// <param name="value">The characters to encode in a terminated record.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ValidateTokenText(scoped ReadOnlySpan<char> value)
+        {
+            if (value.IndexOf('\0') >= 0)
+                LuminPackExceptionHelper.ThrowArgumentException("Token strings cannot contain U+0000. Use Length or VarInt framing.", nameof(value));
+        }
+
         /// <summary>Writes utf8 with token to the current output.</summary>
         /// <param name = "index">The position at which the operation starts.</param>
         /// <param name = "value">The value consumed or produced by this operation.</param>
@@ -185,6 +194,7 @@ namespace LuminPack.Core
                 return 0;
             }
 
+            ValidateTokenText(value.AsSpan());
             var destination = (uint)index <= (uint)_buffer.Length ? _buffer.Slice(index) : Span<byte>.Empty;
             var status = StringSerializer.Serialize<LuminPackUtf8LengthOptions>(value, destination, out var _, out var bytesWritten, replaceInvalidSequences: false);
             if (status != OperationStatus.Done)
@@ -220,6 +230,7 @@ namespace LuminPack.Core
                 return 0;
             }
 
+            ValidateTokenText(value.AsSpan());
             int bytesWritten = checked(value.Length * sizeof(char));
             EnsureCapacity(index, checked(bytesWritten + 2));
             LuminPackMarshal.CopyBlockUnaligned(ref Unsafe.Add(ref MemoryMarshal.GetReference(_buffer), (nint)(uint)(index)), ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(value.AsSpan())), (uint)bytesWritten);
@@ -1888,6 +1899,7 @@ namespace LuminPack.Core
             ref byte current = ref Current;
             if (!string.IsNullOrEmpty(value))
             {
+                ValidateTokenText(value.AsSpan());
                 Span<byte> destination = _buffer.Slice(Position);
                 var status = StringSerializer.Serialize<LuminPackUtf8LengthOptions>(value.AsSpan(), destination, out _, out bytes, replaceInvalidSequences: false);
                 if (status != OperationStatus.Done)
@@ -1906,6 +1918,7 @@ namespace LuminPack.Core
             ref byte current = ref Current;
             if (!string.IsNullOrEmpty(value))
             {
+                ValidateTokenText(value.AsSpan());
                 bytes = checked(value.Length * sizeof(char));
                 StringSerializer.SerializeUtf16(ref current, ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(value.AsSpan())), (uint)bytes);
             }

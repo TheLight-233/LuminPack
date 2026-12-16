@@ -53,7 +53,7 @@ At each phase, static callbacks run before instance callbacks, and each group ru
 | Property | Default | Scope notes |
 | --- | --- | --- |
 | `StringEncoding` | `LuminPackStringEncoding.UTF16` | Per member in binary; JSON uses the root type's. |
-| `StringRecording` | `LuminPackStringRecording.Length` | `Token` merges `null` into `""`. |
+| `StringRecording` | `LuminPackStringRecording.Length` | `Token` rejects embedded U+0000 and merges `null` into `""`. |
 | `FramedGroupings` | false | Next assembly option. Each present binary grouping in a record or lookup gains a `00` presence byte before its key. Match the setting on write and read. |
 | `MaxJsonDepth` | 1024 | Whole JSON document. |
 | `ValidateJsonSyntax` | false | Whole JSON document. |

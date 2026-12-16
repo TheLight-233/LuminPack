@@ -30,7 +30,7 @@ public partial class Message
 | `GeneratorType` | `Default` | Selects `Default`, `Version` or `Custom` on an individual `[LuminPackable]` type. See [defining types](defining-types.md). |
 | `IncludeDerivedTypes` | `false` | A marked class opts its source-derived classes into generation. See [Union roots](polymorphism.md#union-roots). |
 | `StringEncoding` | `UTF16` | Binary string encoding, per member. For JSON, the encoding of the whole document, chosen by its root type. |
-| `StringRecording` | `Length` | Fixed-width length headers, opt-in `VarInt` headers, or `Token` (terminated; `null` and `""` both read back as `""`). |
+| `StringRecording` | `Length` | Fixed-width length headers, opt-in `VarInt` headers, or `Token`. Token rejects embedded U+0000 and reads both `null` and `""` as `""`. |
 | `FramedGroupings` | `false` | Next assembly option for unambiguous binary `IGrouping<TKey, TElement>` records, including groups in an `ILookup<TKey, TElement>`. |
 | `MaxJsonDepth` | `1024` | JSON nesting limit; zero or less disables it. |
 | `ValidateJsonSyntax` | `false` | Strict JSON grammar checking. Turn it on for JSON from outside sources. |

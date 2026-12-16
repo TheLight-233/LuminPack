@@ -59,7 +59,7 @@ public partial class Message
 | Property | Default | Notes |
 | --- | --- | --- |
 | `StringEncoding` | `UTF16` | Per member in binary; per document (root type) in JSON. |
-| `StringRecording` | `Length` | `Token`: terminated, `null` reads back as `""`. |
+| `StringRecording` | `Length` | `Token` rejects embedded U+0000 and reads `null` as `""`. Use Length or VarInt for arbitrary text. |
 | `MaxJsonDepth` | 1024 | ≤ 0 disables. |
 | `ValidateJsonSyntax` | false | Enable for external JSON. |
 | `StandardFormat` | `"G"` | Constant for Custom/formatted kernels. |
