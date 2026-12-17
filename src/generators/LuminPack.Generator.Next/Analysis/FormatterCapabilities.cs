@@ -357,7 +357,11 @@ internal static class FormatterCapabilities
             if (value.SpecialType == SpecialType.System_String || CallbackFree(value))
                 result.Add("DictionaryScalarSlots");
             else if (Leaf(value, compilation))
+            {
                 result.Add("DictionaryLeafSlots");
+                if (SupportsDensePrefix(compilation, named.OriginalDefinition))
+                    result.Add("DenseLeafPrefix");
+            }
             else if (value is INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: true, IsGenericType: false } root)
             {
                 // As the original slot plan, an abstract class Union root refills its existing exact fixed cases in place; the
@@ -366,12 +370,7 @@ internal static class FormatterCapabilities
                 if (cases.Any(attribute => attribute.ConstructorArguments.Length >= 2 && attribute.ConstructorArguments[0].Value is ushort id && id < 250 && attribute.ConstructorArguments[1].Value is INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false, IsGenericType: false }))
                 {
                     result.Add("DictionaryUnionSlots");
-                    if (FormatterConcurrentTraits.HasDictionaryView(compilation, named.OriginalDefinition, "TryGetDenseDictionaryView") &&
-                        compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader")?.GetMembers("PeekInput").OfType<IMethodSymbol>().Any(method =>
-                            method is { ReturnsByRef: true, IsStatic: false, DeclaredAccessibility: Accessibility.Public, Arity: 0 } &&
-                            method.ReturnType.SpecialType == SpecialType.System_Byte &&
-                            method.Parameters.Length == 2 && method.Parameters[0] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32 } &&
-                            method.Parameters[1] is { RefKind: RefKind.Out, Type.SpecialType: SpecialType.System_Boolean }) == true)
+                    if (SupportsDensePrefix(compilation, named.OriginalDefinition))
                         result.Add("DenseUnionPrefix");
                 }
             }
@@ -924,6 +923,18 @@ internal static class FormatterCapabilities
         SpecialType.System_Char or SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Int32 or
         SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_IntPtr or
         SpecialType.System_UIntPtr or SpecialType.System_Single or SpecialType.System_Double;
+    /// <summary>Requires both the verified dense entry view and a bounded, non-consuming key probe.</summary>
+    /// <param name="compilation">The consuming compilation and its runtime references.</param>
+    /// <param name="dictionary">The dictionary definition in the consuming compilation.</param>
+    /// <returns>Whether the runtime exposes both operations with the expected signatures.</returns>
+    private static bool SupportsDensePrefix(Compilation compilation, INamedTypeSymbol dictionary) =>
+        FormatterConcurrentTraits.HasDictionaryView(compilation, dictionary, "TryGetDenseDictionaryView") &&
+        compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader")?.GetMembers("PeekInput").OfType<IMethodSymbol>().Any(method =>
+            method is { ReturnsByRef: true, IsStatic: false, DeclaredAccessibility: Accessibility.Public, Arity: 0 } &&
+            method.ReturnType.SpecialType == SpecialType.System_Byte &&
+            method.Parameters.Length == 2 && method.Parameters[0] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32 } &&
+            method.Parameters[1] is { RefKind: RefKind.Out, Type.SpecialType: SpecialType.System_Boolean }) == true;
+
     /// <summary>Certifies a nonnull sealed leaf whose read cannot invoke user code while a dictionary entry ref is retained.</summary>
     /// <param name = "type">The declared type or its source-ready spelling.</param>
     /// <param name = "compilation">The consuming compilation and its runtime references.</param>

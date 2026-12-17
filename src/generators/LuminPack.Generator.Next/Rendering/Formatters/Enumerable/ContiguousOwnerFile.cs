@@ -816,11 +816,12 @@ internal static class ContiguousOwnerFile
                 else
                     w.Line(FormatterElementEmitter.Owner(set, element) + ".Read<TLuminProfile>(ref reader, ref " + slot + ");");
             }
-            else if (slotRecord != null && BinaryEmitter.CanReadTextSlot(slotRecord))
+            else if (slotRecord != null && BinaryEmitter.CanReadStagedSlot(slotRecord))
             {
                 // The object reader consumes the checked marker once and clears only a successfully read null.
+                string profile = BinaryEmitter.HasReadProfile(slotRecord) ? "<TLuminProfile>" : "";
                 w.Line("global::LuminPack.LuminPackSerializer.LuminRoots_" + slotRecord.Readable +
-                    ".RootReadSlot<TLuminProfile>(ref " + (readLocal ? "loopReader" : "reader") + ", ref " + slot + ");");
+                    ".RootReadSlot" + profile + "(ref " + (readLocal ? "loopReader" : "reader") + ", ref " + slot + ");");
             }
             else
             {

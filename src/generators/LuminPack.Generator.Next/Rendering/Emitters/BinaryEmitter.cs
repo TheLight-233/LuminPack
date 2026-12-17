@@ -35,7 +35,7 @@ internal static partial class BinaryEmitter
     /// <summary>Determines whether the generated binary read root takes a profile type parameter.</summary>
     /// <param name="model">The payload being read.</param>
     /// <returns>True when the read root is generic over the operation profile.</returns>
-    private static bool HasReadProfile(PayloadRenderModel model) =>
+    internal static bool HasReadProfile(PayloadRenderModel model) =>
         !(model.DeclaredProfile != null && model.MemberWrite) &&
         (model.SequenceBase != null || model.CollectionBase != null || model.Version != null || model.ProfilePayload || model.InlineArray || model.InlineList ||
             model.Members.Any(member => member.Kind is not (RenderMemberKind.Fixed or RenderMemberKind.Object)));
@@ -55,9 +55,19 @@ internal static partial class BinaryEmitter
     /// <summary>Restricts direct field publication to fixed records whose reader fits the inline budget.</summary>
     /// <param name="model">The child that owns the checked marker and field run.</param>
     /// <returns>Whether the child can fill a field without exposing a new instance on failure.</returns>
-    private static bool CanReadFixedSlot(PayloadRenderModel model) =>
+    internal static bool CanReadFixedSlot(PayloadRenderModel model) =>
         CanReserveFixedObject(model) && model.ConstructorArguments == null && model.DeclaredProfile == null &&
         DirectInlining.FlatRecord(model, read: true);
+
+    /// <summary>Identifies simple text or nested records whose checked marker can clear a staged field.</summary>
+    /// <param name="model">The child reader that owns the object marker.</param>
+    /// <returns>Whether the child can consume its marker once before reading into a local.</returns>
+    internal static bool CanReadStagedSlot(PayloadRenderModel model) =>
+        CanReadTextSlot(model) || HasPlainObjectBoundary(model) && RenderModelFactory.Covered(model) &&
+        model.DeclaredProfile == null && model.ConstructorArguments == null && model.Limits?.Bounded != true &&
+        model.Members.Any(field => field.Kind == RenderMemberKind.Object) &&
+        model.Members.All(field => !field.Property && !field.Mirrored && !field.Volatile && field.ScopeProfile == null &&
+            (field.IsFixed || field.Kind == RenderMemberKind.Object));
 
     /// <summary>Emits the complete binary file body.</summary>
     /// <param name="model">The covered type.</param>
@@ -595,7 +605,7 @@ internal static partial class BinaryEmitter
                 string stateParameter = "(scoped ref " + reader + " reader, ";
                 string targetParameter = "scoped ref " + type + "? value)";
                 string readParameters = stateParameter + targetParameter;
-                bool slot = CanReadTextSlot(model) || CanReadFixedSlot(model);
+                bool slot = CanReadStagedSlot(model) || CanReadFixedSlot(model);
                 if (slot)
                 {
                     // A null root keeps its seed. A null field or collection element clears its slot.
@@ -3193,10 +3203,6 @@ internal static partial class BinaryEmitter
         // read, so the binary body keeps the struct paths.
         if (!model.IsStruct && model.ConstructorArguments != null)
             return AppendCollectionBase(ConstructedReadBody(model, w, union));
-        // A mixed record reads with the stream protocol: the inline objects keep their markers, so the reserved write
-        // segments change nothing about the order and shape of the reads.
-        if (model.StreamRecord || model.MixedRecord)
-            return AppendCollectionBase(StreamReadBody(model, w, union, allowStringPairs && !union));
         var members = model.Members;
         var body = new List<string>();
         string Policy() => w.A("LuminPackInputPolicy");
@@ -3207,7 +3213,7 @@ internal static partial class BinaryEmitter
         {
             body.Add(trusted ? "if (reader.Read<byte>() == 255)" : "if (" + Policy() + ".ReadNullMarker(ref reader, " +
                 members.Length.ToString(CultureInfo.InvariantCulture) + "))");
-            if (fixedSlot || freshPayload && CanReadTextSlot(model))
+            if (fixedSlot || freshPayload && CanReadStagedSlot(model))
             {
                 body.Add("{");
                 body.Add("if (clearSlot) value = default!;");
@@ -3217,6 +3223,9 @@ internal static partial class BinaryEmitter
             else
                 body.Add("\treturn;");
         }
+        // Stream and mixed records keep the same checked marker. Each inline child owns its own framing.
+        if (model.StreamRecord || model.MixedRecord)
+            return AppendCollectionBase(StreamReadBody(body, model, w, union, allowStringPairs && !union));
         // Both framing bodies declare the test so the shared body keeps it outside the framing branch.
         bool freshInstance = freshPayload && HasFreshPayloadRun(model);
         if (freshInstance || fixedSlot)
@@ -3395,24 +3404,15 @@ internal static partial class BinaryEmitter
             body[index] = pattern.Replace(body[index], name);
     }
 
-    /// <summary>Builds a stream record's read body: the null marker, then every member, with inline objects reading their own
-    /// marker and members in place.</summary>
+    /// <summary>Appends the stream record's members after the shared object marker.</summary>
+    /// <param name="body">The statements including the marker when reading an ordinary object.</param>
     /// <param name="model">The normalized model for this contract.</param>
     /// <param name="w">The generated source writer.</param>
     /// <param name="union">Whether to enable union for this operation.</param>
     /// <returns>The resulting <c>List&lt;string&gt;</c>.</returns>
     /// <param name="pairFields">Whether this scope permits grouping direct field reads.</param>
-    private static List<string> StreamReadBody(PayloadRenderModel model, CodeWriter w, bool union, bool pairFields)
+    private static List<string> StreamReadBody(List<string> body, PayloadRenderModel model, CodeWriter w, bool union, bool pairFields)
     {
-        var members = model.Members;
-        var body = new List<string>();
-        string Policy() => w.A("LuminPackInputPolicy");
-        if (!union)
-        {
-            body.Add(model.Trusted ? "if (reader.Read<byte>() == 255)" : "if (" + Policy() + ".ReadNullMarker(ref reader, " +
-                members.Length.ToString(CultureInfo.InvariantCulture) + "))");
-            body.Add("\treturn;");
-        }
         AddReadInstance(body, model);
         int cursors = 0, strings = 0, ends = 0;
         AddStreamRead(body, model, "instance", 0, !union, w, new Dictionary<string, int>(StringComparer.Ordinal), ref cursors, ref strings, ref ends, pairFields);
@@ -3695,8 +3695,7 @@ internal static partial class BinaryEmitter
             call = helper + (objectFraming ? "<global::LuminPack.Code.LuminPackObjectFraming>" : "<global::LuminPack.Code.LuminPackPayloadFraming>");
         }
         body.Add("var " + local + " = " + target + ";");
-        bool textSlot = field && CanReadTextSlot(child);
-        if (readSlot && textSlot)
+        if (readSlot && CanReadStagedSlot(child))
             body.Add(root + "RootReadSlot" + profile + "(ref reader, ref " + local + ");");
         else if (objectFraming)
         {
@@ -3714,7 +3713,7 @@ internal static partial class BinaryEmitter
             body.Add("else");
             body.Add("\t" + call + "(ref reader, ref " + local + ");");
         }
-        if (textSlot || field && CanReserveFixedObject(child))
+        if (field && !child.IsStruct)
             body.Add("if (!global::System.Object.ReferenceEquals(" + target + ", " + local + "))");
         body.Add(target + " = " + local + "!;");
         if (outline)

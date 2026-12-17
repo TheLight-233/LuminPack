@@ -78,6 +78,38 @@ LuminPackSerializer.Deserialize(bytes, ref map);
         Assert.True(enumerator.MoveNext());
     }
 
+    /// <summary>Checks a dense prefix hands the first reordered or incomplete key to the normal slot reader.</summary>
+    [Fact]
+    public void DictionarySlotsResumeAfterMatchingLeafPrefix()
+    {
+        var first = new ReuseNode { Text = "one" };
+        var third = new ReuseNode { Text = "old" };
+        var map = new Dictionary<int, ReuseNode?>
+        {
+            [1] = first, [2] = new(), [3] = third, [4] = new()
+        };
+        byte[] bytes = LuminPackSerializer.Serialize(new Dictionary<int, ReuseNode?>
+        {
+            [1] = new() { Number = 11, Text = "one" }, [2] = null,
+            [4] = new() { Number = 44 }, [3] = new() { Number = 33, Text = "three" }
+        });
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref map));
+        Assert.Equal(new[] { 1, 2, 3, 4 }, map.Keys);
+        Assert.Same(first, map[1]);
+        Assert.Equal(11, first.Number);
+        Assert.Null(map[2]);
+        Assert.Same(third, map[3]);
+        Assert.Equal("three", third.Text);
+        Assert.Equal(44, map[4]!.Number);
+
+        int partialKey = sizeof(int) * 2 + LuminPackSerializer.Serialize(first).Length + 1;
+        var error = Record.Exception(() => LuminPackSerializer.Deserialize(bytes.AsSpan(0, partialKey), ref map));
+        Assert.Equal("LuminPackException", error?.GetType().Name);
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref map));
+        Assert.Same(first, map[1]);
+        Assert.Null(map[2]);
+    }
+
     /// <summary>Checks duplicate input still fails and a subsequent valid refill recovers.</summary>
     [Fact]
     public void DictionarySlotsRejectDuplicateKeysAndRecover()

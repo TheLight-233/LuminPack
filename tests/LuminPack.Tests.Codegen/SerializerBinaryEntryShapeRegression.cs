@@ -327,6 +327,27 @@ internal static class SerializerBinaryEntryShapeRegression
                     LuminPackSerializer.Serialize(trees, buffer);
                     if (!buffer.GetSpan().SequenceEqual(expectedArray.ToArray()))
                         throw new Exception("A nested array did not preserve element framing.");
+                    var array = Enumerable.Range(0, trees.Length).Select(_ => new BoundedTree()).ToArray();
+                    var retained = array[7];
+                    if (LuminPackSerializer.Deserialize(buffer.GetSpan(), ref array) != expectedArray.Count ||
+                        array[7] != retained || retained.Branch?.Point?.Y != -9 || array[8] != null)
+                        throw new Exception("A nested array lost the slot identity or null marker.");
+                    var full = LuminPackSerializer.Serialize(trees[7]);
+                    var held = new FixedChild();
+                    var saved = new FixedBranch { Point = held };
+                    var reused = new BoundedTree { Branch = saved };
+                    if (LuminPackSerializer.Deserialize(full, ref reused) != full.Length ||
+                        reused.Branch != saved || saved.Point != held || held.X != 4 || saved.Right != -7)
+                        throw new Exception("A nested record replaced a reusable branch.");
+                    var empty = LuminPackSerializer.Serialize(trees[0]);
+                    if (LuminPackSerializer.Deserialize(empty, ref reused) != empty.Length ||
+                        reused.Branch != null || reused.Tail != null)
+                        throw new Exception("A null nested record did not clear its field.");
+                    bool rejected = false;
+                    try { LuminPackSerializer.Deserialize(full.AsSpan(0, 2 + bytes.Length), ref reused); }
+                    catch (Exception error) when (error.GetType().Name == "LuminPackException") { rejected = true; }
+                    if (!rejected || reused.Branch != null)
+                        throw new Exception("A truncated nested record published an unfinished branch.");
                     buffer.ResetWrittenCount();
                     LuminPackSerializer.Serialize(new PropertyTree { Branch = trees[7].Branch }, buffer);
                     buffer.ResetWrittenCount();
@@ -420,6 +441,13 @@ internal static class SerializerBinaryEntryShapeRegression
                     LuminPackSerializer.Deserialize(bytes, ref list);
                     if (list[1] != null || !ReferenceEquals(list[0], seed) || !ReferenceEquals(list[2], tail))
                         throw new Exception("A list did not apply the object marker to the current slot.");
+
+                    var map = new Dictionary<int, TextSlot> { [1] = seed, [2] = new(), [3] = tail };
+                    var records = LuminPackSerializer.Serialize(new Dictionary<int, TextSlot>
+                        { [1] = first, [2] = null, [3] = last });
+                    if (LuminPackSerializer.Deserialize(records, ref map) != records.Length ||
+                        map[1] != seed || map[2] != null || map[3] != tail || !ReferenceEquals(seed.Name, original))
+                        throw new Exception("A dense leaf refill lost a retained slot or string.");
 
                     int marker = sizeof(int) + LuminPackSerializer.Serialize(first).Length;
                     foreach (int length in new[] { marker, marker + 1, bytes.Length - 1, bytes.Length })
@@ -917,12 +945,18 @@ internal static class SerializerBinaryEntryShapeRegression
                 throw new InvalidOperationException("The text record bound did not follow the field profiles of " + type + ".");
         }
         VerifyCollectionReadBoundaries(output, declarations);
+        if (!driver.GetRunResult().GeneratedTrees.Any(tree =>
+                tree.GetText().ToString().Contains("if (entry.Value is null) break;", StringComparison.Ordinal) &&
+                tree.GetText().ToString().Contains("ref reader, true, ref entry.Value", StringComparison.Ordinal)))
+            throw new InvalidOperationException("Missing non-null guard or checked marker in the dense leaf reader.");
         foreach (var (root, shared, state) in new[] { ("RootWrite", "Write", "LuminPackWriter"), ("RootRead", "Read", "LuminPackReader") })
         {
             var bodies = declarations.Where(method => (method.Identifier.ValueText == root || method.Identifier.ValueText == shared) &&
-                method.Body != null && method.ParameterList.Parameters.Count == 2 &&
+                method.Body != null && (method.ParameterList.Parameters.Count == 2 ||
+                    shared == "Read" && method.ParameterList.Parameters.Count == 3 &&
+                    method.ParameterList.Parameters[1].Identifier.ValueText == "clearSlot") &&
                 method.ParameterList.Parameters[0].Type?.ToString().EndsWith(state, StringComparison.Ordinal) == true &&
-                method.ParameterList.Parameters[1].Type?.ToString().TrimEnd('?') == "global::NestedRecord").ToArray();
+                method.ParameterList.Parameters.Last().Type?.ToString().TrimEnd('?') == "global::NestedRecord").ToArray();
             if (bodies.Length != 1)
                 throw new InvalidOperationException($"Expected one binary body for NestedRecord.{root}, found {bodies.Length}.");
             if (bodies[0].AttributeLists.ToString().Contains("NoInlining", StringComparison.Ordinal))

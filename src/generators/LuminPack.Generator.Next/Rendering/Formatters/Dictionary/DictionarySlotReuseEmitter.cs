@@ -131,8 +131,12 @@ internal static class DictionarySlotReuseEmitter
             return;
         FormatterModel key = model.Arguments[0], value = model.Arguments[1];
         string keyStorage = GenericFormatterReuse.Real(key.Type);
-        bool textValuePrefix = scalar && !rawPair && value.Type == "string" && key.Raw &&
-            keyStorage != "bool" && GenericIdentity.IsRaw(keyStorage);
+        bool rawKey = key.Raw && keyStorage != "bool" && GenericIdentity.IsRaw(keyStorage);
+        var leafRecord = rawKey && leaf && model.Supports("DenseLeafPrefix") && value.OrdinaryObject &&
+            value.Payload is RecordModel { Constructor: null, Callbacks: null, Rent: null, Recursive: false, Versioned: false } record
+            ? RenderModelFactory.Create(record, set.Options) : null;
+        bool textSlot = leafRecord != null && BinaryEmitter.CanReadTextSlot(leafRecord);
+        bool leafPrefix = leafRecord != null && (textSlot || BinaryEmitter.CanReserveFixedObject(leafRecord));
         string pair = "global::System.Collections.Generic.KeyValuePair<" + key.Type + ", " + value.Type + ">";
         string pool = "global::System.Buffers.ArrayPool<" + key.Type + ">.Shared";
         const string add = "global::System.Runtime.CompilerServices.Unsafe.Add";
@@ -153,9 +157,9 @@ internal static class DictionarySlotReuseEmitter
             w.Line("int matched = 0;");
         else if (scalar && rawPair)
             DensePrefix();
-        else if (textValuePrefix)
-            DenseTextValuePrefix();
-        else if (model.Supports("DenseUnionPrefix") && cases.Length != 0 && key.Raw && keyStorage != "bool" && GenericIdentity.IsRaw(keyStorage))
+        else if (leafPrefix || scalar && !rawPair && value.Type == "string" && rawKey)
+            DenseReferencePrefix();
+        else if (model.Supports("DenseUnionPrefix") && cases.Length != 0 && rawKey)
             DenseUnionPrefix();
         else
             w.Line("int matched = 0;");
@@ -245,7 +249,7 @@ internal static class DictionarySlotReuseEmitter
             FinishPrefix();
         }
 
-        void DenseTextValuePrefix()
+        void DenseReferencePrefix()
         {
             const string builtIn = "typeof(TLuminProfile) == typeof(global::LuminPack.Option.";
             w.Line("int matched = 0;");
@@ -265,8 +269,15 @@ internal static class DictionarySlotReuseEmitter
             w.Line("ref var entry = ref " + add + "(ref first, (nint)(uint)matched);");
             w.Line(key.Type + " incoming = global::LuminPack.Core.LuminPackReader.Read<" + key.Type + ">(ref cursor);");
             w.Line("if (!global::System.Collections.Generic.EqualityComparer<" + key.Type + ">.Default.Equals(incoming, entry.Key)) break;");
+            // Constructing a missing leaf can resize the dictionary. Leave its key for the staged continuation.
+            if (leafPrefix)
+                w.Line("if (entry.Value is null) break;");
             w.Line("reader.Cursor = ref " + add + "(ref cursor, keyWidth);");
-            FormatterElementEmitter.ReadCollectionElement(w, set, value, "entry.Value");
+            if (leafRecord != null && (textSlot || BinaryEmitter.CanReadFixedSlot(leafRecord)))
+                w.Line("global::LuminPack.LuminPackSerializer.LuminRoots_" + leafRecord.Readable +
+                    (textSlot ? ".RootReadSlot<TLuminProfile>" : ".RootReadSlot") + "(ref reader, ref entry.Value);");
+            else
+                FormatterElementEmitter.ReadCollectionElement(w, set, value, "entry.Value");
             w.Close();
             w.Line("while (++matched < count);");
             w.Close();
