@@ -112,6 +112,68 @@ public class JsonFusedStringScannerTest
         }
     }
 
+    /// <summary>Exercises changes in escape density and the two stages of string validation.</summary>
+    [Fact]
+    public void MixedEscapeDensityPreservesTokenBoundaries()
+    {
+        CheckMixedEscapes<LuminPackUtf8LengthOptions>(Encoding.UTF8);
+        CheckMixedEscapes<LuminPackUtf16LengthOptions>(Encoding.Unicode);
+        CheckMixedEscapes<LuminPackOptions<LuminPackUtf8LengthOptions, LuminPackGeneralFormat,
+            LuminPackDefaultDepth, LuminPackStrictJson>>(Encoding.UTF8);
+        CheckMixedEscapes<LuminPackOptions<LuminPackUtf16LengthOptions, LuminPackGeneralFormat,
+            LuminPackDefaultDepth, LuminPackStrictJson>>(Encoding.Unicode);
+    }
+
+    /// <summary>Checks literal runs, adjacent escapes, error positions and validation-only scratch ownership.</summary>
+    /// <typeparam name="TOptions">The compiled document profile.</typeparam>
+    /// <param name="encoding">The document encoding.</param>
+    private static void CheckMixedEscapes<TOptions>(Encoding encoding) where TOptions : struct, ILuminPackOptions
+    {
+        using var state = new LuminPackReaderOptionalState();
+        foreach (int length in new[] { 4, 5, 6, 10, 11, 12, 15, 16, 17, 31, 32, 33 })
+        {
+            string prefix = "\"" + new string('a', 40) + "\\n" + new string('b', length) +
+                "\\\"\\\\\\uD83D\\uDE00\\t" + new string('\u96EA', 48) + "\\r" + new string('c', length);
+            foreach (var (end, valid, closed) in new[]
+            {
+                ("\\n\\t\"", true, true),
+                ("\\q\"", false, true),
+                ("\\uD800\"", false, true),
+                ("\u001F\"", false, false),
+                ("\\n\\", false, false)
+            })
+            {
+                string json = prefix + end;
+                byte[] bytes = encoding.GetBytes(json);
+                byte[] guarded = new byte[bytes.Length + 4];
+                bytes.CopyTo(guarded, 1);
+                foreach (bool skip in new[] { false, true })
+                {
+                    state.Reset();
+                    ReadOnlySpan<byte> input = guarded.AsSpan(1, bytes.Length);
+                    var reader = new LuminPackJsonReader(ref input, state);
+                    Assert.True(reader.Read<TOptions>());
+                    FormatException? failure = null;
+                    string? actual = null;
+                    try
+                    {
+                        if (skip) reader.Skip<TOptions>();
+                        else actual = reader.Read<string, TOptions>();
+                    }
+                    catch (FormatException error) { failure = error; }
+                    Assert.Equal(valid, failure is null);
+                    if (valid && !skip) Assert.Equal(JsonSerializer.Deserialize<string>(json), actual);
+                    Assert.Equal(closed ? bytes.Length : default(TOptions).JsonByteCount(1), reader.Position);
+                    if (skip)
+                    {
+                        Assert.Null(reader.Utf8StringScratch);
+                        Assert.Null(reader.Utf16StringScratch);
+                    }
+                }
+            }
+        }
+    }
+
     /// <summary>Exercises literal-run search boundaries through decoded and validation-only string operations.</summary>
     /// <typeparam name="TOptions">The compiled document profile.</typeparam>
     private static void CheckEscapedLiteralWindows<TOptions>() where TOptions : struct, ILuminPackOptions

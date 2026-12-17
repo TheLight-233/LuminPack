@@ -1072,10 +1072,34 @@ namespace LuminPack.Core
             return Math.Max(required, Math.Min(limit, previous + previous / 2));
         }
 
-        /// <summary>Performs the unescape utf8 step for the current operation.</summary>
-        /// <param name = "source">The input data to process.</param>
-        /// <returns>The result of the operation.</returns>
-        private ReadOnlySpan<byte> UnescapeUtf8(ReadOnlySpan<byte> source)
+        private const int DenseLiteralProbe = 16;
+
+#if NET8_0_OR_GREATER
+        // After the scanner consumes \u, wait past all four hex digits before searching again.
+        private const int EarlyLiteralProbe = 5;
+
+        /// <summary>Delays the next search when the last one covered only a short literal run.</summary>
+        /// <typeparam name="TOptions">The compiled document profile.</typeparam>
+        /// <param name="distance">The number of literal code units found by the search.</param>
+        /// <returns>The scalar prefix length for the next run, in code units.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int NextLiteralProbe<TOptions>(int distance) where TOptions : struct, ILuminPackOptions
+        {
+            // Keep the original JsonByteCount call frequency for profiles with user callbacks.
+            if (!CanReadQuotedScalarToken<TOptions>())
+                return 32;
+
+            // An early search should cover at least the rest of a dense prefix to pay for itself.
+            // Use the last search as a hint for decoding too. Both passes still check every run.
+            return distance < DenseLiteralProbe - EarlyLiteralProbe ? DenseLiteralProbe : EarlyLiteralProbe;
+        }
+#endif
+
+        /// <summary>Decodes the checked UTF-8 token into reusable scratch storage.</summary>
+        /// <param name="source">The raw token without its quotes.</param>
+        /// <param name="probeLength">The scanner's preferred scalar prefix length in bytes.</param>
+        /// <returns>The decoded bytes.</returns>
+        private ReadOnlySpan<byte> UnescapeUtf8(ReadOnlySpan<byte> source, int probeLength)
         {
             if (Utf8StringScratch is null || Utf8StringScratch.Length < source.Length)
             {
@@ -1089,7 +1113,8 @@ namespace LuminPack.Core
             int sourceIndex = 0;
             int destinationIndex = 0;
 #if NET8_0_OR_GREATER
-            int literalProbe = 16;
+            probeLength = Math.Min(probeLength, DenseLiteralProbe);
+            int literalProbe = probeLength;
 #endif
             while (sourceIndex < source.Length)
             {
@@ -1110,7 +1135,7 @@ namespace LuminPack.Core
                         remaining.Slice(0, runLength).CopyTo(destination.Slice(destinationIndex));
                         sourceIndex += runLength;
                         destinationIndex += runLength;
-                        literalProbe = unchecked(sourceIndex + 16);
+                        literalProbe = unchecked(sourceIndex + probeLength);
                     }
 #endif
                     continue;
@@ -1176,17 +1201,18 @@ namespace LuminPack.Core
                         break;
                 }
 #if NET8_0_OR_GREATER
-                literalProbe = unchecked(sourceIndex + 16);
+                literalProbe = unchecked(sourceIndex + probeLength);
 #endif
             }
 
             return Utf8StringScratch.AsSpan(0, destinationIndex);
         }
 
-        /// <summary>Performs the unescape utf16 step for the current operation.</summary>
-        /// <param name = "source">The input data to process.</param>
-        /// <returns>The result of the operation.</returns>
-        private ReadOnlySpan<char> UnescapeUtf16(ReadOnlySpan<char> source)
+        /// <summary>Decodes the checked UTF-16 token into reusable scratch storage.</summary>
+        /// <param name="source">The raw token without its quotes.</param>
+        /// <param name="probeLength">The scanner's preferred scalar prefix length in characters.</param>
+        /// <returns>The decoded characters.</returns>
+        private ReadOnlySpan<char> UnescapeUtf16(ReadOnlySpan<char> source, int probeLength)
         {
             if (Utf16StringScratch is null || Utf16StringScratch.Length < source.Length)
             {
@@ -1200,7 +1226,8 @@ namespace LuminPack.Core
             int sourceIndex = 0;
             int destinationIndex = 0;
 #if NET8_0_OR_GREATER
-            int literalProbe = 16;
+            probeLength = Math.Min(probeLength, DenseLiteralProbe);
+            int literalProbe = probeLength;
 #endif
             while (sourceIndex < source.Length)
             {
@@ -1221,7 +1248,7 @@ namespace LuminPack.Core
                         remaining.Slice(0, runLength).CopyTo(destination.Slice(destinationIndex));
                         sourceIndex += runLength;
                         destinationIndex += runLength;
-                        literalProbe = unchecked(sourceIndex + 16);
+                        literalProbe = unchecked(sourceIndex + probeLength);
                     }
 #endif
                     continue;
@@ -1291,7 +1318,7 @@ namespace LuminPack.Core
                         break;
                 }
 #if NET8_0_OR_GREATER
-                literalProbe = unchecked(sourceIndex + 16);
+                literalProbe = unchecked(sourceIndex + probeLength);
 #endif
             }
 
@@ -1572,9 +1599,10 @@ namespace LuminPack.Core
         {
             bool hasEscape = false;
 #if NET8_0_OR_GREATER
-            // Probe only after a literal run so dense escapes keep scalar scanning.
-            int literalProbe = unchecked(scan + 32);
+            int probeLength = NextLiteralProbe<TOptions>(scan - start);
+            int literalProbe = unchecked(scan + probeLength);
 #else
+            const int probeLength = DenseLiteralProbe;
             bool scanWithSwar = Unsafe.SizeOf<IntPtr>() == 8 && Buffer.Length - scan >= 32;
 #endif
             while (scan < Buffer.Length)
@@ -1600,7 +1628,7 @@ namespace LuminPack.Core
                     if (!hasEscape)
                         return raw;
                     if (unescape)
-                        return UnescapeUtf8(raw);
+                        return UnescapeUtf8(raw, probeLength);
                     ValidateStringEscapes(raw);
                     return raw;
                 }
@@ -1612,7 +1640,7 @@ namespace LuminPack.Core
                         LuminPackExceptionHelper.ThrowFormatException("Unterminated JSON escape sequence");
                     scan++;
 #if NET8_0_OR_GREATER
-                    literalProbe = unchecked(scan + 32);
+                    literalProbe = unchecked(scan + probeLength);
 #endif
                 }
                 else
@@ -1626,6 +1654,7 @@ namespace LuminPack.Core
                         int special = FindStringSpecial<TOptions>(scan);
                         if (special < 0)
                             break;
+                        probeLength = NextLiteralProbe<TOptions>(special);
                         scan += special;
                     }
 #endif
@@ -1799,8 +1828,10 @@ namespace LuminPack.Core
         {
             bool hasEscape = false;
 #if NET8_0_OR_GREATER
-            // Positions are byte offsets; thirty-two complete UTF-16 code units form a run.
-            int literalProbe = unchecked(scan + 64);
+            int probeLength = NextLiteralProbe<TOptions>((scan - start) / sizeof(char));
+            int literalProbe = unchecked(scan + probeLength * sizeof(char));
+#else
+            const int probeLength = DenseLiteralProbe;
 #endif
             while (scan + 1 < Buffer.Length)
             {
@@ -1814,7 +1845,7 @@ namespace LuminPack.Core
                     if (!hasEscape)
                         return raw;
                     if (unescape)
-                        return UnescapeUtf16(raw);
+                        return UnescapeUtf16(raw, probeLength);
                     ValidateStringEscapes(raw);
                     return raw;
                 }
@@ -1827,7 +1858,7 @@ namespace LuminPack.Core
                         LuminPackExceptionHelper.ThrowFormatException("Unterminated JSON escape sequence");
                     scan += 2;
 #if NET8_0_OR_GREATER
-                    literalProbe = unchecked(scan + 64);
+                    literalProbe = unchecked(scan + probeLength * sizeof(char));
 #endif
                 }
                 else
@@ -1841,6 +1872,7 @@ namespace LuminPack.Core
                         int special = FindStringSpecial<TOptions>(scan);
                         if (special < 0)
                             break;
+                        probeLength = NextLiteralProbe<TOptions>(special / sizeof(char));
                         scan += special;
                     }
 #endif
