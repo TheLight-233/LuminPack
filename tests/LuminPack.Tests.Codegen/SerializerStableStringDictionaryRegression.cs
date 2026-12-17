@@ -106,6 +106,23 @@ internal static class SerializerStableStringDictionaryRegression
                     LuminPackSerializer.Serialize<Dictionary<string, long>, LuminPackDefaultOptions>(map, writer);
                     if (!writer.GetSpan().SequenceEqual(expected))
                         throw new Exception("A retained string-key dictionary changed its default profile.");
+                    var destination = map.ToDictionary(pair => new string(pair.Key.ToCharArray()), _ => -17L);
+                    var seeds = destination.Keys.ToArray();
+                    var before = destination.GetEnumerator();
+                    bool failed = false;
+                    try { LuminPackSerializer.Deserialize(expected.AsSpan(0, expected.Length - 1), ref destination); }
+                    catch (Exception) { failed = true; }
+                    if (!failed || destination.Values.Any(item => item != -17) || !before.MoveNext())
+                        throw new Exception("A truncated refill published a staged scalar or invalidated the dictionary.");
+                    LuminPackSerializer.Deserialize(expected, ref destination);
+                    if (!destination.SequenceEqual(map) || !destination.Keys.Zip(seeds, ReferenceEquals).All(same => same))
+                        throw new Exception("A dense refill lost values or replaced equal key identities.");
+                    var changed = new Dictionary<string, long>(map);
+                    changed.Remove("abcdefgh");
+                    changed.Add("different", 29);
+                    LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(changed), ref destination);
+                    if (!destination.SequenceEqual(changed))
+                        throw new Exception("A changed staged key did not rebuild the dictionary in wire order.");
                     byte[] utf8 = LuminPackSerializer.Serialize<Dictionary<string, long>, LuminPackUtf8LengthOptions>(map);
                     if (!utf8.SequenceEqual(BitConverter.GetBytes(map.Count).Concat(map.SelectMany(pair =>
                             LuminPackSerializer.Serialize<string, LuminPackUtf8LengthOptions>(pair.Key)
@@ -141,6 +158,8 @@ internal static class SerializerStableStringDictionaryRegression
 
             string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()));
             if (generated.Contains(".WriteReservedUtf16Record(ref cursor, key)", StringComparison.Ordinal) != (omitted.Length == 0) ||
+                generated.Contains("ReadDenseValues<TLuminProfile>(ref operationState, view, items, count)", StringComparison.Ordinal) !=
+                    (omitted != "TryGetDenseDictionaryView") ||
                 generated.Contains("TryWriteDense(ref operationState, dictionary)", StringComparison.Ordinal) !=
                     (omitted is "" or "WriteReservedUtf16Record") ||
                 !generated.Contains("WriteKnown(ref operationState,", StringComparison.Ordinal) ||

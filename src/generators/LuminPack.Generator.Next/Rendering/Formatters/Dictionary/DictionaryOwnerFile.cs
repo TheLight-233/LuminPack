@@ -568,6 +568,8 @@ internal static class DictionaryOwnerFile
                     EmitExistingRead("ReadExisting", snapshotKeys: key == "string" && !enumeratedStringKey);
                     if (enumeratedStringKey)
                         EmitExistingRead("ReadExistingFromSeedSnapshot", snapshotKeys: true);
+                    if (completeRawValue && stableCommit)
+                        EmitDenseSeedRead();
 
                     if (enumeratedStringKey)
                     {
@@ -579,6 +581,33 @@ internal static class DictionaryOwnerFile
                         w.Line("    (global::System.Object.ReferenceEquals(comparer, global::System.Collections.Generic.EqualityComparer<string>.Default) ||");
                         w.Line("     global::System.Object.ReferenceEquals(comparer, global::System.StringComparer.Ordinal) ||");
                         w.Line("     global::System.Object.ReferenceEquals(comparer, global::System.StringComparer.OrdinalIgnoreCase));");
+                        w.Blank();
+                    }
+
+                    void EmitDenseSeedRead()
+                    {
+                        // The built-in decoder compares each entire key. The scalar reader overwrites the value,
+                        // so default equality has no observable lookup. The caller still stages and commits all pairs.
+                        w.Line(w.MethodImpl("NoInlining"));
+                        w.Line("private static void ReadDenseValues<TLuminProfile>(ref " + reader + " operationState, " +
+                            "global::LuminPack.Code.LuminPackMarshal.DictionaryView<string, " + value + "> view, " + entry + "[] items, int count)");
+                        w.Line(generic + options);
+                        w.Open();
+                        w.Line("var entries = view._entries!;");
+                        w.Line("int version = view._version;");
+                        w.Line("ref var slot = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(items);");
+                        w.Line("for (int index = 0; index < count; index++)");
+                        w.Open();
+                        w.Line("if (view._version != version)");
+                        w.Indented(() => w.Line(exception + ".ThrowCollectionModifiedDuringSerialization();"));
+                        w.Line("string key = entries[index].Key;");
+                        ReadMember("operationState", key, "key");
+                        w.Line(value + " item = default;");
+                        ReadMember("operationState", value, "item");
+                        w.Line("slot = new " + entry + "(key, item);");
+                        w.Line("slot = ref " + memory + ".Add(ref slot, 1);");
+                        w.Close();
+                        w.Close();
                         w.Blank();
                     }
 
@@ -613,6 +642,16 @@ internal static class DictionaryOwnerFile
                         w.Line("ref var firstPair = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(items);");
                         w.Line("ref var slot = ref firstPair;");
                         w.Line("int remaining = count;");
+                        bool denseSeeds = completeRawValue && stableCommit && !snapshotKeys;
+                        if (denseSeeds)
+                        {
+                            // Rent may run event listeners. Inspect the live storage only after acquiring the staging array.
+                            w.Line("if (useEnumeratedValue && global::LuminPack.Code.LuminPackMarshal.TryGetDenseDictionaryView(destination, out var view) &&");
+                            w.Line("    view._count == count && view._freeCount == 0)");
+                            w.Indented(() => w.Line("ReadDenseValues<TLuminProfile>(ref operationState, view, items, count);"));
+                            w.Line("else");
+                            w.Open();
+                        }
                         if (packedPairRead)
                         {
                             string observedLookup = observeRawLookup ? "observeLookup || " : "";
@@ -650,7 +689,7 @@ internal static class DictionaryOwnerFile
                         w.Line("slot = ref " + memory + ".Add(ref slot, 1);");
                         w.Close();
                         w.Line("while (--remaining != 0);");
-                        if (packedPairRead)
+                        if (packedPairRead || denseSeeds)
                             w.Close();
                         if (key == "string")
                             DictionarySlotReuseEmitter.PreserveStringKeys(w, "destination", "items", "count");
