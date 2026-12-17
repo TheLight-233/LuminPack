@@ -230,12 +230,17 @@ internal static class GenericFormatterReuse
             // The closed publisher renders raw and string entries with the family's entry template and any other entry
             // through its general element template.
             bool entries = categories[0] != Category.Element && categories[1] != Category.Element;
+            // The reserved writer addresses fields on the concrete value. Reads and JSON can still share their owner.
+            GeneratedOperations closedOperations = (operations & GeneratedOperations.BinaryWrite) != 0 &&
+                PairedDictionaryContext.ObjectWindow(_set, model) != null
+                ? GeneratedOperations.BinaryWrite : GeneratedOperations.None;
             _plans.Add(new Plan
             {
                 Family = shape,
                 Closed = model,
                 Categories = categories,
-                Operations = operations,
+                ClosedOperations = closedOperations,
+                Operations = operations & ~closedOperations,
                 RenderClosed = renderClosed,
                 BaseName = shape.Name + "Of" + Spell(categories[0]) + "And" + Spell(categories[1]),
                 RenderGeneric = (set, spelling, arguments, contract, selected) => entries

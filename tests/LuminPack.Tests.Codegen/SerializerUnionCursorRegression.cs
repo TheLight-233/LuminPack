@@ -194,13 +194,50 @@ internal static class SerializerUnionCursorRegression
             public partial interface IShape { }
             [LuminPackable] public sealed partial class Point : IShape { public int X, Y; }
             [LuminPackable] public sealed partial class Vector : IShape { public int X, Y; }
+            public struct SensorKey { public int Zone, Number; }
+            [LuminPackable] public sealed class Reading { public int Id; public long Time; }
+            [LuminPackable] public sealed class Revision { public int Id; public long? Time; }
             public static class Entry
             {
                 public static void Check()
                 {
                     CheckFixedSlots();
                     CheckDictionaryWindow();
+                    CheckRecordDictionaries();
                     CheckTextSlots();
+                }
+
+                private static void CheckRecordDictionaries()
+                {
+                    var key = new SensorKey { Zone = 3, Number = 7 };
+                    var other = new SensorKey { Zone = 4, Number = 8 };
+                    var reading = new Reading { Id = 11, Time = 0x123456789 };
+                    var records = new Dictionary<SensorKey, Reading> { [key] = reading, [other] = null };
+                    var shapes = new Dictionary<SensorKey, IShape> { [key] = new Point { X = 5 }, [other] = null };
+                    var header = BitConverter.GetBytes(2).Concat(BitConverter.GetBytes(3)).Concat(BitConverter.GetBytes(7));
+                    var tail = BitConverter.GetBytes(4).Concat(BitConverter.GetBytes(8));
+                    if (!LuminPackSerializer.Serialize(records).SequenceEqual(
+                            header.Concat(LuminPackSerializer.Serialize(reading)).Concat(tail).Append((byte)255)) ||
+                        !LuminPackSerializer.Serialize(shapes).SequenceEqual(
+                            header.Concat(LuminPackSerializer.Serialize(shapes[key])).Concat(tail).Concat(BitConverter.GetBytes(0))))
+                        throw new Exception("A custom key changed native storage or object and Union framing.");
+
+                    var revisions = Enumerable.Range(0, 4096).ToDictionary(i => i,
+                        i => i % 3 == 0 ? null : new Revision { Id = i, Time = i % 3 == 1 ? null : i * 7L });
+                    using var buffer = new LuminPack.Utility.LuminBufferWriter(true);
+                    LuminPackSerializer.Serialize(in revisions, buffer);
+                    byte[] first = buffer.GetSpan().ToArray();
+                    buffer.ResetWrittenCount();
+                    _ = ((System.Buffers.IBufferWriter<byte>)buffer).GetSpan(2 * first.Length);
+                    LuminPackSerializer.Serialize(in revisions, buffer);
+                    var copy = LuminPackSerializer.Deserialize<Dictionary<int, Revision>>(buffer.GetSpan());
+                    if (!buffer.GetSpan().SequenceEqual(first) || copy.Count != revisions.Count || copy[0] != null ||
+                        copy[1] is not { Id: 1, Time: null } || copy[4094] is not { Id: 4094, Time: 28658 })
+                        throw new Exception("A bounded dictionary changed nullable records across buffer growth.");
+                    revisions.Remove(2);
+                    copy = LuminPackSerializer.Deserialize<Dictionary<int, Revision>>(LuminPackSerializer.Serialize(revisions));
+                    if (copy.Count != revisions.Count || copy.ContainsKey(2) || copy[5]?.Time != 35)
+                        throw new Exception("A sparse dictionary changed its live records.");
                 }
 
                 private static void CheckTextSlots()
@@ -277,6 +314,10 @@ internal static class SerializerUnionCursorRegression
             Require(generated.Contains("writer.RecordRoom() >= 4L + (long)count *", StringComparison.Ordinal) &&
                 generated.Contains("WriteRemaining(ref writer, ref cursor, ref entryRef,", StringComparison.Ordinal),
                 "A dense fixed Union dictionary must bound the header and all pairs before deferring the remaining entries.");
+            Require(generated.Contains("valueCursor = ref LuminPackWriter.WriteReserved<global::SensorKey>", StringComparison.Ordinal) &&
+                generated.Contains("cursor = ref LuminPackWriter.WriteReserved<global::SensorKey>", StringComparison.Ordinal) &&
+                generated.Contains("WriteBoundedNullableRoot(ref cursor, item)", StringComparison.Ordinal),
+                "Native custom keys and bounded class values must retain their closed dictionary write loops.");
             Execute(output);
         }
         Console.WriteLine("Passed Next fixed and variable Union list reuse, truncated reads and dense dictionary windows.");

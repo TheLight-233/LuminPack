@@ -449,11 +449,30 @@ internal sealed partial class PairedDictionaryContext
     private bool BoundedKey => RawKey && Key != Value && _contract!.Arguments[1] is { Raw: false } &&
         Value != "string" && Supports("BinaryRawPairs");
 
-    /// <summary>Emits a complete fixed Union write with only the entry and output cursors in the hot loop.</summary>
+    /// <summary>Checks that a dictionary key already writes its complete native storage as a single value.</summary>
+    /// <param name="key">The key's own formatter contract.</param>
+    /// <returns>Whether a reserved store preserves the original key format.</returns>
+    private static bool WindowKey(FormatterModel key) => key.Type != "bool" && key.Layout == null && IsRawEntry(key) &&
+        key.Payload is null or StructModel { Storage: StructStorage.RawUnmanaged, Versioned: false, Rejection: null };
+
+    /// <summary>Checks the closed key and record before a dictionary is considered for generic sharing.</summary>
+    /// <param name="set">The shared formatter publication facts.</param>
+    /// <param name="model">The concrete dictionary contract.</param>
+    /// <returns>The positional value writer when both halves support a single capacity proof.</returns>
+    internal static BinaryObjectWindow? ObjectWindow(SharedFormatterSet set, FormatterModel model) =>
+        set.Options.DenseDictionaryView && model.Supports("BinaryRawPairs") && WindowKey(model.Arguments[0])
+            ? BinaryObjectWindow.Create(set, model, model.Arguments[1]) : null;
+
+    /// <summary>Emits a bounded dictionary write with only the entry and output cursors in the hot loop.</summary>
     /// <returns>Whether the concrete dictionary owns its root write, including null and fallback handling.</returns>
-    internal bool TryWriteFixedUnionDictionary()
+    internal bool TryWriteBoundedDictionary()
     {
-        if (!UsesDenseView || !BoundedKey || _checkedUnion != null || UnionValue is not { } root || !UnionEmitter.HasFixedWriters(root))
+        if (!UsesDenseView || _checkedUnion != null || _contract is not { Arguments.Length: 2 } ||
+            !WindowKey(_contract.Arguments[0]) || !Supports("BinaryRawPairs"))
+            return false;
+        var window = ObjectWindow(_set, _contract);
+        var root = UnionValue;
+        if (window == null && (root == null || !UnionEmitter.HasFixedWriters(root)))
             return false;
 
         const string marshal = "global::LuminPack.Code.LuminPackMarshal";
@@ -469,7 +488,10 @@ internal sealed partial class PairedDictionaryContext
         W.Line("ref var entryRef = ref " + marshal + ".GetNotNullArrayReference(dictionaryView._entries!);");
         W.Line("ref byte cursor = ref writer.Cursor;");
         W.Line("int remaining = count;");
-        UnionEmitter.WriteDictionaryWindow(root, W, Key);
+        if (window != null)
+            WriteObjectEntries(window);
+        else
+            UnionEmitter.WriteDictionaryWindow(root!, W, Key);
         W.Line("if (remaining != 0)");
         W.Open();
         W.Line("WriteRemaining(ref writer, ref cursor, ref entryRef, count - remaining, count, dictionaryView, version);");
@@ -516,6 +538,25 @@ internal sealed partial class PairedDictionaryContext
         W.Close();
         WriteDenseHelpers();
         return true;
+    }
+
+    /// <summary>Writes dense entries only after proving room for the header, keys and widest non-null values.</summary>
+    /// <param name="window">The same positional record writer used by contiguous collections.</param>
+    private void WriteObjectEntries(BinaryObjectWindow window)
+    {
+        const string writer = "global::LuminPack.Core.LuminPackWriter";
+        W.Line("if (writer.RecordRoom() >= 4L + (long)count * (" + Memory + ".SizeOf<" + Key + ">() + (long)" + window.Width + "))");
+        W.Open();
+        W.Line("cursor = ref " + writer + ".WriteReserved<int>(ref cursor, in count);");
+        W.Line("do");
+        W.Open();
+        W.Line("cursor = ref " + writer + ".WriteReserved<" + Key + ">(ref cursor, in entryRef.Key);");
+        W.Line("var item = entryRef.Value;");
+        window.WriteItem(W);
+        W.Line("entryRef = ref " + Memory + ".Add(ref entryRef, 1);");
+        W.Close();
+        W.Line("while (--remaining != 0);");
+        W.Close();
     }
 
     /// <summary>Emits a concrete dictionary traversal in storage order, falling back to enumeration for sparse or unsupported storage.</summary>
@@ -881,7 +922,7 @@ internal static class PairedDictionaryOwnerTemplate
                     w.Line("    " + dictionary + " input)");
                     w.Line(generic + options);
                     w.Open();
-                    if (context.TryWriteFixedUnionDictionary())
+                    if (context.TryWriteBoundedDictionary())
                     {
                         w.Close();
                         w.Blank();

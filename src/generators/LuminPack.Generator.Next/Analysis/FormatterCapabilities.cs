@@ -651,6 +651,11 @@ internal static class FormatterCapabilities
             "System.Collections.Immutable.IImmutableDictionary" &&
             FormatterConcurrentTraits.HasBinaryRawPairWriter(compilation))
             result.Add("BinaryRawPairs");
+        if (definition == "System.Collections.Generic.Dictionary" && modern && !unity &&
+            named.TypeArguments[0].IsUnmanagedType && named.TypeArguments[0].SpecialType != SpecialType.System_Boolean &&
+            named.TypeArguments[1].IsReferenceType && named.TypeArguments[1].SpecialType != SpecialType.System_String &&
+            FormatterConcurrentTraits.HasObjectWindow(compilation, set: false))
+            result.Add("BinaryObjectWindow");
         if (definition is "System.Collections.Generic.IDictionary" or "System.Collections.Generic.IReadOnlyDictionary" &&
             modern && !unity && FormatterConcurrentTraits.HasBoundedDenseRawPairs(compilation))
             result.Add("BoundedDenseRawPairs");
