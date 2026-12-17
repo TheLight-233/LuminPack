@@ -60,6 +60,8 @@ Every root of a shared owner is `NoInlining`. One call into a collection keeps t
 
 For local binary Unions with checked fixed-case blocks or a small set of class readers, a reused list reads its slots in one outlined loop. The loop initializes an isolated reader once and publishes each successful element before starting the next. When all known cases are checked fixed blocks, only the cursor changes. Registered readers still publish the full state. A dense dictionary with the default comparer can traverse matching keys and exact fixed-case objects in storage order. It checks the key and discriminator without consuming either, proves the destination field layout, and checks the full payload before copying it. The first mismatch resumes the existing slot refill at the same key.
 
+A dense dictionary with raw keys and local fixed Union values can use the same cursor writers as a fixed Union sequence. The writer first proves that every key and the widest tagged case fit in the current window. An unknown type ends the prefix before its key so the ordinary loop can invoke a registered formatter. Short windows, oversized cases and sparse storage retain their existing paths.
+
 ## Importing referenced payloads
 
 Use `[assembly: LuminPackable(typeof(Box<>))]` in the consuming assembly to generate owners for closed `Box<T>` constructions reached by serializer calls or members. Use `typeof(Box<int>)` to select one construction. Marked records inherit the consuming assembly's options and apply their own type and member options. Reference metadata that omits required automatic-property storage reports `LuminPack112`. Reference the implementation assembly when the generated owner needs that storage.

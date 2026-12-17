@@ -35,6 +35,20 @@ public sealed class UnionRegistrationBoundaryTest
         Assert.Equal(314, Assert.IsType<ExternalCase>(list[2]).Number);
         Assert.Equal(91, Assert.IsType<RegistrationAuditCase>(list[3]).Number);
 
+        var map = new Dictionary<int, RegistrationAuditRoot?>
+        {
+            [11] = first, [12] = null, [13] = external, [14] = last
+        };
+        byte[] mapBytes = LuminPackSerializer.Serialize(map);
+        Assert.Equal(sizeof(int) + 4 * sizeof(int) + 8 + 4 + 9 + 8, mapBytes.Length);
+        Dictionary<int, RegistrationAuditRoot?>? copy = null;
+        LuminPackSerializer.Deserialize(mapBytes, ref copy);
+        Assert.Equal(73, Assert.IsType<RegistrationAuditCase>(copy![11]).Number);
+        Assert.Null(copy[12]);
+        Assert.Equal(314, Assert.IsType<ExternalCase>(copy[13]).Number);
+        Assert.Equal(91, Assert.IsType<RegistrationAuditCase>(copy[14]).Number);
+        Assert.Equal(mapBytes, LuminPackSerializer.Serialize(copy));
+
         RegistrationAuditRoot value = external;
         byte[] single = LuminPackSerializer.Serialize(value);
         value = first;

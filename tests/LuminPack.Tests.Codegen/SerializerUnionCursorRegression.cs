@@ -175,7 +175,7 @@ internal static class SerializerUnionCursorRegression
         Console.WriteLine("Passed fixed Union cursor signatures, internal XML policy, large fixed growth, exact case dispatch on both targets, wide/generic fallback, automatic retention, unsafe-disabled output and retained/fresh volatility, widening and profile edits.");
     }
 
-    /// <summary>Runs the Next list kernels with existing exact and mismatched elements.</summary>
+    /// <summary>Runs the Next list and dictionary kernels with a reused destination and both output window sizes.</summary>
     /// <param name="references">Platform and runtime compilation references.</param>
     private static void VerifyNextCollectionDispatch(MetadataReference[] references)
     {
@@ -199,6 +199,7 @@ internal static class SerializerUnionCursorRegression
                 public static void Check()
                 {
                     CheckFixedSlots();
+                    CheckDictionaryWindow();
                     CheckTextSlots();
                 }
 
@@ -231,6 +232,20 @@ internal static class SerializerUnionCursorRegression
                     if (!ReferenceEquals(items[0], first) || items[1] is not Vector { Y: 8 })
                         throw new Exception("The fixed Union list lost its exact case or failed to replace a mismatched slot.");
                 }
+
+                private static void CheckDictionaryWindow()
+                {
+                    IShape first = new Point { X = 7 }, second = new Vector { Y = 11 };
+                    var many = Enumerable.Range(0, 4096).ToDictionary(i => (long)i, i => i % 3 == 0 ? null : i % 3 == 1 ? first : second);
+                    using var buffer = new LuminPack.Utility.LuminBufferWriter(true);
+                    LuminPackSerializer.Serialize(in many, buffer);
+                    byte[] growing = buffer.GetSpan().ToArray();
+                    buffer.ResetWrittenCount();
+                    _ = ((System.Buffers.IBufferWriter<byte>)buffer).GetSpan(2 * growing.Length);
+                    LuminPackSerializer.Serialize(in many, buffer);
+                    if (!buffer.GetSpan().SequenceEqual(growing))
+                        throw new Exception("The reserved dictionary window changed key, null or Union framing.");
+                }
             }
             """;
         var parse = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: ["NET8_0_OR_GREATER", "NET10_0_OR_GREATER"])
@@ -247,9 +262,11 @@ internal static class SerializerUnionCursorRegression
             Require(generated.Contains("ReadExistingItems(", StringComparison.Ordinal) &&
                 generated.Contains("state.Cursor = ref reader.Cursor;", StringComparison.Ordinal),
                 "A reused fixed Union list must publish its checked cursor after each successful slot.");
+            Require(generated.Contains("operationState.RecordRoom() >= (long)count *", StringComparison.Ordinal),
+                "A dense fixed Union dictionary must prove room for the complete traversal.");
             Execute(output);
         }
-        Console.WriteLine("Passed Next fixed and variable Union list reuse and truncated reads.");
+        Console.WriteLine("Passed Next fixed and variable Union list reuse, truncated reads and dense dictionary windows.");
     }
 
     /// <summary>Compiles modern fixed Union collections and verifies ordered per-element wire and round trips.</summary>

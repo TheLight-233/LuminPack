@@ -468,6 +468,13 @@ internal sealed partial class PairedDictionaryContext
         W.Line("int version = dictionaryView._version;");
         W.Line("ref var entryRef = ref " + marshal + ".GetNotNullArrayReference(dictionaryView._entries!);");
         W.Line("int index = 0;");
+        bool prefix = boundedKey && _checkedUnion == null && UnionValue is { } root &&
+            UnionEmitter.WriteDictionaryWindow(root, W, Key);
+        if (prefix)
+        {
+            W.Line("if (index < count)");
+            W.Open();
+        }
         W.Line("do");
         W.Open();
         W.Line("ref var entry = ref entryRef;");
@@ -503,6 +510,8 @@ internal sealed partial class PairedDictionaryContext
         W.Line("entryRef = ref " + Memory + ".Add(ref entryRef, 1);");
         W.Close();
         W.Line("while (++index < count);");
+        if (prefix)
+            W.Close();
         W.Line("if (dictionaryView._version != version || dictionaryView._count != count || dictionaryView._freeCount != 0)");
         W.Indented(() => W.Line("global::LuminPack.Code.LuminPackExceptionHelper.ThrowCollectionModifiedDuringSerialization();"));
         W.Close();
