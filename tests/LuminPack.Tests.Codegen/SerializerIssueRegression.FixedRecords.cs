@@ -306,7 +306,7 @@ internal static partial class SerializerIssueRegression
             MethodDeclarationSyntax Reader(string name) => result.GeneratedTrees.SelectMany(tree => tree.GetRoot().DescendantNodes())
                 .OfType<StructDeclarationSyntax>().Where(type => type.Identifier.ValueText == name)
                 .SelectMany(type => type.Members.OfType<MethodDeclarationSyntax>())
-                .Single(method => method.Identifier.ValueText == "Read" &&
+                .Single(method => method.Identifier.ValueText == "Read" && method.Body != null &&
                     method.ParameterList.Parameters[0].Type!.ToString().EndsWith("LuminPackReader", StringComparison.Ordinal));
             var read = Reader("ShortRecordFormatter");
             if (!read.AttributeLists.ToString().Contains("AggressiveInlining", StringComparison.Ordinal) ||
