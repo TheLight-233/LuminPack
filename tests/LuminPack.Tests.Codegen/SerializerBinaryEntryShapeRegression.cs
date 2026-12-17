@@ -75,6 +75,11 @@ internal static class SerializerBinaryEntryShapeRegression
                 public int A; public int B; public int C; public int D;
                 public int E; public int F; public int G; public int H;
             }
+            [LuminPackable] public sealed class SplitReadRecord
+            {
+                public int A; public int B; public int C; public string D;
+                public int E; public int F; public int G; public int H;
+            }
             [LuminPackable, LuminPackUnion(1, typeof(ReadCase))] public abstract partial class ReadUnion { }
             [LuminPackable] public sealed partial class ReadCase : ReadUnion { public int Number; }
             [LuminPackable] public sealed class UnionReadGraph { public ReadUnion Value; }
@@ -493,12 +498,17 @@ internal static class SerializerBinaryEntryShapeRegression
                     var wide = LuminPackSerializer.Serialize(new WideReadRecord { A = -17, H = 39 });
                     var wideCopy = LuminPackSerializer.Deserialize<WideReadRecord>(wide);
                     if (wideCopy.A != -17 || wideCopy.H != 39)
-                        throw new Exception("The outlined record root changed its payload.");
+                        throw new Exception("The scalar record root changed its payload.");
                     failed = false;
                     try { LuminPackSerializer.Deserialize(wide.AsSpan(0, 2), ref wideCopy); }
                     catch { failed = true; }
                     if (!failed || wideCopy.A != -17 || wideCopy.H != 39)
-                        throw new Exception("The outlined record root accepted a truncated record or changed its target.");
+                        throw new Exception("The scalar record root accepted a truncated record or changed its target.");
+
+                    var split = LuminPackSerializer.Serialize(new SplitReadRecord { A = 21, D = "split", H = -7 });
+                    var splitCopy = LuminPackSerializer.Deserialize<SplitReadRecord>(split);
+                    if (splitCopy.A != 21 || splitCopy.D != "split" || splitCopy.H != -7)
+                        throw new Exception("The outlined record root changed its payload.");
 
                     var graph = new UnionReadGraph { Value = new ReadCase { Number = 31 } };
                     var copy = LuminPackSerializer.Deserialize<UnionReadGraph>(LuminPackSerializer.Serialize(graph));
@@ -907,7 +917,7 @@ internal static class SerializerBinaryEntryShapeRegression
     {
         foreach (var (type, outlined) in new[]
         {
-            ("ReadBoundaryCell", false), ("TextReadRoot", false), ("WideReadRecord", true),
+            ("ReadBoundaryCell", false), ("TextReadRoot", false), ("WideReadRecord", false), ("SplitReadRecord", true),
             ("PlainGraph", true), ("UnionReadGraph", true), ("LimitedReadCell", false),
         })
         {

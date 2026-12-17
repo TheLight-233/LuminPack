@@ -72,8 +72,10 @@ internal static partial class TypeModelFactory
         /// <param name="payload">The normalized record or nested payload.</param>
         /// <returns>Whether the payload has a wide record body, collection read or Union dispatch.</returns>
         private static bool HasLargeRootRead(TypeModel payload) =>
-            // Member count is a conservative proxy for the size of a lowered record, independent of the target JIT.
-            payload.Members.Length >= 8 || payload.Members.Any(member => member switch
+            // A single scalar run already has one checked reader. Outlining the span entry as well
+            // adds a second call even when the field proof folds to a single copy.
+            payload.Members.Length >= 8 && payload.Members.Any(member => member is not ScalarMember) ||
+            payload.Members.Any(member => member switch
             {
                 CollectionMember or Model.DictionaryMember or PayloadMember { Nested: UnionModel } => true,
                 PayloadMember { Shape: PayloadShape.Inline, Nested: { } nested } => HasLargeRootRead(nested),
