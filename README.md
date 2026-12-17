@@ -16,7 +16,7 @@
 
 **English** · [简体中文](docs/README.cn.md)
 
-[Install](#installation) · [Quick start](#quick-start) · [Compare snapshots](#compare-snapshots) · [Guides](#guides) · [Languages](#languages) · [Benchmarks](#benchmarks)
+[Install](#installation) · [Quick start](#quick-start) · [Guides](#guides) · [Languages](#languages) · [Benchmarks](#benchmarks)
 
 </div>
 
@@ -64,25 +64,6 @@ public partial struct PlayerState
 ```
 
 The program prints `{"Level":3,"Score":1250}`. For an existing object, use `Deserialize(bytes, ref target)` to [reuse eligible instances and collections](docs/reuse.md).
-
-## Compare snapshots
-
-In the example above, `Level` takes one byte and `Score` takes four. With four-byte alignment, three padding bytes separate them. These two little-endian snapshots have the same fields, yet their raw bytes can produce different hashes.
-
-```text
-Level   Padding    Score
-  03    00 00 00   E2 04 00 00
-  03    A1 7C 05   E2 04 00 00
-```
-
-**Source build** · With [Core and Next from this checkout](docs/getting-started.md#from-source), add these lines after `Console.WriteLine`. This API is unavailable in the RC.4 package.
-
-```csharp
-byte[] next = LuminPackSerializer.Serialize(copy);
-bool unchanged = LuminPackSerializer.BinaryEquals<PlayerState>(snapshot, next);
-```
-
-`unchanged` is `true` even if the three padding bytes differ. [`BinaryEquals<T>`](docs/options.md#binary-equality) compares the field bits of two complete records without changing either input. It supports fixed-width unmanaged values whose layout the generator can determine, plus one-dimensional arrays and `List<T>` of those values. For arrays, use the full serialized type, for example `BinaryEquals<PlayerState[]>`.
 
 <a id="-net-features"></a>
 <a id="-a-quick-tour"></a>

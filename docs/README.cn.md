@@ -16,7 +16,7 @@
 
 [English](../README.md) · **简体中文**
 
-[安装](#安装) · [快速开始](#快速开始) · [快照比较](#快照比较) · [使用指南](#使用指南) · [跨语言](#跨语言) · [基准测试](#基准测试)
+[安装](#安装) · [快速开始](#快速开始) · [使用指南](#使用指南) · [跨语言](#跨语言) · [基准测试](#基准测试)
 
 </div>
 
@@ -64,25 +64,6 @@ public partial struct PlayerState
 ```
 
 输出为 `{"Level":3,"Score":1250}`。已有对象可通过 `Deserialize(bytes, ref target)` 读入，符合条件的对象和集合可以[复用](reuse.cn.md)。
-
-## 快照比较
-
-上例的 `Level` 占 1 字节，`Score` 占 4 字节。按 4 字节对齐时，它们之间有 3 字节填充（padding）。下面两份小端序快照的字段完全相同，原始字节的哈希却可能不同。
-
-```text
-Level   Padding    Score
-  03    00 00 00   E2 04 00 00
-  03    A1 7C 05   E2 04 00 00
-```
-
-**源码版功能** · 使用[当前源码](getting-started.cn.md#从源码引用)中的 Core 和 Next，在上例的 `Console.WriteLine` 后加入以下两行。NuGet RC.4 尚未包含这个 API。
-
-```csharp
-byte[] next = LuminPackSerializer.Serialize(copy);
-bool unchanged = LuminPackSerializer.BinaryEquals<PlayerState>(snapshot, next);
-```
-
-即使这 3 个填充字节不同，`unchanged` 仍为 `true`。[`BinaryEquals<T>`](options.cn.md#binary-equality) 直接比较两份完整记录中的字段字节，不会改写输入。它支持生成器能确定布局的定宽非托管值，以及由这些值组成的一维数组和 `List<T>`。比较数组时，类型参数也要写成数组，例如 `BinaryEquals<PlayerState[]>`。
 
 <a id="-net-特性"></a>
 <a id="-功能速览"></a>
