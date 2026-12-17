@@ -1061,14 +1061,56 @@ internal static class UnionEmitter
             ").StringRecording == default(" + standard + ").StringRecording";
     }
 
+    /// <summary>Checks whether a collection may inline the closed local Union's exact type tests.</summary>
+    /// <param name="model">The Union element contract.</param>
+    /// <returns>Whether the ordinary writer dispatches known cases directly without a generic or virtual slot.</returns>
+    private static bool LocalExactCases(PayloadRenderModel model) =>
+        model.Net8 && !model.UnionReferenced && StaticDispatch(model) && model.TypeParameters.Length == 0 &&
+        model.Rejection == null && model.Redirect == null && model.UnionCases.Length != 0;
+
+    /// <summary>Recognizes exact class writers that reserve only the tag before calling the payload writer.</summary>
+    /// <param name="model">The collection's Union contract.</param>
+    /// <returns>Whether every known arm uses ordinary tag and payload framing.</returns>
+    internal static bool HasFramedWriters(PayloadRenderModel model) =>
+        LocalExactCases(model) && model.UnionCases.All(static item => item.Definition == null && !item.FixedCursor &&
+            !StructCase(item) && item.Model is { IsStruct: false } && !BinaryEmitter.CanWriteTaggedPrefix(item.Model));
+
+    /// <summary>Dispatches known cases when the collection has already checked the tag's four bytes.</summary>
+    /// <param name="model">The exact-dispatch Union contract.</param>
+    /// <param name="w">The collection writer.</param>
+    internal static void WriteFramedCases(PayloadRenderModel model, CodeWriter w)
+    {
+        w.Line(w.MethodImpl("AggressiveInlining"));
+        w.Line("static bool WriteAvailable(scoped ref global::LuminPack.Core.LuminPackWriter writer, " + model.GlobalName + " item)");
+        w.Open();
+        w.Line("if (item is null) { writer.Write(0u); return true; }");
+        foreach (var item in model.UnionCases.OrderBy(item => item.Id))
+        {
+            w.Line("if (((object)item).GetType() == typeof(" + item.Type + "))");
+            w.Open();
+            w.Line("writer.Write(" + NameHash(item) + ");");
+            w.Line("global::LuminPack.LuminPackSerializer.SerializeUnion_" + item.Readable + "<" + Profile +
+                ">(ref writer, global::System.Runtime.CompilerServices.Unsafe.As<" + item.Type + ">(item));");
+            w.Line("return true;");
+            w.Close();
+        }
+        w.Line("return false;");
+        w.Close();
+    }
+
     /// <summary>Checks whether every known case can write directly at a caller-owned cursor.</summary>
     /// <param name="model">The local Union to inspect.</param>
     /// <returns>Whether all cases have callback-free fixed writers.</returns>
     internal static bool HasFixedWriters(PayloadRenderModel model) =>
-        model.Net8 && !model.UnionReferenced && StaticDispatch(model) && model.TypeParameters.Length == 0 &&
-        model.Rejection == null && model.Redirect == null && model.UnionCases.Length != 0 &&
-        model.UnionCases.All(static item => item.FixedCursor && item.Definition == null &&
+        LocalExactCases(model) && model.UnionCases.All(static item => item.FixedCursor && item.Definition == null &&
             item.Model?.ManagedFixedUnionCase == true && BinaryEmitter.CanReserveFixedObject(item.Model));
+
+    /// <summary>Includes the tag and resolves native field sizes in the consumer, just like the fixed case kernels.</summary>
+    /// <param name="model">A nonempty Union of fixed cases.</param>
+    /// <returns>The maximum wire width expression, widened before the first addition.</returns>
+    private static string WidestCase(PayloadRenderModel model) =>
+        model.UnionCases.Select(item => "4L + " + string.Join(" + ", item.Model.Members.Select(member => member.Width)))
+            .Distinct().Aggregate((left, right) => "global::System.Math.Max(" + left + ", " + right + ")");
 
     /// <summary>Writes the known prefix of an exact-dispatch Union sequence through the existing fixed case kernels.</summary>
     /// <param name="model">The local Union whose elements are traversed.</param>
@@ -1078,33 +1120,37 @@ internal static class UnionEmitter
     {
         if (!HasFixedWriters(model))
             return false;
-        int maximum = 0;
-        foreach (var item in model.UnionCases)
-        {
-            int width = sizeof(uint);
-            foreach (var member in item.Model.Members)
-            {
-                // A larger case can publish and refresh the cursor inside its kernel.
-                if (member.Raw || member.Size <= 0 || member.Size > BinaryEmitter.FixedUnionWindow - width)
-                    return false;
-                width += member.Size;
-            }
-            maximum = Math.Max(maximum, width);
-        }
-
-        w.Line("if (writer.RecordRoom() >= (long)length * " + maximum.ToString(CultureInfo.InvariantCulture) + ")");
+        // A larger case can publish and refresh its cursor inside the kernel. For small cases consume as many
+        // records as the current room guarantees, then recalculate from the bytes actually written.
+        w.Line("long widest = " + WidestCase(model) + ";");
+        w.Line("while (widest <= " + BinaryEmitter.FixedUnionWindow.ToString(CultureInfo.InvariantCulture) + ")");
         w.Open();
+        w.Line("int room = writer.RecordRoom();");
+        w.Line("int batch = room >= (long)items.Length * widest ? items.Length : room / (int)widest;");
+        w.Line("if (batch <= 0) break;");
         w.Line("ref byte cursor = ref writer.Cursor;");
-        w.Line("int written = 0;");
-        w.Line("for (; written < items.Length; written++)");
+        w.Line("ref var entry = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(items);");
+        w.Line("int left = batch;");
+        w.Line("do");
         w.Open();
-        w.Line("var item = items[written];");
-        WriteWindowCase(model, w, "cursor");
+        w.Line("ref byte next = ref WriteFixed(ref writer, ref cursor, entry);");
+        w.Line("if (global::System.Runtime.CompilerServices.Unsafe.IsNullRef(ref next)) break;");
+        w.Line("cursor = ref next;");
+        w.Line("entry = ref global::System.Runtime.CompilerServices.Unsafe.Add(ref entry, 1);");
         w.Close();
+        w.Line("while (--left != 0);");
         // A registered formatter may grow the buffer, observe the committed cursor or throw.
         w.Line("writer.CommitRecords(ref cursor);");
-        w.Line("if (written == length) return;");
-        w.Line("items = items.Slice(written);");
+        w.Line("if (left == 0 && batch == items.Length) return;");
+        w.Line("items = items.Slice(batch - left);");
+        w.Line("if (left != 0) break;");
+        w.Close();
+
+        // Returning the cursor from each arm keeps the type comparisons together after inlining.
+        w.Line(w.MethodImpl("AggressiveInlining"));
+        w.Line("static ref byte WriteFixed(scoped ref global::LuminPack.Core.LuminPackWriter writer, ref byte cursor, " + model.GlobalName + " item)");
+        w.Open();
+        WriteWindowCase(model, w, "cursor", returnCursor: true);
         w.Close();
         return true;
     }
@@ -1115,11 +1161,8 @@ internal static class UnionEmitter
     /// <param name="key">The unmanaged key type.</param>
     internal static void WriteDictionaryWindow(PayloadRenderModel model, CodeWriter w, string key)
     {
-        // Use the same runtime widths as the fixed case kernels. A larger case can grow even in a reserved window.
-        string widest = model.UnionCases.Select(item => "4L + " + string.Join(" + ", item.Model.Members.Select(member => member.Width)))
-            .Distinct().Aggregate((left, right) => "global::System.Math.Max(" + left + ", " + right + ")");
         string limit = BinaryEmitter.FixedUnionWindow.ToString(CultureInfo.InvariantCulture);
-        w.Line("long widest = " + widest + ";");
+        w.Line("long widest = " + WidestCase(model) + ";");
         w.Line("if (widest <= " + limit + " && writer.RecordRoom() >= 4L + (long)count * (global::System.Runtime.CompilerServices.Unsafe.SizeOf<" + key + ">() + widest))");
         w.Open();
         w.Line("cursor = ref global::LuminPack.Core.LuminPackWriter.WriteReserved<int>(ref cursor, in count);");
@@ -1144,18 +1187,25 @@ internal static class UnionEmitter
     /// <param name="model">The local Union being written.</param>
     /// <param name="w">The collection writer.</param>
     /// <param name="at">The start of the value. Only a known case or null advances the traversal cursor.</param>
-    private static void WriteWindowCase(PayloadRenderModel model, CodeWriter w, string at)
+    /// <param name="returnCursor">Whether a sequence helper returns the next cursor or a dictionary updates it directly.</param>
+    private static void WriteWindowCase(PayloadRenderModel model, CodeWriter w, string at, bool returnCursor = false)
     {
+        string advance = returnCursor ? "return ref " : "cursor = ref ";
         w.Line("if (item is null)");
-        w.Indented(() => w.Line("cursor = ref global::LuminPack.Core.LuminPackWriter.WriteReserved<uint>(ref " + at + ", 0u);"));
+        w.Indented(() => w.Line(advance + "global::LuminPack.Core.LuminPackWriter.WriteReserved<uint>(ref " + at + ", 0u);"));
         foreach (var item in model.UnionCases.OrderBy(item => item.Id))
         {
-            w.Line("else if (((object)item).GetType() == typeof(" + item.Type + "))");
-            w.Indented(() => w.Line("cursor = ref global::LuminPack.LuminPackSerializer.SerializeUnionAtCursor_" + item.Readable +
+            w.Line((returnCursor ? "if" : "else if") + " (((object)item).GetType() == typeof(" + item.Type + "))");
+            w.Indented(() => w.Line(advance + "global::LuminPack.LuminPackSerializer.SerializeUnionAtCursor_" + item.Readable +
                 "(ref writer, global::System.Runtime.CompilerServices.Unsafe.As<" + item.Type + ">(item), ref " + at + ", " + NameHash(item) + ");"));
         }
-        w.Line("else");
-        w.Indented(() => w.Line("break;"));
+        if (returnCursor)
+            w.Line("return ref global::System.Runtime.CompilerServices.Unsafe.NullRef<byte>();");
+        else
+        {
+            w.Line("else");
+            w.Indented(() => w.Line("break;"));
+        }
     }
 
     /// <summary>Emits compact exact-type branches to the concrete case writers.</summary>

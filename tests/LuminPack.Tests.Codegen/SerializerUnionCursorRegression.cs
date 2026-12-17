@@ -185,15 +185,23 @@ internal static class SerializerUnionCursorRegression
             using System.Linq;
             using LuminPack;
             using LuminPack.Attribute;
+            using LuminPack.Core;
+            using LuminPack.Option;
             [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
             [LuminPackable, LuminPackUnion(0, typeof(Label)), LuminPackUnion(1, typeof(Note))]
             public abstract partial class TextRoot { public string Text; }
             [LuminPackable] public sealed partial class Label : TextRoot { public int Id; }
             [LuminPackable] public sealed partial class Note : TextRoot { public string Detail; }
+            public sealed class Extra : TextRoot { public int Code; }
             [LuminPackable, LuminPackUnion(1, typeof(Point)), LuminPackUnion(2, typeof(Vector))]
             public partial interface IShape { }
             [LuminPackable] public sealed partial class Point : IShape { public int X, Y; }
             [LuminPackable] public sealed partial class Vector : IShape { public int X, Y; }
+            [LuminPackable, LuminPackUnion(1, typeof(Offset)), LuminPackUnion(2, typeof(Rotation))]
+            public partial interface ITransform { }
+            public struct Direction { public float X, Y, Z; }
+            [LuminPackable] public sealed partial class Offset : ITransform { public int X; }
+            [LuminPackable] public sealed partial class Rotation : ITransform { public int Y; public Direction Normal; }
             public struct SensorKey { public int Zone, Number; }
             [LuminPackable] public sealed class Reading { public int Id; public long Time; }
             [LuminPackable] public sealed class Revision { public int Id; public long? Time; }
@@ -202,6 +210,7 @@ internal static class SerializerUnionCursorRegression
                 public static void Check()
                 {
                     CheckFixedSlots();
+                    CheckUnionWindows();
                     CheckDictionaryWindow();
                     CheckRecordDictionaries();
                     CheckTextSlots();
@@ -238,6 +247,51 @@ internal static class SerializerUnionCursorRegression
                     copy = LuminPackSerializer.Deserialize<Dictionary<int, Revision>>(LuminPackSerializer.Serialize(revisions));
                     if (copy.Count != revisions.Count || copy.ContainsKey(2) || copy[5]?.Time != 35)
                         throw new Exception("A sparse dictionary changed its live records.");
+                }
+
+                private static void CheckUnionWindows()
+                {
+                    ITransform[] choices = { new Offset { X = 7 }, null, new Rotation { Y = 9, Normal = new Direction { Z = 5 } } };
+                    var items = Enumerable.Range(0, 4096).Select(i => choices[i % choices.Length]).ToArray();
+                    var frames = choices.Select(item => LuminPackSerializer.Serialize(item)).ToArray();
+                    var expected = BitConverter.GetBytes(items.Length).Concat(
+                        Enumerable.Range(0, items.Length).SelectMany(i => frames[i % frames.Length])).ToArray();
+                    using var buffer = new LuminPack.Utility.LuminBufferWriter(true);
+                    LuminPackSerializer.Serialize(in items, buffer);
+                    if (!buffer.GetSpan().SequenceEqual(expected))
+                        throw new Exception("A partial Union batch changed the next element across growth.");
+                    buffer.ResetWrittenCount();
+                    _ = ((System.Buffers.IBufferWriter<byte>)buffer).GetSpan(2 * expected.Length);
+                    var list = items.ToList();
+                    LuminPackSerializer.Serialize(in list, buffer);
+                    if (!buffer.GetSpan().SequenceEqual(expected))
+                        throw new Exception("The reserved Union list disagreed with its individual frames.");
+
+                    LuminPackSerializer.Register<TextRoot, Extra>(101,
+                        static (ref LuminPackWriter writer, ref TextRoot item) =>
+                        {
+                            writer.EnsureAdditionalCapacity(5);
+                            writer.WriteUnionHeader(101);
+                            writer.Write(((Extra)item).Code);
+                        },
+                        static (ref LuminPackReader reader, ref TextRoot item) =>
+                        {
+                            var extra = new Extra();
+                            reader.Read(ref extra.Code);
+                            item = extra;
+                        },
+                        static (ref LuminPackJsonWriter writer, ref TextRoot item) => { },
+                        static (ref LuminPackJsonReader reader, ref TextRoot item) => { });
+                    TextRoot[] text = { new Label { Text = new string('x', 8192), Id = 2 }, null,
+                        new Extra { Code = 314 }, new Note { Text = "λ", Detail = "tail" } };
+                    byte[] bytes = LuminPackSerializer.Serialize<TextRoot[], LuminPackUtf8LengthOptions>(text);
+                    if (!bytes.SequenceEqual(BitConverter.GetBytes(text.Length).Concat(text.SelectMany(
+                            item => LuminPackSerializer.Serialize<TextRoot, LuminPackUtf8LengthOptions>(item)))))
+                        throw new Exception("The tag reservation changed the profile, registration sentinel or payload.");
+                    var copy = LuminPackSerializer.Deserialize<TextRoot[], LuminPackUtf8LengthOptions>(bytes);
+                    if (copy[0].Text.Length != 8192 || copy[1] != null || copy[2] is not Extra { Code: 314 } ||
+                        copy[3] is not Note { Text: "λ", Detail: "tail" })
+                        throw new Exception("A growing variable Union sequence failed to resume after a registered case.");
                 }
 
                 private static void CheckTextSlots()
@@ -311,6 +365,10 @@ internal static class SerializerUnionCursorRegression
             Require(generated.Contains("ReadExistingItems(", StringComparison.Ordinal) &&
                 generated.Contains("state.Cursor = ref reader.Cursor;", StringComparison.Ordinal),
                 "A reused fixed Union list must publish its checked cursor after each successful slot.");
+            Require(generated.Contains("room / (int)widest", StringComparison.Ordinal) &&
+                generated.Contains("WriteFixed(ref writer, ref cursor, entry)", StringComparison.Ordinal) &&
+                generated.Contains("writer.RecordRoom() < 4 || !WriteAvailable(ref writer, current)", StringComparison.Ordinal),
+                "Contiguous Unions must bound native-width batches and keep the payload checks of variable cases.");
             Require(generated.Contains("writer.RecordRoom() >= 4L + (long)count *", StringComparison.Ordinal) &&
                 generated.Contains("WriteRemaining(ref writer, ref cursor, ref entryRef,", StringComparison.Ordinal),
                 "A dense fixed Union dictionary must bound the header and all pairs before deferring the remaining entries.");

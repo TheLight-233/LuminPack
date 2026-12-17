@@ -185,7 +185,10 @@ internal static class ContiguousOwnerFile
                 w.Line("if (length != 0)");
                 w.Open();
                 window?.Write(w, "writer", "items", "length", "return;");
-                bool unionWindow = reference && checkedUnion == null && freshUnion != null && UnionEmitter.WriteFixedWindow(freshUnion, w);
+                bool localUnion = reference && checkedUnion == null && freshUnion != null;
+                bool unionWindow = localUnion && UnionEmitter.WriteFixedWindow(freshUnion!, w);
+                bool framed = localUnion && !unionWindow && model.Supports("BinaryObjectWindow") &&
+                    UnionEmitter.HasFramedWriters(freshUnion!);
                 if (unionWindow)
                 {
                     w.Line("WriteRemaining(ref writer, items);");
@@ -198,11 +201,27 @@ internal static class ContiguousOwnerFile
                 w.Line("ref var current = ref " + MemoryMarshal + ".GetReference(items);");
                 w.Line("do");
                 w.Open();
-                FormatterElementEmitter.Write(w, set, element, "current");
+                if (framed)
+                {
+                    // The payload keeps its original writer state and growth checks. Only the tag is reserved here.
+                    w.Line("if (writer.RecordRoom() < 4 || !WriteAvailable(ref writer, current))");
+                    w.Indented(() => w.Line("WriteOther(ref writer, in current);"));
+                }
+                else
+                    FormatterElementEmitter.Write(w, set, element, "current");
                 w.Line("if (--length == 0) break;");
                 w.Line("current = ref " + Unsafe + ".Add(ref current, 1);");
                 w.Close();
                 w.Line("while (true);");
+                if (framed)
+                {
+                    UnionEmitter.WriteFramedCases(freshUnion!, w);
+                    w.Line(w.MethodImpl("NoInlining"));
+                    w.Line("static void WriteOther(scoped ref " + WriterType + " writer, scoped in " + element.Type + " current)");
+                    w.Open();
+                    FormatterElementEmitter.Write(w, set, element, "current");
+                    w.Close();
+                }
                 if (unionWindow)
                     w.Close();
                 w.Close();
