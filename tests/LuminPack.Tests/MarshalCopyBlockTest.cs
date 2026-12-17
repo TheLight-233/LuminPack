@@ -281,7 +281,7 @@ public unsafe class MarshalCopyBlockTest
         }
     }
 
-    /// <summary>Checks protected endpoints of the public reference-based copy.</summary>
+    /// <summary>Checks protected endpoints of both the public copy and the reserved collection writer.</summary>
     [Fact]
     public void CopiesDoNotCrossProtectedPageBoundaries()
     {
@@ -308,6 +308,16 @@ public unsafe class MarshalCopyBlockTest
                 byte* source = sourceEnd ? sourcePages + page + capacity - length : sourcePages + page;
                 byte* destination = destinationEnd ? destinationPages + page + capacity - length : destinationPages + page;
                 CheckGuardedKernel(publicReference, destination, source, length);
+
+                // The payload must still end at the guard when the writer prepends its count.
+                byte* record = destinationEnd ? destination - sizeof(int) : destination;
+                var bytes = new Span<byte>(record, length + sizeof(int));
+                bytes.Fill(0xA5);
+                var payload = new ReadOnlySpan<byte>(source, length);
+                ref byte end = ref LuminPackWriter.WriteReservedSpanInline<byte>(ref *record, false, payload);
+                Assert.Equal(bytes.Length, (int)Unsafe.ByteOffset(ref *record, ref end));
+                Assert.Equal(length, BitConverter.ToInt32(bytes));
+                Assert.True(bytes[sizeof(int)..].SequenceEqual(payload));
             }
         }
         finally

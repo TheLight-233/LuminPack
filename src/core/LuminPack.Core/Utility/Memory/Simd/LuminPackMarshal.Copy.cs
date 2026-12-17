@@ -33,14 +33,43 @@ public static partial class LuminPackMarshal
     internal static void CopyCollectionPayload(ref byte destination, ref byte source, uint count)
     {
 #if NET8_0_OR_GREATER
-        if (Unsafe.SizeOf<IntPtr>() == 8 && Vector128.IsHardwareAccelerated && count <= LuminKernelPolicy.ShortCopyLimit)
+        if (Unsafe.SizeOf<IntPtr>() == 8 && Vector128.IsHardwareAccelerated)
         {
-            CopyShortBlock(ref destination, ref source, count);
-            return;
+            if (count <= LuminKernelPolicy.ShortCopyLimit)
+            {
+                CopyShortBlock(ref destination, ref source, count);
+                return;
+            }
+            if (Vector256.IsHardwareAccelerated && count < 256)
+            {
+                CopyShortCollection(ref destination, ref source, count);
+                return;
+            }
         }
 #endif
         CopyCollectionPayloadFallback(ref destination, ref source, count);
     }
+
+#if NET8_0_OR_GREATER
+    /// <summary>Copies a short collection in a leaf loop separate from the processor-specific copy policy.</summary>
+    /// <param name="destination">The start of the reserved range.</param>
+    /// <param name="source">The start of the non-overlapping payload.</param>
+    /// <param name="count">The complete byte count, from 33 through 255.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void CopyShortCollection(ref byte destination, ref byte source, uint count)
+    {
+        // At least one full vector precedes the end. Only the final store can overlap a previous one.
+        nuint tail = count - (nuint)Vector256<byte>.Count;
+        nuint offset = 0;
+        do
+        {
+            Vector256.LoadUnsafe(ref source, offset).StoreUnsafe(ref destination, offset);
+            offset += (nuint)Vector256<byte>.Count;
+        }
+        while (offset < tail);
+        Vector256.LoadUnsafe(ref source, tail).StoreUnsafe(ref destination, tail);
+    }
+#endif
 
     /// <summary>Keeps runtime copy policy dispatch outside the inlined short collection path.</summary>
     /// <param name="destination">The first writable byte of the reserved payload.</param>
@@ -48,21 +77,7 @@ public static partial class LuminPackMarshal
     /// <param name="count">The complete payload width.</param>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void CopyCollectionPayloadFallback(ref byte destination, ref byte source, uint count)
-    {
-#if NET8_0_OR_GREATER
-        // Keep variable records that interleave wide strings and small lists out of the runtime memcpy helper.
-        if (Unsafe.SizeOf<IntPtr>() == 8 && Vector256.IsHardwareAccelerated && count is > 32 and < 256)
-        {
-            // Only the last vector may overlap an earlier store. Source and destination are disjoint.
-            nuint tail = count - (nuint)Vector256<byte>.Count;
-            for (nuint p = 0; p < tail; p += (nuint)Vector256<byte>.Count)
-                Vector256.LoadUnsafe(ref source, p).StoreUnsafe(ref destination, p);
-            Vector256.LoadUnsafe(ref source, tail).StoreUnsafe(ref destination, tail);
-            return;
-        }
-#endif
-        CopyBlockUnaligned(ref destination, ref source, count);
-    }
+        => CopyBlockUnaligned(ref destination, ref source, count, destinationIsNew: false, collection: true);
 
     /// <summary>Copies the exact bytes into a destination that was just allocated and will be fully overwritten.</summary>
     /// <param name="destination">The first writable byte of the complete fresh destination range.</param>
@@ -76,6 +91,16 @@ public static partial class LuminPackMarshal
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void CopyBlockUnaligned(ref byte destination, ref byte src, uint byteCount, bool destinationIsNew)
+        => CopyBlockUnaligned(ref destination, ref src, byteCount, destinationIsNew, collection: false);
+
+    /// <summary>Shares the copy policy across general callers and the outlined collection path.</summary>
+    /// <param name="destination">The start of the writable range.</param>
+    /// <param name="src">The start of the non-overlapping source.</param>
+    /// <param name="byteCount">The complete byte count.</param>
+    /// <param name="destinationIsNew">Whether the destination was newly allocated.</param>
+    /// <param name="collection">Whether the caller already handled the short collection sizes.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void CopyBlockUnaligned(ref byte destination, ref byte src, uint byteCount, bool destinationIsNew, bool collection)
     {
 #if NETSTANDARD2_1
         if (Unsafe.SizeOf<IntPtr>() == 8 && byteCount >= 16 && global::LuminPack.Core.LuminPackBurst.TryCopy(ref destination, ref src, byteCount))
@@ -84,7 +109,7 @@ public static partial class LuminPackMarshal
 #if NET8_0_OR_GREATER
         if (Unsafe.SizeOf<IntPtr>() == 8 && Vector128.IsHardwareAccelerated)
         {
-            if (LuminKernelPolicy.UseShortCopy(true, true, Vector256.IsHardwareAccelerated, Vector512.IsHardwareAccelerated, byteCount))
+            if (!collection && LuminKernelPolicy.UseShortCopy(true, true, Vector256.IsHardwareAccelerated, Vector512.IsHardwareAccelerated, byteCount))
             {
                 // A fixed field group of exactly one lane needs neither a scalar pair nor a tail.
                 if (byteCount == Vector128<byte>.Count)
@@ -97,7 +122,7 @@ public static partial class LuminPackMarshal
             if (!destinationIsNew)
             {
                 // The short path above handled zero bytes, the only width an unused range matches.
-                if (MemoryProfile.Copy.Wide(byteCount))
+                if (Vector512.IsHardwareAccelerated && MemoryProfile.Copy.Wide(byteCount))
                 {
                     CopyWideBlock(ref destination, ref src, byteCount);
                     return;
@@ -105,7 +130,11 @@ public static partial class LuminPackMarshal
 
                 if (MemoryProfile.Copy.Medium(byteCount))
                 {
-                    CopyMediumBlock(ref destination, ref src, byteCount);
+                    // Only the outlined collection path can absorb this loop without growing every caller.
+                    if (collection)
+                        CopyMediumBlockCore(ref destination, ref src, byteCount);
+                    else
+                        CopyMediumBlock(ref destination, ref src, byteCount);
                     return;
                 }
             }
@@ -129,6 +158,14 @@ public static partial class LuminPackMarshal
     /// two complete ranges. The alignment is only a position hint: a relocation during the copy changes speed, not bytes.</remarks>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void CopyMediumBlock(ref byte destination, ref byte source, uint count)
+        => CopyMediumBlockCore(ref destination, ref source, count);
+
+    /// <summary>Runs the processor-selected medium copy schedule with a bounded first and last vector.</summary>
+    /// <param name="destination">The valid writable byte range.</param>
+    /// <param name="source">The valid readable non-overlapping byte range.</param>
+    /// <param name="count">A byte count from 80 through 32 KiB.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void CopyMediumBlockCore(ref byte destination, ref byte source, uint count)
     {
         Vector256.LoadUnsafe(ref source).StoreUnsafe(ref destination);
         nuint last = count - (nuint)Vector256<byte>.Count;
