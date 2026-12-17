@@ -69,6 +69,8 @@ internal static class SerializerBinaryEntryShapeRegression
             [LuminPackable, LuminPackOption(UntrustedData = true, MaxInputBytes = 5)]
             public sealed class LimitedReadCell { public int Number; }
             [LuminPackable] public sealed class NestedRecord { public ReadBoundaryCell Child; }
+            [LuminPackable] public sealed class FixedChild { public int X, Y; public bool Valid; }
+            [LuminPackable] public sealed class NestedFields { public FixedChild Point; public TextSlot Label; }
             [LuminPackable] public sealed class TextReadRoot { public string Text; }
             [LuminPackable] public sealed class WideReadRecord
             {
@@ -178,6 +180,7 @@ internal static class SerializerBinaryEntryShapeRegression
                     using var buffer = new LuminBufferWriter(true);
                     CheckInheritedText();
                     CheckTextSlots();
+                    CheckNestedFields();
                     CheckTextRoots(buffer);
                     CheckFixedArray(buffer);
                     CheckBoundedNullableRoots(buffer);
@@ -386,6 +389,46 @@ internal static class SerializerBinaryEntryShapeRegression
                         if (!failed || seed.X != 7 || !ReferenceEquals(slots[1], length <= marker + 1 ? middle : null) ||
                             !ReferenceEquals(tail, slots[2]) || tail.Valid)
                             throw new Exception("A failed text record read published the wrong prefix at " + length);
+                    }
+                }
+
+                private static void CheckNestedFields()
+                {
+                    var point = new FixedChild { X = 7, Y = -3, Valid = true };
+                    var label = new TextSlot { X = 18, Name = "nested", Valid = true };
+                    var bytes = LuminPackSerializer.Serialize(new NestedFields { Point = point, Label = label });
+                    var priorPoint = new FixedChild();
+                    var priorLabel = new TextSlot();
+                    var target = new NestedFields { Point = priorPoint, Label = priorLabel };
+                    if (LuminPackSerializer.Deserialize(bytes, ref target) != bytes.Length ||
+                        !ReferenceEquals(target.Point, priorPoint) || priorPoint.Y != -3 || !priorPoint.Valid ||
+                        !ReferenceEquals(target.Label, priorLabel) || priorLabel.Name != "nested")
+                        throw new Exception("A reused member lost its reference or its payload.");
+
+                    var empty = LuminPackSerializer.Serialize(new NestedFields());
+                    if (LuminPackSerializer.Deserialize(empty, ref target) != empty.Length ||
+                        target.Point != null || target.Label != null)
+                        throw new Exception("A nested null marker did not clear the field.");
+                    int next = 1 + LuminPackSerializer.Serialize(point).Length;
+                    foreach (int size in new[] { 1, 2, next - 1, next, bytes.Length - 1 })
+                    {
+                        target = new NestedFields();
+                        bool failed = false;
+                        try { LuminPackSerializer.Deserialize(bytes.AsSpan(0, size), ref target); }
+                        catch (Exception) { failed = true; }
+                        if (!failed || (size < next ? target.Point != null : target.Point?.X != 7) || target.Label != null)
+                            throw new Exception("A truncated member published the wrong prefix at " + size);
+                    }
+                    foreach (int index in new[] { 1, next - 1, next, bytes.Length - 1 })
+                    {
+                        var invalid = bytes.ToArray();
+                        invalid[index] = 254;
+                        target = new NestedFields();
+                        bool failed = false;
+                        try { LuminPackSerializer.Deserialize(invalid, ref target); }
+                        catch (Exception) { failed = true; }
+                        if (!failed || (index < next ? target.Point != null : target.Point?.X != 7) || target.Label != null)
+                            throw new Exception("An invalid marker or Boolean published an incomplete member at " + index);
                     }
                 }
 

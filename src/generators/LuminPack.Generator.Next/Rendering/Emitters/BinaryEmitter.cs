@@ -52,6 +52,13 @@ internal static partial class BinaryEmitter
         model.Members.All(member => !member.Volatile && !member.Property && !member.Mirrored && member.ScopeProfile == null &&
             (member.IsFixed || member.Kind == RenderMemberKind.Text));
 
+    /// <summary>Restricts direct field publication to fixed records whose reader fits the inline budget.</summary>
+    /// <param name="model">The child that owns the checked marker and field run.</param>
+    /// <returns>Whether the child can fill a field without exposing a new instance on failure.</returns>
+    private static bool CanReadFixedSlot(PayloadRenderModel model) =>
+        CanReserveFixedObject(model) && model.ConstructorArguments == null && model.DeclaredProfile == null &&
+        DirectInlining.FlatRecord(model, read: true);
+
     /// <summary>Emits the complete binary file body.</summary>
     /// <param name="model">The covered type.</param>
     /// <param name="w">The file writer.</param>
@@ -586,20 +593,20 @@ internal static partial class BinaryEmitter
                 string stateParameter = "(scoped ref " + reader + " reader, ";
                 string targetParameter = "scoped ref " + type + "? value)";
                 string readParameters = stateParameter + targetParameter;
-                bool slot = CanReadTextSlot(model);
+                bool slot = CanReadTextSlot(model) || CanReadFixedSlot(model);
                 if (slot)
                 {
-                    // Keep the ordinary entry and the payload entry on the same body. A null root keeps its seed,
-                    // whereas a null collection element replaces its slot.
+                    // A null root keeps its seed. A null field or collection element clears its slot.
+                    string frames = genericRead ? Arguments(Profile, "TLuminFraming") : Arguments("TLuminFraming");
+                    string constraint = genericRead ? ConstraintLine(true) + " " : string.Empty;
                     w.Line(inline);
-                    w.Line("internal static void Read<TLuminProfile, TLuminFraming>" + readParameters);
-                    w.Indented(() => w.Line(ConstraintLine(true) +
-                        " where TLuminFraming : struct => Read<TLuminProfile, TLuminFraming>(ref reader, false, ref value);"));
+                    w.Line("internal static void Read" + frames + readParameters);
+                    w.Indented(() => w.Line(constraint + "where TLuminFraming : struct => Read" + frames + "(ref reader, false, ref value);"));
                     w.Blank();
                     w.Line(inline);
-                    w.Line("internal static void RootReadSlot<TLuminProfile>" + readParameters);
-                    w.Indented(() => w.Line(ConstraintLine(true) +
-                        " => Read<TLuminProfile, global::LuminPack.Code.LuminPackObjectFraming>(ref reader, true, ref value);"));
+                    w.Line("internal static void " + Root("RootReadSlot", genericRead) + readParameters);
+                    w.Indented(() => w.Line(constraint + "=> Read<" + (genericRead ? Profile + ", " : string.Empty) +
+                        "global::LuminPack.Code.LuminPackObjectFraming>(ref reader, true, ref value);"));
                     w.Blank();
                 }
                 Method(FramingMerger.Share(Prepare(read, "RootRead", readParameters), Prepare(payloadRead, "RootReadUnion", readParameters)),
@@ -3179,11 +3186,12 @@ internal static partial class BinaryEmitter
         string Policy() => w.A("LuminPackInputPolicy");
         bool trusted = model.Trusted;
         // The Union discriminator already framed the payload. No member-count marker precedes its fields.
+        bool fixedSlot = freshPayload && CanReadFixedSlot(model);
         if (!union)
         {
             body.Add(trusted ? "if (reader.Read<byte>() == 255)" : "if (" + Policy() + ".ReadNullMarker(ref reader, " +
                 members.Length.ToString(CultureInfo.InvariantCulture) + "))");
-            if (freshPayload && CanReadTextSlot(model))
+            if (fixedSlot || freshPayload && CanReadTextSlot(model))
             {
                 body.Add("{");
                 body.Add("if (clearSlot) value = default!;");
@@ -3195,9 +3203,16 @@ internal static partial class BinaryEmitter
         }
         // Both framing bodies declare the test so the shared body keeps it outside the framing branch.
         bool freshInstance = freshPayload && HasFreshPayloadRun(model);
-        if (freshInstance)
+        if (freshInstance || fixedSlot)
             body.Add("bool freshInstance = value is null;");
-        AddReadInstance(body, model);
+        if (fixedSlot)
+        {
+            // Ordinary roots publish at construction. A new field must stay local until all checks succeed.
+            body.Add("var instance = value ?? " + NewInstance(model) + ";");
+            body.Add("if (freshInstance && !clearSlot) value = instance;");
+        }
+        else
+            AddReadInstance(body, model);
         int cursors = 0, strings = 0;
         for (int index = 0; index < members.Length; index++)
         {
@@ -3312,6 +3327,8 @@ internal static partial class BinaryEmitter
                 body.RemoveAt(index);
         while (body[body.Count - 1].Length == 0)
             body.RemoveAt(body.Count - 1);
+        if (fixedSlot)
+            body.Add("if (freshInstance && clearSlot) value = instance;");
         RenameCheckedReadInstance(body, model);
         return AppendCollectionBase(body);
 
@@ -3636,6 +3653,15 @@ internal static partial class BinaryEmitter
         string profile = HasReadProfile(child) ? "<" + Profile + ">" : string.Empty;
         string root = BinaryRoot(w, child);
         bool outline = OutlineNestedRecord(child, read: true);
+        bool field = !member.Mirrored && !member.Property && !member.Volatile;
+        bool readSlot = field && objectFraming && !outline;
+        if (readSlot && CanReadFixedSlot(child))
+        {
+            // Reserve the local name above in both framings so later members still match when sharing bodies.
+            body.Add(root + "RootReadSlot(ref reader, ref " + target + ");");
+            body.Add(string.Empty);
+            return;
+        }
         string call = root + (objectFraming ? "RootRead" : "RootReadUnion") + profile;
         if (outline)
         {
@@ -3653,7 +3679,10 @@ internal static partial class BinaryEmitter
             call = helper + (objectFraming ? "<global::LuminPack.Code.LuminPackObjectFraming>" : "<global::LuminPack.Code.LuminPackPayloadFraming>");
         }
         body.Add("var " + local + " = " + target + ";");
-        if (objectFraming)
+        bool textSlot = field && CanReadTextSlot(child);
+        if (readSlot && textSlot)
+            body.Add(root + "RootReadSlot" + profile + "(ref reader, ref " + local + ");");
+        else if (objectFraming)
         {
             body.Add("if (reader.PeekIsNullObject())");
             body.Add("\t" + local + " = default;");
@@ -3669,6 +3698,8 @@ internal static partial class BinaryEmitter
             body.Add("else");
             body.Add("\t" + call + "(ref reader, ref " + local + ");");
         }
+        if (textSlot || field && CanReserveFixedObject(child))
+            body.Add("if (!global::System.Object.ReferenceEquals(" + target + ", " + local + "))");
         body.Add(target + " = " + local + "!;");
         if (outline)
             body.Add("}");
