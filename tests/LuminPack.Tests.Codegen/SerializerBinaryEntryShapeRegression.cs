@@ -71,6 +71,9 @@ internal static class SerializerBinaryEntryShapeRegression
             [LuminPackable] public sealed class NestedRecord { public ReadBoundaryCell Child; }
             [LuminPackable] public sealed class FixedChild { public int X, Y; public bool Valid; }
             [LuminPackable] public sealed class NestedFields { public FixedChild Point; public TextSlot Label; }
+            [LuminPackable] public sealed class FixedBranch { public FixedChild Point; public int Left, Right; }
+            [LuminPackable] public sealed class BoundedTree { public FixedBranch Branch; public FixedChild Tail; }
+            [LuminPackable] public sealed class PropertyTree { public FixedBranch Branch { get; set; } }
             [LuminPackable] public sealed class TextReadRoot { public string Text; }
             [LuminPackable] public sealed class WideReadRecord
             {
@@ -184,6 +187,7 @@ internal static class SerializerBinaryEntryShapeRegression
                     CheckTextRoots(buffer);
                     CheckFixedArray(buffer);
                     CheckBoundedNullableRoots(buffer);
+                    CheckBoundedTrees(buffer);
                     var raw = new NativeCell { X = -321, Y = 412 };
                     var rawBytes = LuminPackSerializer.Serialize(raw);
                     LuminPackSerializer.Serialize(raw, buffer);
@@ -282,6 +286,49 @@ internal static class SerializerBinaryEntryShapeRegression
                     var customBytes = LuminPackSerializer.Serialize(new CustomGraph { Cell = new CustomCell { Value = 71 } });
                     if (LuminPackSerializer.Deserialize<CustomGraph>(customBytes).Cell.Value != 71)
                         throw new Exception("Nested Custom read changed data.");
+                }
+
+                private static void CheckBoundedTrees(LuminBufferWriter buffer)
+                {
+                    var child = new FixedChild { X = 4, Y = -9, Valid = true };
+                    var bytes = LuminPackSerializer.Serialize(child);
+                    byte[] missing = { 255 };
+                    var trees = new BoundedTree[9];
+                    var expectedArray = new List<byte>(BitConverter.GetBytes(trees.Length));
+                    for (int mask = 0; mask < 8; mask++)
+                    {
+                        var branch = new FixedBranch { Point = (mask & 1) == 0 ? null : child, Left = 5, Right = -7 };
+                        var tree = trees[mask] = new BoundedTree
+                        {
+                            Branch = (mask & 2) == 0 ? null : branch,
+                            Tail = (mask & 4) == 0 ? null : child,
+                        };
+                        var expected = new List<byte> { 2 };
+                        if (tree.Branch == null)
+                            expected.Add(255);
+                        else
+                        {
+                            expected.Add(3);
+                            expected.AddRange(branch.Point == null ? missing : bytes);
+                            expected.AddRange(BitConverter.GetBytes(branch.Left));
+                            expected.AddRange(BitConverter.GetBytes(branch.Right));
+                        }
+                        expected.AddRange(tree.Tail == null ? missing : bytes);
+                        expectedArray.AddRange(expected);
+                        buffer.ResetWrittenCount();
+                        LuminPackSerializer.Serialize(tree, buffer);
+                        LuminPackSerializer.Serialize(tree, buffer);
+                        if (!buffer.GetSpan().SequenceEqual(expected.Concat(expected).ToArray()))
+                            throw new Exception("A nested record committed the wrong bytes at mask " + mask);
+                    }
+                    expectedArray.Add(255);
+                    buffer.ResetWrittenCount();
+                    LuminPackSerializer.Serialize(trees, buffer);
+                    if (!buffer.GetSpan().SequenceEqual(expectedArray.ToArray()))
+                        throw new Exception("A nested array did not preserve element framing.");
+                    buffer.ResetWrittenCount();
+                    LuminPackSerializer.Serialize(new PropertyTree { Branch = trees[7].Branch }, buffer);
+                    buffer.ResetWrittenCount();
                 }
 
                 private static void CheckBoundedNullableRoots(LuminBufferWriter buffer)
@@ -925,6 +972,9 @@ internal static class SerializerBinaryEntryShapeRegression
             throw new InvalidOperationException("A native nullable root copied the wrapper before writing its payload.");
         var packedNullable = Retained("PackedNullableCell");
         var boundedNullable = Retained("BoundedNullableCell");
+        if (!Retained("BoundedTree").Contains("WriteBoundedNullableRoot", StringComparison.Ordinal) ||
+            Retained("PropertyTree").Contains("WriteBoundedNullableRoot", StringComparison.Ordinal))
+            throw new InvalidOperationException("The nested record window did not respect the field boundary.");
         if (!packedNullable.Contains("TryBeginFixedRoot(13)", StringComparison.Ordinal) ||
             !packedNullable.Contains("WriteFixedStorage", StringComparison.Ordinal) ||
             !boundedNullable.Contains("WriteBoundedNullableRoot", StringComparison.Ordinal) ||

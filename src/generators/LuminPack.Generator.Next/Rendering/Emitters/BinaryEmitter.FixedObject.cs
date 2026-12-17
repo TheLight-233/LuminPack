@@ -16,16 +16,72 @@ internal static partial class BinaryEmitter
         !model.HasCallbacks && model.Rent == null && model.CollectionBase == null && model.Members.Length != 0 &&
         model.Members.All(member => member.IsFixed && !member.Volatile && !member.Mirrored && !member.Property);
 
-    /// <summary>Proves a field-only nullable record can use reserved output without observing writer state.</summary>
+    /// <summary>Checks the record boundary shared by nullable roots and their nested class fields.</summary>
     /// <param name="model">The candidate positional object.</param>
-    /// <returns>Whether every field write has a finite upper bound and requires no writer state.</returns>
-    internal static bool CanReserveBoundedNullableObject(PayloadRenderModel model) =>
+    /// <returns>Whether the record may be written without observing any writer state.</returns>
+    private static bool HasPlainObjectBoundary(PayloadRenderModel model) =>
         model.Net8 && !model.IsStruct && model.TypeParameters.Length == 0 && !model.UnionRoot && !model.TrackReferences &&
         !model.Recursive && model.Rejection == null && model.Version == null && model.Bounded == null && model.Mirror == null &&
-        model.SequenceBase == null && model.CollectionBase == null && model.Redirect == null && !model.HasCallbacks && model.Rent == null &&
-        model.Members.Any(member => member.NativeNullablePayload != null) &&
-        model.Members.All(member => !member.Volatile && !member.Mirrored && !member.Property &&
-            (member.IsFixed || member.NativeNullablePayload != null));
+        model.SequenceBase == null && model.CollectionBase == null && model.Redirect == null && !model.HasCallbacks && model.Rent == null;
+
+    /// <summary>Proves a field-only record can share one window for all nullable values and class fields.</summary>
+    /// <param name="model">The positional object at the start of the window.</param>
+    /// <returns>Whether every store has a finite upper bound and at least one field has variable width.</returns>
+    internal static bool CanReserveBoundedNullableObject(PayloadRenderModel model)
+    {
+        if (!HasPlainObjectBoundary(model))
+            return false;
+        bool variable = false;
+        long known = 1;
+        foreach (var member in model.Members)
+        {
+            if (member.Volatile || member.Mirrored || member.Property)
+                return false;
+            if (member.IsFixed)
+            {
+                known += member.Size;
+                continue;
+            }
+            variable = true;
+            if (member.NativeNullablePayload != null)
+            {
+                known++;
+                continue;
+            }
+            int width = NestedFieldBound(member);
+            if (width == 0)
+                return false;
+            known += width;
+        }
+        // Runtime-sized unmanaged and nullable fields still participate in the checked root bound.
+        return variable && known <= int.MaxValue;
+    }
+
+    /// <summary>Counts a nested record's marker and largest field payload without inspecting the input.</summary>
+    /// <param name="member">The field in the parent record.</param>
+    /// <returns>The maximum constant width, or zero for a field that needs its ordinary writer.</returns>
+    private static int NestedFieldBound(RenderMember member)
+    {
+        if (member.Volatile || member.Mirrored || member.Property || member.ScopeProfile != null)
+            return 0;
+        if (member.IsFixed)
+            return member.Raw ? 0 : member.Size;
+        if (member.Kind != RenderMemberKind.Object)
+            return 0;
+        var child = member.Nested;
+        if (!HasPlainObjectBoundary(child) || child.MemberWrite || child.DeclaredProfile != null ||
+            !CanCallStreamMemberWriter(child) || HasWriteProfile(child))
+            return 0;
+        long width = 1;
+        foreach (var field in child.Members)
+        {
+            int part = NestedFieldBound(field);
+            if (part == 0)
+                return 0;
+            width += part;
+        }
+        return width <= int.MaxValue ? (int)width : 0;
+    }
 
     /// <summary>Writes the original positional record into a window that fits every nullable presence pattern.</summary>
     /// <param name="model">The proven nullable record.</param>
@@ -41,8 +97,39 @@ internal static partial class BinaryEmitter
             "destination = (byte)" + memberCount + ";",
             "ref byte cursor = ref " + unsafeType + ".Add(ref destination, 1);",
         };
-        foreach (var member in model.Members)
+        for (int index = 0; index < model.Members.Length; index++)
         {
+            var member = model.Members[index];
+            if (member.Kind == RenderMemberKind.Object)
+            {
+                // Snapshot each reference once. A null child occupies only its marker.
+                string root = BinaryRoot(w, member.Nested);
+                string item = "child" + index.ToString(CultureInfo.InvariantCulture);
+                body.Add("var " + item + " = value." + member.Name + ";");
+                body.Add("if (" + item + " is null)");
+                body.Add("{");
+                body.Add("cursor = (byte)255;");
+                body.Add("cursor = ref " + unsafeType + ".Add(ref cursor, 1);");
+                body.Add("}");
+                body.Add("else");
+                body.Add("{");
+                if (CanReserveFixedObject(member.Nested))
+                {
+                    body.Add(root + "WriteFixedRoot(ref cursor, " + item + ");");
+                    body.Add("cursor = ref " + unsafeType + ".Add(ref cursor, " + root + "FixedRootWidth());");
+                }
+                else
+                    body.Add("cursor = ref " + unsafeType + ".Add(ref cursor, " + root + "WriteBoundedNullableRoot(ref cursor, " + item + "));");
+                body.Add("}");
+                continue;
+            }
+            int last = member.IsFixed ? RunEnd(model.Members, index) : index;
+            if (last > index)
+            {
+                WriteFixedPrefix(model.Members, last, w, body, "value", "cursor", null, index);
+                index = last;
+                continue;
+            }
             string store = member.NativeNullablePayload is { } nullable
                 ? "WriteReservedNullable<" + nullable + ">(ref cursor, value." + member.Name + ")"
                 : "WriteReserved(ref cursor, in value." + member.Name + ")";
@@ -93,7 +180,7 @@ internal static partial class BinaryEmitter
     internal static void WriteFixedObject(PayloadRenderModel model, CodeWriter w, List<string> body, string value, string cursor, string count)
         => WriteFixedPrefix(model.Members, model.Members.Length - 1, w, body, value, cursor, count);
 
-    /// <summary>Stores a positional header and the following fixed field run through a local cursor.</summary>
+    /// <summary>Stores a fixed field run and its optional positional header through a local cursor.</summary>
     /// <param name="members">The complete ordered members.</param>
     /// <param name="last">The last field before a variable or observable member.</param>
     /// <param name="w">The generated source writer.</param>
@@ -101,26 +188,28 @@ internal static partial class BinaryEmitter
     /// <param name="value">The expression holding the object.</param>
     /// <param name="cursor">The writable destination cursor.</param>
     /// <param name="count">The one-byte member marker, or null for a payload without an object header.</param>
-    private static void WriteFixedPrefix(RenderMember[] members, int last, CodeWriter w, List<string> body, string value, string cursor, string count)
+    /// <param name="first">The first field of the run.</param>
+    private static void WriteFixedPrefix(RenderMember[] members, int last, CodeWriter w, List<string> body, string value, string cursor, string count,
+        int first = 0)
     {
-        string width = Width(members, 0, last);
+        string width = Width(members, first, last);
         string unsafeType = w.A("Unsafe");
         if (count != null)
         {
             body.Add(cursor + " = (byte)" + count + ";");
             body.Add(cursor + " = ref " + unsafeType + ".Add(ref " + cursor + ", 1);");
         }
-        if (last > 0)
+        if (last > first)
         {
             body.Add("{");
-            body.Add("ref byte prefixSource = ref " + Bytes(w, members[0], value, readOnly: true) + ";");
-            body.Add("if (" + Proof(w, members, 0, last, value, readOnly: true, coreLayout: true, firstAddress: "prefixSource") + ")");
+            body.Add("ref byte prefixSource = ref " + Bytes(w, members[first], value, readOnly: true) + ";");
+            body.Add("if (" + Proof(w, members, first, last, value, readOnly: true, coreLayout: true, firstAddress: "prefixSource") + ")");
             body.Add("\t" + w.A("LuminPackMarshal") + ".CopyBlockUnaligned(ref " + cursor + ", ref prefixSource, (uint)(" + width + "));");
             body.Add("else");
             body.Add("{");
         }
-        AddScalarStores(w, members, 0, last, cursor, body, value);
-        if (last > 0)
+        AddScalarStores(w, members, first, last, cursor, body, value);
+        if (last > first)
         {
             body.Add("}");
             body.Add("}");

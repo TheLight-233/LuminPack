@@ -518,10 +518,12 @@ internal static partial class BinaryEmitter
                 Method(stores, "WriteFixedRoot", false, "(ref byte cursor, " + type + " value)", inline, prepared: true);
                 w.Blank();
             }
-            if (writes && CanReserveBoundedNullableObject(model))
+            bool boundedFields = writes && CanReserveBoundedNullableObject(model);
+            if (boundedFields)
             {
-                string bound = string.Join(" + ", members.Select(member => member.NativeNullablePayload is { } nullable
-                    ? "1 + " + w.A("Unsafe") + ".SizeOf<" + nullable + ">()" : member.Width));
+                string bound = string.Join(" + ", members.Select(member => member.Kind == RenderMemberKind.Object
+                    ? NestedFieldBound(member).ToString(CultureInfo.InvariantCulture)
+                    : member.NativeNullablePayload is { } nullable ? "1 + " + w.A("Unsafe") + ".SizeOf<" + nullable + ">()" : member.Width));
                 w.Line(inline);
                 w.Line("internal static int NullableRootBound() => checked(1 + " + bound + ");");
                 w.Blank();
@@ -547,7 +549,7 @@ internal static partial class BinaryEmitter
             }
             if (writes)
             {
-                var write = Mirrored(model, w, WriteBody(model, w, union: false), writes: true, union: false);
+                var write = Mirrored(model, w, WriteBody(model, w, union: false, boundedFields: boundedFields), writes: true, union: false);
                 if (model.Proven)
                     write = ProvenWriteBody(model, w, write, union: false);
                 write = AddCallbacks(write, model.WriteBefore, model.WriteAfter);
@@ -1021,7 +1023,9 @@ internal static partial class BinaryEmitter
     /// <param name="structValue">Whether to enable struct value for this operation.</param>
     /// <returns>The resulting <c>List&lt;string&gt;</c>.</returns>
     /// <param name="wrapBound">Whether this method owns the complete-record capacity bound.</param>
-    private static List<string> WriteBody(PayloadRenderModel model, CodeWriter w, bool union, bool structValue = false, bool wrapBound = true)
+    /// <param name="boundedFields">Whether the object entry owns a reserved writer for nullable fields.</param>
+    private static List<string> WriteBody(PayloadRenderModel model, CodeWriter w, bool union, bool structValue = false, bool wrapBound = true,
+        bool boundedFields = false)
     {
         if (model.SequenceBase != null)
             return SequenceWriteBody(model, w, union, wrapBound);
@@ -1047,6 +1051,18 @@ internal static partial class BinaryEmitter
             body.Add(bounded ? "goto end0;" : "return;");
             body.Add("}");
             body.Add("");
+        }
+        // Only share capacity checks in an existing writer when there are multiple variable stores.
+        // If the complete bound does not fit, the original path owns growth and partial publication.
+        if (boundedFields && members.Count(member => !member.IsFixed) > 1)
+        {
+            body.Add("if (writer.RecordRoom() >= NullableRootBound())");
+            body.Add("{");
+            body.Add("ref byte destination = ref writer.Cursor;");
+            body.Add("int written = WriteBoundedNullableRoot(ref destination, value);");
+            body.Add("writer.Cursor = ref " + w.A("Unsafe") + ".Add(ref destination, written);");
+            body.Add("return;");
+            body.Add("}");
         }
         // A memberless record is its marker alone; its Union payload writes no bytes.
         if (members.Length == 0)
