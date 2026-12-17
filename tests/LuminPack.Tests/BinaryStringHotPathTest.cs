@@ -39,6 +39,33 @@ public partial class BinaryStringHotPathTest
         }
     }
 
+    /// <summary>Checks every lane of the overlapping short Latin-1 comparisons against a retained UTF-16 string.</summary>
+    [Fact]
+    public void ShortLatin1ReuseComparesBothBytesOfEveryCharacter()
+    {
+        for (int length = 4; length <= 16; length++)
+        {
+            var chars = Enumerable.Range(0, length).Select(i => (char)(0xFF - i)).ToArray();
+            string expected = new string(chars);
+            byte[] storage = new byte[1 + sizeof(int) + length];
+            BinaryPrimitives.WriteInt32LittleEndian(storage.AsSpan(1), 2 * length + 1);
+            Encoding.Latin1.GetBytes(expected, storage.AsSpan(1 + sizeof(int)));
+            ReadOnlySpan<byte> input = storage.AsSpan(1);
+            var reader = new LuminPackReader(ref input);
+            Assert.Same(expected, reader.Read<LuminPackUtf16LengthOptions>(expected));
+            foreach (int mask in new[] { 1, 256 })
+            for (int index = 0; index < length; index++)
+            {
+                chars[index] ^= (char)mask;
+                string candidate = new string(chars);
+                chars[index] = expected[index];
+                reader.Position = 0;
+                Assert.Equal(expected, reader.Read<LuminPackUtf16LengthOptions>(candidate));
+                Assert.Equal(input.Length, reader.Position);
+            }
+        }
+    }
+
     /// <summary>Checks every truncated tail after a long compact record and sequential writes to one slot.</summary>
     [Fact]
     public void PairedStringsCommitTheFirstSlotBeforeTheTail()

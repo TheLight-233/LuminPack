@@ -662,19 +662,24 @@ public static partial class StringSerializer
             // spills them on System V targets, which preserve no XMM registers across calls.
             int back = length - (length >= 8 ? 8 : 4);
             ref ushort chars = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(current.AsSpan()));
+            // Both windows are inside the validated payload. Combining their differences keeps the comparison
+            // to a single zero test even when the windows overlap or cover the same characters.
             bool equal;
             if (length >= 8)
             {
                 var first = Vector128.WidenLower(Vector128.CreateScalarUnsafe(LuminPackReader.Read<ulong>(ref payload)).AsByte());
                 var last = Vector128.WidenLower(Vector128.CreateScalarUnsafe(LuminPackReader.Read<ulong>(ref Unsafe.Add(ref payload, (nint)(uint)back))).AsByte());
-                equal = Vector128.EqualsAll(last, Vector128.LoadUnsafe(ref chars, (nuint)(uint)back)) && Vector128.EqualsAll(first, Vector128.LoadUnsafe(ref chars));
+                var differences = (last ^ Vector128.LoadUnsafe(ref chars, (nuint)(uint)back)) |
+                    (first ^ Vector128.LoadUnsafe(ref chars));
+                equal = Vector128.EqualsAll(differences, Vector128<ushort>.Zero);
             }
             else
             {
                 ulong first = WidenFourLatin1(LuminPackReader.Read<uint>(ref payload)).AsUInt64().ToScalar();
                 ulong last = WidenFourLatin1(LuminPackReader.Read<uint>(ref Unsafe.Add(ref payload, (nint)(uint)back))).AsUInt64().ToScalar();
-                equal = last == LuminPackReader.Read<ulong>(ref Unsafe.As<ushort, byte>(ref Unsafe.Add(ref chars, (nint)(uint)back))) &&
-                    (back == 0 || first == LuminPackReader.Read<ulong>(ref Unsafe.As<ushort, byte>(ref chars)));
+                ulong differences = (last ^ LuminPackReader.Read<ulong>(ref Unsafe.As<ushort, byte>(ref Unsafe.Add(ref chars, (nint)(uint)back)))) |
+                    (first ^ LuminPackReader.Read<ulong>(ref Unsafe.As<ushort, byte>(ref chars)));
+                equal = differences == 0;
             }
 
             if (equal)
