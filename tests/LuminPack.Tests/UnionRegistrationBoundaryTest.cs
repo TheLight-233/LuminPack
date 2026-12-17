@@ -61,6 +61,19 @@ public sealed class UnionRegistrationBoundaryTest
         Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.Serialize(map));
         external.OnWrite = null;
 
+        // A pre-existing hole forces enumeration even on runtimes that support the dense dictionary view.
+        var sparse = new Dictionary<int, RegistrationAuditRoot?>
+        {
+            [0] = null, [11] = first, [12] = null, [13] = external, [14] = last
+        };
+        Assert.True(sparse.Remove(0));
+        Assert.Equal(mapBytes, LuminPackSerializer.Serialize(sparse));
+        external.OnWrite = () => sparse.Remove(11);
+        Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.Serialize(sparse));
+        external.OnWrite = () => sparse.Remove(14);
+        Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.Serialize(sparse));
+        external.OnWrite = null;
+
         RegistrationAuditRoot value = external;
         byte[] single = LuminPackSerializer.Serialize(value);
         value = first;

@@ -531,7 +531,7 @@ internal sealed partial class PairedDictionaryContext
         W.Line("else");
         W.Open();
         W.Line("operationState.WriteCollectionHeader(count);");
-        W.Line("if (count != 0) WriteSparseDictionary(ref operationState, input);");
+        W.Line("if (count != 0) WriteSparseDictionary(ref operationState, input, count);");
         W.Line("operationState.CheckBuffer();");
         W.Close();
         W.Line("operationState.CopyTo(ref writer);");
@@ -573,7 +573,7 @@ internal sealed partial class PairedDictionaryContext
         W.Line("if (count != 0)");
         W.Open();
         W.Line("if (!" + marshal + ".TryGetDenseDictionaryView(value, out var dictionaryView) || dictionaryView._count != count)");
-        W.Indented(() => W.Line("WriteSparseDictionary(ref operationState, value);"));
+        W.Indented(() => W.Line("WriteSparseDictionary(ref operationState, value, count);"));
         W.Line("else");
         W.Open();
         W.Line("int version = dictionaryView._version;");
@@ -656,7 +656,7 @@ internal sealed partial class PairedDictionaryContext
             W.Blank();
         }
         W.Line("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
-        W.Line("static void WriteSparseDictionary(ref global::LuminPack.Core.LuminPackWriter operationState, " + Dictionary + " source)");
+        W.Line("static void WriteSparseDictionary(ref global::LuminPack.Core.LuminPackWriter operationState, " + Dictionary + " source, int expectedCount)");
         W.Open();
         W.Line("foreach (var item in source)");
         W.Open();
@@ -665,6 +665,9 @@ internal sealed partial class PairedDictionaryContext
         W.Line(Value + " itemValue = item.Value;");
         WriteMember(Value, "itemValue");
         W.Close();
+        // Remove and Clear can leave the enumerator valid even though the written header is stale.
+        W.Line("if (source.Count != expectedCount)");
+        W.Indented(() => W.Line("global::LuminPack.Code.LuminPackExceptionHelper.ThrowCollectionModifiedDuringSerialization();"));
         W.Line("operationState.CheckBuffer();");
         W.Close();
     }
