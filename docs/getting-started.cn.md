@@ -8,18 +8,15 @@
 
 LuminPack 支持 `netstandard2.1`、`net8.0`、`net9.0`、`net10.0` 和 `net11.0`。
 
-> [!IMPORTANT]
-> LuminPack 2.0 还没有发布到 NuGet；NuGet 上的 [`LuminPack`](https://www.nuget.org/packages/LuminPack) 包是 API 不同的 1.x 版本。在 2.0 发布之前，请使用下面的[源码引用](#从源码引用)，或按[发布文档](releasing.cn.md#本地构建候选包)在本地构建候选包。
-
-2.0 RC1 发布后，只需安装一个 `LuminPack` 包，其中包含运行时、Next 源代码生成器、IDE 快速修复和 IL 重写工具。
+[NuGet 上的 LuminPack 2.0.0-rc.4](https://www.nuget.org/packages/LuminPack/2.0.0-rc.4) 包含运行时、Next 源代码生成器、IDE 快速修复和 IL 重写工具。在 IDE 中搜索时，请勾选“包括预发行版”。也可以使用下面的命令或项目引用。
 
 ```shell
-dotnet add package LuminPack --version 2.0.0-rc.1
+dotnet add package LuminPack --version 2.0.0-rc.4
 ```
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="LuminPack" Version="2.0.0-rc.1" />
+  <PackageReference Include="LuminPack" Version="2.0.0-rc.4" />
 </ItemGroup>
 ```
 
@@ -52,29 +49,21 @@ public partial class Person
 }
 ```
 
-生成器会在你的程序集中生成一个 `LuminPackSerializer` 类，其中包含 `Person` 的各种重载：
+在调用处引入 `LuminPack` 命名空间，即可用同一个模型读写二进制和 JSON。
 
 ```csharp
 var person = new Person { Age = 18, Name = "Light" };
 
-// 二进制
 byte[] bytes = LuminPackSerializer.Serialize(person);
-Person copy = null!;
-LuminPackSerializer.Deserialize(bytes, ref copy);     // 具体类型重载；copy 已存在时会被复用
-Person other = null!;
-LuminPackSerializer.Deserialize(bytes, ref other);
+Person copy = LuminPackSerializer.Deserialize<Person>(bytes);
 
-// JSON
 string json = LuminPackSerializer.SerializeJson(person);
-Person fromJson = null!;
-LuminPackSerializer.DeserializeJson(json, ref fromJson);
+Person fromJson = LuminPackSerializer.DeserializeJson<Person>(json);
+
+LuminPackSerializer.Deserialize(bytes, ref copy);
 ```
 
-在支持的现代编译器上，`Serialize(person)`、`Deserialize(bytes, ref copy)` 以及 `Deserialize<Person>(bytes)` 等闭合的显式泛型调用被拦截到类型的既有具体实现。可安全迁移的静态 `Save<T>` 包装方法也可在闭合调用处特化。显式配置使用 `Serialize<Person, TOptions>(person)`。不透明调用需要显式或 Custom 格式化器[注册](custom-formatters.cn.md#runtime-registration)，缺少注册时抛出 `LuminPackException`。旧编译器通过包内 IL 后处理器绑定相同静态入口，Unity 需要安装配套编辑器接入。详见[静态拦截与兼容边界](generation-modes.cn.md#静态拦截)。
-
-具体模型重载，以及具有执行根方法的内置重载，其 XML 说明中提供 **Generated implementation** 链接，可在 IDE 中直接跳转到二进制或 JSON 的 `Root` 方法，不必逐层经过转发方法。闭合泛型模型、集合与复合值在格式器具有根方法时都支持此导航。原始非托管二进制读取可能直接调用运行时，因此没有独立的 `RootRead`；Custom 格式化器保留用户定义的入口。根据泛型实参选择格式器的回退 API 没有唯一具体 Root 可供链接。
-
-生成的 Root 使用四空格缩进，并采用 `cursor`、`nameSnapshot1` 等按用途命名的局部变量。游标记录组使用普通的 `// Fields:` 和 `// Field:` 注释标明正在处理的字段。只在绑定关系已确定后重命名生成器自己的局部变量，用户字段名保持不变，包括以下划线开头的名称。
+编译器能确定具体类型时，Next 可以将调用直接绑定到生成的读写代码。现代编译器支持静态拦截，旧版编译器可使用包内的 IL 后处理器。详见[静态拦截](generation-modes.cn.md#静态拦截)和[运行时注册](custom-formatters.cn.md#runtime-registration)。
 
 带 `ref` 参数的读取方法返回消耗的字节数（或字符数）。
 
@@ -89,6 +78,8 @@ LuminPackSerializer.DeserializeJson(json, ref fromJson);
 | `Stream` | `SerializeAsync(stream, value)`、`DeserializeAsync<T>(stream)` | |
 
 每个入口还有一个带选项配置的形式，例如 `Serialize<Person, LuminPackUtf8LengthOptions>(value)`，见[选项](options.cn.md)。
+
+若要比较两份完整的二进制快照并跳过结构体填充，请使用 [`BinaryEquals<T>`](options.cn.md#binary-equality)。该 API 需要[从源码引用](#从源码引用)当前的 Core 和 Next，NuGet RC.4 尚未包含此功能。
 
 流由调用方持有，不会被关闭。异步读取会缓冲完整输入；连续消息的分帧由你的协议负责。
 
