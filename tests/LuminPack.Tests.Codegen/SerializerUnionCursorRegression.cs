@@ -203,6 +203,7 @@ internal static class SerializerUnionCursorRegression
             [LuminPackable] public sealed partial class Offset : ITransform { public int X; }
             [LuminPackable] public sealed partial class Rotation : ITransform { public int Y; public Direction Normal; }
             public struct SensorKey { public int Zone, Number; }
+            [LuminPackable] public struct AnnotatedKey { public int Zone, Number; }
             [LuminPackable] public sealed class Reading { public int Id; public long Time; }
             [LuminPackable] public sealed class Revision { public int Id; public long? Time; }
             public static class Entry
@@ -230,6 +231,14 @@ internal static class SerializerUnionCursorRegression
                         !LuminPackSerializer.Serialize(shapes).SequenceEqual(
                             header.Concat(LuminPackSerializer.Serialize(shapes[key])).Concat(tail).Concat(BitConverter.GetBytes(0))))
                         throw new Exception("A custom key changed native storage or object and Union framing.");
+
+                    var annotated = new AnnotatedKey { Zone = key.Zone, Number = key.Number };
+                    var second = new AnnotatedKey { Zone = other.Zone, Number = other.Number };
+                    var typedRecords = new Dictionary<AnnotatedKey, Reading> { [annotated] = reading, [second] = null };
+                    var typedShapes = new Dictionary<AnnotatedKey, IShape> { [annotated] = shapes[key], [second] = null };
+                    if (!LuminPackSerializer.Serialize(typedRecords).SequenceEqual(LuminPackSerializer.Serialize(records)) ||
+                        !LuminPackSerializer.Serialize(typedShapes).SequenceEqual(LuminPackSerializer.Serialize(shapes)))
+                        throw new Exception("A raw LuminPackable struct key changed the dense dictionary wire.");
 
                     var revisions = Enumerable.Range(0, 4096).ToDictionary(i => i,
                         i => i % 3 == 0 ? null : new Revision { Id = i, Time = i % 3 == 1 ? null : i * 7L });
@@ -374,6 +383,8 @@ internal static class SerializerUnionCursorRegression
                 "A dense fixed Union dictionary must bound the header and all pairs before deferring the remaining entries.");
             Require(generated.Contains("valueCursor = ref LuminPackWriter.WriteReserved<global::SensorKey>", StringComparison.Ordinal) &&
                 generated.Contains("cursor = ref LuminPackWriter.WriteReserved<global::SensorKey>", StringComparison.Ordinal) &&
+                generated.Contains("valueCursor = ref LuminPackWriter.WriteReserved<global::AnnotatedKey>", StringComparison.Ordinal) &&
+                generated.Contains("cursor = ref LuminPackWriter.WriteReserved<global::AnnotatedKey>", StringComparison.Ordinal) &&
                 generated.Contains("WriteBoundedNullableRoot(ref cursor, item)", StringComparison.Ordinal),
                 "Native custom keys and bounded class values must retain their closed dictionary write loops.");
             Execute(output);
