@@ -37,10 +37,10 @@ internal static class ContiguousOwnerFile
         string suffix = ReadableTypeName.Of(GeneratedNames.PayloadKey(model.Type));
         bool reference = shape is ContiguousShape.Array or ContiguousShape.List;
         // Only a concrete flat element can inline its entire state-accessing read path.
-        bool localRead = reference && (operations & GeneratedOperations.BinaryRead) != 0 &&
-            element is { OrdinaryObject: true, Payload: RecordModel record } && set.Options?.Net8 == true &&
-            (window?.Record ?? RenderModelFactory.Create(record, set.Options)) is { } localElement &&
-            DirectInlining.FlatRecord(localElement, read: true);
+        var slotRecord = reference && (operations & GeneratedOperations.BinaryRead) != 0 &&
+            element is { OrdinaryObject: true, Payload: RecordModel record } && set.Options?.Net8 == true
+            ? window?.Record ?? RenderModelFactory.Create(record, set.Options) : null;
+        bool localRead = slotRecord != null && DirectInlining.FlatRecord(slotRecord, read: true);
         // A Union element of a list keeps the original fresh loop, which needs the root's case arms.
         PayloadRenderModel? freshUnion = checkedUnion ?? (element.Definition != FormatterDefinitions.GenericUnion &&
             element.Payload is UnionModel union && set.Options != null && set.Options.Net8
@@ -815,6 +815,12 @@ internal static class ContiguousOwnerFile
                     w.Line(slot + " = reader.Read<" + element.Type + ", TLuminProfile>();");
                 else
                     w.Line(FormatterElementEmitter.Owner(set, element) + ".Read<TLuminProfile>(ref reader, ref " + slot + ");");
+            }
+            else if (slotRecord != null && BinaryEmitter.CanReadTextSlot(slotRecord))
+            {
+                // The object reader consumes the checked marker once and clears only a successfully read null.
+                w.Line("global::LuminPack.LuminPackSerializer.LuminRoots_" + slotRecord.Readable +
+                    ".RootReadSlot<TLuminProfile>(ref " + (readLocal ? "loopReader" : "reader") + ", ref " + slot + ");");
             }
             else
             {

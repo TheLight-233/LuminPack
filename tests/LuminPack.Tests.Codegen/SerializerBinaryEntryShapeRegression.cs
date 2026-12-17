@@ -44,6 +44,7 @@ internal static class SerializerBinaryEntryShapeRegression
 
             [LuminPackable] public class TextBase { public string Name; }
             [LuminPackable] public sealed class TextLeaf : TextBase { public int Rank; public string Detail; }
+            [LuminPackable] public sealed class TextSlot { public int X, Y, Z; public string Name; public bool Valid; }
             [LuminPackable] public sealed class ScopedTextLeaf : TextBase
             {
                 [LuminPackOption(StringEncoding = LuminPackStringEncoding.UTF8)] public string Detail;
@@ -171,6 +172,7 @@ internal static class SerializerBinaryEntryShapeRegression
                         throw new Exception("Nested binary record changed its payload.");
                     using var buffer = new LuminBufferWriter(true);
                     CheckInheritedText();
+                    CheckTextSlots();
                     CheckTextRoots(buffer);
                     CheckFixedArray(buffer);
                     CheckBoundedNullableRoots(buffer);
@@ -342,6 +344,44 @@ internal static class SerializerBinaryEntryShapeRegression
                     byte[] bytes = LuminPackSerializer.Serialize(ordinary);
                     if (!bytes.SequenceEqual(new byte[] { 2 }.Concat(utf8).Concat(BitConverter.GetBytes(17))))
                         throw new Exception("A scoped codec was bounded by its containing record's profile.");
+                }
+
+                private static void CheckTextSlots()
+                {
+                    var first = new TextSlot { X = 7, Name = "one", Valid = true };
+                    var last = new TextSlot { Z = 9, Name = "two", Valid = true };
+                    byte[] bytes = LuminPackSerializer.Serialize(new TextSlot[] { first, null, last });
+                    var seed = new TextSlot { Name = new string("one".ToCharArray()) };
+                    var tail = new TextSlot();
+                    string original = seed.Name;
+                    var slots = new[] { seed, new TextSlot(), tail };
+                    LuminPackSerializer.Deserialize(bytes, ref slots);
+                    if (!ReferenceEquals(seed, slots[0]) || !ReferenceEquals(original, seed.Name) || seed.X != 7 ||
+                        slots[1] != null || !ReferenceEquals(tail, slots[2]) || tail.Z != 9 || !tail.Valid)
+                        throw new Exception("A text record slot lost its seed, string identity or null replacement.");
+
+                    var list = new List<TextSlot> { seed, new TextSlot(), tail };
+                    LuminPackSerializer.Deserialize(bytes, ref list);
+                    if (list[1] != null || !ReferenceEquals(list[0], seed) || !ReferenceEquals(list[2], tail))
+                        throw new Exception("A list did not apply the object marker to the current slot.");
+
+                    int marker = sizeof(int) + LuminPackSerializer.Serialize(first).Length;
+                    foreach (int length in new[] { marker, marker + 1, bytes.Length - 1, bytes.Length })
+                    {
+                        var corrupt = bytes.AsSpan(0, length).ToArray();
+                        if (length == marker + 1) corrupt[marker] = 254;
+                        if (length == bytes.Length) corrupt[^1] = 2;
+                        var middle = new TextSlot();
+                        slots[1] = middle;
+                        seed.X = -1;
+                        tail.Valid = false;
+                        bool failed = false;
+                        try { LuminPackSerializer.Deserialize(corrupt, ref slots); }
+                        catch (Exception) { failed = true; }
+                        if (!failed || seed.X != 7 || !ReferenceEquals(slots[1], length <= marker + 1 ? middle : null) ||
+                            !ReferenceEquals(tail, slots[2]) || tail.Valid)
+                            throw new Exception("A failed text record read published the wrong prefix at " + length);
+                    }
                 }
 
                 private static void CheckBoundedNullableLists()
