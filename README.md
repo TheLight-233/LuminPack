@@ -277,7 +277,7 @@ The program prints `True`. Following both exits returns to the same room instanc
   <img alt="Game save benchmark" src="docs/assets/benchmarks/SerializeBenchmark-light.svg" width="100%">
 </picture>
 
-Chart multipliers use LuminPack as the baseline. [View CI run](https://github.com/TheLight-233/LuminPack/actions/runs/43699899116) · `ff599dc` · Linux x64 · AMD EPYC 9V45
+The four .NET bar charts show **reference time ÷ LuminPack time**. [CI run #101](https://github.com/TheLight-233/LuminPack/actions/runs/50052752864) · `cb92c3e` · Linux x64 · Intel Xeon Platinum 8573C
 
 <details>
 <summary><b>🔬 Environment and reproduction</b></summary>
@@ -285,12 +285,13 @@ Chart multipliers use LuminPack as the baseline. [View CI run](https://github.co
 | Test machine | |
 | --- | --- |
 | Runner | GitHub Actions `ubuntu-latest`, `Benchmark (linux-x64)` job of the [CI workflow](.github/workflows/ci.yml) |
-| CPU | AMD EPYC 9V45 · 2 cores / 4 threads |
+| CPU | Intel Xeon Platinum 8573C · 2 cores / 4 threads |
 | OS | Ubuntu 26.04.1 LTS |
-| Runtime | .NET 11.0.0 with Satori GC (Server GC) · X64 RyuJIT x86-64-v4 (AVX-512) |
-| Tooling | BenchmarkDotNet 0.15.6 · .NET SDK 11.0.100 |
+| Benchmark runtime | .NET 11.0.0 with Satori GC (Server GC) · X64 RyuJIT x86-64-v4 (AVX-512) |
+| BenchmarkDotNet host | .NET 10.0.16 |
+| Tooling | BenchmarkDotNet 0.15.6 · .NET SDK 11.0.101 |
 | Settings | `TieredPGO-Satori` job (tiered compilation and dynamic PGO) · 3 processes × 15 iterations, 8–30 warmups, outliers kept |
-| Libraries | Nino 4.0.0-rc.7 · MemoryPack 1.21.4 · MessagePack 3.1.12 · System.Text.Json (in-box) · Newtonsoft.Json 13.0.4 · RE:Dox (CAPCOM.REDox 1.0.0) |
+| Libraries | Nino 4.0.0-rc.10 · MemoryPack 1.21.4 · MessagePack 3.1.12 · System.Text.Json (in-box) · Newtonsoft.Json 13.0.4 · RE:Dox (CAPCOM.REDox 1.0.0) |
 
 [Run locally](CONTRIBUTING.md#benchmarks) · [Chart data](docs/assets/benchmarks/summary.json)
 
@@ -331,15 +332,15 @@ The same game save as JSON text, against .NET JSON libraries (System.Text.Json w
 <details>
 <summary><b>🖥️ Ratios across three hosts</b></summary>
 
-The table shows **LuminPack time ÷ reference time**, averaged over each suite’s operations in the same run. Below 1 means LuminPack took less time.
+Each cell averages **LuminPack time ÷ reference time** on one host using `TieredPGO-Satori`. We compare reads and writes for three binary models (six operations) and one JSON game save (two operations). Below 1 means LuminPack took less time.
 
 | Host | Nino | MemoryPack | MessagePack | System.Text.Json | Newtonsoft.Json | RE:Dox |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Linux x64 · AMD EPYC 9V45 | 0.78 | 0.42 | 0.11 | 0.55 | 0.21 | 0.36 |
-| Linux Arm64 · Neoverse-N2 | 0.79 | 0.37 | 0.10 | 0.57 | 0.22 | 0.35 |
-| macOS x64 · Intel Core i7-8700B | 1.08 | 0.49 | 0.12 | 0.58 | 0.24 | 0.35 |
+| Linux x64 · Intel Xeon Platinum 8573C | 0.73 | 0.41 | 0.11 | 0.50 | 0.20 | 0.32 |
+| Linux Arm64 · Neoverse-N2 | 0.68 | 0.32 | 0.09 | 0.55 | 0.21 | 0.32 |
+| macOS x64 · Intel Core i7-8700B | 0.73 | 0.40 | 0.09 | 0.59 | 0.22 | 0.31 |
 
-For polymorphic data on the Intel macOS host, LuminPack took 1.53× Nino's write time and 1.37× its read time. That host also showed the widest spread between processes.
+Process means varied by more than 10% in 11 of 32 benchmarks on macOS, one on Linux Arm64 and none on Linux x64. Treat small differences on macOS with caution.
 
 </details>
 
@@ -353,14 +354,14 @@ The matrix compares LuminPack with MemoryPack, Nino and System.Text.Json across 
   <img alt="Serialization matrix" src="docs/assets/benchmarks/matrix-light.svg" width="100%">
 </picture>
 
-The matrix ran in the same CI run on a separate `ubuntu-latest` runner (AMD EPYC 9V74, .NET 10.0.15, Server GC, tiered compilation off), 3 processes × 9 rounds with the library order shuffled every round. Pairs leave out fixtures where the reference fails its own round-trip validation (MemoryPack 28, Nino 92 and System.Text.Json 225 across the scenarios). System.Text.Json has no root reuse operation.
+The [matrix data](docs/assets/benchmarks/matrix-summary.json) comes from a separate `ubuntu-latest` runner in the same run (AMD EPYC 9V74, .NET 10.0.16, Server GC, tiered compilation off). Each of the three processes ran nine rounds, shuffling the library order each round. Pairs exclude failed round-trip checks (MemoryPack 28, Nino 92 and System.Text.Json 225 across the scenarios). System.Text.Json has no root reuse operation.
 
 </details>
 
 <details>
 <summary><b>🌐 Benchmarks for six language runtimes</b></summary>
 
-The language runners use the same `SimpleClass` and `CharacterSaveData` models. Each compares Binary in the default LuminPack mode and UTF-8 JSON within one language, with separate serialization and deserialization measurements.
+Each language uses the same `SimpleClass` and `CharacterSaveData` models for default Binary and UTF-8 JSON. Compare libraries within a language, model and operation. Bars show median time, thin lines show the sample range and ratios show **LuminPack time ÷ reference time**.
 
 | Runtime | Binary comparisons | UTF-8 JSON comparisons |
 | --- | --- | --- |
@@ -372,9 +373,54 @@ The language runners use the same `SimpleClass` and `CharacterSaveData` models. 
 | Python | msgspec (MessagePack), msgpack, pickle (protocol 5) | orjson, msgspec, json |
 
 <!-- portable-benchmark-charts:start -->
+
+Measured in [CI](https://github.com/TheLight-233/LuminPack/actions/runs/50052752864) (commit `cb92c3ecc4a8`). Lower time is better.
+
+#### C++
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmarks/portable/cpp-dark.svg">
+  <img alt="C++ serialization benchmarks" src="docs/assets/benchmarks/portable/cpp-light.svg" width="100%">
+</picture>
+
+#### Java
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmarks/portable/java-dark.svg">
+  <img alt="Java serialization benchmarks" src="docs/assets/benchmarks/portable/java-light.svg" width="100%">
+</picture>
+
+#### Go
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmarks/portable/go-dark.svg">
+  <img alt="Go serialization benchmarks" src="docs/assets/benchmarks/portable/go-light.svg" width="100%">
+</picture>
+
+#### TypeScript
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmarks/portable/typescript-dark.svg">
+  <img alt="TypeScript serialization benchmarks" src="docs/assets/benchmarks/portable/typescript-light.svg" width="100%">
+</picture>
+
+#### Rust
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmarks/portable/rust-dark.svg">
+  <img alt="Rust serialization benchmarks" src="docs/assets/benchmarks/portable/rust-light.svg" width="100%">
+</picture>
+
+#### Python
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmarks/portable/python-dark.svg">
+  <img alt="Python serialization benchmarks" src="docs/assets/benchmarks/portable/python-light.svg" width="100%">
+</picture>
+
 <!-- portable-benchmark-charts:end -->
 
-[Benchmark workflow](https://github.com/TheLight-233/LuminPack/actions/workflows/portable-benchmarks.yml) · [Method and reproduction](docs/ci.md#language-runtime-benchmarks)
+[Chart data (CSV)](docs/assets/benchmarks/portable/summary.csv) · [Benchmark workflow](https://github.com/TheLight-233/LuminPack/actions/workflows/portable-benchmarks.yml) · [Method and reproduction](docs/ci.md#language-runtime-benchmarks)
 
 </details>
 

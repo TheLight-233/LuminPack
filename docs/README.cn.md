@@ -277,7 +277,7 @@ public partial class Room
   <img alt="游戏存档基准" src="assets/benchmarks/SerializeBenchmark-light.svg" width="100%">
 </picture>
 
-图中倍数以 LuminPack 耗时为基准。 [查看 CI 运行记录](https://github.com/TheLight-233/LuminPack/actions/runs/43699899116) · `ff599dc` · Linux x64 · AMD EPYC 9V45
+四张 .NET 条形图中的倍数均为 **对照库耗时 ÷ LuminPack 耗时**。[CI 运行记录 #101](https://github.com/TheLight-233/LuminPack/actions/runs/50052752864) · `cb92c3e` · Linux x64 · Intel Xeon Platinum 8573C
 
 <details>
 <summary><b>🔬 测试环境与复现方法</b></summary>
@@ -285,12 +285,13 @@ public partial class Room
 | 测试环境 | |
 | --- | --- |
 | 运行环境 | GitHub Actions `ubuntu-latest`，[CI 工作流](../.github/workflows/ci.yml)的 `Benchmark (linux-x64)` 任务 |
-| CPU | AMD EPYC 9V45 · 2 核 / 4 线程 |
+| CPU | Intel Xeon Platinum 8573C · 2 核 / 4 线程 |
 | 系统 | Ubuntu 26.04.1 LTS |
-| 运行时 | .NET 11.0.0 + Satori GC（Server GC）· X64 RyuJIT x86-64-v4（AVX-512） |
-| 工具 | BenchmarkDotNet 0.15.6 · .NET SDK 11.0.100 |
+| 测量进程 | .NET 11.0.0 + Satori GC（Server GC）· X64 RyuJIT x86-64-v4（AVX-512） |
+| BenchmarkDotNet 宿主 | .NET 10.0.16 |
+| 工具 | BenchmarkDotNet 0.15.6 · .NET SDK 11.0.101 |
 | 参数 | `TieredPGO-Satori` 任务（启用分层编译与动态 PGO）· 3 个进程 × 15 次迭代，8–30 次预热，保留离群值 |
-| 对照库 | Nino 4.0.0-rc.7 · MemoryPack 1.21.4 · MessagePack 3.1.12 · System.Text.Json（运行时自带）· Newtonsoft.Json 13.0.4 · RE:Dox（CAPCOM.REDox 1.0.0） |
+| 对照库 | Nino 4.0.0-rc.10 · MemoryPack 1.21.4 · MessagePack 3.1.12 · System.Text.Json（运行时自带）· Newtonsoft.Json 13.0.4 · RE:Dox（CAPCOM.REDox 1.0.0） |
 
 [本地运行命令](CONTRIBUTING.cn.md#基准测试) · [原始图表数据](assets/benchmarks/summary.json)
 
@@ -331,15 +332,15 @@ public partial class Room
 <details>
 <summary><b>🖥️ 三台主机的耗时比</b></summary>
 
-下表按同一次运行中各套件的操作取平均，使用 **LuminPack 耗时 ÷ 对照库耗时**。数值小于 1 表示 LuminPack 耗时更短。
+下表取同一主机、同一 `TieredPGO-Satori` 任务中 **LuminPack 耗时 ÷ 对照库耗时** 的算术平均值。每个二进制库对比三种模型的读写，共 6 项。每个 JSON 库对比游戏存档的读写，共 2 项。数值小于 1 表示 LuminPack 耗时更短。
 
 | 主机 | Nino | MemoryPack | MessagePack | System.Text.Json | Newtonsoft.Json | RE:Dox |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Linux x64 · AMD EPYC 9V45 | 0.78 | 0.42 | 0.11 | 0.55 | 0.21 | 0.36 |
-| Linux Arm64 · Neoverse-N2 | 0.79 | 0.37 | 0.10 | 0.57 | 0.22 | 0.35 |
-| macOS x64 · Intel Core i7-8700B | 1.08 | 0.49 | 0.12 | 0.58 | 0.24 | 0.35 |
+| Linux x64 · Intel Xeon Platinum 8573C | 0.73 | 0.41 | 0.11 | 0.50 | 0.20 | 0.32 |
+| Linux Arm64 · Neoverse-N2 | 0.68 | 0.32 | 0.09 | 0.55 | 0.21 | 0.32 |
+| macOS x64 · Intel Core i7-8700B | 0.73 | 0.40 | 0.09 | 0.59 | 0.22 | 0.31 |
 
-在 Intel macOS 主机的多态测试中，LuminPack 的写入耗时是 Nino 的 1.53 倍，读取是 1.37 倍。这台主机的进程间波动也最大。
+每台主机各测 32 项。进程间平均耗时相差超过 10% 的测试，macOS 有 11 项，Linux Arm64 有 1 项，Linux x64 有 0 项。解读 macOS 上的小幅差异时需留意这一波动。
 
 </details>
 
@@ -353,14 +354,14 @@ public partial class Room
   <img alt="序列化矩阵" src="assets/benchmarks/matrix-light.svg" width="100%">
 </picture>
 
-矩阵在同一次 CI 运行中、另一台 `ubuntu-latest` 机器上执行（AMD EPYC 9V74，.NET 10.0.15，Server GC，关闭分层编译），3 个进程 × 9 轮，每轮打乱各库的执行顺序。对照库自身往返校验失败的样本不参与配对（各场景合计 MemoryPack 28 项、Nino 92 项、System.Text.Json 225 项）。System.Text.Json 没有根对象复用操作。
+[矩阵数据](assets/benchmarks/matrix-summary.json)来自同一次 CI 运行中的另一台 `ubuntu-latest` 主机（AMD EPYC 9V74，.NET 10.0.16，Server GC，关闭分层编译）。3 个进程各跑 9 轮，每轮打乱各库的执行顺序。对照库自身往返校验失败的样本不参与配对（各场景合计 MemoryPack 28 项、Nino 92 项、System.Text.Json 225 项）。System.Text.Json 没有根对象复用操作。
 
 </details>
 
 <details>
 <summary><b>🌐 六种语言的运行时基准</b></summary>
 
-六种语言使用同一组 `SimpleClass` 和 `CharacterSaveData` 模型。在各自的语言内对比 LuminPack 默认 Binary 模式与 UTF-8 JSON，分别测量序列化和反序列化。
+六种语言都用 `SimpleClass` 和 `CharacterSaveData` 测试默认 Binary 模式和 UTF-8 JSON。请在同一语言、同一模型、同一操作内比较各库。条形表示耗时中位数，细线表示样本范围，倍数为 **LuminPack 耗时 ÷ 对照库耗时**。
 
 | Runtime | Binary 对照库 | UTF-8 JSON 对照库 |
 | --- | --- | --- |
@@ -372,9 +373,54 @@ public partial class Room
 | Python | msgspec (MessagePack), msgpack, pickle (protocol 5) | orjson, msgspec, json |
 
 <!-- portable-benchmark-charts:start -->
+
+数据来自 [CI 运行](https://github.com/TheLight-233/LuminPack/actions/runs/50052752864)（提交 `cb92c3ecc4a8`）。耗时越低越好。
+
+#### C++
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/benchmarks/portable/cpp-dark.svg">
+  <img alt="C++ 序列化基准" src="assets/benchmarks/portable/cpp-light.svg" width="100%">
+</picture>
+
+#### Java
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/benchmarks/portable/java-dark.svg">
+  <img alt="Java 序列化基准" src="assets/benchmarks/portable/java-light.svg" width="100%">
+</picture>
+
+#### Go
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/benchmarks/portable/go-dark.svg">
+  <img alt="Go 序列化基准" src="assets/benchmarks/portable/go-light.svg" width="100%">
+</picture>
+
+#### TypeScript
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/benchmarks/portable/typescript-dark.svg">
+  <img alt="TypeScript 序列化基准" src="assets/benchmarks/portable/typescript-light.svg" width="100%">
+</picture>
+
+#### Rust
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/benchmarks/portable/rust-dark.svg">
+  <img alt="Rust 序列化基准" src="assets/benchmarks/portable/rust-light.svg" width="100%">
+</picture>
+
+#### Python
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/benchmarks/portable/python-dark.svg">
+  <img alt="Python 序列化基准" src="assets/benchmarks/portable/python-light.svg" width="100%">
+</picture>
+
 <!-- portable-benchmark-charts:end -->
 
-[基准工作流](https://github.com/TheLight-233/LuminPack/actions/workflows/portable-benchmarks.yml) · [测试方法与复现](ci.cn.md#各语言-runtime-基准)
+[图表数据（CSV）](assets/benchmarks/portable/summary.csv) · [基准工作流](https://github.com/TheLight-233/LuminPack/actions/workflows/portable-benchmarks.yml) · [测试方法与复现](ci.cn.md#各语言-runtime-基准)
 
 </details>
 

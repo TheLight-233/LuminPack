@@ -5,36 +5,36 @@
 <text x="20" y="66" font-size="14" font-weight="600" fill="#1F2328">Serialize</text>
 <text x="20" y="95.7" font-size="13" font-weight="700" fill="#1F2328">LuminPack</text>
 <rect x="148" y="78" width="216" height="26" rx="5" fill="#EAEEF2"/>
-<rect x="148" y="78" width="6.4" height="26" rx="5" fill="#8B5CF6"/>
-<text x="372" y="95.7" font-size="12" font-weight="700" fill="#1F2328">42.7 ns</text>
+<rect x="148" y="78" width="4.0" height="26" rx="5" fill="#8B5CF6"/>
+<text x="372" y="95.7" font-size="12" font-weight="700" fill="#1F2328">31.9 ns</text>
 <text x="20" y="133.7" font-size="13" font-weight="400" fill="#1F2328">Nino</text>
 <rect x="148" y="116" width="216" height="26" rx="5" fill="#EAEEF2"/>
-<rect x="148" y="116" width="12.3" height="26" rx="5" fill="#EC4899"/>
-<text x="372" y="133.7" font-size="12" font-weight="400" fill="#1F2328">81.8 ns  (1.92x)</text>
+<rect x="148" y="116" width="8.7" height="26" rx="5" fill="#EC4899"/>
+<text x="372" y="133.7" font-size="12" font-weight="400" fill="#1F2328">69.7 ns  (2.18x)</text>
 <text x="20" y="171.7" font-size="13" font-weight="400" fill="#1F2328">MemoryPack</text>
 <rect x="148" y="154" width="216" height="26" rx="5" fill="#EAEEF2"/>
-<rect x="148" y="154" width="46.1" height="26" rx="5" fill="#3B82F6"/>
-<text x="372" y="171.7" font-size="12" font-weight="400" fill="#1F2328">305.3 ns  (7.16x)</text>
+<rect x="148" y="154" width="46.5" height="26" rx="5" fill="#3B82F6"/>
+<text x="372" y="171.7" font-size="12" font-weight="400" fill="#1F2328">374.2 ns  (11.73x)</text>
 <text x="20" y="209.7" font-size="13" font-weight="400" fill="#1F2328">MessagePack</text>
 <rect x="148" y="192" width="216" height="26" rx="5" fill="#EAEEF2"/>
 <rect x="148" y="192" width="216.0" height="26" rx="5" fill="#F59E0B"/>
-<text x="372" y="209.7" font-size="12" font-weight="400" fill="#1F2328">1.43 μs  (33.56x)</text>
+<text x="372" y="209.7" font-size="12" font-weight="400" fill="#1F2328">1.74 μs  (54.51x)</text>
 <text x="490" y="66" font-size="14" font-weight="600" fill="#1F2328">Deserialize</text>
 <text x="490" y="95.7" font-size="13" font-weight="700" fill="#1F2328">LuminPack</text>
 <rect x="618" y="78" width="216" height="26" rx="5" fill="#EAEEF2"/>
-<rect x="618" y="78" width="14.1" height="26" rx="5" fill="#8B5CF6"/>
-<text x="842" y="95.7" font-size="12" font-weight="700" fill="#1F2328">230.4 ns</text>
+<rect x="618" y="78" width="15.7" height="26" rx="5" fill="#8B5CF6"/>
+<text x="842" y="95.7" font-size="12" font-weight="700" fill="#1F2328">316.1 ns</text>
 <text x="490" y="133.7" font-size="13" font-weight="400" fill="#1F2328">Nino</text>
 <rect x="618" y="116" width="216" height="26" rx="5" fill="#EAEEF2"/>
-<rect x="618" y="116" width="17.7" height="26" rx="5" fill="#EC4899"/>
-<text x="842" y="133.7" font-size="12" font-weight="400" fill="#1F2328">288.3 ns  (1.25x)</text>
+<rect x="618" y="116" width="18.8" height="26" rx="5" fill="#EC4899"/>
+<text x="842" y="133.7" font-size="12" font-weight="400" fill="#1F2328">378.3 ns  (1.20x)</text>
 <text x="490" y="171.7" font-size="13" font-weight="400" fill="#1F2328">MemoryPack</text>
 <rect x="618" y="154" width="216" height="26" rx="5" fill="#EAEEF2"/>
-<rect x="618" y="154" width="24.7" height="26" rx="5" fill="#3B82F6"/>
-<text x="842" y="171.7" font-size="12" font-weight="400" fill="#1F2328">403.4 ns  (1.75x)</text>
+<rect x="618" y="154" width="24.4" height="26" rx="5" fill="#3B82F6"/>
+<text x="842" y="171.7" font-size="12" font-weight="400" fill="#1F2328">489.7 ns  (1.55x)</text>
 <text x="490" y="209.7" font-size="13" font-weight="400" fill="#1F2328">MessagePack</text>
 <rect x="618" y="192" width="216" height="26" rx="5" fill="#EAEEF2"/>
 <rect x="618" y="192" width="216.0" height="26" rx="5" fill="#F59E0B"/>
-<text x="842" y="209.7" font-size="12" font-weight="400" fill="#1F2328">3.53 μs  (15.30x)</text>
+<text x="842" y="209.7" font-size="12" font-weight="400" fill="#1F2328">4.34 μs  (13.72x)</text>
 <text x="20" y="260" font-size="11" fill="#59636E">Ratios are relative to LuminPack in the same panel. BenchmarkDotNet, same machine and run.</text>
 </svg>

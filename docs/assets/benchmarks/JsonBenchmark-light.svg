@@ -5,36 +5,36 @@
 <text x="20" y="66" font-size="14" font-weight="600" fill="#1F2328">Serialize</text>
 <text x="20" y="95.7" font-size="13" font-weight="700" fill="#1F2328">LuminPack</text>
 <rect x="148" y="78" width="216" height="26" rx="5" fill="#EAEEF2"/>
-<rect x="148" y="78" width="39.8" height="26" rx="5" fill="#8B5CF6"/>
-<text x="372" y="95.7" font-size="12" font-weight="700" fill="#1F2328">24.71 μs</text>
+<rect x="148" y="78" width="31.8" height="26" rx="5" fill="#8B5CF6"/>
+<text x="372" y="95.7" font-size="12" font-weight="700" fill="#1F2328">27.53 μs</text>
 <text x="20" y="133.7" font-size="13" font-weight="400" fill="#1F2328">System.Text.Json</text>
 <rect x="148" y="116" width="216" height="26" rx="5" fill="#EAEEF2"/>
-<rect x="148" y="116" width="80.1" height="26" rx="5" fill="#10B981"/>
-<text x="372" y="133.7" font-size="12" font-weight="400" fill="#1F2328">49.80 μs  (2.02x)</text>
+<rect x="148" y="116" width="80.2" height="26" rx="5" fill="#10B981"/>
+<text x="372" y="133.7" font-size="12" font-weight="400" fill="#1F2328">69.54 μs  (2.53x)</text>
 <text x="20" y="171.7" font-size="13" font-weight="400" fill="#1F2328">Newtonsoft.Json</text>
 <rect x="148" y="154" width="216" height="26" rx="5" fill="#EAEEF2"/>
 <rect x="148" y="154" width="216.0" height="26" rx="5" fill="#EF4444"/>
-<text x="372" y="171.7" font-size="12" font-weight="400" fill="#1F2328">134.24 μs  (5.43x)</text>
+<text x="372" y="171.7" font-size="12" font-weight="400" fill="#1F2328">187.19 μs  (6.80x)</text>
 <text x="20" y="209.7" font-size="13" font-weight="400" fill="#1F2328">RE:Dox</text>
 <rect x="148" y="192" width="216" height="26" rx="5" fill="#EAEEF2"/>
-<rect x="148" y="192" width="74.8" height="26" rx="5" fill="#64748B"/>
-<text x="372" y="209.7" font-size="12" font-weight="400" fill="#1F2328">46.52 μs  (1.88x)</text>
+<rect x="148" y="192" width="69.4" height="26" rx="5" fill="#64748B"/>
+<text x="372" y="209.7" font-size="12" font-weight="400" fill="#1F2328">60.14 μs  (2.18x)</text>
 <text x="490" y="66" font-size="14" font-weight="600" fill="#1F2328">Deserialize</text>
 <text x="490" y="95.7" font-size="13" font-weight="700" fill="#1F2328">LuminPack</text>
 <rect x="618" y="78" width="216" height="26" rx="5" fill="#EAEEF2"/>
-<rect x="618" y="78" width="39.9" height="26" rx="5" fill="#8B5CF6"/>
-<text x="842" y="95.7" font-size="12" font-weight="700" fill="#1F2328">50.04 μs</text>
+<rect x="618" y="78" width="40.4" height="26" rx="5" fill="#8B5CF6"/>
+<text x="842" y="95.7" font-size="12" font-weight="700" fill="#1F2328">71.90 μs</text>
 <text x="490" y="133.7" font-size="13" font-weight="400" fill="#1F2328">System.Text.Json</text>
 <rect x="618" y="116" width="216" height="26" rx="5" fill="#EAEEF2"/>
-<rect x="618" y="116" width="67.2" height="26" rx="5" fill="#10B981"/>
-<text x="842" y="133.7" font-size="12" font-weight="400" fill="#1F2328">84.25 μs  (1.68x)</text>
+<rect x="618" y="116" width="66.0" height="26" rx="5" fill="#10B981"/>
+<text x="842" y="133.7" font-size="12" font-weight="400" fill="#1F2328">117.63 μs  (1.64x)</text>
 <text x="490" y="171.7" font-size="13" font-weight="400" fill="#1F2328">Newtonsoft.Json</text>
 <rect x="618" y="154" width="216" height="26" rx="5" fill="#EAEEF2"/>
-<rect x="618" y="154" width="169.5" height="26" rx="5" fill="#EF4444"/>
-<text x="842" y="171.7" font-size="12" font-weight="400" fill="#1F2328">212.62 μs  (4.25x)</text>
+<rect x="618" y="154" width="165.6" height="26" rx="5" fill="#EF4444"/>
+<text x="842" y="171.7" font-size="12" font-weight="400" fill="#1F2328">295.03 μs  (4.10x)</text>
 <text x="490" y="209.7" font-size="13" font-weight="400" fill="#1F2328">RE:Dox</text>
 <rect x="618" y="192" width="216" height="26" rx="5" fill="#EAEEF2"/>
 <rect x="618" y="192" width="216.0" height="26" rx="5" fill="#64748B"/>
-<text x="842" y="209.7" font-size="12" font-weight="400" fill="#1F2328">270.88 μs  (5.41x)</text>
+<text x="842" y="209.7" font-size="12" font-weight="400" fill="#1F2328">384.81 μs  (5.35x)</text>
 <text x="20" y="260" font-size="11" fill="#59636E">Ratios are relative to LuminPack in the same panel. BenchmarkDotNet, same machine and run.</text>
 </svg>
