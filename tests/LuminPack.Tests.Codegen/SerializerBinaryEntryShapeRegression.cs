@@ -42,6 +42,18 @@ internal static class SerializerBinaryEntryShapeRegression
             [LuminPackable]
             public sealed class ObservedNullableCell { public long? Total { get; set; } }
 
+            [LuminPackable] public class TextBase { public string Name; }
+            [LuminPackable] public sealed class TextLeaf : TextBase { public int Rank; public string Detail; }
+            [LuminPackable] public sealed class ScopedTextLeaf : TextBase
+            {
+                [LuminPackOption(StringEncoding = LuminPackStringEncoding.UTF8)] public string Detail;
+            }
+            [LuminPackable] public sealed class ScopedText
+            {
+                [LuminPackOption(StringEncoding = LuminPackStringEncoding.UTF8)] public string Detail;
+                public int Rank;
+            }
+
             [LuminPackable] public struct ManagedCell { public int Id; public string Name; public double Score; }
             [LuminPackable, LuminPackOption(UntrustedData = true, MaxStringLength = 3)]
             public sealed class BoundedManagedGraph { public ManagedCell? Value; }
@@ -158,6 +170,7 @@ internal static class SerializerBinaryEntryShapeRegression
                     if (LuminPackSerializer.Deserialize<NestedRecord>(LuminPackSerializer.Serialize(nested))?.Child.Number != 143)
                         throw new Exception("Nested binary record changed its payload.");
                     using var buffer = new LuminBufferWriter(true);
+                    CheckInheritedText();
                     CheckTextRoots(buffer);
                     CheckFixedArray(buffer);
                     CheckBoundedNullableRoots(buffer);
@@ -305,6 +318,30 @@ internal static class SerializerBinaryEntryShapeRegression
                     LuminPackSerializer.Serialize(new ObservedNullableCell { Total = 37L }, buffer);
                     buffer.ResetWrittenCount();
                     CheckBoundedNullableLists();
+                }
+
+                private static void CheckInheritedText()
+                {
+                    using var output = new LuminBufferWriter(true);
+                    var leaf = new TextLeaf { Name = "first", Rank = 13, Detail = null };
+                    LuminPackSerializer.Serialize(in leaf, output);
+                    var expected = new byte[] { 3 }.Concat(LuminPackSerializer.Serialize(leaf.Name))
+                        .Concat(BitConverter.GetBytes(13)).Concat(BitConverter.GetBytes(-1)).ToArray();
+                    if (!output.GetSpan().SequenceEqual(expected))
+                        throw new Exception("A derived record changed base field order or null text framing.");
+
+                    var scoped = new ScopedTextLeaf { Name = leaf.Name, Detail = new string('\u4E2D', 8192) };
+                    byte[] utf8 = LuminPackSerializer.Serialize<string, LuminPackUtf8LengthOptions>(scoped.Detail);
+                    output.ResetWrittenCount();
+                    LuminPackSerializer.Serialize(in scoped, output);
+                    if (!output.GetSpan().SequenceEqual(new byte[] { 2 }.Concat(LuminPackSerializer.Serialize(scoped.Name))
+                            .Concat(utf8).ToArray()) ||
+                        LuminPackSerializer.Deserialize<ScopedTextLeaf>(output.GetSpan()).Detail != scoped.Detail)
+                        throw new Exception("The derived text reservation lost a field's UTF-8 override.");
+                    var ordinary = new ScopedText { Detail = scoped.Detail, Rank = 17 };
+                    byte[] bytes = LuminPackSerializer.Serialize(ordinary);
+                    if (!bytes.SequenceEqual(new byte[] { 2 }.Concat(utf8).Concat(BitConverter.GetBytes(17))))
+                        throw new Exception("A scoped codec was bounded by its containing record's profile.");
                 }
 
                 private static void CheckBoundedNullableLists()
@@ -711,6 +748,14 @@ internal static class SerializerBinaryEntryShapeRegression
                 throw new InvalidOperationException("Generated platform dispatch in " + tree.FilePath);
         }
         var declarations = driver.GetRunResult().GeneratedTrees.SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()).ToArray();
+        foreach (string type in new[] { "TextLeaf", "ScopedTextLeaf", "ScopedText" })
+        {
+            string code = string.Join("\n", driver.GetRunResult().GeneratedTrees
+                .Where(tree => tree.FilePath.EndsWith("." + type + ".g.cs", StringComparison.Ordinal))
+                .Select(tree => tree.GetText().ToString()));
+            if (code.Length == 0 || code.Contains("objectRecordBound", StringComparison.Ordinal) != (type == "TextLeaf"))
+                throw new InvalidOperationException("The text record bound did not follow the field profiles of " + type + ".");
+        }
         VerifyCollectionReadBoundaries(output, declarations);
         foreach (var (root, shared, state) in new[] { ("RootWrite", "Write", "LuminPackWriter"), ("RootRead", "Read", "LuminPackReader") })
         {

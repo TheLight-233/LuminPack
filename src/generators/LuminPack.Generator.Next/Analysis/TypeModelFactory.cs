@@ -506,9 +506,16 @@ internal static partial class TypeModelFactory
                             out mirror, out mirrorFields, out mirrorOffsets, out mirrorLayout);
                     // The proven object write needs every variable member to be a string; a rent declares a layout mirror for
                     // its public fields, which the proven write still reaches directly.
-                    bool proven = !policy.TrackReferences && !versioned && !derived && !members.Any(member => member.Mirrored) &&
+                    // Inherited public fields are already ordered base first. A closed leaf can use the same complete
+                    // string bound when there is no additional collection payload, mirror or observable field access.
+                    bool directFields = !derived || symbol.IsSealed && !ContainsTypeParameter(symbol) && !includeCollectionBase &&
+                        sequenceBase == null && callbacks == null && rent == null && !members.Any(member => member is ScalarMember { Volatile: true });
+                    // The fast bound uses the object's profile. An independently scoped codec can require a larger
+                    // reservation even when the caller selected UTF-16 length framing for the containing record.
+                    bool proven = !policy.TrackReferences && !versioned && directFields && !members.Any(member => member.Mirrored) &&
                         policy.Bound == null && Options.Net8 && Options.Unsafe && !Options.Unity && members.Length != 0 &&
-                        members.Any(member => member is TextMember) && members.All(member => member is ScalarMember or TextMember);
+                        members.Any(member => member is TextMember) && members.All(member => member is ScalarMember ||
+                            member is TextMember && (!member.Policy.Declared || policy.Declared && member.Policy.Strings.Equals(policy.Strings)));
                     bool implicitConstruction = rent == null && HasImplicitInstanceConstruction(symbol);
                     return new RecordModel(identity, accessibility, members, policy, constraints, versioned,
                         fixedUnionCase: !versioned && members.All(member => member is ScalarMember) && IsFixedUnionCase(symbol),
