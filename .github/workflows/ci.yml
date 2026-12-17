@@ -292,11 +292,13 @@ jobs:
           export DOTNET_gcServer=1 DOTNET_TieredCompilation=1 DOTNET_TieredPGO=1
           artifacts="$GITHUB_WORKSPACE/.tmp/benchmark-artifacts"
           benchmark="$GITHUB_WORKSPACE/benchmarks/LuminPack.Benchmark/bin/Release/net10.0/LuminPack.Benchmark.dll"
+          # A generated method can be fully optimized on its first compilation, without a Tier1 promotion.
+          optimized=' \((Tier1(-OSR)?|FullOpts)\)'
           for operation in lumin-write lumin-read nino-write nino-read; do
             case "$operation" in
               lumin-write)
                 export DOTNET_JitDisasm='*LuminPackSerialize* *RootWrite* *LuminPackUnionSerialize* *Write*'
-                required='LuminPackSerializer[+](IFooFormatter:Write(Case[0-9]*)?|ListOfIFooFormatter:(RootWrite|Write)).*\(Tier1'
+                required='LuminPackSerializer[+](IFooFormatter:Write(Case[0-9]*)?|ListOfIFooFormatter:(RootWrite|Write))'
                 ;;
               lumin-read)
                 export DOTNET_JitDisasm='*LuminPackDeserialize* *RootRead* *Read* *TryPeekUnionHeader*'
@@ -304,11 +306,11 @@ jobs:
                 ;;
               nino-write)
                 export DOTNET_JitDisasm='*NinoSerialize* *__WriteSubtype* *WriteEach* *WriteRawBody*'
-                required='LuminPackBenchmark_IFooFormatter:__WriteSubtype.*\(Tier1'
+                required='LuminPackBenchmark_IFooFormatter:__WriteSubtype'
                 ;;
               nino-read)
                 export DOTNET_JitDisasm='*NinoDeserialize* *__ReadSubtype* *__ReadExact* *ReadEach* *ReadBody*'
-                required='LuminPackBenchmark_IFooFormatter:__ReadExact.*\(Tier1'
+                required='LuminPackBenchmark_IFooFormatter:__ReadExact'
                 ;;
             esac
             assembly="$artifacts/jit-$operation.asm"
@@ -324,9 +326,9 @@ jobs:
                 echo 'The generated polymorphic list reader was not identified.' >&2
                 exit 1
               fi
-              required="${list_root}.*\\(Tier1"
+              required="$list_root"
             fi
-            if ! grep -Eq "$required" "$assembly"; then
+            if ! grep -Eq "^; Assembly listing for method .*$required.*$optimized" "$assembly"; then
               echo "The optimized $operation target was not captured in $assembly." >&2
               exit 1
             fi
