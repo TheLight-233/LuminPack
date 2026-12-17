@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using LuminPack.Code;
@@ -9,7 +10,7 @@ namespace LuminPack.Utility;
 
 /// <summary>Compares complete binary records using the field descriptions supplied by generated callers.</summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
-public static class LuminBinaryComparison
+public static partial class LuminBinaryComparison
 {
     /// <summary>Compares a scalar or packed representation with no gaps.</summary>
     /// <param name="left">The first record.</param>
@@ -53,16 +54,21 @@ public static class LuminBinaryComparison
     }
 
     /// <summary>Advances two bounded records independently, using only generated field and framing information.</summary>
-    public ref struct Cursor
+    public ref partial struct Cursor
     {
         private ReadOnlySpan<byte> _left;
         private ReadOnlySpan<byte> _right;
+        // Both inputs must agree on identities and registrations, so one operation-local history suffices.
+        private List<int>? _references;
+        private LuminPackVersionRegistry _schemas;
 
         /// <summary>Starts a read-only comparison of complete binary records.</summary>
         /// <param name="left">The first record.</param>
         /// <param name="right">The second record.</param>
         public Cursor(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right)
         {
+            _references = null;
+            _schemas = default;
             _left = left;
             _right = right;
         }
@@ -206,7 +212,12 @@ public static class LuminBinaryComparison
 
         /// <summary>Reads equal canonical base-128 lengths with the string codec's null bias.</summary>
         /// <returns>The unbiased header or an invalid negative length.</returns>
-        private int ReadVariableHeader()
+        private int ReadVariableHeader() => ReadVariableLength(1);
+
+        /// <summary>Consumes matching canonical base-128 string lengths or schema ordinals.</summary>
+        /// <param name="bias">One for string headers and zero for schema ordinals.</param>
+        /// <returns>The decoded value, or minus two on failure.</returns>
+        private int ReadVariableLength(uint bias)
         {
             uint value = 0;
             for (int i = 0; i < 5 && i < _left.Length && i < _right.Length; i++)
@@ -217,10 +228,10 @@ public static class LuminBinaryComparison
                 value |= (uint)(part & 127) << (7 * i);
                 if (part < 128)
                 {
-                    if (i != 0 && part == 0 || value > 0x80000000u)
+                    if (i != 0 && part == 0 || value > int.MaxValue + bias)
                         return -2;
                     Advance(i + 1);
-                    return unchecked((int)(value - 1));
+                    return unchecked((int)(value - bias));
                 }
             }
             return -2;

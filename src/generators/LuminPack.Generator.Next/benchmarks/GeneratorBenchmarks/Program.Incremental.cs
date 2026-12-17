@@ -149,9 +149,30 @@ internal static partial class Program
         string delegateSource = string.Join("\n", Sources(retained).Values);
         RequireIncremental(delegateSource.Contains("TryBinaryEquals") && delegateSource.Contains("bool CompareBinary0("),
             "A closed method group needs its non-intercepted comparison.");
+        const string graph = """
+            using LuminPack.Attribute;
+            using LuminPack.Option;
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true)]
+            public sealed class GraphNode
+            {
+                public GraphNode Next;
+                [LuminPackCompress] public int[] Values;
+            }
+            """;
+        var graphModel = unused.AddSyntaxTrees(CSharpSyntaxTree.ParseText(graph, parse, "Graph.cs"));
+        var graphCalls = comparisonOnly.Replace("BinaryEquals<Item>", "BinaryEquals<GraphNode>");
+        CheckRun(graphModel.ReplaceSyntaxTree(graphModel.SyntaxTrees.Single(tree => tree.FilePath == "Calls.cs"),
+            CSharpSyntaxTree.ParseText(graphCalls, parse, "Calls.cs")), "tracked graph comparison only");
+        string graphSource = string.Join("\n", Sources(retained).Values);
+        RequireIncremental(graphSource.Contains("cursor.Reference(") && graphSource.Contains("cursor.Version(") &&
+            graphSource.Contains("cursor.Compressed(") && !graphSource.Contains("bool CompareBinary1(") &&
+            !graphSource.Contains("RootRead(") && !graphSource.Contains("RootWrite("),
+            "A recursive comparison must reuse its body and retain no serialization operations.");
+        CheckRun(graphModel, "removed tracked graph comparison");
+        NoComparison();
         CheckRun(original, "restored input");
         VerifyFormatterDependencies(original, modelTree, models, parse);
-        Console.WriteLine("Next incremental contracts: 20 retained/fresh compilations and formatter dependency checks passed.");
+        Console.WriteLine("Next incremental contracts: 22 retained/fresh compilations and formatter dependency checks passed.");
         return 0;
 
         void NoComparison()

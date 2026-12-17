@@ -54,7 +54,9 @@ Token 模式用 U+0000 结束每个字符串。`null` 和 `""` 都会读成 `""`
 
 ### Union
 
-标签 0 到 249 写 `(byte tag, value)`，更大的标签写 `(250, ushort tag, value)`。`255` 表示 `null`。
+Next 为类和接口 Union 的每个生成分支写入四字节名称哈希。零表示空值。运行时注册的分支以 `0xFFFFFFFF` 开头，后接委托写入的数字标签和数据。详见[多态](polymorphism.cn.md)。
+
+C# `union` 声明的分支序号 0 到 249 写 `(byte tag, value)`，更大的序号写 `(250, ushort tag, value)`。`255` 表示空值。
 
 ### 集合
 

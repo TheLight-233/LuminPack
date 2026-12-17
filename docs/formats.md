@@ -54,7 +54,9 @@ Token mode ends each string with U+0000. Both `null` and `""` read back as `""`.
 
 ### Union
 
-`(byte tag, value)` for tags 0 to 249, `(250, ushort tag, value)` for wider tags. `255` means `null`.
+Next writes a four-byte name hash for each generated class or interface case. Zero means null. A registered case starts with `0xFFFFFFFF` followed by the delegate's numeric tag and payload. See [polymorphism](polymorphism.md).
+
+C# `union` declarations use `(byte tag, value)` for indices 0 to 249 and `(250, ushort tag, value)` for wider indices. `255` means null.
 
 ### Collection
 

@@ -374,6 +374,11 @@ internal enum ComparisonStorage
     Queue,
     Record,
     ValueRecord,
+    Union,
+    Recursive,
+    SizedField,
+    FixedNullable,
+    Compressed,
     Compound
 }
 
@@ -385,6 +390,12 @@ internal sealed class ComparisonShape : IEquatable<ComparisonShape>
     internal readonly ComparisonShape[] Children;
     internal readonly StringProfile? Strings;
     internal readonly int Header;
+    internal readonly string? Target;
+    internal readonly string? TrackedType;
+    internal readonly uint[] Tags;
+    internal readonly ulong[] Descriptors;
+    internal readonly uint[] Aliases;
+    internal readonly int VersionProfile;
 
     /// <summary>The simple complete-block helper, when no nested cursor is necessary.</summary>
     internal ComparisonShape? DirectBlock => Layout != null ? this :
@@ -397,20 +408,35 @@ internal sealed class ComparisonShape : IEquatable<ComparisonShape>
     /// <param name="header">The array rank or expected non-null object marker.</param>
     /// <param name="children">Child operations in wire order.</param>
     /// <param name="strings">The encoding and framing for a string.</param>
+    /// <param name="target">Stable identity of a recursive body or a call back to it.</param>
+    /// <param name="trackedType">The tracked declaration, independent of the caller's profile.</param>
+    /// <param name="tags">Next Union name hashes in child order.</param>
+    /// <param name="descriptors">Closed version descriptors in member order.</param>
+    /// <param name="aliases">Additional version slot and name-key pairs.</param>
+    /// <param name="versionProfile">The expected version header profile, or minus one for positional data.</param>
     internal ComparisonShape(ComparisonStorage storage, FormatterStorageModel? layout = null, int header = 0,
-        ComparisonShape[]? children = null, StringProfile? strings = null)
+        ComparisonShape[]? children = null, StringProfile? strings = null, string? target = null, string? trackedType = null,
+        uint[]? tags = null, ulong[]? descriptors = null, uint[]? aliases = null, int versionProfile = -1)
     {
         Storage = storage;
         Layout = layout;
         Header = header;
         Children = children ?? Array.Empty<ComparisonShape>();
         Strings = strings;
+        Target = target;
+        TrackedType = trackedType;
+        Tags = tags ?? Array.Empty<uint>();
+        Descriptors = descriptors ?? Array.Empty<ulong>();
+        Aliases = aliases ?? Array.Empty<uint>();
+        VersionProfile = versionProfile;
     }
 
     /// <inheritdoc/>
     public bool Equals(ComparisonShape? other) => ReferenceEquals(this, other) || other != null &&
         Storage == other.Storage && Header == other.Header && Equals(Layout, other.Layout) &&
-        Equals(Strings, other.Strings) && Children.SequenceEqual(other.Children);
+        Equals(Strings, other.Strings) && Target == other.Target && TrackedType == other.TrackedType &&
+        VersionProfile == other.VersionProfile && Tags.SequenceEqual(other.Tags) &&
+        Descriptors.SequenceEqual(other.Descriptors) && Aliases.SequenceEqual(other.Aliases) && Children.SequenceEqual(other.Children);
 
     /// <inheritdoc/>
     public override bool Equals(object? obj) => Equals(obj as ComparisonShape);

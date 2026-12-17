@@ -67,7 +67,7 @@ internal static class NextCompatibilityRegression
                     throw new InvalidOperationException(name + ": " + string.Join(Environment.NewLine, emitted.Diagnostics));
                 byte[] image = pe.ToArray(), symbols = pdb.ToArray();
                 var rewritten = StaticCallAssembly.Rewrite(image, symbols, paths);
-                if (rewrite ? rewritten is not { Calls: 9, Pdb.Length: > 0 } : rewritten != null)
+                if (rewrite ? rewritten is not { Calls: 11, Pdb.Length: > 0 } : rewritten != null)
                     throw new InvalidOperationException(name + ": unexpected static rewrite.");
                 if (rewrite && language == LanguageVersion.CSharp9)
                     VerifyEmbeddedSymbols(output, paths, name);
@@ -97,7 +97,7 @@ internal static class NextCompatibilityRegression
             throw new InvalidOperationException(name + ": " + string.Join(Environment.NewLine, emitted.Diagnostics));
         byte[] image = emittedImage.ToArray();
         var rewritten = StaticCallAssembly.Rewrite(image, Array.Empty<byte>(), paths);
-        if (rewritten is not { Calls: 9, Pdb.Length: 0 })
+        if (rewritten is not { Calls: 11, Pdb.Length: 0 })
             throw new InvalidOperationException(name + ": unexpected rewrite result for embedded symbols.");
 
         var before = SourceMapping(image);
@@ -156,6 +156,13 @@ internal static class NextCompatibilityRegression
         [LuminPackable]
         public sealed class ComparisonRecord { public string Label; public ComparisonOnly Value; }
 
+        [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true)]
+        public sealed class ComparisonGraph
+        {
+            public ComparisonGraph Next;
+            [LuminPackCompress] public int[] Values;
+        }
+
         [LuminPackable]
         public sealed class Payload
         {
@@ -213,6 +220,10 @@ internal static class NextCompatibilityRegression
                         return false;
                 }
                 byte[] unionBytes = WriteUnion(new KnownCase { Number = 41 });
+                byte[] missing = new byte[] { 255 };
+                if (!LuminPackSerializer.BinaryEquals<UnionRoot>(unionBytes, unionBytes) ||
+                    !LuminPackSerializer.BinaryEquals<ComparisonGraph>(missing, missing))
+                    return false;
                 const uint knownCaseHash = 0xBBC92100u; // FNV-1a of the canonical name KnownCase.
                 if (BinaryPrimitives.ReadUInt32LittleEndian(unionBytes) != knownCaseHash ||
                     LuminPackSerializer.Deserialize<UnionRoot, LuminPackUtf8VarIntOptions>(unionBytes) is not KnownCase { Number: 41 })

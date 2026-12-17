@@ -10,7 +10,7 @@ using Xunit;
 namespace LuminPackUnitTest;
 
 /// <summary>Checks field-bit equality independently of gaps, layout tags and user equality implementations.</summary>
-public class BinaryEqualsTest
+public partial class BinaryEqualsTest
 {
     /// <summary>Serializes equal fields with distinct source padding and distinguishes every real data byte.</summary>
     [Fact]
@@ -162,7 +162,7 @@ public class BinaryEqualsTest
         record[4] = 255;
         Assert.False(LuminPackSerializer.BinaryEquals<BinaryVariant[]>(record, record));
         Assert.Throws<NotSupportedException>(() => LuminPackSerializer.BinaryEquals<object>(empty, empty));
-        Assert.Throws<NotSupportedException>(() => LuminPackSerializer.BinaryEquals<BinaryTracked[]>(empty, empty));
+        Assert.True(LuminPackSerializer.BinaryEquals<BinaryTracked[]>(empty, empty));
     }
 
     /// <summary>Follows the two strides independently and resumes comparison at the next member.</summary>
@@ -390,13 +390,6 @@ public partial struct BinaryTextRecord
     [LuminPackOption(StringEncoding = LuminPackStringEncoding.UTF8, StringRecording = LuminPackStringRecording.VarInt)]
     public string? Utf8Variable;
     public BinaryPadded Value;
-}
-
-/// <summary>Reference identifiers require a different comparison contract.</summary>
-[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true)]
-public sealed partial class BinaryTracked
-{
-    [LuminPackOrder(0)] public int Id;
 }
 
 /// <summary>Single-model storage with internal and trailing gaps and a backing field.</summary>

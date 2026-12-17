@@ -78,6 +78,9 @@ internal static partial class Program
         var tracked = new Tracked { Value = 19 };
         tracked.Next = tracked;
         byte[] trackedBytes = LuminPackSerializer.Serialize(tracked);
+#if LUMINPACK_NEXT_WIRE
+        Check(LuminPackSerializer.BinaryEquals<Tracked>(trackedBytes, trackedBytes), "Tracked version comparison failed.");
+#endif
         var trackedCopy = global::LuminPackUnitTest.ConcreteReads.Read<Tracked>(trackedBytes, static (global::System.ReadOnlySpan<byte> concreteReadInput, ref Tracked concreteReadTarget) => LuminPackSerializer.Deserialize(concreteReadInput, ref concreteReadTarget));
         Check(ReferenceEquals(trackedCopy, trackedCopy.Next), "Tracked identity was lost.");
         byte[] privateBytes = LuminPackSerializer.Serialize(new PrivateModel(29));
@@ -146,6 +149,9 @@ internal static partial class Program
         Check(LuminPackSerializer.BinaryEquals<AotTagged[]>(foreign, local), "Tagged comparison included padding.");
         byte[] nested = [1, 0, 0, 0, .. foreign];
         Check(LuminPackSerializer.BinaryEquals<AotTagged[][]>(nested, [1, 0, 0, 0, .. local]), "Nested comparison lost its layout.");
+        Choice choice = new Selected { Value = 123 };
+        byte[] choiceBytes = LuminPackSerializer.Serialize(choice);
+        Check(LuminPackSerializer.BinaryEquals<Choice>(choiceBytes, choiceBytes), "Union comparison failed.");
         foreign[^1] ^= 1;
         Check(!LuminPackSerializer.BinaryEquals<AotTagged[]>(local, foreign), "Tagged comparison skipped a field byte.");
 #endif

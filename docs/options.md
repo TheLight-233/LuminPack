@@ -226,9 +226,15 @@ bool SameBatches(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right) =>
 | Arrays, including rectangular and jagged arrays, `List<T>`, `ImmutableArray<T>`, `Memory<T>`, `ReadOnlyMemory<T>`, `ArraySegment<T>` and `ReadOnlySequence<T>` | Dimensions, counts and elements match. A null collection differs from an empty one. |
 | `Dictionary<TKey,TValue>`, `HashSet<T>`, `LinkedList<T>`, `Stack<T>` and `Queue<T>` | Entries match in **serialized order**, including stored queue metadata. |
 | `Nullable<T>`, `KeyValuePair<TKey,TValue>`, tuples and `Lazy<T>` | The markers and stored components match. |
+| [Generated Unions](polymorphism.md), including C# `union` declarations | Both records select the same known case and its payloads match. Two nulls match. |
+| Recursive objects and [tracked references](versioning.md) | Child records match, including the position and ID of each back reference. Two distinct objects with equal fields differ from two references to the same object. |
+| [Version-tolerant records](versioning.md#binary-framing) | Both records use the same wire descriptors, string profile and scoped ordinals. The comparison follows each field's own boundaries on each side. |
+| [Compressed members](compression.md) | Supported `[LuminPackCompress]` array and list blocks are decoded into pooled scratch buffers. Padding in the decoded elements is ignored even when the compressed lengths differ. |
 
-Next follows up to eight levels of nested members and containers. Every type must have a known representation. Open generic calls, recursive contracts, Union, version-tolerant records, reference tracking, compressed members and custom formatters are outside this scope. A call without a generated comparison throws `NotSupportedException`.
+For example, `BinaryEquals<Node[]>(left, right)` can follow cycles when `Node` uses reference tracking. A recursive edge reuses the same generated method. The eight-level analysis limit applies to expanding new member and container shapes. Runtime recursion checks stack space.
 
-Only padding is skipped. Stored private or ignored fields copied by raw storage, nullable storage fields and the sign of floating-point zero all count. The comparison never calls user equality methods. Truncation, trailing bytes, inconsistent counts and unknown layout tags return `false`. The comparison does not validate field domains or decode text.
+Next compares revision 4 full tables and revision 5 short records. A newer model can compare two records from the same older schema when every incoming field still maps to a known member, including former names. Different tables, unknown members, invalid ordinals, revision 1 records and runtime-registered Union cases return `false`. Open generic calls, custom formatters and layouts that the generator cannot determine have no generated comparison and throw `NotSupportedException`. Decompress a whole-record envelope before calling this API.
+
+Stored private or ignored fields copied by raw storage, nullable storage fields and the sign of floating-point zero all count. The comparison never calls user equality methods. Truncation, trailing bytes, inconsistent counts and unknown layout tags return `false`. The comparison does not validate field domains or decode text.
 
 If the application keeps only a hash, hashing the original records can still include padding. Use a supported `Packed` contract throughout the data being hashed when designing a new format. Changing an existing layout can change persisted bytes.

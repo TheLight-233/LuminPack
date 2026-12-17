@@ -70,7 +70,7 @@ internal static class SerializerDocumentation
             Element(xml, method.Indent, "param", "left", "The first complete binary record.");
             Element(xml, method.Indent, "param", "right", "The second complete binary record.");
             Line(xml, method.Indent, "<returns>True for matching field bits and collection shape, false for differences or invalid framing.</returns>");
-            Line(xml, method.Indent, "<remarks>Call directly for supported fixed layouts, strings, positional records and collections using the declared binary profile. Encoded string bytes and entry order matter. Neither input is modified. Field domains are not validated.</remarks>");
+            Line(xml, method.Indent, "<remarks>Use the same declared binary profile. Generated Union cases, recursive members, reference identities, version tables and decoded compressed members participate in comparison. Encoded string bytes and entry order matter. Neither input is modified. Field domains are not validated.</remarks>");
             Line(xml, method.Indent, "<exception cref='global::System.NotSupportedException'>No comparison was generated for this call.</exception>");
             return;
         }
