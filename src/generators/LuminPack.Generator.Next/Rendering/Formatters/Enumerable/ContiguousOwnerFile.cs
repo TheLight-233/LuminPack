@@ -404,8 +404,12 @@ internal static class ContiguousOwnerFile
                     ReadReadOnlyStringPrefix(w);
                 w.Line("reader.ReadStrings<TLuminProfile>(items);");
             }
+            // Keep variable cases out of the loop body except for small switches calling separate class readers.
+            // Each arm has two calls (exact-type probe and payload read) within a sixteen-call expansion budget.
             else if (checkedUnion == null && freshUnion is { UnionReferenced: false } && fixedUnionReads != null &&
-                Array.Exists(fixedUnionReads, static read => read.SharedBlock.HasValue))
+                (Array.Exists(fixedUnionReads, static read => read.SharedBlock.HasValue) ||
+                 (freshUnion.TypeParameters.Length == 0 && freshUnion.UnionCases.Length is > 0 and <= 8 &&
+                  Array.TrueForAll(freshUnion.UnionCases, static item => item.OwnEntry && item.Model?.IsStruct == false))))
                 UnionEmitter.ReadListSlots(freshUnion, w, fixedUnionReads);
             else
             {

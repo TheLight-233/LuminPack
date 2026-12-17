@@ -95,7 +95,7 @@ internal static class UnionEmitter
         else if (constraints.Length != 0)
             w.Indented(() => w.Line(model.TypeConstraintText));
         w.Open();
-        ReusedElementRead(model, w, fixedReads, "value", "return;");
+        ReusedElementRead(model, w, fixedReads, listSlot: false);
         w.Close();
         w.Suppressed = false;
         w.Close();
@@ -368,16 +368,17 @@ internal static class UnionEmitter
     /// <summary>Reads the Union marker and dispatches the same case switch in either input scope.</summary>
     /// <param name="model">The normalized model for this contract.</param>
     /// <param name="w">The generated source writer.</param>
-    internal static void ReadSwitch(PayloadRenderModel model, CodeWriter w) => ReusedElementRead(model, w, PlanFixedReads(model, w), "value", "return;");
+    internal static void ReadSwitch(PayloadRenderModel model, CodeWriter w) => ReusedElementRead(model, w, PlanFixedReads(model, w), listSlot: false);
 
     /// <summary>Emits the root's complete checked case dispatch inside a loop that reads existing slots.</summary>
     /// <param name="model">The Union root whose read operation the loop calls.</param>
     /// <param name="w">The collection source writer.</param>
     /// <param name="fixedReads">The fixed case read plans.</param>
-    /// <param name="target">The writable element reference.</param>
-    /// <param name="exit">The statement that completes a decoded element.</param>
-    private static void ReusedElementRead(PayloadRenderModel model, CodeWriter w, BinaryEmitter.UnionCaseRead[] fixedReads, string target, string exit)
+    /// <param name="listSlot">Whether to publish into an existing list slot after each element.</param>
+    private static void ReusedElementRead(PayloadRenderModel model, CodeWriter w, BinaryEmitter.UnionCaseRead[] fixedReads, bool listSlot)
     {
+        string target = listSlot ? "slot" : "value";
+        string exit = listSlot ? "goto elementComplete;" : "return;";
         Reject(model, w);
         w.Line("uint tag = reader.Read<uint>();");
         w.Blank();
@@ -385,7 +386,7 @@ internal static class UnionEmitter
         blocks.Declare(model, w, reuse: true);
         w.Line("switch (tag)");
         w.Open();
-        ReadArms(model, w, fixedReads, blocks, true, "reader", target, exit);
+        ReadArms(model, w, fixedReads, blocks, true, "reader", target, exit, listSlot);
         w.Close();
         blocks.Emit(w, "reader", reuse: true, target, exit);
     }
@@ -399,8 +400,9 @@ internal static class UnionEmitter
     /// <param name="reader">The reader positioned at the input value.</param>
     /// <param name="target">The destination the cases publish.</param>
     /// <param name="exit">The statement that leaves a completed case.</param>
+    /// <param name="listSlot">Whether an unchanged class reference can skip a list write barrier.</param>
     private static void ReadArms(PayloadRenderModel model, CodeWriter w, BinaryEmitter.UnionCaseRead[] fixedReads,
-        SharedBlocks blocks, bool reuse, string reader, string target, string exit)
+        SharedBlocks blocks, bool reuse, string reader, string target, string exit, bool listSlot = false)
     {
         int instances = 0, cursors = 0;
         for (int member = 0; member < model.UnionCases.Length; member++)
@@ -424,7 +426,10 @@ internal static class UnionEmitter
                     : w.A("LuminPackSerializer") + ".DeserializeUnion" + (model.UniqueEntries ? "_" + item.Readable : string.Empty) +
                     (item.ReadGeneric ? "<" + Prefix(item) + Profile + ">" : item.Arguments.Length != 0 ? "<" + item.Arguments + ">" : string.Empty) +
                     "(ref " + reader + ", ref member" + Number(member) + ");");
-                w.Line(target + " = " + Assign(model, item, "member" + Number(member)) + ";");
+                string store = target + " = " + Assign(model, item, "member" + Number(member)) + ";";
+                w.Line(listSlot && !StructCase(item)
+                    ? "if (!global::System.Object.ReferenceEquals(" + target + ", member" + Number(member) + ")) " + store
+                    : store);
                 w.Line(exit);
                 w.Close();
                 w.Blank();
@@ -526,13 +531,22 @@ internal static class UnionEmitter
         w.Line(w.MethodImpl("NoInlining"));
         w.Line("static void ReadExistingItems(ref " + w.A("LuminPackReader") + " state, global::System.Span<" + model.GlobalName + "> slots)");
         w.Open();
-        w.Line("foreach (ref var slot in slots)");
-        w.Open();
+        // Start with one isolated reader. Each successful element publishes its state before the next tag.
         w.Line(w.A("LuminPackReader") + " reader = default;");
         w.Line("state.CopyTo(ref reader);");
-        ReusedElementRead(model, w, fixedReads, "slot", "goto elementComplete;");
+        w.Line("foreach (ref var slot in slots)");
+        w.Open();
+        ReusedElementRead(model, w, fixedReads, listSlot: true);
         w.Line("elementComplete:");
-        w.Line("reader.CopyTo(ref state);");
+        // A checked fixed block can only advance the cursor. Registered readers can replace the whole state.
+        if (fixedReads.All(static read => read.SharedBlock.HasValue))
+        {
+            if (model.Registration)
+                w.Line("if (tag == uint.MaxValue) reader.CopyTo(ref state);");
+            w.Line((model.Registration ? "else " : string.Empty) + "state.Cursor = ref reader.Cursor;");
+        }
+        else
+            w.Line("reader.CopyTo(ref state);");
         w.Close();
         w.Close();
     }

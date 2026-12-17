@@ -58,7 +58,7 @@ The generic owner is rendered by the family's own template with placeholder type
 
 Every root of a shared owner is `NoInlining`. One call into a collection keeps the caller's inline budget for the element calls inside its loop; an inlined collection root would copy the loop into each parent and leave the element calls uninlined. Strategy forwarders and payload record writes remain inlining candidates.
 
-For local binary Unions with checked fixed-case blocks, a reused list reads its slots in one outlined loop. Each element uses the Union root's case switch and publishes the reader cursor after the element succeeds. A dense dictionary with the default comparer can traverse matching keys and exact fixed-case objects in storage order. It checks the key and discriminator without consuming either, proves the destination field layout, and checks the full payload before copying it. The first mismatch resumes the existing slot refill at the same key.
+For local binary Unions with checked fixed-case blocks or a small set of class readers, a reused list reads its slots in one outlined loop. The loop initializes an isolated reader once and publishes each successful element before starting the next. When all known cases are checked fixed blocks, only the cursor changes. Registered readers still publish the full state. A dense dictionary with the default comparer can traverse matching keys and exact fixed-case objects in storage order. It checks the key and discriminator without consuming either, proves the destination field layout, and checks the full payload before copying it. The first mismatch resumes the existing slot refill at the same key.
 
 ## Importing referenced payloads
 

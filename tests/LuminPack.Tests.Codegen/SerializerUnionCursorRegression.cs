@@ -1,3 +1,6 @@
+extern alias ModelBasedAnalyzer;
+
+using NextGenerator = ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator;
 using System.Reflection;
 using LuminPack.SourceGenerator;
 using Microsoft.CodeAnalysis;
@@ -73,6 +76,7 @@ internal static class SerializerUnionCursorRegression
     /// <param name="references">Current platform and runtime references.</param>
     internal static void Run(MetadataReference[] references)
     {
+        VerifyNextCollectionDispatch(references);
         VerifyCollectionDispatch(references);
         var modern = Compilation(references, "Full", allowUnsafe: true, modern: true);
         var modernDriver = Driver(modern: true).RunGeneratorsAndUpdateCompilation(modern, out var modernOutput, out _);
@@ -169,6 +173,83 @@ internal static class SerializerUnionCursorRegression
         Require(!safe.GetRunResult().Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error), "Unsafe-disabled cursor generation failed.");
         Execute(safeOutput);
         Console.WriteLine("Passed fixed Union cursor signatures, internal XML policy, large fixed growth, exact case dispatch on both targets, wide/generic fallback, automatic retention, unsafe-disabled output and retained/fresh volatility, widening and profile edits.");
+    }
+
+    /// <summary>Runs the Next list kernels with existing exact and mismatched elements.</summary>
+    /// <param name="references">Platform and runtime compilation references.</param>
+    private static void VerifyNextCollectionDispatch(MetadataReference[] references)
+    {
+        const string source = """
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            using LuminPack;
+            using LuminPack.Attribute;
+            [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
+            [LuminPackable, LuminPackUnion(0, typeof(Label)), LuminPackUnion(1, typeof(Note))]
+            public abstract partial class TextRoot { public string Text; }
+            [LuminPackable] public sealed partial class Label : TextRoot { public int Id; }
+            [LuminPackable] public sealed partial class Note : TextRoot { public string Detail; }
+            [LuminPackable, LuminPackUnion(1, typeof(Point)), LuminPackUnion(2, typeof(Vector))]
+            public partial interface IShape { }
+            [LuminPackable] public sealed partial class Point : IShape { public int X, Y; }
+            [LuminPackable] public sealed partial class Vector : IShape { public int X, Y; }
+            public static class Entry
+            {
+                public static void Check()
+                {
+                    CheckFixedSlots();
+                    CheckTextSlots();
+                }
+
+                private static void CheckTextSlots()
+                {
+                    var label = new Label { Text = "old" };
+                    var items = new List<TextRoot> { label, new Label(), new Note() };
+                    byte[] bytes = LuminPackSerializer.Serialize(new List<TextRoot>
+                    {
+                        new Label { Text = "new", Id = 21 }, new Note { Text = "second", Detail = "tail" }, null
+                    });
+                    LuminPackSerializer.Deserialize(bytes, ref items);
+                    if (!ReferenceEquals(items[0], label) || label.Text != "new" || label.Id != 21 ||
+                        items[1] is not Note { Text: "second", Detail: "tail" } || items[2] != null)
+                        throw new Exception("A variable Union slot lost its seed, replacement or null.");
+                }
+
+                private static void CheckFixedSlots()
+                {
+                    var first = new Point();
+                    var second = new Point();
+                    var items = new List<IShape> { first, second };
+                    byte[] bytes = LuminPackSerializer.Serialize(new List<IShape> { new Point { X = 4 }, new Vector { Y = 8 } });
+                    bool failed = false;
+                    try { LuminPackSerializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref items); }
+                    catch (Exception) { failed = true; }
+                    if (!failed || !ReferenceEquals(items[0], first) || first.X != 4 || !ReferenceEquals(items[1], second))
+                        throw new Exception("A truncated Union list lost its successful prefix or published an incomplete replacement.");
+                    LuminPackSerializer.Deserialize(bytes, ref items);
+                    if (!ReferenceEquals(items[0], first) || items[1] is not Vector { Y: 8 })
+                        throw new Exception("The fixed Union list lost its exact case or failed to replace a mismatched slot.");
+                }
+            }
+            """;
+        var parse = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: ["NET8_0_OR_GREATER", "NET10_0_OR_GREATER"])
+            .WithFeatures([new KeyValuePair<string, string>("InterceptorsNamespaces", "LuminPack")]);
+        foreach (string mode in new[] { "Full", "Minimal" })
+        {
+            var input = TestCompilation.Create("NextUnionCollections_" + mode,
+                [CSharpSyntaxTree.ParseText(source.Replace("MODE", mode), parse, "Entry.cs")], references,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true, optimizationLevel: OptimizationLevel.Release));
+            var driver = CSharpGeneratorDriver.Create([new NextGenerator().AsSourceGenerator()], parseOptions: parse)
+                .RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
+            Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
+            string generated = Generated(driver);
+            Require(generated.Contains("ReadExistingItems(", StringComparison.Ordinal) &&
+                generated.Contains("state.Cursor = ref reader.Cursor;", StringComparison.Ordinal),
+                "A reused fixed Union list must publish its checked cursor after each successful slot.");
+            Execute(output);
+        }
+        Console.WriteLine("Passed Next fixed and variable Union list reuse and truncated reads.");
     }
 
     /// <summary>Compiles modern fixed Union collections and verifies ordered per-element wire and round trips.</summary>
