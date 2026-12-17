@@ -792,7 +792,8 @@ internal static partial class NextPipeline
                     new RootEntry(ReadableTypeName.Of(GeneratedNames.PayloadKey(model.Identity.GlobalName)), profile, true, true,
                         limit: policy.Input == InputPolicy.Untrusted ? policy.Limits.Input : null,
                         jsonReadProfile: policy.JsonInput.Equals(policy.Strings) ? null : ProfileNames.Type(policy.JsonInput),
-                        genericUnion: model is UnionModel && model.Identity.IsGeneric, measured: measured)));
+                        genericUnion: model is UnionModel && model.Identity.IsGeneric, measured: measured,
+                        textRecord: !generic && rendered != null && BinaryEmitter.CanReserveTextObject(rendered) ? rendered : null)));
             }
         var measures = new List<string>();
         foreach (var source in shared)

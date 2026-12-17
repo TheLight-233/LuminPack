@@ -45,6 +45,7 @@ internal static class SerializerBinaryEntryShapeRegression
             [LuminPackable] public class TextBase { public string Name; }
             [LuminPackable] public sealed class TextLeaf : TextBase { public int Rank; public string Detail; }
             [LuminPackable] public sealed class TextSlot { public int X, Y, Z; public string Name; public bool Valid; }
+            [LuminPackable] public sealed class KeywordText { public int @class, @event; public string @string; public long cursor; public string value; }
             [LuminPackable] public sealed class ScopedTextLeaf : TextBase
             {
                 [LuminPackOption(StringEncoding = LuminPackStringEncoding.UTF8)] public string Detail;
@@ -831,6 +832,25 @@ internal static class SerializerBinaryEntryShapeRegression
                 private static void CheckTextRoots(LuminBufferWriter buffer)
                 {
                     Span<byte> scratch = new byte[256];
+                    foreach (string text in new[] { null, "", "small", "\u6F22\u5B57", new string('q', 16384) })
+                    {
+                        var row = new KeywordText { @class = 4, @event = -9, @string = text, cursor = 17, value = "last" };
+                        var expected = LuminPackSerializer.Serialize(row);
+                        LuminPackSerializer.Serialize(row, buffer);
+                        LuminPackSerializer.Serialize(row, buffer);
+                        if (!buffer.GetSpan().SequenceEqual(expected.Concat(expected).ToArray()))
+                            throw new Exception("Retained text fields changed bytes during an initial write or append.");
+                        buffer.ResetWrittenCount();
+                        var encoded = LuminPackSerializer.Serialize<KeywordText, LuminPackUtf8TokenOptions>(row);
+                        LuminPackSerializer.Serialize<KeywordText, LuminPackUtf8TokenOptions>(row, buffer);
+                        if (!buffer.GetSpan().SequenceEqual(encoded))
+                            throw new Exception("Retained text fields ignored an explicit encoding.");
+                        buffer.ResetWrittenCount();
+                    }
+                    LuminPackSerializer.Serialize((KeywordText)null, buffer);
+                    if (!buffer.GetSpan().SequenceEqual(new byte[] { 255 }))
+                        throw new Exception("A null text record did not preserve the object marker.");
+                    buffer.ResetWrittenCount();
                     foreach (var text in new string[] { null, "", "short-\u00E9", new string('s', 32), new string('\u5B57', 32) })
                     {
                         var sequential = new LuminPackWriter(ref scratch);
@@ -972,6 +992,9 @@ internal static class SerializerBinaryEntryShapeRegression
             throw new InvalidOperationException("A native nullable root copied the wrapper before writing its payload.");
         var packedNullable = Retained("PackedNullableCell");
         var boundedNullable = Retained("BoundedNullableCell");
+        if (!Retained("TextLeaf").Contains("TryWriteText", StringComparison.Ordinal) ||
+            Retained("ScopedTextLeaf").Contains("TryWriteText", StringComparison.Ordinal))
+            throw new InvalidOperationException("Retained text selection did not respect the field profile.");
         if (!Retained("BoundedTree").Contains("WriteBoundedNullableRoot", StringComparison.Ordinal) ||
             Retained("PropertyTree").Contains("WriteBoundedNullableRoot", StringComparison.Ordinal))
             throw new InvalidOperationException("The nested record window did not respect the field boundary.");

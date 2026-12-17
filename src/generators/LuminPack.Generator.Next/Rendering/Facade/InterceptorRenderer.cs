@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using LuminPack.SourceGenerator.Next.Diagnostics;
 using LuminPack.SourceGenerator.Next.Model;
+using LuminPack.SourceGenerator.Next.Rendering.Emitters;
 using LuminPack.SourceGenerator.Next.Rendering.Formatters;
 using LuminPack.SourceGenerator.Next.Pipeline;
 
@@ -50,6 +51,9 @@ internal sealed class RootEntry
     /// <summary>Whether the payload's own roots publish its exact record measure.</summary>
     internal readonly bool Measured;
 
+    /// <summary>The direct fields of a positional text record eligible for a retained write.</summary>
+    internal readonly PayloadRenderModel? TextRecord;
+
     /// <summary>Whether a framework root reads under the assembly's frozen input policy.</summary>
     internal readonly bool CheckedFrameworkRead;
 
@@ -69,13 +73,15 @@ internal sealed class RootEntry
     /// <param name="measured">Whether the root has an exact record measurement.</param>
     /// <param name="checkedFrameworkRead">Whether the framework binary read has a checked entry.</param>
     /// <param name="reuseNullableRectangle">Whether the standalone span read can reuse fixed nullable storage.</param>
+    /// <param name="textRecord">The eligible field layout for a retained text record.</param>
     internal RootEntry(string readable, string declaredProfile, bool binary, bool json, string? owner = null, int? limit = null,
         string? jsonReadProfile = null, string? rootName = null, string rootArguments = "", bool genericUnion = false, bool measured = false,
-        bool checkedFrameworkRead = false, bool reuseNullableRectangle = false)
+        bool checkedFrameworkRead = false, bool reuseNullableRectangle = false, PayloadRenderModel? textRecord = null)
     {
         CheckedFrameworkRead = checkedFrameworkRead;
         _reuseNullableRectangle = reuseNullableRectangle;
         Measured = measured;
+        TextRecord = textRecord;
         GenericUnion = genericUnion;
         RootName = rootName ?? readable;
         RootArguments = rootArguments;
@@ -285,7 +291,12 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
         if (api == SerializerApi.SerializeBuffer && profile != RootEntry.DefaultProfile &&
             bodyKey.Shape.Kind is EntryKind.RootString or EntryKind.RootUri or EntryKind.RootCulture or EntryKind.LazyString)
             bodyKey = (api, EntryShape.Pooled, false);
-        if (!documentBodies.TryGetValue(bodyKey, out string? body))
+        // A retained text body names this type's fields. The shared template key only knows the entry shape.
+        string? body;
+        if (api == SerializerApi.SerializeBuffer && profile == RootEntry.DefaultProfile &&
+            bodyKey.Shape.RetainedDirect && bodyKey.Shape.NullObject && root.TextRecord != null)
+            body = DocumentBody(api, bodyKey.Shape, measured, requireCompleteBinaryInput, root.TextRecord);
+        else if (!documentBodies.TryGetValue(bodyKey, out body))
         {
             body = DocumentBody(bodyKey.Api, bodyKey.Shape, bodyKey.Measured, requireCompleteBinaryInput);
             documentBodies.Add(bodyKey, body);
@@ -502,8 +513,10 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
     /// <param name="shape">The payload's specialized binary entry form.</param>
     /// <param name="measured">Whether the root publishes its record measure.</param>
     /// <param name="requireCompleteBinaryInput">Whether binary document reads returning a value must consume all input.</param>
+    /// <param name="textRecord">The field layout for a retained text write, when eligible.</param>
     /// <returns>The interceptor body template.</returns>
-    private static string DocumentBody(SerializerApi api, EntryShape shape, bool measured, bool requireCompleteBinaryInput)
+    private static string DocumentBody(SerializerApi api, EntryShape shape, bool measured, bool requireCompleteBinaryInput,
+        PayloadRenderModel? textRecord = null)
     {
         string binaryRead = BinarySpanRead;
         if (api is SerializerApi.DeserializeSpan or SerializerApi.DeserializeSpanRef or SerializerApi.DeserializeStream or SerializerApi.DeserializeStreamValue)
@@ -524,7 +537,7 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
         {
             SerializerApi.SerializeArray => AllocatingWrite(shape, measured),
             SerializerApi.SerializeBufferWriter => BinaryBufferWriter,
-            SerializerApi.SerializeBuffer => RetainedWrite(shape),
+            SerializerApi.SerializeBuffer => RetainedWrite(shape, textRecord),
             SerializerApi.SerializeStream => StreamWrite,
             SerializerApi.DeserializeSpan => ReturnValue(binaryRead, "buffer", requireComplete: requireCompleteBinaryInput),
             SerializerApi.DeserializeSpanRef => binaryRead,
@@ -595,8 +608,10 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
 
     /// <summary>Indents a template when it moves into a local function or try block.</summary>
     /// <param name="body">The original template statements.</param>
-    /// <returns>The statements with one extra level of indentation.</returns>
-    private static string Indent(string body) => "    " + body.TrimEnd('\n').Replace("\n", "\n    ") + "\n";
+    /// <param name="padding">The indentation to add before each line.</param>
+    /// <returns>The indented statements.</returns>
+    private static string Indent(string body, string padding = "    ") =>
+        padding + body.TrimEnd('\n').Replace("\n", "\n" + padding) + "\n";
 
     /// <summary>Selects the established allocating binary write for one closed payload shape.</summary>
     /// <param name="shape">The normalized entry form.</param>
@@ -747,13 +762,16 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
 
     /// <summary>Uses the existing retained window for state-free fixed records and bounded text roots.</summary>
     /// <param name="shape">The analyzed root contract.</param>
+    /// <param name="textRecord">The direct text fields whose bounds and stores share the same snapshots.</param>
     /// <returns>The complete retained writer entry with its outlined original path.</returns>
-    private static string RetainedWrite(EntryShape shape)
+    private static string RetainedWrite(EntryShape shape, PayloadRenderModel? textRecord)
     {
         if (!shape.RetainedDirect)
             return BinaryBufferWrite;
         string hot;
-        if (shape.Kind == EntryKind.RawBag)
+        if (textRecord != null)
+            hot = Indent(BinaryEmitter.RetainedTextObject(textRecord), "                ");
+        else if (shape.Kind == EntryKind.RawBag)
             hot = "                if (global::LuminPack.Code.LuminPackCollectionAccess.TryWriteRetainedBag(writerBuffer, value)) return;\n";
         else if (shape.Kind is EntryKind.RootString or EntryKind.RootUri or EntryKind.RootCulture or EntryKind.LazyString)
         {
