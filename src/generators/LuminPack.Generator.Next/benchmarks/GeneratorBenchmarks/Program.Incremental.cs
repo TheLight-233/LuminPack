@@ -87,10 +87,80 @@ internal static partial class Program
             models.Replace("[LuminPackable] public sealed class Other { public string Name; }", string.Empty), parse, "Models.cs")),
             "removed declaration");
         CheckRun(original.WithOptions(options.WithAllowUnsafe(false)), "unsafe setting");
+        var unused = original.ReplaceSyntaxTree(callTree, CSharpSyntaxTree.ParseText(
+            calls.Replace("LuminPackSerializer.BinaryEquals<Snapshot[]>(a, b)", "a == b"), parse, "Calls.cs"));
+        CheckRun(unused, "removed last comparison");
+        NoComparison();
+        CheckRun(unused.WithOptions(options.WithOutputKind(OutputKind.DynamicallyLinkedLibrary)), "library without comparison");
+        NoComparison();
+        const string shadow = """
+            public static class Noise
+            {
+                public static bool BinaryEquals<T>(byte[] a, byte[] b) => a == b;
+                public static bool Test(byte[] bytes) => BinaryEquals<Snapshot>(bytes, bytes);
+            }
+            """;
+        CheckRun(unused.ReplaceSyntaxTree(noiseTree, CSharpSyntaxTree.ParseText(shadow, parse, "Noise.cs")),
+            "unrelated comparison name");
+        NoComparison();
+        const string comparisonOnly = """
+            using S = LuminPack.LuminPackSerializer;
+            using static LuminPack.LuminPackSerializer;
+            public static class Consumer
+            {
+                public static void Main() { }
+                public static bool Check(byte[] a, byte[] b) =>
+                    S.BinaryEquals<Item>(a, b) && BinaryEquals<Item>(b, a);
+            }
+            """;
+        CheckRun(original.ReplaceSyntaxTree(callTree, CSharpSyntaxTree.ParseText(comparisonOnly, parse, "Calls.cs")),
+            "aliased comparison only");
+        string comparisonSource = string.Join("\n", Sources(retained).Values);
+        RequireIncremental(comparisonSource.Contains("public static bool BinaryEquals<T>") &&
+            comparisonSource.Contains("bool CompareBinary0(") && !comparisonSource.Contains("bool CompareBinary1(") &&
+            !comparisonSource.Contains("RootWrite(") && !comparisonSource.Contains("RootRead("),
+            "Repeated calls must share a comparison and retain no serialization bodies.");
+        const string referencesOnly = """
+            using S = LuminPack.LuminPackSerializer;
+            public static class Consumer
+            {
+                public static void Main() { }
+                public const string Name = nameof(S.BinaryEquals);
+                public static bool Check<T>(byte[] a, byte[] b) => S.BinaryEquals<T>(a, b);
+            }
+            """;
+        CheckRun(original.ReplaceSyntaxTree(callTree, CSharpSyntaxTree.ParseText(referencesOnly, parse, "Calls.cs")),
+            "name and open comparison");
+        string openSource = string.Join("\n", Sources(retained).Values);
+        RequireIncremental(openSource.Contains("public static bool BinaryEquals<T>") && !openSource.Contains("TryBinaryEquals") &&
+            !openSource.Contains("CompareBinary") && !openSource.Contains("BinaryFields"),
+            "An open reference needs only the public declaration.");
+        const string methodGroup = """
+            using S = LuminPack.LuminPackSerializer;
+            public static class Consumer
+            {
+                public static void Main() { }
+                public delegate bool Match(System.ReadOnlySpan<byte> a, System.ReadOnlySpan<byte> b);
+                public static Match Get() => S.BinaryEquals<Snapshot>;
+            }
+            """;
+        CheckRun(original.ReplaceSyntaxTree(callTree, CSharpSyntaxTree.ParseText(methodGroup, parse, "Calls.cs")),
+            "closed comparison method group");
+        string delegateSource = string.Join("\n", Sources(retained).Values);
+        RequireIncremental(delegateSource.Contains("TryBinaryEquals") && delegateSource.Contains("bool CompareBinary0("),
+            "A closed method group needs its non-intercepted comparison.");
         CheckRun(original, "restored input");
         VerifyFormatterDependencies(original, modelTree, models, parse);
-        Console.WriteLine("Next incremental contracts: 14 retained/fresh compilations and formatter dependency checks passed.");
+        Console.WriteLine("Next incremental contracts: 20 retained/fresh compilations and formatter dependency checks passed.");
         return 0;
+
+        void NoComparison()
+        {
+            foreach (var source in Sources(retained))
+                RequireIncremental(!source.Key.Contains("BinaryEquals") && !source.Value.Contains("BinaryEquals") &&
+                    !source.Value.Contains("CompareBinary") && !source.Value.Contains("BinaryFields") &&
+                    !source.Value.Contains("LuminBinaryComparison"), "Unused comparison code in " + source.Key);
+        }
 
         void CheckRun(CSharpCompilation input, string scenario)
         {

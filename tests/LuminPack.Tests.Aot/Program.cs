@@ -144,6 +144,8 @@ internal static partial class Program
         byte[] local = LuminPackSerializer.Serialize(converted);
         foreign[6] ^= 0xFF;
         Check(LuminPackSerializer.BinaryEquals<AotTagged[]>(foreign, local), "Tagged comparison included padding.");
+        byte[] nested = [1, 0, 0, 0, .. foreign];
+        Check(LuminPackSerializer.BinaryEquals<AotTagged[][]>(nested, [1, 0, 0, 0, .. local]), "Nested comparison lost its layout.");
         foreign[^1] ^= 1;
         Check(!LuminPackSerializer.BinaryEquals<AotTagged[]>(local, foreign), "Tagged comparison skipped a field byte.");
 #endif

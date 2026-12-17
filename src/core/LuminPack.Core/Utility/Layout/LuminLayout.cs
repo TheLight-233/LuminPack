@@ -209,6 +209,23 @@ internal sealed class LuminLayout
         => false;
 #endif
 
+    /// <summary>Consumes two possibly different strides without reading into the next member.</summary>
+    /// <param name="left">The remaining source record.</param>
+    /// <param name="right">The remaining destination record.</param>
+    /// <param name="count">The number of elements in the block.</param>
+    /// <returns>Whether both complete field sequences were present and equal.</returns>
+    internal bool ConsumeFields(ref ReadOnlySpan<byte> left, ref ReadOnlySpan<byte> right, int count)
+    {
+        long a = (long)count * _sourceStride;
+        long b = (long)count * _destinationStride;
+        if (count < 0 || a > left.Length || b > right.Length ||
+            !FieldsEqual(left.Slice(0, (int)a), right.Slice(0, (int)b), count))
+            return false;
+        left = left.Slice((int)a);
+        right = right.Slice((int)b);
+        return true;
+    }
+
     /// <summary>Compares complete blocks in field order, skipping the gaps in each layout.</summary>
     /// <param name="left">The source-layout payload without framing.</param>
     /// <param name="right">The destination-layout payload without framing.</param>

@@ -67,7 +67,7 @@ internal static class NextCompatibilityRegression
                     throw new InvalidOperationException(name + ": " + string.Join(Environment.NewLine, emitted.Diagnostics));
                 byte[] image = pe.ToArray(), symbols = pdb.ToArray();
                 var rewritten = StaticCallAssembly.Rewrite(image, symbols, paths);
-                if (rewrite ? rewritten is not { Calls: 8, Pdb.Length: > 0 } : rewritten != null)
+                if (rewrite ? rewritten is not { Calls: 9, Pdb.Length: > 0 } : rewritten != null)
                     throw new InvalidOperationException(name + ": unexpected static rewrite.");
                 if (rewrite && language == LanguageVersion.CSharp9)
                     VerifyEmbeddedSymbols(output, paths, name);
@@ -97,7 +97,7 @@ internal static class NextCompatibilityRegression
             throw new InvalidOperationException(name + ": " + string.Join(Environment.NewLine, emitted.Diagnostics));
         byte[] image = emittedImage.ToArray();
         var rewritten = StaticCallAssembly.Rewrite(image, Array.Empty<byte>(), paths);
-        if (rewritten is not { Calls: 8, Pdb.Length: 0 })
+        if (rewritten is not { Calls: 9, Pdb.Length: 0 })
             throw new InvalidOperationException(name + ": unexpected rewrite result for embedded symbols.");
 
         var before = SourceMapping(image);
@@ -154,6 +154,9 @@ internal static class NextCompatibilityRegression
         public struct ComparisonOnly { public byte Kind; public int Id; }
 
         [LuminPackable]
+        public sealed class ComparisonRecord { public string Label; public ComparisonOnly Value; }
+
+        [LuminPackable]
         public sealed class Payload
         {
             public long Wide;
@@ -184,6 +187,13 @@ internal static class NextCompatibilityRegression
                 byte[] second = new byte[8];
                 second[1] = 42;
                 if (!LuminPackSerializer.BinaryEquals<ComparisonOnly>(first, second))
+                    return false;
+                byte[] container = new byte[13];
+                container[0] = 2;
+                container[1] = container[2] = container[3] = container[4] = 255;
+                byte[] differentPadding = (byte[])container.Clone();
+                differentPadding[6] = 1;
+                if (!LuminPackSerializer.BinaryEquals<ComparisonRecord>(container, differentPadding))
                     return false;
                 second[4] = 1;
                 if (LuminPackSerializer.BinaryEquals<ComparisonOnly>(first, second))

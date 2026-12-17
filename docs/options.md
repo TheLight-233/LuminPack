@@ -212,9 +212,23 @@ byte[] second = LuminPackSerializer.Serialize(after);
 bool unchanged = LuminPackSerializer.BinaryEquals<Sample[]>(first, second);
 ```
 
-- Call Next directly with a closed type such as `Sample`, `Sample[]` or `List<Sample>`. The inputs are two complete, uncompressed binary records using the same contract. The type tells the generator where fields are. Arbitrary bytes alone cannot identify padding.
-- Supported shapes are modeled fixed-width unmanaged values and their one-dimensional array and list blocks, including supported fixed-width nullable blocks. A missing comparison throws `NotSupportedException`. Open generic calls, arbitrary object graphs, custom codecs and unproven layouts are outside this contract.
-- Native copies require matching host layouts. Tagged blocks can use different known layout tags and strides. Packed fields compare in wire order. Element order matters, and a null collection differs from an empty one.
-- Only padding is skipped. All stored field bits count, including private or ignored fields copied by raw storage, nullable storage fields and the sign of floating-point zero. The comparison does not call user equality methods. Truncated records, extra bytes, mismatched counts and invalid layout tags return `false`. Field domains are not validated.
+Use a direct call with the exact closed type and two complete, uncompressed records written under the same declared binary profile. Next generates the [comparison on demand](generation-modes.md#operation-selection). For example, when the root is a dictionary of arrays, pass the dictionary type so the comparison can follow each string key and each array's layout.
+
+```csharp
+bool SameBatches(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right) =>
+    LuminPackSerializer.BinaryEquals<Dictionary<string, Sample[]>>(left, right);
+```
+
+| Supported contracts | What counts as equal |
+| --- | --- |
+| Fixed-width unmanaged values and their supported nullable forms | All stored field bits match. `Native` requires identical host layouts. `Tagged` blocks can have different known layout tags and strides. `Packed` uses wire order. |
+| Strings, ordinary positional classes and managed structs | Encoded strings and members match in wire order. UTF-8 and UTF-16 support length, VarInt and token framing. |
+| Arrays, including rectangular and jagged arrays, `List<T>`, `ImmutableArray<T>`, `Memory<T>`, `ReadOnlyMemory<T>`, `ArraySegment<T>` and `ReadOnlySequence<T>` | Dimensions, counts and elements match. A null collection differs from an empty one. |
+| `Dictionary<TKey,TValue>`, `HashSet<T>`, `LinkedList<T>`, `Stack<T>` and `Queue<T>` | Entries match in **serialized order**, including stored queue metadata. |
+| `Nullable<T>`, `KeyValuePair<TKey,TValue>`, tuples and `Lazy<T>` | The markers and stored components match. |
+
+Next follows up to eight levels of nested members and containers. Every type must have a known representation. Open generic calls, recursive contracts, Union, version-tolerant records, reference tracking, compressed members and custom formatters are outside this scope. A call without a generated comparison throws `NotSupportedException`.
+
+Only padding is skipped. Stored private or ignored fields copied by raw storage, nullable storage fields and the sign of floating-point zero all count. The comparison never calls user equality methods. Truncation, trailing bytes, inconsistent counts and unknown layout tags return `false`. The comparison does not validate field domains or decode text.
 
 If the application keeps only a hash, hashing the original records can still include padding. Use a supported `Packed` contract throughout the data being hashed when designing a new format. Changing an existing layout can change persisted bytes.

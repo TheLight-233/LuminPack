@@ -77,7 +77,7 @@ internal static partial class Program
             RequireIncremental(original.Values.All(static source => !source.Contains("class LuminEntry_", StringComparison.Ordinal)),
                 "An interceptor regenerated a concrete convenience overload container.");
         }
-        foreach (string facade in new[] { SerializerFacadeSource.Binary, SerializerFacadeSource.Json })
+        foreach (string facade in new[] { SerializerFacadeSource.Binary, SerializerFacadeSource.Json, SerializerFacadeSource.Comparison })
             RequireIncremental(Tokens(facade, parse) == Tokens(SerializerDocumentation.Facade(facade, typeSummary: true), parse),
                 "Generic facade XML changed executable tokens.");
         Console.WriteLine($"Next XML contracts: {apis} public APIs checked across three documentation modes with unchanged executable tokens.");
@@ -125,6 +125,7 @@ internal static partial class Program
         [LuminPackable] public sealed partial class KnownDoc : RootDoc { public int Number; }
         public static class DocEntry
         {
+            public static bool Equal(byte[] a, byte[] b) => LuminPackSerializer.BinaryEquals<Documented>(a, b);
             public static byte[] WriteArray(Documented[] value) => LuminPackSerializer.Serialize(value);
             public static byte[] WriteGeneric(GenericDoc<int> value) => LuminPackSerializer.Serialize(value);
             public static byte[] WriteVersion(VersionedDoc value) => LuminPackSerializer.Serialize(value);

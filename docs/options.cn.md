@@ -212,9 +212,23 @@ byte[] second = LuminPackSerializer.Serialize(after);
 bool unchanged = LuminPackSerializer.BinaryEquals<Sample[]>(first, second);
 ```
 
-- 使用 Next，直接调用并指定封闭类型，例如 `Sample`、`Sample[]` 或 `List<Sample>`。两份输入都应是相同契约下完整、未压缩的二进制记录。生成器需要类型信息才能定位字段，单凭字节无法判断哪些位置是 padding。
-- 支持可建模的定宽非托管值及其一维数组和列表，也支持能按定宽块存储的可空元素集合。没有生成比较代码时会抛出 `NotSupportedException`。开放泛型调用、任意对象图、自定义编码和无法确定的布局不在支持范围内。
-- 原生复制要求双方的本机布局一致。带标签的 `Tagged` 块可以使用不同的已知标签和步幅。`Packed` 按编码顺序比较。集合元素的顺序有意义，`null` 和空集合也有区别。
-- 只跳过 padding。原始复制带入的私有字段、被忽略的字段、可空类型的存储字段，以及浮点数零的符号位都参与比较，不调用用户定义的相等方法。记录截断、尾部多出字节、元素数量不一致或布局标签无效时返回 `false`。此 API 不校验字段取值是否合法。
+直接调用时，指定序列化使用的完整闭合类型，并传入两份按同一声明配置写出的、未经压缩的完整记录。Next 会[按需生成比较代码](generation-modes.cn.md#操作选择)。例如，比较按名称分组的采样数据时，传入整个字典类型，生成器才能定位每个字符串键和每个数组中的字段。
+
+```csharp
+bool SameBatches(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right) =>
+    LuminPackSerializer.BinaryEquals<Dictionary<string, Sample[]>>(left, right);
+```
+
+| 支持的类型 | 相等条件 |
+| --- | --- |
+| 可确定布局的定宽非托管值及其可空形式 | 所有字段的位模式相同。`Native` 要求双方本机布局一致。`Tagged` 块可以使用不同的已知布局标签和步幅。`Packed` 按写入顺序比较。 |
+| 字符串、按位置写入的普通类和含引用的结构体 | 字符串的编码字节和各成员按写入顺序相同。UTF-8 和 UTF-16 均支持定长前缀、VarInt 前缀和终止符。 |
+| 数组（含矩形数组和交错数组）、`List<T>`、`ImmutableArray<T>`、`Memory<T>`、`ReadOnlyMemory<T>`、`ArraySegment<T>` 和 `ReadOnlySequence<T>` | 各维长度、元素数量和对应元素相同。`null` 与空集合不同。 |
+| `Dictionary<TKey,TValue>`、`HashSet<T>`、`LinkedList<T>`、`Stack<T>` 和 `Queue<T>` | 按**序列化顺序**逐项相同。队列写入的头尾位置和大小也参与比较。 |
+| `Nullable<T>`、`KeyValuePair<TKey,TValue>`、元组和 `Lazy<T>` | 标记和写入的各个部分相同。 |
+
+Next 最多向下分析八层嵌套成员和容器，需要能确定每一层的写入格式。暂不支持开放泛型调用、递归类型、Union、版本容错、引用跟踪、压缩成员和自定义格式化器。缺少对应的比较实现时，调用会抛出 `NotSupportedException`。
+
+比较时只跳过 padding。原始复制带入的私有字段、被忽略的字段、可空类型的存储字段，以及浮点数零的符号位都参与比较。比较过程不会调用用户定义的相等方法。记录截断、尾部多出字节、元素数量不一致或布局标签无效时返回 `false`。此 API 不校验字段取值是否合法，也不解码文本。
 
 如果业务只保留哈希值，直接对原始结果做哈希仍可能包含 padding。设计新格式时，可以为参与哈希的数据统一选择受支持的 `Packed` 契约。修改已有布局可能改变持久化字节。

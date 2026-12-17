@@ -107,14 +107,14 @@ internal static partial class InterceptorRenderer
     /// <summary>Renders only the intercepted signatures and their required document boundaries.</summary>
     /// <param name="calls">The bound facade calls.</param>
     /// <param name="comparisons">The independently retained binary comparisons.</param>
-    /// <param name="roots">The published roots keyed by payload spelling.</param>
+    /// <param name="roots">The published roots keyed by payload spelling, omitted for comparison-only output.</param>
     /// <param name="il">Whether the installed IL postprocessor binds the calls.</param>
     /// <param name="requireCompleteBinaryInput">Whether binary document reads returning a value must consume all input.</param>
     /// <param name="strategies">Existing formatter operations, or null when the runtime lacks the contracts.</param>
     /// <param name="sources">Receives shared document operations and their concrete formatter bindings.</param>
     /// <returns>The interceptor source, or an empty string when no root binds.</returns>
     internal static string Render(IReadOnlyList<SerializerCallModel> calls, IReadOnlyList<BinaryComparison> comparisons,
-        RootCatalog roots, bool il, bool requireCompleteBinaryInput,
+        RootCatalog? roots, bool il, bool requireCompleteBinaryInput,
         DocumentStrategies? strategies, List<GeneratedSource> sources)
     {
         var writer = new StringBuilder();
@@ -128,7 +128,7 @@ internal static partial class InterceptorRenderer
             .ThenBy(group => group.Key.ExactArrayBufferWriter))
         {
             SerializerCallModel call = group.First();
-            if (roots.Find(call) is not { } root || (call.Json ? !root.Json : !root.Binary))
+            if (roots?.Find(call) is not { } root || (call.Json ? !root.Json : !root.Binary))
                 continue;
             if (index == 0)
                 writer.Append(Header).Append(il ? StaticCall : InterceptsLocation).Append(FacadeOpen);

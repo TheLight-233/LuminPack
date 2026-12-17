@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using LuminPack.SourceGenerator.Next.Model;
 using LuminPack.SourceGenerator.Next.Pipeline;
 using LuminPack.SourceGenerator.Next.Rendering.Emitters;
+using LuminPack.SourceGenerator.Next.Rendering.Facade;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -36,7 +37,48 @@ internal static class SerializerCallAnalysis
     /// <returns>Whether the node is an invocation of a facade method name.</returns>
     internal static bool IsCandidate(SyntaxNode node) => node is InvocationExpressionSyntax invocation &&
         InvocationName(invocation) is "Serialize" or "Deserialize" or "SerializeJson" or "DeserializeJson" or
-            "SerializeAsync" or "DeserializeAsync" or "BinaryEquals";
+            "SerializeAsync" or "DeserializeAsync";
+
+    /// <summary>Binds comparison references without adding a permanent method to every consumer's facade.</summary>
+    /// <param name="compilation">The consumer compilation with the fixed serializer declarations.</param>
+    /// <param name="names">Potential calls, method groups or name references.</param>
+    /// <param name="token">Cancels semantic analysis.</param>
+    /// <returns>One fact per bound use. A use without a proven shape needs only the throwing facade.</returns>
+    internal static ImmutableArray<CallFact> AnalyzeComparisons(Compilation compilation,
+        ImmutableArray<SimpleNameSyntax> names, CancellationToken token)
+    {
+        if (names.IsEmpty)
+            return ImmutableArray<CallFact>.Empty;
+        var declaration = CSharpSyntaxTree.ParseText(SerializerFacadeSource.Comparison,
+            (CSharpParseOptions)names[0].SyntaxTree.Options, cancellationToken: token);
+        var view = compilation.AddSyntaxTrees(declaration);
+        var options = GeneratorOptionsFactory.From(compilation);
+        var results = ImmutableArray.CreateBuilder<CallFact>();
+        foreach (SimpleNameSyntax name in names)
+        {
+            var model = BindingSemanticModel.For(view, name.SyntaxTree);
+            ExpressionSyntax expression = name.Parent is MemberAccessExpressionSyntax access && access.Name == name ? access : name;
+            var call = expression.Parent as InvocationExpressionSyntax;
+            var method = model.GetSymbolInfo(call != null && call.Expression == expression ? call : expression, token).Symbol as IMethodSymbol;
+            if (method == null)
+            {
+                if (model.GetMemberGroup(expression, token).OfType<IMethodSymbol>().Any(OwnsDeclaration))
+                    results.Add(default);
+                continue;
+            }
+            if (!OwnsDeclaration(method))
+                continue;
+            ITypeSymbol type = method.TypeArguments[0];
+            string? site = !options.Interceptors || call == null || call.Expression != expression ? null :
+                options.IlRewrite ? StaticCallKey.Attribute(method, -1) : Location(model, call, token);
+            results.Add(new CallFact(null, GeneratedOperations.None, IsClosed(type) && Accessible(type)
+                ? TypeModelFactory.Comparison(type, view, site ?? string.Empty) : null));
+        }
+        return results.ToImmutable();
+
+        bool OwnsDeclaration(IMethodSymbol method) => method.DeclaringSyntaxReferences.Length == 1 &&
+            method.DeclaringSyntaxReferences[0].SyntaxTree == declaration;
+    }
 
     /// <summary>Extracts the called name before semantic binding.</summary>
     /// <param name="invocation">The candidate call.</param>
@@ -58,15 +100,9 @@ internal static class SerializerCallAnalysis
     {
         GeneratorOptions options = GeneratorOptionsFactory.From(compilation);
         bool intercept = options.Interceptors && (LocationMethod != null || options.IlRewrite);
-        if (candidates.IsEmpty)
-            return ImmutableArray<CallFact>.Empty;
-        if (!intercept && options.RegisterMode == RegisterMode.Disabled && OperationUsageAnalysis.Fixed(compilation) == GeneratedOperations.All &&
+        if (candidates.IsEmpty || !intercept && options.RegisterMode == RegisterMode.Disabled && OperationUsageAnalysis.Fixed(compilation) == GeneratedOperations.All &&
             TypeModelFactory.MarkedTypes(compilation).Count == 0)
-        {
-            candidates = candidates.Where(static call => InvocationName(call) == "BinaryEquals").ToImmutableArray();
-            if (candidates.IsEmpty)
-                return ImmutableArray<CallFact>.Empty;
-        }
+            return ImmutableArray<CallFact>.Empty;
         var facts = Bindings.GetValue(compilation, static item => new BindingFacts(item));
         var trees = new Dictionary<SyntaxTree, List<int>>();
         for (int index = 0; index < candidates.Length; index++)
@@ -129,14 +165,6 @@ internal static class SerializerCallAnalysis
             return new CallFact(null, OperationUsageAnalysis.Unbound(semanticModel, invocation, method, cancellationToken));
 
         ITypeSymbol payload = method.TypeArguments[0];
-        if (method.Name == "BinaryEquals")
-        {
-            if (!IsClosed(payload) || !Accessible(payload) || method.Arity != 1 ||
-                method.Parameters.Length != 2 || method.Parameters.Any(parameter => Shape(parameter.Type) != "ReadOnlySpan<byte>"))
-                return default;
-            string? site = !intercept ? null : il ? StaticCallKey.Attribute(method, -1) : Location(semanticModel, invocation, cancellationToken);
-            return new CallFact(null, GeneratedOperations.None, TypeModelFactory.Comparison(payload, semanticModel.Compilation, site ?? string.Empty));
-        }
         SerializerApi? api = facts.Apis.GetOrAdd(method.OriginalDefinition, Classify);
         if (api == null || facts.Payloads.GetOrAdd(payload, facts.Create).Value is not { } binding)
             return new CallFact(null, OperationUsageAnalysis.Unbound(semanticModel, invocation, method, cancellationToken));

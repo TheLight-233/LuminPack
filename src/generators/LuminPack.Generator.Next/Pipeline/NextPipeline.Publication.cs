@@ -196,14 +196,16 @@ internal static partial class NextPipeline
                 var sources = NextPipeline.Render(_payloads, formatters, _options, _policy, snapshot, plan, out var checkedFrameworkReads);
                 bool register = _options.RegisterMode != RegisterMode.Disabled;
                 bool intercept = (_options.Interceptors && !_calls.IsEmpty) || !_comparisons.IsEmpty;
-                var sharedRoots = register || intercept ? snapshot.SharedInputs.PublishedRoots : null;
+                var sharedRoots = register || intercept && !_calls.IsEmpty ? snapshot.SharedInputs.PublishedRoots : null;
                 if (register)
                     AddFormatterRegistration(sources, _payloads, _calls, formatters, sharedRoots!, plan, _options, _policy, checkedFrameworkReads);
                 // Compiler interception needs the host's location API; the IL rewriter binds the same entries after compilation.
                 if (intercept)
                 {
-                    string interceptors = InterceptorRenderer.Render(_calls, _comparisons, Catalog(_payloads, formatters, sharedRoots!,
-                        snapshot.SharedSources, _policy, checkedFrameworkReads), _options.IlRewrite, _options.RequireCompleteBinaryInput, snapshot.DocumentStrategies, sources);
+                    var rootsCatalog = _calls.IsEmpty ? null : Catalog(_payloads, formatters, sharedRoots!,
+                        snapshot.SharedSources, _policy, checkedFrameworkReads);
+                    string interceptors = InterceptorRenderer.Render(_calls, _comparisons, rootsCatalog, _options.IlRewrite,
+                        _options.RequireCompleteBinaryInput, snapshot.DocumentStrategies, sources);
                     if (interceptors.Length != 0)
                         sources.Add(new GeneratedSource("LuminPackGen.Interceptors.g.cs", interceptors, GenerationKind.Binary));
                 }

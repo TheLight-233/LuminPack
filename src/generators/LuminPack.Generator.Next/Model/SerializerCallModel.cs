@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 namespace LuminPack.SourceGenerator.Next.Model;
 
@@ -367,36 +368,78 @@ internal enum ComparisonStorage
 {
     Packed,
     Native,
-    Tagged
+    Tagged,
+    Text,
+    Sequence,
+    Queue,
+    Record,
+    ValueRecord,
+    Compound
 }
 
-/// <summary>A comparison uses only the storage facts of its element, independently of formatter retention.</summary>
+/// <summary>Comparison-only wire facts, shared by equal subtrees regardless of their declaring member.</summary>
+internal sealed class ComparisonShape : IEquatable<ComparisonShape>
+{
+    internal readonly ComparisonStorage Storage;
+    internal readonly FormatterStorageModel? Layout;
+    internal readonly ComparisonShape[] Children;
+    internal readonly StringProfile? Strings;
+    internal readonly int Header;
+
+    /// <summary>The simple complete-block helper, when no nested cursor is necessary.</summary>
+    internal ComparisonShape? DirectBlock => Layout != null ? this :
+        Storage == ComparisonStorage.Sequence && Header == 1 && Children.Length == 1 && Children[0].Layout != null
+            ? Children[0] : null;
+
+    /// <summary>Captures a block, a string or an ordered group of child records.</summary>
+    /// <param name="storage">Wire operation.</param>
+    /// <param name="layout">Only present for fixed-width storage.</param>
+    /// <param name="header">The array rank or expected non-null object marker.</param>
+    /// <param name="children">Child operations in wire order.</param>
+    /// <param name="strings">The encoding and framing for a string.</param>
+    internal ComparisonShape(ComparisonStorage storage, FormatterStorageModel? layout = null, int header = 0,
+        ComparisonShape[]? children = null, StringProfile? strings = null)
+    {
+        Storage = storage;
+        Layout = layout;
+        Header = header;
+        Children = children ?? Array.Empty<ComparisonShape>();
+        Strings = strings;
+    }
+
+    /// <inheritdoc/>
+    public bool Equals(ComparisonShape? other) => ReferenceEquals(this, other) || other != null &&
+        Storage == other.Storage && Header == other.Header && Equals(Layout, other.Layout) &&
+        Equals(Strings, other.Strings) && Children.SequenceEqual(other.Children);
+
+    /// <inheritdoc/>
+    public override bool Equals(object? obj) => Equals(obj as ComparisonShape);
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => (int)Storage ^ Header ^ (Layout?.GetHashCode() ?? 0) ^ (Strings?.GetHashCode() ?? 0);
+}
+
+/// <summary>A closed comparison that does not retain either serialization operation.</summary>
 internal sealed class BinaryComparison : IEquatable<BinaryComparison>
 {
     internal readonly string Payload;
-    internal readonly bool Collection;
-    internal readonly ComparisonStorage Storage;
-    internal readonly FormatterStorageModel Layout;
+    internal readonly ComparisonShape Shape;
     internal readonly string Location;
 
-    /// <summary>Captures a closed comparison and its static call site.</summary>
-    /// <param name="payload">The full record type including its container.</param>
-    /// <param name="collection">Whether a count precedes the payload.</param>
-    /// <param name="storage">The representation selected for this use of the element.</param>
-    /// <param name="layout">The physical field layout or packed width.</param>
+    /// <summary>Captures a comparison and its static call site.</summary>
+    /// <param name="payload">The complete serialized type.</param>
+    /// <param name="shape">The proven wire operation tree.</param>
     /// <param name="location">The compiler or IL attribute, empty for fallback.</param>
-    internal BinaryComparison(string payload, bool collection, ComparisonStorage storage, FormatterStorageModel layout, string location)
+    internal BinaryComparison(string payload, ComparisonShape shape, string location)
     {
         Payload = payload;
-        Collection = collection;
-        Storage = storage;
-        Layout = layout;
+        Shape = shape;
         Location = location;
     }
 
     /// <inheritdoc/>
-    public bool Equals(BinaryComparison? other) => other != null && Payload == other.Payload && Collection == other.Collection &&
-        Storage == other.Storage && Layout.Equals(other.Layout) && Location == other.Location;
+    public bool Equals(BinaryComparison? other) => other != null && Payload == other.Payload &&
+        Shape.Equals(other.Shape) && Location == other.Location;
 
     /// <inheritdoc/>
     public override bool Equals(object? obj) => Equals(obj as BinaryComparison);

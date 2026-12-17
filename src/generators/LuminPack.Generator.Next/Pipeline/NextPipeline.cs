@@ -52,11 +52,32 @@ internal static partial class NextPipeline
             .WithTrackingName("LuminPack.Next.DerivedPayloadModels")
             .Collect().WithComparer(FactArrayComparer<ModeledPayload>.Instance);
         var facts = context.CompilationProvider.Select(static (compilation, _) => new ProjectFacts(compilation));
+        var comparisons = context.SyntaxProvider.CreateSyntaxProvider(
+                static (node, _) => node is SimpleNameSyntax { Identifier.ValueText: "BinaryEquals" } && ConsumerTree(node.SyntaxTree),
+                static (syntax, _) => (SimpleNameSyntax)syntax.Node)
+            .Collect().Combine(context.CompilationProvider)
+            .Select(static (input, token) => SerializerCallAnalysis.AnalyzeComparisons(input.Right, input.Left, token))
+            .WithComparer(FactArrayComparer<CallFact>.Instance);
+        context.RegisterSourceOutput(comparisons.Select(static (items, _) =>
+        {
+            if (items.IsEmpty)
+                return null;
+            foreach (var fact in items)
+                if (fact.Comparison is { Location.Length: 0 })
+                    return SerializerFacadeSource.ComparisonWithFallback;
+            return SerializerFacadeSource.Comparison;
+        }), static (production, source) =>
+        {
+            if (source != null)
+                production.AddSource(PublicationHint(GenerationKind.Binary, "LuminPackGen.BinaryEquals.g.cs"),
+                    SerializerDocumentation.Facade(source, typeSummary: false));
+        });
         var calls = context.SyntaxProvider.CreateSyntaxProvider(
             static (node, _) => SerializerCallAnalysis.IsCandidate(node) && ConsumerTree(node.SyntaxTree),
             static (syntax, _) => (InvocationExpressionSyntax)syntax.Node)
             .Collect().Combine(context.CompilationProvider)
             .Select(static (input, token) => SerializerCallAnalysis.Analyze(input.Right, input.Left, token))
+            .Combine(comparisons).Select(static (pair, _) => pair.Right.IsEmpty ? pair.Left : pair.Left.AddRange(pair.Right))
             .WithComparer(FactArrayComparer<CallFact>.Instance)
             .WithTrackingName("LuminPack.Next.CollectedCalls");
         // Generated extensions, state calls, registrations and facade method groups keep their operations for every payload.

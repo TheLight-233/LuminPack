@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using LuminPack.Code;
+using LuminPack.Option;
 
 namespace LuminPack.Utility;
 
@@ -18,8 +19,9 @@ public static class LuminBinaryComparison
     /// <returns>Whether framing and all field bytes match.</returns>
     public static bool Packed(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right, int width, bool collection)
     {
-        int count = collection ? ReadCount(ref left, ref right) : 1;
-        return count >= 0 && left.Length == (long)count * width && left.SequenceEqual(right);
+        var cursor = new Cursor(left, right);
+        int count = collection ? cursor.Count() : 1;
+        return cursor.Packed(width, count) && cursor.Complete;
     }
 
     /// <summary>Compares headerless elements using the actual field positions of the local runtime.</summary>
@@ -32,8 +34,9 @@ public static class LuminBinaryComparison
     public static bool Native<T, TLayout>(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right, bool collection)
         where TLayout : struct, ILuminPortableLayout
     {
-        int count = collection ? ReadCount(ref left, ref right) : 1;
-        return count >= 0 && Local<T, TLayout>.Layout.FieldsEqual(left, right, count);
+        var cursor = new Cursor(left, right);
+        int count = collection ? cursor.Count() : 1;
+        return cursor.Native<T, TLayout>(count) && cursor.Complete;
     }
 
     /// <summary>Compares modeled blocks under their respective tags, implicit for a single model.</summary>
@@ -44,33 +47,192 @@ public static class LuminBinaryComparison
     public static bool Tagged<TLayout>(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right)
         where TLayout : struct, ILuminStorageLayout
     {
-        int count = ReadCount(ref left, ref right);
-        if (count <= 0)
-            return count == 0 && left.IsEmpty && right.IsEmpty;
-        int models = default(TLayout).ModelCount;
-        // A single-model nullable block still uses the canonical model on an unmodeled host.
-        if (models == 1)
-            return TaggedLayouts<TLayout>.Pairs[0].FieldsEqual(left, right, count);
-        if (left.IsEmpty || right.IsEmpty || left[0] == 0 || left[0] > models || right[0] == 0 || right[0] > models)
-            return false;
-        int a = left[0] - 1, b = right[0] - 1;
-        return TaggedLayouts<TLayout>.Pairs[a * models + b].FieldsEqual(left.Slice(1), right.Slice(1), count);
+        var cursor = new Cursor(left, right);
+        int count = cursor.Count();
+        return cursor.Tagged<TLayout>(count) && cursor.Complete;
     }
 
-    /// <summary>Checks both collection headers before treating a matching null pair as zero elements.</summary>
-    /// <param name="left">The first record, advanced past its header on success.</param>
-    /// <param name="right">The second record, advanced past its header on success.</param>
-    /// <returns>The common payload count, or a negative value for mismatched or malformed headers.</returns>
-    private static int ReadCount(ref ReadOnlySpan<byte> left, ref ReadOnlySpan<byte> right)
+    /// <summary>Advances two bounded records independently, using only generated field and framing information.</summary>
+    public ref struct Cursor
     {
-        if (left.Length < sizeof(int) || right.Length < sizeof(int))
-            return -1;
-        int count = BinaryPrimitives.ReadInt32LittleEndian(left);
-        if (count < LuminPackCode.NullCollection || count != BinaryPrimitives.ReadInt32LittleEndian(right))
-            return -1;
-        left = left.Slice(sizeof(int));
-        right = right.Slice(sizeof(int));
-        return count == LuminPackCode.NullCollection ? 0 : count;
+        private ReadOnlySpan<byte> _left;
+        private ReadOnlySpan<byte> _right;
+
+        /// <summary>Starts a read-only comparison of complete binary records.</summary>
+        /// <param name="left">The first record.</param>
+        /// <param name="right">The second record.</param>
+        public Cursor(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right)
+        {
+            _left = left;
+            _right = right;
+        }
+
+        /// <summary>Whether the comparison consumed exactly both records.</summary>
+        public bool Complete => _left.IsEmpty && _right.IsEmpty;
+
+        /// <summary>Compares a contiguous field or packed block and consumes its exact width.</summary>
+        /// <param name="width">Bytes per value.</param>
+        /// <param name="count">Number of values.</param>
+        /// <returns>Whether the complete bytes match.</returns>
+        public bool Packed(int width, int count = 1)
+        {
+            long length = (long)width * count;
+            if (width < 0 || count < 0 || length > _left.Length || length > _right.Length ||
+                !_left.Slice(0, (int)length).SequenceEqual(_right.Slice(0, (int)length)))
+                return false;
+            Advance((int)length);
+            return true;
+        }
+
+        /// <summary>Consumes local native storage without comparing padding.</summary>
+        /// <typeparam name="T">The native element type.</typeparam>
+        /// <typeparam name="TLayout">Its field description.</typeparam>
+        /// <param name="count">Number of elements.</param>
+        /// <returns>Whether the fields match.</returns>
+        public bool Native<T, TLayout>(int count) where TLayout : struct, ILuminPortableLayout =>
+            count >= 0 && Local<T, TLayout>.Layout.ConsumeFields(ref _left, ref _right, count);
+
+        /// <summary>Consumes a contiguous block under the layout recorded on each side.</summary>
+        /// <typeparam name="TLayout">The generated layout models.</typeparam>
+        /// <param name="count">Number of elements.</param>
+        /// <returns>Whether both tags and the corresponding fields match the contract.</returns>
+        public bool Tagged<TLayout>(int count) where TLayout : struct, ILuminStorageLayout
+        {
+            if (count <= 0)
+                return count == 0;
+            int models = default(TLayout).ModelCount;
+            int pair = 0;
+            if (models != 1)
+            {
+                if (_left.IsEmpty || _right.IsEmpty || _left[0] == 0 || _left[0] > models || _right[0] == 0 || _right[0] > models)
+                    return false;
+                pair = (_left[0] - 1) * models + _right[0] - 1;
+                Advance(1);
+            }
+            return TaggedLayouts<TLayout>.Pairs[pair].ConsumeFields(ref _left, ref _right, count);
+        }
+
+        /// <summary>Checks a positional member count or nullable marker.</summary>
+        /// <param name="expected">Marker for a present value.</param>
+        /// <returns>One for present, zero for a null pair, or minus one for invalid or unequal markers.</returns>
+        public int Header(int expected)
+        {
+            if (_left.IsEmpty || _right.IsEmpty || _left[0] != _right[0])
+                return -1;
+            int marker = _left[0];
+            Advance(1);
+            return marker == LuminPackCode.NullObject ? 0 : marker == expected ? 1 : -1;
+        }
+
+        /// <summary>Checks count framing and, for rectangular arrays, every dimension and their product.</summary>
+        /// <param name="rank">One for ordinary collections, otherwise the array rank.</param>
+        /// <returns>The common count, zero for matching nulls, or minus one on failure.</returns>
+        public int Count(int rank = 1)
+        {
+            long product = 1;
+            if (rank > 1)
+            {
+                int present = Header(0);
+                if (present != 1)
+                    return present;
+                for (int i = 0; i < rank; i++)
+                {
+                    int dimension = ReadInt();
+                    if (dimension < 0 || (product *= dimension) > int.MaxValue)
+                        return -1;
+                }
+            }
+            int count = ReadInt();
+            if (rank == 1 && count == LuminPackCode.NullCollection)
+                return 0;
+            return count < 0 || rank > 1 && count != product ? -1 : count;
+        }
+
+        /// <summary>Checks the count and the three stored ring-buffer words of a nonempty queue.</summary>
+        /// <returns>The matching count, or minus one for unequal or invalid framing.</returns>
+        public int QueueCount()
+        {
+            int count = Count();
+            if (count <= 0)
+                return count;
+            return ReadInt() >= 0 && ReadInt() >= 0 && ReadInt() == count ? count : -1;
+        }
+
+        /// <summary>Compares encoded string bytes, including framing, without constructing a string.</summary>
+        /// <param name="encoding">The declared encoding.</param>
+        /// <param name="recording">The declared length or terminator format.</param>
+        /// <returns>Whether the frame is complete and matches byte for byte.</returns>
+        public bool Text(LuminPackStringEncoding encoding, LuminPackStringRecording recording)
+        {
+            bool utf8 = encoding == LuminPackStringEncoding.UTF8;
+            if (recording == LuminPackStringRecording.Token)
+            {
+                if (utf8)
+                {
+                    int end = _left.IndexOf((byte)0);
+                    return end >= 0 && Packed(end + 1);
+                }
+                for (int i = 0; i <= _left.Length - 2; i += 2)
+                    if ((_left[i] | _left[i + 1]) == 0)
+                        return Packed(i + 2);
+                return false;
+            }
+            bool variable = recording == LuminPackStringRecording.VarInt;
+            int header = variable ? ReadVariableHeader() : ReadInt();
+            if (header < -1)
+                return false;
+            if (!utf8)
+                return header == -1 || Packed(StringSerializer.Utf16RecordPayload(header));
+            int chars = variable ? ReadVariableHeader() : ReadInt();
+            if (header == -1)
+                return chars == -1;
+            if (chars < (variable ? 0 : -1) || chars > header || header != 0 && chars == 0)
+                return false;
+            return Packed(header);
+        }
+
+        /// <summary>Consumes an equal pair of little-endian integers.</summary>
+        /// <returns>The value, or an invalid negative length for missing or different bytes.</returns>
+        private int ReadInt()
+        {
+            if (_left.Length < 4 || _right.Length < 4)
+                return -2;
+            int value = BinaryPrimitives.ReadInt32LittleEndian(_left);
+            if (value != BinaryPrimitives.ReadInt32LittleEndian(_right))
+                return -2;
+            Advance(4);
+            return value;
+        }
+
+        /// <summary>Reads equal canonical base-128 lengths with the string codec's null bias.</summary>
+        /// <returns>The unbiased header or an invalid negative length.</returns>
+        private int ReadVariableHeader()
+        {
+            uint value = 0;
+            for (int i = 0; i < 5 && i < _left.Length && i < _right.Length; i++)
+            {
+                byte part = _left[i];
+                if (part != _right[i] || i == 4 && part > 8)
+                    return -2;
+                value |= (uint)(part & 127) << (7 * i);
+                if (part < 128)
+                {
+                    if (i != 0 && part == 0 || value > 0x80000000u)
+                        return -2;
+                    Advance(i + 1);
+                    return unchecked((int)(value - 1));
+                }
+            }
+            return -2;
+        }
+
+        /// <summary>Advances equal validated frame lengths.</summary>
+        /// <param name="length">The checked byte count.</param>
+        private void Advance(int length)
+        {
+            _left = _left.Slice(length);
+            _right = _right.Slice(length);
+        }
     }
 
     /// <summary>Caches field runs for one verified local stride.</summary>
