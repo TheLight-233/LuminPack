@@ -49,6 +49,18 @@ public sealed class UnionRegistrationBoundaryTest
         Assert.Equal(91, Assert.IsType<RegistrationAuditCase>(copy[14]).Number);
         Assert.Equal(mapBytes, LuminPackSerializer.Serialize(copy));
 
+        var externalFirst = new Dictionary<int, RegistrationAuditRoot?> { [1] = external, [2] = last };
+        byte[] firstBytes = LuminPackSerializer.Serialize(externalFirst);
+        Assert.Equal(sizeof(int) + 2 * sizeof(int) + 9 + 8, firstBytes.Length);
+        LuminPackSerializer.Deserialize(firstBytes, ref copy);
+        Assert.Equal(314, Assert.IsType<ExternalCase>(copy![1]).Number);
+        Assert.Equal(91, Assert.IsType<RegistrationAuditCase>(copy[2]).Number);
+
+        // Removing an already written key leaves a hole without necessarily incrementing the dictionary version.
+        external.OnWrite = () => map.Remove(11);
+        Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.Serialize(map));
+        external.OnWrite = null;
+
         RegistrationAuditRoot value = external;
         byte[] single = LuminPackSerializer.Serialize(value);
         value = first;
@@ -59,6 +71,7 @@ public sealed class UnionRegistrationBoundaryTest
     private sealed class ExternalCase : RegistrationAuditRoot
     {
         internal int Number;
+        internal Action? OnWrite;
     }
 
     /// <summary>Writes the narrow registration tag and a fixed payload after the registration sentinel.</summary>
@@ -66,6 +79,7 @@ public sealed class UnionRegistrationBoundaryTest
     /// <param name="value">The registered case.</param>
     private static void WriteExternal(ref LuminPackWriter writer, ref RegistrationAuditRoot value)
     {
+        ((ExternalCase)value).OnWrite?.Invoke();
         writer.EnsureAdditionalCapacity(1 + sizeof(int));
         writer.WriteUnionHeader(101);
         writer.Write(((ExternalCase)value).Number);

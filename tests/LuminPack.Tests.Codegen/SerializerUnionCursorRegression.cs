@@ -236,6 +236,18 @@ internal static class SerializerUnionCursorRegression
                 private static void CheckDictionaryWindow()
                 {
                     IShape first = new Point { X = 7 }, second = new Vector { Y = 11 };
+                    Dictionary<long, IShape> missing = null;
+                    var sparse = new Dictionary<long, IShape>();
+                    if (!LuminPackSerializer.Serialize(missing).SequenceEqual(BitConverter.GetBytes(-1)) ||
+                        !LuminPackSerializer.Serialize(sparse).SequenceEqual(BitConverter.GetBytes(0)))
+                        throw new Exception("The fixed Union dictionary lost its null or empty header.");
+                    sparse.Add(1, first);
+                    sparse.Add(2, null);
+                    sparse.Add(3, second);
+                    sparse.Remove(2);
+                    var dense = new Dictionary<long, IShape> { [1] = first, [3] = second };
+                    if (!LuminPackSerializer.Serialize(sparse).SequenceEqual(LuminPackSerializer.Serialize(dense)))
+                        throw new Exception("The sparse Union dictionary wrote a removed entry or changed traversal order.");
                     var many = Enumerable.Range(0, 4096).ToDictionary(i => (long)i, i => i % 3 == 0 ? null : i % 3 == 1 ? first : second);
                     using var buffer = new LuminPack.Utility.LuminBufferWriter(true);
                     LuminPackSerializer.Serialize(in many, buffer);
@@ -262,8 +274,9 @@ internal static class SerializerUnionCursorRegression
             Require(generated.Contains("ReadExistingItems(", StringComparison.Ordinal) &&
                 generated.Contains("state.Cursor = ref reader.Cursor;", StringComparison.Ordinal),
                 "A reused fixed Union list must publish its checked cursor after each successful slot.");
-            Require(generated.Contains("operationState.RecordRoom() >= (long)count *", StringComparison.Ordinal),
-                "A dense fixed Union dictionary must prove room for the complete traversal.");
+            Require(generated.Contains("writer.RecordRoom() >= 4L + (long)count *", StringComparison.Ordinal) &&
+                generated.Contains("WriteRemaining(ref writer, ref cursor, ref entryRef,", StringComparison.Ordinal),
+                "A dense fixed Union dictionary must bound the header and all pairs before deferring the remaining entries.");
             Execute(output);
         }
         Console.WriteLine("Passed Next fixed and variable Union list reuse, truncated reads and dense dictionary windows.");

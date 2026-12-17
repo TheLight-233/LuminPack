@@ -441,22 +441,92 @@ internal sealed partial class PairedDictionaryContext
         }
     }
 
-    /// <summary>Emits the original dense write of a nonnull concrete dictionary: its entries are walked in storage order and any
-    /// mutation during the write, including a removal that leaves a free entry, is rejected afterwards.</summary>
-    /// <remarks>A 32-bit process or a dictionary whose storage count differs from its count writes through the sparse
-    /// enumeration fallback. Other families keep the counted enumeration.</remarks>
+    private bool UsesDenseView => _set.Options.DenseDictionaryView && Source == "value" &&
+        Dictionary.StartsWith("global::System.Collections.Generic.Dictionary<", StringComparison.Ordinal);
+
+    private bool RawKey => _contract != null && _contract.Arguments[0] is { Raw: true, Payload: null } && Key != "bool";
+
+    private bool BoundedKey => RawKey && Key != Value && _contract!.Arguments[1] is { Raw: false } &&
+        Value != "string" && Supports("BinaryRawPairs");
+
+    /// <summary>Emits a complete fixed Union write with only the entry and output cursors in the hot loop.</summary>
+    /// <returns>Whether the concrete dictionary owns its root write, including null and fallback handling.</returns>
+    internal bool TryWriteFixedUnionDictionary()
+    {
+        if (!UsesDenseView || !BoundedKey || _checkedUnion != null || UnionValue is not { } root || !UnionEmitter.HasFixedWriters(root))
+            return false;
+
+        const string marshal = "global::LuminPack.Code.LuminPackMarshal";
+        const string writer = "global::LuminPack.Core.LuminPackWriter";
+        string view = marshal + ".DictionaryView<" + Key + ", " + Value + ">";
+        W.Line("int count = input is null ? 0 : input.Count;");
+        W.Line("if (count == 0 || !" + marshal + ".TryGetDenseDictionaryView(input, out var dictionaryView) || dictionaryView._count != count)");
+        W.Open();
+        W.Line("WriteOther(ref writer, input, count);");
+        W.Line("return;");
+        W.Close();
+        W.Line("int version = dictionaryView._version;");
+        W.Line("ref var entryRef = ref " + marshal + ".GetNotNullArrayReference(dictionaryView._entries!);");
+        W.Line("ref byte cursor = ref writer.Cursor;");
+        W.Line("int remaining = count;");
+        UnionEmitter.WriteDictionaryWindow(root, W, Key);
+        W.Line("if (remaining != 0)");
+        W.Open();
+        W.Line("WriteRemaining(ref writer, ref cursor, ref entryRef, count - remaining, count, dictionaryView, version);");
+        W.Line("return;");
+        W.Close();
+        CheckDenseVersion();
+        W.Line("writer.CommitRecords(ref cursor);");
+        W.Blank();
+
+        // Keep the full operation state off the fixed loop's stack. Only these paths can grow or invoke user code.
+        W.Line(W.MethodImpl("NoInlining"));
+        W.Line("static void WriteRemaining(scoped ref " + writer + " writer, ref byte cursor, ref " + view +
+            ".Entry entryRef, int index, int count, " + view + " dictionaryView, int version)");
+        W.Open();
+        W.Line(writer + " operationState = default;");
+        W.Line("writer.CopyTo(ref operationState);");
+        W.Line("if (" + Memory + ".AreSame(ref cursor, ref writer.Cursor))");
+        W.Indented(() => W.Line("operationState.WriteCollectionHeader(count);"));
+        W.Line("else");
+        W.Indented(() => W.Line("operationState.CommitRecords(ref cursor);"));
+        WriteDenseEntries();
+        W.Line("operationState.CheckBuffer();");
+        W.Line("operationState.CopyTo(ref writer);");
+        W.Close();
+        W.Blank();
+
+        W.Line(W.MethodImpl("NoInlining"));
+        W.Line("static void WriteOther(scoped ref " + writer + " writer, " + Dictionary + " input, int count)");
+        W.Open();
+        W.Line(writer + " operationState = default;");
+        W.Line("writer.CopyTo(ref operationState);");
+        W.Line("if (input is null)");
+        W.Open();
+        W.Line("operationState.EnsureAdditionalCapacity(4);");
+        W.Line("operationState.WriteNullCollectionHeader();");
+        W.Close();
+        W.Line("else");
+        W.Open();
+        W.Line("operationState.WriteCollectionHeader(count);");
+        W.Line("if (count != 0) WriteSparseDictionary(ref operationState, input);");
+        W.Line("operationState.CheckBuffer();");
+        W.Close();
+        W.Line("operationState.CopyTo(ref writer);");
+        W.Close();
+        WriteDenseHelpers();
+        return true;
+    }
+
+    /// <summary>Emits a concrete dictionary traversal in storage order, falling back to enumeration for sparse or unsupported storage.</summary>
     internal void DenseWrite()
     {
-        if (!_set.Options.DenseDictionaryView || !Dictionary.StartsWith("global::System.Collections.Generic.Dictionary<", StringComparison.Ordinal) ||
-            Source != "value")
+        if (!UsesDenseView)
         {
             CountedWrite();
             return;
         }
-        bool rawKey = _contract != null && _contract.Arguments[0] is { Raw: true, Payload: null } && Key != "bool";
-        bool boundedKey = rawKey && Key != Value && _contract!.Arguments[1] is { Raw: false } && Value != "string" && Supports("BinaryRawPairs");
-        string width = Memory + ".SizeOf<" + Key + ">()";
-        string marshal = "global::LuminPack.Code.LuminPackMarshal";
+        const string marshal = "global::LuminPack.Code.LuminPackMarshal";
         W.Line("int count = value.Count;");
         W.Line("operationState.WriteCollectionHeader(count);");
         W.Line("if (count != 0)");
@@ -468,17 +538,22 @@ internal sealed partial class PairedDictionaryContext
         W.Line("int version = dictionaryView._version;");
         W.Line("ref var entryRef = ref " + marshal + ".GetNotNullArrayReference(dictionaryView._entries!);");
         W.Line("int index = 0;");
-        bool prefix = boundedKey && _checkedUnion == null && UnionValue is { } root &&
-            UnionEmitter.WriteDictionaryWindow(root, W, Key);
-        if (prefix)
-        {
-            W.Line("if (index < count)");
-            W.Open();
-        }
+        WriteDenseEntries();
+        W.Close();
+        W.Close();
+        W.Line("operationState.CheckBuffer();");
+        WriteDenseHelpers();
+    }
+
+    /// <summary>Continues from the first unwritten key, including the value that requires registration dispatch.</summary>
+    private void WriteDenseEntries()
+    {
+        const string marshal = "global::LuminPack.Code.LuminPackMarshal";
+        string width = Memory + ".SizeOf<" + Key + ">()";
         W.Line("do");
         W.Open();
         W.Line("ref var entry = ref entryRef;");
-        if (boundedKey)
+        if (BoundedKey)
         {
             W.Line(Value + " itemValue;");
             W.Line("if (operationState.RecordRoom() >= " + width + ")");
@@ -493,7 +568,7 @@ internal sealed partial class PairedDictionaryContext
         else
         {
             W.Line("operationState.CheckBuffer();");
-            if (rawKey)
+            if (RawKey)
             {
                 W.Line(marshal + ".CopyBlockUnaligned(ref operationState.Cursor, ref " + Memory + ".As<" + Key + ", byte>(ref entry.Key), (uint)" +
                     width + ");");
@@ -510,16 +585,23 @@ internal sealed partial class PairedDictionaryContext
         W.Line("entryRef = ref " + Memory + ".Add(ref entryRef, 1);");
         W.Close();
         W.Line("while (++index < count);");
-        if (prefix)
-            W.Close();
+        CheckDenseVersion();
+    }
+
+    /// <summary>Rejects mutations, including removals that leave a free entry without changing the version.</summary>
+    private void CheckDenseVersion()
+    {
         W.Line("if (dictionaryView._version != version || dictionaryView._count != count || dictionaryView._freeCount != 0)");
         W.Indented(() => W.Line("global::LuminPack.Code.LuminPackExceptionHelper.ThrowCollectionModifiedDuringSerialization();"));
-        W.Close();
-        W.Close();
-        W.Line("operationState.CheckBuffer();");
+    }
+
+    /// <summary>Outlines key growth and sparse enumeration for either dense traversal.</summary>
+    private void WriteDenseHelpers()
+    {
         W.Blank();
-        if (boundedKey)
+        if (BoundedKey)
         {
+            string width = Memory + ".SizeOf<" + Key + ">()";
             W.Line(W.MethodImpl("NoInlining"));
             W.Line("static " + Value + " WriteKeyAtBoundary(ref global::LuminPack.Core.LuminPackWriter state, in " + Key + " key, in " + Value + " value)");
             W.Open();
@@ -799,6 +881,12 @@ internal static class PairedDictionaryOwnerTemplate
                     w.Line("    " + dictionary + " input)");
                     w.Line(generic + options);
                     w.Open();
+                    if (context.TryWriteFixedUnionDictionary())
+                    {
+                        w.Close();
+                        w.Blank();
+                        break;
+                    }
                     w.Line(writer + " operationState = default;");
                     w.Line("writer.CopyTo(ref operationState);");
                     w.Line("var value = input;");
