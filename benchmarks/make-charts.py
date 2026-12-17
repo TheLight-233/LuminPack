@@ -72,7 +72,10 @@ def render(title, panels, results, theme, *, colors=COLORS,
     """Draws one suite as side-by-side Serialize and Deserialize panels."""
     t = THEMES[theme]
     rows = max(len(entries) for _, entries in panels)
-    panel_width, label_width, bar_height, gap = 440, 128, 26, 12
+    # Cards for one runtime share a palette. Reserve space for its longest name on every card.
+    label_width = max(128, 8 + 7 * max(map(len, colors)))
+    bar_space, bar_height, gap = 216, 26, 12
+    panel_width = label_width + bar_space + 96
     top, width = 78, 40 + panel_width * len(panels) + 30 * (len(panels) - 1)
     height = top + rows * (bar_height + gap) + 46
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" '
@@ -85,7 +88,6 @@ def render(title, panels, results, theme, *, colors=COLORS,
         values = [results[method]["mean"] for _, method in entries]
         baseline = values[0]
         peak = max(results[method].get("high", results[method]["mean"]) for _, method in entries)
-        bar_space = panel_width - label_width - 96
         out.append(f'<text x="{x0}" y="{top - 12}" font-size="14" font-weight="600" fill="{t["text"]}">{name}</text>')
         for row, ((library, method), value) in enumerate(zip(entries, values)):
             y = top + row * (bar_height + gap)
