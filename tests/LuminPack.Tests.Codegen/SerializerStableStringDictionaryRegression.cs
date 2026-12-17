@@ -59,8 +59,11 @@ internal static class SerializerStableStringDictionaryRegression
         const string source = """
             using System;
             using System.Collections.Generic;
+            using System.Linq;
             using LuminPack;
             using LuminPack.Attribute;
+            using LuminPack.Option;
+            using LuminPack.Utility;
 
             [LuminPackable]
             public sealed class Container
@@ -74,6 +77,7 @@ internal static class SerializerStableStringDictionaryRegression
             {
                 public static void RoundTrip()
                 {
+                    CheckTextKeys();
                     var input = new Container();
                     input.Raw.Add(7, -1);
                     input.Text.Add(3, "entry");
@@ -83,6 +87,34 @@ internal static class SerializerStableStringDictionaryRegression
                     LuminPackSerializer.Deserialize(bytes, ref result);
                     if (result.Raw[7] != -1 || result.Text[3] != "entry" || result.Keys["key"] != 8)
                         throw new Exception("A forwarded dictionary member changed.");
+                }
+
+                private static void CheckTextKeys()
+                {
+                    var map = new Dictionary<string, long>
+                    {
+                        [""] = -1, ["abcdefgh"] = long.MinValue, ["\u03BB"] = 1234,
+                        [new string('x', 16384)] = 17, ["after growth"] = long.MaxValue
+                    };
+                    var expected = BitConverter.GetBytes(map.Count).Concat(map.SelectMany(pair =>
+                        LuminPackSerializer.Serialize(pair.Key).Concat(BitConverter.GetBytes(pair.Value)))).ToArray();
+                    using var writer = new LuminBufferWriter(true);
+                    LuminPackSerializer.Serialize(in map, writer);
+                    if (!writer.GetSpan().SequenceEqual(expected))
+                        throw new Exception("A growing string-key dictionary lost its prefix or raw value.");
+                    writer.ResetWrittenCount();
+                    LuminPackSerializer.Serialize<Dictionary<string, long>, LuminPackDefaultOptions>(map, writer);
+                    if (!writer.GetSpan().SequenceEqual(expected))
+                        throw new Exception("A retained string-key dictionary changed its default profile.");
+                    byte[] utf8 = LuminPackSerializer.Serialize<Dictionary<string, long>, LuminPackUtf8LengthOptions>(map);
+                    if (!utf8.SequenceEqual(BitConverter.GetBytes(map.Count).Concat(map.SelectMany(pair =>
+                            LuminPackSerializer.Serialize<string, LuminPackUtf8LengthOptions>(pair.Key)
+                                .Concat(BitConverter.GetBytes(pair.Value))))))
+                        throw new Exception("A UTF-8 dictionary used a UTF-16 reservation.");
+                    map.Remove("abcdefgh");
+                    var copy = LuminPackSerializer.Deserialize<Dictionary<string, long>>(LuminPackSerializer.Serialize(map));
+                    if (!map.SequenceEqual(copy))
+                        throw new Exception("A removed dictionary entry reached the string-key loop.");
                 }
 
                 public static void Write(IDictionary<int, string> mutable, IReadOnlyDictionary<string, long> view)
@@ -96,7 +128,7 @@ internal static class SerializerStableStringDictionaryRegression
             [CSharpSyntaxTree.ParseText(source, parse, "MixedDictionary.cs")], references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-        foreach (var omitted in new[] { "", "TryGetDenseDictionaryView", "CommitRecords", "" })
+        foreach (var omitted in new[] { "", "TryGetDenseDictionaryView", "CommitRecords", "WriteReservedUtf16Record", "" })
         {
             var input = omitted.Length == 0 ? compilation : compilation.ReplaceReference(original,
                 MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, omitted)));
@@ -108,7 +140,9 @@ internal static class SerializerStableStringDictionaryRegression
                     .Where(item => item.Severity == DiagnosticSeverity.Error)));
 
             string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()));
-            if (generated.Contains("TryWriteDense(ref operationState, dictionary)", StringComparison.Ordinal) != (omitted.Length == 0) ||
+            if (generated.Contains(".WriteReservedUtf16Record(ref cursor, key)", StringComparison.Ordinal) != (omitted.Length == 0) ||
+                generated.Contains("TryWriteDense(ref operationState, dictionary)", StringComparison.Ordinal) !=
+                    (omitted is "" or "WriteReservedUtf16Record") ||
                 !generated.Contains("WriteKnown(ref operationState,", StringComparison.Ordinal) ||
                 !generated.Contains("WriteInterface(ref operationState,", StringComparison.Ordinal))
                 throw new InvalidOperationException("A mixed interface writer lost its layout or cursor gate.");

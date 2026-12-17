@@ -77,6 +77,7 @@ internal static class DictionaryOwnerFile
         bool textPairWrite = !sparse && rawKey != rawValue && contractModel?.Supports("BinaryTextPair") == true;
         bool dense = set.Options?.DenseDictionaryView == true;
         bool stringPairCursor = dense && !rawKey && contractModel?.Supports("BinaryStringPairCursor") == true;
+        bool utf16RawValues = dense && textPairWrite && !rawKey && contractModel?.Supports("DenseUtf16RawValues") == true;
         bool localRead = set.Options?.Net8 == true && !pair;
         bool enumeratedStringKey = key == "string" && contractModel?.Supports("EnumeratedStringKey") == true;
         bool stableCommit = key == "string" && contractModel?.Supports("StableStringKeyCommit") == true;
@@ -221,6 +222,15 @@ internal static class DictionaryOwnerFile
                         else
                         {
                             w.Line("ref var entryRef = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(dictionaryView._entries!);");
+                            if (utf16RawValues)
+                            {
+                                w.Line("if (" + BinaryEmitter.Utf16RecordProfiles(w, "TLuminProfile") + ")");
+                                w.Open();
+                                EmitDenseUtf16Values();
+                                w.Close();
+                                w.Line("else");
+                                w.Open();
+                            }
                             if (stringPairCursor)
                             {
                                 w.Line("ref byte cursor = ref operationState.Cursor;");
@@ -243,6 +253,8 @@ internal static class DictionaryOwnerFile
                             w.Line("while (++index < count);");
                             if (stringPairCursor)
                                 w.Line("operationState.CommitRecords(ref cursor);");
+                            if (utf16RawValues)
+                                w.Close();
                         }
                         w.Line("if (dictionaryView._version != version || dictionaryView._count != count || dictionaryView._freeCount != 0)");
                         w.Indented(() => w.Line(exception + ".ThrowCollectionModifiedDuringSerialization();"));
@@ -318,11 +330,44 @@ internal static class DictionaryOwnerFile
             }
         }
 
+        void EmitDenseUtf16Values()
+        {
+            w.Line("ref byte cursor = ref operationState.Cursor;");
+            w.Line("int room = operationState.RecordRoom(ref cursor);");
+            w.Line("int remaining = count;");
+            w.Line("do");
+            w.Open();
+            w.Line("ref var entry = ref entryRef;");
+            w.Line("string key = entry.Key;");
+            // The 64-bit proof covers both stores. No operation observes the published cursor until growth.
+            w.Line("if (key is not null && room >= 4L + (long)key.Length * 2 + " + rawWidth + ")");
+            w.Open();
+            w.Line("int width = " + writer + ".WriteReservedUtf16Record(ref cursor, key);");
+            w.Line(writer + ".Write(ref " + memory + ".Add(ref cursor, (nint)(uint)width), in entry.Value);");
+            w.Line("width += " + rawWidth + ";");
+            w.Line("cursor = ref " + memory + ".Add(ref cursor, (nint)(uint)width);");
+            w.Line("room -= width;");
+            w.Close();
+            w.Line("else");
+            w.Open();
+            EmitPairBoundary();
+            w.Close();
+            w.Line("entryRef = ref " + memory + ".Add(ref entryRef, 1);");
+            w.Close();
+            w.Line("while (--remaining != 0);");
+            w.Line("operationState.CommitRecords(ref cursor);");
+        }
+
         void EmitDenseStringPair()
         {
             w.Line("string key = entry.Key;");
             w.Line(value + " itemValue = entry.Value;");
             ParallelDictionaryWrite.WriteStringKeyPairIfFits(w, memory, rawValue ? rawWidth : null);
+            EmitPairBoundary();
+        }
+
+        void EmitPairBoundary()
+        {
             w.Line("operationState.CommitRecords(ref cursor);");
             w.Line("WriteTextPairSlow<TLuminProfile>(ref operationState, in entry.Key, in entry.Value);");
             w.Line("cursor = ref operationState.Cursor;");

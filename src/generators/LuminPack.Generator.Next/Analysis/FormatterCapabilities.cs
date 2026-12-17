@@ -769,6 +769,10 @@ internal static class FormatterCapabilities
                 FormatterConcurrentTraits.HasBinaryTextPairCursor(compilation))
                 result.Add("DenseMixedPairCursor");
         }
+        if (definition == "System.Collections.Generic.Dictionary" && modern && !unity &&
+            named.TypeArguments[0].SpecialType == SpecialType.System_String && named.TypeArguments[1].IsUnmanagedType &&
+            FormatterConcurrentTraits.HasBinaryTextPairCursor(compilation) && FormatterConcurrentTraits.HasTextFieldWriter(compilation))
+            result.Add("DenseUtf16RawValues");
         if (definition is "System.Collections.Generic.Dictionary" or "System.Collections.Generic.IDictionary" or
             "System.Collections.Generic.IReadOnlyDictionary" or "System.Collections.Concurrent.ConcurrentDictionary" && modern && !unity &&
             named.TypeArguments[0].SpecialType == SpecialType.System_String &&

@@ -2821,7 +2821,7 @@ internal static partial class BinaryEmitter
     /// <param name="w">The generated source writer.</param>
     /// <param name="profile">The effective string profile of the record.</param>
     /// <returns>The closed-type checks for a side-effect-free UTF-16 length reservation.</returns>
-    private static string Utf16RecordProfiles(CodeWriter w, string profile)
+    internal static string Utf16RecordProfiles(CodeWriter w, string profile)
     {
         string standard = w.A("LuminPackUtf16LengthOptions"), fallback = w.A("LuminPackDefaultOptions");
         string match = "typeof(" + profile + ") == typeof(";
