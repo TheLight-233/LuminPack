@@ -362,9 +362,54 @@ internal sealed class SerializerCallModel : IEquatable<SerializerCallModel>
     public override int GetHashCode() => ((int)Api * 397) ^ Binding.GetHashCode() ^ Location.GetHashCode() ^ ExactArrayBufferWriter.GetHashCode();
 }
 
-/// <summary>One facade invocation: its closed root, or the operations every payload keeps when it has none.</summary>
+/// <summary>The bytes used by an individual value or a contiguous collection block.</summary>
+internal enum ComparisonStorage
+{
+    Packed,
+    Native,
+    Tagged
+}
+
+/// <summary>A comparison uses only the storage facts of its element, independently of formatter retention.</summary>
+internal sealed class BinaryComparison : IEquatable<BinaryComparison>
+{
+    internal readonly string Payload;
+    internal readonly bool Collection;
+    internal readonly ComparisonStorage Storage;
+    internal readonly FormatterStorageModel Layout;
+    internal readonly string Location;
+
+    /// <summary>Captures a closed comparison and its static call site.</summary>
+    /// <param name="payload">The full record type including its container.</param>
+    /// <param name="collection">Whether a count precedes the payload.</param>
+    /// <param name="storage">The representation selected for this use of the element.</param>
+    /// <param name="layout">The physical field layout or packed width.</param>
+    /// <param name="location">The compiler or IL attribute, empty for fallback.</param>
+    internal BinaryComparison(string payload, bool collection, ComparisonStorage storage, FormatterStorageModel layout, string location)
+    {
+        Payload = payload;
+        Collection = collection;
+        Storage = storage;
+        Layout = layout;
+        Location = location;
+    }
+
+    /// <inheritdoc/>
+    public bool Equals(BinaryComparison? other) => other != null && Payload == other.Payload && Collection == other.Collection &&
+        Storage == other.Storage && Layout.Equals(other.Layout) && Location == other.Location;
+
+    /// <inheritdoc/>
+    public override bool Equals(object? obj) => Equals(obj as BinaryComparison);
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => Payload.GetHashCode() ^ Location.GetHashCode();
+}
+
+/// <summary>One facade invocation: a closed root, a layout comparison, or operations retained for fallback.</summary>
 internal readonly struct CallFact : IEquatable<CallFact>
 {
+    internal readonly BinaryComparison? Comparison;
+
     /// <summary>The closed call, or null when the invocation stays on the generic facade or is not a facade call.</summary>
     internal readonly SerializerCallModel? Call;
 
@@ -374,18 +419,20 @@ internal readonly struct CallFact : IEquatable<CallFact>
     /// <summary>Captures the precise call or the conservative operation selection.</summary>
     /// <param name="call">The bound call, if available.</param>
     /// <param name="whole">The operations every payload retains.</param>
-    internal CallFact(SerializerCallModel? call, Rendering.Emitters.GeneratedOperations whole)
+    /// <param name="comparison">A closed comparison that needs no serialization operations.</param>
+    internal CallFact(SerializerCallModel? call, Rendering.Emitters.GeneratedOperations whole, BinaryComparison? comparison = null)
     {
         Call = call;
         Whole = whole;
+        Comparison = comparison;
     }
 
     /// <inheritdoc/>
-    public bool Equals(CallFact other) => Whole == other.Whole && Equals(Call, other.Call);
+    public bool Equals(CallFact other) => Whole == other.Whole && Equals(Call, other.Call) && Equals(Comparison, other.Comparison);
 
     /// <inheritdoc/>
     public override bool Equals(object? obj) => obj is CallFact other && Equals(other);
 
     /// <inheritdoc/>
-    public override int GetHashCode() => (Call?.GetHashCode() ?? 0) ^ (int)Whole;
+    public override int GetHashCode() => (Call?.GetHashCode() ?? 0) ^ (Comparison?.GetHashCode() ?? 0) ^ (int)Whole;
 }

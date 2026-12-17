@@ -34,19 +34,19 @@ internal static class SerializerCallAnalysis
     /// <summary>Checks the syntax shape cheaply before binding.</summary>
     /// <param name="node">The candidate node.</param>
     /// <returns>Whether the node is an invocation of a facade method name.</returns>
-    internal static bool IsCandidate(SyntaxNode node)
+    internal static bool IsCandidate(SyntaxNode node) => node is InvocationExpressionSyntax invocation &&
+        InvocationName(invocation) is "Serialize" or "Deserialize" or "SerializeJson" or "DeserializeJson" or
+            "SerializeAsync" or "DeserializeAsync" or "BinaryEquals";
+
+    /// <summary>Extracts the called name before semantic binding.</summary>
+    /// <param name="invocation">The candidate call.</param>
+    /// <returns>The simple method name, or null for another invocation form.</returns>
+    private static string? InvocationName(InvocationExpressionSyntax invocation) => invocation.Expression switch
     {
-        if (node is not InvocationExpressionSyntax invocation)
-            return false;
-        SimpleNameSyntax? name = invocation.Expression switch
-        {
-            MemberAccessExpressionSyntax access => access.Name,
-            SimpleNameSyntax simple => simple,
-            _ => null,
-        };
-        return name != null && name.Identifier.ValueText is "Serialize" or "Deserialize" or "SerializeJson" or "DeserializeJson" or
-            "SerializeAsync" or "DeserializeAsync";
-    }
+        MemberAccessExpressionSyntax access => access.Name.Identifier.ValueText,
+        SimpleNameSyntax simple => simple.Identifier.ValueText,
+        _ => null,
+    };
 
     /// <summary>Binds independent source files concurrently and retains the original discovery order.</summary>
     /// <param name="compilation">The compilation containing the candidates.</param>
@@ -62,7 +62,11 @@ internal static class SerializerCallAnalysis
             return ImmutableArray<CallFact>.Empty;
         if (!intercept && options.RegisterMode == RegisterMode.Disabled && OperationUsageAnalysis.Fixed(compilation) == GeneratedOperations.All &&
             TypeModelFactory.MarkedTypes(compilation).Count == 0)
-            return ImmutableArray<CallFact>.Empty;
+        {
+            candidates = candidates.Where(static call => InvocationName(call) == "BinaryEquals").ToImmutableArray();
+            if (candidates.IsEmpty)
+                return ImmutableArray<CallFact>.Empty;
+        }
         var facts = Bindings.GetValue(compilation, static item => new BindingFacts(item));
         var trees = new Dictionary<SyntaxTree, List<int>>();
         for (int index = 0; index < candidates.Length; index++)
@@ -88,7 +92,7 @@ internal static class SerializerCallAnalysis
         }
         var retained = ImmutableArray.CreateBuilder<CallFact>();
         foreach (CallFact result in results)
-            if (result.Call != null || result.Whole != GeneratedOperations.None)
+            if (result.Call != null || result.Comparison != null || result.Whole != GeneratedOperations.None)
                 retained.Add(result);
         return retained.ToImmutable();
 
@@ -125,6 +129,14 @@ internal static class SerializerCallAnalysis
             return new CallFact(null, OperationUsageAnalysis.Unbound(semanticModel, invocation, method, cancellationToken));
 
         ITypeSymbol payload = method.TypeArguments[0];
+        if (method.Name == "BinaryEquals")
+        {
+            if (!IsClosed(payload) || !Accessible(payload) || method.Arity != 1 ||
+                method.Parameters.Length != 2 || method.Parameters.Any(parameter => Shape(parameter.Type) != "ReadOnlySpan<byte>"))
+                return default;
+            string? site = !intercept ? null : il ? StaticCallKey.Attribute(method, -1) : Location(semanticModel, invocation, cancellationToken);
+            return new CallFact(null, GeneratedOperations.None, TypeModelFactory.Comparison(payload, semanticModel.Compilation, site ?? string.Empty));
+        }
         SerializerApi? api = facts.Apis.GetOrAdd(method.OriginalDefinition, Classify);
         if (api == null || facts.Payloads.GetOrAdd(payload, facts.Create).Value is not { } binding)
             return new CallFact(null, OperationUsageAnalysis.Unbound(semanticModel, invocation, method, cancellationToken));

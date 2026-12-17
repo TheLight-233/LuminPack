@@ -209,6 +209,33 @@ internal sealed class LuminLayout
         => false;
 #endif
 
+    /// <summary>Compares complete blocks in field order, skipping the gaps in each layout.</summary>
+    /// <param name="left">The source-layout payload without framing.</param>
+    /// <param name="right">The destination-layout payload without framing.</param>
+    /// <param name="count">The common nonnegative element count.</param>
+    /// <returns>Whether both payloads have the exact expected lengths and matching field bytes.</returns>
+    internal bool FieldsEqual(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right, int count)
+    {
+        if (left.Length != (long)count * _sourceStride || right.Length != (long)count * _destinationStride)
+            return false;
+        if (_segments.Length == 0)
+            return true;
+        if (_segments.Length == 1 && _segments[0].Length == _sourceStride && _sourceStride == _destinationStride)
+            return left.SequenceEqual(right);
+
+        for (int element = 0; element < count; element++)
+        {
+            foreach (var run in _segments)
+            {
+                if (!left.Slice(run.Source, run.Length).SequenceEqual(right.Slice(run.Destination, run.Length)))
+                    return false;
+            }
+            left = left.Slice(_sourceStride);
+            right = right.Slice(_destinationStride);
+        }
+        return true;
+    }
+
     /// <summary>Converts every element between the two layouts.</summary>
     /// <param name="source">The first source byte of <c>count</c> source elements.</param>
     /// <param name="destination">The first destination byte of <c>count</c> destination elements.</param>

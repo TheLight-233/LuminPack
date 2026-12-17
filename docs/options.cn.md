@@ -192,3 +192,29 @@ public partial struct Packet
 - `Packed` 遇到原生整数、指针、fixed buffer、InlineArray、运行时大小的向量、`Custom` 存储以及无法分析的布局时会报诊断。
 - 这几种模式都不做字节序转换；LuminPack 要求小端。JSON 成员不受影响。
 - 带 padding 的原始结构体可能带出残留的 padding 字节。对外协议请使用 `Packed` 或按字段建模。
+
+<a id="binary-equality"></a>
+### 比较含有 padding 的二进制记录
+
+两份快照可能字段相同，padding 却不同。如果保留了两次序列化的结果，可以把**序列化时的类型**传给 `LuminPackSerializer.BinaryEquals<T>`。生成的比较代码直接读取两份记录中相应的字段字节，既不修改输入，也不改变写入过程。
+
+```csharp
+[LuminPackable]
+public partial struct Sample
+{
+    public byte Kind;
+    public int Count;
+}
+
+// 在业务代码中，before 和 after 是两份 Sample[] 快照。
+byte[] first = LuminPackSerializer.Serialize(before);
+byte[] second = LuminPackSerializer.Serialize(after);
+bool unchanged = LuminPackSerializer.BinaryEquals<Sample[]>(first, second);
+```
+
+- 使用 Next，直接调用并指定封闭类型，例如 `Sample`、`Sample[]` 或 `List<Sample>`。两份输入都应是相同契约下完整、未压缩的二进制记录。生成器需要类型信息才能定位字段，单凭字节无法判断哪些位置是 padding。
+- 支持可建模的定宽非托管值及其一维数组和列表，也支持能按定宽块存储的可空元素集合。没有生成比较代码时会抛出 `NotSupportedException`。开放泛型调用、任意对象图、自定义编码和无法确定的布局不在支持范围内。
+- 原生复制要求双方的本机布局一致。带标签的 `Tagged` 块可以使用不同的已知标签和步幅。`Packed` 按编码顺序比较。集合元素的顺序有意义，`null` 和空集合也有区别。
+- 只跳过 padding。原始复制带入的私有字段、被忽略的字段、可空类型的存储字段，以及浮点数零的符号位都参与比较，不调用用户定义的相等方法。记录截断、尾部多出字节、元素数量不一致或布局标签无效时返回 `false`。此 API 不校验字段取值是否合法。
+
+如果业务只保留哈希值，直接对原始结果做哈希仍可能包含 padding。设计新格式时，可以为参与哈希的数据统一选择受支持的 `Packed` 契约。修改已有布局可能改变持久化字节。

@@ -26,6 +26,7 @@ internal static partial class Program
                 public Dictionary<int, string> Labels;
             }
             [LuminPackable] public sealed class Other { public string Name; }
+            [LuminPackable] public struct Snapshot { public byte Kind; public int Id; }
             """;
         const string calls = """
             using System.Collections.Generic;
@@ -35,6 +36,7 @@ internal static partial class Program
                 public static void Main() { }
                 public static object Run(Item value) => LuminPackSerializer.Serialize(value);
                 public static byte[] Values(List<int> value) => LuminPackSerializer.Serialize(value);
+                public static bool Same(byte[] a, byte[] b) => LuminPackSerializer.BinaryEquals<Snapshot[]>(a, b);
             }
             """;
         const string noise = "public static class Noise { public static int Value() => 1; }";
@@ -63,6 +65,8 @@ internal static partial class Program
             "call location");
         CheckRun(original.ReplaceSyntaxTree(modelTree, CSharpSyntaxTree.ParseText(models.Replace("public int Number;", "public long Number;"),
             parse, "Models.cs")), "member type");
+        CheckRun(original.ReplaceSyntaxTree(modelTree, CSharpSyntaxTree.ParseText(models.Replace("public int Id;", "public long Id;"),
+            parse, "Models.cs")), "comparison-only layout changed from headerless to tagged");
         CheckRun(original.ReplaceSyntaxTree(callTree, CSharpSyntaxTree.ParseText(calls.Replace("List<int>", "List<long>"), parse, "Calls.cs")),
             "root element type");
         CheckRun(original.ReplaceSyntaxTree(callTree, CSharpSyntaxTree.ParseText(calls.Replace("Serialize(value);", "SerializeJson(value);")
@@ -85,7 +89,7 @@ internal static partial class Program
         CheckRun(original.WithOptions(options.WithAllowUnsafe(false)), "unsafe setting");
         CheckRun(original, "restored input");
         VerifyFormatterDependencies(original, modelTree, models, parse);
-        Console.WriteLine("Next incremental contracts: 13 retained/fresh compilations and formatter dependency checks passed.");
+        Console.WriteLine("Next incremental contracts: 14 retained/fresh compilations and formatter dependency checks passed.");
         return 0;
 
         void CheckRun(CSharpCompilation input, string scenario)

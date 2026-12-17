@@ -192,3 +192,29 @@ public partial struct Packet
 - `Packed` reports a diagnostic for native integers, pointers, fixed buffers, inline arrays, runtime-sized vectors, `Custom` storage and layouts it cannot analyze.
 - None of these modes converts byte order; LuminPack requires little-endian. JSON members are not affected.
 - Raw padded structs can carry stale padding bytes. Use `Packed` or a field-oriented model for public protocols.
+
+<a id="binary-equality"></a>
+### Comparing records with padding
+
+Two snapshots can have identical fields and different padding. When both binary records are available, pass their **serialized type** to `LuminPackSerializer.BinaryEquals<T>`. The generated comparison reads the corresponding field bytes directly. It leaves both inputs and the writer unchanged.
+
+```csharp
+[LuminPackable]
+public partial struct Sample
+{
+    public byte Kind;
+    public int Count;
+}
+
+// In application code, before and after are Sample[] snapshots.
+byte[] first = LuminPackSerializer.Serialize(before);
+byte[] second = LuminPackSerializer.Serialize(after);
+bool unchanged = LuminPackSerializer.BinaryEquals<Sample[]>(first, second);
+```
+
+- Call Next directly with a closed type such as `Sample`, `Sample[]` or `List<Sample>`. The inputs are two complete, uncompressed binary records using the same contract. The type tells the generator where fields are. Arbitrary bytes alone cannot identify padding.
+- Supported shapes are modeled fixed-width unmanaged values and their one-dimensional array and list blocks, including supported fixed-width nullable blocks. A missing comparison throws `NotSupportedException`. Open generic calls, arbitrary object graphs, custom codecs and unproven layouts are outside this contract.
+- Native copies require matching host layouts. Tagged blocks can use different known layout tags and strides. Packed fields compare in wire order. Element order matters, and a null collection differs from an empty one.
+- Only padding is skipped. All stored field bits count, including private or ignored fields copied by raw storage, nullable storage fields and the sign of floating-point zero. The comparison does not call user equality methods. Truncated records, extra bytes, mismatched counts and invalid layout tags return `false`. Field domains are not validated.
+
+If the application keeps only a hash, hashing the original records can still include padding. Use a supported `Packed` contract throughout the data being hashed when designing a new format. Changing an existing layout can change persisted bytes.

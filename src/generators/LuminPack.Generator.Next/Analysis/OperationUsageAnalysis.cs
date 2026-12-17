@@ -75,7 +75,7 @@ internal static class OperationUsageAnalysis
         "Deserialize" or "DeserializeAsync" => GeneratedOperations.BinaryRead,
         "SerializeJson" or "SerializeJsonAsync" => GeneratedOperations.JsonWrite,
         "DeserializeJson" or "DeserializeJsonAsync" => GeneratedOperations.JsonRead,
-        "Compress" or "Decompress" => GeneratedOperations.None,
+        "Compress" or "Decompress" or "BinaryEquals" => GeneratedOperations.None,
         _ => GeneratedOperations.All,
     };
 

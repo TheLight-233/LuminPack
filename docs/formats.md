@@ -14,6 +14,8 @@ Binary `float` and `double` preserve their IEEE 754 bits in storage. On Windows 
 
 A struct without references is stored as its raw memory, padding included, unless its `StructLayout` option says otherwise (see [32/64-bit struct layouts](options.md#struct-layout)).
 
+Use [`BinaryEquals<T>`](options.md#binary-equality) to compare two complete records of a supported type by field bits while skipping padding.
+
 ### Object
 
 `(byte memberCount, [values...])`

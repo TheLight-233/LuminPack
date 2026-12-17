@@ -140,6 +140,13 @@ internal static partial class Program
         }
         var converted = global::LuminPackUnitTest.ConcreteReads.Read<AotTagged[]>(foreign, static (global::System.ReadOnlySpan<byte> concreteReadInput, ref AotTagged[] concreteReadTarget) => LuminPackSerializer.Deserialize(concreteReadInput, ref concreteReadTarget));
         Check(converted[^1].Tag == 100 && converted[^1].Value == packed[^1].Value, "Published foreign-layout conversion lost data.");
+#if LUMINPACK_NEXT_WIRE
+        byte[] local = LuminPackSerializer.Serialize(converted);
+        foreign[6] ^= 0xFF;
+        Check(LuminPackSerializer.BinaryEquals<AotTagged[]>(foreign, local), "Tagged comparison included padding.");
+        foreign[^1] ^= 1;
+        Check(!LuminPackSerializer.BinaryEquals<AotTagged[]>(local, foreign), "Tagged comparison skipped a field byte.");
+#endif
         AotSizeNode? node = null;
         for (int i = 0; i < 128; i++) node = new AotSizeNode { Value = i, Next = node };
         Check(global::LuminPackUnitTest.ConcreteReads.Read<AotSizeNode>(LuminPackSerializer.Serialize(node!), static (global::System.ReadOnlySpan<byte> concreteReadInput, ref AotSizeNode concreteReadTarget) => LuminPackSerializer.Deserialize(concreteReadInput, ref concreteReadTarget))?.Value == 127, "Published recursive generic fallback failed.");

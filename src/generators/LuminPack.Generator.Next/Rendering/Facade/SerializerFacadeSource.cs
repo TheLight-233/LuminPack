@@ -44,6 +44,16 @@ namespace LuminPack
     {
         static partial void CheckCompleteBinaryInput(int consumed, long length);
 
+        static partial void TryBinaryEquals<T>(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right, ref bool? result);
+
+        public static bool BinaryEquals<T>(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right)
+        {
+            bool? result = null;
+            TryBinaryEquals<T>(left, right, ref result);
+            return result ?? LuminPackExceptionHelper.ThrowNotSupportedException<bool>(
+                ""BinaryEquals requires a direct call with a supported closed binary storage type. No comparison was generated for "" + typeof(T) + ""."");
+        }
+
         // One weak immutable candidate per closed type for decoded element comparisons.
         private static class LuminImmutableCandidate<TValue> where TValue : class
         {

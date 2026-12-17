@@ -15,6 +15,7 @@ int    Deserialize(ReadOnlySpan<byte> buffer, ref T value);        // returns by
 int    Deserialize(ReadOnlySequence<byte> buffer, ref T value);
 int    Deserialize(LuminBufferWriter bufferWriter, ref T value);
 T      Deserialize<T>(ReadOnlySpan<byte> buffer);                  // also ReadOnlySequence, LuminBufferWriter
+bool   BinaryEquals<T>(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right);
 
 // JSON
 string SerializeJson(T value);
@@ -32,6 +33,8 @@ ValueTask<T> DeserializeAsync<T>(Stream stream, CancellationToken cancellationTo
 byte[] bytes = LuminPackSerializer.Serialize<Message, LuminPackUtf8LengthOptions>(message);
 int consumed = LuminPackSerializer.Deserialize<Message, LuminPackUtf8LengthOptions>(bytes, ref message);
 ```
+
+With Next, call `BinaryEquals<T>` directly with the exact closed type of two complete binary records. Supported fixed-width unmanaged values, one-dimensional arrays and `List<T>` blocks compare stored field bits in order, skipping padding and matching tagged fields across known layouts. Invalid framing returns `false`. Unsupported calls throw `NotSupportedException`. See [binary equality](../../../docs/options.md#binary-equality).
 
 Intercepted calls and legacy concrete overloads call the type's generated code directly. With Next, generic fallback uses explicit registrations first, then automatically registered built-in, Custom and emitted closed-type operations. First use of the facade initializes registration. The original generator uses explicit and Custom registrations for generic fallback. Generation automatically retains declared model graphs and used convenience families. With both compiler and IL integration disabled, explicit generic payload calls use registered fallback; use concrete `Deserialize(bytes, ref value)` for direct roots. See [static interception](../../../docs/generation-modes.md#static-interception) for wrapper and compiler boundaries.
 

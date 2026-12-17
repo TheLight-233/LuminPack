@@ -14,6 +14,8 @@
 
 不含引用的结构体按原始内存存储（包括 padding），除非它的 `StructLayout` 选项另有规定（见 [32/64 位结构体布局](options.cn.md#struct-layout)）。
 
+对于支持的类型，可用 [`BinaryEquals<T>`](options.cn.md#binary-equality) 比较两份完整记录的字段位模式，跳过 padding。
+
 ### Object 对象
 
 `(byte memberCount, [values...])`

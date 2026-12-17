@@ -125,6 +125,7 @@ internal static partial class NextPipeline
             var input = request.Left;
             ImmutableArray<ModeledPayload> payloads = input.Left.Left;
             var bound = ImmutableArray.CreateBuilder<SerializerCallModel>();
+            ImmutableArray<BinaryComparison>.Builder? comparisons = null;
             ProjectFacts project = input.Right.Left;
             var diagnostics = new List<DiagnosticInfo>(project.Diagnostics);
             HashSet<DiagnosticInfo>? callDiagnostics = null;
@@ -132,6 +133,8 @@ internal static partial class NextPipeline
             GeneratedOperations fallback = GeneratedOperations.None;
             foreach (CallFact call in input.Left.Right)
             {
+                if (call.Comparison != null)
+                    (comparisons ??= ImmutableArray.CreateBuilder<BinaryComparison>()).Add(call.Comparison);
                 fallback |= call.Whole;
                 if (call.Call != null)
                 {
@@ -149,7 +152,7 @@ internal static partial class NextPipeline
                 fixedOperations |= usage | fallback;
                 usage = fallback = GeneratedOperations.None;
             }
-            return new PublicationRequest(payloads, bound.ToImmutable(),
+            return new PublicationRequest(payloads, bound.ToImmutable(), comparisons?.ToImmutable() ?? ImmutableArray<BinaryComparison>.Empty,
                 project.Options, project.Policy, diagnostics.ToArray(), fixedOperations, usage, fallback);
         });
         var diagnostics = requests.Select(static (request, _) => request.Diagnostics).WithComparer(DiagnosticInfoComparer.Instance);
