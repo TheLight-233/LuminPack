@@ -24,52 +24,52 @@
 
 <a id="-net-特性"></a>
 
-<table>
+<table align="center" width="100%">
 <tr>
-<td width="50%" valign="top">
+<td width="50%" align="center" valign="middle">
 
 ### ⚡ 编译期生成
 
-为模型生成专用读写代码，直接复制符合条件的非托管数据块。
+为标有 `[LuminPackable]` 的 C# 模型生成两套读写代码，分别用于二进制和 JSON。<br>符合条件的非托管数据块可直接复制。<br><br>
 
 </td>
-<td width="50%" valign="top">
+<td width="50%" align="center" valign="middle">
 
 ### ♻️ 对象复用
 
-用 `ref` 读入已有对象，复用数组、列表和字典，减少每帧的内存分配。
+用 `ref` 把下一帧数据读入已有对象。<br>列表保留容量，字典按键复用已有值，<br>减少频繁更新时的内存分配。<br><br>
 
 </td>
 </tr>
 <tr>
-<td width="50%" valign="top">
+<td width="50%" align="center" valign="middle">
 
 ### 📝 存档兼容
 
-开启版本容忍后，可以增删、重排或重命名字段，继续读取旧版存档。
+启用版本容忍后，字段可增删或重排。<br>重命名时标注字段的旧名称，<br>就能把旧存档中的值读入新字段。<br><br>
 
 </td>
-<td width="50%" valign="top">
+<td width="50%" align="center" valign="middle">
 
 ### 🔗 多态与引用
 
-用 Union 支持多态。开启引用跟踪后，可以还原共享对象和循环引用。
+通过 Union 读写接口或基类的具体实现。<br>开启引用跟踪后，可以还原共享对象，<br>也能保留对象之间的循环关系。<br><br>
 
 </td>
 </tr>
 <tr>
-<td width="50%" valign="top">
+<td width="50%" align="center" valign="middle">
 
 ### 🎮 Unity 与 AOT
 
-支持 Mono、IL2CPP 和 NativeAOT，Unity 项目可选用 Burst 加速。
+支持 Unity Mono、IL2CPP 和 NativeAOT。<br>Unity 扩展支持向量、四元数和曲线，<br>还可接入 Burst 加速批量读写。<br><br>
 
 </td>
-<td width="50%" valign="top">
+<td width="50%" align="center" valign="middle">
 
 ### 🌐 跨语言契约
 
-从 C# 导出一份契约，为 C++、Java、Go、TypeScript、Rust 和 Python 生成绑定。
+从 C# 模型导出一份契约，<br>为 C++、Java、Go、TypeScript、Rust 和 Python<br>生成绑定，让各端共享数据定义。<br><br>
 
 </td>
 </tr>
@@ -119,7 +119,152 @@ public partial struct PlayerState
 
 **输出** &nbsp; `{"Level":3,"Score":1250}`
 
-[读写缓冲区与流 →](getting-started.cn.md#入口一览) &nbsp; · &nbsp; [复用现有对象 →](reuse.cn.md)
+给 `partial` 类型加上 `[LuminPackable]`，生成器就会在项目中生成读写代码。上例的 `Serialize` 返回字节数组，`SerializeJson` 返回字符串。要直接写入已有缓冲区或网络流，可以选择[相应的读写重载](getting-started.cn.md#入口一览)。
+
+### 🧭 功能速览
+
+展开一个场景，用其中的完整示例替换 `Program.cs` 即可运行。
+
+<details>
+<summary><b>♻️ 更新背包，复用界面绑定的物品列表</b></summary>
+
+界面已经持有 `items` 的引用。用 `ref` 读入新背包后，它仍指向原来的列表，列表里的物品已经更新。
+
+```csharp
+using System;
+using System.Collections.Generic;
+using LuminPack;
+using LuminPack.Attribute;
+
+var bag = new Inventory();
+var items = bag.Items;
+var next = new Inventory { Items = { 7, 42 } };
+
+byte[] bytes = LuminPackSerializer.Serialize(next);
+LuminPackSerializer.Deserialize(bytes, ref bag);
+
+Console.WriteLine(ReferenceEquals(items, bag.Items));
+Console.WriteLine(string.Join(", ", items));
+
+[LuminPackable]
+public partial class Inventory
+{
+    public List<int> Items = new();
+}
+```
+
+先输出 `True`，再输出 `7, 42`。
+
+[哪些对象和集合可以复用 →](reuse.cn.md)
+
+</details>
+
+<details>
+<summary><b>📝 给昵称字段改名，兼容旧存档</b></summary>
+
+旧版把玩家名存为 `Name`。新版改用 `DisplayName`，还新增了 `Coins`。两个版本都启用版本容忍。
+
+```csharp
+using System;
+using LuminPack;
+using LuminPack.Attribute;
+
+var oldSave = new SaveV1 { Name = "Lumi" };
+byte[] bytes = LuminPackSerializer.Serialize(oldSave);
+SaveV2 save = LuminPackSerializer.Deserialize<SaveV2>(bytes);
+
+Console.WriteLine($"{save.DisplayName} / {save.Coins}");
+
+[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
+public partial class SaveV1
+{
+    public string Name = "";
+}
+
+[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
+public partial class SaveV2
+{
+    [LuminPackOldName("Name")]
+    public string DisplayName = "";
+    public int Coins;
+}
+```
+
+输出 `Lumi / 0`。`DisplayName` 读到了旧名称对应的值，旧存档中没有的 `Coins` 取默认值。
+
+[存档兼容规则 →](versioning.cn.md)
+
+</details>
+
+<details>
+<summary><b>🎭 用同一个基类发放金币或徽章</b></summary>
+
+同一个 `Reward` 入口可以读写 `Coins` 和 `Badge`。生成器会收集当前程序集中标有 `[LuminPackable]` 的派生类型。
+
+```csharp
+using System;
+using LuminPack;
+using LuminPack.Attribute;
+
+Reward reward = new Coins { Amount = 50 };
+byte[] bytes = LuminPackSerializer.Serialize(reward);
+Reward copy = LuminPackSerializer.Deserialize<Reward>(bytes);
+
+Console.WriteLine(copy is Coins { Amount: 50 });
+
+[LuminPackable]
+public abstract partial class Reward { }
+
+[LuminPackable]
+public sealed partial class Coins : Reward
+{
+    public int Amount;
+}
+
+[LuminPackable]
+public sealed partial class Badge : Reward
+{
+    public int Id;
+}
+```
+
+输出 `True`。按基类读取后，得到的仍是数量为 50 的金币奖励。
+
+[多态与 Union →](polymorphism.cn.md)
+
+</details>
+
+<details>
+<summary><b>🔗 还原两个房间之间的双向通道</b></summary>
+
+从起点进入大厅，再从大厅回到起点。给 `Room` 开启引用跟踪，就能保留这条循环路径。
+
+```csharp
+using System;
+using LuminPack;
+using LuminPack.Attribute;
+
+var home = new Room();
+var hall = new Room { Exit = home };
+home.Exit = hall;
+
+byte[] bytes = LuminPackSerializer.Serialize(home);
+Room copy = LuminPackSerializer.Deserialize<Room>(bytes);
+
+Console.WriteLine(ReferenceEquals(copy, copy.Exit?.Exit));
+
+[LuminPackable, LuminPackOption(TrackReferences = true)]
+public partial class Room
+{
+    public Room? Exit;
+}
+```
+
+输出 `True`。沿着两个出口走一圈，回到的是原来的房间实例。
+
+[共享引用和循环引用 →](versioning.cn.md#reference-tracking)
+
+</details>
 
 <a id="基准测试"></a>
 
@@ -250,37 +395,56 @@ public partial struct PlayerState
 
 [六种语言的完整读写对照 →](portable-runtime.cn.md#使用生成的二进制-api) &nbsp; · &nbsp; [JSON 互通 →](json-compatibility.cn.md)
 
-<a id="-功能速览"></a>
 <a id="-文档"></a>
 <a id="使用指南"></a>
 
 ## 📚 使用指南
 
-**设计模型** &nbsp; [定义类型](defining-types.cn.md) · [版本容忍与引用跟踪](versioning.cn.md) · [多态与 Union](polymorphism.cn.md) · [自定义格式化器](custom-formatters.cn.md)
-
-**读写数据** &nbsp; [读写 API](getting-started.cn.md) · [复用与对象池](reuse.cn.md) · [压缩](compression.cn.md)
-
-**格式与安全** &nbsp; [编译期选项](options.cn.md) · [数据格式](formats.cn.md) · [输入限制与安全](security.cn.md)
-
-**构建部署** &nbsp; [IDE 快速修复](code-fixes.cn.md) · [自动生成](generation-modes.cn.md) · [Unity、Burst 与 NativeAOT](unity.cn.md)
+| | 指南 | 适用场景 |
+| :---: | --- | --- |
+| 🚀 | [**读写 API**](getting-started.cn.md) | 选择字节数组、缓冲区或流，按需使用异步读写。 |
+| 🎯 | [**定义类型**](defining-types.cn.md) | 选择要保存的字段和属性，指定构造函数与序列化回调。 |
+| 📝 | [**版本兼容**](versioning.cn.md) | 让新旧存档互读，处理字段增删、重命名和缺失值。 |
+| 🎭 | [**多态与 Union**](polymorphism.cn.md) | 通过接口或抽象类读写派生类型，处理泛型和跨程序集的实现。 |
+| 🔗 | [**引用跟踪**](versioning.cn.md#reference-tracking) | 保留对象之间的共享引用，读写带有循环的对象图。 |
+| ♻️ | [**复用与对象池**](reuse.cn.md) | 查阅各类集合的复用条件，配置实例池和缓冲区。 |
+| 🔧 | [**编译期选项**](options.cn.md) | 选择字符串编码、JSON 限制和跨平台的结构体布局。 |
+| ✍️ | [**自定义格式化器**](custom-formatters.cn.md) | 为第三方类型编写读写逻辑，按需注册自己的格式化器。 |
+| 📐 | [**数据格式**](formats.cn.md) | 查看二进制记录和 JSON 的表示方式，对照字节排查读写差异。 |
+| 🗜️ | [**数据压缩**](compression.cn.md) | 压缩整段二进制数据，或只压缩模型中的大型数组。 |
+| 🛡️ | [**输入安全**](security.cn.md) | 为外部输入设置长度和深度限制，了解加密与校验。 |
+| 💡 | [**IDE 快速修复**](code-fixes.cn.md) | 根据诊断编号找到修复方法，在编辑器里预览改动。 |
+| ⚙️ | [**代码生成**](generation-modes.cn.md) | 了解哪些调用会生成专用代码，何时需要手动注册。 |
+| 🎮 | [**Unity 与 AOT**](unity.cn.md) | 配置 Unity 项目、IL2CPP、Burst 和 NativeAOT 构建。 |
+| 🌍 | [**跨语言契约**](portable-runtime.cn.md) | 从 C# 导出模型，为其他语言生成绑定并验证数据互通。 |
 
 <a id="-平台扩展包"></a>
 <a id="平台扩展"></a>
 
-### 🧩 平台扩展
+## 🧩 平台扩展
 
-按需从源码引用以下项目。
+这些扩展按需从源码引用。选择项目名称即可查看安装方法、支持的类型和使用示例。
 
-| 场景 | 项目 |
-| --- | --- |
-| 🎮 游戏与引擎 | [Unity](modules/LuminPack.Unity.cn.md) · [Burst](modules/LuminPack.Burst.cn.md) · [MonoGame](modules/LuminPack.MonoGame.cn.md) |
-| 🎨 界面与图形 | [Avalonia](modules/LuminPack.Avalonia.cn.md) · [MAUI](modules/LuminPack.Maui.cn.md) · [WPF](modules/LuminPack.Wpf.cn.md) · [SkiaSharp](modules/LuminPack.SkiaSharp.cn.md) · [System.Drawing](modules/LuminPack.Drawing.cn.md) |
-| 🌐 Web 与 JSON | [ASP.NET Core](modules/LuminPack.AspNetCore.cn.md) · [JSON 适配器](json-compatibility.cn.md) |
+| | 扩展 | 支持的类型与功能 |
+| :---: | --- | --- |
+| 🎮 | [**Unity**](modules/LuminPack.Unity.cn.md) | 向量、四元数、矩阵、颜色、动画曲线和渐变。 |
+| 🔥 | [**Burst**](modules/LuminPack.Burst.cn.md) | 在 Unity 中用 Burst 编译的 SIMD 内核加速批量读写。 |
+| 🕹️ | [**MonoGame**](modules/LuminPack.MonoGame.cn.md) | 向量、矩阵和碰撞检测用的包围体。 |
+| 🌐 | [**ASP.NET Core**](modules/LuminPack.AspNetCore.cn.md) | 为 MVC 和 Minimal API 接入二进制请求体和响应体。 |
+| 🔄 | [**JSON 适配器**](json-compatibility.cn.md) | 对接 System.Text.Json、Newtonsoft.Json、LitJSON 和 ServiceStack.Text。 |
+| 🖼️ | [**Avalonia**](modules/LuminPack.Avalonia.cn.md) | 界面布局使用的几何类型、颜色和变换矩阵。 |
+| 📱 | [**MAUI**](modules/LuminPack.Maui.cn.md) | 跨平台绘图使用的 MAUI Graphics 几何类型和颜色。 |
+| 🪟 | [**WPF**](modules/LuminPack.Wpf.cn.md) | 二维几何类型、三维坐标与颜色。 |
+| 🖌️ | [**SkiaSharp**](modules/LuminPack.SkiaSharp.cn.md) | 绘图使用的几何类型、颜色和矩阵。 |
+| 🎨 | [**System.Drawing**](modules/LuminPack.Drawing.cn.md) | 保留 `Color` 的颜色名称和系统颜色标识。 |
 
 ## 🤝 参与项目
 
-- [贡献指南](CONTRIBUTING.cn.md) · [架构](architecture.cn.md) · [设计约束](mechanism-contract.cn.md)
-- [LuminPack 编程助手技能](../skills/luminpack/SKILL.md) · [仓库协作规则](../AGENTS.md)
+欢迎提交 Issue 和 Pull Request。[贡献指南](CONTRIBUTING.cn.md) 介绍了如何构建项目、运行测试和复现基准。修改生成器或运行时前，可以先读[架构概览](architecture.cn.md)，再核对[需要保持的行为](mechanism-contract.cn.md)。
+
+### 🤖 编程助手
+
+给应用项目接入 LuminPack 时，可以把 [LuminPack 技能](../skills/luminpack/SKILL.md) 所在的目录复制到编程助手的技能目录。它包含模型声明、Union、版本兼容和自定义格式化器的示例。参与本仓库开发时，请让助手先阅读 [AGENTS.md](../AGENTS.md)。
 
 ## 📄 许可与致谢
 

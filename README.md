@@ -24,52 +24,52 @@
 
 <a id="-net-features"></a>
 
-<table>
+<table align="center" width="100%">
 <tr>
-<td width="50%" valign="top">
+<td width="50%" align="center" valign="middle">
 
-### ⚡ Typed I/O
+### ⚡ Source generation
 
-Generate C# readers and writers that copy eligible unmanaged blocks directly.
+Mark a model with `[LuminPackable]` to generate binary and JSON readers and writers. The binary writer can copy eligible unmanaged blocks directly.<br><br>
 
 </td>
-<td width="50%" valign="top">
+<td width="50%" align="center" valign="middle">
 
 ### ♻️ Object reuse
 
-Read into existing objects with `ref` to reuse arrays, lists and dictionaries across frames.
+Pass an existing object by `ref` to read the next frame into it. Lists can keep their capacity and dictionaries can reuse values by key.<br><br>
 
 </td>
 </tr>
 <tr>
-<td width="50%" valign="top">
+<td width="50%" align="center" valign="middle">
 
-### 📝 Versioning
+### 📝 Version tolerance
 
-Add, remove, reorder or rename fields in versioned models while keeping old saves readable.
+Add, remove or reorder fields in a versioned save. When you rename a field, declare its old name to keep reading values from earlier saves.<br><br>
 
 </td>
-<td width="50%" valign="top">
+<td width="50%" align="center" valign="middle">
 
-### 🔗 References
+### 🔗 Object graphs
 
-Use Unions for polymorphism and reference tracking for shared objects and cycles.
+Use Unions to preserve concrete types behind interfaces and base classes. Reference tracking restores shared instances and cycles.<br><br>
 
 </td>
 </tr>
 <tr>
-<td width="50%" valign="top">
+<td width="50%" align="center" valign="middle">
 
 ### 🎮 Unity & AOT
 
-Target Mono, IL2CPP and NativeAOT, with optional Burst acceleration in Unity.
+Target Unity Mono, IL2CPP and NativeAOT. The Unity adapter handles vectors, quaternions and curves, with optional Burst acceleration.<br><br>
 
 </td>
-<td width="50%" valign="top">
+<td width="50%" align="center" valign="middle">
 
-### 🌐 Languages
+### 🌐 Shared contracts
 
-Generate C++, Java, Go, TypeScript, Rust and Python bindings from one C# contract.
+Export a C# contract to generate bindings for C++, Java, Go, TypeScript, Rust and Python. Clients and servers can share the same data definitions.<br><br>
 
 </td>
 </tr>
@@ -119,7 +119,152 @@ public partial struct PlayerState
 
 **Output** &nbsp; `{"Level":3,"Score":1250}`
 
-[Buffers and streams →](docs/getting-started.md#entry-points) &nbsp; · &nbsp; [Reusing objects →](docs/reuse.md)
+Add `[LuminPackable]` to a `partial` type and the generator builds the reader and writer in your project. Here, `Serialize` returns a byte array and `SerializeJson` returns a string. You can also [write to an existing buffer or stream](docs/getting-started.md#entry-points).
+
+### 🧭 A quick tour
+
+Expand any example and replace the contents of `Program.cs` to run it on its own.
+
+<details>
+<summary><b>♻️ Update an inventory while keeping the list used by the UI</b></summary>
+
+The UI holds a reference to `items`. Reading into the inventory with `ref` updates that same list, so the UI sees the new contents.
+
+```csharp
+using System;
+using System.Collections.Generic;
+using LuminPack;
+using LuminPack.Attribute;
+
+var bag = new Inventory();
+var items = bag.Items;
+var next = new Inventory { Items = { 7, 42 } };
+
+byte[] bytes = LuminPackSerializer.Serialize(next);
+LuminPackSerializer.Deserialize(bytes, ref bag);
+
+Console.WriteLine(ReferenceEquals(items, bag.Items));
+Console.WriteLine(string.Join(", ", items));
+
+[LuminPackable]
+public partial class Inventory
+{
+    public List<int> Items = new();
+}
+```
+
+The program prints `True`, then `7, 42`.
+
+[Reuse rules for objects and collections →](docs/reuse.md)
+
+</details>
+
+<details>
+<summary><b>📝 Rename a field without losing the player’s name</b></summary>
+
+The first save stores `Name`. The new save calls it `DisplayName` and adds `Coins`. Both versions opt into version tolerance.
+
+```csharp
+using System;
+using LuminPack;
+using LuminPack.Attribute;
+
+var oldSave = new SaveV1 { Name = "Lumi" };
+byte[] bytes = LuminPackSerializer.Serialize(oldSave);
+SaveV2 save = LuminPackSerializer.Deserialize<SaveV2>(bytes);
+
+Console.WriteLine($"{save.DisplayName} / {save.Coins}");
+
+[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
+public partial class SaveV1
+{
+    public string Name = "";
+}
+
+[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
+public partial class SaveV2
+{
+    [LuminPackOldName("Name")]
+    public string DisplayName = "";
+    public int Coins;
+}
+```
+
+The program prints `Lumi / 0`. The old name still maps to `DisplayName`, and the missing `Coins` field takes its default value.
+
+[Version tolerance rules →](docs/versioning.md)
+
+</details>
+
+<details>
+<summary><b>🎭 Send coins or a badge through one reward type</b></summary>
+
+The `Reward` base class covers both `Coins` and `Badge`. The generator discovers the derived types marked with `[LuminPackable]` in this assembly.
+
+```csharp
+using System;
+using LuminPack;
+using LuminPack.Attribute;
+
+Reward reward = new Coins { Amount = 50 };
+byte[] bytes = LuminPackSerializer.Serialize(reward);
+Reward copy = LuminPackSerializer.Deserialize<Reward>(bytes);
+
+Console.WriteLine(copy is Coins { Amount: 50 });
+
+[LuminPackable]
+public abstract partial class Reward { }
+
+[LuminPackable]
+public sealed partial class Coins : Reward
+{
+    public int Amount;
+}
+
+[LuminPackable]
+public sealed partial class Badge : Reward
+{
+    public int Id;
+}
+```
+
+The program prints `True`. Reading through the base class restores the concrete `Coins` reward and its amount.
+
+[Polymorphism and Unions →](docs/polymorphism.md)
+
+</details>
+
+<details>
+<summary><b>🔗 Restore a two-way passage between rooms</b></summary>
+
+One exit leads from the starting room to the hall. The other leads back. Enable reference tracking on `Room` to preserve the cycle.
+
+```csharp
+using System;
+using LuminPack;
+using LuminPack.Attribute;
+
+var home = new Room();
+var hall = new Room { Exit = home };
+home.Exit = hall;
+
+byte[] bytes = LuminPackSerializer.Serialize(home);
+Room copy = LuminPackSerializer.Deserialize<Room>(bytes);
+
+Console.WriteLine(ReferenceEquals(copy, copy.Exit?.Exit));
+
+[LuminPackable, LuminPackOption(TrackReferences = true)]
+public partial class Room
+{
+    public Room? Exit;
+}
+```
+
+The program prints `True`. Following both exits returns to the same room instance.
+
+[Shared references and cycles →](docs/versioning.md#reference-tracking)
+
+</details>
 
 <a id="benchmarks"></a>
 
@@ -250,37 +395,56 @@ Define your model in C#, [export its contract](docs/portable-runtime.md) and gen
 
 [Compare reads and writes →](docs/portable-runtime.md#use-the-generated-binary-api) &nbsp; · &nbsp; [JSON interoperability →](docs/json-compatibility.md)
 
-<a id="-a-quick-tour"></a>
 <a id="-documentation"></a>
 <a id="guides"></a>
 
 ## 📚 Guides
 
-**Models** &nbsp; [Define types](docs/defining-types.md) · [Version tolerance and reference tracking](docs/versioning.md) · [Polymorphism and Unions](docs/polymorphism.md) · [Custom formatters](docs/custom-formatters.md)
-
-**Reading and writing** &nbsp; [Read and write APIs](docs/getting-started.md) · [Reuse and pooling](docs/reuse.md) · [Compression](docs/compression.md)
-
-**Formats and safety** &nbsp; [Compile-time options](docs/options.md) · [Wire formats](docs/formats.md) · [Input limits and security](docs/security.md)
-
-**Build and deployment** &nbsp; [IDE fixes](docs/code-fixes.md) · [Automatic generation](docs/generation-modes.md) · [Unity, Burst and NativeAOT](docs/unity.md)
+| | Guide | What you can do |
+| :---: | --- | --- |
+| 🚀 | [**Reading and writing**](docs/getting-started.md) | Choose byte arrays, buffers or streams and use asynchronous I/O. |
+| 🎯 | [**Defining types**](docs/defining-types.md) | Choose fields and properties, select a constructor and add callbacks. |
+| 📝 | [**Version tolerance**](docs/versioning.md) | Read older saves after adding, removing or renaming fields. |
+| 🎭 | [**Polymorphism**](docs/polymorphism.md) | Serialize derived types, generic cases and implementations in other assemblies. |
+| 🔗 | [**Reference tracking**](docs/versioning.md#reference-tracking) | Preserve shared objects and cycles in binary and JSON. |
+| ♻️ | [**Reuse and pooling**](docs/reuse.md) | Check collection reuse rules and configure object and buffer pools. |
+| 🔧 | [**Compile-time options**](docs/options.md) | Select string encodings, JSON limits and portable struct layouts. |
+| ✍️ | [**Custom formatters**](docs/custom-formatters.md) | Write and register a formatter for an external type. |
+| 📐 | [**Wire formats**](docs/formats.md) | Inspect binary records and JSON representations when debugging data. |
+| 🗜️ | [**Compression**](docs/compression.md) | Compress a complete record or a large array inside a model. |
+| 🛡️ | [**Input safety**](docs/security.md) | Set size and depth limits for external data and review encryption options. |
+| 💡 | [**IDE fixes**](docs/code-fixes.md) | Find a diagnostic by ID and preview the suggested edit in your IDE. |
+| ⚙️ | [**Code generation**](docs/generation-modes.md) | See which calls get specialized code and when to register a formatter. |
+| 🎮 | [**Unity and AOT**](docs/unity.md) | Set up Unity projects, IL2CPP, Burst and NativeAOT builds. |
+| 🌍 | [**Shared contracts**](docs/portable-runtime.md) | Export a C# model, generate bindings and test interoperability. |
 
 <a id="-platform-packages"></a>
 <a id="platform-adapters"></a>
 
-### 🧩 Platform adapters
+## 🧩 Platform adapters
 
-Reference the optional projects from source.
+Reference the adapters you need from source. Each project guide covers setup, supported types and examples.
 
-| Area | Projects |
-| --- | --- |
-| 🎮 Game engines | [Unity](src/unity/LuminPack.Unity/README.md) · [Burst](src/unity/LuminPack.Burst/README.md) · [MonoGame](src/adapters/LuminPack.MonoGame/README.md) |
-| 🎨 UI and graphics | [Avalonia](src/adapters/LuminPack.Avalonia/README.md) · [MAUI](src/adapters/LuminPack.Maui/README.md) · [WPF](src/adapters/LuminPack.Wpf/README.md) · [SkiaSharp](src/adapters/LuminPack.SkiaSharp/README.md) · [System.Drawing](src/adapters/LuminPack.Drawing/README.md) |
-| 🌐 Web and JSON | [ASP.NET Core](src/adapters/LuminPack.AspNetCore/README.md) · [JSON adapters](docs/json-compatibility.md) |
+| | Adapter | Supported types and features |
+| :---: | --- | --- |
+| 🎮 | [**Unity**](src/unity/LuminPack.Unity/README.md) | Vectors, quaternions, matrices, colors, animation curves and gradients. |
+| 🔥 | [**Burst**](src/unity/LuminPack.Burst/README.md) | Burst-compiled SIMD kernels for bulk operations in Unity. |
+| 🕹️ | [**MonoGame**](src/adapters/LuminPack.MonoGame/README.md) | Vectors, matrices and bounding volumes for collision detection. |
+| 🌐 | [**ASP.NET Core**](src/adapters/LuminPack.AspNetCore/README.md) | Binary request and response bodies for MVC and Minimal APIs. |
+| 🔄 | [**JSON adapters**](docs/json-compatibility.md) | Adapters for System.Text.Json, Newtonsoft.Json, LitJSON and ServiceStack.Text. |
+| 🖼️ | [**Avalonia**](src/adapters/LuminPack.Avalonia/README.md) | Geometry, colors and transformation matrices for UI layouts. |
+| 📱 | [**MAUI**](src/adapters/LuminPack.Maui/README.md) | MAUI Graphics geometry and colors for cross-platform drawing. |
+| 🪟 | [**WPF**](src/adapters/LuminPack.Wpf/README.md) | 2D geometry, 3D coordinates and colors. |
+| 🖌️ | [**SkiaSharp**](src/adapters/LuminPack.SkiaSharp/README.md) | Geometry, colors and matrices for Skia drawing operations. |
+| 🎨 | [**System.Drawing**](src/adapters/LuminPack.Drawing/README.md) | Preserve named and system colors when serializing `Color`. |
 
 ## 🤝 Contributing
 
-- [Contributor guide](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Design constraints](docs/mechanism-contract.md)
-- [LuminPack skill for coding assistants](skills/luminpack/SKILL.md) · [Repository instructions](AGENTS.md)
+Issues and pull requests are welcome. The [contributor guide](CONTRIBUTING.md) covers builds, tests and local benchmark runs. Before changing the generator or runtime, read the [architecture overview](docs/architecture.md) and [design constraints](docs/mechanism-contract.md).
+
+### 🤖 Coding assistants
+
+Copy the folder containing the [LuminPack skill](skills/luminpack/SKILL.md) into your assistant’s skills directory for examples of model declarations, Unions, version tolerance and custom formatters. When contributing to this repository, have your assistant read [AGENTS.md](AGENTS.md) first.
 
 ## 📄 License and credits
 
