@@ -1600,6 +1600,13 @@ namespace LuminPack.Core
             bool hasEscape = false;
 #if NET8_0_OR_GREATER
             int probeLength = NextLiteralProbe<TOptions>(scan - start);
+            // The first special unit is a backslash. Keep a final escape pair in the scalar loop.
+            if (Unsafe.SizeOf<IntPtr>() == 8 && Vector128.IsHardwareAccelerated && CanReadQuotedScalarToken<TOptions>() &&
+                scan - start < DenseLiteralProbe && Buffer.Length - scan >= 32 && Buffer[scan + 2] != '"')
+            {
+                hasEscape = true;
+                scan += ScanEscapedBlocks<byte>(Buffer.Slice(scan), out probeLength);
+            }
             int literalProbe = unchecked(scan + probeLength);
 #else
             const int probeLength = DenseLiteralProbe;
@@ -1829,11 +1836,19 @@ namespace LuminPack.Core
             bool hasEscape = false;
 #if NET8_0_OR_GREATER
             int probeLength = NextLiteralProbe<TOptions>((scan - start) / sizeof(char));
+            // The first special unit is a backslash. Keep a final escape pair in the scalar loop.
+            if (Unsafe.SizeOf<IntPtr>() == 8 && Vector128.IsHardwareAccelerated && CanReadQuotedScalarToken<TOptions>() &&
+                scan - start < DenseLiteralProbe * sizeof(char) && Buffer.Length - scan >= 32 * sizeof(char) &&
+                MemoryMarshal.Cast<byte, char>(Buffer.Slice(scan))[2] != '"')
+            {
+                hasEscape = true;
+                scan += ScanEscapedBlocks<ushort>(Buffer.Slice(scan), out probeLength);
+            }
             int literalProbe = unchecked(scan + probeLength * sizeof(char));
 #else
             const int probeLength = DenseLiteralProbe;
 #endif
-            while (scan + 1 < Buffer.Length)
+            while (Buffer.Length - scan >= sizeof(char))
             {
                 char c = LuminPackReader.Read<char>(ref Unsafe.Add(ref MemoryMarshal.GetReference(Buffer), (nint)(uint)(scan)));
                 if (c == '"')
@@ -1854,7 +1869,7 @@ namespace LuminPack.Core
                 {
                     hasEscape = true;
                     scan += 2;
-                    if (scan + 1 >= Buffer.Length)
+                    if (Buffer.Length - scan < sizeof(char))
                         LuminPackExceptionHelper.ThrowFormatException("Unterminated JSON escape sequence");
                     scan += 2;
 #if NET8_0_OR_GREATER
@@ -1884,6 +1899,73 @@ namespace LuminPack.Core
         }
 
 #if NET8_0_OR_GREATER
+        /// <summary>Finds the first unescaped quote or control within complete blocks of a string.</summary>
+        /// <typeparam name="T">A byte or a UTF-16 code unit.</typeparam>
+        /// <param name="source">The remaining input starting at a backslash.</param>
+        /// <param name="probeLength">The scalar prefix for parsing the remaining runs.</param>
+        /// <returns>The byte count checked, leaving any incomplete escape to the scalar scanner.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int ScanEscapedBlocks<T>(ReadOnlySpan<byte> source, out int probeLength)
+            where T : unmanaged, IBinaryInteger<T>
+        {
+            T slash = T.CreateChecked((byte)'\\');
+            T quote = T.CreateChecked((byte)'"');
+            T space = T.CreateChecked((byte)' ');
+            var units = MemoryMarshal.Cast<byte, T>(source);
+            int index = 0;
+            ref T first = ref MemoryMarshal.GetReference(units);
+            bool carry = false;
+            probeLength = DenseLiteralProbe;
+            while (units.Length - index >= Vector128<T>.Count)
+            {
+                int width;
+                ulong slashes, stops;
+                if (Vector512.IsHardwareAccelerated && Avx512BW.IsSupported && units.Length - index >= Vector512<T>.Count)
+                {
+                    var block = Vector512.LoadUnsafe(ref first, (nuint)index);
+                    width = Vector512<T>.Count;
+                    slashes = Vector512.ExtractMostSignificantBits(Vector512.Equals(block, Vector512.Create(slash)));
+                    stops = Vector512.ExtractMostSignificantBits(Vector512.Equals(block, Vector512.Create(quote)) |
+                        Vector512.LessThan(block, Vector512.Create(space)));
+                }
+                else if (Vector256.IsHardwareAccelerated && Avx2.IsSupported && units.Length - index >= Vector256<T>.Count)
+                {
+                    var block = Vector256.LoadUnsafe(ref first, (nuint)index);
+                    width = Vector256<T>.Count;
+                    slashes = Vector256.ExtractMostSignificantBits(Vector256.Equals(block, Vector256.Create(slash)));
+                    stops = Vector256.ExtractMostSignificantBits(Vector256.Equals(block, Vector256.Create(quote)) |
+                        Vector256.LessThan(block, Vector256.Create(space)));
+                }
+                else
+                {
+                    var block = Vector128.LoadUnsafe(ref first, (nuint)index);
+                    width = Vector128<T>.Count;
+                    slashes = Vector128.ExtractMostSignificantBits(Vector128.Equals(block, Vector128.Create(slash)));
+                    stops = Vector128.ExtractMostSignificantBits(Vector128.Equals(block, Vector128.Create(quote)) |
+                        Vector128.LessThan(block, Vector128.Create(space)));
+                }
+
+                // The scalar scan skips the unit after a backslash, even for a malformed escape.
+                // Only a possible stop or a trailing backslash needs the full parity calculation.
+                if (stops != 0 || (slashes >> (width - 1)) != 0)
+                    stops = RemoveEscapedQuotes(stops, slashes, width, ref carry);
+                else
+                    carry = false;
+                if (stops != 0)
+                    return (index + BitOperations.TrailingZeroCount(stops)) * Unsafe.SizeOf<T>();
+                index += width;
+                // A complete block without a backslash favors the ordinary literal search.
+                if (slashes == 0)
+                {
+                    probeLength = EarlyLiteralProbe;
+                    break;
+                }
+            }
+
+            // Replay a pending backslash so the scalar tail checks for its second code unit.
+            return (index - (carry ? 1 : 0)) * Unsafe.SizeOf<T>();
+        }
+
         /// <summary>Finds the first byte that requires handling when scanning a skipped UTF-8 string.</summary>
         /// <param name="source">The remaining bytes after the opening quote.</param>
         /// <returns>The offset of the first special byte, or minus one.</returns>

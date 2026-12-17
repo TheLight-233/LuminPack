@@ -174,6 +174,63 @@ public class JsonFusedStringScannerTest
         }
     }
 
+    /// <summary>Checks odd and even backslash runs at every position across successive input blocks.</summary>
+    [Fact]
+    public void DenseEscapesKeepQuoteParityAndControlErrorPositions()
+    {
+        CheckDenseEscapes<LuminPackUtf8LengthOptions>(Encoding.UTF8);
+        CheckDenseEscapes<LuminPackUtf16LengthOptions>(Encoding.Unicode);
+    }
+
+    /// <summary>Exercises block carries, unaligned tokens, scalar tails and guards outside the input.</summary>
+    /// <typeparam name="TOptions">The built-in document profile.</typeparam>
+    /// <param name="encoding">The input encoding.</param>
+    private static void CheckDenseEscapes<TOptions>(Encoding encoding) where TOptions : struct, ILuminPackOptions
+    {
+        int width = default(TOptions).JsonByteCount(1);
+        using var state = new LuminPackReaderOptionalState();
+        for (int count = 1; count <= 130; count++)
+        {
+            bool odd = (count & 1) != 0;
+            // The three-unit lead puts odd runs exactly at block boundaries.
+            string prefix = "\"\\nx" + new string('\\', count);
+            string token = prefix + (odd ? "\"\\n\"" : "\"");
+            string expected = JsonSerializer.Deserialize<string>(token)!;
+            foreach (bool skip in new[] { false, true })
+            {
+                // Leave the following input visible so a short token can end inside a block.
+                byte[] bytes = encoding.GetBytes(token + new string(' ', 80) + "\"next\"");
+                byte[] guarded = new byte[bytes.Length + 3];
+                bytes.CopyTo(guarded, 3);
+                ReadOnlySpan<byte> input = guarded.AsSpan(3);
+                var reader = new LuminPackJsonReader(ref input, state);
+                Assert.True(reader.Read<TOptions>());
+                if (skip) reader.Skip<TOptions>();
+                else Assert.Equal(expected, reader.Read<string, TOptions>());
+                Assert.Equal(token.Length * width, reader.Position);
+
+                // Cut at a pending escape and just before the end of the closing quote.
+                if (odd)
+                    Assert.Throws<FormatException>(() => ReadEscapedWindow<TOptions>(guarded, prefix.Length * width, skip, expected));
+                Assert.Throws<FormatException>(() => ReadEscapedWindow<TOptions>(guarded, token.Length * width - 1, skip, expected));
+
+                // A raw control fails during scanning. An escaped control fails during escape validation.
+                ReadOnlySpan<byte> invalid = encoding.GetBytes(prefix + "\u001F" + new string('x', 80) + "\"");
+                var malformed = new LuminPackJsonReader(ref invalid, state);
+                Assert.True(malformed.Read<TOptions>());
+                FormatException? failure = null;
+                try
+                {
+                    if (skip) malformed.Skip<TOptions>();
+                    else _ = malformed.Read<string, TOptions>();
+                }
+                catch (FormatException error) { failure = error; }
+                Assert.NotNull(failure);
+                Assert.Equal(odd ? invalid.Length : width, malformed.Position);
+            }
+        }
+    }
+
     /// <summary>Exercises literal-run search boundaries through decoded and validation-only string operations.</summary>
     /// <typeparam name="TOptions">The compiled document profile.</typeparam>
     private static void CheckEscapedLiteralWindows<TOptions>() where TOptions : struct, ILuminPackOptions
