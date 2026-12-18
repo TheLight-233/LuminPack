@@ -281,6 +281,11 @@ namespace LuminPack.Core
             if (magnitude < 10_000UL)
                 return 1 + WritePacked4(dest[1..], s_lut10K, (int)magnitude);
 
+            // long.MinValue has 19 magnitude digits. The reserved sign byte
+            // still leaves enough room for every group in the wide formatter.
+            if (dest.Length >= 20 && BitConverter.IsLittleEndian)
+                return 1 + WriteWideUInt64(dest[1..], magnitude);
+
             return 1 + WriteUInt64Quad(dest[1..], magnitude);
         }
 
@@ -374,7 +379,7 @@ namespace LuminPack.Core
         }
 
         /// <summary>Writes an integer magnitude of at least five digits using a packed head and padded groups.</summary>
-        /// <param name="dest">A little-endian output window with room for all twenty digits.</param>
+        /// <param name="dest">A little-endian window with 20 bytes, or 19 for a signed magnitude.</param>
         /// <param name="value">The unsigned magnitude.</param>
         /// <returns>The number of digits written.</returns>
         [MethodImpl(MethodImplOptions.NoInlining)]

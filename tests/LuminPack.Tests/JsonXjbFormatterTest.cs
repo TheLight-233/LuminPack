@@ -214,6 +214,34 @@ public class JsonXjbFormatterTest
         }
     }
 
+    /// <summary>Checks the 19-digit magnitude window left after the sign and the shorter scalar fallback.</summary>
+    [Fact]
+    public void SignedInt64WritesStayInsideTheReservedWindow()
+    {
+        long[] values =
+        {
+            long.MinValue, long.MinValue + 1, -1_000_000_000_000_000_000, -10_000_000_000_000_000,
+            -9_999_999_999_999_999, -100_000_000, -99_999_999, -10_001, -10_000,
+            10_000, 99_999_999, 100_000_000, long.MaxValue
+        };
+        Span<byte> expected = stackalloc byte[20];
+        Span<byte> storage = stackalloc byte[24];
+        foreach (long value in values)
+        {
+            Assert.True(Utf8Formatter.TryFormat(value, expected, out int length));
+            for (int capacity = length; capacity <= 21; capacity++)
+            {
+                storage.Fill(0xCC);
+                int written = LuminPackJsonNumberFormatter.WriteLong(storage.Slice(1, capacity), value);
+                Assert.Equal(length, written);
+                Assert.True(storage.Slice(1, written).SequenceEqual(expected[..written]));
+                Assert.Equal((byte)0xCC, storage[0]);
+                foreach (byte trailing in storage[(written + 1)..])
+                    Assert.Equal((byte)0xCC, trailing);
+            }
+        }
+    }
+
     /// <summary>Verifies h7 formula.</summary>
     /// <returns>The result of the operation.</returns>
     private static byte[] H7Formula()
