@@ -1209,15 +1209,17 @@ namespace LuminPack.Core
         private void WriteStringContentUtf8Encoded<TOptions>(scoped ReadOnlySpan<char> value)
             where TOptions : struct, ILuminPackOptions
         {
-            if (value.Length >= 32 && value[0] < 128 && TryWriteAsciiContent(value))
+            if (value.Length >= 32 && value[0] < 0x800 && TryWriteNarrowUtf8(value))
+                return;
+            if (value.Length >= 8 && value[0] >= 0x800 && TryWriteUtf8Triples(value))
                 return;
 
             int escapeIndex = value.IndexOfAny(StringEscapeCharacters);
             if (escapeIndex >= 0)
                 WriteStringContentUtf8Escaped<TOptions>(value, escapeIndex);
             else if ((uint)(value.Length - 16) <= 240 && value.Slice(0, 16).IndexOfAnyInRange('\ud800', '\udfff') >= 0 &&
-                HasUtf8Window(value, value.Length * 3))
-                WriteMixedUtf8(value);
+                HasUtf8Window(value, value.Length * 3) && TryWriteMixedUtf8(value, 0))
+                return;
             else
                 WriteUtf8StringSegment(value);
         }

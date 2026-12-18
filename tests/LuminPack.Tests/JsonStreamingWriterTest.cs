@@ -158,6 +158,50 @@ public class JsonStreamingWriterTest
         }
     }
 
+    /// <summary>Exercises optional first bytes in both lanes and a late return to general escaping.</summary>
+    [Fact]
+    public void Utf8PairsShareEscapeMasksWithoutExposingUnusedBytes()
+    {
+        using var owner = new LuminPack.Utility.LuminBufferWriter(true);
+        var block = new char[64];
+        for (int mask = 0; mask <= byte.MaxValue; mask++)
+        {
+            block.AsSpan(0, 32).Fill('a');
+            for (int i = 0; i < 32; i++)
+            {
+                int bit = (i & 8) == 0 ? mask : ~mask;
+                block[32 + i] = (bit & (1 << (i & 7))) == 0 ? 'b' : (char)(128 + (mask * 32 + i) % (2048 - 128));
+            }
+            CheckUtf8String(owner, new string(block));
+        }
+
+        for (int i = 0; i < 64; i++)
+        foreach (string insert in new[] { "\0", "\\", "\"", "\n", "\u0800", "\ud800\udc00", "\udc00" })
+            CheckUtf8String(owner, new string('\u07ff', i) + insert + new string('\u0080', 63 - i));
+    }
+
+    /// <summary>Compares all three-byte scalar values and mixed tails against the UTF-8 encoder.</summary>
+    [Fact]
+    public void Utf8TripleBlocksStopAtEscapesAndSurrogates()
+    {
+        using var owner = new LuminPack.Utility.LuminBufferWriter(true);
+        var block = new char[128];
+        for (int start = 0x800; start <= 0xffff; start += block.Length)
+        {
+            if (start is >= 0xd800 and <= 0xdfff)
+                continue;
+            for (int i = 0; i < block.Length; i++)
+                block[i] = (char)(start + i);
+            CheckUtf8String(owner, new string(block));
+        }
+
+        foreach (int length in new[] { 7, 8, 9, 15, 16, 17, 23, 24, 31, 32, 33, 64, 65, 256, 257 })
+            CheckUtf8String(owner, new string('\u754c', length));
+        foreach (string insert in new[] { "ab", "\u0080\u07ff", "\u0001", "\\", "\"", "\n", "\ud800", "\udfff", "\ud83d\ude00" })
+        for (int i = 0; i < 48; i++)
+            CheckUtf8String(owner, new string('\u754c', i) + insert + new string('\u0800', 47 - i));
+    }
+
     /// <summary>Checks exact escaping, replacement and UTF-8 narrowing around every block boundary.</summary>
     [Fact]
     public void Utf8StringBlocksKeepEscapesAndUnicodeInsideTheWindow()

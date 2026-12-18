@@ -17,11 +17,11 @@ public ref partial struct LuminPackJsonWriter
         HasEnumerationCapacity(count) && (uint)Position <= (uint)Buffer.Length &&
         value.Length <= int.MaxValue / 2 && !MemoryMarshal.AsBytes(value).Overlaps(Buffer);
 
-    /// <summary>Checks and narrows complete ASCII blocks inside the retained output window.</summary>
-    /// <param name="value">At least 32 characters with one available byte per character.</param>
+    /// <summary>Narrows retained ASCII blocks and handles non-ASCII runs below U+0800.</summary>
+    /// <param name="value">At least 32 characters of string content.</param>
     /// <returns>Whether the complete string was written.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool TryWriteAsciiContent(scoped ReadOnlySpan<char> value)
+    private bool TryWriteNarrowUtf8(scoped ReadOnlySpan<char> value)
     {
         // A late miss can leave a narrowed prefix in the uncommitted space.
         // Keep fixed spans and external writers on their existing failure path.
@@ -44,7 +44,7 @@ public ref partial struct LuminPackJsonWriter
             var special = Vector256.LessThan(packed.AsSByte(), Vector256.Create((sbyte)32)).AsByte() |
                 Vector256.Equals(packed, Vector256.Create(Quote)) | Vector256.Equals(packed, Vector256.Create(Backslash));
             if (special != Vector256<byte>.Zero)
-                return false;
+                return packed.ExtractMostSignificantBits() != 0 && TryWriteUtf8Pairs(value, index);
             Avx2.Permute4x64(packed.AsUInt64(), 0xd8).AsByte().StoreUnsafe(ref output, (nuint)index);
             if (index == last)
                 break;
@@ -54,13 +54,13 @@ public ref partial struct LuminPackJsonWriter
         return true;
     }
 
-    /// <summary>Holds the shuffle masks for the eight possible escape positions in one group.</summary>
-    private static class EscapeShuffle
+    /// <summary>Holds the shuffle masks for groups of eight one- or two-byte sequences.</summary>
+    private static class Utf8PairShuffle
     {
         internal static readonly Vector128<byte>[] Table = Create();
 
         /// <summary>Indexes the first and last eight encoded bytes of eight one- or two-byte characters.</summary>
-        /// <returns>One shuffle per mask of characters requiring a backslash.</returns>
+        /// <returns>One shuffle per mask of two-byte output sequences.</returns>
         private static Vector128<byte>[] Create()
         {
             var result = new Vector128<byte>[256];
@@ -70,7 +70,7 @@ public ref partial struct LuminPackJsonWriter
                 int n = 0;
                 for (int bit = 0; bit < 8; bit++)
                 {
-                    // Interleaved pairs contain a candidate backslash followed by the code.
+                    // The mask selects the optional first byte of each pair.
                     if ((mask & (1 << bit)) != 0)
                         indices[n++] = (byte)(2 * bit);
                     indices[n++] = (byte)(2 * bit + 1);
@@ -83,15 +83,15 @@ public ref partial struct LuminPackJsonWriter
 
     /// <summary>Writes the two overlapping ends of one expanded group.</summary>
     /// <param name="output">The next byte in a window with space for sixteen bytes.</param>
-    /// <param name="pairs">Eight candidate backslashes interleaved with character codes.</param>
-    /// <param name="mask">One bit for each backslash to retain.</param>
-    /// <returns>Eight characters plus the selected backslashes.</returns>
+    /// <param name="pairs">Eight optional first bytes interleaved with the required last bytes.</param>
+    /// <param name="mask">One bit for each leading byte to retain.</param>
+    /// <returns>Eight bytes plus the selected first bytes.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int WriteEscapeGroup(ref byte output, Vector128<byte> pairs, uint mask)
+    private static int WritePairGroup(ref byte output, Vector128<byte> pairs, uint mask)
     {
         // A byte shuffle operates within one 128-bit lane even on wider x86 targets.
         // The two stores overlap by 8 - popcount(mask) identical bytes.
-        var bytes = Ssse3.Shuffle(pairs, EscapeShuffle.Table[mask]);
+        var bytes = Ssse3.Shuffle(pairs, Utf8PairShuffle.Table[mask]);
         uint count = Popcnt.PopCount(mask);
         bytes.GetLower().StoreUnsafe(ref output);
         bytes.GetUpper().StoreUnsafe(ref output, count);
@@ -148,8 +148,8 @@ public ref partial struct LuminPackJsonWriter
                 var codes = chars ^ ((tab & Vector128.Create((byte)(9 ^ 't'))) |
                     (lf & Vector128.Create((byte)(10 ^ 'n'))) | (cr & Vector128.Create((byte)(13 ^ 'r'))));
                 var slash = Vector128.Create(Backslash);
-                written += WriteEscapeGroup(ref Unsafe.Add(ref output, written), Sse2.UnpackLow(slash, codes), mask & 255);
-                written += WriteEscapeGroup(ref Unsafe.Add(ref output, written), Sse2.UnpackHigh(slash, codes), mask >> 8);
+                written += WritePairGroup(ref Unsafe.Add(ref output, written), Sse2.UnpackLow(slash, codes), mask & 255);
+                written += WritePairGroup(ref Unsafe.Add(ref output, written), Sse2.UnpackHigh(slash, codes), mask >> 8);
             }
         }
         for (; i < length; i++)
@@ -181,42 +181,162 @@ public ref partial struct LuminPackJsonWriter
         return i;
     }
 
-    /// <summary>Encodes mixed Unicode content after proving the complete output window.</summary>
-    /// <param name="value">The unescaped UTF-16 input.</param>
+    /// <summary>Writes non-escaping UTF-16 input below U+0800, reusing the pair compaction masks.</summary>
+    /// <param name="value">The retained input whose initial ASCII narrowing encountered a high bit.</param>
+    /// <param name="index">The length of the proven ASCII prefix.</param>
+    /// <returns>Whether the whole string was encoded.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void WriteMixedUtf8(scoped ReadOnlySpan<char> value)
+    private bool TryWriteUtf8Pairs(scoped ReadOnlySpan<char> value, int index)
     {
-        // Limit scalar conversion to short strings containing surrogates. A pair needs
-        // four bytes, and an unpaired surrogate uses the normal three-byte replacement.
+        if (!Avx2.IsSupported || !Ssse3.IsSupported || !Popcnt.IsSupported || !BitConverter.IsLittleEndian ||
+            value.Length > int.MaxValue / 3 || !HasUtf8Window(value, value.Length * 3))
+            return false;
+
+        // The first byte of each pair is optional, just as for short escapes.
+        // Leave room for a full Unicode tail after the last complete block.
+        int count = index;
+        ref ushort input = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value));
         ref byte output = ref Current;
-        int count = 0;
-        for (int i = 0; i < value.Length; i++)
+        while (index <= value.Length - 16)
         {
+            var block = Vector256.LoadUnsafe(ref input, (nuint)index);
+            var invalid = Vector256.GreaterThan(block - Vector256.Create((ushort)32), Vector256.Create((ushort)(0x7ff - 32))) |
+                Vector256.Equals(block, Vector256.Create((ushort)Quote)) | Vector256.Equals(block, Vector256.Create((ushort)Backslash));
+            if (invalid != Vector256<ushort>.Zero)
+                return false;
+
+            var wide = Vector256.GreaterThan(block.AsInt16(), Vector256.Create((short)127)).AsUInt16();
+            var leading = (block >> 6) | Vector256.Create((ushort)0xc0);
+            var trailing = ((block << 8) & Vector256.Create((ushort)0x3f00)) | Vector256.Create((ushort)0x8000);
+            var pairs = Vector256.ConditionalSelect(wide, leading | trailing, block << 8).AsByte();
+            uint mask = wide.ExtractMostSignificantBits();
+            count += WritePairGroup(ref Unsafe.Add(ref output, count), pairs.GetLower(), mask & 255u);
+            count += WritePairGroup(ref Unsafe.Add(ref output, count), pairs.GetUpper(), mask >> 8);
+            index += 16;
+        }
+        return TryWriteMixedUtf8(value.Slice(index), count);
+    }
+
+    /// <summary>Encodes complete UTF-16 groups whose scalars all occupy three bytes in UTF-8.</summary>
+    /// <param name="value">At least eight UTF-16 code units, including possible escapes.</param>
+    /// <returns>Whether the complete string content was emitted.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryWriteUtf8Triples(scoped ReadOnlySpan<char> value)
+    {
+        // Like the ASCII path, a late miss can leave uncommitted bytes in
+        // private storage. The fallback rewrites that prefix in full.
+        if (IntPtr.Size != 8 || !BitConverter.IsLittleEndian || Owner is null ||
+            !(Ssse3.IsSupported || System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported) ||
+            value.Length > int.MaxValue / 3 || !HasUtf8Window(value, value.Length * 3))
+            return false;
+
+        int index = 0;
+        int count = 0;
+        ref ushort input = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value));
+        ref byte output = ref Current;
+
+        // Each lane produces 24 bytes. Store [0, 16) and [8, 24) with identical
+        // overlap. A high shuffle bit contributes zero for the other vector.
+        const byte X = 0x80;
+        var leadStart = Vector128.Create((byte)0, X, X, 2, X, X, 4, X, X, 6, X, X, 8, X, X, 10);
+        var tailStart = Vector128.Create(X, 0, 1, X, 2, 3, X, 4, 5, X, 6, 7, X, 8, 9, X);
+        var leadEnd = Vector128.Create(X, 6, X, X, 8, X, X, 10, X, X, 12, X, X, 14, X, X);
+        var tailEnd = Vector128.Create((byte)5, X, 6, 7, X, 8, 9, X, 10, 11, X, 12, 13, X, 14, 15);
+
+        while (Avx2.IsSupported && index <= value.Length - 16)
+        {
+            var block = Vector256.LoadUnsafe(ref input, (nuint)index);
+            var tag = block & Vector256.Create((ushort)0xf800);
+            if ((Vector256.Equals(tag, Vector256<ushort>.Zero) |
+                Vector256.Equals(tag, Vector256.Create((ushort)0xd800))) != Vector256<ushort>.Zero)
+                break;
+
+            var lead = ((block >> 12) | Vector256.Create((ushort)0xe0)).AsByte();
+            var tail = (((block >> 6) & Vector256.Create((ushort)0x003f)) | ((block << 8) & Vector256.Create((ushort)0x3f00)) |
+                Vector256.Create((ushort)0x8080)).AsByte();
+            var start = Avx2.Shuffle(lead, Vector256.Create(leadStart, leadStart)) |
+                Avx2.Shuffle(tail, Vector256.Create(tailStart, tailStart));
+            var end = Avx2.Shuffle(lead, Vector256.Create(leadEnd, leadEnd)) |
+                Avx2.Shuffle(tail, Vector256.Create(tailEnd, tailEnd));
+            start.GetLower().StoreUnsafe(ref output, (nuint)count);
+            end.GetLower().StoreUnsafe(ref output, (nuint)count + 8);
+            start.GetUpper().StoreUnsafe(ref output, (nuint)count + 24);
+            end.GetUpper().StoreUnsafe(ref output, (nuint)count + 32);
+            index += 16;
+            count += 48;
+        }
+
+        while (index <= value.Length - 8)
+        {
+            var block = Vector128.LoadUnsafe(ref input, (nuint)index);
+            var tag = block & Vector128.Create((ushort)0xf800);
+            if ((Vector128.Equals(tag, Vector128<ushort>.Zero) |
+                Vector128.Equals(tag, Vector128.Create((ushort)0xd800))) != Vector128<ushort>.Zero)
+                break;
+
+            var lead = ((block >> 12) | Vector128.Create((ushort)0xe0)).AsByte();
+            var tail = (((block >> 6) & Vector128.Create((ushort)0x003f)) | ((block << 8) & Vector128.Create((ushort)0x3f00)) |
+                Vector128.Create((ushort)0x8080)).AsByte();
+            var start = Vector128.Shuffle(lead, leadStart) |
+                Vector128.Shuffle(tail, tailStart);
+            var end = Vector128.Shuffle(lead, leadEnd) |
+                Vector128.Shuffle(tail, tailEnd);
+            start.StoreUnsafe(ref output, (nuint)count);
+            end.StoreUnsafe(ref output, (nuint)count + 8);
+            index += 8;
+            count += 24;
+        }
+
+        // Leave long mixed runs to the general transcoder.
+        if (value.Length - index > 256)
+            return false;
+        return TryWriteMixedUtf8(value.Slice(index), count);
+    }
+
+    /// <summary>Checks escapes and writes a bounded UTF-8 tail including surrogate pairs.</summary>
+    /// <param name="value">The remaining input after zero or more vector blocks.</param>
+    /// <param name="count">The number of uncommitted UTF-8 bytes already written.</param>
+    /// <returns>Whether all input was encoded and the combined output was committed.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryWriteMixedUtf8(scoped ReadOnlySpan<char> value, int count)
+    {
+        ref byte output = ref Current;
+        int index = 0;
+        while (index < value.Length)
+        {
+            uint c = value[index++];
             ref byte dst = ref Unsafe.Add(ref output, count);
-            uint c = value[i];
-            if (c <= 127)
+            if (c <= 0x7f)
             {
+                if (NeedsJsonEscape((char)c))
+                    return false;
                 dst = (byte)c;
                 count++;
             }
-            else if (c < 2048)
+            else if (c < 0x800)
             {
                 WriteNonAsciiScalar(ref dst, c, 2);
                 count += 2;
             }
-            else if (char.IsHighSurrogate((char)c) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
+            else if ((c & 0xf800) != 0xd800)
             {
-                c = 0x10000u + ((c - 0xd800u) << 10) + (value[++i] - 0xdc00u);
+                WriteNonAsciiScalar(ref dst, c, 3);
+                count += 3;
+            }
+            else if (char.IsHighSurrogate((char)c) && index < value.Length && char.IsLowSurrogate(value[index]))
+            {
+                c = 0x10000u + ((c - 0xd800u) << 10) + (value[index++] - 0xdc00u);
                 WriteNonAsciiScalar(ref dst, c, 4);
                 count += 4;
             }
             else
             {
-                WriteNonAsciiScalar(ref dst, char.IsSurrogate((char)c) ? 0xfffd : c, 3);
+                WriteNonAsciiScalar(ref dst, 0xfffd, 3);
                 count += 3;
             }
         }
         Advance(count);
+        return true;
     }
 }
 #endif
