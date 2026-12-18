@@ -104,6 +104,32 @@ python benchmarks/LuminPack.MatrixBenchmark/chart.py .tmp/benchmark-artifacts/be
 
 `make-charts.py` 只画一台主机、一个 JIT 任务；报告含多个任务时必须用 `--job` 选择，不会合并不同任务的数据。`chart.py` 需要计时过的矩阵产物（只做校验的运行没有样本）。同时更新两个 README 版本中的测试环境表。
 
+### 对比原生 yyjson
+
+[JSON 性能探针](../tools/LuminPack.JsonPerformanceProbe)通过独立的 C 进程运行 [yyjson 0.13.0](https://github.com/ibireme/yyjson/tree/0.13.0)。在仓库根目录获取源码，然后按平台构建。
+
+```text
+git clone --depth 1 --branch 0.13.0 https://github.com/ibireme/yyjson.git .tmp/yyjson
+```
+
+在支持 AVX2 的机器上使用 x64 Native Tools 命令提示符。
+
+```text
+cl /O2 /GL /MD /arch:AVX2 /std:c11 /D_CRT_SECURE_NO_WARNINGS /I.tmp\yyjson\src .tmp\yyjson\src\yyjson.c tools\LuminPack.JsonPerformanceProbe\yybench.c /Fo.tmp\ /Fe:.tmp\yybench.exe /link /LTCG
+dotnet run --project tools/LuminPack.JsonPerformanceProbe -c Release -- .tmp/yybench.exe --samples 15
+```
+
+在 Linux 上使用本机 C 编译器。
+
+```sh
+cc -O3 -march=native -flto -std=c11 -I.tmp/yyjson/src .tmp/yyjson/src/yyjson.c tools/LuminPack.JsonPerformanceProbe/yybench.c -o .tmp/yybench -lm
+dotnet run --project tools/LuminPack.JsonPerformanceProbe -c Release -- .tmp/yybench --samples 15
+```
+
+在命令末尾加 `--data <目录>` 可测试[上游数据集](https://github.com/ibireme/yyjson_benchmark/tree/aeefe6a44f37fccf1f9d730766abab9ffea43c6b/data/json)的原始 `canada.json`、`citm_catalog.json` 和 `poet.json`。用 `--cases int,points,rows` 筛选场景，`--cpu <编号>` 让两个进程绑定同一逻辑处理器，`--samples 0` 只校验。每项操作默认至少预热一秒，以便分层 JIT 进行优化，可用 `--warmup-ms` 调整。要在首次编译时使用完整优化，可在启动进程前设置 `DOTNET_TieredCompilation=0`。对比报告应注明编译选项和 .NET 分层编译设置。
+
+两端先校验完整输入和写回的 JSON 值，再轮流在各自进程内计时。LuminPack 按严格 UTF-8 读入全新的强类型目标。yyjson 以默认标志构建并释放 DOM，分别使用预分配内存池或默认堆。写入使用已构建的模型和可复用的输出缓冲区。文件读写和进程通信均在计时区间之外。探针报告每轮耗时比的中位数和四分位数，小于 1 表示 LuminPack 用时更少。托管字节是当前线程的分配量，C 堆字节是单独一次读取中请求的总量，重新分配按新大小全额计入。两者均不表示峰值占用。内存池的预留容量单列，可复用缓冲区的初始分配不计入每次操作。
+
 ## 源码规范
 
 - 遵循 `.editorconfig`：4 空格缩进，UTF-8。

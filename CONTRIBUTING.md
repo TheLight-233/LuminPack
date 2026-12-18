@@ -104,6 +104,32 @@ python benchmarks/LuminPack.MatrixBenchmark/chart.py .tmp/benchmark-artifacts/be
 
 `make-charts.py` draws one host and one JIT job; it requires `--job` when a report contains several and never merges their rows. `chart.py` needs a timed matrix artifact (validation-only runs have no samples). Update the machine table in both README editions with the run.
 
+### Native yyjson comparison
+
+The [JSON probe](tools/LuminPack.JsonPerformanceProbe) runs [yyjson 0.13.0](https://github.com/ibireme/yyjson/tree/0.13.0) in a standalone C process. Fetch its source from the repository root, then build for your platform.
+
+```text
+git clone --depth 1 --branch 0.13.0 https://github.com/ibireme/yyjson.git .tmp/yyjson
+```
+
+On an AVX2 machine, use the x64 Native Tools Command Prompt.
+
+```text
+cl /O2 /GL /MD /arch:AVX2 /std:c11 /D_CRT_SECURE_NO_WARNINGS /I.tmp\yyjson\src .tmp\yyjson\src\yyjson.c tools\LuminPack.JsonPerformanceProbe\yybench.c /Fo.tmp\ /Fe:.tmp\yybench.exe /link /LTCG
+dotnet run --project tools/LuminPack.JsonPerformanceProbe -c Release -- .tmp/yybench.exe --samples 15
+```
+
+On Linux, use the native C compiler.
+
+```sh
+cc -O3 -march=native -flto -std=c11 -I.tmp/yyjson/src .tmp/yyjson/src/yyjson.c tools/LuminPack.JsonPerformanceProbe/yybench.c -o .tmp/yybench -lm
+dotnet run --project tools/LuminPack.JsonPerformanceProbe -c Release -- .tmp/yybench --samples 15
+```
+
+Append `--data <directory>` to include the original `canada.json`, `citm_catalog.json` and `poet.json` from the [upstream dataset](https://github.com/ibireme/yyjson_benchmark/tree/aeefe6a44f37fccf1f9d730766abab9ffea43c6b/data/json). Use `--cases int,points,rows` to select cases, `--cpu <index>` to pin both processes to one logical processor or `--samples 0` for validation only. The default warmup lasts at least one second per operation to give the tiered JIT time to optimize. Use `--warmup-ms` to adjust it. For full optimization from the first compilation, set `DOTNET_TieredCompilation=0` before launching the process. Record the compiler flags and .NET tiering settings when comparing runs.
+
+Each process times its own batches after checking full consumption and JSON round trips. LuminPack reads strict UTF-8 into fresh typed values. yyjson builds and frees a DOM with default flags using either a preallocated pool or the default heap. Both writers reuse their output buffers and start with built models. File access and process communication stay outside the timers. The probe alternates execution order and reports the median and quartiles of paired time ratios. Below 1 favors LuminPack. Managed bytes count allocations on the current thread. C heap bytes count requests on a separate read, including each full reallocation. Neither measures peak memory. Pool capacity is listed separately and reusable buffers are excluded from per-operation allocations.
+
 ## Source conventions
 
 - Follow `.editorconfig`: four spaces, UTF-8.
