@@ -12,6 +12,52 @@ namespace LuminPack.Core;
 
 public ref partial struct LuminPackJsonReader
 {
+    /// <summary>Reads a plain UTF-8 property and selects its value in a strict JSON object.</summary>
+    /// <typeparam name="TOptions">The compiled document profile.</typeparam>
+    /// <param name="key">The fresh key on success.</param>
+    /// <returns>False to resume ordinary tokenization at the original cursor.</returns>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryReadCompactProperty<TOptions>(out string key) where TOptions : struct, ILuminPackOptions
+    {
+        key = null!;
+        if (IntPtr.Size != 8 || !BitConverter.IsLittleEndian || !Vector128.IsHardwareAccelerated ||
+            !IsBuiltInStrictJson<TOptions>() || default(TOptions).JsonByteCount(1) != 1 || Depth <= 0 || !IsCurrentContainerObject())
+            return false;
+        // Follow the key-to-colon transition of yyjson's read_root_minify.
+        // A miss must leave the separator for the normal grammar reader.
+        int index = Position;
+        if ((uint)index >= (uint)Buffer.Length)
+            return false;
+        if (GrammarState == JsonStateAfterValue)
+        {
+            if (Buffer[index++] != ',')
+                return false;
+        }
+        else if (GrammarState != JsonStateNameOrEnd)
+            return false;
+        if (index < Buffer.Length && Buffer[index] <= 0x20)
+            index = SkipUtf8Indentation(Buffer, index);
+        if (index == Buffer.Length || Buffer[index] != '"')
+            return false;
+
+        var source = Buffer.Slice(index + 1);
+        int size = FindUtf8StringSpecial(source, out bool ascii);
+        if (size < 0 || size > source.Length - 3 || source[size] != '"' || source[size + 1] != ':' ||
+            (!ascii && !System.Text.Ascii.IsValid(source.Slice(0, size))))
+            return false;
+        // The sentinel proves ASCII only when the quote is in its first block.
+        key = (uint)(size - 4) <= 12
+            ? StringSerializer.ReadShortAsciiString(ref MemoryMarshal.GetReference(source), size)!
+            : CreateUtf8String(source.Slice(0, size));
+        int end = index + size + 3;
+        if (Buffer[end] == ' ')
+            end++;
+        CompleteValue();
+        GrammarState = JsonStateValue;
+        return SelectPropertyValue<TOptions>(end);
+    }
+
     /// <summary>Reads a fresh strict string while the scanner still knows which bytes are ASCII.</summary>
     /// <typeparam name="TOptions">The checked built-in UTF-8 profile.</typeparam>
     /// <returns>The newly decoded value.</returns>

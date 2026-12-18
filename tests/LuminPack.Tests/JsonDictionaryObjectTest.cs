@@ -13,6 +13,50 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class JsonDictionaryObjectTest
 {
+    /// <summary>Exercises fresh string keys through both the compact scanner and ordinary value formatters.</summary>
+    [Fact]
+    public void FreshPropertiesSelectTheValueAfterEachKey()
+    {
+        for (int length = 0; length <= 65; length++)
+        {
+            string key = new string('k', length);
+            string json = "{\n  \"" + key + "\": [1,-2,3],\"\\u0061\" : [4],\"a\":[5],\"\u03bb\":[],\"tail\":null}";
+            var values = LuminPackSerializer.DeserializeJson<Dictionary<string, int[]>, StrictUtf8>(Encoding.UTF8.GetBytes(json));
+            Assert.Equal(4, values.Count);
+            Assert.Equal(new[] { 1, -2, 3 }, values[key]);
+            Assert.Equal(new[] { 5 }, values["a"]);
+            Assert.Empty(values["\u03bb"]);
+            Assert.Null(values["tail"]);
+        }
+
+        var words = LuminPackSerializer.DeserializeJson<Dictionary<string, string>, StrictUtf8>(
+            """{"name":"first","name":"second","quote\"":"\u0061","end":""}"""u8);
+        Assert.Equal("second", words["name"]);
+        Assert.Equal("a", words["quote\""]);
+        Assert.Empty(words["end"]);
+    }
+
+    /// <summary>Checks that a fast prefix cannot hide a malformed separator, key or value.</summary>
+    [Fact]
+    public void FreshPropertyFailuresLeaveSyntaxChecksInPlace()
+    {
+        foreach (string suffix in new[] { ",}", " \"b\":1}", ",\"b\":", ",\"b\": }", ",\"b\"::1}", ",\"b\":01}",
+            ",\"b\":2147483648}", ",\"bad\\q\":2}", ",\"b\":1]", ",\"b\":-}", ",\f\"b\":3}", ",\"b\"\u0000:2}" })
+        {
+            byte[] data = Encoding.UTF8.GetBytes("{\"a\":1" + suffix);
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.DeserializeJson<Dictionary<string, int>, StrictUtf8>(data));
+        }
+
+        byte[] invalid = """{"a":1,"abcdefghijklmnopqrst":2,"tail":3}"""u8.ToArray();
+        for (int i = 8; i < 28; i++)
+        {
+            byte saved = invalid[i];
+            invalid[i] = 0xff;
+            Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson<Dictionary<string, int>, StrictUtf8>(invalid));
+            invalid[i] = saved;
+        }
+    }
+
     /// <summary>Checks that interface roots use properties for known dictionaries and pairs for other implementations.</summary>
     [Fact]
     public void InterfaceWritersKeepPairsForUnknownStorage()

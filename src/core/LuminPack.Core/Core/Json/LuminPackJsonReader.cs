@@ -1199,6 +1199,16 @@ namespace LuminPack.Core
                 GrammarState = JsonStateValue;
             }
 
+            return SelectPropertyValue<TOptions>(end);
+        }
+
+        /// <summary>Selects a value after a fully matched property name and colon.</summary>
+        /// <typeparam name="TOptions">The document profile.</typeparam>
+        /// <param name="end">The checked end of the property head.</param>
+        /// <returns>True after a token has been selected.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private bool SelectPropertyValue<TOptions>(int end) where TOptions : struct, ILuminPackOptions
+        {
             Position = end;
             bool strict = default(TOptions).TracksJsonGrammar();
             // Fixed strict profiles have already established the value state for this property.

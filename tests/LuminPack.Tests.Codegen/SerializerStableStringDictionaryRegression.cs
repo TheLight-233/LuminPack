@@ -23,8 +23,11 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "TryCommitStableStringKeys")));
         var noCapacity = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "GetObjectCapacityHint")));
+        var noProperty = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+            FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadCompactProperty")));
+        string? transcript = null;
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-        foreach (var input in new[] { compilation, previous, noCapacity, compilation })
+        foreach (var input in new[] { compilation, previous, noCapacity, noProperty, compilation })
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
             using var stream = new MemoryStream();
@@ -35,7 +38,8 @@ internal static class SerializerStableStringDictionaryRegression
 
             string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()));
             bool expected = input != previous;
-            if (generated.Contains(".GetObjectCapacityHint<", StringComparison.Ordinal) != (input != noCapacity) ||
+            if (generated.Contains(".TryReadCompactProperty<", StringComparison.Ordinal) != (input != noProperty) ||
+                generated.Contains(".GetObjectCapacityHint<", StringComparison.Ordinal) != (input != noCapacity) ||
                 generated.Contains(".TryCommitStableStringKeys(value, entries, count)", StringComparison.Ordinal) != expected ||
                 generated.Contains(".TryCommitStableStringKeys(destination, items, count)", StringComparison.Ordinal) != expected ||
                 generated.Contains(".TryCommitStableStringKeys(value, pairs, length)", StringComparison.Ordinal) != expected ||
@@ -44,6 +48,12 @@ internal static class SerializerStableStringDictionaryRegression
                 !generated.Contains("value.Add(pair.Key, pair.Value)", StringComparison.Ordinal) ||
                 !generated.Contains("value.TryGetValue(key, out var existing)", StringComparison.Ordinal))
                 throw new InvalidOperationException("The staged string dictionary did not follow the referenced Core or lost its fallback.");
+
+            var calls = System.Reflection.Assembly.Load(stream.ToArray()).GetType("Calls")!;
+            string actual = (string)calls.GetMethod("PropertyTranscript")!.Invoke(null, null)!;
+            transcript ??= actual;
+            if (!actual.Contains("key=1", StringComparison.Ordinal) || actual != transcript)
+                throw new InvalidOperationException("The fresh property loop changed the cursor, failure or published dictionary.");
         }
         VerifyWriteWindows(references, parse, path, original);
         Console.WriteLine("Verified staged dictionary publication, mixed write windows and older Core fallback.");
@@ -173,6 +183,9 @@ internal static class SerializerStableStringDictionaryRegression
         using System.Collections.Generic;
         using LuminPack;
         using LuminPack.Attribute;
+        using LuminPack.Option;
+        using Strict = LuminPack.Option.LuminPackOptions<LuminPack.Option.LuminPackUtf8LengthOptions,
+            LuminPack.Option.LuminPackGeneralFormat, LuminPack.Option.LuminPackDefaultDepth, LuminPack.Option.LuminPackStrictJson>;
 
         [LuminPackable]
         public sealed class Entry
@@ -183,6 +196,31 @@ internal static class SerializerStableStringDictionaryRegression
 
         public static class Calls
         {
+            public static string PropertyTranscript()
+            {
+                var log = new System.Text.StringBuilder();
+                string[] endings = {
+                    "}", ",\"key\":2}", ",\"\\u006bey\":-3}", ",\"\":-2147483648}",
+                    ",\n    \"long name past the first block\": 2147483647}", ",\"\u03bb\":17}",
+                    ",\"a\":01}", ",\"a\":", ",\"a\": }", ",\"a\":-2147483649}",
+                    ",\"a\":false}", ",\"bad\\q\":5}", ",\"a\" \t:0}", ",\"a\": [0]}",
+                    ",\"a\":1.3}", ",\"a\":1]", ",\"a\":2,}", ",", " \"new\":3}"
+                };
+                foreach (string suffix in endings)
+                {
+                    System.ReadOnlySpan<byte> bytes = System.Text.Encoding.UTF8.GetBytes("{\"key\":1" + suffix);
+                    var reader = new LuminPack.Core.LuminPackJsonReader(ref bytes, new LuminPackReaderOptionalState());
+                    Dictionary<string, int> map = null;
+                    try { LuminPackSerializer.DeserializeJson<Dictionary<string, int>, Strict>(ref reader, ref map); }
+                    catch (System.Exception e) { log.Append(e.GetType().FullName); }
+                    log.AppendLine($"{reader.Position},{reader.Depth},{reader.GrammarState},{reader.CurrentTokenType}");
+                    if (map != null)
+                        foreach (var pair in map) log.AppendLine($"{pair.Key}={pair.Value}");
+                    reader.OptionState.Reset();
+                }
+                return log.ToString();
+            }
+
             public static void ReadJson(string json, ref Dictionary<string, int> numbers, ref IDictionary<string, string> mutable,
                 ref IReadOnlyDictionary<string, long> view, ref SortedList<string, string> list)
             {

@@ -1361,7 +1361,8 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ObjectStart)");
                         w.Open();
                         DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, value, jsonReader, store,
-                            ordered ? FrozenOrderEmitter.Seed("Keys") : null, seedValue, match);
+                            ordered ? FrozenOrderEmitter.Seed("Keys") : null, seedValue, match,
+                            compact: !ordered && context.Supports("JsonCompactProperties"));
                         w.Close();
                         w.Line("else");
                         w.Open();

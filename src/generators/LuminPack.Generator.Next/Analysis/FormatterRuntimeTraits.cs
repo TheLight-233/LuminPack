@@ -561,6 +561,22 @@ internal static class FormatterRuntimeTraits
     /// <returns>Whether the runtime exposes the profile-aware array capacity hint.</returns>
     internal static bool HasJsonArrayCapacityHint(Compilation compilation) => HasJsonCapacityHint(compilation, "GetArrayCapacityHint");
 
+    /// <summary>Checks the exact key and value-head reader before emitting a fresh property loop.</summary>
+    /// <param name="compilation">The consuming compilation and its referenced runtime.</param>
+    /// <returns>Whether the reader accepts a closed profile and an output string.</returns>
+    internal static bool HasCompactJsonProperty(Compilation compilation)
+    {
+        var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
+        return options != null && reader?.GetMembers("TryReadCompactProperty").OfType<IMethodSymbol>().Any(method =>
+            method is { IsStatic: false, Arity: 1, DeclaredAccessibility: Accessibility.Public, RefKind: RefKind.None } &&
+            method.ReturnType.SpecialType == SpecialType.System_Boolean &&
+            method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
+            SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&
+            method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.Out &&
+            method.Parameters[0].Type.SpecialType == SpecialType.System_String) == true;
+    }
+
     /// <summary>Checks the exact capacity operation against the referenced JSON reader.</summary>
     /// <param name="compilation">The consumer metadata.</param>
     /// <param name="operation">The name of the checked capacity method.</param>

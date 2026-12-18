@@ -929,7 +929,8 @@ internal static class DictionaryOwnerFile
                     {
                         w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ObjectStart)");
                         w.Open();
-                        DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, value, jsonReader, "value[key] = itemValue;");
+                        DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, value, jsonReader, "value[key] = itemValue;",
+                            compact: contractModel?.Supports("JsonCompactProperties") == true);
                         w.Line("return;");
                         w.Close();
                     }

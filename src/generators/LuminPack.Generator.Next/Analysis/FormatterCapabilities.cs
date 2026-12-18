@@ -175,6 +175,8 @@ internal static class FormatterCapabilities
         {
             var value = named.TypeArguments[1];
             bool flat = value.SpecialType == SpecialType.System_String || value.TypeKind != TypeKind.Enum && RawCallbackFreeSetElement(value);
+            if (FormatterRuntimeTraits.HasCompactJsonProperty(compilation))
+                result.Add("JsonCompactProperties");
             if (flat && FormatterRuntimeTraits.HasJsonCapacityHint(compilation, "GetObjectCapacityHint"))
                 result.Add("JsonObjectCapacity");
             if (definition is "System.Collections.Generic.Dictionary" or "System.Collections.Generic.IDictionary" or "System.Collections.Generic.IReadOnlyDictionary" &&

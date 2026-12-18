@@ -25,34 +25,52 @@ internal static class DictionaryJsonPropertyReader
     /// <param name="beforeStore">An optional emitter preparing storage for the decoded entry.</param>
     /// <param name="firstPropertySelected">Whether the first property token has already been selected.</param>
     /// <param name="matchScalar">Whether a concurrent key lookup supplies both the key and scalar seed.</param>
+    /// <param name="compact">Whether a fresh key can be decoded together with the value head.</param>
     internal static void Emit(CodeWriter w, string keyOwner, string valueOwner, string valueType, string jsonReader,
         string store, string? seedKey = null, string? seedValue = null, System.Action<CodeWriter>? beforeStore = null,
-        bool firstPropertySelected = false, bool matchScalar = false)
+        bool firstPropertySelected = false, bool matchScalar = false, bool compact = false)
     {
         const string exception = "global::LuminPack.Code.LuminPackExceptionHelper";
         string tokens = jsonReader + ".JsonTokenType.";
-        if (!firstPropertySelected)
-            SelectFirst(w);
-        w.Line("while (reader.CurrentTokenType != " + tokens + "ObjectEnd)");
-        w.Open();
+        if (compact)
+        {
+            w.Line("reader.TryConsumeObjectStart<TLuminProfile>();");
+            w.Line("while (true)");
+            w.Open();
+            w.Line("if (!reader.TryReadCompactProperty<TLuminProfile>(out string key))");
+            w.Open();
+            ReadNext(w);
+            w.Line("if (reader.CurrentTokenType == " + tokens + "ObjectEnd) break;");
+        }
+        else
+        {
+            if (!firstPropertySelected)
+                SelectFirst(w);
+            w.Line("while (reader.CurrentTokenType != " + tokens + "ObjectEnd)");
+            w.Open();
+        }
         w.Line("if (reader.CurrentTokenType != " + tokens + "String)");
         w.Indented(() => w.Line(exception + ".ThrowFormatException(\"Expected a JSON dictionary property name.\");"));
         if (matchScalar)
             w.Line("string key = keyRefill.ReadJsonKey<TLuminProfile>(ref reader, out var previousValue);");
         else
         {
-            w.Line("string key = " + (seedKey ?? "default!") + ";");
+            if (!compact)
+                w.Line("string key = " + (seedKey ?? "default!") + ";");
             w.Line(keyOwner + ".Read<TLuminProfile>(ref reader, ref key);");
         }
         w.Line("if (!reader.Read<TLuminProfile>() || reader.CurrentTokenType is " + tokens + "ObjectEnd or " + tokens + "ArrayEnd)");
         w.Indented(() => w.Line(exception + ".ThrowFormatException(\"Expected a value for the JSON dictionary property.\");"));
+        if (compact)
+            w.Close();
         w.Line(valueType + " itemValue = default!;");
         if (seedValue != null)
             w.Line(seedValue);
         w.Line(valueOwner + ".Read<TLuminProfile>(ref reader, ref itemValue);");
         beforeStore?.Invoke(w);
         w.Line(store);
-        ReadNext(w);
+        if (!compact)
+            ReadNext(w);
         w.Close();
     }
 
