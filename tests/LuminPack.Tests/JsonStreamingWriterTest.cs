@@ -120,6 +120,107 @@ public class JsonStreamingWriterTest
     }
 
 #if NET8_0_OR_GREATER
+    /// <summary>Exercises both overlapping stores for every pair of eight-character escape masks.</summary>
+    [Fact]
+    public void Utf8ShortEscapesUseExactlyTheSelectedBytes()
+    {
+        const string escapes = "\t\n\r\"\\";
+        const string codes = "tnr\"\\";
+        using var owner = new LuminPack.Utility.LuminBufferWriter(true);
+        var input = new char[32];
+        var expected = new byte[66];
+        input.AsSpan(0, 16).Fill('"');
+        expected[0] = (byte)'"';
+        for (int i = 0; i < 16; i++)
+        {
+            expected[2 * i + 1] = (byte)'\\';
+            expected[2 * i + 2] = (byte)'"';
+        }
+        for (int mask = 0; mask <= ushort.MaxValue; mask++)
+        {
+            int written = 33;
+            for (int bit = 0; bit < 16; bit++)
+            {
+                if ((mask & (1 << bit)) == 0)
+                    expected[written++] = (byte)(input[16 + bit] = (char)('a' + bit));
+                else
+                {
+                    input[16 + bit] = escapes[bit % escapes.Length];
+                    expected[written++] = (byte)'\\';
+                    expected[written++] = (byte)codes[bit % codes.Length];
+                }
+            }
+            expected[written++] = (byte)'"';
+            owner.Reset();
+            var writer = new LuminPackJsonWriter(owner);
+            writer.Write<TestStrictUtf8Length>(new string(input));
+            Assert.True(writer.GetSpan().SequenceEqual(expected.AsSpan(0, written)));
+        }
+    }
+
+    /// <summary>Checks exact escaping, replacement and UTF-8 narrowing around every block boundary.</summary>
+    [Fact]
+    public void Utf8StringBlocksKeepEscapesAndUnicodeInsideTheWindow()
+    {
+        using var owner = new LuminPack.Utility.LuminBufferWriter(true);
+        string ascii = new string(Enumerable.Range(0, 128).Select(i => (char)i).ToArray());
+        string[] inserts = { "", ascii, "\u0080\u07ff\u0800\u8000\uffff", "\ud800!\udc00", "\ud83d\ude00", "\\\r\t\"\n\b\f" };
+        foreach (int offset in new[] { 0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 4095 })
+        foreach (string insert in inserts)
+        {
+            string value = new string('x', offset) + insert + "abc";
+            CheckUtf8String(owner, value);
+            CheckUtf8String(owner, "\"\ud83d\ude00" + value + "\ud800");
+        }
+    }
+
+    /// <summary>Compares the retained, fixed and segmented paths against scalar JSON escape rules.</summary>
+    /// <param name="owner">Reusable output with room for vectorized stores.</param>
+    /// <param name="value">The UTF-16 input, possibly including unpaired surrogates.</param>
+    private static void CheckUtf8String(LuminPack.Utility.LuminBufferWriter owner, string value)
+    {
+        var escaped = new StringBuilder("\"");
+        foreach (char c in value)
+        {
+            switch (c)
+            {
+                case '"': escaped.Append("\\\""); break;
+                case '\\': escaped.Append("\\\\"); break;
+                case '\t': escaped.Append("\\t"); break;
+                case '\r': escaped.Append("\\r"); break;
+                case '\n': escaped.Append("\\n"); break;
+                case < ' ': escaped.Append("\\u").Append(((int)c).ToString("x4")); break;
+                default: escaped.Append(c); break;
+            }
+        }
+        byte[] expected = Encoding.UTF8.GetBytes(escaped.Append('"').ToString());
+        owner.Reset();
+        var retained = new LuminPackJsonWriter(owner);
+        retained.Write<TestStrictUtf8Length>(value);
+        Assert.True(retained.GetSpan().SequenceEqual(expected));
+
+        foreach (int capacity in new[] { expected.Length - 1, expected.Length, value.Length * 6 + 2 })
+        {
+            byte[] data = Enumerable.Repeat((byte)0xcc, capacity + 17).ToArray();
+            Span<byte> window = data.AsSpan(1, capacity);
+            var writer = new LuminPackJsonWriter(ref window, new LuminPackWriterOptionalState());
+            Exception? error = null;
+            try { writer.Write<LuminPackUtf8LengthOptions>(value); }
+            catch (Exception failure) { error = failure; }
+            Assert.Equal(capacity < expected.Length, error is not null);
+            Assert.Equal((byte)0xcc, data[0]);
+            Assert.True(data.AsSpan(1 + Math.Min(capacity, expected.Length)).IndexOfAnyExcept((byte)0xcc) < 0);
+            if (error is null)
+                Assert.True(writer.GetSpan().SequenceEqual(expected));
+        }
+
+        var output = new ChunkWriter();
+        var segmented = new LuminPackJsonWriter(output, new LuminPackWriterOptionalState(), 17);
+        segmented.Write<TestStrictUtf8Length>(value);
+        segmented.FlushToBufferWriter();
+        Assert.Equal(expected, output.ToArray());
+    }
+
     /// <summary>Checks the original whole-payload boundary for direct temporal writes in both encodings.</summary>
     [Fact]
     public void TemporalWindowsKeepExactBytesAndPartialWrites()

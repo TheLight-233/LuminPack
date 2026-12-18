@@ -1209,11 +1209,17 @@ namespace LuminPack.Core
         private void WriteStringContentUtf8Encoded<TOptions>(scoped ReadOnlySpan<char> value)
             where TOptions : struct, ILuminPackOptions
         {
+            if (value.Length >= 32 && value[0] < 128 && TryWriteAsciiContent(value))
+                return;
+
             int escapeIndex = value.IndexOfAny(StringEscapeCharacters);
-            if (escapeIndex < 0)
-                WriteUtf8StringSegment(value);
-            else
+            if (escapeIndex >= 0)
                 WriteStringContentUtf8Escaped<TOptions>(value, escapeIndex);
+            else if ((uint)(value.Length - 16) <= 240 && value.Slice(0, 16).IndexOfAnyInRange('\ud800', '\udfff') >= 0 &&
+                HasUtf8Window(value, value.Length * 3))
+                WriteMixedUtf8(value);
+            else
+                WriteUtf8StringSegment(value);
         }
 
 #endif
@@ -1228,34 +1234,33 @@ namespace LuminPack.Core
         {
             while (true)
             {
-                if (escapeIndex <= 8 && value.Length - escapeIndex >= 3 && NeedsJsonEscape(value[escapeIndex + 1]) && NeedsJsonEscape(value[escapeIndex + 2]))
+                int consumed = BitConverter.IsLittleEndian && escapeIndex < 16 &&
+                    (LuminPackMarshal.ConstantStringProfile<TOptions>() || LuminPackJsonReader.IsBuiltInStrictJson<TOptions>())
+                    ? WriteAsciiEscapeRun(value) : 0;
+                if (consumed != 0)
+                    value = value.Slice(consumed);
+                else if (escapeIndex <= 8 && value.Length - escapeIndex >= 3 && NeedsJsonEscape(value[escapeIndex + 1]) && NeedsJsonEscape(value[escapeIndex + 2]))
                 {
-                    // Keep dense escape clusters on the existing scalar path, in bounded
-                    // blocks so a dense prefix does not slow a long ordinary suffix.
+                    // Keep short windows and dense non-ASCII clusters on the scalar path.
                     int blockLength = Math.Min(64, value.Length);
                     if (blockLength < value.Length && char.IsHighSurrogate(value[blockLength - 1]) && char.IsLowSurrogate(value[blockLength]))
                         blockLength++;
                     WriteStringContentSlow<TOptions>(value.Slice(0, blockLength));
                     value = value.Slice(blockLength);
-                    escapeIndex = value.IndexOfAny(StringEscapeCharacters);
-                    if (escapeIndex < 0)
-                    {
-                        WriteUtf8StringSegment(value);
-                        return;
-                    }
-
-                    continue;
                 }
-
-                if (escapeIndex > 0)
-                    WriteUtf8StringSegment(value.Slice(0, escapeIndex));
-                // Consecutive escapes stay scalar; do not search or transcode empty runs.
-                do
+                else
                 {
-                    WriteEscapedUtf8Char(value[escapeIndex++]);
+                    if (escapeIndex > 0)
+                        WriteUtf8StringSegment(value.Slice(0, escapeIndex));
+                    do
+                    {
+                        WriteEscapedUtf8Char(value[escapeIndex++]);
+                    }
+                    while (escapeIndex < value.Length && NeedsJsonEscape(value[escapeIndex]));
+                    value = value.Slice(escapeIndex);
                 }
-                while (escapeIndex < value.Length && NeedsJsonEscape(value[escapeIndex]));
-                value = value.Slice(escapeIndex);
+                if (value.IsEmpty)
+                    return;
                 escapeIndex = value.IndexOfAny(StringEscapeCharacters);
                 if (escapeIndex < 0)
                 {
@@ -1599,6 +1604,33 @@ namespace LuminPack.Core
 
 
 
+        /// <summary>Encodes a non-ASCII scalar inside a previously checked output window.</summary>
+        /// <param name="destination">The first available byte.</param>
+        /// <param name="scalar">The decoded Unicode scalar.</param>
+        /// <param name="length">Its UTF-8 width, from two to four bytes.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void WriteNonAsciiScalar(ref byte destination, uint scalar, int length)
+        {
+            if (length == 2)
+            {
+                destination = (byte)(0xC0 | (scalar >> 6));
+                Unsafe.Add(ref destination, 1) = (byte)(0x80 | (scalar & 0x3F));
+            }
+            else if (length == 3)
+            {
+                destination = (byte)(0xE0 | (scalar >> 12));
+                Unsafe.Add(ref destination, 1) = (byte)(0x80 | ((scalar >> 6) & 0x3F));
+                Unsafe.Add(ref destination, 2) = (byte)(0x80 | (scalar & 0x3F));
+            }
+            else
+            {
+                destination = (byte)(0xF0 | (scalar >> 18));
+                Unsafe.Add(ref destination, 1) = (byte)(0x80 | ((scalar >> 12) & 0x3F));
+                Unsafe.Add(ref destination, 2) = (byte)(0x80 | ((scalar >> 6) & 0x3F));
+                Unsafe.Add(ref destination, 3) = (byte)(0x80 | (scalar & 0x3F));
+            }
+        }
+
         /// <summary>Writes string content slow to the current output.</summary>
         /// <param name = "value">The value consumed or produced by this operation.</param>
         /// <typeparam name = "TOptions">The stateless serialization profile specialized by the runtime compiler.</typeparam>
@@ -1627,29 +1659,9 @@ namespace LuminPack.Core
                         else
                             scalar = 0xFFFD;
                     }
-
                     int length = scalar <= 0x7FF ? 2 : scalar <= 0xFFFF ? 3 : 4;
                     EnsureCapacity(length);
-                    ref byte destination = ref Current;
-                    if (length == 2)
-                    {
-                        destination = (byte)(0xC0 | (scalar >> 6));
-                        Unsafe.Add(ref destination, 1) = (byte)(0x80 | (scalar & 0x3F));
-                    }
-                    else if (length == 3)
-                    {
-                        destination = (byte)(0xE0 | (scalar >> 12));
-                        Unsafe.Add(ref destination, 1) = (byte)(0x80 | ((scalar >> 6) & 0x3F));
-                        Unsafe.Add(ref destination, 2) = (byte)(0x80 | (scalar & 0x3F));
-                    }
-                    else
-                    {
-                        destination = (byte)(0xF0 | (scalar >> 18));
-                        Unsafe.Add(ref destination, 1) = (byte)(0x80 | ((scalar >> 12) & 0x3F));
-                        Unsafe.Add(ref destination, 2) = (byte)(0x80 | ((scalar >> 6) & 0x3F));
-                        Unsafe.Add(ref destination, 3) = (byte)(0x80 | (scalar & 0x3F));
-                    }
-
+                    WriteNonAsciiScalar(ref Current, scalar, length);
                     Advance(length);
                 }
             }
