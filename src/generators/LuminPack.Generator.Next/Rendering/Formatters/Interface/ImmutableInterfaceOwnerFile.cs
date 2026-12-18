@@ -147,7 +147,7 @@ internal static partial class ImmutableInterfaceOwnerFile
                 w.Open();
                 ImmutableTreeTraversal.Lease(w, source, c.Scalar, c.Supports("CollectionStaging"), () =>
                 {
-                    if (JsonIntegerRunWriter.TryEmit(w, set, c.Sequence, c.Scalar, ImmutableTreeTraversal.CapturedSpan, readBeforeSeparator: true))
+                    if (JsonNumberRunWriter.TryEmit(w, set, c.Sequence, c.Scalar, ImmutableTreeTraversal.CapturedSpan, readBeforeSeparator: true))
                         return;
                     w.Line("bool isFirst = true;");
                     ImmutableTreeTraversal.Items(w, () =>

@@ -19,6 +19,7 @@ internal static class SerializerIntegerArrayReadRegression
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentIntegerArray"));
         var noPrimitive = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentPrimitiveArray"));
+        var noFloatingWriter = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonWriter.WriteFloatingPointRun"));
         var noFloating = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentFloatingPointArray"));
         var noStrict = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.IsBuiltInStrictJson"));
         var noAppend = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackCollectionAccess.AppendConcurrentQueueValues"));
@@ -28,7 +29,7 @@ internal static class SerializerIntegerArrayReadRegression
                 [CSharpSyntaxTree.ParseText(Source.Replace("MODE", mode, StringComparison.Ordinal), parse, "IntegerArrays.cs")],
                 references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
             GeneratorDriver driver = Create();
-            foreach (var metadata in new[] { original, reduced, noPrimitive, noFloating, noStrict, noAppend, original })
+            foreach (var metadata in new[] { original, reduced, noPrimitive, noFloating, noFloatingWriter, noStrict, noAppend, original })
             {
                 bool intact = metadata != reduced;
                 var input = metadata == original ? current : current.ReplaceReference(original, metadata);
@@ -51,6 +52,9 @@ internal static class SerializerIntegerArrayReadRegression
                 int floats = all.Split(".TryRentFloatingPointArray<", StringSplitOptions.None).Length - 1;
                 if (metadata == noFloating ? floats != 0 : floats < 7)
                     throw new InvalidOperationException("Incorrect floating-point run in " + mode + " with " + floats + " calls.");
+                int floatWrites = all.Split(".WriteFloatingPointRun<", StringSplitOptions.None).Length - 1;
+                if (metadata == noFloatingWriter ? floatWrites != 0 : floatWrites < 7)
+                    throw new InvalidOperationException("Incorrect floating-point writer in " + mode + " with " + floatWrites + " calls.");
                 int fresh = all.Split(".IsBuiltInStrictJson<", StringSplitOptions.None).Length - 1;
                 if (fresh != (metadata == noStrict ? 0 : 1))
                     throw new InvalidOperationException("Incorrect strict array eligibility in " + mode + " with " + fresh + " calls.");
@@ -110,6 +114,14 @@ internal static class SerializerIntegerArrayReadRegression
                 ref Memory<double> memory, ref ReadOnlyMemory<float> readOnly, ref ReadOnlySequence<double> sequence,
                 ref ArraySegment<float> segment, ref ImmutableArray<double> immutable)
             {
+                _ = LuminPackSerializer.SerializeJson(singles);
+                _ = LuminPackSerializer.SerializeJson(doubles);
+                _ = LuminPackSerializer.SerializeJson(list);
+                _ = LuminPackSerializer.SerializeJson(memory);
+                _ = LuminPackSerializer.SerializeJson(readOnly);
+                _ = LuminPackSerializer.SerializeJson(sequence);
+                _ = LuminPackSerializer.SerializeJson(segment);
+                _ = LuminPackSerializer.SerializeJson(immutable);
                 LuminPackSerializer.DeserializeJson(json, ref singles);
                 LuminPackSerializer.DeserializeJson(json, ref doubles);
                 LuminPackSerializer.DeserializeJson(json, ref list);

@@ -29,7 +29,7 @@ internal static class MemoryOwnerFile
             (w, c) => JsonWrite(w, c, definition, element, owner, set, declared),
             (w, c) => JsonRead(w, c, element, declared, owner),
             outlineJson: true, outlineBinaryWrite: definition == GenericIdentity.ReadOnlySequence || element == "string",
-            jsonWriteRun: definition != GenericIdentity.ReadOnlySequence && JsonIntegerRunWriter.Supports(set, declared, element));
+            jsonWriteRun: definition != GenericIdentity.ReadOnlySequence && JsonNumberRunWriter.Supports(set, declared, element));
     }
 
     /// <summary>Handles span for <c>MemoryOwnerFile</c>.</summary>
@@ -181,7 +181,7 @@ internal static class MemoryOwnerFile
             w.Blank();
         }
         w.Line("writer.WriteArrayStart<" + c.Profile + ">();");
-        bool run = JsonIntegerRunWriter.Supports(set, declared, element);
+        bool run = JsonNumberRunWriter.Supports(set, declared, element);
         bool readBeforeSeparator = definition != GenericIdentity.Memory;
         if (!run)
             w.Line("bool isFirst = true;");
@@ -201,7 +201,7 @@ internal static class MemoryOwnerFile
 
         void WriteItems(string items)
         {
-            if (!JsonIntegerRunWriter.TryEmit(w, set, declared, element, items, readBeforeSeparator, c.Profile))
+            if (!JsonNumberRunWriter.TryEmit(w, set, declared, element, items, readBeforeSeparator, c.Profile))
             {
                 // Mutable Memory reads the referenced slot after the separator callback.
                 w.Line((readBeforeSeparator ? "foreach (var item in " : "foreach (ref var item in ") + items + ")");

@@ -389,7 +389,7 @@ internal static class RectangularArrayOwnerFile
             w.Line("writer.WritePropertyName<" + Profile + ">(\"Values\");");
             w.Line("writer.WriteArrayStart<" + Profile + ">();");
             FirstJson(w);
-            if (!JsonIntegerRunWriter.TryEmit(w, set, type, item, Marshal + ".CreateReadOnlySpan(ref first, value.Length)", readBeforeSeparator: true))
+            if (!JsonNumberRunWriter.TryEmit(w, set, type, item, Marshal + ".CreateReadOnlySpan(ref first, value.Length)", readBeforeSeparator: true))
             {
                 w.Line("int length = value.Length;");
                 w.Line("if (length != 0)");

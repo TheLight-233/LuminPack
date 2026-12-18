@@ -81,7 +81,7 @@ internal static class ContiguousOwnerFile
             outlineBinaryWrite: scalarElements || (!raw && layout == null && nullableBlock == null && element.Type != "string"),
             outlineBinaryRead: !raw && !rawSequence && layout == null && nullableBlock == null && element.Type != "string",
             binaryWriteEntries: measure ? MeasureRecord : null,
-            jsonWriteRun: !scalarElements && JsonIntegerRunWriter.Supports(set, model.Type, element.Type), optimizedRoots: true,
+            jsonWriteRun: !scalarElements && JsonNumberRunWriter.Supports(set, model.Type, element.Type), optimizedRoots: true,
             tierBinaryWrite: window == null && BinaryTraversalTiering.PreferPgo(element.Type, element));
 
         void MeasureRecord(CodeWriter w)
@@ -620,16 +620,16 @@ internal static class ContiguousOwnerFile
             if (shape == ContiguousShape.ReadOnlySequence)
             {
                 w.Line("var position = value.Start;");
-                bool run = JsonIntegerRunWriter.Supports(set, model.Type, element.Type);
+                bool run = JsonNumberRunWriter.Supports(set, model.Type, element.Type);
                 if (!run)
                     w.Line("bool first = true;");
                 w.Line("while (value.TryGet(ref position, out var memory))");
                 w.Open();
-                if (!JsonIntegerRunWriter.TryEmit(w, set, model.Type, element.Type, "memory.Span", readBeforeSeparator: true))
+                if (!JsonNumberRunWriter.TryEmit(w, set, model.Type, element.Type, "memory.Span", readBeforeSeparator: true))
                     JsonElements("memory.Span");
                 w.Close();
             }
-            else if (!JsonIntegerRunWriter.TryEmit(w, set, model.Type, element.Type, span, readBeforeSeparator))
+            else if (!JsonNumberRunWriter.TryEmit(w, set, model.Type, element.Type, span, readBeforeSeparator))
             {
                 w.Line("bool first = true;");
                 JsonElements(span);

@@ -858,7 +858,7 @@ internal static class EnumerableOwnerTemplate
                 case FormatterSection.Roots:
                     w.Line(preserve);
                     if (spec.OutlineJson && (fact.Family.Kind != CollectionKind.Frozen ||
-                        !JsonIntegerRunWriter.Supports(set, sequence, scalar)))
+                        !JsonNumberRunWriter.Supports(set, sequence, scalar)))
                         w.Line(w.MethodImpl("NoInlining", optimized));
                     w.Line("internal static void RootWriteJson<TLuminProfile>(");
                     w.Line("    scoped ref " + jsonWriter + " writer,");
@@ -914,7 +914,7 @@ internal static class EnumerableOwnerTemplate
                         break;
                     }
                     bool wroteFrozenRun = fact.Family.Kind == CollectionKind.Frozen &&
-                        JsonIntegerRunWriter.TryEmit(w, set, sequence, scalar, "value.Items.AsSpan()", readBeforeSeparator: true);
+                        JsonNumberRunWriter.TryEmit(w, set, sequence, scalar, "value.Items.AsSpan()", readBeforeSeparator: true);
                     if (spec.InterfaceListReuse || spec.InterfaceSetTraversal)
                         InterfaceJsonTraversal.Write(w, set, sequence, scalar, elementOwner, jsonWriter, spec.InterfaceSetTraversal);
                     else if (!wroteFrozenRun)

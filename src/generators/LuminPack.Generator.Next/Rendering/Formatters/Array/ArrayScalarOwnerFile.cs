@@ -285,7 +285,7 @@ internal static class ArrayScalarOwnerFile
                 case FormatterSection.Roots:
                 {
                     w.Line(preserve);
-                    if (!JsonIntegerRunWriter.Supports(set, collection, scalar))
+                    if (!JsonNumberRunWriter.Supports(set, collection, scalar))
                         w.Line(w.MethodImpl("NoInlining"));
                     w.Line("internal static void RootWriteJson<TLuminProfile>(scoped ref " + jsonWriter + " writer, " + collection + " input)");
                     w.Line("    where TLuminProfile : struct, " + options);
@@ -298,7 +298,7 @@ internal static class ArrayScalarOwnerFile
                     w.Close();
                     w.Blank();
                     w.Line("writer.WriteArrayStart<TLuminProfile>();");
-                    if (!JsonIntegerRunWriter.TryEmit(w, set, collection, scalar, "new global::System.ReadOnlySpan<" + scalar + ">(value)", readBeforeSeparator: false))
+                    if (!JsonNumberRunWriter.TryEmit(w, set, collection, scalar, "new global::System.ReadOnlySpan<" + scalar + ">(value)", readBeforeSeparator: false))
                     {
                         w.Line("int length = value.Length;");
                         w.Line("if (length != 0)");

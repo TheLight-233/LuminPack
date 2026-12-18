@@ -10,6 +10,114 @@ namespace LuminPackUnitTest;
 /// <summary>Provides json streaming writer test functionality.</summary>
 public class JsonStreamingWriterTest
 {
+    /// <summary>Checks the committed prefix, exception and cursor around each floating-point capacity boundary.</summary>
+    [Fact]
+    public void FloatingRunsPreserveScalarOutputAndFailureOrder()
+    {
+        CheckFloatingWindows<LuminPackUtf8LengthOptions>();
+        CheckFloatingWindows<LuminPackUtf16TokenOptions>();
+        CheckFloatingWindows<LuminPackOptions<LuminPackUtf8LengthOptions, LuminPackGeneralFormat, LuminPackDefaultDepth, LuminPackStrictJson>>();
+        CheckFloatingWindows<LuminPackOptions<LuminPackUtf8TokenOptions, LuminPackGeneralFormat, LuminPackDefaultDepth, LuminPackStrictJson>>();
+    }
+
+    /// <summary>Compares full and partial runs with the individual scalar operations.</summary>
+    /// <typeparam name="TOptions">The compiled encoding and grammar profile.</typeparam>
+    private static void CheckFloatingWindows<TOptions>() where TOptions : struct, ILuminPackOptions
+    {
+        float[] singles = [0.125f, -0f, float.MaxValue, float.Epsilon, 1234.567f, float.PositiveInfinity, 1f];
+        double[] doubles = [0.125, -0d, double.MaxValue, double.Epsilon, Math.PI, double.NaN, 1d];
+        foreach (bool single in new[] { false, true })
+        foreach (bool first in new[] { false, true })
+        for (int capacity = 0; capacity <= 192; capacity++)
+        {
+            var expected = Run(false);
+            var actual = Run(true);
+            Assert.Equal(expected.Error, actual.Error);
+            Assert.Equal(expected.Position, actual.Position);
+            Assert.Equal(expected.First, actual.First);
+            Assert.True(expected.Output.AsSpan().SequenceEqual(actual.Output));
+
+            (Type? Error, int Position, bool First, byte[] Output) Run(bool batch)
+            {
+                byte[] bytes = new byte[capacity + 16];
+                bytes.AsSpan().Fill(0xCD);
+                Span<byte> window = bytes.AsSpan(5, capacity);
+                var writer = new LuminPackJsonWriter(ref window, default!) { IsFirstElement = first };
+                Type? error = null;
+                try
+                {
+                    if (batch && single)
+                        writer.WriteFloatingPointRun<TOptions>(singles, readBeforeSeparator: false);
+                    else if (batch)
+                        writer.WriteFloatingPointRun<TOptions>(doubles, readBeforeSeparator: true);
+                    else if (single)
+                        foreach (float item in singles)
+                            writer.Write<TOptions>(item);
+                    else
+                        foreach (double item in doubles)
+                            writer.Write<TOptions>(item);
+                }
+                catch (Exception failure) { error = failure.GetType(); }
+                return (error, writer.Position, writer.IsFirstElement, bytes);
+            }
+        }
+    }
+
+    /// <summary>Checks when the next element is captured if the separator triggers an output callback.</summary>
+    /// <param name="capture">Whether to read the item before the separator.</param>
+    /// <param name="expected">The expected JSON after the callback.</param>
+    [Theory]
+    [InlineData(false, "[1,42.5,3.25]")]
+    [InlineData(true, "[1,2.5,3.25]")]
+    public void FloatingRunsRespectCaptureOrder(bool capture, string expected)
+    {
+        double[] values = [2.5, 3.25];
+        var output = new ChunkWriter();
+        var writer = new LuminPackJsonWriter(output, default!, 2);
+        writer.WriteArrayStart<LuminPackUtf8LengthOptions>();
+        writer.WriteByteRaw<LuminPackUtf8LengthOptions>((byte)'1');
+        writer.SetFirstElement(false);
+        output.OnGetMemory = () => values[0] = 42.5;
+        writer.WriteFloatingPointRun<LuminPackUtf8LengthOptions>(values, capture);
+        writer.WriteArrayEnd<LuminPackUtf8LengthOptions>();
+        writer.FlushToBufferWriter();
+        Assert.Equal(expected, Encoding.UTF8.GetString(output.ToArray()));
+    }
+
+    /// <summary>Checks aliasing between a pending source item and its JSON separator.</summary>
+    /// <param name="capture">Whether to read the item before the separator.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OverlappingFloatingRunsKeepScalarLoadOrder(bool capture)
+    {
+        Assert.Equal(Write(false), Write(true));
+
+        byte[] Write(bool batch)
+        {
+            byte[] bytes = new byte[160];
+            Span<byte> window = bytes;
+            Span<float> items = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(window[..12]);
+            items[0] = 2.5f;
+            items[1] = 3.25f;
+            items[2] = 4.5f;
+            var writer = new LuminPackJsonWriter(ref window, default!) { IsFirstElement = false };
+            if (batch)
+                writer.WriteFloatingPointRun<LuminPackUtf8LengthOptions>(items, capture);
+            else
+            {
+                for (int i = 0; i < items.Length; i++)
+                {
+                    float item = items[i];
+                    writer.WriteByteRaw<LuminPackUtf8LengthOptions>((byte)',');
+                    writer.SetFirstElement(true);
+                    writer.Write<LuminPackUtf8LengthOptions>(capture ? item : items[i]);
+                }
+            }
+            return writer.GetSpan().ToArray();
+        }
+    }
+
     /// <summary>Checks exact UTF-8 decimal output across the 64-bit and base-billion quotient boundaries.</summary>
     [Fact]
     public void DecimalCoefficientsPreserveDigitsAndScaleAcrossSegments()

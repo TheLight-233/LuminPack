@@ -366,7 +366,7 @@ internal static class ListScalarOwnerFile
                 case FormatterSection.Roots:
                 {
                     w.Line(preserve);
-                    if (!JsonIntegerRunWriter.Supports(set, collection, scalar))
+                    if (!JsonNumberRunWriter.Supports(set, collection, scalar))
                         w.Line(w.MethodImpl("NoInlining"));
                     w.Line("internal static void RootWriteJson<TLuminProfile>(");
                     w.Line("    scoped ref " + jsonWriter + " writer,");
@@ -388,7 +388,7 @@ internal static class ListScalarOwnerFile
                     w.Close();
                     w.Blank();
                     w.Line("var span = " + formatter + ".GetListSpan(value);");
-                    if (!JsonIntegerRunWriter.TryEmit(w, set, collection, scalar, "span", readBeforeSeparator: false))
+                    if (!JsonNumberRunWriter.TryEmit(w, set, collection, scalar, "span", readBeforeSeparator: false))
                     {
                         w.Line("bool isFirst = true;");
                         w.Line("foreach (ref var item in span)");

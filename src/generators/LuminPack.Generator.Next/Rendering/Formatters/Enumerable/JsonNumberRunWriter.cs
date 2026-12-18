@@ -2,18 +2,23 @@ using LuminPack.SourceGenerator.Next.Rendering.Emitters;
 
 namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 
-/// <summary>Routes supported integer spans through the complete JSON element run.</summary>
-internal static class JsonIntegerRunWriter
+/// <summary>Routes supported numeric spans through the complete JSON element run.</summary>
+internal static class JsonNumberRunWriter
 {
-    /// <summary>Checks whether an integer span can use the referenced runtime's full-run writer.</summary>
+    /// <summary>Checks whether a numeric span can use the referenced runtime's full-run writer.</summary>
     /// <param name="set">The referenced formatter capabilities.</param>
     /// <param name="collection">The collection's source type.</param>
     /// <param name="scalar">The span element's source type.</param>
-    /// <returns>Whether the exact integer overload is available.</returns>
+    /// <returns>Whether the exact numeric overload is available.</returns>
     internal static bool Supports(SharedFormatterSet set, string collection, string scalar) =>
-        (GenericFormatterReuse.Real(scalar) is "int" or "long") && set.FindFormatter(collection)?.Supports("JsonIntegerRun") == true;
+        GenericFormatterReuse.Real(scalar) switch
+        {
+            "int" or "long" => set.FindFormatter(collection)?.Supports("JsonIntegerRun") == true,
+            "float" or "double" => set.FindFormatter(collection)?.Supports("JsonFloatingPointRun") == true,
+            _ => false
+        };
 
-    /// <summary>Emits a profile-aware call for exact framework integer storage.</summary>
+    /// <summary>Emits a profile-aware call for exact framework numeric storage.</summary>
     /// <param name="w">The generated source writer.</param>
     /// <param name="set">The referenced formatter capabilities.</param>
     /// <param name="collection">The collection's source type.</param>
@@ -32,7 +37,8 @@ internal static class JsonIntegerRunWriter
         if (GenericFormatterReuse.IsUnmanagedPlaceholder(scalar))
             items = "global::System.Runtime.InteropServices.MemoryMarshal.Cast<" + scalar + ", " + type +
                 ">((global::System.ReadOnlySpan<" + scalar + ">)" + items + ")";
-        w.Line(writer + ".WriteIntegerRun<" + profile + ">(" + items + ", " + (readBeforeSeparator ? "true" : "false") + ");");
+        string method = type is "float" or "double" ? "WriteFloatingPointRun" : "WriteIntegerRun";
+        w.Line(writer + "." + method + "<" + profile + ">(" + items + ", " + (readBeforeSeparator ? "true" : "false") + ");");
         return true;
     }
 }

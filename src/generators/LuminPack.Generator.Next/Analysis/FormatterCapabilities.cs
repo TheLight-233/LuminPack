@@ -882,6 +882,9 @@ internal static class FormatterCapabilities
         if (element.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 &&
             FormatterRuntimeTraits.HasReadOnlySpanWriter(compilation, "LuminPackJsonWriter", "WriteIntegerRun", element, withCaptureOrder: true))
             result.Add("JsonIntegerRun");
+        if (element.SpecialType is SpecialType.System_Single or SpecialType.System_Double &&
+            FormatterRuntimeTraits.HasReadOnlySpanWriter(compilation, "LuminPackJsonWriter", "WriteFloatingPointRun", element, withCaptureOrder: true))
+            result.Add("JsonFloatingPointRun");
         CaptureIntegerRunReader(compilation, element, result);
         if (element.SpecialType is SpecialType.System_Single or SpecialType.System_Double &&
             FormatterRuntimeTraits.HasJsonIntegerRunReader(compilation, "TryRentFloatingPointArray"))

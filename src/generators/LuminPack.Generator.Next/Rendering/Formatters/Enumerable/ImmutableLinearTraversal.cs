@@ -118,7 +118,7 @@ internal static class ImmutableLinearTraversal
             w.Open();
             EmitLease(c, () =>
             {
-                if (JsonIntegerRunWriter.TryEmit(w, set, c.Sequence, c.Scalar,
+                if (JsonNumberRunWriter.TryEmit(w, set, c.Sequence, c.Scalar,
                     c.Marshal + ".CreateReadOnlySpan(ref first, count)", readBeforeSeparator: true, writer: "output"))
                     w.Line("firstElement = false;");
                 else

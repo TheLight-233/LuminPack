@@ -98,7 +98,7 @@ internal static class GroupingOwnerFile
                     w.Line(keyOwner + ".Write<" + c.Profile + ">(ref writer, key);");
                     w.Line("writer.WritePropertyName<" + c.Profile + ">(\"Elements\");");
                     w.Line(Sequence(element) + " elements = value;");
-                    if (direct && (element == "string" || JsonIntegerRunWriter.Supports(set, declared, element)))
+                    if (direct && (element == "string" || JsonNumberRunWriter.Supports(set, declared, element)))
                         WriteJsonGroupSpan(w, set, declared, element);
                     if (contract?.Supports("DirectGroupingStorage") == true)
                     {
@@ -191,7 +191,7 @@ internal static class GroupingOwnerFile
         w.Line("if (global::LuminPack.Code.LuminPackCollectionAccess.TryGetFrameworkGroupingSpan(value, out var groupItems))");
         w.Open();
         w.Line("writer.WriteArrayStart<TLuminProfile>();");
-        if (!JsonIntegerRunWriter.TryEmit(w, set, declared, element, "groupItems", readBeforeSeparator: true))
+        if (!JsonNumberRunWriter.TryEmit(w, set, declared, element, "groupItems", readBeforeSeparator: true))
         {
             w.Line("bool isFirst = true;");
             w.Line("foreach (var item in groupItems)");
