@@ -2,6 +2,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 
 namespace LuminPack.Core;
@@ -25,8 +26,12 @@ public ref partial struct LuminPackJsonWriter
     {
         // A late miss can leave a narrowed prefix in the uncommitted space.
         // Keep fixed spans and external writers on their existing failure path.
-        if (IntPtr.Size != 8 || !Avx2.IsSupported || Owner is null || !HasUtf8Window(value, value.Length))
+        if (IntPtr.Size != 8 || !(Avx2.IsSupported || (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)) ||
+            Owner is null || !HasUtf8Window(value, value.Length))
             return false;
+
+        if (AdvSimd.Arm64.IsSupported)
+            return TryWriteNarrowArm64(value);
 
         // AVX2 packing produces 32 bytes in four interleaved lanes. The final
         // block ends exactly at the input boundary and can repeat only ASCII.
@@ -128,15 +133,17 @@ public ref partial struct LuminPackJsonWriter
         ref byte output = ref Current;
         int written = 0;
         int i = 0;
-        if (IntPtr.Size == 8 && Sse2.IsSupported && Ssse3.IsSupported && Popcnt.IsSupported)
+        if (IntPtr.Size == 8 && ((Sse2.IsSupported && Ssse3.IsSupported && Popcnt.IsSupported) || AdvSimd.Arm64.IsSupported))
         {
             ref short input = ref Unsafe.As<char, short>(ref MemoryMarshal.GetReference(value));
             for (; i <= length - 16; i += 16)
             {
                 // A saturated non-ASCII lane is zero or negative as a signed byte.
                 // Both are rejected by the control check before the first store.
-                var chars = Sse2.PackUnsignedSaturate(Vector128.LoadUnsafe(ref input, (nuint)i),
-                    Vector128.LoadUnsafe(ref input, (nuint)i + 8));
+                var first = Vector128.LoadUnsafe(ref input, (nuint)i);
+                var second = Vector128.LoadUnsafe(ref input, (nuint)i + 8);
+                var chars = Sse2.IsSupported ? Sse2.PackUnsignedSaturate(first, second) :
+                    AdvSimd.ExtractNarrowingSaturateUnsignedUpper(AdvSimd.ExtractNarrowingSaturateUnsignedLower(first), second);
                 var tab = Vector128.Equals(chars, Vector128.Create((byte)9));
                 var lf = Vector128.Equals(chars, Vector128.Create((byte)10));
                 var cr = Vector128.Equals(chars, Vector128.Create((byte)13));
@@ -145,12 +152,23 @@ public ref partial struct LuminPackJsonWriter
                     break;
                 var special = control | Vector128.Equals(chars, Vector128.Create(Quote)) |
                     Vector128.Equals(chars, Vector128.Create(Backslash));
-                uint mask = Vector128.ExtractMostSignificantBits(special);
                 var codes = chars ^ ((tab & Vector128.Create((byte)(9 ^ 't'))) |
                     (lf & Vector128.Create((byte)(10 ^ 'n'))) | (cr & Vector128.Create((byte)(13 ^ 'r'))));
                 var slash = Vector128.Create(Backslash);
-                written += WritePairGroup(ref Unsafe.Add(ref output, written), Sse2.UnpackLow(slash, codes), mask & 255);
-                written += WritePairGroup(ref Unsafe.Add(ref output, written), Sse2.UnpackHigh(slash, codes), mask >> 8);
+                if (AdvSimd.Arm64.IsSupported)
+                {
+                    ref var table = ref MemoryMarshal.GetArrayDataReference(Utf8PairShuffle.Table);
+                    var low = Vector128.WidenLower(special.AsSByte()).AsUInt16();
+                    var high = Vector128.WidenUpper(special.AsSByte()).AsUInt16();
+                    written += WritePairGroupArm64(ref table, ref Unsafe.Add(ref output, written), AdvSimd.Arm64.ZipLow(slash, codes), low);
+                    written += WritePairGroupArm64(ref table, ref Unsafe.Add(ref output, written), AdvSimd.Arm64.ZipHigh(slash, codes), high);
+                }
+                else
+                {
+                    uint mask = Vector128.ExtractMostSignificantBits(special);
+                    written += WritePairGroup(ref Unsafe.Add(ref output, written), Sse2.UnpackLow(slash, codes), mask & 255);
+                    written += WritePairGroup(ref Unsafe.Add(ref output, written), Sse2.UnpackHigh(slash, codes), mask >> 8);
+                }
             }
         }
         for (; i < length; i++)
@@ -227,18 +245,29 @@ public ref partial struct LuminPackJsonWriter
         // Like the ASCII path, a late miss can leave uncommitted bytes in
         // private storage. The fallback rewrites that prefix in full.
         if (IntPtr.Size != 8 || !BitConverter.IsLittleEndian || Owner is null ||
-            !(Ssse3.IsSupported || System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported) ||
+            !(Ssse3.IsSupported || AdvSimd.Arm64.IsSupported) ||
             value.Length > int.MaxValue / 3)
             return false;
         if (!HasUtf8Window(value, value.Length * 3))
-            return value.Length >= 32 && Avx2.IsSupported && Ssse3.IsSupported && Popcnt.IsSupported &&
-                HasUtf8Window(value, value.Length) && TryWriteVariableUtf8(value, 0);
+        {
+            if (value.Length < 32 || !HasUtf8Window(value, value.Length))
+                return false;
+            return AdvSimd.Arm64.IsSupported ? TryWriteVariableArm64(value, 0) :
+                Avx2.IsSupported && Ssse3.IsSupported && Popcnt.IsSupported && TryWriteVariableUtf8(value, 0);
+        }
 
         int index = 0;
         int count = 0;
         ref ushort input = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value));
         ref byte output = ref Current;
 
+#if NET9_0_OR_GREATER
+        if (AdvSimd.Arm64.IsSupported && value.Length >= 16)
+        {
+            index = WriteTriplesArm64(ref input, ref output, value.Length);
+            count = index * 3;
+        }
+#endif
         // Each lane produces 24 bytes. Store [0, 16) and [8, 24) with identical
         // overlap. A high shuffle bit contributes zero for the other vector.
         const byte X = 0x80;
@@ -277,6 +306,8 @@ public ref partial struct LuminPackJsonWriter
             if ((Vector128.Equals(tag, Vector128<ushort>.Zero) |
                 Vector128.Equals(tag, Vector128.Create((ushort)0xd800))) != Vector128<ushort>.Zero)
             {
+                if (AdvSimd.Arm64.IsSupported)
+                    return TryWriteVariableArm64(value.Slice(index), count);
                 if (value.Length - index >= 16 && Avx2.IsSupported && Ssse3.IsSupported && Popcnt.IsSupported)
                     return TryWriteVariableUtf8(value.Slice(index), count);
                 break;
@@ -285,10 +316,13 @@ public ref partial struct LuminPackJsonWriter
             var lead = ((block >> 12) | Vector128.Create((ushort)0xe0)).AsByte();
             var tail = (((block >> 6) & Vector128.Create((ushort)0x003f)) | ((block << 8) & Vector128.Create((ushort)0x3f00)) |
                 Vector128.Create((ushort)0x8080)).AsByte();
-            var start = Vector128.Shuffle(lead, leadStart) |
-                Vector128.Shuffle(tail, tailStart);
-            var end = Vector128.Shuffle(lead, leadEnd) |
-                Vector128.Shuffle(tail, tailEnd);
+            // ARM64 looks up the lead bytes and continuation pairs in two consecutive registers.
+            var start = AdvSimd.Arm64.IsSupported
+                ? AdvSimd.Arm64.VectorTableLookup((lead, tail), Vector128.Create((byte)0, 16, 17, 2, 18, 19, 4, 20, 21, 6, 22, 23, 8, 24, 25, 10))
+                : Vector128.Shuffle(lead, leadStart) | Vector128.Shuffle(tail, tailStart);
+            var end = AdvSimd.Arm64.IsSupported
+                ? AdvSimd.Arm64.VectorTableLookup((lead, tail), Vector128.Create((byte)21, 6, 22, 23, 8, 24, 25, 10, 26, 27, 12, 28, 29, 14, 30, 31))
+                : Vector128.Shuffle(lead, leadEnd) | Vector128.Shuffle(tail, tailEnd);
             start.StoreUnsafe(ref output, (nuint)count);
             end.StoreUnsafe(ref output, (nuint)count + 8);
             index += 8;

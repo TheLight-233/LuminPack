@@ -266,6 +266,43 @@ public class JsonStreamingWriterTest
         }
     }
 
+    /// <summary>Checks both ends of overlapping ASCII groups, including low bytes that look like escapes.</summary>
+    [Fact]
+    public void Utf8MediumBlocksValidateEveryLaneBeforeStoring()
+    {
+        using var owner = new LuminPack.Utility.LuminBufferWriter(true);
+        for (int length = 17; length <= 32; length++)
+        {
+            string text = new('x', length);
+            CheckUtf8String(owner, text);
+            for (int i = 0; i < length; i++)
+            foreach (char c in "\u001f\"\\\u0080\u00ff\u0122\u015c\u07ff\u8000\ud800\udc00")
+                CheckUtf8String(owner, text[..i] + c + text[(i + 1)..]);
+        }
+    }
+
+    /// <summary>Exercises partial private windows around each packed store and the exact string length.</summary>
+    [Fact]
+    public void Utf8PrivateWindowsGrowWithoutCommittingSpeculativeBytes()
+    {
+        foreach (string pattern in new[] { "abcd", "a\u0080\u07ff", "\u0800\uffff", "a\u0122\u754c\ud83d\ude00", "\udbff\udfff\u015c" })
+        {
+            string value = string.Concat(Enumerable.Repeat(pattern, 19));
+            byte[] expected = Encoding.UTF8.GetBytes("\"" + value + "\"");
+            for (int room = value.Length; room <= 3 * value.Length + 3; room++)
+            {
+                using var owner = new LuminPack.Utility.LuminBufferWriter(true);
+                var writer = new LuminPackJsonWriter(owner);
+                int start = writer.Buffer.Length - room;
+                writer.Buffer[start - 1] = 0xcc;
+                writer.Advance(start);
+                writer.Write<TestStrictUtf8Length>(value);
+                Assert.Equal((byte)0xcc, writer.GetSpan()[start - 1]);
+                Assert.True(writer.GetSpan().Slice(start).SequenceEqual(expected));
+            }
+        }
+    }
+
     /// <summary>Exercises optional first bytes in both lanes and a late return to general escaping.</summary>
     [Fact]
     public void Utf8PairsShareEscapeMasksWithoutExposingUnusedBytes()
