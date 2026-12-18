@@ -1231,6 +1231,12 @@ namespace LuminPack.Core
         private void SkipContainer<TOptions>(bool counting = false) where TOptions : struct, ILuminPackOptions
         {
             int initialDepth = Depth;
+#if NET8_0_OR_GREATER
+            if (counting && IsBuiltInStrictJson<TOptions>() && default(TOptions).JsonByteCount(1) == 1 &&
+                CurrentTokenType == JsonTokenType.ObjectStart && GrammarState == JsonStateNameOrEnd &&
+                Depth > 0 && IsCurrentContainerObject())
+                SkipCompactProperties<TOptions>();
+#endif
             while (Read<TOptions>())
             {
                 switch (CurrentTokenType)
@@ -1251,6 +1257,36 @@ namespace LuminPack.Core
             }
             LuminPackExceptionHelper.ThrowFormatException("Unterminated JSON object or array");
         }
+
+#if NET8_0_OR_GREATER
+        /// <summary>Validates simple name/value pairs in a strict UTF-8 lookahead before ordinary tokenization resumes.</summary>
+        /// <typeparam name="TOptions">The strict document profile.</typeparam>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void SkipCompactProperties<TOptions>() where TOptions : struct, ILuminPackOptions
+        {
+            // Follow yyjson's read_root_minify key/value transitions. A missing
+            // separator, whitespace or a nested value resumes ordinary grammar
+            // processing at the last validated token on the private lookahead.
+            int next = Position;
+            while ((uint)next < (uint)Buffer.Length && Buffer[next] == '"')
+            {
+                Position = next;
+                CurrentTokenType = JsonTokenType.String;
+                GrammarState = JsonStateColon;
+                SkipStringToken<TOptions>(counting: true);
+                if (!TryReadStrictScalarHead<TOptions>(1))
+                    return;
+                if (CurrentTokenType == JsonTokenType.String)
+                    SkipStringToken<TOptions>(counting: true);
+                else if (CurrentTokenType == JsonTokenType.Number)
+                    SkipNumberToken<TOptions>();
+                int last = Position;
+                if (last >= Buffer.Length || Buffer[last] != ',')
+                    return;
+                next = last + 1;
+            }
+        }
+#endif
 
         /// <summary>Verifies that no non-whitespace JSON remains after the current top-level value.</summary>
         /// <typeparam name = "TOptions">The stateless serialization profile specialized by the runtime compiler.</typeparam>
@@ -1531,6 +1567,21 @@ namespace LuminPack.Core
             {
                 index += step;
                 int fractionStart = index;
+#if NET8_0_OR_GREATER
+                if (BitConverter.IsLittleEndian && CanReadBuiltInFloat<TOptions>())
+                {
+                    // Stop at nineteen significant digits. The scalar tail still
+                    // counts all omitted places for the existing rounding proof.
+                    while (digits <= 15 && index >= 0 && index <= Buffer.Length - 4 * step &&
+                        TryReadDigitQuad(ref Unsafe.Add(ref MemoryMarshal.GetReference(Buffer), (nint)(uint)index), step, out uint quad))
+                    {
+                        mantissa = mantissa * 10000 + quad;
+                        digits += 4;
+                        places += 4;
+                        index += 4 * step;
+                    }
+                }
+#endif
                 while ((digit = NumberDigitOrNonDigit<TOptions>(index)) <= 9)
                 {
                     if (digits < 19)
@@ -1680,7 +1731,8 @@ namespace LuminPack.Core
             where TOptions : struct, ILuminPackOptions
         {
 #if NET8_0_OR_GREATER
-            if (LuminPackMarshal.ConstantStringProfile<TOptions>() && TrySkipPlainNumber(default(TOptions).JsonByteCount(1)))
+            if ((LuminPackMarshal.ConstantStringProfile<TOptions>() || IsBuiltInStrictJson<TOptions>()) &&
+                TrySkipPlainNumber(default(TOptions).JsonByteCount(1)))
                 return;
 #endif
             Position = ScanJsonNumber<TOptions>(Position).End;

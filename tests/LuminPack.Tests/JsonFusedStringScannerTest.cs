@@ -11,6 +11,47 @@ namespace LuminPackUnitTest;
 /// <summary>Provides json fused string scanner test functionality.</summary>
 public class JsonFusedStringScannerTest
 {
+    /// <summary>Only ASCII before the first quote can prove a complete UTF-8 token valid.</summary>
+    [Fact]
+    public void StrictUtf8StringValidationStopsAtTheFirstSentinel()
+    {
+        for (int length = 0; length <= 65; length++)
+        {
+            string prefix = new string('x', length);
+            byte[] bytes = Encoding.UTF8.GetBytes("\"" + prefix + "\"\"ignored\"                 ");
+            bytes[length + 2] = 0xff;
+            ReadOnlySpan<byte> input = bytes;
+            var reader = new LuminPackJsonReader(ref input, null!);
+            Assert.True(reader.Read<TestStrictUtf8Length>());
+            Assert.Equal(prefix, reader.Read<string, TestStrictUtf8Length>());
+            Assert.Equal(length + 2, reader.Position);
+
+            bytes[length + 1] = 0xc0;
+            bytes[length + 2] = (byte)'"';
+            CheckInvalidString(bytes, skip: false);
+            CheckInvalidString(bytes, skip: true);
+            string valid = prefix + "\u00e9\u4e2d\ud83d\ude00";
+            byte[] utf8 = Encoding.UTF8.GetBytes("\"" + valid + "\"");
+            Assert.Equal(valid, LuminPackSerializer.DeserializeJson<string, TestStrictUtf8Length>(utf8));
+        }
+
+        static void CheckInvalidString(byte[] data, bool skip)
+        {
+            ReadOnlySpan<byte> input = data;
+            var reader = new LuminPackJsonReader(ref input, null!);
+            Assert.True(reader.Read<TestStrictUtf8Length>());
+            FormatException? failure = null;
+            try
+            {
+                if (skip) reader.Skip<TestStrictUtf8Length>();
+                else reader.ReadStringUtf8<TestStrictUtf8Length>();
+            }
+            catch (FormatException error) { failure = error; }
+            Assert.NotNull(failure);
+            Assert.Equal(1, reader.Position);
+        }
+    }
+
     /// <summary>Preserves individual UTF-16 units without truncating longer strings to a character.</summary>
     [Fact]
     public void CharacterReadsRequireOneCodeUnitOrTheEmptyAlias()

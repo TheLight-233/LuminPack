@@ -101,6 +101,54 @@ public sealed unsafe class JsonDeepLookaheadTest
         }
     }
 
+    /// <summary>Checks compact property scanning and the point where the ordinary tokenizer takes over.</summary>
+    [Fact]
+    public void StrictPropertyLookaheadKeepsGrammarAcrossScalarAndNestedValues()
+    {
+        const string prefix = "[{\"a\":true,\"b\":false,\"c\":null,\"d\":\"\\u0041\",\"e\":-120,\"f\":1.25e+4,";
+        foreach (string rest in new[] { "\"x\":0}", " \"x\" : [true, null, {}] }", "\"x\":{\"nested\":\"\\n\"}}", "\"x\": \"ok\" }" })
+        {
+            string value = prefix + rest + ",false,null,42,\"x\"]";
+            Check<Strict8>(Encoding.UTF8.GetBytes(value), 5);
+            Check<Strict16>(Encoding.Unicode.GetBytes(value), 5);
+        }
+        foreach (string rest in new[] { "}", "false:0}", "1:0}", "\"x\"1}", "\"x\":}", "\"x\":01}", "\"x\":truefalse}",
+            "\"x\":false0}", "\"x\":nullx}", "\"x\":tru}", "\"x\":faLse}", "\"x\":nulp}", "\"x\":0 \"y\":1}",
+            "\"x\":0,}", "\"x\":0]", "\"x\":0},", "\"x\":0},,true", "\"x\":\"a\u0001\"}", "\"x\":\"\\z\"}" })
+        {
+            Check<Strict8>(Encoding.UTF8.GetBytes(prefix + rest + "]"), null);
+            Check<Strict16>(Encoding.Unicode.GetBytes(prefix + rest + "]"), null);
+        }
+        byte[] bytes = Encoding.Unicode.GetBytes(prefix + "\"x\":false}]");
+        for (int length = 2; length < bytes.Length; length++)
+            Check<Strict16>(bytes[..length], null);
+        foreach (string token in new[] { "true", "false", "null" })
+        {
+            for (int i = 0; i < token.Length; i++)
+            {
+                string bad = token[..i] + (char)(token[i] + 256) + token[(i + 1)..];
+                Check<Strict16>(Encoding.Unicode.GetBytes(prefix + "\"x\":" + bad + "}]"), null);
+            }
+        }
+
+        static void Check<TOptions>(byte[] input, int? expected) where TOptions : struct, ILuminPackOptions
+        {
+            ReadOnlySpan<byte> data = input;
+            var reader = new LuminPackJsonReader(ref data, null!);
+            Assert.True(reader.Read<TOptions>());
+            int start = reader.Position;
+            byte grammar = reader.GrammarState;
+            int? count = null;
+            try { count = reader.CountArrayElements<TOptions>(); }
+            catch (FormatException) { }
+            Assert.Equal(expected, count);
+            Assert.Equal(start, reader.Position);
+            Assert.Equal(1, reader.Depth);
+            Assert.Equal(grammar, reader.GrammarState);
+            Assert.Equal(LuminPackJsonReader.JsonTokenType.ArrayStart, reader.CurrentTokenType);
+        }
+    }
+
     /// <summary>Checks UTF-16 lookahead with quotes and invalid characters at the vector boundary.</summary>
     [Fact]
     public void Utf16StringLookaheadValidatesThePrefixBeforeAQuote()

@@ -1519,7 +1519,9 @@ namespace LuminPack.Core
             // The scalar token switch already selected a string or a property name.
             // Keep the original encoding checks for profiles that can execute customer code.
             bool utf8 = default(TOptions).JsonByteCount(1) == 1;
-            if (counting && CurrentTokenType == JsonTokenType.String && TryReadEscapedCodeUnit<TOptions>(utf8, out _))
+            if (counting && CurrentTokenType == JsonTokenType.String &&
+                (!utf8 || (Remaining >= 8 && Buffer[Position + 1] == '\\')) &&
+                TryReadEscapedCodeUnit<TOptions>(utf8, out _))
                 return;
             if (utf8)
             {
@@ -1568,12 +1570,14 @@ namespace LuminPack.Core
             int scan = Position;
 #if NET8_0_OR_GREATER
             var remaining = Buffer.Slice(Position);
-            int special = !unescape && Unsafe.SizeOf<IntPtr>() == 8 && Sse2.IsSupported
-                ? FindUtf8SkipSpecial(remaining)
+            bool ascii = false;
+            int special = Unsafe.SizeOf<IntPtr>() == 8 && Sse2.IsSupported && (!unescape || IsBuiltInStrictJson<TOptions>())
+                ? FindUtf8StringSpecial(remaining, out ascii)
                 : remaining.IndexOfAny(NumberCharLookup.Utf8.StringSpecial);
             if (special >= 0 && remaining[special] == '"')
             {
-                default(TOptions).ValidateJsonUtf8(remaining.Slice(0, special));
+                if (!IsBuiltInStrictJson<TOptions>() || !ascii)
+                    default(TOptions).ValidateJsonUtf8(remaining.Slice(0, special));
                 AdvanceFromPosition(start, special + 1);
                 return remaining.Slice(0, special);
             }
@@ -1966,12 +1970,14 @@ namespace LuminPack.Core
             return (index - (carry ? 1 : 0)) * Unsafe.SizeOf<T>();
         }
 
-        /// <summary>Finds the first byte that requires handling when scanning a skipped UTF-8 string.</summary>
+        /// <summary>Finds a UTF-8 string sentinel and records an ASCII proof for short tokens.</summary>
         /// <param name="source">The remaining bytes after the opening quote.</param>
+        /// <param name="ascii">Whether every byte preceding the sentinel was proven ASCII.</param>
         /// <returns>The offset of the first special byte, or minus one.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int FindUtf8SkipSpecial(ReadOnlySpan<byte> source)
+        private static int FindUtf8StringSpecial(ReadOnlySpan<byte> source, out bool ascii)
         {
+            ascii = false;
             int offset = 0;
             if (source.Length >= Vector128<byte>.Count)
             {
@@ -1981,7 +1987,13 @@ namespace LuminPack.Core
                 var control = Vector128.Equals(window & Vector128.Create((byte)0xe0), Vector128<byte>.Zero);
                 uint special = Vector128.ExtractMostSignificantBits(quote | slash | control);
                 if (special != 0)
-                    return BitOperations.TrailingZeroCount(special);
+                {
+                    uint high = Vector128.ExtractMostSignificantBits(window);
+                    int first = BitOperations.TrailingZeroCount(special);
+                    // Bytes after the quote can already belong to a different token.
+                    ascii = (high & ((1u << first) - 1)) == 0;
+                    return first;
+                }
 
                 // The entire first window is literal data.
                 offset = Vector128<byte>.Count;

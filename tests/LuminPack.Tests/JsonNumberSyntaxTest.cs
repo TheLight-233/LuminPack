@@ -22,6 +22,28 @@ public sealed partial class NumberSyntaxProbe
 /// <summary>Provides json number syntax test functionality.</summary>
 public class JsonNumberSyntaxTest
 {
+    /// <summary>Checks that fractional blocks stop at the precision limit and leave rounding to the normal parser.</summary>
+    [Fact]
+    public void FractionGroupsPreserveBitsAndRejectPartialExponents()
+    {
+        foreach (var profile in new[] { s_strictUtf8, s_strictUtf16 })
+        foreach (string integral in new[] { "-0", "1", "1234567", "123456789012345", "1234567890123456789" })
+        for (int length = 1; length <= 25; length++)
+        {
+            string value = integral + "." + "0012345678999999999975123"[..length];
+            foreach (string suffix in new[] { "", "e-18", "E+3" })
+            {
+                string text = value + suffix;
+                double number = double.Parse(text, CultureInfo.InvariantCulture);
+                float single = float.Parse(text, CultureInfo.InvariantCulture);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(number), BitConverter.DoubleToInt64Bits(ReadDouble(text, profile)));
+                Assert.Equal(BitConverter.SingleToInt32Bits(single), BitConverter.SingleToInt32Bits(ReadSingle(text, profile)));
+            }
+            Assert.Throws<FormatException>(() => ReadDouble(value + "e-", profile));
+            Assert.Throws<FormatException>(() => ReadSingle(value + "\u0131", profile));
+        }
+    }
+
     private static readonly TestSerializationProfile s_strictUtf8 =
         TestSerializationProfile.Utf8 with { ValidateJsonSyntax = true };
     private static readonly TestSerializationProfile s_strictUtf16 =

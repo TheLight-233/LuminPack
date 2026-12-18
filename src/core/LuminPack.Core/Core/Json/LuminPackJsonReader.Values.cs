@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Buffers.Text;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
@@ -634,8 +635,58 @@ namespace LuminPack.Core
         internal bool ReadStrict<TOptions>()
             where TOptions : struct, ILuminPackOptions
         {
+#if NET8_0_OR_GREATER
+            if (IsBuiltInStrictJson<TOptions>() && TryReadStrictScalarHead<TOptions>(default(TOptions).JsonByteCount(1)))
+                return true;
+#endif
             return default(TOptions).ReadJsonValue<ReadStrictOperation<TOptions>, bool>(ref this);
         }
+
+#if NET8_0_OR_GREATER
+        /// <summary>Matches a compact separator and scalar head while enforcing the strict grammar.</summary>
+        /// <typeparam name="TOptions">The strict built-in profile.</typeparam>
+        /// <param name="step">The document code unit in bytes.</param>
+        /// <returns>Whether a string, number or literal was selected.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private bool TryReadStrictScalarHead<TOptions>(int step) where TOptions : struct, ILuminPackOptions
+        {
+            long remaining = (long)Remaining;
+            if (remaining < 2 * step || remaining > Buffer.Length)
+                return false;
+
+            int head = LoadPlainNumberCodeUnit(ref Current, 0, step);
+            byte state = GrammarState;
+            if (head == ',')
+            {
+                if (state != JsonStateAfterValue || Depth <= 0)
+                    return false;
+                state = IsCurrentContainerObject() ? JsonStateName : JsonStateValue;
+            }
+            else if (head == ':' && state == JsonStateColon)
+                state = JsonStateValue;
+            else
+                return false;
+
+            int unit = LoadPlainNumberCodeUnit(ref Current, step, step);
+            JsonTokenType token;
+            if (unit == '"')
+                token = JsonTokenType.String;
+            else if (state == JsonStateValue && ((uint)(unit - '0') <= 9 || unit == '-'))
+                token = JsonTokenType.Number;
+            else if (state == JsonStateValue && unit is 't' or 'f' or 'n')
+            {
+                GrammarState = JsonStateValue;
+                Advance(step);
+                return unit == 'n' ? ReadNull<TOptions>() : ReadBoolean<TOptions>();
+            }
+            else
+                return false;
+            Advance(step);
+            GrammarState = state == JsonStateName ? JsonStateColon : JsonStateAfterValue;
+            CurrentTokenType = token;
+            return true;
+        }
+#endif
 
         /// <summary>Runs the scalar kernel with the document codec's concrete code unit.</summary>
         /// <typeparam name="TOptions">The compiled document profile.</typeparam>
@@ -1462,69 +1513,32 @@ namespace LuminPack.Core
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         private bool ReadBooleanEncoded<TOptions, TCodeUnit>() where TOptions : struct, ILuminPackOptions where TCodeUnit : unmanaged
         {
-            if ((Unsafe.SizeOf<TCodeUnit>() == 1))
+            var input = Buffer.Slice(Position);
+            // Match a complete literal, including the selected head. The four-unit
+            // suffix of false can be checked in one load after the initial f.
+            bool truth;
+            bool valid;
+            if (Unsafe.SizeOf<TCodeUnit>() == 1)
             {
-                if (Current == 't')
-                {
-                    if (Remaining >= 4 && Buffer[Position + 1] == 'r' && Buffer[Position + 2] == 'u' && Buffer[Position + 3] == 'e')
-                    {
-                        Advance(4);
-                        RequireTokenEndBoundary<TOptions>(Position);
-                        GrammarState = JsonStateAfterValue;
-                        CurrentTokenType = JsonTokenType.True;
-                        return true;
-                    }
-                }
-                else if (Current == 'f')
-                {
-                    if (Remaining >= 5 && Buffer[Position + 1] == 'a' && Buffer[Position + 2] == 'l' && Buffer[Position + 3] == 's' && Buffer[Position + 4] == 'e')
-                    {
-                        Advance(5);
-                        RequireTokenEndBoundary<TOptions>(Position);
-                        GrammarState = JsonStateAfterValue;
-                        CurrentTokenType = JsonTokenType.False;
-                        return true;
-                    }
-                }
+                truth = input[0] == 't';
+                valid = truth
+                    ? input.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(input) == 0x65757274u
+                    : input.Length >= 5 && input[0] == 'f' &&
+                      BinaryPrimitives.ReadUInt32LittleEndian(input.Slice(1)) == 0x65736C61u;
             }
             else
             {
-                char c = LuminPackReader.Read<char>(ref Current);
-                if (c == 't')
-                {
-                    if (Remaining >= 8)
-                    {
-                        char c1 = LuminPackReader.Read<char>(ref Unsafe.Add(ref MemoryMarshal.GetReference(Buffer), (nint)(uint)(Position + 2)));
-                        char c2 = LuminPackReader.Read<char>(ref Unsafe.Add(ref MemoryMarshal.GetReference(Buffer), (nint)(uint)(Position + 4)));
-                        char c3 = LuminPackReader.Read<char>(ref Unsafe.Add(ref MemoryMarshal.GetReference(Buffer), (nint)(uint)(Position + 6)));
-                        if (c1 == 'r' && c2 == 'u' && c3 == 'e')
-                        {
-                            Advance(8);
-                            RequireTokenEndBoundary<TOptions>(Position);
-                            GrammarState = JsonStateAfterValue;
-                            CurrentTokenType = JsonTokenType.True;
-                            return true;
-                        }
-                    }
-                }
-                else if (c == 'f')
-                {
-                    if (Remaining >= 10)
-                    {
-                        char c1 = LuminPackReader.Read<char>(ref Unsafe.Add(ref MemoryMarshal.GetReference(Buffer), (nint)(uint)(Position + 2)));
-                        char c2 = LuminPackReader.Read<char>(ref Unsafe.Add(ref MemoryMarshal.GetReference(Buffer), (nint)(uint)(Position + 4)));
-                        char c3 = LuminPackReader.Read<char>(ref Unsafe.Add(ref MemoryMarshal.GetReference(Buffer), (nint)(uint)(Position + 6)));
-                        char c4 = LuminPackReader.Read<char>(ref Unsafe.Add(ref MemoryMarshal.GetReference(Buffer), (nint)(uint)(Position + 8)));
-                        if (c1 == 'a' && c2 == 'l' && c3 == 's' && c4 == 'e')
-                        {
-                            Advance(10);
-                            RequireTokenEndBoundary<TOptions>(Position);
-                            GrammarState = JsonStateAfterValue;
-                            CurrentTokenType = JsonTokenType.False;
-                            return true;
-                        }
-                    }
-                }
+                var text = MemoryMarshal.Cast<byte, char>(input);
+                truth = text[0] == 't';
+                valid = truth ? text.StartsWith("true".AsSpan()) : text[0] == 'f' && text.Slice(1).StartsWith("alse".AsSpan());
+            }
+            if (valid)
+            {
+                Advance((truth ? 4 : 5) * Unsafe.SizeOf<TCodeUnit>());
+                RequireTokenEndBoundary<TOptions>(Position);
+                GrammarState = JsonStateAfterValue;
+                CurrentTokenType = truth ? JsonTokenType.True : JsonTokenType.False;
+                return true;
             }
 
             LuminPackExceptionHelper.ThrowFormatException("Invalid boolean value");
@@ -1558,34 +1572,16 @@ namespace LuminPack.Core
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         private bool ReadNullEncoded<TOptions, TCodeUnit>() where TOptions : struct, ILuminPackOptions where TCodeUnit : unmanaged
         {
-            if ((Unsafe.SizeOf<TCodeUnit>() == 1))
+            var input = Buffer.Slice(Position);
+            if (Unsafe.SizeOf<TCodeUnit>() == 1
+                ? input.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(input) == 0x6C6C756Eu
+                : MemoryMarshal.Cast<byte, char>(input).StartsWith("null".AsSpan()))
             {
-                if (Remaining >= 4 && Current == 'n' && Buffer[Position + 1] == 'u' && Buffer[Position + 2] == 'l' && Buffer[Position + 3] == 'l')
-                {
-                    Advance(4);
-                    RequireTokenEndBoundary<TOptions>(Position);
-                    GrammarState = JsonStateAfterValue;
-                    CurrentTokenType = JsonTokenType.Null;
-                    return true;
-                }
-            }
-            else
-            {
-                if (Remaining >= 8)
-                {
-                    char c0 = LuminPackReader.Read<char>(ref Current);
-                    char c1 = LuminPackReader.Read<char>(ref Unsafe.Add(ref MemoryMarshal.GetReference(Buffer), (nint)(uint)(Position + 2)));
-                    char c2 = LuminPackReader.Read<char>(ref Unsafe.Add(ref MemoryMarshal.GetReference(Buffer), (nint)(uint)(Position + 4)));
-                    char c3 = LuminPackReader.Read<char>(ref Unsafe.Add(ref MemoryMarshal.GetReference(Buffer), (nint)(uint)(Position + 6)));
-                    if (c0 == 'n' && c1 == 'u' && c2 == 'l' && c3 == 'l')
-                    {
-                        Advance(8);
-                        RequireTokenEndBoundary<TOptions>(Position);
-                        GrammarState = JsonStateAfterValue;
-                        CurrentTokenType = JsonTokenType.Null;
-                        return true;
-                    }
-                }
+                Advance(4 * Unsafe.SizeOf<TCodeUnit>());
+                RequireTokenEndBoundary<TOptions>(Position);
+                GrammarState = JsonStateAfterValue;
+                CurrentTokenType = JsonTokenType.Null;
+                return true;
             }
 
             LuminPackExceptionHelper.ThrowFormatException("Invalid null value");
