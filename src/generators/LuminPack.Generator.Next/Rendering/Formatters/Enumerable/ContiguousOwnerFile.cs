@@ -703,10 +703,15 @@ internal static class ContiguousOwnerFile
             bool pooled = shape is ContiguousShape.Array or ContiguousShape.ImmutableArray;
             if (pooled)
             {
-                // Exact mutable arrays need the count before reusing element slots. Only the trusted built-in
-                // profiles can decode a fresh result before validating the rest of the array.
+                // Existing strict arrays need lookahead before touching reusable slots. Only a proven
+                // callback-free replacement may grow a private buffer while validating each element.
                 bool seedStrings = shape == ContiguousShape.ImmutableArray && element.Type == "string";
-                w.Line("if (" + (seedStrings ? "value.IsDefault && " : "") + "global::LuminPack.Core.LuminPackJsonReader.CanStageCollection<TLuminProfile>(includeTokens: true))");
+                bool strict = shape == ContiguousShape.Array && model.Supports("StageStrictJsonArray") &&
+                    (element.OrdinaryObject || element.Type == "string");
+                string profiles = "global::LuminPack.Core.LuminPackJsonReader.CanStageCollection<TLuminProfile>(includeTokens: true)";
+                if (strict)
+                    profiles += " || (value is null && global::LuminPack.Core.LuminPackJsonReader.IsBuiltInStrictJson<TLuminProfile>())";
+                w.Line("if (" + (seedStrings ? "value.IsDefault && " : "") + profiles + ")");
                 w.Open();
                 if (shape == ContiguousShape.Array)
                 {

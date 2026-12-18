@@ -20,6 +20,7 @@ internal static class SerializerIntegerArrayReadRegression
         var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentIntegerArray"));
         var noPrimitive = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentPrimitiveArray"));
         var noFloating = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentFloatingPointArray"));
+        var noStrict = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.IsBuiltInStrictJson"));
         var noAppend = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackCollectionAccess.AppendConcurrentQueueValues"));
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -27,7 +28,7 @@ internal static class SerializerIntegerArrayReadRegression
                 [CSharpSyntaxTree.ParseText(Source.Replace("MODE", mode, StringComparison.Ordinal), parse, "IntegerArrays.cs")],
                 references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
             GeneratorDriver driver = Create();
-            foreach (var metadata in new[] { original, reduced, noPrimitive, noFloating, noAppend, original })
+            foreach (var metadata in new[] { original, reduced, noPrimitive, noFloating, noStrict, noAppend, original })
             {
                 bool intact = metadata != reduced;
                 var input = metadata == original ? current : current.ReplaceReference(original, metadata);
@@ -50,6 +51,9 @@ internal static class SerializerIntegerArrayReadRegression
                 int floats = all.Split(".TryRentFloatingPointArray<", StringSplitOptions.None).Length - 1;
                 if (metadata == noFloating ? floats != 0 : floats < 7)
                     throw new InvalidOperationException("Incorrect floating-point run in " + mode + " with " + floats + " calls.");
+                int fresh = all.Split(".IsBuiltInStrictJson<", StringSplitOptions.None).Length - 1;
+                if (fresh != (metadata == noStrict ? 0 : 1))
+                    throw new InvalidOperationException("Incorrect strict array eligibility in " + mode + " with " + fresh + " calls.");
                 int minimum = metadata == noAppend ? 27 : 28;
                 int matches = driver.GetRunResult().GeneratedTrees
                     .SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
@@ -83,8 +87,25 @@ internal static class SerializerIntegerArrayReadRegression
         using LuminPack.Attribute;
         using LuminPack.Option;
         [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
+        [LuminPackable] public sealed partial class PlainItem { public string Name; public int[] Values; }
+        [LuminPackable] public sealed partial class InitializedItem { public string Name = "default"; }
+        [LuminPackable] public sealed partial class ObservedItem
+        {
+            public string Name;
+            [LuminPackOnDeserialized] public void Done() { }
+        }
+        [LuminPackable] public sealed partial class NestedObserver { public ObservedItem[] Children; }
         public static class IntegerEntry
         {
+            public static void ReadRecords(string json, ref PlainItem[] plain, ref InitializedItem[] initialized,
+                ref ObservedItem[] observed, ref NestedObserver[] nested)
+            {
+                LuminPackSerializer.DeserializeJson(json, ref plain);
+                LuminPackSerializer.DeserializeJson(json, ref initialized);
+                LuminPackSerializer.DeserializeJson(json, ref observed);
+                LuminPackSerializer.DeserializeJson(json, ref nested);
+            }
+
             public static void ReadNumbers(string json, ref float[] singles, ref double[] doubles, ref List<float> list,
                 ref Memory<double> memory, ref ReadOnlyMemory<float> readOnly, ref ReadOnlySequence<double> sequence,
                 ref ArraySegment<float> segment, ref ImmutableArray<double> immutable)

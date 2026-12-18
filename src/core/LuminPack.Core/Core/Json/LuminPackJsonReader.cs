@@ -1742,8 +1742,9 @@ namespace LuminPack.Core
         /// <summary>Recognizes strict length and token profiles with built-in encoding, grammar and depth operations.</summary>
         /// <typeparam name="TOptions">The complete document profile.</typeparam>
         /// <returns>Whether strict token operations are free of user callbacks.</returns>
+        [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool IsBuiltInStrictJson<TOptions>() where TOptions : struct, ILuminPackOptions =>
+        public static bool IsBuiltInStrictJson<TOptions>() where TOptions : struct, ILuminPackOptions =>
             IsStrictCodec<TOptions, LuminPackUtf8LengthOptions>() || IsStrictCodec<TOptions, LuminPackUtf16LengthOptions>() ||
             IsStrictCodec<TOptions, LuminPackUtf8LengthStrings>() || IsStrictCodec<TOptions, LuminPackUtf16LengthStrings>() ||
             IsStrictCodec<TOptions, LuminPackUtf8TokenOptions>() || IsStrictCodec<TOptions, LuminPackUtf16TokenOptions>() ||

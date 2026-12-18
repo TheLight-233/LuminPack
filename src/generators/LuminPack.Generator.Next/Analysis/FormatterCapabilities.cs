@@ -20,6 +20,10 @@ internal static class FormatterCapabilities
         if (type is IArrayTypeSymbol array)
         {
             ContiguousCapabilities(compilation, array.ElementType, result);
+            if (modern && !unity && array.IsSZArray && array.ElementType.IsReferenceType &&
+                FormatterRuntimeTraits.HasStrictJsonProfile(compilation) &&
+                PlainJsonElement(array.ElementType, new Dictionary<ITypeSymbol, bool>(SymbolEqualityComparer.Default)))
+                result.Add("StageStrictJsonArray");
             if (modern && !unity && array.Rank == 1 && array.ElementType.IsReferenceType &&
                 array.ElementType.SpecialType != SpecialType.System_String && FormatterConcurrentTraits.HasObjectWindow(compilation, set: false))
                 result.Add("BinaryObjectWindow");
@@ -937,6 +941,44 @@ internal static class FormatterCapabilities
             method.ReturnType.SpecialType == SpecialType.System_Byte &&
             method.Parameters.Length == 2 && method.Parameters[0] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32 } &&
             method.Parameters[1] is { RefKind: RefKind.Out, Type.SpecialType: SpecialType.System_Boolean }) == true;
+
+    /// <summary>Proves that a fresh array prefix cannot run user code before a later syntax error.</summary>
+    /// <param name="type">The element or one of its fields.</param>
+    /// <param name="known">Already checked source classes. A pending entry also rejects recursive shapes.</param>
+    /// <returns>Whether the whole graph consists of built-in values, vectors and plain field records.</returns>
+    private static bool PlainJsonElement(ITypeSymbol type, Dictionary<ITypeSymbol, bool> known)
+    {
+        while (type is IArrayTypeSymbol { IsSZArray: true } array)
+            type = array.ElementType;
+        if (type.SpecialType != SpecialType.None)
+            return type.SpecialType is SpecialType.System_String or SpecialType.System_Boolean || RawCallbackFreeSetElement(type);
+        if (type is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsSealed: true, IsGenericType: false,
+            BaseType.SpecialType: SpecialType.System_Object, Interfaces.Length: 0 } record || record.DeclaringSyntaxReferences.IsEmpty)
+            return false;
+        if (known.TryGetValue(type, out bool safe))
+            return safe;
+        if (known.Count >= 64 || !TypeModelFactory.IsPackable(record) ||
+            record.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() != "LuminPack.Attribute.LuminPackableAttribute"))
+            return false;
+
+        // Reject explicit constructors, callbacks, finalizers, static state, initializers and member policies.
+        // The generating compilation sees the source declarations before adding its own generated methods.
+        known.Add(type, false);
+        foreach (var member in record.GetMembers())
+        {
+            if (member is IMethodSymbol { MethodKind: MethodKind.Constructor, IsImplicitlyDeclared: true, Parameters.Length: 0 })
+                continue;
+            if (member is not IFieldSymbol { IsStatic: false, IsImplicitlyDeclared: false, IsVolatile: false,
+                IsReadOnly: false, DeclaredAccessibility: Accessibility.Public } field ||
+                field.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() != "LuminPack.Attribute.LuminPackOrderAttribute") ||
+                field.DeclaringSyntaxReferences.Any(reference =>
+                    reference.GetSyntax() is not Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax { Initializer: null }) ||
+                !PlainJsonElement(field.Type, known))
+                return false;
+        }
+        known[type] = true;
+        return true;
+    }
 
     /// <summary>Certifies a nonnull sealed leaf whose read cannot invoke user code while a dictionary entry ref is retained.</summary>
     /// <param name = "type">The declared type or its source-ready spelling.</param>

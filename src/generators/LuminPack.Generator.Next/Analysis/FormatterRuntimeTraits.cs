@@ -522,6 +522,20 @@ internal static class FormatterRuntimeTraits
             access.GetMembers("CheckSortedListTraversalVersion").OfType<IMethodSymbol>().Any(method => Matches(method, false));
     }
 
+    /// <summary>Checks for the runtime predicate identifying built-in strict JSON profiles.</summary>
+    /// <param name="compilation">The consuming compilation.</param>
+    /// <returns>Whether the exact profile predicate can be emitted.</returns>
+    internal static bool HasStrictJsonProfile(Compilation compilation)
+    {
+        var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
+        return options != null && reader?.GetMembers("IsBuiltInStrictJson").OfType<IMethodSymbol>().Any(method =>
+            method is { IsStatic: true, Arity: 1, Parameters.Length: 0, DeclaredAccessibility: Accessibility.Public,
+                RefKind: RefKind.None, ReturnType.SpecialType: SpecialType.System_Boolean } &&
+            method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
+            SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options)) == true;
+    }
+
     /// <summary>Checks the full reader contract for a pooled primitive array.</summary>
     /// <param name="compilation">The consumer metadata.</param>
     /// <param name="operation">The exact name of the requested reader.</param>
