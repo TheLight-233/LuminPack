@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 using LuminPack.Option;
 
@@ -112,6 +113,14 @@ public ref partial struct LuminPackJsonReader
         return text;
     }
 
+    /// <summary>Looks up sixteen escape bytes in one native shuffle lane.</summary>
+    /// <param name="table">The sixteen source bytes.</param>
+    /// <param name="indices">One index from zero through fifteen per result byte.</param>
+    /// <returns>The selected bytes in output order.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<byte> ShuffleEscapes(Vector128<byte> table, Vector128<byte> indices) =>
+        Ssse3.IsSupported ? Ssse3.Shuffle(table, indices) : AdvSimd.Arm64.VectorTableLookup(table, indices);
+
     /// <summary>Scans for the closing quote while compacting validated escapes into private storage.</summary>
     /// <param name="source">The remaining input after the opening quote.</param>
     /// <param name="destination">Private storage for decoded bytes and any temporary shuffle padding.</param>
@@ -126,13 +135,14 @@ public ref partial struct LuminPackJsonReader
         int read = offset;
         int written = count;
         int limit = Math.Min(source.Length, destination.Length);
+        ref ulong table = ref MemoryMarshal.GetArrayDataReference(Utf8EscapeTables.Retained);
     Blocks:
         // Written never exceeds read. A full input block proves room for both private stores.
         while (read <= limit - 16)
         {
             var block = Vector128.LoadUnsafe(ref input, (nuint)read);
-            uint slashes = Vector128.ExtractMostSignificantBits(Vector128.Equals(block, Vector128.Create((byte)'\\')));
-            uint stops = Vector128.ExtractMostSignificantBits(Vector128.Equals(block, Vector128.Create((byte)'"')) |
+            uint slashes = Utf8LaneMask(Vector128.Equals(block, Vector128.Create((byte)'\\')));
+            uint stops = Utf8LaneMask(Vector128.Equals(block, Vector128.Create((byte)'"')) |
                 Vector128.LessThan(block, Vector128.Create((byte)32)));
             if (slashes == 0)
             {
@@ -162,8 +172,8 @@ public ref partial struct LuminPackJsonReader
             var key = (block + Vector128.ShiftRightLogical((block + Vector128.Create((byte)2)).AsUInt16(), 3).AsByte()) &
                 Vector128.Create((byte)15);
             var tags = Vector128.LoadUnsafe(ref MemoryMarshal.GetReference("r/tf//\"\\////n/b/"u8));
-            var expected = Ssse3.Shuffle(tags, key);
-            uint invalid = escaped & ~Vector128.ExtractMostSignificantBits(Vector128.Equals(expected, block));
+            var expected = ShuffleEscapes(tags, key);
+            uint invalid = escaped & ~Utf8LaneMask(Vector128.Equals(expected, block));
             // Check only lanes before the first terminator. A pending escape at bit 16
             // belongs to the next block.
             uint beforeEnd = unchecked(ends - 1) & ~ends & 0xffff;
@@ -171,24 +181,24 @@ public ref partial struct LuminPackJsonReader
                 break;
 
             var values = Vector128.LoadUnsafe(ref MemoryMarshal.GetReference("\r\0\t\f\0/\"\\\0\0\0\0\n\0\b\0"u8));
-            var broadcast = Ssse3.Shuffle(Vector128.Create((ushort)escaped).AsByte(),
+            var broadcast = ShuffleEscapes(Vector128.Create((ushort)escaped).AsByte(),
                 Vector128.Create(0UL, 0x0101010101010101UL).AsByte());
             var bits = Vector128.Create(0x8040201008040201UL).AsByte();
-            var decoded = Vector128.ConditionalSelect(Vector128.Equals(broadcast & bits, bits), Ssse3.Shuffle(values, key), block);
+            var decoded = Vector128.ConditionalSelect(Vector128.Equals(broadcast & bits, bits), ShuffleEscapes(values, key), block);
             uint left = starts & 255;
-            var order = Vector128.Create(Utf8EscapeTables.Retained[left], Utf8EscapeTables.Retained[starts >> 8] | 0x0808080808080808UL);
-            var packed = Ssse3.Shuffle(decoded, order.AsByte());
+            var order = Vector128.Create(Unsafe.Add(ref table, left), Unsafe.Add(ref table, starts >> 8) | 0x0808080808080808UL);
+            var packed = ShuffleEscapes(decoded, order.AsByte());
             packed.GetLower().StoreUnsafe(ref output, (nuint)written);
-            packed.GetUpper().StoreUnsafe(ref output, (nuint)(written + 8 - (int)Popcnt.PopCount(left)));
+            packed.GetUpper().StoreUnsafe(ref output, (nuint)(written + 8 - BitOperations.PopCount(left)));
             if (ends != 0)
             {
                 int length = BitOperations.TrailingZeroCount(ends);
                 read += length;
-                written += length - (int)Popcnt.PopCount(starts & ((1u << length) - 1));
+                written += length - BitOperations.PopCount(starts & ((1u << length) - 1));
                 goto Quote;
             }
             read += 16 - (int)(starts >> 15);
-            written += 16 - (int)Popcnt.PopCount(starts);
+            written += 16 - BitOperations.PopCount(starts);
         }
 
         // Handle the bounded tail and ASCII Unicode escapes. Resume at the next full

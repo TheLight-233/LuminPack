@@ -152,6 +152,55 @@ public class JsonFusedStringScannerTest
         }
     }
 
+    /// <summary>Exercises every one- and two-byte width pattern and every two-byte scalar.</summary>
+    [Fact]
+    public void StrictStringsDecodeMixedUtf8PairGroups()
+    {
+        Span<char> input = stackalloc char[24];
+        Span<byte> bytes = stackalloc byte[80];
+        bytes.Fill(0xff);
+        bytes[1] = (byte)'"';
+        for (int mask = 0; mask <= ushort.MaxValue; mask++)
+        {
+            for (int i = 0; i < input.Length; i++)
+                input[i] = (mask & (1 << (i & 15))) == 0 ? (char)('a' + i) : (char)(0x80 + (mask + i) % 0x780);
+            int count = Encoding.UTF8.GetBytes(input, bytes.Slice(2));
+            bytes[count + 2] = (byte)'"';
+            ReadOnlySpan<byte> window = bytes.Slice(1, count + 2);
+            var reader = new LuminPackJsonReader(ref window, null!);
+            string text = null!;
+            reader.Read<TestStrictUtf8Length>(ref text);
+            Assert.True(input.SequenceEqual(text.AsSpan()));
+            Assert.Equal(window.Length, reader.Position);
+        }
+    }
+
+    /// <summary>Rejects invalid pair tags and incomplete sequences before publishing the decoded prefix.</summary>
+    [Fact]
+    public void StrictUtf8PairGroupsRequireExactContinuationBytes()
+    {
+        byte[][] invalid = [[0x80], [0xbf], [0xc0, 0x80], [0xc1, 0xbf], [0xc2], [0xdf],
+            [0xc2, 0x7f], [0xdf, 0xc2, 0x80], [0xc2, 0xbf, 0xbf], [0xff, 0x80]];
+        foreach (int start in new[] { 0, 24, 480, 510, 513 })
+        for (int lane = 0; lane < 16; lane++)
+        {
+            string prefix = new string('\u4e2d', start) + new string('a', lane);
+            foreach (byte[] bad in invalid)
+            {
+                byte[] data = [(byte)'"', .. Encoding.UTF8.GetBytes(prefix), .. bad, .. "abcd0123456789abc\""u8];
+                ReadOnlySpan<byte> window = data;
+                var reader = new LuminPackJsonReader(ref window, null!);
+                string value = null!;
+                FormatException? failure = null;
+                try { reader.Read<TestStrictUtf8Length>(ref value); }
+                catch (FormatException error) { failure = error; }
+                Assert.NotNull(failure);
+                Assert.Null(value);
+                Assert.Equal(1, reader.Position);
+            }
+        }
+    }
+
     /// <summary>Exercises every legal three-byte scalar and both sides of the bounded decode threshold.</summary>
     [Fact]
     public void StrictStringsDecodeEveryThreeByteScalarAndMixedTails()
@@ -162,8 +211,8 @@ public class JsonFusedStringScannerTest
                 continue;
             Check(new string(Enumerable.Range(start, 128).Select(code => (char)code).ToArray()));
         }
-        foreach (int count in new[] { 0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 64, 128, 169, 170, 171, 256 })
-        foreach (string tail in new[] { "", "x", "xy", "\u00a0", "\u0800", "\ud83d\ude00", "end\u4e2d" })
+        foreach (int count in new[] { 0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 64, 128, 169, 170, 171, 256, 479, 496, 500, 504, 509, 510, 511, 512, 513, 1024 })
+        foreach (string tail in new[] { "", "x", "xy", "\u00a0", "\u0800", "\ud83d\ude00", "end\u4e2d", new string('x', 16), new string('y', 512) })
             Check(new string('\u96ea', count) + tail);
 
         static void Check(string expected)

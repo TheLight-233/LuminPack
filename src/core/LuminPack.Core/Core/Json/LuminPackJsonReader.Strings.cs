@@ -11,6 +11,7 @@ using LuminPack.Utility;
 #if NET8_0_OR_GREATER
 using System.Numerics;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 #endif
 
@@ -876,7 +877,7 @@ namespace LuminPack.Core
             if (default(TOptions).JsonByteCount(1) == 1)
             {
 #if NET8_0_OR_GREATER
-                if (value is null && IntPtr.Size == 8 && Sse2.IsSupported && IsBuiltInStrictJson<TOptions>())
+                if (value is null && UseUtf8StringScan && IsBuiltInStrictJson<TOptions>())
                 {
                     value = ReadFreshUtf8<TOptions>();
                     CompleteValue();
@@ -1588,7 +1589,7 @@ namespace LuminPack.Core
 #if NET8_0_OR_GREATER
             var remaining = Buffer.Slice(Position);
             bool ascii = false;
-            int special = Unsafe.SizeOf<IntPtr>() == 8 && Sse2.IsSupported && (!unescape || IsBuiltInStrictJson<TOptions>())
+            int special = UseUtf8StringScan && (!unescape || IsBuiltInStrictJson<TOptions>())
                 ? FindUtf8StringSpecial(remaining, out ascii)
                 : remaining.IndexOfAny(NumberCharLookup.Utf8.StringSpecial);
             if (special >= 0 && remaining[special] == '"')
@@ -1723,7 +1724,7 @@ namespace LuminPack.Core
             if ((Unsafe.SizeOf<TCodeUnit>() == 1))
             {
 #if NET8_0_OR_GREATER
-                if (IntPtr.Size == 8 && Sse2.IsSupported && IsBuiltInStrictJson<TOptions>() && CurrentTokenType is JsonTokenType.String or JsonTokenType.PropertyName)
+                if (UseUtf8StringScan && IsBuiltInStrictJson<TOptions>() && CurrentTokenType is JsonTokenType.String or JsonTokenType.PropertyName)
                     return ReadFreshUtf8<TOptions>();
 #endif
                 var utf8 = ReadStringUtf8<TOptions>();
@@ -1998,6 +1999,8 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int FindUtf8StringSpecial(ReadOnlySpan<byte> source, out bool ascii)
         {
+            if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+                return FindUtf8Arm64(source, out ascii);
             ascii = false;
             int offset = 0;
             if (source.Length >= Vector128<byte>.Count)
