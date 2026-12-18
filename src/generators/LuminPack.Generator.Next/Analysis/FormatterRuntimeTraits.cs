@@ -536,11 +536,12 @@ internal static class FormatterRuntimeTraits
             SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options)) == true;
     }
 
-    /// <summary>Checks the full reader contract for a pooled primitive array.</summary>
+    /// <summary>Checks the full reader contract for a leased or owned primitive array.</summary>
     /// <param name="compilation">The consumer metadata.</param>
     /// <param name="operation">The exact name of the requested reader.</param>
+    /// <param name="withCount">Whether a lease requires a separate initialized element count.</param>
     /// <returns>Whether the locally referenced runtime exposes the complete contract.</returns>
-    internal static bool HasJsonIntegerRunReader(Compilation compilation, string operation = "TryRentIntegerArray")
+    internal static bool HasJsonIntegerRunReader(Compilation compilation, string operation = "TryRentIntegerArray", bool withCount = true)
     {
         var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
         var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
@@ -550,10 +551,10 @@ internal static class FormatterRuntimeTraits
             method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
             SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&
             method.TypeParameters[1] is { HasValueTypeConstraint: false, HasReferenceTypeConstraint: false, HasConstructorConstraint: false, ConstraintTypes.Length: 0 } &&
-            method.Parameters.Length == 2 && method.Parameters[0].RefKind == RefKind.Out &&
+            method.Parameters.Length == (withCount ? 2 : 1) && method.Parameters[0].RefKind == RefKind.Out &&
             method.Parameters[0].Type is IArrayTypeSymbol { IsSZArray: true } array &&
             SymbolEqualityComparer.Default.Equals(array.ElementType, method.TypeParameters[1]) &&
-            method.Parameters[1].RefKind == RefKind.Out && method.Parameters[1].Type.SpecialType == SpecialType.System_Int32) == true;
+            (!withCount || (method.Parameters[1].RefKind == RefKind.Out && method.Parameters[1].Type.SpecialType == SpecialType.System_Int32))) == true;
     }
 
     /// <summary>Checks the read-only structural hint before emitting a presized JSON list.</summary>

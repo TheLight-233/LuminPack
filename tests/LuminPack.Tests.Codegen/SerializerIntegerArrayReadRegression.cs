@@ -19,6 +19,7 @@ internal static class SerializerIntegerArrayReadRegression
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentIntegerArray"));
         var noPrimitive = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentPrimitiveArray"));
+        var noFreshNumbers = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadFreshFloatingPointArray"));
         var noFloatingWriter = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonWriter.WriteFloatingPointRun"));
         var noFloating = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentFloatingPointArray"));
         var noStrict = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.IsBuiltInStrictJson"));
@@ -29,7 +30,7 @@ internal static class SerializerIntegerArrayReadRegression
                 [CSharpSyntaxTree.ParseText(Source.Replace("MODE", mode, StringComparison.Ordinal), parse, "IntegerArrays.cs")],
                 references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
             GeneratorDriver driver = Create();
-            foreach (var metadata in new[] { original, reduced, noPrimitive, noFloating, noFloatingWriter, noStrict, noAppend, original })
+            foreach (var metadata in new[] { original, reduced, noPrimitive, noFloating, noFreshNumbers, noFloatingWriter, noStrict, noAppend, original })
             {
                 bool intact = metadata != reduced;
                 var input = metadata == original ? current : current.ReplaceReference(original, metadata);
@@ -52,6 +53,16 @@ internal static class SerializerIntegerArrayReadRegression
                 int floats = all.Split(".TryRentFloatingPointArray<", StringSplitOptions.None).Length - 1;
                 if (metadata == noFloating ? floats != 0 : floats < 7)
                     throw new InvalidOperationException("Incorrect floating-point run in " + mode + " with " + floats + " calls.");
+                int freshNumbers = all.Split(".TryReadFreshFloatingPointArray<", StringSplitOptions.None).Length - 1;
+                // With no floating writer the two scalar arrays share a generic owner.
+                bool sharedNumbers = metadata == noFloatingWriter;
+                int expectedNumbers = metadata == noFreshNumbers || metadata == noFloating ? 0 : sharedNumbers ? 1 : 2;
+                if (freshNumbers != expectedNumbers ||
+                    (sharedNumbers && !all.Contains(".TryReadFreshFloatingPointArray<TLuminProfile, T>", StringComparison.Ordinal)) ||
+                    (expectedNumbers > 0 && new[] { "float", "double" }.Any(type => !all.Contains(
+                        sharedNumbers ? "ArrayOfUnmanagedFormatter<" + type + "," : ".TryReadFreshFloatingPointArray<TLuminProfile, " + type + ">",
+                        StringComparison.Ordinal))))
+                    throw new InvalidOperationException("Incorrect fresh number arrays in " + mode + " with " + freshNumbers + " calls.");
                 int floatWrites = all.Split(".WriteFloatingPointRun<", StringSplitOptions.None).Length - 1;
                 if (metadata == noFloatingWriter ? floatWrites != 0 : floatWrites < 7)
                     throw new InvalidOperationException("Incorrect floating-point writer in " + mode + " with " + floatWrites + " calls.");

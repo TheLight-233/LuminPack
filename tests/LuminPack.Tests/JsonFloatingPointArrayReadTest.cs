@@ -73,6 +73,57 @@ public sealed class JsonFloatingPointArrayReadTest
         }
     }
 
+    /// <summary>Checks exact owned arrays around the local storage and lease boundaries.</summary>
+    [Fact]
+    public void FreshArraysContinueAtTheFirstUnstagedNumber()
+    {
+        string[] tokens = ["-0", "1", "-15.25", "1.23456789123456789e-24", "1234567890123456.123",
+            "-1234567890123456789", "1234567890123456789.25", "123456789.0123456789", "-123456789012.3456789"];
+        foreach (int size in new[] { 1, 2, 3, 4, 5, 31, 32, 33, 34, 64, 65, 4096, 8192 })
+        {
+            string numbers = string.Join(",", Enumerable.Range(0, size).Select(i => tokens[i % tokens.Length]));
+            CheckFresh<StrictUtf8, double>(numbers);
+            CheckFresh<LuminPackFixedOptions<TestStrictUtf8Token>, float>(numbers);
+            CheckFresh<LuminPackUtf8LengthOptions, double>(numbers);
+        }
+
+        foreach (int size in new[] { 1, 31, 32, 33, 64 })
+        {
+            string prefix = "[" + string.Concat(Enumerable.Repeat("1.25,", size));
+            foreach (string tail in new[] { "", "]", ",0]", "-1.]", "1e+]", "null]", "0.9}", "1.234e9999]" })
+                Decline<StrictUtf8, double>(Encoding.UTF8.GetBytes(prefix + tail));
+        }
+    }
+
+    /// <summary>Checks the exact bits, length and enclosing state of a fresh UTF-8 array.</summary>
+    /// <typeparam name="TOptions">The JSON profile.</typeparam>
+    /// <typeparam name="T">The target precision.</typeparam>
+    /// <param name="numbers">The finite values to read.</param>
+    private static unsafe void CheckFresh<TOptions, T>(string numbers)
+        where TOptions : struct, ILuminPackOptions where T : unmanaged, IFloatingPointIeee754<T>
+    {
+        T[] expected = numbers.Split(',').Select(token => T.Parse(token, CultureInfo.InvariantCulture)).ToArray();
+        byte[] bytes = Encoding.UTF8.GetBytes(" [[" + numbers + "],17]");
+        fixed (byte* pin = bytes)
+        {
+            ReadOnlySpan<byte> input = bytes.AsSpan(1);
+            var reader = new LuminPackJsonReader(ref input, null);
+            reader.TryConsumeArrayStart<TOptions>();
+            Assert.True(reader.Read<TOptions>());
+            Assert.True(reader.TryReadFreshFloatingPointArray<TOptions, T>(out var values));
+            Assert.True(MemoryMarshal.AsBytes(expected.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(values.AsSpan())));
+            Assert.Equal(numbers.Length + 3, reader.Position);
+            Assert.Equal(1, reader.Depth);
+            Assert.Equal(LuminPackJsonReader.JsonTokenType.ArrayEnd, reader.CurrentTokenType);
+            if (default(TOptions).TracksJsonGrammar())
+                Assert.Equal(LuminPackJsonReader.JsonStateAfterValue, reader.GrammarState);
+            Assert.True(reader.Read<TOptions>());
+            Assert.Equal(17, reader.Read<int, TOptions>());
+            reader.ConsumeArrayEnd<TOptions>();
+            Assert.Equal(0, reader.Depth);
+        }
+    }
+
     /// <summary>Invalid prefixes, malformed tails and unsupported contracts leave the reader intact.</summary>
     [Fact]
     public void FailedLeaseLeavesNoObservablePrefix()
@@ -107,6 +158,12 @@ public sealed class JsonFloatingPointArrayReadTest
             reader.TryConsumeArrayStart<TOptions>();
             int position = reader.Position;
             byte grammar = reader.GrammarState;
+            Assert.False(reader.TryReadFreshFloatingPointArray<TOptions, T>(out var fresh));
+            Assert.Null(fresh);
+            Assert.Equal(position, reader.Position);
+            Assert.Equal(1, reader.Depth);
+            Assert.Equal(grammar, reader.GrammarState);
+            Assert.Equal(LuminPackJsonReader.JsonTokenType.ArrayStart, reader.CurrentTokenType);
             Assert.False(reader.TryRentFloatingPointArray<TOptions, T>(out var storage, out int count));
             Assert.Null(storage);
             Assert.Equal(0, count);

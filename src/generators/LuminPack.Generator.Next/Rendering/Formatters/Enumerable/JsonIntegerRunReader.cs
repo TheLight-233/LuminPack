@@ -29,7 +29,17 @@ internal static class JsonIntegerRunReader
         else if (GenericFormatterReuse.Real(scalar) is "float" or "double" &&
             set.FindFormatter(collection)?.Supports("ReadJsonFloatingPointRun") == true &&
             set.FindFormatter(GenericFormatterReuse.Real(scalar)) is { Definition: FormatterDefinitions.Scalar, Underlying: null })
+        {
+            if (shape == ContiguousShape.Array && set.FindFormatter(collection)?.Supports("ReadJsonFreshFloatingPointArray") == true)
+            {
+                w.Line("if (value is null && reader.TryReadFreshFloatingPointArray<TLuminProfile, " + scalar + ">(out var complete))");
+                w.Open();
+                w.Line("value = complete;");
+                w.Line("return;");
+                w.Close();
+            }
             Lease(w, scalar, () => Publish(w, collection, scalar, shape), operation: "TryRentFloatingPointArray");
+        }
         else if (set.FindFormatter(collection)?.Supports("ReadJsonPrimitiveRun") == true)
         {
             var element = set.FindFormatter(GenericFormatterReuse.Real(scalar));
