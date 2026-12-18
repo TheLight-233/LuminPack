@@ -875,6 +875,14 @@ namespace LuminPack.Core
                 LuminPackExceptionHelper.ThrowFormatException("Expected string token");
             if (default(TOptions).JsonByteCount(1) == 1)
             {
+#if NET8_0_OR_GREATER
+                if (value is null && IntPtr.Size == 8 && Sse2.IsSupported && IsBuiltInStrictJson<TOptions>())
+                {
+                    value = ReadFreshUtf8<TOptions>();
+                    CompleteValue();
+                    return;
+                }
+#endif
                 var text = ReadStringUtf8<TOptions>();
                 if (value is null || !StringSerializer.MatchesUtf8(text, value))
                     value = CreateUtf8String(text);
@@ -1705,6 +1713,10 @@ namespace LuminPack.Core
         {
             if ((Unsafe.SizeOf<TCodeUnit>() == 1))
             {
+#if NET8_0_OR_GREATER
+                if (IntPtr.Size == 8 && Sse2.IsSupported && IsBuiltInStrictJson<TOptions>() && CurrentTokenType is JsonTokenType.String or JsonTokenType.PropertyName)
+                    return ReadFreshUtf8<TOptions>();
+#endif
                 var utf8 = ReadStringUtf8<TOptions>();
                 return CreateUtf8String(utf8);
             }

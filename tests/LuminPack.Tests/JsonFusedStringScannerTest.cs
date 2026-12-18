@@ -52,6 +52,68 @@ public class JsonFusedStringScannerTest
         }
     }
 
+    /// <summary>Exercises every legal three-byte scalar and both sides of the bounded decode threshold.</summary>
+    [Fact]
+    public void StrictStringsDecodeEveryThreeByteScalarAndMixedTails()
+    {
+        for (int start = 0x800; start < 0x10000; start += 128)
+        {
+            if (start is >= 0xd800 and < 0xe000)
+                continue;
+            Check(new string(Enumerable.Range(start, 128).Select(code => (char)code).ToArray()));
+        }
+        foreach (int count in new[] { 0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 64, 128, 169, 170, 171, 256 })
+        foreach (string tail in new[] { "", "x", "xy", "\u00a0", "\u0800", "\ud83d\ude00", "end\u4e2d" })
+            Check(new string('\u96ea', count) + tail);
+
+        static void Check(string expected)
+        {
+            byte[] data = [0xFF, .. Encoding.UTF8.GetBytes("\"" + expected + "\""), 0xFF];
+            ReadOnlySpan<byte> input = data.AsSpan(1, data.Length - 2);
+            var reader = new LuminPackJsonReader(ref input, null!);
+            Assert.True(reader.Read<TestStrictUtf8Length>());
+            string value = null!;
+            reader.Read<TestStrictUtf8Length>(ref value);
+            Assert.Equal(expected, value);
+            Assert.Equal(input.Length, reader.Position);
+            Assert.Equal(expected, LuminPackSerializer.DeserializeJson<string, TestStrictUtf8Length>(input));
+        }
+    }
+
+    /// <summary>Corrupts leading and continuation bytes in every lane, including the final partial group.</summary>
+    [Fact]
+    public void MalformedUtf8NeverPublishesAStringOrConsumesItsPayload()
+    {
+        byte[][] invalid =
+        [
+            [0x80, 0x80, 0x80], [0xC0, 0x80, 0x80], [0xE0, 0x9F, 0xBF], [0xED, 0xA0, 0x80],
+            [0xED, 0xBF, 0xBF], [0xF0, 0x80, 0x80], [0xEF, 0x7F, 0x80], [0xE1, 0x80, 0xC0]
+        ];
+        foreach (var bad in invalid)
+        for (int lane = 0; lane < 19; lane++)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes("\"" + new string('\u4e00', 19) + "\"");
+            bad.CopyTo(bytes, 1 + lane * 3);
+            Check(bytes);
+        }
+        foreach (var suffix in new byte[][] { [0xE0], [0xE0, 0xA0], [0xF0, 0x90, 0x80] })
+            Check([(byte)'"', .. Encoding.UTF8.GetBytes(new string('\u8000', 16)), .. suffix, (byte)'"']);
+
+        static void Check(byte[] bytes)
+        {
+            ReadOnlySpan<byte> input = bytes;
+            var reader = new LuminPackJsonReader(ref input, null!);
+            Assert.True(reader.Read<TestStrictUtf8Length>());
+            string value = null!;
+            FormatException? failure = null;
+            try { reader.Read<TestStrictUtf8Length>(ref value); }
+            catch (FormatException error) { failure = error; }
+            Assert.NotNull(failure);
+            Assert.Null(value);
+            Assert.Equal(1, reader.Position);
+        }
+    }
+
     /// <summary>Preserves individual UTF-16 units without truncating longer strings to a character.</summary>
     [Fact]
     public void CharacterReadsRequireOneCodeUnitOrTheEmptyAlias()
