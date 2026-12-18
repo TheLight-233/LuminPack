@@ -4,6 +4,8 @@ using System.Buffers;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 using LuminPack.Option;
 
 namespace LuminPack.Core;
@@ -100,7 +102,7 @@ public ref partial struct LuminPackJsonReader
                 return false;
             }
             available = Math.Min(hint, available);
-            // Reuse the existing structural hint to keep four-digit decoding out of short-number loops.
+            // Use the structural hint to keep wide decoding out of short-number loops.
             if (BitConverter.IsLittleEndian && length >= 8 * hint &&
                 (typeof(T) == typeof(int) || typeof(T) == typeof(uint) || typeof(T) == typeof(long) || typeof(T) == typeof(ulong) ||
                  typeof(T) == typeof(int?) || typeof(T) == typeof(uint?) || typeof(T) == typeof(long?) || typeof(T) == typeof(ulong?)))
@@ -141,7 +143,7 @@ public ref partial struct LuminPackJsonReader
     /// <summary>Validates the staged elements before publishing any position, depth or array changes.</summary>
     /// <typeparam name="TCodeUnit">The current document's byte or character code unit.</typeparam>
     /// <typeparam name="T">The exact integer element type.</typeparam>
-    /// <typeparam name="TDigits">A byte selects one digit at a time. A uint permits four-digit blocks.</typeparam>
+    /// <typeparam name="TDigits">A byte selects scalar digits. A uint also permits wide decimal blocks.</typeparam>
     /// <param name="capacity">The bounded rental size. Every store still checks the actual array length.</param>
     /// <param name="storage">The caller-owned lease on success.</param>
     /// <param name="count">The number of staged elements.</param>
@@ -215,19 +217,64 @@ public ref partial struct LuminPackJsonReader
                     break;
                 ulong number = first;
                 int start = position;
-                if (typeof(TDigits) == typeof(uint) && first != 0 && position <= limit - 4 * step &&
-                    TryReadDigitQuad(ref Unsafe.Add(ref source, (nint)(uint)position), step, out uint quad))
+                if (typeof(TDigits) == typeof(uint) && first != 0)
                 {
-                    number = quad;
-                    position += 4 * step;
-                    // At most sixteen digits can accumulate here. The scalar tail checks the twentieth.
-                    while (position - start < 16 * step && position <= limit - 4 * step &&
-                        TryReadDigitQuad(ref Unsafe.Add(ref source, (nint)(uint)position), step, out quad))
+                    if (IntPtr.Size == 8 && Ssse3.IsSupported && Sse2.IsSupported && width == 8 && position <= limit - 16 * step &&
+                        TryReadSixteenDigits(ref Unsafe.Add(ref source, (nint)(uint)position), step, out ulong block))
                     {
-                        number = number * 10000 + quad;
-                        position += 4 * step;
+                        number = block;
+                        position += 15 * step;
                     }
-                    position -= step;
+                    else if (IntPtr.Size == 8 && step == 1 && position <= limit - 8 &&
+                        TryReadEightDigits(ref Unsafe.Add(ref source, (nint)(uint)position), out uint eight))
+                    {
+                        number = eight;
+                        position += 7;
+                    }
+                    else if (position <= limit - 4 * step &&
+                        TryReadDigitQuad(ref Unsafe.Add(ref source, (nint)(uint)position), step, out uint quad))
+                    {
+                        number = quad;
+                        position += 4 * step;
+                        while (position - start < 16 * step && position <= limit - 4 * step &&
+                            TryReadDigitQuad(ref Unsafe.Add(ref source, (nint)(uint)position), step, out quad))
+                        {
+                            number = number * 10000 + quad;
+                            position += 4 * step;
+                        }
+                        position -= step;
+                    }
+                }
+                // As in yyjson's read_num, exit at the first separator. One window
+                // check covers the three common trailing digits and their delimiter.
+                // At most 16 digits precede this block, so overflow is impossible.
+                if (first != 0 && position <= limit - 4 * step)
+                {
+                    unit = LoadPlainNumberCodeUnit(ref source, position + step, step);
+                    uint next = (uint)(unit - '0');
+                    if (next > 9)
+                    {
+                        position += step;
+                        goto DigitEnd;
+                    }
+                    number = number * 10 + next;
+                    unit = LoadPlainNumberCodeUnit(ref source, position + 2 * step, step);
+                    next = (uint)(unit - '0');
+                    if (next > 9)
+                    {
+                        position += 2 * step;
+                        goto DigitEnd;
+                    }
+                    number = number * 10 + next;
+                    unit = LoadPlainNumberCodeUnit(ref source, position + 3 * step, step);
+                    next = (uint)(unit - '0');
+                    if (next > 9)
+                    {
+                        position += 3 * step;
+                        goto DigitEnd;
+                    }
+                    number = number * 10 + next;
+                    position += 3 * step;
                 }
                 while (true)
                 {
@@ -247,6 +294,7 @@ public ref partial struct LuminPackJsonReader
                         goto Fallback;
                     number = number * 10 + digit;
                 }
+            DigitEnd:
                 if (number > maximum + (negative ? 1UL : 0UL))
                     break;
                 ulong bits = negative ? unchecked(0UL - number) : number;
@@ -280,6 +328,51 @@ public ref partial struct LuminPackJsonReader
         storage = null!;
         count = 0;
         return false;
+    }
+
+    /// <summary>Checks eight little-endian UTF-8 bytes before combining pairs, groups of four and the result.</summary>
+    /// <param name="source">The start of eight available bytes.</param>
+    /// <param name="value">The decimal value on success.</param>
+    /// <returns>Whether all eight bytes are digits.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryReadEightDigits(ref byte source, out uint value)
+    {
+        ulong digits = unchecked(LuminPackReader.Read<ulong>(ref source) - 0x3030303030303030UL);
+        if (((digits | unchecked(digits + 0x0606060606060606UL)) & 0xF0F0F0F0F0F0F0F0UL) != 0)
+        {
+            value = 0;
+            return false;
+        }
+        ulong pairs = (digits & 0x00FF00FF00FF00FFUL) * 10 + ((digits >> 8) & 0x00FF00FF00FF00FFUL);
+        ulong quads = (pairs & 0x0000FFFF0000FFFFUL) * 100 + ((pairs >> 16) & 0x0000FFFF0000FFFFUL);
+        value = unchecked((uint)quads) * 10000 + (uint)(quads >> 32);
+        return true;
+    }
+
+    /// <summary>Checks and reduces sixteen contiguous decimal digits using adjacent multiply-adds.</summary>
+    /// <param name="source">The start of sixteen complete code units.</param>
+    /// <param name="step">The document code unit width in bytes.</param>
+    /// <param name="value">The decimal value on success.</param>
+    /// <returns>Whether all lanes are decimal digits.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryReadSixteenDigits(ref byte source, int step, out ulong value)
+    {
+        var bytes = Vector128.LoadUnsafe(ref source);
+        if (step == 2)
+            bytes = Sse2.PackUnsignedSaturate(bytes.AsInt16(), Vector128.LoadUnsafe(ref source, 16).AsInt16());
+        var digits = bytes - Vector128.Create((byte)'0');
+        if (Vector128.GreaterThanAny(digits, Vector128.Create((byte)9)))
+        {
+            value = 0;
+            return false;
+        }
+
+        // No intermediate can saturate: a pair is <= 99, a quad <= 9999.
+        var pairs = Ssse3.MultiplyAddAdjacent(digits, Vector128.Create((short)0x010a).AsSByte());
+        var quads = Sse2.MultiplyAddAdjacent(pairs, Vector128.Create(0x00010064).AsInt16());
+        var halves = Sse2.MultiplyAddAdjacent(Sse2.PackSignedSaturate(quads, quads), Vector128.Create(0x00012710).AsInt16());
+        value = (uint)halves.GetElement(0) * 100000000UL + (uint)halves.GetElement(1);
+        return true;
     }
 
     /// <summary>Checks four bounded ASCII code units and combines the two decimal pairs.</summary>

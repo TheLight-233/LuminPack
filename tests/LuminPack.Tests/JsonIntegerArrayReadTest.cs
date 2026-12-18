@@ -286,6 +286,49 @@ public sealed class JsonIntegerArrayReadTest
         Assert.Equal(values, sequence.ToArray());
     }
 
+    /// <summary>Checks each unrolled exit and the nineteenth and twentieth digit across wide and scalar blocks.</summary>
+    [Fact]
+    public void WideDigitBlocksKeepTheFirstDelimiterAndEveryRangeCheck()
+    {
+        var values = Enumerable.Repeat(ulong.MaxValue, 500)
+            .Concat(Enumerable.Range(1, 19).Select(n => ulong.Parse(new string('9', n))))
+            .Append(0UL).Append(10UL).Append(ulong.MaxValue).ToArray();
+        string json = System.Text.Json.JsonSerializer.Serialize(values);
+        VerifyRun<TestStrictUtf8Length, ulong>(Encoding.UTF8, json, values);
+        VerifyRun<TestStrictUtf16Length, ulong>(Encoding.Unicode, json, values);
+        var signed = Enumerable.Range(0, 1024).Select(i => i % 2 == 0 ? long.MinValue + i : long.MaxValue - i).ToArray();
+        string negative = System.Text.Json.JsonSerializer.Serialize(signed);
+        VerifyRun<TestStrictUtf8Length, long>(Encoding.UTF8, negative, signed);
+        VerifyRun<TestStrictUtf16Token, long>(Encoding.Unicode, negative, signed);
+
+        string prefix = "[" + string.Concat(Enumerable.Repeat("123456789012345678,", 512));
+        foreach (string suffix in new[] { "0123456789012345]", "00]", "18446744073709551616]", "100000000000000000000]", "12345678x]", "1234567890123456" })
+        {
+            Decline<TestStrictUtf8Length, ulong>(Encoding.UTF8.GetBytes(prefix + suffix));
+            Decline<TestStrictUtf16Length, ulong>(Encoding.Unicode.GetBytes(prefix + suffix));
+        }
+        foreach (string suffix in new[] { "-9223372036854775809]", "9223372036854775808]" })
+        {
+            Decline<TestStrictUtf8Length, long>(Encoding.UTF8.GetBytes(prefix + suffix));
+            Decline<TestStrictUtf16Length, long>(Encoding.Unicode.GetBytes(prefix + suffix));
+        }
+        for (int lane = 0; lane < 19; lane++)
+        {
+            string token = "1234567890123456789]";
+            byte[] utf8 = Encoding.UTF8.GetBytes(prefix + token);
+            foreach (byte invalid in new byte[] { 0, (byte)'/', (byte)':', 0x80, 0xff })
+            {
+                utf8[prefix.Length + lane] = invalid;
+                Decline<TestStrictUtf8Length, ulong>(utf8);
+            }
+            foreach (char invalid in new[] { '\u0131', '\u8031', '\uff11' })
+            {
+                string corrupt = prefix + token[..lane] + invalid + token[(lane + 1)..];
+                Decline<TestStrictUtf16Length, ulong>(Encoding.Unicode.GetBytes(corrupt));
+            }
+        }
+    }
+
     /// <summary>Requires an open strict array in its initial grammar state, even with valid bytes ahead.</summary>
     [Fact]
     public void StrictRunRequiresTheMatchingArrayStart()
