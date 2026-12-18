@@ -19,7 +19,7 @@ namespace LuminPack.Core
     /// Integral values never grow a ".0" and negative zero keeps its sign, matching both the old writer
     /// and the previous fallback (<c>Utf8Formatter</c> with <c>"G"</c>).
     /// </summary>
-    internal static class LuminPackJsonFloatFormatter
+    internal static partial class LuminPackJsonFloatFormatter
     {
         private const int FloatFractionCap = 9;
         private const int DoubleFractionCap = 17;
@@ -226,25 +226,18 @@ namespace LuminPack.Core
             return digits;
         }
 
-        /// <summary>
-        /// Chooses fixed or scientific notation exactly like the previous JSON writer did:
-        /// inside the historical window the old loop emitted fixed notation as long as the decimal
-        /// needed at most 9/17 fraction digits; every other value went through Utf8Formatter, whose
-        /// layout is the .NET "G" window (fixed for leading exponents in [-4, limit - 1]).
-        /// </summary>
-        /// <param name="legacyRange">The legacy range used by this operation.</param>
-        /// <param name="exponent10">The exponent10 used by this operation.</param>
-        /// <param name="digitCount">The digit count used by this operation.</param>
-        /// <param name="isFloat">The is float used by this operation.</param>
-        /// <returns>Whether the requested condition or operation succeeded.</returns>
+        /// <summary>Checks the general format window and the extended fixed fraction limit.</summary>
+        /// <param name="legacyRange">Whether to allow the extended fixed-notation range.</param>
+        /// <param name="exponent10">The exponent of the trimmed coefficient.</param>
+        /// <param name="point">The decimal point position relative to the first significant digit.</param>
+        /// <param name="isFloat">Whether the input has binary32 precision.</param>
+        /// <returns>Whether to write a scientific exponent.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool UseFixedNotation(bool legacyRange, int exponent10, int digitCount, bool isFloat)
+        private static bool UseScientificNotation(bool legacyRange, int exponent10, int point, bool isFloat)
         {
-            if (legacyRange && (exponent10 >= 0 || -exponent10 <= (isFloat ? FloatFractionCap : DoubleFractionCap)))
-                return true;
-
-            int leadingExponent = exponent10 + digitCount - 1;
-            return leadingExponent >= -4 && leadingExponent < (isFloat ? 9 : 17);
+            // A point in [-3, limit] corresponds to a leading exponent in [-4, limit - 1].
+            int limit = isFloat ? FloatFractionCap : DoubleFractionCap;
+            return (uint)(point + 3) > (uint)(limit + 3) && (!legacyRange || exponent10 < -limit);
         }
 
         /// <summary>
@@ -376,9 +369,8 @@ namespace LuminPack.Core
                 if (length > maxDigits)
                     return false;
 
-                int pos = 0;
-                if (negative)
-                    dest[pos++] = (byte)'-';
+                dest[0] = (byte)'-';
+                int pos = negative ? 1 : 0;
 
                 written = pos + EmitFixedUtf8(dest.Slice(pos), (ulong)scaled, -decimals, length);
                 return true;
@@ -450,7 +442,21 @@ namespace LuminPack.Core
         /// <param name="dest">The destination receiving the result.</param>
         /// <param name="value">The value consumed or produced by this operation.</param>
         /// <returns>The result of the operation.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int WriteFloatUtf8(Span<byte> dest, float value)
+        {
+#if NET8_0_OR_GREATER
+            if (BitConverter.IsLittleEndian && IntPtr.Size == 8 && dest.Length >= 16)
+                return WriteGroupedFloat(dest, value);
+#endif
+            return WritePortableFloatUtf8(dest, value);
+        }
+
+        /// <summary>Formats a float with exact-size spans and portable stores.</summary>
+        /// <param name="dest">The available output.</param>
+        /// <param name="value">The finite value.</param>
+        /// <returns>The exact output length.</returns>
+        private static int WritePortableFloatUtf8(Span<byte> dest, float value)
         {
             uint bits = Unsafe.As<float, uint>(ref value);
             uint absBits = bits & 0x7FFF_FFFFu;
@@ -473,7 +479,21 @@ namespace LuminPack.Core
         /// <param name="dest">The destination receiving the result.</param>
         /// <param name="value">The value consumed or produced by this operation.</param>
         /// <returns>The result of the operation.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int WriteDoubleUtf8(Span<byte> dest, double value)
+        {
+#if NET8_0_OR_GREATER
+            if (BitConverter.IsLittleEndian && IntPtr.Size == 8 && dest.Length >= 24)
+                return WriteGroupedDouble(dest, value);
+#endif
+            return WritePortableDoubleUtf8(dest, value);
+        }
+
+        /// <summary>Formats a double with exact-size spans and portable stores.</summary>
+        /// <param name="dest">The available output.</param>
+        /// <param name="value">The finite value.</param>
+        /// <returns>The exact output length.</returns>
+        private static int WritePortableDoubleUtf8(Span<byte> dest, double value)
         {
             ulong bits = Unsafe.As<double, ulong>(ref value);
             ulong absBits = bits & 0x7FFF_FFFF_FFFF_FFFFUL;
@@ -562,7 +582,7 @@ namespace LuminPack.Core
             if (negative)
                 dest[pos++] = (byte)'-';
 
-            return pos + (UseFixedNotation(legacyRange, exponent10, length, isFloat)
+            return pos + (!UseScientificNotation(legacyRange, exponent10, exponent10 + length, isFloat)
                 ? EmitFixedUtf8(dest.Slice(pos), digits, exponent10, length)
                 : EmitScientificUtf8(dest.Slice(pos), digits, exponent10, length));
         }
@@ -590,7 +610,7 @@ namespace LuminPack.Core
             if (negative)
                 dest[pos++] = '-';
 
-            return pos + (UseFixedNotation(legacyRange, exponent10, length, isFloat)
+            return pos + (!UseScientificNotation(legacyRange, exponent10, exponent10 + length, isFloat)
                 ? EmitFixedUtf16(dest.Slice(pos), digits, exponent10, length)
                 : EmitScientificUtf16(dest.Slice(pos), digits, exponent10, length));
         }
@@ -815,22 +835,20 @@ namespace LuminPack.Core
         /// <param name="dest">The destination receiving the result.</param>
         /// <param name="leadingExponent">The leading exponent used by this operation.</param>
         /// <returns>The result of the operation.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int WriteExponentUtf8(Span<byte> dest, int leadingExponent)
         {
-            int pos = 0;
-            dest[pos++] = (byte)'E';
-            dest[pos++] = leadingExponent < 0 ? (byte)'-' : (byte)'+';
-
-            uint magnitude = (uint)(leadingExponent < 0 ? -leadingExponent : leadingExponent);
-            if (magnitude >= 100)
-                dest[pos++] = (byte)('0' + magnitude / 100);
-
-            uint remainder = magnitude % 100;
-            int pair = (int)remainder << 1;
-            ReadOnlySpan<byte> pairs = DigitPairs;
-            dest[pos++] = pairs[pair];
-            dest[pos++] = pairs[pair + 1];
-            return pos;
+            int mask = leadingExponent >> 31;
+            uint magnitude = (uint)((leadingExponent ^ mask) - mask);
+            dest[0] = (byte)'E';
+            dest[1] = (byte)('+' - mask * 2);
+            // When no hundreds digit is needed the pair replaces this byte.
+            dest[2] = (byte)('0' + magnitude / 100);
+            int pos = magnitude >= 100 ? 3 : 2;
+            int pair = (int)(magnitude % 100) * 2;
+            dest[pos] = DigitPairs[pair];
+            dest[pos + 1] = DigitPairs[pair + 1];
+            return pos + 2;
         }
 
         /// <summary>Writes exponent utf16 to the current output.</summary>

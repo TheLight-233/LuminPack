@@ -889,6 +889,73 @@ public class JsonXjbFormatterTest
         }
     }
 
+    /// <summary>Checks each group, point and trim boundary against the independent UTF-16 layout.</summary>
+    [Fact]
+    public void GroupedUtf8PreservesEveryDigitAndBothGuards()
+    {
+        // Seven-digit binary32 coefficients must keep the last digit when the
+        // unused top byte of the eight-digit group is skipped.
+        VerifyGroupedValue(9.403956E-38f, single: true);
+        VerifyGroupedValue(9.403957E-38f, single: true);
+        foreach (double edge in new double[] { 0, -0d, double.Epsilon, float.Epsilon, double.MaxValue, float.MaxValue,
+            1e-9, 1e-4, 0.1, 1.25, 999.99, 1000, 16_777_216, 1e8, 1e9, 1e16, 1e17, 1e100 })
+        {
+            VerifyGroupedValue(edge, single: false);
+            if (float.IsFinite((float)edge))
+                VerifyGroupedValue(edge, single: true);
+        }
+        foreach (bool single in new[] { false, true })
+        {
+            int width = single ? 9 : 17;
+            for (int digits = 1; digits <= width; digits++)
+            for (int point = -10; point <= width + 2; point++)
+            {
+                string text = "12345678912345678"[..digits] + "E" + (point - digits).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                double value = double.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
+                if (single)
+                {
+                    VerifyGroupedValue(MathF.BitDecrement((float)value), true);
+                    VerifyGroupedValue(MathF.BitIncrement((float)value), true);
+                }
+                else
+                {
+                    VerifyGroupedValue(Math.BitDecrement(value), false);
+                    VerifyGroupedValue(Math.BitIncrement(value), false);
+                }
+                VerifyGroupedValue(value, single);
+            }
+        }
+    }
+
+    /// <summary>Checks full, exact and adjacent destination widths for both signs.</summary>
+    /// <param name="magnitude">The positive test value.</param>
+    /// <param name="single">Whether to format a binary32 value.</param>
+    private static void VerifyGroupedValue(double magnitude, bool single)
+    {
+        Span<byte> bytes = stackalloc byte[38];
+        Span<char> text = stackalloc char[32];
+        for (int sign = 0; sign <= 1; sign++)
+        {
+            double value = sign == 0 ? magnitude : -magnitude;
+            int size = single
+                ? LuminPackJsonFloatFormatter.WriteFloatUtf16(text, (float)value)
+                : LuminPackJsonFloatFormatter.WriteDoubleUtf16(text, value);
+            for (int capacity = size; capacity <= 32; capacity++)
+            {
+                bytes.Fill(0xCD);
+                Span<byte> output = bytes.Slice(3, capacity);
+                int written = single
+                    ? LuminPackJsonFloatFormatter.WriteFloatUtf8(output, (float)value)
+                    : LuminPackJsonFloatFormatter.WriteDoubleUtf8(output, value);
+                Assert.Equal(size, written);
+                Assert.True(bytes[..3].IndexOfAnyExcept((byte)0xCD) < 0);
+                Assert.True(bytes[(written + 3)..].IndexOfAnyExcept((byte)0xCD) < 0);
+                for (int i = 0; i < size; i++)
+                    Assert.Equal((byte)text[i], output[i]);
+            }
+        }
+    }
+
     /// <summary>Verifies emitter writes exactly the reported length inside an exact buffer.</summary>
     [Fact]
     public void EmitterWritesExactlyTheReportedLengthInsideAnExactBuffer()

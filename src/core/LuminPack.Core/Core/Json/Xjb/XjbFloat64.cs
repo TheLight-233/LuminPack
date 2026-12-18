@@ -20,6 +20,17 @@ namespace LuminPack.Core
         /// <param name="exponent10">Receives the exponent10 produced by the operation.</param>
         internal static void Convert(ulong bits, out ulong digits, out int exponent10)
         {
+            ConvertUntrimmed(bits, out digits, out exponent10);
+            if (digits != 0)
+                XjbUIntMath.NormalizeDecimal(ref digits, ref exponent10);
+        }
+
+        /// <summary>Returns the rounded coefficient before removing trailing decimal zeroes.</summary>
+        /// <param name="bits">The finite magnitude bits.</param>
+        /// <param name="digits">The untrimmed coefficient, including zero for zero input.</param>
+        /// <param name="exponent10">The exponent paired with that coefficient.</param>
+        internal static void ConvertUntrimmed(ulong bits, out ulong digits, out int exponent10)
+        {
             ulong sig = bits & ((1UL << 52) - 1);
             int exp = (int)((bits << 1) >> 53);
 
@@ -98,8 +109,6 @@ namespace LuminPack.Core
                 digits = ten + one;
                 exponent10 = k;
             }
-
-            XjbUIntMath.NormalizeDecimal(ref digits, ref exponent10);
         }
     }
 }
