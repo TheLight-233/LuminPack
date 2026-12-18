@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\core\LuminPack.Core\LuminPack.Core.csproj" />
+    <ProjectReference Include="..\..\benchmarks\LuminPack.Benchmark\LuminPack.Benchmark.csproj" Aliases="SaveBenchmark" />
     <ProjectReference Include="..\..\src\generators\LuminPack.Generator.Next\LuminPack.Generator.Next.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>

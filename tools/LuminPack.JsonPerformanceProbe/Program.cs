@@ -1,8 +1,11 @@
+extern alias SaveBenchmark;
+
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using JsonPerformanceProbe;
+using SaveBenchmark::LuminPackBenchmark;
 using LuminPack.Utility;
 using static JsonPerformanceProbe.Codecs;
 
@@ -52,6 +55,7 @@ T[] Values<T>(Func<int, T> make, int size = 2048)
     return Enumerable.Range(0, size).Select(make).ToArray();
 }
 static string Repeat(string text, int count) => string.Concat(Enumerable.Repeat(text, count));
+Run("save", Save, CharacterSaveData.Create());
 Run("small", Integers, Values(_ => random.Next(1000)));
 Run("int", Integers, Values(_ => AnyInt()));
 Run("long", Longs, Values(_ => random.NextInt64(long.MinValue, long.MaxValue)));
@@ -148,10 +152,12 @@ void Run<T>(string name, Codec<T> codec, T? seed = null) where T : class
     Directory.CreateDirectory(directory);
     string source = Path.Combine(directory, "input.json");
     string result = Path.Combine(directory, "output.json");
+    bool save = typeof(T) == typeof(CharacterSaveData);
+    string rebuilt = Path.Combine(directory, "typed.json");
     try
     {
         File.WriteAllBytes(source, input);
-        using var child = Process.Start(new ProcessStartInfo(worker)
+        var start = new ProcessStartInfo(worker)
         {
             WorkingDirectory = directory,
             ArgumentList = { "input.json", "output.json" },
@@ -159,20 +165,41 @@ void Run<T>(string name, Codec<T> codec, T? seed = null) where T : class
             CreateNoWindow = true,
             RedirectStandardInput = true,
             RedirectStandardOutput = true
-        }) ?? throw new IOException($"Cannot start {worker}");
+        };
+        if (save)
+            start.ArgumentList.Add("typed.json");
+        using var child = Process.Start(start) ?? throw new IOException($"Cannot start {worker}");
         try
         {
             Pin(child);
             string Reply() => child.StandardOutput.ReadLine() ??
                 throw new IOException($"Native worker stopped during {name}. Check the input, compiler flags and yyjson version.");
             var header = Reply().Split(' ');
-            if (header.Length != 4 || header[0] != "0.13.0")
+            if (header.Length != (save ? 7 : 4) || header[0] != "0.13.0")
                 throw new InvalidDataException("Expected the yyjson 0.13.0 worker");
             var nativeOutput = File.ReadAllBytes(result);
             if (nativeOutput.Length != int.Parse(header[2]))
                 throw new InvalidDataException("Short native output");
             Verify(original.RootElement, nativeOutput, name + "/yyjson");
             Console.WriteLine($"{name} validated, bytes in={input.Length} LP={written} C={nativeOutput.Length} C pool={header[3]}");
+
+            if (save)
+            {
+                // The C mapper has rebuilt the document from its owned structs after releasing
+                // the input DOM. Also require an exact round trip through the generated reader.
+                byte[] typed = File.ReadAllBytes(rebuilt);
+                if (typed.Length != int.Parse(header[4]))
+                    throw new InvalidDataException("Short typed C output");
+                Verify(original.RootElement, typed, name + "/C model");
+                T restored = null!;
+                if (codec.Read(typed, ref restored) != typed.Length || restored == null)
+                    throw new InvalidDataException("Incomplete typed C round trip");
+                output.Reset();
+                codec.Write(restored, output);
+                if (!output.GetSpan().SequenceEqual(input))
+                    throw new InvalidDataException("The C model changed the save graph");
+                Console.WriteLine($"save typed C validated, bytes out={typed.Length} C arena used={header[5]} reserved={header[6]}");
+            }
 
             double Native(char mode, int count)
             {
@@ -182,9 +209,19 @@ void Run<T>(string name, Codec<T> codec, T? seed = null) where T : class
 
             if (samples > 0)
             {
-                Measure(name, "read-pool", Read, input.Length, n => Native('P', n), 0);
-                Measure(name, "read-heap", Read, input.Length, n => Native('R', n), long.Parse(header[1]));
-                Measure(name, "write", Write, written, n => Native('W', n), 0);
+                var reads = new List<(string Label, char Mode, long Bytes)>
+                {
+                    ("read-pool", 'P', 0),
+                    ("read-heap", 'R', long.Parse(header[1]))
+                };
+                var writes = new List<(string Label, char Mode, long Bytes)> { ("write", 'W', 0) };
+                if (save)
+                {
+                    reads.Add(("read-typed", 'T', 0));
+                    writes.Add(("write-typed", 'B', 0));
+                }
+                Measure(name, Read, input.Length, Native, reads);
+                Measure(name, Write, written, Native, writes);
             }
         }
         finally
@@ -199,19 +236,22 @@ void Run<T>(string name, Codec<T> codec, T? seed = null) where T : class
     {
         File.Delete(source);
         File.Delete(result);
+        File.Delete(rebuilt);
         Directory.Delete(directory);
     }
 }
 
-void Measure(string name, string operation, Func<int> action, int expected, Func<int, double> native, long requested)
+void Measure(string name, Func<int> action, int expected, Func<char, int, double> native,
+    List<(string Label, char Mode, long Bytes)> variants)
 {
-    var managedTimes = new double[samples];
-    var nativeTimes = new double[samples];
+    // Use the same managed sample for every C comparison of this operation. Rotate the
+    // order of all batches so that no implementation always follows an idle interval.
+    int width = variants.Count + 1;
+    var timings = Enumerable.Range(0, width).Select(_ => new double[samples]).ToArray();
+    var counts = Enumerable.Repeat(4, width).ToArray();
     var allocations = new double[samples];
-    var ratios = new double[samples];
-    int left = 4, right = 4;
 
-    (double Time, double Allocated) Managed(int count)
+    double Managed(int count, out double allocated)
     {
         long total = 0;
         long startBytes = GC.GetAllocatedBytesForCurrentThread();
@@ -219,46 +259,46 @@ void Measure(string name, string operation, Func<int> action, int expected, Func
         for (int i = 0; i < count; i++)
             total += action();
         long elapsed = Stopwatch.GetTimestamp() - start;
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - startBytes;
+        allocated = (double)(GC.GetAllocatedBytesForCurrentThread() - startBytes) / count;
         if (total != (long)expected * count)
-            throw new InvalidDataException($"Unexpected byte count for {operation} of {name}");
-        return (elapsed * 1e9 / Stopwatch.Frequency / count, (double)allocated / count);
+            throw new InvalidDataException($"Unexpected byte count for {name}");
+        return elapsed * 1e9 / Stopwatch.Frequency / count;
     }
 
-    // Independently calibrate batches to about 10 ms. Alternate the order
-    // within each round and take quantiles of paired ratios.
-    static int Batch(double ns) => (int)Math.Clamp(10_000_000 / ns, 2, 100_000);
     long startWarmup = Stopwatch.GetTimestamp();
     for (int round = 0, sample = 0; sample < samples; round++)
     {
         bool warming = round < 4 || Stopwatch.GetElapsedTime(startWarmup).TotalMilliseconds < warmupMs;
-        double c = (round & 1) == 0 ? native(right) : 0;
-        var lp = Managed(left);
-        if ((round & 1) != 0)
-            c = native(right);
-        if (!(lp.Time > 0 && c > 0 && double.IsFinite(c)))
-            throw new InvalidDataException("Invalid timer result");
-        if (warming)
+        for (int j = 0; j < width; ++j)
         {
-            left = Batch(lp.Time);
-            right = Batch(c);
-            continue;
+            int i = (round + j) % width;
+            double ns = i == 0
+                ? Managed(counts[i], out allocations[sample])
+                : native(variants[i - 1].Mode, counts[i]);
+            if (!(ns > 0 && double.IsFinite(ns)))
+                throw new InvalidDataException("Invalid timer result");
+            if (warming)
+                counts[i] = (int)Math.Clamp(10_000_000 / ns, 2, 100_000);
+            else
+                timings[i][sample] = ns;
         }
-
-        managedTimes[sample] = lp.Time;
-        nativeTimes[sample] = c;
-        allocations[sample] = lp.Allocated;
-        ratios[sample++] = lp.Time / c;
+        if (!warming)
+            sample++;
     }
 
-    Array.Sort(managedTimes);
-    Array.Sort(nativeTimes);
-    Array.Sort(allocations);
-    Array.Sort(ratios);
     int mid = samples / 2;
-    Console.WriteLine($"{name,-17} {operation,-10} {managedTimes[mid],9:F0} {nativeTimes[mid],8:F0} " +
-        $"{ratios[mid],9:F3} [{ratios[samples / 4]:F3},{ratios[samples * 3 / 4]:F3}] " +
-        $"{allocations[mid],12:F0} {requested,15}");
+    Array.Sort(allocations);
+    double median = timings[0].Order().ElementAt(mid);
+    for (int i = 0; i < variants.Count; ++i)
+    {
+        var times = timings[i + 1];
+        var ratios = timings[0].Zip(times, (lp, c) => lp / c).Order().ToArray();
+        Array.Sort(times);
+        var (label, _, requested) = variants[i];
+        Console.WriteLine($"{name,-17} {label,-11} {median,8:F0} {times[mid],8:F0} " +
+            $"{ratios[mid],9:F3} [{ratios[samples / 4]:F3},{ratios[samples * 3 / 4]:F3}] " +
+            $"{allocations[mid],12:F0} {requested,15}");
+    }
 }
 
 static void Verify(JsonElement expected, byte[] encoded, string label)
@@ -290,7 +330,7 @@ static void Verify(JsonElement expected, byte[] encoded, string label)
                 break;
             case JsonValueKind.Number:
                 bool equal = a.TryGetInt64(out long integer)
-                    ? b.TryGetInt64(out long other) && integer == other
+                    ? (b.TryGetInt64(out long other) ? integer == other : JsonElement.DeepEquals(a, b))
                     : BitConverter.DoubleToInt64Bits(a.GetDouble()) == BitConverter.DoubleToInt64Bits(b.GetDouble());
                 if (!equal)
                     throw new InvalidDataException($"{label} changed {a.GetRawText()} to {b.GetRawText()}");

@@ -130,6 +130,15 @@ Append `--data <directory>` to include the original `canada.json`, `citm_catalog
 
 Each process times its own batches after checking full consumption and JSON round trips. LuminPack reads strict UTF-8 into fresh typed values. yyjson builds and frees a DOM with default flags using either a preallocated pool or the default heap. Both writers reuse their output buffers and start with built models. File access and process communication stay outside the timers. The probe alternates execution order and reports the median and quartiles of paired time ratios. Below 1 favors LuminPack. Managed bytes count allocations on the current thread. C heap bytes count requests on a separate read, including each full reallocation. Neither measures peak memory. Pool capacity is listed separately and reusable buffers are excluded from per-operation allocations.
 
+Use `--cases save` for the repository's `CharacterSaveData.Create()` model. The generated methods in the benchmark assembly use strict UTF-8 so both processes consume the same bytes. The separate BenchmarkDotNet `JsonBenchmark` uses UTF-16. The probe reports two different workloads for the save.
+
+| C workload | Read | Write |
+| --- | --- | --- |
+| DOM (`read-pool`, `read-heap`, `write`) | Parse and free the yyjson DOM. `$type` and `$value` are ordinary properties. | Write a prebuilt immutable DOM to a reusable buffer. |
+| Typed (`read-typed`, `write-typed`) | Parse with the pool, decode into owned C structs, build both dictionary indexes and free the DOM. | Rebuild a mutable yyjson DOM from the C structs, write into the reusable buffer and free the DOM. |
+
+The [C application mapper](tools/LuminPack.JsonPerformanceProbe/character_save.h) implements the fixed save schema with tagged unions for all item, skill and event variants. It owns UTF-8 strings and contiguous collections in a reusable arena. Its arena usage is separate from the yyjson pool. LuminPack creates a fresh managed graph with UTF-16 strings and derived objects. For each operation the same managed samples are paired with each C workload. The probe checks every JSON value and requires the typed C output to reproduce the original bytes through a LuminPack read and write.
+
 ## Source conventions
 
 - Follow `.editorconfig`: four spaces, UTF-8.

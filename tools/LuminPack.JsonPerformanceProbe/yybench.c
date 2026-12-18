@@ -34,6 +34,8 @@ static int64_t ticks(void) {
 static double nanoseconds_per_tick(void) { return 1.0; }
 #endif
 
+#include "character_save.h"
+
 /* Count requests on one untimed read only. Realloc counts the requested
  * size in full. This measures allocation traffic, not peak memory. */
 static void *allocate(void *context, size_t size) {
@@ -69,7 +71,7 @@ static uint64_t write_batch(const yyjson_doc *doc, char *output, size_t capacity
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3 || yyjson_version() != YYJSON_VERSION_HEX) return 1;
+    if ((argc != 3 && argc != 4) || yyjson_version() != YYJSON_VERSION_HEX) return 1;
     FILE *file = fopen(argv[1], "rb");
     if (!file || fseek(file, 0, SEEK_END) != 0) return 2;
     long length = ftell(file);
@@ -98,8 +100,23 @@ int main(int argc, char **argv) {
     yyjson_alc pool;
     if (!memory || !yyjson_alc_pool_init(&pool, memory, reserved)) return 10;
     if (read_batch(input, size, &pool, 1) != size) return 11;
+    save_context save = {0};
+    size_t typed_size = 0;
+    if (argc == 4) {
+        save.arena.capacity = size * 4 + 4096;
+        save.arena.memory = malloc(save.arena.capacity);
+        save.values = yyjson_doc_get_val_count(doc) + 8;
+        if (!save.arena.memory || save_read_batch(&save, input, size, &pool, 1) != size) return 14;
+        /* The source DOM has been freed. The mutable writer uses the same pool. */
+        typed_size = (size_t)save_write_batch(&save, output, capacity, &pool, 1);
+        if (!typed_size) return 15;
+        file = fopen(argv[3], "wb");
+        if (!file || fwrite(output, 1, typed_size, file) != typed_size || fclose(file)) return 16;
+    }
     double scale = nanoseconds_per_tick();
-    printf("%s %zu %zu %zu\n", YYJSON_VERSION_STRING, requested, written, reserved);
+    printf("%s %zu %zu %zu", YYJSON_VERSION_STRING, requested, written, reserved);
+    if (typed_size) printf(" %zu %zu %zu", typed_size, save.arena.used, save.arena.capacity);
+    putchar('\n');
     fflush(stdout);
 
     /* Commands and replies are outside every timed batch. */
@@ -108,7 +125,18 @@ int main(int argc, char **argv) {
     while (scanf(" %c%d", &op, &count) == 2 && count > 0) {
         uint64_t total;
         int64_t start, end;
-        if (op == 'W') {
+        size_t expected = size;
+        if (typed_size && op == 'T') {
+            start = ticks();
+            total = save_read_batch(&save, input, size, &pool, count);
+            end = ticks();
+        } else if (typed_size && op == 'B') {
+            expected = typed_size;
+            start = ticks();
+            total = save_write_batch(&save, output, capacity, &pool, count);
+            end = ticks();
+        } else if (op == 'W') {
+            expected = written;
             start = ticks();
             total = write_batch(doc, output, capacity, count);
             end = ticks();
@@ -118,12 +146,13 @@ int main(int argc, char **argv) {
             total = read_batch(input, size, allocator, count);
             end = ticks();
         } else return 12;
-        if (total != (uint64_t)(op == 'W' ? written : size) * count) return 13;
+        if (total != (uint64_t)expected * count) return 13;
         printf("%.6f\n", (double)(end - start) * scale / count);
         fflush(stdout);
     }
 
     yyjson_doc_free(doc);
+    free(save.arena.memory);
     free(memory);
     free(output);
     free(input);

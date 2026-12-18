@@ -130,6 +130,15 @@ dotnet run --project tools/LuminPack.JsonPerformanceProbe -c Release -- .tmp/yyb
 
 两端先校验完整输入和写回的 JSON 值，再轮流在各自进程内计时。LuminPack 按严格 UTF-8 读入全新的强类型目标。yyjson 以默认标志构建并释放 DOM，分别使用预分配内存池或默认堆。写入使用已构建的模型和可复用的输出缓冲区。文件读写和进程通信均在计时区间之外。探针报告每轮耗时比的中位数和四分位数，小于 1 表示 LuminPack 用时更少。托管字节是当前线程的分配量，C 堆字节是单独一次读取中请求的总量，重新分配按新大小全额计入。两者均不表示峰值占用。内存池的预留容量单列，可复用缓冲区的初始分配不计入每次操作。
 
+用 `--cases save` 测试仓库中的 `CharacterSaveData.Create()`。探针使用基准程序集中的生成代码，选择严格 UTF-8，确保两个进程读取相同字节。单独的 BenchmarkDotNet `JsonBenchmark` 使用 UTF-16。存档场景分别报告以下两种 C 端工作量。
+
+| C 端工作量 | 读取 | 写入 |
+| --- | --- | --- |
+| DOM（`read-pool`、`read-heap`、`write`） | 解析并释放 yyjson DOM，`$type` 和 `$value` 作为普通属性处理。 | 将预先构建的不可变 DOM 写入可复用缓冲区。 |
+| 强类型（`read-typed`、`write-typed`） | 使用内存池解析，构造持有独立数据的 C 结构体，建立两种字典的索引，然后释放 DOM。 | 从 C 结构体重建 yyjson 可变 DOM，写入可复用缓冲区并释放 DOM。 |
+
+[C 端映射代码](../tools/LuminPack.JsonPerformanceProbe/character_save.h) 实现固定存档结构，用带类型标记的联合体区分全部道具、技能和事件子类型。UTF-8 字符串和连续集合放在可复用的独立内存区，使用量与 yyjson 内存池分开列出。LuminPack 创建包含 UTF-16 字符串和派生对象的新托管对象图。同一项操作的各个 C 端结果与同一批托管样本配对。探针逐项核对 JSON 值，并要求 LuminPack 读写 C 端强类型输出后能逐字节还原原始存档。
+
 ## 源码规范
 
 - 遵循 `.editorconfig`：4 空格缩进，UTF-8。

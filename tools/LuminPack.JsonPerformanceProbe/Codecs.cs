@@ -1,5 +1,8 @@
+extern alias SaveBenchmark;
+
 using LuminPack;
 using LuminPack.Utility;
+using SaveBenchmark::LuminPackBenchmark;
 using Strict = LuminPack.Option.LuminPackOptions<LuminPack.Option.LuminPackUtf8LengthOptions, LuminPack.Option.LuminPackGeneralFormat,
     LuminPack.Option.LuminPackDefaultDepth, LuminPack.Option.LuminPackStrictJson>;
 
@@ -13,6 +16,8 @@ internal sealed record Codec<T>(Decode<T> Read, Action<T, LuminBufferWriter> Wri
 // helper here would measure fallback registration instead of the generated entry.
 internal static class Codecs
 {
+    internal static readonly Codec<CharacterSaveData> Save = new(CharacterSaveJson.Read, CharacterSaveJson.Write);
+
     internal static readonly Codec<int[]> Integers = new(
         static (byte[] data, ref int[] value) => LuminPackSerializer.DeserializeJson<int[], Strict>(data, ref value),
         static (value, buffer) => LuminPackSerializer.SerializeJson<int[], Strict>(value, buffer));
