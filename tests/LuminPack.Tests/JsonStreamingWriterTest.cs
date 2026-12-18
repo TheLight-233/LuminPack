@@ -310,6 +310,58 @@ public class JsonStreamingWriterTest
             CheckUtf8String(owner, new string('\u754c', i) + insert + new string('\u0800', 47 - i));
     }
 
+    /// <summary>Exercises every local width combination and both halves of a UTF-16 surrogate pair.</summary>
+    [Fact]
+    public void Utf8MixedGroupsKeepEveryScalarAndBoundary()
+    {
+        using var owner = new LuminPack.Utility.LuminBufferWriter(true);
+        var block = new char[64];
+        for (int shape = 0; shape < 81; shape++)
+        {
+            int code = shape;
+            for (int i = 0; i < 4; i++)
+            {
+                block[i] = "z\u07ff\u4e2d"[code % 3];
+                code /= 3;
+            }
+            for (int i = 4; i < block.Length; i++)
+                block[i] = block[i % 4];
+            CheckUtf8String(owner, "\u754c" + new string(block) + "\u0080a");
+        }
+
+        const string mixed = "a\u07ff\u4e2d\ud83d\ude00\u0080\u0800x";
+        string text = string.Concat(Enumerable.Repeat(mixed, 12));
+        for (int i = 0; i < 48; i++)
+        foreach (string insert in new[] { "\ud800\udc00", "\udbff\udfff", "\ud800", "\udc00", "\n", "\\", "\"", "\u001f" })
+            CheckUtf8String(owner, text.Insert(i, insert));
+
+        // Exercise a private window that fits the actual bytes but not the three-byte upper bound.
+        CheckUtf8String(owner, string.Concat(Enumerable.Repeat("\u754c\ud83d\ude00abcd", 1700)));
+        CheckUtf8String(owner, string.Concat(Enumerable.Repeat(mixed, 2400)));
+    }
+
+    /// <summary>Checks the two-byte contributions of every legal high and low surrogate combination.</summary>
+    [Fact]
+    public void Utf8SupplementaryScalarsMatchTheFramework()
+    {
+        using var owner = new LuminPack.Utility.LuminBufferWriter(true);
+        var block = new char[2048];
+        for (int high = 0xd800; high <= 0xdbff; high++)
+        {
+            for (int i = 0; i < 1024; i++)
+            {
+                block[2 * i] = (char)high;
+                block[2 * i + 1] = (char)(0xdc00 + i);
+            }
+            string value = new(block);
+            owner.Reset();
+            var writer = new LuminPackJsonWriter(owner);
+            writer.Write<TestStrictUtf8Length>(value);
+            byte[] expected = Encoding.UTF8.GetBytes("\"" + value + "\"");
+            Assert.True(writer.GetSpan().SequenceEqual(expected));
+        }
+    }
+
     /// <summary>Checks exact escaping, replacement and UTF-8 narrowing around every block boundary.</summary>
     [Fact]
     public void Utf8StringBlocksKeepEscapesAndUnicodeInsideTheWindow()
