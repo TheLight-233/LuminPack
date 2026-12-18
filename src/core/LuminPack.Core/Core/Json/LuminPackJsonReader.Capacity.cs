@@ -95,7 +95,8 @@ namespace LuminPack.Core
         public readonly int GetObjectCapacityHint<TOptions>(int minimum)
             where TOptions : struct, ILuminPackOptions
         {
-            if (CurrentTokenType != JsonTokenType.ObjectStart || !CanStageCollection<TOptions>(includeTokens: true) ||
+            if (CurrentTokenType != JsonTokenType.ObjectStart ||
+                (!CanStageCollection<TOptions>(includeTokens: true) && !IsBuiltInStrictJson<TOptions>()) ||
                 !HasArrayCapacityInput<TOptions>(minimum))
                 return 0;
             var tail = Buffer.Slice(Position);

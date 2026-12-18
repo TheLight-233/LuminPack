@@ -33,6 +33,9 @@ public sealed class JsonDictionaryStorageTest
         var map = utf16 ? LuminPackSerializer.DeserializeJson<Dictionary<string, string>>(text) :
             LuminPackSerializer.DeserializeJson<Dictionary<string, string>, LuminPackUtf8LengthOptions>(Encoding.UTF8.GetBytes(text));
         Assert.Equal(source.ToArray(), map.ToArray());
+        var strict = utf16 ? LuminPackSerializer.DeserializeJson<Dictionary<string, string>, TestStrictUtf16Length>(text) :
+            LuminPackSerializer.DeserializeJson<Dictionary<string, string>, TestStrictUtf8Length>(Encoding.UTF8.GetBytes(text));
+        Assert.Equal(source.ToArray(), strict.ToArray());
         var wrapper = LuminPackSerializer.DeserializeJson<ReadOnlyDictionary<string, string>>(text);
         Assert.Equal(source.ToArray(), wrapper.ToArray());
         var list = LuminPackSerializer.DeserializeJson<SortedList<string, string>>(text);
@@ -114,6 +117,20 @@ public sealed class JsonDictionaryStorageTest
             Assert.Equal(position, reader.Position);
             Assert.Equal(depth, reader.Depth);
             Assert.Equal(token, reader.CurrentTokenType);
+            var strict = new LuminPackJsonReader(ref input, null!);
+            if (utf16)
+                strict.Read<TestStrictUtf16Length>();
+            else
+                strict.Read<TestStrictUtf8Length>();
+            byte state = strict.GrammarState;
+            Assert.Equal(count, utf16 ? strict.GetObjectCapacityHint<TestStrictUtf16Length>(0) :
+                strict.GetObjectCapacityHint<TestStrictUtf8Length>(0));
+            Assert.Equal(0, utf16 ? strict.GetObjectCapacityHint<TestStrictUtf16Length>(int.MaxValue) :
+                strict.GetObjectCapacityHint<TestStrictUtf8Length>(int.MaxValue));
+            Assert.Equal(state, strict.GrammarState);
+            Assert.Equal(position, strict.Position);
+            Assert.Equal(depth, strict.Depth);
+            Assert.Equal(token, strict.CurrentTokenType);
             return count;
         }
     }
