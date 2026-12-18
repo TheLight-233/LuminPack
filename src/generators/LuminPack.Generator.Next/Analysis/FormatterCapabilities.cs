@@ -959,15 +959,16 @@ internal static class FormatterCapabilities
     {
         while (type is IArrayTypeSymbol { IsSZArray: true } array)
             type = array.ElementType;
-        if (type.SpecialType != SpecialType.None)
-            return type.SpecialType is SpecialType.System_String or SpecialType.System_Boolean || RawCallbackFreeSetElement(type);
+        if (type.SpecialType is SpecialType.System_String or SpecialType.System_Boolean || RawCallbackFreeSetElement(type))
+            return true;
         if (type is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsSealed: true, IsGenericType: false,
             BaseType.SpecialType: SpecialType.System_Object, Interfaces.Length: 0 } record || record.DeclaringSyntaxReferences.IsEmpty)
             return false;
         if (known.TryGetValue(type, out bool safe))
             return safe;
         if (known.Count >= 64 || !TypeModelFactory.IsPackable(record) ||
-            record.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() != "LuminPack.Attribute.LuminPackableAttribute"))
+            TypeModelFactory.GenerationMode(record) != TypeModelFactory.PayloadGeneration.Default ||
+            HasJsonPolicy(record, "LuminPackableAttribute"))
             return false;
 
         // Reject explicit constructors, callbacks, finalizers, static state, initializers and member policies.
@@ -977,9 +978,12 @@ internal static class FormatterCapabilities
         {
             if (member is IMethodSymbol { MethodKind: MethodKind.Constructor, IsImplicitlyDeclared: true, Parameters.Length: 0 })
                 continue;
+            // An unannotated static helper cannot be a lifecycle hook or a pool factory.
+            if (member is IMethodSymbol { MethodKind: MethodKind.Ordinary, IsStatic: true } helper && helper.GetAttributes().IsEmpty)
+                continue;
             if (member is not IFieldSymbol { IsStatic: false, IsImplicitlyDeclared: false, IsVolatile: false,
                 IsReadOnly: false, DeclaredAccessibility: Accessibility.Public } field ||
-                field.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() != "LuminPack.Attribute.LuminPackOrderAttribute") ||
+                HasJsonPolicy(field, "LuminPackOrderAttribute") ||
                 field.DeclaringSyntaxReferences.Any(reference =>
                     reference.GetSyntax() is not Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax { Initializer: null }) ||
                 !PlainJsonElement(field.Type, known))
@@ -988,6 +992,15 @@ internal static class FormatterCapabilities
         known[type] = true;
         return true;
     }
+
+    /// <summary>Rejects unresolved annotations and all serialization policies except the given marker.</summary>
+    /// <param name="symbol">A sealed type or an ordinary instance field.</param>
+    /// <param name="marker">The only allowed LuminPack attribute.</param>
+    /// <returns>Whether the annotation may change construction or reading.</returns>
+    private static bool HasJsonPolicy(ISymbol symbol, string marker) =>
+        symbol.GetAttributes().Any(attribute => attribute.AttributeConstructor == null ||
+            attribute.AttributeClass is not { TypeKind: TypeKind.Class } type ||
+            type.ContainingNamespace.ToDisplayString() == "LuminPack.Attribute" && type.MetadataName != marker);
 
     /// <summary>Certifies a nonnull sealed leaf whose read cannot invoke user code while a dictionary entry ref is retained.</summary>
     /// <param name = "type">The declared type or its source-ready spelling.</param>

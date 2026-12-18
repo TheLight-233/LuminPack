@@ -102,7 +102,29 @@ internal static class SerializerIntegerArrayReadRegression
         using LuminPack.Attribute;
         using LuminPack.Option;
         [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
-        [LuminPackable] public sealed partial class PlainItem { public string Name; public int[] Values; }
+        public enum Category : short { Default, Special }
+        [LuminPackable, Serializable] public sealed partial class PlainItem
+        {
+            [System.ComponentModel.Description("Name")] public string Name;
+            public Category Kind;
+            public int[] Values;
+            public static PlainItem Create() => new PlainItem();
+        }
+        [LuminPackable] public sealed partial class RentedItem
+        {
+            public int Value;
+            [LuminPackPoolRent] public static RentedItem Rent() => new RentedItem();
+        }
+        [LuminPackable] public sealed partial class StaticHookItem
+        {
+            public int Value;
+            [LuminPackOnDeserializing] public static void Before() { }
+        }
+        [LuminPackable] public sealed partial class PolicyItem
+        {
+            public int Value;
+            [LuminPackIgnore] public int Other;
+        }
         [LuminPackable] public sealed partial class InitializedItem { public string Name = "default"; }
         [LuminPackable] public sealed partial class ObservedItem
         {
@@ -113,12 +135,16 @@ internal static class SerializerIntegerArrayReadRegression
         public static class IntegerEntry
         {
             public static void ReadRecords(string json, ref PlainItem[] plain, ref InitializedItem[] initialized,
-                ref ObservedItem[] observed, ref NestedObserver[] nested)
+                ref ObservedItem[] observed, ref NestedObserver[] nested, ref StaticHookItem[] hooks,
+                ref RentedItem[] rented, ref PolicyItem[] policies)
             {
                 LuminPackSerializer.DeserializeJson(json, ref plain);
                 LuminPackSerializer.DeserializeJson(json, ref initialized);
                 LuminPackSerializer.DeserializeJson(json, ref observed);
                 LuminPackSerializer.DeserializeJson(json, ref nested);
+                LuminPackSerializer.DeserializeJson(json, ref hooks);
+                LuminPackSerializer.DeserializeJson(json, ref rented);
+                LuminPackSerializer.DeserializeJson(json, ref policies);
             }
 
             public static void ReadNumbers(string json, ref float[] singles, ref double[] doubles, ref List<float> list,

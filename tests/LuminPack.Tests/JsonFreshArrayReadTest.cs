@@ -18,7 +18,7 @@ public sealed class JsonFreshArrayReadTest
     [Fact]
     public void NewArrayPublishesOnlyAfterTheMatchingEnd()
     {
-        const string record = "{\"N\\u0061me\":\"\\u00e9\",\"Values\":[1,2,3],\"Extra\":[{\"X\":[1]}]}";
+        const string record = "{\"N\\u0061me\":\"\\u00e9\",\"Values\":[1,2,3],\"Kind\":2,\"Extra\":[{\"X\":[1]}]}";
         string json = "[" + string.Join(",", Enumerable.Repeat(record, 129)) + ",null]";
         var bytes = Encoding.UTF8.GetBytes(json);
         PlainJsonRow[]? rows = null;
@@ -29,6 +29,7 @@ public sealed class JsonFreshArrayReadTest
         {
             Assert.Equal("\u00e9", item.Name);
             Assert.Equal(new int[] { 1, 2, 3 }, item.Values);
+            Assert.Equal(DayOfWeek.Tuesday, item.Kind);
         });
         rows = null;
         LuminPackSerializer.DeserializeJson(json, ref rows);
@@ -95,7 +96,7 @@ public sealed class JsonFreshArrayReadTest
     public void ObservableConstructionWaitsForLookahead()
     {
         const string broken = "[{\"Name\":\"one\"},]";
-        ObservedJsonRow.Calls = 0;
+        PoolRequests = 0;
         ConstructedJsonRow.Calls = 0;
         ObservedJsonRow[]? observed = null;
         ConstructedJsonRow[]? constructed = null;
@@ -104,16 +105,19 @@ public sealed class JsonFreshArrayReadTest
         Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson<ConstructedJsonRow[], StrictUtf8>(Encoding.UTF8.GetBytes(broken), ref constructed));
         Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson<JsonRowGroup[], StrictUtf8>(
             "[{\"Rows\":[{\"Name\":\"one\"}]},]"u8, ref groups));
-        Assert.Equal(0, ObservedJsonRow.Calls);
+        Assert.Equal(0, PoolRequests);
         Assert.Equal(0, ConstructedJsonRow.Calls);
         Assert.Null(observed);
         Assert.Null(constructed);
         Assert.Null(groups);
         LuminPackSerializer.DeserializeJson<ObservedJsonRow[], StrictUtf8>("[{}]"u8, ref observed);
         LuminPackSerializer.DeserializeJson<ConstructedJsonRow[], StrictUtf8>("[{}]"u8, ref constructed);
-        Assert.Equal(1, ObservedJsonRow.Calls);
+        Assert.Equal(1, PoolRequests);
         Assert.Equal(1, ConstructedJsonRow.Calls);
     }
+
+    // Store the observation outside the type so its attributed method alone prevents staging.
+    internal static int PoolRequests;
 
     /// <summary>Only built-in strict grammar and depth combinations enable the fresh strict path.</summary>
     [Fact]
@@ -127,18 +131,23 @@ public sealed class JsonFreshArrayReadTest
 }
 
 /// <summary>A plain source class whose graph contains only built-in scalar data.</summary>
-[LuminPackable]
+[LuminPackable, Serializable]
 public sealed partial class PlainJsonRow
 {
+    [System.ComponentModel.Description("Name")]
     public string? Name;
     public int[]? Values;
+    public DayOfWeek Kind;
+
+    /// <summary>Provides an ordinary static factory that must never be invoked by the reader.</summary>
+    /// <returns>No instance.</returns>
+    public static PlainJsonRow Create() => throw new InvalidOperationException();
 }
 
 /// <summary>An observable pool rent must keep lookahead before decoding the array.</summary>
 [LuminPackable]
 public sealed partial class ObservedJsonRow
 {
-    public static int Calls;
     public string? Name;
 
     /// <summary>Exposes the order of pool requests.</summary>
@@ -146,7 +155,7 @@ public sealed partial class ObservedJsonRow
     [LuminPackPoolRent]
     public static ObservedJsonRow Rent()
     {
-        Calls++;
+        JsonFreshArrayReadTest.PoolRequests++;
         return new ObservedJsonRow();
     }
 }
