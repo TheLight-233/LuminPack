@@ -1687,6 +1687,25 @@ namespace LuminPack.Core
         }
 
 #if NET8_0_OR_GREATER
+        /// <summary>Recognizes strict length and token profiles with built-in encoding, grammar and depth operations.</summary>
+        /// <typeparam name="TOptions">The complete document profile.</typeparam>
+        /// <returns>Whether strict token operations are free of user callbacks.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool IsBuiltInStrictJson<TOptions>() where TOptions : struct, ILuminPackOptions =>
+            IsStrictCodec<TOptions, LuminPackUtf8LengthOptions>() || IsStrictCodec<TOptions, LuminPackUtf16LengthOptions>() ||
+            IsStrictCodec<TOptions, LuminPackUtf8LengthStrings>() || IsStrictCodec<TOptions, LuminPackUtf16LengthStrings>() ||
+            IsStrictCodec<TOptions, LuminPackUtf8TokenOptions>() || IsStrictCodec<TOptions, LuminPackUtf16TokenOptions>() ||
+            IsStrictCodec<TOptions, LuminPackUtf8TokenStrings>() || IsStrictCodec<TOptions, LuminPackUtf16TokenStrings>();
+
+        /// <summary>Checks a known strict codec in direct and declaration-owned profiles.</summary>
+        /// <typeparam name="TOptions">The complete document profile.</typeparam>
+        /// <typeparam name="TCodec">A built-in string codec.</typeparam>
+        /// <returns>Whether the profile has this exact composition.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool IsStrictCodec<TOptions, TCodec>() where TCodec : struct, ILuminPackStringCodec =>
+            typeof(TOptions) == typeof(LuminPackOptions<TCodec, LuminPackGeneralFormat, LuminPackDefaultDepth, LuminPackStrictJson>) ||
+            typeof(TOptions) == typeof(LuminPackFixedOptions<LuminPackOptions<TCodec, LuminPackGeneralFormat, LuminPackDefaultDepth, LuminPackStrictJson>>);
+
         /// <summary>Validates and skips a plain integer token without computing its value.</summary>
         /// <param name="step">The code-unit width of the current built-in JSON profile.</param>
         /// <returns>Whether a complete plain token was consumed.</returns>

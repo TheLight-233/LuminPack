@@ -61,9 +61,29 @@ public ref partial struct LuminPackJsonReader
     {
         storage = null!;
         count = 0;
-        if (!CanStageCollection<TOptions>(includeTokens: true) ||
-            CurrentTokenType != JsonTokenType.ArrayStart || !HasArrayCapacityInput<TOptions>(24))
+        bool strict = IsBuiltInStrictJson<TOptions>();
+        if ((!strict && !CanStageCollection<TOptions>(includeTokens: true)) ||
+            CurrentTokenType != JsonTokenType.ArrayStart ||
+            (strict && (Depth <= 0 || GrammarState != JsonStateValueOrEnd || IsCurrentContainerObject())) ||
+            !HasArrayCapacityInput<TOptions>(24))
             return false;
+
+        bool complete = TryStageCompactArray<TOptions, T>(out storage, out count);
+        if (strict && complete)
+            GrammarState = JsonStateAfterValue;
+        return complete;
+    }
+
+    /// <summary>Chooses a bounded lease and digit width without publishing an incomplete run.</summary>
+    /// <typeparam name="TOptions">The admitted document profile.</typeparam>
+    /// <typeparam name="T">The exact built-in element type.</typeparam>
+    /// <param name="storage">The successful lease to return to the shared pool.</param>
+    /// <param name="count">The number of initialized elements.</param>
+    /// <returns>Whether all elements and the closing bracket were consumed.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryStageCompactArray<TOptions, T>(out T[] storage, out int count)
+        where TOptions : struct, ILuminPackOptions
+    {
         // One digit and one delimiter are the smallest record. Cap larger leases using a structural hint.
         int available = (Buffer.Length - Position) / (2 * default(TOptions).JsonByteCount(1));
         if (available > 4096)
@@ -74,7 +94,11 @@ public ref partial struct LuminPackJsonReader
                 ? IntegerArrayCapacity(tail, (byte)']', (byte)',', out length)
                 : IntegerArrayCapacity(MemoryMarshal.Cast<byte, char>(tail), ']', ',', out length);
             if (hint is <= 0 or > 65536)
+            {
+                storage = null!;
+                count = 0;
                 return false;
+            }
             available = Math.Min(hint, available);
             // Reuse the existing structural hint to keep four-digit decoding out of short-number loops.
             if (BitConverter.IsLittleEndian && length >= 8 * hint &&

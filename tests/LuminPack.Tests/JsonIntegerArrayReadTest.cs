@@ -16,6 +16,16 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class JsonIntegerArrayReadTest
 {
+    /// <summary>A custom depth policy keeps the ordinary strict reader.</summary>
+    private readonly struct CustomDepth : ILuminPackDepthOptions
+    {
+        /// <inheritdoc/>
+        public int Value => 64;
+
+        /// <inheritdoc/>
+        public void CheckJsonDepth(int depth) => LuminPackJsonPolicy.CheckDepth(depth, Value);
+    }
+
     /// <summary>Nested values cannot be consumed as the first scalar of an inner container.</summary>
     /// <param name="json">An array with two container-valued elements.</param>
     [Theory]
@@ -81,6 +91,10 @@ public sealed class JsonIntegerArrayReadTest
         VerifyRun<LuminPackUtf16LengthOptions, T>(Encoding.Unicode, text, items, primitive: true);
         VerifyRun<LuminPackUtf8TokenOptions, T>(Encoding.UTF8, text, items, primitive: true);
         VerifyRun<LuminPackUtf16TokenOptions, T>(Encoding.Unicode, text, items, primitive: true);
+        VerifyRun<StrictUtf8, T>(Encoding.UTF8, text, items, primitive: true);
+        VerifyRun<TestStrictUtf16Length, T>(Encoding.Unicode, text, items, primitive: true);
+        VerifyRun<TestStrictUtf8Token, T>(Encoding.UTF8, text, items, primitive: true);
+        VerifyRun<LuminPackFixedOptions<TestStrictUtf16Token>, T>(Encoding.Unicode, text, items, primitive: true);
     }
 
     /// <summary>Verifies staged values, the final reader state, and the next token on an unaligned slice.</summary>
@@ -94,6 +108,10 @@ public sealed class JsonIntegerArrayReadTest
         VerifyRun<LuminPackUtf16LengthOptions, T>(Encoding.Unicode, text, items);
         VerifyRun<LuminPackUtf8TokenOptions, T>(Encoding.UTF8, text, items);
         VerifyRun<LuminPackUtf16TokenOptions, T>(Encoding.Unicode, text, items);
+        VerifyRun<StrictUtf8, T>(Encoding.UTF8, text, items);
+        VerifyRun<TestStrictUtf16Length, T>(Encoding.Unicode, text, items);
+        VerifyRun<LuminPackFixedOptions<TestStrictUtf8Token>, T>(Encoding.UTF8, text, items);
+        VerifyRun<TestStrictUtf16Token, T>(Encoding.Unicode, text, items);
     }
 
     /// <summary>Checks the cursor, depth, initialized elements and trailing sibling.</summary>
@@ -122,6 +140,8 @@ public sealed class JsonIntegerArrayReadTest
                 Assert.Equal(encoding.GetByteCount("[" + text), reader.Position);
                 Assert.Equal(1, reader.Depth);
                 Assert.Equal(LuminPackJsonReader.JsonTokenType.ArrayEnd, reader.CurrentTokenType);
+                if (default(TOptions).TracksJsonGrammar())
+                    Assert.Equal(LuminPackJsonReader.JsonStateAfterValue, reader.GrammarState);
                 Assert.True(reader.Read<TOptions>());
                 Assert.Equal(17, reader.Read<int, TOptions>());
                 reader.ConsumeArrayEnd<TOptions>();
@@ -143,6 +163,8 @@ public sealed class JsonIntegerArrayReadTest
         {
             Decline<LuminPackUtf8LengthOptions, int>(Encoding.UTF8.GetBytes(prefix + suffix));
             Decline<LuminPackUtf16LengthOptions, int>(Encoding.Unicode.GetBytes(prefix + suffix));
+            Decline<StrictUtf8, int>(Encoding.UTF8.GetBytes(prefix + suffix));
+            Decline<TestStrictUtf16Length, int>(Encoding.Unicode.GetBytes(prefix + suffix));
         }
         const string small = "[1,2,3,4,5,6,7,8,9,10,11,12,";
         Decline<LuminPackUtf8LengthOptions, byte>(Encoding.UTF8.GetBytes(small + "256]"));
@@ -155,10 +177,14 @@ public sealed class JsonIntegerArrayReadTest
         Decline<LuminPackUtf8LengthOptions, ulong>(Encoding.UTF8.GetBytes(small + "100000000000000000000]"));
         Decline<LuminPackUtf8LengthOptions, ulong>(Encoding.UTF8.GetBytes(small + "-1]"));
         Decline<LuminPackUtf8LengthOptions, double>(Encoding.UTF8.GetBytes(small + "0]"));
-        Decline<StrictUtf8, int>(Encoding.UTF8.GetBytes(small + "0]"));
+        Decline<LuminPackOptions<LuminPackUtf8LengthOptions, LuminPackGeneralFormat, CustomDepth, LuminPackStrictJson>, int>(
+            Encoding.UTF8.GetBytes(small + "0]"));
         byte[] utf16 = Encoding.Unicode.GetBytes(small + "-2147483648]");
         for (int i = 2; i < utf16.Length; i++)
+        {
             Decline<LuminPackUtf16LengthOptions, int>(utf16[..i]);
+            Decline<TestStrictUtf16Length, int>(utf16[..i]);
+        }
     }
 
     /// <summary>Checks the full literal, the delimiter and an incomplete final UTF-16 code unit.</summary>
@@ -170,11 +196,14 @@ public sealed class JsonIntegerArrayReadTest
         {
             Decline<LuminPackUtf8LengthOptions, bool?>(Encoding.UTF8.GetBytes(prefix + suffix), primitive: true);
             Decline<LuminPackUtf16LengthOptions, bool?>(Encoding.Unicode.GetBytes(prefix + suffix), primitive: true);
+            Decline<StrictUtf8, bool?>(Encoding.UTF8.GetBytes(prefix + suffix), primitive: true);
+            Decline<TestStrictUtf16Token, bool?>(Encoding.Unicode.GetBytes(prefix + suffix), primitive: true);
         }
         var complete = Encoding.Unicode.GetBytes(prefix + "false]");
         for (int length = 2; length < complete.Length; length++)
             Decline<LuminPackUtf16LengthOptions, bool?>(complete[..length], primitive: true);
-        Decline<StrictUtf8, bool?>(Encoding.UTF8.GetBytes(prefix + "true]"), primitive: true);
+        Decline<LuminPackOptions<LuminPackUtf8LengthOptions, LuminPackGeneralFormat, CustomDepth, LuminPackStrictJson>, bool?>(
+            Encoding.UTF8.GetBytes(prefix + "true]"), primitive: true);
         Decline<LuminPackUtf16LengthOptions, bool>(Encoding.Unicode.GetBytes(prefix + "true]"), primitive: true);
         byte[] nulls = Encoding.UTF8.GetBytes("[null,null,null,null,null,null]");
         Decline<LuminPackUtf8LengthOptions, string>(nulls, primitive: true);
@@ -200,6 +229,8 @@ public sealed class JsonIntegerArrayReadTest
             reader.TryConsumeArrayStart<TOptions>();
             int position = reader.Position;
             int depth = reader.Depth;
+            byte grammar = reader.GrammarState;
+            ulong containers = reader.ObjectContainerBits;
             Assert.False(primitive
                 ? reader.TryRentPrimitiveArray<TOptions, T>(out var storage, out int count)
                 : reader.TryRentIntegerArray<TOptions, T>(out storage, out count));
@@ -207,6 +238,8 @@ public sealed class JsonIntegerArrayReadTest
             Assert.Equal(0, count);
             Assert.Equal(position, reader.Position);
             Assert.Equal(depth, reader.Depth);
+            Assert.Equal(grammar, reader.GrammarState);
+            Assert.Equal(containers, reader.ObjectContainerBits);
             Assert.Equal(LuminPackJsonReader.JsonTokenType.ArrayStart, reader.CurrentTokenType);
         }
     }
@@ -220,11 +253,15 @@ public sealed class JsonIntegerArrayReadTest
         string json = System.Text.Json.JsonSerializer.Serialize(values);
         VerifyRun<LuminPackUtf8LengthOptions, ulong?>(Encoding.UTF8, json, values, primitive: true);
         VerifyRun<LuminPackUtf16LengthOptions, ulong?>(Encoding.Unicode, json, values, primitive: true);
+        VerifyRun<TestStrictUtf8Length, ulong?>(Encoding.UTF8, json, values, primitive: true);
+        VerifyRun<TestStrictUtf16Length, ulong?>(Encoding.Unicode, json, values, primitive: true);
         string head = json[..^1] + ",";
         foreach (string invalid in new[] { "18446744073709551616]", "100000000000000000000]", "18446744073709551\uFF1123]", "1.0]", "-1]", "18446744" })
         {
             Decline<LuminPackUtf8LengthOptions, ulong?>(Encoding.UTF8.GetBytes(head + invalid), primitive: true);
             Decline<LuminPackUtf16LengthOptions, ulong?>(Encoding.Unicode.GetBytes(head + invalid), primitive: true);
+            Decline<TestStrictUtf8Length, ulong?>(Encoding.UTF8.GetBytes(head + invalid), primitive: true);
+            Decline<TestStrictUtf16Length, ulong?>(Encoding.Unicode.GetBytes(head + invalid), primitive: true);
         }
 
         var storage = Enumerable.Repeat((ulong?)4, values.Length + 2).ToArray();
@@ -247,6 +284,56 @@ public sealed class JsonIntegerArrayReadTest
         target.Span.Clear();
         Assert.Equal(values, readOnly.ToArray());
         Assert.Equal(values, sequence.ToArray());
+    }
+
+    /// <summary>Requires an open strict array in its initial grammar state, even with valid bytes ahead.</summary>
+    [Fact]
+    public void StrictRunRequiresTheMatchingArrayStart()
+    {
+        ReadOnlySpan<byte> input = "[100,200,300,400,500,600,700]"u8;
+        var reader = new LuminPackJsonReader(ref input, null);
+        reader.TryConsumeArrayStart<StrictUtf8>();
+        Assert.False(LuminPackJsonReader.CanStageCollection<StrictUtf8>(includeTokens: true));
+        foreach (var (depth, kinds, state) in new[]
+        {
+            (0, 0UL, LuminPackJsonReader.JsonStateValueOrEnd),
+            (1, 1UL, LuminPackJsonReader.JsonStateValueOrEnd),
+            (1, 0UL, LuminPackJsonReader.JsonStateAfterValue),
+            (1, 0UL, LuminPackJsonReader.JsonStateNameOrEnd)
+        })
+        {
+            reader.Depth = depth;
+            reader.ObjectContainerBits = kinds;
+            reader.GrammarState = state;
+            Assert.False(reader.TryRentIntegerArray<StrictUtf8, int>(out var storage, out int count));
+            Assert.Null(storage);
+            Assert.Equal(0, count);
+            Assert.Equal(1, reader.Position);
+            Assert.Equal(state, reader.GrammarState);
+            Assert.Equal(depth, reader.Depth);
+            Assert.Equal(kinds, reader.ObjectContainerBits);
+        }
+    }
+
+    /// <summary>Checks strict generated reuse, outer separators and ordinary parsing after a staging miss.</summary>
+    [Fact]
+    public void StrictArraysKeepOuterGrammarAndReuse()
+    {
+        const string numbers = "[100,200,300,400,500,600,700]";
+        const string flags = "[true,null,false,true,false,null,true]";
+        var target = new int[7];
+        var original = target;
+        LuminPackSerializer.DeserializeJson<int[], StrictUtf8>(Encoding.UTF8.GetBytes(numbers), ref target);
+        Assert.Same(original, target);
+        Assert.Equal([100, 200, 300, 400, 500, 600, 700], target);
+        var nested = LuminPackSerializer.DeserializeJson<bool?[][], StrictUtf8>("[" + flags + "," + flags + "]");
+        Assert.Equal(2, nested.Length);
+        Assert.Equal(new bool?[] { true, null, false, true, false, null, true }, nested[1]);
+        foreach (string suffix in new[] { ",]", flags + "]", "}", "" })
+            Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson<bool?[][], StrictUtf8>("[" + flags + suffix));
+        LuminPackSerializer.DeserializeJson<int[], StrictUtf8>(Encoding.UTF8.GetBytes("[100,200,300,400,500,600, 701]"), ref target);
+        Assert.Same(original, target);
+        Assert.Equal(701, target[^1]);
     }
 
     /// <summary>Preserves list identity and versioning, and detaches immutable values only after a real difference.</summary>
