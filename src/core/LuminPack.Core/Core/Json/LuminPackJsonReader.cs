@@ -884,6 +884,25 @@ namespace LuminPack.Core
         }
 
 #if NET8_0_OR_GREATER
+        /// <summary>Finds a token after the indentation of a UTF-8 key or value without publishing the cursor.</summary>
+        /// <param name="input">The complete document.</param>
+        /// <param name="index">The offset of the first possible whitespace byte.</param>
+        /// <returns>The next non-whitespace offset or the end of input.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int SkipUtf8Indentation(ReadOnlySpan<byte> input, int index)
+        {
+            // Handle comma/newline and colon/space transitions as in yyjson's
+            // read_root_pretty. JSON permits just these four whitespace bytes.
+            if (input[index] == '\n')
+                index++;
+            while (index <= input.Length - 8 && LuminPackReader.Read<ulong>(
+                ref Unsafe.Add(ref MemoryMarshal.GetReference(input), (nint)(uint)index)) == 0x2020202020202020UL)
+                index += 8;
+            while (index < input.Length && IsJsonWhitespace(input[index]))
+                index++;
+            return index;
+        }
+
         /// <summary>Tests the four JSON whitespace code points.</summary>
         /// <param name="value">A byte or UTF-16 code unit.</param>
         /// <returns>Whether the code point is JSON whitespace.</returns>
@@ -1133,6 +1152,11 @@ namespace LuminPack.Core
                 comma = Buffer[index] == ',';
                 // Prove the opening quote, name and closing pair before deriving any unaligned addresses.
                 int start = index + (comma ? 1 : 0);
+#if NET8_0_OR_GREATER
+                bool builtIn = IsBuiltInStrictJson<TOptions>() || LuminPackMarshal.ConstantStringProfile<TOptions>();
+                if (builtIn && start < Buffer.Length && Buffer[start] <= 0x20)
+                    start = SkipUtf8Indentation(Buffer, start);
+#endif
                 int size = utf8Name.Length;
                 if (unchecked((uint)(size + 3)) > (uint)(Buffer.Length - start))
                     return false;
@@ -1143,6 +1167,10 @@ namespace LuminPack.Core
                     !MatchesShortName(MemoryMarshal.CreateReadOnlySpan(ref name, size), utf8Name))
                     return false;
                 end = start + size + 3;
+#if NET8_0_OR_GREATER
+                if (builtIn && end < Buffer.Length && Buffer[end] == ' ')
+                    end++;
+#endif
             }
             else
             {
@@ -1274,7 +1302,7 @@ namespace LuminPack.Core
                 CurrentTokenType = JsonTokenType.String;
                 GrammarState = JsonStateColon;
                 SkipStringToken<TOptions>(counting: true);
-                if (!TryReadStrictScalarHead<TOptions>(1))
+                if (!TryReadStrictHead<TOptions>(1, containers: false))
                     return;
                 if (CurrentTokenType == JsonTokenType.String)
                     SkipStringToken<TOptions>(counting: true);

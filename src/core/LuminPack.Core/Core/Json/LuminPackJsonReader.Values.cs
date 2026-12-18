@@ -636,19 +636,20 @@ namespace LuminPack.Core
             where TOptions : struct, ILuminPackOptions
         {
 #if NET8_0_OR_GREATER
-            if (IsBuiltInStrictJson<TOptions>() && TryReadStrictScalarHead<TOptions>(default(TOptions).JsonByteCount(1)))
+            if (IsBuiltInStrictJson<TOptions>() && TryReadStrictHead<TOptions>(default(TOptions).JsonByteCount(1)))
                 return true;
 #endif
             return default(TOptions).ReadJsonValue<ReadStrictOperation<TOptions>, bool>(ref this);
         }
 
 #if NET8_0_OR_GREATER
-        /// <summary>Matches a compact separator and scalar head while enforcing the strict grammar.</summary>
+        /// <summary>Matches a compact separator and token head while enforcing the strict grammar.</summary>
         /// <typeparam name="TOptions">The strict built-in profile.</typeparam>
         /// <param name="step">The document code unit in bytes.</param>
-        /// <returns>Whether a string, number or literal was selected.</returns>
+        /// <param name="containers">Whether a nested value may open another container.</param>
+        /// <returns>Whether a value or property token was selected.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private bool TryReadStrictScalarHead<TOptions>(int step) where TOptions : struct, ILuminPackOptions
+        private bool TryReadStrictHead<TOptions>(int step, bool containers = true) where TOptions : struct, ILuminPackOptions
         {
             long remaining = (long)Remaining;
             if (remaining < 2 * step || remaining > Buffer.Length)
@@ -673,6 +674,14 @@ namespace LuminPack.Core
                 token = JsonTokenType.String;
             else if (state == JsonStateValue && ((uint)(unit - '0') <= 9 || unit == '-'))
                 token = JsonTokenType.Number;
+            else if (containers && state == JsonStateValue && unit is '[' or '{')
+            {
+                GrammarState = JsonStateValue;
+                Advance(2 * step);
+                PushContainer<TOptions>(unit == '{');
+                CurrentTokenType = unit == '{' ? JsonTokenType.ObjectStart : JsonTokenType.ArrayStart;
+                return true;
+            }
             else if (state == JsonStateValue && unit is 't' or 'f' or 'n')
             {
                 GrammarState = JsonStateValue;

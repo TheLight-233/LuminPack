@@ -150,6 +150,43 @@ public class JsonOrderedPropertyTest
         }
     }
 
+#if NET8_0_OR_GREATER && !LUMINPACK_TEST_NETSTANDARD_CORE
+    /// <summary>Only valid indentation before a complete UTF-8 name can advance the ordered reader.</summary>
+    [Fact]
+    public void IndentedOrderedPropertiesRespectGrammarAndInputBounds()
+    {
+        foreach (int spaces in new[] { 0, 1, 7, 8, 9, 15, 16, 17, 64, 127 })
+        foreach (string separator in new[] { "", "," })
+        foreach (string newline in new[] { "\n", "\r\n", "\t", "\v", "\u001f", "\0" })
+        {
+            string prefix = separator + newline + new string(' ', spaces) + "\"Name\":";
+            byte[] bytes = [0xFF, .. Encoding.UTF8.GetBytes(prefix + " 17}"), 0xFF];
+            int width = prefix.Length;
+            for (int cut = 0; cut <= width; cut++)
+            {
+                ReadOnlySpan<byte> input = bytes.AsSpan(1, cut == width ? width + 4 : cut);
+                var reader = new LuminPackJsonReader(ref input, new LuminPackReaderOptionalState());
+                reader.Depth = 1;
+                reader.ObjectContainerBits = 1;
+                byte state = separator.Length == 0 ? LuminPackJsonReader.JsonStateNameOrEnd : LuminPackJsonReader.JsonStateAfterValue;
+                reader.GrammarState = state;
+                bool matched = reader.TryReadPropertyName<TestStrictUtf8Length>("Name"u8, "Name");
+                Assert.Equal(cut == width && newline is "\n" or "\r\n" or "\t", matched);
+                if (!matched)
+                {
+                    Assert.Equal(0, reader.Position);
+                    Assert.Equal(state, reader.GrammarState);
+                    continue;
+                }
+                Assert.Equal(width + 1, reader.Position);
+                Assert.Equal(17, reader.Read<int, TestStrictUtf8Length>());
+                Assert.True(reader.Read<TestStrictUtf8Length>());
+                Assert.Equal(LuminPackJsonReader.JsonTokenType.ObjectEnd, reader.CurrentTokenType);
+            }
+        }
+    }
+#endif
+
     /// <summary>Compares short complete and truncated property windows with the original token reader.</summary>
     [Fact]
     public void AdjacentPropertyValuesMatchCanonicalTokenSelection()
