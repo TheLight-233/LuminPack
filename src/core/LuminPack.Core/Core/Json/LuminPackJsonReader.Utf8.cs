@@ -90,6 +90,9 @@ public ref partial struct LuminPackJsonReader
         }
         if (source[special] < 0x20)
             LuminPackExceptionHelper.ThrowFormatException("Unescaped control character in JSON string");
+        if (special < 512 && BitConverter.IsLittleEndian && Ssse3.IsSupported && Popcnt.IsSupported &&
+            TryReadFreshEscapes<TOptions>(source, special) is { } text)
+            return text;
         return CreateUtf8String(ReadStringUtf8Escaped<TOptions>(start, start + special, true));
     }
 

@@ -1103,21 +1103,30 @@ namespace LuminPack.Core
         }
 #endif
 
+        /// <summary>Ensures reusable scratch space for an entire validated raw UTF-8 string.</summary>
+        /// <param name="length">The raw byte count without quotes.</param>
+        /// <returns>The current reader's scratch buffer.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private byte[] EnsureUtf8StringScratch(int length)
+        {
+            if (Utf8StringScratch is null || Utf8StringScratch.Length < length)
+            {
+                var state = OptionState;
+                if (state.JsonUtf8StringScratch is null || state.JsonUtf8StringScratch.Length < length)
+                    state.JsonUtf8StringScratch = new byte[GetJsonStringScratchCapacity(
+                        state.JsonUtf8StringScratch?.Length ?? 0, length, MaxAmortizedJsonScratchBytes)];
+                Utf8StringScratch = state.JsonUtf8StringScratch;
+            }
+            return Utf8StringScratch;
+        }
+
         /// <summary>Decodes the checked UTF-8 token into reusable scratch storage.</summary>
         /// <param name="source">The raw token without its quotes.</param>
         /// <param name="probeLength">The scanner's preferred scalar prefix length in bytes.</param>
         /// <returns>The decoded bytes.</returns>
         private ReadOnlySpan<byte> UnescapeUtf8(ReadOnlySpan<byte> source, int probeLength)
         {
-            if (Utf8StringScratch is null || Utf8StringScratch.Length < source.Length)
-            {
-                var state = OptionState;
-                if (state.JsonUtf8StringScratch is null || state.JsonUtf8StringScratch.Length < source.Length)
-                    state.JsonUtf8StringScratch = new byte[GetJsonStringScratchCapacity(
-                        state.JsonUtf8StringScratch?.Length ?? 0, source.Length, MaxAmortizedJsonScratchBytes)];
-                Utf8StringScratch = state.JsonUtf8StringScratch;
-            }
-            Span<byte> destination = Utf8StringScratch;
+            Span<byte> destination = EnsureUtf8StringScratch(source.Length);
             int sourceIndex = 0;
             int destinationIndex = 0;
 #if NET8_0_OR_GREATER
@@ -1213,7 +1222,7 @@ namespace LuminPack.Core
 #endif
             }
 
-            return Utf8StringScratch.AsSpan(0, destinationIndex);
+            return destination.Slice(0, destinationIndex);
         }
 
         /// <summary>Decodes the checked UTF-16 token into reusable scratch storage.</summary>

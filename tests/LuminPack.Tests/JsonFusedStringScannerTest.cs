@@ -52,6 +52,106 @@ public class JsonFusedStringScannerTest
         }
     }
 
+    /// <summary>Exercises every backslash layout, including an escape split after the last lane.</summary>
+    [Fact]
+    public void StrictFreshStringDecodesEveryEscapeMask()
+    {
+        using var state = new LuminPackReaderOptionalState();
+        byte[] input = new byte[64];
+        byte[] scratch = new byte[64];
+        byte[] expected = new byte[64];
+        "\"\\nabcdefghijklmn"u8.CopyTo(input);
+        "\nabcdefghijklmn"u8.CopyTo(expected);
+        ReadOnlySpan<byte> tags = "\"/bfnrt"u8;
+        ReadOnlySpan<byte> values = "\"/\b\f\n\r\t"u8;
+        for (int mask = 0; mask <= ushort.MaxValue; mask++)
+        {
+            bool escaped = false;
+            int written = 15;
+            for (int lane = 0; lane < 16; lane++)
+            {
+                int index = lane % tags.Length;
+                byte next = (mask & (1 << lane)) != 0 ? (byte)'\\' : escaped ? tags[index] : (byte)'f';
+                input[17 + lane] = next;
+                if (!escaped && next == '\\')
+                {
+                    escaped = true;
+                    continue;
+                }
+                expected[written++] = escaped && next != '\\' ? values[index] : next;
+                escaped = false;
+            }
+            "t\"\\? ignored after the quote"u8.CopyTo(input.AsSpan(33));
+            expected[written++] = escaped ? (byte)'\t' : (byte)'t';
+            scratch[written] = 0xff;
+            ReadOnlySpan<byte> window = input;
+            var reader = new LuminPackJsonReader(ref window, state);
+            reader.Utf8StringScratch = scratch;
+            string value = null!;
+            reader.Read<TestStrictUtf8Length>(ref value);
+            Assert.Equal(35, reader.Position);
+            Assert.Equal(Encoding.UTF8.GetString(expected, 0, written), value);
+            Assert.True(expected.AsSpan(0, written).SequenceEqual(scratch.AsSpan(0, written)));
+            Assert.Equal(0xff, scratch[written]);
+        }
+    }
+
+    /// <summary>Compares the fresh decoder with the byte reader at the vector, local and pooled window boundaries.</summary>
+    [Fact]
+    public void StrictFreshEscapesPreserveValidationAndCursor()
+    {
+        using var state = new LuminPackReaderOptionalState();
+        foreach (int width in new[] { 2, 14, 15, 16, 27, 31, 507, 510, 511, 512, 513 })
+        {
+            byte[] input = Encoding.UTF8.GetBytes("\"\\n" + new string('x', width - 2) + "\\?0041\" trailing padding");
+            for (int tag = 0; tag <= byte.MaxValue; tag++)
+            {
+                input[width + 2] = (byte)tag;
+                Compare(input);
+            }
+        }
+        foreach (int width in new[] { 15, 31, 506, 508, 511, 512, 1024, 131071, 131072 })
+        {
+            string prefix = "\"\\n" + new string('x', width - 2);
+            foreach (string tail in new[] { "\\u0000", "\\u007F", "\\u0080", "\\u00fc", "\\u004G", "\\ud800", "\\ud83d\\ude00", "\\\\", "\\\"" })
+            {
+                byte[] input = Encoding.UTF8.GetBytes(prefix + tail + "\u4e2d\ud83d\ude00\"");
+                Compare(input);
+                if (width <= 512)
+                {
+                    for (int cut = width; cut < input.Length; cut++)
+                        Compare(input.AsSpan(0, cut));
+                }
+                input[^2] = 0xc0;
+                Compare(input);
+            }
+        }
+
+        void Compare(ReadOnlySpan<byte> input)
+        {
+            Assert.Equal(Read(input, fresh: false), Read(input, fresh: true));
+        }
+
+        (string? Text, int Position) Read(ReadOnlySpan<byte> input, bool fresh)
+        {
+            var reader = new LuminPackJsonReader(ref input, state);
+            Assert.True(reader.Read<TestStrictUtf8Length>());
+            try
+            {
+                string value = null!;
+                if (fresh)
+                    reader.Read<TestStrictUtf8Length>(ref value);
+                else
+                    value = Encoding.UTF8.GetString(reader.ReadStringUtf8<TestStrictUtf8Length>());
+                return (value, reader.Position);
+            }
+            catch (FormatException)
+            {
+                return (null, reader.Position);
+            }
+        }
+    }
+
     /// <summary>Exercises every legal three-byte scalar and both sides of the bounded decode threshold.</summary>
     [Fact]
     public void StrictStringsDecodeEveryThreeByteScalarAndMixedTails()
