@@ -88,6 +88,27 @@ public sealed unsafe class JsonCapacityScanTest
         Assert.Equal(0, Hint((utf16 ? Encoding.Unicode : Encoding.UTF8).GetBytes("[ \r\n\t]"), utf16));
     }
 
+    /// <summary>Moves wide lookalikes, separators and escaped quotes through every lane of a full block.</summary>
+    /// <param name="utf16">Whether the document uses UTF-16.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StructuralBlocksKeepOnlyUnquotedDelimiters(bool utf16)
+    {
+        Encoding encoding = utf16 ? Encoding.Unicode : Encoding.UTF8;
+        const string text = "\"\u0122\u015c\u015d\u015b\u017b\u017d\u012c\u8022\\\",{}[]\\\\\"";
+        for (int lane = 0; lane < 64; lane++)
+        {
+            string prefix = "[" + new string(' ', lane);
+            string nested = prefix + text + ",{\"key\":[" + text + ",0]},[" + text + "],null";
+            Assert.Equal(-1, Hint(encoding.GetBytes(nested), utf16));
+            Assert.Equal(4, Hint(encoding.GetBytes(nested + "],[]"), utf16));
+            string pairs = prefix + "[" + text + ",1],[" + text + ",2],[3," + text + "]]";
+            Assert.Equal(3, Hint(encoding.GetBytes(pairs), utf16, true));
+            Assert.Equal(3, Hint(encoding.GetBytes(pairs), utf16));
+        }
+    }
+
     /// <summary>Checks incomplete windows and demonstrates that a structural hint is not a JSON syntax check.</summary>
     /// <param name="utf16">Whether code units are UTF-16.</param>
     [Theory]

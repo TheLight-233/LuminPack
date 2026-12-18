@@ -178,7 +178,31 @@ namespace LuminPack.Core
                 int start = offset, width;
                 ulong opens, closes, commas, quotes, slashes;
 #if NET8_0_OR_GREATER
-                if ((Vector512.IsHardwareAccelerated && Avx512F.IsSupported && Avx512BW.IsSupported) && remaining >= 64)
+                if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian && remaining >= 64)
+                {
+                    ref var source = ref MemoryMarshal.GetReference(input);
+                    var a = Vector128.LoadUnsafe(ref source, (nuint)offset);
+                    var b = Vector128.LoadUnsafe(ref source, (nuint)offset + 16);
+                    var c = Vector128.LoadUnsafe(ref source, (nuint)offset + 32);
+                    var d = Vector128.LoadUnsafe(ref source, (nuint)offset + 48);
+                    ScanHintArm64(a, b, c, d, out quotes, out slashes, out opens, out closes, out commas);
+                    if (quoted && (quotes | slashes) == 0)
+                    {
+                        offset += 64;
+                        slashCarry = false;
+                        if (input.Length - offset >= 128)
+                        {
+                            int next = FindHintByte(input.Slice(offset));
+                            if (next < 0)
+                                return -1;
+                            offset += next;
+                        }
+
+                        continue;
+                    }
+                    width = 64;
+                }
+                else if ((Vector512.IsHardwareAccelerated && Avx512F.IsSupported && Avx512BW.IsSupported) && remaining >= 64)
                 {
                     var v = Vector512.LoadUnsafe(ref Unsafe.As<byte, byte>(ref MemoryMarshal.GetReference(input)), (nuint)offset);
                     var folded = v | Vector512.Create((byte)32);
@@ -428,7 +452,31 @@ namespace LuminPack.Core
                 int start = offset, width;
                 ulong opens, closes, commas, quotes, slashes;
 #if NET8_0_OR_GREATER
-                if ((Vector512.IsHardwareAccelerated && Avx512F.IsSupported && Avx512BW.IsSupported) && remaining >= 32)
+                if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian && remaining >= 64)
+                {
+                    ref var source = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(input));
+                    var a = NarrowHintCharsArm64(ref source, (nuint)offset);
+                    var b = NarrowHintCharsArm64(ref source, (nuint)offset + 16);
+                    var c = NarrowHintCharsArm64(ref source, (nuint)offset + 32);
+                    var d = NarrowHintCharsArm64(ref source, (nuint)offset + 48);
+                    ScanHintArm64(a, b, c, d, out quotes, out slashes, out opens, out closes, out commas);
+                    if (quoted && (quotes | slashes) == 0)
+                    {
+                        offset += 64;
+                        slashCarry = false;
+                        if (input.Length - offset >= 128)
+                        {
+                            int next = FindHintChar(input.Slice(offset));
+                            if (next < 0)
+                                return -1;
+                            offset += next;
+                        }
+
+                        continue;
+                    }
+                    width = 64;
+                }
+                else if ((Vector512.IsHardwareAccelerated && Avx512F.IsSupported && Avx512BW.IsSupported) && remaining >= 32)
                 {
                     var v = Vector512.LoadUnsafe(ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(input)), (nuint)offset);
                     var folded = v | Vector512.Create((ushort)32);
@@ -650,6 +698,51 @@ namespace LuminPack.Core
             return -1;
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>Saturates non-Latin-1 code units to a byte that cannot match a JSON delimiter.</summary>
+        /// <param name="source">The first UTF-16 code unit.</param>
+        /// <param name="index">The start of sixteen validated code units.</param>
+        /// <returns>One byte per input lane for the structural scan.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<byte> NarrowHintCharsArm64(ref ushort source, nuint index) =>
+            AdvSimd.ExtractNarrowingSaturateUpper(AdvSimd.ExtractNarrowingSaturateLower(
+                Vector128.LoadUnsafe(ref source, index)), Vector128.LoadUnsafe(ref source, index + 8));
+
+        /// <summary>Collects structural masks from four consecutive groups of sixteen input units.</summary>
+        /// <param name="a">The first sixteen lanes.</param><param name="b">The second sixteen lanes.</param>
+        /// <param name="c">The third sixteen lanes.</param><param name="d">The last sixteen lanes.</param>
+        /// <param name="quotes">Double quotes.</param><param name="slashes">Backslashes.</param>
+        /// <param name="opens">Opening brackets and braces.</param><param name="closes">Closing brackets and braces.</param>
+        /// <param name="commas">All potential element separators.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ScanHintArm64(Vector128<byte> a, Vector128<byte> b, Vector128<byte> c, Vector128<byte> d,
+            out ulong quotes, out ulong slashes, out ulong opens, out ulong closes, out ulong commas)
+        {
+            quotes = MatchHintArm64(a, b, c, d, (byte)'"');
+            slashes = MatchHintArm64(a, b, c, d, (byte)'\\');
+            commas = MatchHintArm64(a, b, c, d, (byte)',');
+            var fold = Vector128.Create((byte)32);
+            opens = MatchHintArm64(a | fold, b | fold, c | fold, d | fold, (byte)'{');
+            closes = MatchHintArm64(a | fold, b | fold, c | fold, d | fold, (byte)'}');
+        }
+
+        /// <summary>Reduces four equality vectors to a single ordered mask of 64 positions.</summary>
+        /// <param name="a">The first sixteen lanes.</param><param name="b">The second sixteen lanes.</param>
+        /// <param name="c">The third sixteen lanes.</param><param name="d">The last sixteen lanes.</param>
+        /// <param name="target">The structural byte to match.</param>
+        /// <returns>The selected lane bits in input order.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ulong MatchHintArm64(Vector128<byte> a, Vector128<byte> b, Vector128<byte> c, Vector128<byte> d, byte target)
+        {
+            var weights = Vector128.Create(0x8040201008040201UL).AsByte();
+            var token = Vector128.Create(target);
+            var low = AdvSimd.Arm64.AddPairwise(Vector128.Equals(a, token) & weights, Vector128.Equals(b, token) & weights);
+            var high = AdvSimd.Arm64.AddPairwise(Vector128.Equals(c, token) & weights, Vector128.Equals(d, token) & weights);
+            var fours = AdvSimd.Arm64.AddPairwise(low, high);
+            return AdvSimd.Arm64.AddPairwise(fours, fours).AsUInt64().ToScalar();
+        }
+#endif
+
         /// <summary>Computes inclusive quote parity for the valid lanes in this block.</summary>
         /// <param name="quotes">Positions of unescaped quotes.</param>
         /// <param name="width">The number of valid lanes.</param>
@@ -658,6 +751,9 @@ namespace LuminPack.Core
         private static ulong GetQuotePrefix(ulong quotes, int width)
         {
 #if NET8_0_OR_GREATER
+            if (AdvSimd.Arm64.IsSupported && System.Runtime.Intrinsics.Arm.Aes.IsSupported)
+                return System.Runtime.Intrinsics.Arm.Aes.PolynomialMultiplyWideningLower(
+                    Vector64.Create(quotes), Vector64.Create(ulong.MaxValue)).ToScalar();
             if (Pclmulqdq.X64.IsSupported)
             {
                 // A polynomial product by all ones xors each quote into every subsequent lane.
