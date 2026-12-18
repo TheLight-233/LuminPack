@@ -1,5 +1,7 @@
+using System.Text;
 using LuminPack;
 using LuminPack.Attribute;
+using LuminPack.Core;
 using LuminPack.Option;
 using Xunit;
 using StrictUtf8 = LuminPack.Option.LuminPackOptions<LuminPack.Option.LuminPackUtf8LengthOptions, LuminPack.Option.LuminPackGeneralFormat,
@@ -12,6 +14,43 @@ namespace LuminPackUnitTest;
 /// <summary>Exercises generated integer groups at the real object reader boundary.</summary>
 public sealed class GeneratedJsonInt32RunTest
 {
+    /// <summary>Exercises each short decimal exit, including a sign and a delimiter outside the supplied window.</summary>
+    [Fact]
+    public void ReadsOnlyTheValidatedPropertyWindow()
+    {
+        const string head = ",\"n\":";
+        string[] numbers = { "0", "1", "12", "123", "1234", "12345", "123456", "1234567", "12345678", "123456789", "2147483647" };
+        foreach (string number in numbers)
+        foreach (string sign in new[] { "", "-" })
+        foreach (char delimiter in ",}] \t\r\n!")
+        {
+            string token = sign + number;
+            int expected = int.Parse(token, System.Globalization.CultureInfo.InvariantCulture);
+            int end = head.Length + token.Length;
+            byte[] bytes = Encoding.UTF8.GetBytes(head + token + delimiter + "123456789");
+            for (int length = 0; length <= head.Length + sign.Length; length++)
+                Assert.Equal(0, Scan(bytes, length, out _));
+            Assert.Equal(end, Scan(bytes, end, out int atEnd));
+            Assert.Equal(expected, atEnd);
+            int consumed = Scan(bytes, bytes.Length, out int followed);
+            Assert.Equal(delimiter == '!' ? 0 : end, consumed);
+            Assert.Equal(delimiter == '!' ? 0 : expected, followed);
+        }
+
+        byte[] minimum = Encoding.UTF8.GetBytes(head + "-2147483648,");
+        Assert.Equal(minimum.Length - 1, Scan(minimum, minimum.Length, out int min));
+        Assert.Equal(int.MinValue, min);
+        foreach (string invalid in new[] { "00", "-01", "+12", "--3", "-2147483649", "2147483648", "10000000000", "12345e0", "123.0" })
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(head + invalid + ",\"next\":0}");
+            Assert.Equal(0, Scan(bytes, bytes.Length, out int value));
+            Assert.Equal(0, value);
+        }
+
+        static int Scan(byte[] bytes, int length, out int value) =>
+            LuminPackJsonReader.ReadGeneratedInt32(ref bytes[0], length, ",\"n\":"u8, head, true, out value);
+    }
+
     /// <summary>Checks both document encodings and recovery after a partially matched group.</summary>
     [Fact]
     public void MatchesOrderedFieldsAndResumesAtTheFirstMiss()

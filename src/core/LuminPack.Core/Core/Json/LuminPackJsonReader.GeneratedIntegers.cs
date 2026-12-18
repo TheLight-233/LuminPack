@@ -60,7 +60,81 @@ public ref partial struct LuminPackJsonReader
             !MemoryMarshal.CreateReadOnlySpan(ref cursor, head.Length).SequenceEqual(head))
             return 0;
 
+        // yyjson's read_num unrolls the part that cannot overflow. Here
+        // nine digits always fit. Prove room for a sign, ten digits and
+        // a delimiter before taking any of the indexed loads below.
         int offset = head.Length;
+        if (utf8 && remaining - offset >= 12)
+        {
+            ref byte start = ref Unsafe.Add(ref cursor, (nint)(uint)offset);
+            bool negative = start == '-';
+            if (negative)
+            {
+                offset++;
+                start = ref Unsafe.Add(ref start, 1);
+            }
+            int number = start - '0';
+            if ((uint)number > 9)
+                return 0;
+            int count;
+            int next = Unsafe.Add(ref start, 1);
+            if ((uint)(next - '0') > 9)
+                count = 1;
+            else if (number == 0)
+                return 0;
+            else if (!AppendAndTestNext(ref start, 2, ref number, ref next))
+                count = 2;
+            else if (!AppendAndTestNext(ref start, 3, ref number, ref next))
+                count = 3;
+            else if (!AppendAndTestNext(ref start, 4, ref number, ref next))
+                count = 4;
+            else if (!AppendAndTestNext(ref start, 5, ref number, ref next))
+                count = 5;
+            else if (!AppendAndTestNext(ref start, 6, ref number, ref next))
+                count = 6;
+            else if (!AppendAndTestNext(ref start, 7, ref number, ref next))
+                count = 7;
+            else if (!AppendAndTestNext(ref start, 8, ref number, ref next))
+                count = 8;
+            else if (!AppendAndTestNext(ref start, 9, ref number, ref next))
+                count = 9;
+            else
+            {
+                if (number > 214748364 || (number == 214748364 && next > (negative ? '8' : '7')))
+                    return 0;
+                number = unchecked(number * 10 + (next - '0'));
+                next = Unsafe.Add(ref start, 10);
+                count = 10;
+            }
+
+            if (next is not (',' or '}' or ']' or ' ' or '\r' or '\n' or '\t'))
+                return 0;
+            value = negative ? unchecked(-number) : number;
+            return offset + count;
+        }
+        return ReadGeneratedInt32Tail(ref cursor, remaining, offset, utf8, out value);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static bool AppendAndTestNext(ref byte start, int index, ref int number, ref int next)
+        {
+            number = number * 10 + (next - '0');
+            next = Unsafe.Add(ref start, index);
+            return (uint)(next - '0') <= 9;
+        }
+    }
+
+    /// <summary>Reads a matched integer field in UTF-16 or a short UTF-8 window.</summary>
+    /// <param name="cursor">The start of the verified property.</param>
+    /// <param name="remaining">Bytes in the reader window.</param>
+    /// <param name="offset">Offset of the first number byte.</param>
+    /// <param name="utf8">Whether the code unit is a byte.</param>
+    /// <param name="value">The decoded value on success.</param>
+    /// <returns>Number of bytes consumed, or zero to decline.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int ReadGeneratedInt32Tail(ref byte cursor, int remaining, int offset, bool utf8, out int value)
+    {
+        int step = utf8 ? 1 : sizeof(char);
+        value = 0;
         int code = GeneratedInt32CodeUnit(ref cursor, offset, utf8);
         bool negative = code == '-';
         if (negative)
