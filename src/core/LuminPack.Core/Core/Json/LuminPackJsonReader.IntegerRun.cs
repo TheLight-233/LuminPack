@@ -93,8 +93,8 @@ public ref partial struct LuminPackJsonReader
             var tail = Buffer.Slice(Position);
             int length;
             int hint = default(TOptions).JsonByteCount(1) == 1
-                ? IntegerArrayCapacity(tail, (byte)']', (byte)',', out length)
-                : IntegerArrayCapacity(MemoryMarshal.Cast<byte, char>(tail), ']', ',', out length);
+                ? CompactArrayCapacity(tail, (byte)']', (byte)',', out length)
+                : CompactArrayCapacity(MemoryMarshal.Cast<byte, char>(tail), ']', ',', out length);
             if (hint is <= 0 or > 65536)
             {
                 storage = null!;
@@ -110,20 +110,24 @@ public ref partial struct LuminPackJsonReader
                     ? TryRentIntegerArrayCore<byte, T, uint>(available, out storage, out count)
                     : TryRentIntegerArrayCore<char, T, uint>(available, out storage, out count);
         }
+        if (typeof(T) == typeof(double) || typeof(T) == typeof(float))
+            return default(TOptions).JsonByteCount(1) == 1
+                ? TryStageFloatingPoints<TOptions, T, byte>(available, out storage, out count)
+                : TryStageFloatingPoints<TOptions, T, char>(available, out storage, out count);
         return default(TOptions).JsonByteCount(1) == 1
             ? TryRentIntegerArrayCore<byte, T, byte>(available, out storage, out count)
             : TryRentIntegerArrayCore<char, T, byte>(available, out storage, out count);
     }
 
-    /// <summary>Estimates a large plain integer count without trusting delimiters for syntax or input bounds.</summary>
+    /// <summary>Estimates a large compact array count without trusting delimiters for syntax or input bounds.</summary>
     /// <typeparam name="TCodeUnit">The document's code unit type.</typeparam>
     /// <param name="tail">Input following the opening bracket.</param>
     /// <param name="close">The closing bracket.</param>
     /// <param name="comma">The element separator.</param>
     /// <returns>The speculative count or zero beyond the lookahead limit.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static int IntegerArrayCapacity<TCodeUnit>(ReadOnlySpan<TCodeUnit> tail, TCodeUnit close, TCodeUnit comma)
-        where TCodeUnit : IEquatable<TCodeUnit> => IntegerArrayCapacity(tail, close, comma, out _);
+    private static int CompactArrayCapacity<TCodeUnit>(ReadOnlySpan<TCodeUnit> tail, TCodeUnit close, TCodeUnit comma)
+        where TCodeUnit : IEquatable<TCodeUnit> => CompactArrayCapacity(tail, close, comma, out _);
 
     /// <summary>Estimates the element count and length of the current bounded array.</summary>
     /// <typeparam name="TCodeUnit">The active code unit.</typeparam>
@@ -132,7 +136,7 @@ public ref partial struct LuminPackJsonReader
     /// <param name="comma">The element separator.</param>
     /// <param name="length">The offset of the first closing delimiter, or a negative value on a miss.</param>
     /// <returns>The bounded estimate used only for storage and decoder selection.</returns>
-    private static int IntegerArrayCapacity<TCodeUnit>(ReadOnlySpan<TCodeUnit> tail, TCodeUnit close, TCodeUnit comma, out int length)
+    private static int CompactArrayCapacity<TCodeUnit>(ReadOnlySpan<TCodeUnit> tail, TCodeUnit close, TCodeUnit comma, out int length)
         where TCodeUnit : IEquatable<TCodeUnit>
     {
         // Bound the lookahead independently of a potentially much larger enclosing document.

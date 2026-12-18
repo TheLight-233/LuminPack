@@ -24,7 +24,7 @@ public ref partial struct LuminPackJsonReader
     /// <param name="exact">Whether the scanner retained every digit.</param>
     /// <param name="bits">The positive finite bit pattern when the complete rounding interval agrees.</param>
     /// <returns>False for an uncovered exponent, a range boundary or an ambiguous midpoint.</returns>
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool TryRoundScaled<T>(ulong mantissa, int power, bool exact, out ulong bits)
     {
         bits = 0;

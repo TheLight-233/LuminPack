@@ -25,8 +25,8 @@ public ref partial struct LuminPackJsonReader
             return false;
         bool utf8 = default(TOptions).JsonByteCount(1) == 1;
         var tail = Buffer.Slice(Position);
-        int count = utf8 ? IntegerArrayCapacity(tail, (byte)']', (byte)',') :
-            IntegerArrayCapacity(MemoryMarshal.Cast<byte, char>(tail), ']', ',');
+        int count = utf8 ? CompactArrayCapacity(tail, (byte)']', (byte)',') :
+            CompactArrayCapacity(MemoryMarshal.Cast<byte, char>(tail), ']', ',');
         int step = utf8 ? 1 : 2;
         if (count < 8 || count > tail.Length / (5 * step) ||
             !LuminPackCollectionAccess.TryCreateBitArrayPayload(count, out var bits, out var payload))

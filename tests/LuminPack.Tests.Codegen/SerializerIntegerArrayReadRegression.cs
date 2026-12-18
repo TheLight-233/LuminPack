@@ -19,6 +19,7 @@ internal static class SerializerIntegerArrayReadRegression
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentIntegerArray"));
         var noPrimitive = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentPrimitiveArray"));
+        var noFloating = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentFloatingPointArray"));
         var noAppend = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackCollectionAccess.AppendConcurrentQueueValues"));
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -26,7 +27,7 @@ internal static class SerializerIntegerArrayReadRegression
                 [CSharpSyntaxTree.ParseText(Source.Replace("MODE", mode, StringComparison.Ordinal), parse, "IntegerArrays.cs")],
                 references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
             GeneratorDriver driver = Create();
-            foreach (var metadata in new[] { original, reduced, noPrimitive, noAppend, original })
+            foreach (var metadata in new[] { original, reduced, noPrimitive, noFloating, noAppend, original })
             {
                 bool intact = metadata != reduced;
                 var input = metadata == original ? current : current.ReplaceReference(original, metadata);
@@ -41,11 +42,14 @@ internal static class SerializerIntegerArrayReadRegression
                     throw new InvalidOperationException("Stale integer run capability in " + mode);
                 string all = string.Join("\n", generated);
                 int calls = all.Split(".TryRentIntegerArray<", StringSplitOptions.None).Length - 1;
-                if (all.Contains(".AppendConcurrentQueueValues(", StringComparison.Ordinal) != (metadata == original || metadata == noPrimitive))
+                if (all.Contains(".AppendConcurrentQueueValues(", StringComparison.Ordinal) != (intact && metadata != noAppend))
                     throw new InvalidOperationException("Incorrect queue publication in " + mode);
                 int primitives = all.Split(".TryRentPrimitiveArray<", StringSplitOptions.None).Length - 1;
                 if (metadata == noPrimitive ? primitives != 0 : primitives < 9)
                     throw new InvalidOperationException("Incorrect Boolean or nullable run in " + mode + " with " + primitives + " calls.");
+                int floats = all.Split(".TryRentFloatingPointArray<", StringSplitOptions.None).Length - 1;
+                if (metadata == noFloating ? floats != 0 : floats < 7)
+                    throw new InvalidOperationException("Incorrect floating-point run in " + mode + " with " + floats + " calls.");
                 int minimum = metadata == noAppend ? 27 : 28;
                 int matches = driver.GetRunResult().GeneratedTrees
                     .SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
@@ -61,7 +65,7 @@ internal static class SerializerIntegerArrayReadRegression
                     throw new InvalidOperationException("Missing array fallback in " + mode);
             }
         }
-        Console.WriteLine("Verified checked integer array calls and fallback in four tiers.");
+        Console.WriteLine("Verified checked primitive array calls and fallback in four tiers.");
 
         GeneratorDriver Create() => CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
 
@@ -81,6 +85,20 @@ internal static class SerializerIntegerArrayReadRegression
         [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
         public static class IntegerEntry
         {
+            public static void ReadNumbers(string json, ref float[] singles, ref double[] doubles, ref List<float> list,
+                ref Memory<double> memory, ref ReadOnlyMemory<float> readOnly, ref ReadOnlySequence<double> sequence,
+                ref ArraySegment<float> segment, ref ImmutableArray<double> immutable)
+            {
+                LuminPackSerializer.DeserializeJson(json, ref singles);
+                LuminPackSerializer.DeserializeJson(json, ref doubles);
+                LuminPackSerializer.DeserializeJson(json, ref list);
+                LuminPackSerializer.DeserializeJson(json, ref memory);
+                LuminPackSerializer.DeserializeJson(json, ref readOnly);
+                LuminPackSerializer.DeserializeJson(json, ref sequence);
+                LuminPackSerializer.DeserializeJson(json, ref segment);
+                LuminPackSerializer.DeserializeJson(json, ref immutable);
+            }
+
             public static void ReadOptional(string json, ref int?[] nullable, ref List<ulong?> large,
                 ref bool[] flags, ref List<bool?> optionalFlags, ref Memory<short?> memory,
                 ref ReadOnlyMemory<byte?> readOnly, ref ReadOnlySequence<uint?> sequence,
