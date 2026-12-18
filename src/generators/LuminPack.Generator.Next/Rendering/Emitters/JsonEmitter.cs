@@ -571,6 +571,8 @@ internal static class JsonEmitter
         bool packed = members.Length is >= 4 and <= 32;
         bool shareText = ShareTextReads(model);
         var runs = FindGeneratedInt32Runs(model);
+        // Keep the integer cursor runs intact and bound the number of extra comparisons in large models.
+        bool adjacent = model.FollowingJsonProperty && model.Utf8Literals && fresh && runs == null && members.Length <= 32;
         var body = new List<string>();
         if (model.IsStruct)
         {
@@ -729,6 +731,18 @@ internal static class JsonEmitter
                 caseLines.Add("");
             }
             AppendRun(caseLines, index + 1);
+            if (adjacent && index + 1 < members.Length)
+            {
+                // A full match enters the ordinary field body, including reuse and presence tracking.
+                // A miss leaves the loop's expected index and the reader at the next separator.
+                string next = Member(members[index + 1]);
+                caseLines.Add("if (reader.TryReadFollowingProperty<" + Profile + ">(" + helper + ".Utf8Head." + next +
+                    ", " + helper + ".Utf16Head." + next + "))");
+                caseLines.Add("{");
+                caseLines.Add("nextPropertyIndex = " + (index + 2).ToString(CultureInfo.InvariantCulture) + ";");
+                caseLines.Add("goto case " + (index + 1).ToString(CultureInfo.InvariantCulture) + ";");
+                caseLines.Add("}");
+            }
             caseLines.Add("break;");
             caseLines.Add("}");
             caseLines.Add("");

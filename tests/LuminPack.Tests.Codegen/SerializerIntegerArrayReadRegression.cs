@@ -23,6 +23,7 @@ internal static class SerializerIntegerArrayReadRegression
         var noFloatingWriter = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonWriter.WriteFloatingPointRun"));
         var noFloating = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentFloatingPointArray"));
         var noStrict = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.IsBuiltInStrictJson"));
+        var noFollowing = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadFollowingProperty"));
         var noAppend = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackCollectionAccess.AppendConcurrentQueueValues"));
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -30,7 +31,7 @@ internal static class SerializerIntegerArrayReadRegression
                 [CSharpSyntaxTree.ParseText(Source.Replace("MODE", mode, StringComparison.Ordinal), parse, "IntegerArrays.cs")],
                 references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
             GeneratorDriver driver = Create();
-            foreach (var metadata in new[] { original, reduced, noPrimitive, noFloating, noFreshNumbers, noFloatingWriter, noStrict, noAppend, original })
+            foreach (var metadata in new[] { original, reduced, noPrimitive, noFloating, noFreshNumbers, noFloatingWriter, noStrict, noFollowing, noAppend, original })
             {
                 bool intact = metadata != reduced;
                 var input = metadata == original ? current : current.ReplaceReference(original, metadata);
@@ -69,6 +70,9 @@ internal static class SerializerIntegerArrayReadRegression
                 int fresh = all.Split(".IsBuiltInStrictJson<", StringSplitOptions.None).Length - 1;
                 if (fresh != (metadata == noStrict ? 0 : 1))
                     throw new InvalidOperationException("Incorrect strict array eligibility in " + mode + " with " + fresh + " calls.");
+                if (all.Contains(".TryReadFollowingProperty<", StringComparison.Ordinal) != (metadata != noFollowing) ||
+                    !all.Contains(".TryReadOrderedJsonProperty<", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Incorrect adjacent property selection or fallback in " + mode);
                 int minimum = metadata == noAppend ? 27 : 28;
                 int matches = driver.GetRunResult().GeneratedTrees
                     .SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())

@@ -151,6 +151,43 @@ public class JsonOrderedPropertyTest
     }
 
 #if NET8_0_OR_GREATER && !LUMINPACK_TEST_NETSTANDARD_CORE
+    /// <summary>Adjacent literals require a comma, the full head, a value and an object expecting another property.</summary>
+    [Fact]
+    public void FollowingPropertyMissLeavesTheSeparatorUntouched()
+    {
+        Verify<TestStrictUtf8Length>(Encoding.UTF8);
+        Verify<TestStrictUtf16Length>(Encoding.Unicode);
+
+        static void Verify<TOptions>(Encoding encoding) where TOptions : struct, ILuminPackOptions
+        {
+            const string head = ",\"Name\":";
+            foreach (string source in new[] { head + "7", ",\"Name2\":7", ", \"Name\":7", ",\"N\\u0061me\":7", "\"Name\":7", ",\"Name\" :7" })
+            foreach (byte state in new[] { LuminPackJsonReader.JsonStateAfterValue, LuminPackJsonReader.JsonStateNameOrEnd })
+            foreach (int depth in new[] { 0, 1, 64 })
+            foreach (ulong bits in new[] { 0UL, ulong.MaxValue })
+            {
+                byte[] bytes = encoding.GetBytes(" " + source + "}");
+                int offset = encoding.GetByteCount(" ");
+                for (int length = 0; length <= encoding.GetByteCount(source); length++)
+                {
+                    ReadOnlySpan<byte> window = bytes.AsSpan(0, offset + length);
+                    var reader = new LuminPackJsonReader(ref window, null);
+                    reader.Position = offset;
+                    reader.Depth = depth;
+                    reader.ObjectContainerBits = bits;
+                    reader.GrammarState = state;
+                    bool match = reader.TryReadFollowingProperty<TOptions>(",\"Name\":"u8, head);
+                    Assert.Equal(source == head + "7" && length == encoding.GetByteCount(source) && depth > 0 &&
+                        bits != 0 && state == LuminPackJsonReader.JsonStateAfterValue, match);
+                    Assert.Equal(depth, reader.Depth);
+                    Assert.Equal(state, reader.GrammarState);
+                    Assert.Equal(offset + (match ? encoding.GetByteCount(head) : 0), reader.Position);
+                    Assert.Equal(match ? LuminPackJsonReader.JsonTokenType.Number : LuminPackJsonReader.JsonTokenType.None, reader.CurrentTokenType);
+                }
+            }
+        }
+    }
+
     /// <summary>Only valid indentation before a complete UTF-8 name can advance the ordered reader.</summary>
     [Fact]
     public void IndentedOrderedPropertiesRespectGrammarAndInputBounds()
@@ -219,6 +256,10 @@ public class JsonOrderedPropertyTest
                 string expected = ObservePropertyWindow<TOptions>(data, length, prefixLength, comma, kind, offset, readNextToken, canonical: true);
                 string actual = ObservePropertyWindow<TOptions>(data, length, prefixLength, comma, kind, offset, readNextToken, canonical: false);
                 Assert.Equal(expected, actual);
+#if NET8_0_OR_GREATER && !LUMINPACK_TEST_NETSTANDARD_CORE
+                if (comma && readNextToken)
+                    Assert.Equal(expected, ObservePropertyWindow<TOptions>(data, length, prefixLength, comma, kind, offset, readNextToken, canonical: false, adjacent: true));
+#endif
             }
         }
     }
@@ -233,8 +274,9 @@ public class JsonOrderedPropertyTest
     /// <param name="offset">The unaligned byte offset after the leading guard.</param>
     /// <param name="readNextToken">Whether to inspect the token following a completed scalar.</param>
     /// <param name="canonical">Whether to replay the original checked token operation after the known prefix.</param>
+    /// <param name="adjacent">Whether to try the complete generated literal before the ordinary ordered lookup.</param>
     /// <returns>The matched flag, public reader state, value, scratch widths and exception observation.</returns>
-    private static unsafe string ObservePropertyWindow<TOptions>(byte[] data, int length, int prefixLength, bool comma, int kind, int offset, bool readNextToken, bool canonical)
+    private static unsafe string ObservePropertyWindow<TOptions>(byte[] data, int length, int prefixLength, bool comma, int kind, int offset, bool readNextToken, bool canonical, bool adjacent = false)
         where TOptions : struct, ILuminPackOptions
     {
         byte[] backing = Enumerable.Repeat((byte)0xCC, data.Length + 34).ToArray();
@@ -260,7 +302,15 @@ public class JsonOrderedPropertyTest
                         matched = true;
                     }
                 }
-                else matched = reader.TryReadPropertyName<TOptions>("Name"u8, "Name".AsSpan());
+                else
+                {
+#if NET8_0_OR_GREATER && !LUMINPACK_TEST_NETSTANDARD_CORE
+                    if (adjacent)
+                        matched = reader.TryReadFollowingProperty<TOptions>(",\"Name\":"u8, ",\"Name\":");
+#endif
+                    if (!matched)
+                        matched = reader.TryReadPropertyName<TOptions>("Name"u8, "Name".AsSpan());
+                }
                 if (matched && kind == 1)
                 {
                     string? text = reader.Read<string, TOptions>();

@@ -81,6 +81,9 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <summary>Whether the referenced Core supplies the generated JSON property-head writer.</summary>
     internal readonly bool GeneratedJsonPropertyWriter;
 
+    /// <summary>Whether the referenced Core matches a comma and the next generated JSON property head.</summary>
+    internal readonly bool FollowingJsonProperty;
+
     /// <summary>Whether the referenced Core exposes the generated integer-run reader.</summary>
     internal readonly bool GeneratedJsonInt32Reader;
 
@@ -152,6 +155,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <param name="quotedScalarReader">The quoted framework scalars the referenced Core can read through a shared operation.</param>
     /// <param name="spanCursor">Whether to enable span cursor for this operation.</param>
     /// <param name="generatedJsonPropertyWriter">Whether the referenced Core exposes the generated property-head writer.</param>
+    /// <param name="followingJsonProperty">Whether the referenced Core reads adjacent generated properties.</param>
     /// <param name="generatedJsonInt32Reader">Whether the referenced Core exposes the generated integer-run reader.</param>
     /// <param name="hashSetRefill">Whether the referenced Core exposes the reused hash-set refill preparation.</param>
     /// <param name="linkedListAppender">Whether the referenced Core exposes the direct linked-list appender.</param>
@@ -180,7 +184,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         bool readOnlyDictionaryRefill = false, bool concurrentDictionaryRefill = false, bool concurrentDictionaryRefillCleanup = false,
         bool concurrentStackSeed = false, bool binaryStringPairReader = false, bool framedGroupings = false, bool checkCultureInfo = false,
         bool requireCompleteBinaryInput = false, bool compressedListReader = false, string[]? readOnlyReferenceBridgeSymbols = null,
-        bool sequenceStagingCapacity = false, bool denseDictionaryView = false)
+        bool sequenceStagingCapacity = false, bool denseDictionaryView = false, bool followingJsonProperty = false)
     {
         DenseDictionaryView = denseDictionaryView;
         ReadOnlyReferenceBridgeSymbols = readOnlyReferenceBridgeSymbols;
@@ -201,6 +205,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         LinkedListAppender = linkedListAppender;
         HashSetRefill = hashSetRefill;
         GeneratedJsonPropertyWriter = generatedJsonPropertyWriter;
+        FollowingJsonProperty = followingJsonProperty;
         GeneratedJsonInt32Reader = generatedJsonInt32Reader;
         QuotedScalarReader = quotedScalarReader;
         KnownFormatters = knownFormatters;
@@ -226,6 +231,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         Interceptors == other.Interceptors && IlRewrite == other.IlRewrite && PointerCursor == other.PointerCursor && SpanCursor == other.SpanCursor && FormatterInterfaces == other.FormatterInterfaces &&
         KnownFormatters == other.KnownFormatters && QuotedScalarReader == other.QuotedScalarReader &&
         GeneratedJsonPropertyWriter == other.GeneratedJsonPropertyWriter && GeneratedJsonInt32Reader == other.GeneratedJsonInt32Reader &&
+        FollowingJsonProperty == other.FollowingJsonProperty &&
         FramedGroupings == other.FramedGroupings && BinaryStringPairReader == other.BinaryStringPairReader && CheckCultureInfo == other.CheckCultureInfo &&
         RequireCompleteBinaryInput == other.RequireCompleteBinaryInput && CompressedListReader == other.CompressedListReader &&
         SequenceStagingCapacity == other.SequenceStagingCapacity &&

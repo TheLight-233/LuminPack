@@ -92,6 +92,7 @@ internal static class GeneratorOptionsFactory
             FormatterBuiltinCapabilities.GetQuotedScalarSupport(compilation),
             cursor is INamedTypeSymbol { Name: "Span", Arity: 1 },
             generatedJsonPropertyWriter: net8 && !unity && GeneratedJsonProperty.Available(compilation),
+            followingJsonProperty: net8 && !unity && language >= 1100 && FormatterRuntimeTraits.HasFollowingJsonProperty(compilation),
             generatedJsonInt32Reader: net8 && !unity && GeneratedJsonInt32Runs.Available(compilation),
             hashSetRefill: FormatterConcurrentTraits.HasHashSetRefill(compilation),
             linkedListAppender: FormatterConcurrentTraits.HasLinkedListAppender(compilation),

@@ -1202,6 +1202,50 @@ namespace LuminPack.Core
             return SelectPropertyValue<TOptions>(end);
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>Matches the next generated comma, quoted name and colon as one complete literal.</summary>
+        /// <typeparam name="TOptions">The compiled document profile.</typeparam>
+        /// <param name="utf8Head">The generated UTF-8 property head including the comma.</param>
+        /// <param name="utf16Head">The same generated head in UTF-16.</param>
+        /// <returns>True after selecting the value. A miss leaves the reader at the original separator.</returns>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool TryReadFollowingProperty<TOptions>(ReadOnlySpan<byte> utf8Head, ReadOnlySpan<char> utf16Head)
+            where TOptions : struct, ILuminPackOptions
+        {
+            if (!LuminPackMarshal.ConstantStringProfile<TOptions>() && !IsBuiltInStrictJson<TOptions>())
+                return false;
+            bool utf8 = default(TOptions).JsonByteCount(1) == 1;
+            if (utf8 ? utf8Head.Length < 4 || utf8Head[0] != ',' : utf16Head.Length < 4 || utf16Head[0] != ',')
+                return false;
+
+            // Keep the length constant at each generated site. The comparison includes the separator
+            // and both quotes, so a prefix match cannot consume a different property.
+            ReadOnlySpan<byte> head = utf8 ? utf8Head : MemoryMarshal.AsBytes(utf16Head);
+            long remaining = (long)Remaining;
+            if ((ulong)remaining > (uint)Buffer.Length || remaining - head.Length < (utf8 ? 1 : 2) ||
+                !MemoryMarshal.CreateReadOnlySpan(ref Current, head.Length).SequenceEqual(head))
+                return false;
+            return SelectFollowingProperty<TOptions>(head.Length);
+        }
+
+        /// <summary>Shares the grammar check and value selection across all matched literals.</summary>
+        /// <typeparam name="TOptions">The fixed document profile.</typeparam>
+        /// <param name="length">The validated property head width in bytes.</param>
+        /// <returns>Whether the separator was legal and a value was selected.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private bool SelectFollowingProperty<TOptions>(int length) where TOptions : struct, ILuminPackOptions
+        {
+            if (default(TOptions).TracksJsonGrammar())
+            {
+                if (GrammarState != JsonStateAfterValue || Depth <= 0 || !IsCurrentContainerObject())
+                    return false;
+                GrammarState = JsonStateValue;
+            }
+            return SelectPropertyValue<TOptions>(Position + length);
+        }
+#endif
+
         /// <summary>Selects a value after a fully matched property name and colon.</summary>
         /// <typeparam name="TOptions">The document profile.</typeparam>
         /// <param name="end">The checked end of the property head.</param>

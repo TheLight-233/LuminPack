@@ -562,6 +562,28 @@ internal static class FormatterRuntimeTraits
     /// <returns>Whether the runtime exposes the profile-aware array capacity hint.</returns>
     internal static bool HasJsonArrayCapacityHint(Compilation compilation) => HasJsonCapacityHint(compilation, "GetArrayCapacityHint");
 
+    /// <summary>Checks the two complete generated property literals and the reader's profile contract.</summary>
+    /// <param name="compilation">The consuming compilation and its referenced runtime.</param>
+    /// <returns>Whether a generated case may select the next adjacent field directly.</returns>
+    internal static bool HasFollowingJsonProperty(Compilation compilation)
+    {
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
+        var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        var span = compilation.GetTypeByMetadataName("System.ReadOnlySpan`1");
+        if (reader == null || options == null || span == null)
+            return false;
+        var utf8 = span.Construct(compilation.GetSpecialType(SpecialType.System_Byte));
+        var utf16 = span.Construct(compilation.GetSpecialType(SpecialType.System_Char));
+        return reader.GetMembers("TryReadFollowingProperty").OfType<IMethodSymbol>().Any(method =>
+            method is { IsStatic: false, Arity: 1, DeclaredAccessibility: Accessibility.Public, RefKind: RefKind.None } &&
+            method.ReturnType.SpecialType == SpecialType.System_Boolean &&
+            method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
+            SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&
+            method.Parameters.Length == 2 && method.Parameters[0].RefKind == RefKind.None && method.Parameters[1].RefKind == RefKind.None &&
+            SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, utf8) &&
+            SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, utf16));
+    }
+
     /// <summary>Checks the exact key and value-head reader before emitting a fresh property loop.</summary>
     /// <param name="compilation">The consuming compilation and its referenced runtime.</param>
     /// <returns>Whether the reader accepts a closed profile and an output string.</returns>

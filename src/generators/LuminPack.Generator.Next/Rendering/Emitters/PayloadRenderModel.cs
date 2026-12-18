@@ -489,6 +489,8 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
 
     /// <summary>Whether an ordinary JSON read may emit the managed cursor integer run.</summary>
     internal readonly bool GeneratedInt32Runs;
+    /// <summary>Whether the generated loop can select an adjacent property with a single literal.</summary>
+    internal readonly bool FollowingJsonProperty;
     /// <summary>The version-tolerant schema, or null for an ordinary record.</summary>
     internal readonly VersionSchemaModel Version;
     /// <summary>Whether a declared instance member is not unmanaged storage, which gives the Union read its outlined entry.</summary>
@@ -701,6 +703,7 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
     /// <param name="registration">Whether to enable registration for this operation.</param>
     /// <param name="generatedPropertyHeads">Whether to write bounded static heads for reference-tracked JSON.</param>
     /// <param name="generatedInt32Runs">Whether the runtime supports bounded integer runs.</param>
+    /// <param name="followingJsonProperty">Whether the runtime can select an adjacent property by its complete head.</param>
     /// <param name="sequenceBase">The list base whose contents are the payload's body.</param>
     /// <param name="sequenceElement">The list base's element spelling.</param>
     /// <param name="scalarHeader">Whether the writer and class shape allow a combined marker and scalar.</param>
@@ -723,7 +726,8 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
         string rejection = null, InputLimits limits = null, bool recursive = false, bool registration = true,
         bool generatedPropertyHeads = false, bool generatedInt32Runs = false,
         string sequenceBase = null, string sequenceElement = null, bool scalarHeader = false, bool stringPairs = false,
-        string referenceConstruction = null, string collectionBase = null, RequiredConstructionModel requiredConstruction = null)
+        string referenceConstruction = null, string collectionBase = null, RequiredConstructionModel requiredConstruction = null,
+        bool followingJsonProperty = false)
     {
         StringPairs = stringPairs;
         SequenceBase = sequenceBase;
@@ -732,6 +736,7 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
         ScalarHeader = scalarHeader;
         GeneratedPropertyHeads = generatedPropertyHeads;
         GeneratedInt32Runs = generatedInt32Runs;
+        FollowingJsonProperty = followingJsonProperty;
         Registration = registration;
         Limits = limits;
         Recursive = recursive;
@@ -819,7 +824,7 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
         Same(ConstructorArguments, other.ConstructorArguments) && Same(ConstructorMembers, other.ConstructorMembers) &&
         Same(DeclaredOrder, other.DeclaredOrder) && Bounded == other.Bounded &&
         StringPairs == other.StringPairs && Net8 == other.Net8 && Utf8Literals == other.Utf8Literals && GeneratedPropertyHeads == other.GeneratedPropertyHeads &&
-        GeneratedInt32Runs == other.GeneratedInt32Runs &&
+        GeneratedInt32Runs == other.GeneratedInt32Runs && FollowingJsonProperty == other.FollowingJsonProperty &&
         Equals(Version, other.Version) &&
         ReferencePayload == other.ReferencePayload && LayoutAttribute == other.LayoutAttribute &&
         UnionRoot == other.UnionRoot && UnionInterface == other.UnionInterface && UnionSuffix == other.UnionSuffix &&
