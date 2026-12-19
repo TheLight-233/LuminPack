@@ -394,7 +394,7 @@ public static partial class StringSerializer
     /// <param name="destination">The first payload byte, with room for the raw form.</param>
     /// <param name="source">The first UTF-16 character.</param>
     /// <param name="length">The character count, greater than sixteen.</param>
-    /// <param name="reserved">Whether the reserved writer already handled 17 to 64 characters on a 256-bit target.</param>
+    /// <param name="reserved">Whether the reserved writer already handled 17 to 32 characters and up to 64 on a 256-bit target.</param>
     /// <returns>The compact or raw header.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int WriteLongUtf16RecordPayload(ref byte destination, ref char source, int length, bool reserved)
@@ -402,11 +402,41 @@ public static partial class StringSerializer
         if (!reserved && Vector256.IsHardwareAccelerated && length > 32 && length <= 64)
             return WriteMediumUtf16RecordPayload256(ref destination, ref source, length);
         ref ushort chars = ref Unsafe.As<char, ushort>(ref source);
-        if ((!reserved || !Vector256.IsHardwareAccelerated) && length <= 32
-            ? TryNarrowLatin1Medium128(ref chars, ref destination, length)
-            : TryNarrowLatin1Long(ref chars, ref destination, (nuint)(uint)length))
+        if (length <= 32)
+            return WriteMediumUtf16RecordPayload128(ref destination, ref chars, length);
+        if (!Vector256.IsHardwareAccelerated && length <= 64)
+            return WriteLongUtf16Blocks(ref destination, ref source, length);
+        if (TryNarrowLatin1Long(ref chars, ref destination, (nuint)(uint)length))
             return Latin1Header(length);
         return WriteRawUtf16RecordPayload(ref destination, ref source, length);
+    }
+
+    /// <summary>Checks the first and last 32 characters before storing either compact block.</summary>
+    /// <param name="destination">Room for the full raw UTF-16 payload.</param>
+    /// <param name="source">The first character on a 64-bit target with accelerated 128-bit vectors.</param>
+    /// <param name="length">The character count, from 33 to 64.</param>
+    /// <returns>The compact Latin-1 header or the raw UTF-16 byte count.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int WriteLongUtf16Blocks(ref byte destination, ref char source, int length)
+    {
+        nuint back = (nuint)(uint)(length - 32);
+        ref ushort chars = ref Unsafe.As<char, ushort>(ref source);
+        var a = Vector128.LoadUnsafe(ref chars);
+        var b = Vector128.LoadUnsafe(ref chars, 8);
+        var c = Vector128.LoadUnsafe(ref chars, 16);
+        var d = Vector128.LoadUnsafe(ref chars, 24);
+        var e = Vector128.LoadUnsafe(ref chars, back);
+        var f = Vector128.LoadUnsafe(ref chars, back + 8);
+        var g = Vector128.LoadUnsafe(ref chars, back + 16);
+        var h = Vector128.LoadUnsafe(ref chars, back + 24);
+        var both = ((a | b) | (c | d)) | ((e | f) | (g | h));
+        if ((both & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
+            return CopyMediumUtf16Payload(ref destination, ref source, length);
+        NarrowValidatedLatin1(a, b).StoreUnsafe(ref destination);
+        NarrowValidatedLatin1(c, d).StoreUnsafe(ref destination, 16);
+        NarrowValidatedLatin1(e, f).StoreUnsafe(ref destination, back);
+        NarrowValidatedLatin1(g, h).StoreUnsafe(ref destination, back + 16);
+        return Latin1Header(length);
     }
 
     /// <summary>Overwrites any compact prefix when classification finds a wide code unit.</summary>
@@ -422,26 +452,33 @@ public static partial class StringSerializer
         return bytes;
     }
 
-    /// <summary>Narrows 17 to 32 characters with a leading and an overlapping trailing block and no loop.</summary>
-    /// <param name="source">The first character.</param>
-    /// <param name="destination">Room for <paramref name="length"/> bytes.</param>
+    /// <summary>Classifies two overlapping blocks once and stores either their low bytes or their original units.</summary>
+    /// <param name="destination">The start of a reserved payload with room for the raw UTF-16 form.</param>
+    /// <param name="source">The first character on a 64-bit target with accelerated 128-bit vectors.</param>
     /// <param name="length">The character count, from 17 to 32.</param>
-    /// <returns>Whether every character narrowed; on false nothing was written.</returns>
-    /// <remarks>Straight-line blocks keep the outlined record writer free of a loop whose layout would rely on
-    /// synthesized profile data; longer strings use the separately profiled loop.</remarks>
+    /// <returns>The compact Latin-1 header or the raw UTF-16 byte count.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool TryNarrowLatin1Medium128(ref ushort source, ref byte destination, int length)
+    internal static int WriteMediumUtf16RecordPayload128(ref byte destination, ref ushort source, int length)
     {
         nuint back = (nuint)(uint)(length - 16);
         var a = Vector128.LoadUnsafe(ref source);
         var b = Vector128.LoadUnsafe(ref source, 8);
         var c = Vector128.LoadUnsafe(ref source, back);
         var d = Vector128.LoadUnsafe(ref source, back + 8);
-        if (((a | b | c | d) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
-            return false;
-        StringSerializer.NarrowValidatedLatin1(a, b).StoreUnsafe(ref destination);
-        StringSerializer.NarrowValidatedLatin1(c, d).StoreUnsafe(ref destination, back);
-        return true;
+        if (((a | b | c | d) & Vector128.Create((ushort)0xFF00)) == Vector128<ushort>.Zero)
+        {
+            NarrowValidatedLatin1(a, b).StoreUnsafe(ref destination);
+            NarrowValidatedLatin1(c, d).StoreUnsafe(ref destination, back);
+            return Latin1Header(length);
+        }
+
+        // Both stores of an overlapping character write the same original bytes.
+        nuint tail = back * sizeof(char);
+        a.AsByte().StoreUnsafe(ref destination);
+        b.AsByte().StoreUnsafe(ref destination, 16);
+        c.AsByte().StoreUnsafe(ref destination, tail);
+        d.AsByte().StoreUnsafe(ref destination, tail + 16);
+        return length * sizeof(char);
     }
 
     /// <summary>Writes the compact or raw payload of a 33-to-64-character UTF-16 length record.</summary>
@@ -478,7 +515,7 @@ public static partial class StringSerializer
 
     /// <summary>Copies the raw medium payload with two complete bounded 64-byte blocks.</summary>
     /// <param name="destination">The first payload byte, followed by room for the raw UTF-16 form.</param>
-    /// <param name="source">The first character, on a 64-bit target with accelerated 256-bit vectors.</param>
+    /// <param name="source">The first character on an accelerated 64-bit target.</param>
     /// <param name="length">The character count, from 33 to 64.</param>
     /// <returns>The raw UTF-16 byte count.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

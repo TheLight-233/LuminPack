@@ -96,7 +96,7 @@ namespace LuminPack.Core
             var dest = (uint)startIndex <= (uint)_buffer.Length ? _buffer.Slice(startIndex) : Span<byte>.Empty;
             // UTF8.GetMaxByteCount -> (length + 1) * 3
             var maxByteCount = checked((source.Length + 1) * 3);
-            var status = StringSerializer.Serialize<LuminPackUtf8LengthOptions>(source, dest, out _, out var bytesWritten, replaceInvalidSequences: false);
+            var status = StringSerializer.EncodeUtf8Record(source, dest, out var bytesWritten);
             if (status != OperationStatus.Done)
             {
                 if (status == OperationStatus.DestinationTooSmall)
@@ -120,7 +120,7 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static int EncodeUtf8Slow(ReadOnlySpan<char> value, Span<byte> destination)
         {
-            var status = StringSerializer.Serialize<LuminPackUtf8LengthOptions>(value, destination, out _, out var bytesWritten, replaceInvalidSequences: false);
+            var status = StringSerializer.EncodeUtf8Record(value, destination, out var bytesWritten);
             if (status != OperationStatus.Done)
                 LuminPackExceptionHelper.ThrowFailedEncoding(status);
             return bytesWritten;
@@ -196,7 +196,7 @@ namespace LuminPack.Core
 
             ValidateTokenText(value.AsSpan());
             var destination = (uint)index <= (uint)_buffer.Length ? _buffer.Slice(index) : Span<byte>.Empty;
-            var status = StringSerializer.Serialize<LuminPackUtf8LengthOptions>(value, destination, out var _, out var bytesWritten, replaceInvalidSequences: false);
+            var status = StringSerializer.EncodeUtf8Record(value, destination, out var bytesWritten);
             if (status != OperationStatus.Done)
             {
                 if (status == OperationStatus.DestinationTooSmall)
@@ -325,6 +325,39 @@ namespace LuminPack.Core
         /// <param name="value">The nullable string to encode.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void WriteUtf8LengthString(string? value)
+        {
+#if NET8_0_OR_GREATER
+            // The record limit includes the growth threshold. A strict encoding
+            // needs at most three bytes per code unit, even for surrogate pairs.
+            if (Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian && value is not null &&
+                3L * value.Length + sizeof(long) <= RecordDistance())
+            {
+                ref byte payload = ref Unsafe.Add(ref Current, sizeof(long));
+                var text = value.AsSpan();
+                int bytes = text.Length;
+                if (bytes != 0 && (bytes > 16 || !ShortAsciiTranscoder.TryEncode(text, CreateSpan(ref payload, bytes), escapeJson: false)))
+                {
+                    var status = StringSerializer.EncodeUtf8Record(text, CreateSpan(ref payload, 3 * bytes), out int encoded);
+                    if (status != OperationStatus.Done)
+                        LuminPackExceptionHelper.ThrowFailedEncoding(status);
+                    bytes = encoded;
+                }
+                LuminPackWriter.Write(ref Current, (long)(uint)bytes | ((long)text.Length << 32));
+                AdvanceProven(sizeof(long) + bytes);
+                return;
+            }
+#endif
+            WriteUtf8LengthOutsideWindow(value);
+        }
+
+        /// <summary>Writes a marker or retries with the exact available space before growing.</summary>
+        /// <param name="value">The text or null marker to write.</param>
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.NoInlining)]
+#else
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#endif
+        private void WriteUtf8LengthOutsideWindow(string? value)
         {
             int length = WriteUtf8WithLength(Position, value) + 8;
             if (value is null)
@@ -1107,7 +1140,7 @@ namespace LuminPack.Core
                 int length = value.Length;
                 if ((uint)(length - 8) <= 8)
                     return WriteShortUtf16Record(ref destination, value, length);
-                if (Vector256.IsHardwareAccelerated && (uint)(length - 17) <= 15)
+                if ((uint)(length - 17) <= 15)
                     return WriteMediumUtf16Record(ref destination, value, length);
                 if (length < 8)
                     return WriteSmallUtf16Record(ref destination, value, length);
@@ -1558,7 +1591,7 @@ namespace LuminPack.Core
                 int length = first.Length;
                 if ((uint)(length - 4) <= 12)
                     return WriteShortUtf16Run(ref current, room, values, ref index);
-                if (Vector256.IsHardwareAccelerated && (uint)(length - 17) <= 15)
+                if ((uint)(length - 17) <= 15)
                     return WriteMediumUtf16Run(ref current, room, values, ref index);
             }
 #endif
@@ -1626,10 +1659,10 @@ namespace LuminPack.Core
                 }
             }
 
-            if (Vector256.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 17) <= 47)
+            if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 17) <= 15)
+                return WriteMediumUtf16Record(ref current, value!, length);
+            if (Vector256.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 33) <= 31)
             {
-                if (length <= 32)
-                    return WriteMediumUtf16Record(ref current, value!, length);
                 header = StringSerializer.WriteMediumUtf16RecordPayload256(ref payload, ref Unsafe.AsRef(in value!.GetPinnableReference()),
                     length, outlineRaw: true);
             }
@@ -1775,16 +1808,23 @@ namespace LuminPack.Core
 
         /// <summary>Writes one reserved 17-to-32-character record.</summary>
         /// <param name="record">The record start, with room for the header and the raw UTF-16 payload.</param>
-        /// <param name="value">The string, on a 64-bit target with accelerated 256-bit vectors.</param>
+        /// <param name="value">The string, on a 64-bit target with accelerated 128-bit vectors.</param>
         /// <param name="length">The string's length.</param>
         /// <returns>The width of the complete compact or raw record.</returns>
         /// <remarks>Two 16-character blocks cover the whole input and stay in bounds even at length 17.</remarks>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int WriteMediumUtf16Record(ref byte record, string value, int length)
         {
-            nuint tail = (nuint)(uint)(length - 16);
             ref ushort chars = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in value.GetPinnableReference()));
             ref byte payload = ref Unsafe.Add(ref record, sizeof(int));
+            if (!Vector256.IsHardwareAccelerated)
+            {
+                int header = StringSerializer.WriteMediumUtf16RecordPayload128(ref payload, ref chars, length);
+                Write(ref record, header);
+                return sizeof(int) + StringSerializer.Utf16RecordPayload(header);
+            }
+
+            nuint tail = (nuint)(uint)(length - 16);
             var head = Vector256.LoadUnsafe(ref chars);
             var end = Vector256.LoadUnsafe(ref chars, tail);
             if (((head | end) & Vector256.Create((ushort)0xFF00)) == Vector256<ushort>.Zero)
@@ -1843,7 +1883,7 @@ namespace LuminPack.Core
             }
 
 #if NET8_0_OR_GREATER
-            if (!outlineMedium && Vector256.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(value.Length - 17) <= 15)
+            if (!outlineMedium && Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(value.Length - 17) <= 15)
                 return WriteMediumUtf16Record(ref current, value, value.Length);
 #endif
 
@@ -1881,7 +1921,7 @@ namespace LuminPack.Core
             if (!string.IsNullOrEmpty(value))
             {
                 Span<byte> destination = _buffer.Slice(Position + 8);
-                var status = StringSerializer.Serialize<LuminPackUtf8LengthOptions>(value.AsSpan(), destination, out _, out bytes, replaceInvalidSequences: false);
+                var status = StringSerializer.EncodeUtf8Record(value.AsSpan(), destination, out bytes);
                 if (status != OperationStatus.Done)
                     LuminPackExceptionHelper.ThrowFailedEncoding(status);
             }
@@ -1901,7 +1941,7 @@ namespace LuminPack.Core
             {
                 ValidateTokenText(value.AsSpan());
                 Span<byte> destination = _buffer.Slice(Position);
-                var status = StringSerializer.Serialize<LuminPackUtf8LengthOptions>(value.AsSpan(), destination, out _, out bytes, replaceInvalidSequences: false);
+                var status = StringSerializer.EncodeUtf8Record(value.AsSpan(), destination, out bytes);
                 if (status != OperationStatus.Done)
                     LuminPackExceptionHelper.ThrowFailedEncoding(status);
             }
@@ -2026,8 +2066,7 @@ namespace LuminPack.Core
             int bytes;
             if (record.Length >= maximum && (capacityReserved || FitsRecord(maximum)))
             {
-                var status = StringSerializer.Serialize<LuminPackUtf8LengthOptions>(value, record.Slice(prefix, maxPayload),
-                    out _, out bytes, replaceInvalidSequences: false);
+                var status = StringSerializer.EncodeUtf8Record(value, record.Slice(prefix, maxPayload), out bytes);
                 // The exact-size writer publishes the original header and valid prefix on an encoding failure.
                 if (status != OperationStatus.Done)
                     return 0;
@@ -2198,7 +2237,7 @@ namespace LuminPack.Core
             ref byte target = ref MemoryMarshal.GetReference(destination.Slice(prefix));
             if (utf8)
             {
-                var status = StringSerializer.Serialize<LuminPackUtf8LengthOptions>(value, destination.Slice(prefix), out _, out int written, replaceInvalidSequences: false);
+                var status = StringSerializer.EncodeUtf8Record(value, destination.Slice(prefix), out int written);
                 if (status != OperationStatus.Done || written != payload)
                     LuminPackExceptionHelper.ThrowFailedEncoding(status);
             }

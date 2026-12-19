@@ -322,28 +322,10 @@ namespace LuminPack.Core
                     length += LuminPackReader.Read(ref Unsafe.Add(ref destination, (nint)(uint)length), out int characters);
                     if (bytes > 0 && bytes <= available - start - sizeof(int) * 2)
                     {
-                        if (characters > 0 && characters != current.Length)
-                            return ReadStringAndAdvance<TUnit, TFraming>(buffer, ref index);
-                        ref byte payloadStart = ref Unsafe.Add(ref MemoryMarshal.GetReference(buffer), (nint)(uint)start + sizeof(int) * 2);
-                        bool matches;
-                        if (bytes == current.Length)
-                        {
-                            // Short ASCII records dominate reuse traffic. The framework helper's fixed cost
-                            // (span construction plus a cross-assembly vector setup) outweighs its work at these
-                            // lengths, so compare short records in-assembly and keep the helper for longer ones.
-                            matches = bytes <= 16 ? StringSerializer.MatchesAsciiRecord(ref payloadStart, current) : Ascii.Equals(MemoryMarshal.CreateReadOnlySpan(ref payloadStart, bytes), current.AsSpan());
-                        }
-                        else
-                            matches = StringSerializer.MatchesUtf8(MemoryMarshal.CreateReadOnlySpan(ref payloadStart, bytes), current);
-                        if (matches)
-                        {
-                            // Publish only a validated match; failed reads retain their original cursor.
-                            index = start + sizeof(int) * 2 + bytes;
-                            return current;
-                        }
-
-                        // The validated payload was compared once; a mismatch needs the original decoder only.
-                        return ReadStringAndAdvance<TUnit, TFraming>(buffer, ref index);
+                        ref byte payload = ref Unsafe.Add(ref destination, sizeof(int) * 2);
+                        string result = ReadUtf8Payload(ref payload, bytes, characters, current);
+                        index = start + sizeof(int) * 2 + bytes;
+                        return result;
                     }
                 }
             }
@@ -407,7 +389,7 @@ namespace LuminPack.Core
                         return false;
                 }
 
-                matches = StringSerializer.MatchesUtf8(payload, current);
+                matches = StringSerializer.MatchesUtf8Record(payload, current);
             }
             else
             {
@@ -807,6 +789,32 @@ namespace LuminPack.Core
 #endif
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>Compares or decodes an exact, nonempty UTF-8 payload before publishing the record.</summary>
+        /// <param name="payload">The first of the checked payload bytes.</param>
+        /// <param name="bytes">The positive byte count.</param>
+        /// <param name="characters">The recorded character count.</param>
+        /// <param name="current">A previous string to retain on an exact match.</param>
+        /// <returns>The validated value.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static string ReadUtf8Payload(ref byte payload, int bytes, int characters, string? current)
+        {
+            if (current is not null && (characters <= 0 || characters == current.Length))
+            {
+                bool matches = bytes == current.Length
+                    ? bytes <= 16 ? StringSerializer.MatchesAsciiRecord(ref payload, current) :
+                        Ascii.Equals(MemoryMarshal.CreateReadOnlySpan(ref payload, bytes), current.AsSpan())
+                    : StringSerializer.MatchesUtf8Record(MemoryMarshal.CreateReadOnlySpan(ref payload, bytes), current);
+                if (matches)
+                    return current;
+            }
+            if (Vector128.IsHardwareAccelerated && bytes == characters && (uint)(bytes - 4) <= 12 &&
+                StringSerializer.ReadShortAsciiString(ref payload, bytes) is { } ascii)
+                return ascii;
+            return StringSerializer.DeserializeUtf8(ref payload, bytes, characters);
+        }
+#endif
+
         /// <summary>Reads one Utf8Length string record with the existing reuse and validation boundaries.</summary>
         /// <param name="current">The immutable string available for reuse.</param>
         /// <returns>The decoded string, retaining an equal existing instance.</returns>
@@ -814,30 +822,39 @@ namespace LuminPack.Core
         internal string? ReadUtf8LengthString(string? current)
         {
 #if NET8_0_OR_GREATER
-            // Fresh short ASCII length records widen inline, saving the shared decoder's call per string; every other
-            // record, including non-ASCII payloads with an equal count, keeps the validating decoder.
-            if (current is null && Vector128.IsHardwareAccelerated)
+            if (Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian)
             {
                 nint available = Unsafe.ByteOffset(ref Cursor, ref _end);
-                if (unchecked((nuint)(available - sizeof(int) * 2)) <= int.MaxValue - sizeof(int) * 2)
+                if (available >= sizeof(long) && available <= _buffer.Length)
                 {
                     long header = LuminPackReader.Read<long>(ref Current);
-                    int payload = (int)header;
-                    if (payload == (int)(header >> 32) && (uint)(payload - 4) <= 12 && payload <= available - sizeof(int) * 2)
+                    int bytes = (int)header;
+                    int characters = (int)(header >> 32);
+                    if (bytes > 0 && bytes <= available - sizeof(long))
                     {
-                        string? ascii = StringSerializer.ReadShortAsciiString(ref Unsafe.Add(ref Current, sizeof(int) * 2), payload);
-                        if (ascii is not null)
-                        {
-                            AdvanceValidated(sizeof(int) * 2 + payload);
-                            return ascii;
-                        }
+                        ref byte payload = ref Unsafe.Add(ref Current, sizeof(long));
+                        string text = ReadUtf8Payload(ref payload, bytes, characters, current);
+                        AdvanceValidated(sizeof(long) + bytes);
+                        return text;
                     }
                 }
             }
 #endif
+            return ReadUtf8LengthOutsideWindow(current);
+        }
+
+        /// <summary>Retains the original marker, short-window and portable read behavior.</summary>
+        /// <param name="current">The existing string, if any.</param>
+        /// <returns>The original record value.</returns>
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.NoInlining)]
+#else
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#endif
+        private string? ReadUtf8LengthOutsideWindow(string? current)
+        {
             int start = Position;
             int index = start;
-            // The decoders are static, so a fresh or retried read never takes this state's address.
             string? result = ReadStringAndAdvance<byte, LengthStringFraming>(_buffer, ref index, current);
             Advance(index - start);
             return result;
@@ -854,7 +871,7 @@ namespace LuminPack.Core
             string? result;
             if (length == 0)
                 result = string.Empty;
-            else if (current is not null && StringSerializer.MatchesUtf8(_buffer.Slice(index, length), current))
+            else if (current is not null && StringSerializer.MatchesUtf8Record(_buffer.Slice(index, length), current))
                 result = current;
             else
                 result = ReadUtf8StringWithToken(_buffer, index, length);
@@ -1049,7 +1066,7 @@ namespace LuminPack.Core
             if (bytes < 0)
                 return null;
             var payload = source.Slice(prefix, bytes);
-            if (typeof(TUnit) == typeof(byte) && current is not null && current.Length == characters && StringSerializer.MatchesUtf8(payload, current))
+            if (typeof(TUnit) == typeof(byte) && current is not null && current.Length == characters && StringSerializer.MatchesUtf8Record(payload, current))
                 return current;
             if (bytes == 0)
                 return string.Empty;

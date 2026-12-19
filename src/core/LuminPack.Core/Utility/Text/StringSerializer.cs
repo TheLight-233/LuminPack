@@ -637,12 +637,15 @@ public static partial class StringSerializer
                         return shortString;
                 }
 
-                if (Vector256.IsHardwareAccelerated && length > 32)
+                if ((Vector256.IsHardwareAccelerated || (Vector128.IsHardwareAccelerated && IntPtr.Size == 8)) && length > 32)
                 {
                     // An equal byte/char count is ASCII or malformed. Validate while widening; the unpublished
                     // string is discarded when the validating decoder must report malformed input.
                     string widened = FastString.Allocate(length);
-                    if (TryWidenAscii(ref source, length, ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in widened.GetPinnableReference()))))
+                    ref ushort output = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in widened.GetPinnableReference()));
+                    if (Vector256.IsHardwareAccelerated
+                        ? TryWidenAscii(ref source, length, ref output)
+                        : Utf8Runs.WidenAscii(ref source, ref output, length, validate: true))
                         return widened;
                 }
 
@@ -652,6 +655,10 @@ public static partial class StringSerializer
                     DecodeAsciiString(MemoryMarshal.CreateSpan(ref Unsafe.AsRef(in ascii.GetPinnableReference()), length), ref source, length);
                     return ascii;
                 }
+            }
+            else if (UseUtf8Runs && utf16Length >= 8 && IsWideUtf8Record(source, length, utf16Length))
+            {
+                return ReadUtf8Run(MemoryMarshal.CreateReadOnlySpan(ref source, length), utf16Length);
             }
 
             // Decode straight into the unpublished string; the strict status and count check matches the former callback.

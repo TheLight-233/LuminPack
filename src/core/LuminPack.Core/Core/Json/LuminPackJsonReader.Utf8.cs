@@ -94,17 +94,7 @@ public ref partial struct LuminPackJsonReader
         // stay inside the exact string even when its length is not aligned.
         if (length >= 16)
         {
-            int last = length - 16;
-            int start = 0;
-            while (true)
-            {
-                var block = Vector128.LoadUnsafe(ref first, (nuint)start);
-                Vector128.WidenLower(block).StoreUnsafe(ref output, (nuint)start);
-                Vector128.WidenUpper(block).StoreUnsafe(ref output, (nuint)start + 8);
-                if (start == last)
-                    break;
-                start = Math.Min(start + 16, last);
-            }
+            Utf8Runs.WidenAscii(ref first, ref output, length, validate: false);
         }
         else if (length >= 8)
         {
@@ -262,40 +252,11 @@ public ref partial struct LuminPackJsonReader
     /// <param name="size">The consumed byte count including the closing quote on success.</param>
     /// <returns>The decoded literal or null to resume normal scanning at the original position.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static unsafe string? TryReadTripleStringArm64(ReadOnlySpan<byte> source, out int size)
+    private static string? TryReadTripleStringArm64(ReadOnlySpan<byte> source, out int size)
     {
         size = 0;
         Span<char> chars = stackalloc char[Utf8LocalChars];
-        ref ushort dst = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(chars));
-        int count = 0;
-        fixed (byte* input = source)
-        {
-            do
-            {
-                // LD3 separates sixteen sequences. Any quote, escape or ASCII byte
-                // interrupts a triple, even if it occurs in a continuation lane.
-                var (lead, middle, end) = AdvSimd.Arm64.Load3xVector128AndUnzip(input + count * 3);
-                var high = (lead << 4) | ((middle >> 2) & Vector128.Create((byte)15));
-                var low = (middle << 6) | (end & Vector128.Create((byte)63));
-                var tag = high & Vector128.Create((byte)0xf8);
-                var invalid = ((lead & Vector128.Create((byte)0xf0)) ^ Vector128.Create((byte)0xe0)) |
-                    (((middle ^ Vector128.Create((byte)0x80)) | (end ^ Vector128.Create((byte)0x80))) & Vector128.Create((byte)0xc0)) |
-                    Vector128.Equals(tag, Vector128<byte>.Zero) | Vector128.Equals(tag, Vector128.Create((byte)0xd8));
-                AdvSimd.Arm64.ZipLow(low, high).AsUInt16().StoreUnsafe(ref dst, (nuint)count);
-                AdvSimd.Arm64.ZipHigh(low, high).AsUInt16().StoreUnsafe(ref dst, (nuint)count + 8);
-                // Normalize to full lanes before narrowing. Only the validated prefix
-                // can escape the private buffer, even when another token shares this load.
-                var stop = ~Vector128.Equals(invalid, Vector128<byte>.Zero);
-                ulong flags = AdvSimd.ShiftRightLogicalNarrowingLower(stop.AsUInt16(), 4).AsUInt64().ToScalar();
-                if (flags != 0)
-                {
-                    count += BitOperations.TrailingZeroCount(flags) >> 2;
-                    break;
-                }
-                count += 16;
-            } while (count <= chars.Length - 16 && count * 3 <= source.Length - 48);
-        }
-
+        int count = Utf8Runs.DecodeTriplesArm64(source, chars);
         int index = count * 3;
         while (index < source.Length)
         {
@@ -321,7 +282,7 @@ public ref partial struct LuminPackJsonReader
     {
         Span<char> chars = stackalloc char[Utf8LocalChars];
         int count = (Ssse3.IsSupported || AdvSimd.Arm64.IsSupported) && bytes.Length >= 24 && (bytes[0] & 0xf0) == 0xe0
-            ? DecodeUtf8Triples(bytes, chars) : 0;
+            ? Utf8Runs.DecodeTriples(bytes, chars) : 0;
         int consumed = count * 3;
         // Each complete triple saves two slots. Before attempting full pair stores,
         // prove that even an entirely ASCII suffix fits in the remaining space.
@@ -331,7 +292,7 @@ public ref partial struct LuminPackJsonReader
             return CreateUtf8String(bytes);
         }
         if (AdvSimd.Arm64.IsSupported && bytes.Length - consumed >= 16 && bytes[consumed] < 0xe0)
-            DecodeUtf8Pairs(bytes, chars, ref consumed, ref count);
+            Utf8Runs.DecodeShortWidthsArm64(bytes, chars, ref consumed, ref count);
         if (consumed != bytes.Length)
         {
             if (StringSerializer.DecodeUtf8(bytes.Slice(consumed), chars.Slice(count), out _, out int tail, replaceInvalidSequences: false) != OperationStatus.Done)
@@ -339,118 +300,6 @@ public ref partial struct LuminPackJsonReader
             count += tail;
         }
         return count == 1 ? char.ToString(chars[0]) : new string(chars.Slice(0, count));
-    }
-
-    /// <summary>Extracts one bit per all-zero or all-one comparison lane.</summary>
-    /// <param name="flags">The sixteen comparison results.</param>
-    /// <returns>The sixteen-bit mask in source order.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static uint Utf8LaneMask(Vector128<byte> flags)
-    {
-        if (!AdvSimd.Arm64.IsSupported)
-            return flags.ExtractMostSignificantBits();
-        // Sum the selected powers of two independently in each eight-byte half.
-        var bits = flags & Vector128.Create(0x8040201008040201UL).AsByte();
-        var pairs = AdvSimd.Arm64.AddPairwise(bits, bits);
-        var fours = AdvSimd.Arm64.AddPairwise(pairs, pairs);
-        return AdvSimd.Arm64.AddPairwise(fours, fours).AsUInt16().ToScalar();
-    }
-
-    /// <summary>Decodes mixed one- and two-byte sequences using the short escape compaction masks.</summary>
-    /// <param name="source">A complete token.</param>
-    /// <param name="chars">Private space with room for one UTF-16 unit per remaining byte.</param>
-    /// <param name="read">The first unread byte.</param>
-    /// <param name="written">The number of complete UTF-16 units.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void DecodeUtf8Pairs(ReadOnlySpan<byte> source, Span<char> chars, ref int read, ref int written)
-    {
-        ref byte src = ref MemoryMarshal.GetReference(source);
-        ref ushort dst = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(chars));
-        ref ulong table = ref MemoryMarshal.GetArrayDataReference(Utf8EscapeTables.Retained);
-        while (read <= source.Length - 16 && written <= chars.Length - 16)
-        {
-            var bytes = Vector128.LoadUnsafe(ref src, (nuint)read);
-            var leaders = Vector128.GreaterThanOrEqual(bytes, Vector128.Create((byte)0xc0));
-            var trails = Vector128.Equals(bytes & Vector128.Create((byte)0xc0), Vector128.Create((byte)0x80));
-            // Only C2..DF may lead a pair. A continuation must follow exactly one lead.
-            var invalid = Vector128.GreaterThan(bytes, Vector128.Create((byte)0xdf)) |
-                Vector128.Equals(bytes & Vector128.Create((byte)0xfe), Vector128.Create((byte)0xc0));
-            var expected = AdvSimd.ExtractVector128(Vector128<byte>.Zero, leaders, 15);
-            if ((invalid | (expected ^ trails)) != Vector128<byte>.Zero)
-                break;
-
-            var previous = AdvSimd.ExtractVector128(Vector128<byte>.Zero, bytes, 15);
-            var low = Vector128.ConditionalSelect(trails, (bytes & Vector128.Create((byte)63)) | (previous << 6), bytes);
-            var high = (previous >> 2) & trails & Vector128.Create((byte)7);
-            uint mask = Utf8LaneMask(leaders);
-            var order = Vector128.Create(Unsafe.Add(ref table, mask & 255), Unsafe.Add(ref table, mask >> 8) | 0x0808080808080808UL);
-            low = AdvSimd.Arm64.VectorTableLookup(low, order.AsByte());
-            high = AdvSimd.Arm64.VectorTableLookup(high, order.AsByte());
-            // The remaining output fits one unit per byte, including padding in both stores.
-            // Sum the -1 flags directly. Retry a lead in lane 15 with its continuation.
-            int left = AdvSimd.Arm64.AddAcross(leaders.GetLower().AsSByte()).ToScalar();
-            int total = AdvSimd.Arm64.AddAcross(leaders.AsSByte()).ToScalar();
-            AdvSimd.Arm64.ZipLow(low, high).AsUInt16().StoreUnsafe(ref dst, (nuint)written);
-            AdvSimd.Arm64.ZipHigh(low, high).AsUInt16().StoreUnsafe(ref dst, (nuint)(written + 8 + left));
-            written += 16 + total;
-            read += 16 + leaders.AsSByte().GetElement(15);
-        }
-    }
-
-    /// <summary>Validates and decodes eight consecutive three-byte UTF-8 sequences.</summary>
-    /// <param name="source">A complete string token.</param>
-    /// <param name="chars">One available UTF-16 code unit per complete three-byte sequence.</param>
-    /// <returns>The number of UTF-16 code units written.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int DecodeUtf8Triples(ReadOnlySpan<byte> source, Span<char> chars)
-    {
-        ref byte src = ref MemoryMarshal.GetReference(source);
-        ref ushort dst = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(chars));
-        int position = 0;
-        int written = 0;
-        const byte X = 0x80; // A shuffle lane that contributes zero.
-        // As in yyjson's read_str_opt, stay in one sequence width until the first miss.
-        // The two overlapping loads cover exactly 24 bytes. Put one leading byte and a pair of
-        // continuations in each word, then combine their 4, 6 and 6 payload bits.
-        while (position <= source.Length - 24 && written <= chars.Length - 8)
-        {
-            var a = Vector128.LoadUnsafe(ref src, (nuint)position);
-            var b = Vector128.LoadUnsafe(ref src, (nuint)position + 8);
-            Vector128<byte> lead;
-            Vector128<byte> tail;
-            Vector128<ushort> payload;
-            if (AdvSimd.Arm64.IsSupported)
-            {
-                // TBL can address both registers at once. The second register starts at byte eight.
-                lead = AdvSimd.Arm64.VectorTableLookup((a, b),
-                    Vector128.Create((byte)0, X, 3, X, 6, X, 9, X, 20, X, 23, X, 26, X, 29, X));
-                tail = AdvSimd.Arm64.VectorTableLookup((a, b),
-                    Vector128.Create((byte)1, 2, 4, 5, 7, 8, 10, 11, 21, 22, 24, 25, 27, 28, 30, 31));
-                var pair = tail.AsUInt16() & Vector128.Create((ushort)0x3f3f);
-                payload = ((pair << 6) & Vector128.Create((ushort)0x0fc0)) | (pair >> 8);
-            }
-            else
-            {
-                lead = Ssse3.Shuffle(a, Vector128.Create((byte)0, X, 3, X, 6, X, 9, X, X, X, X, X, X, X, X, X)) |
-                    Ssse3.Shuffle(b, Vector128.Create(X, X, X, X, X, X, X, X, 4, X, 7, X, 10, X, 13, X));
-                tail = Ssse3.Shuffle(a, Vector128.Create((byte)1, 2, 4, 5, 7, 8, 10, 11, X, X, X, X, X, X, X, X)) |
-                    Ssse3.Shuffle(b, Vector128.Create(X, X, X, X, X, X, X, X, 5, 6, 8, 9, 11, 12, 14, 15));
-                payload = Ssse3.MultiplyAddAdjacent(tail & Vector128.Create((byte)0x3f),
-                    Vector128.Create((ushort)0x0140).AsSByte()).AsUInt16();
-            }
-            var values = (lead.AsUInt16() << 12) | payload;
-            var tag = values & Vector128.Create((ushort)0xf800);
-            // Require 1110xxxx 10xxxxxx 10xxxxxx, rejecting overlong values and UTF-16 surrogates.
-            var invalid = ((lead.AsUInt16() & Vector128.Create((ushort)0xf0)) ^ Vector128.Create((ushort)0xe0)) |
-                ((tail.AsUInt16() & Vector128.Create((ushort)0xc0c0)) ^ Vector128.Create((ushort)0x8080)) |
-                Vector128.Equals(tag, Vector128<ushort>.Zero) | Vector128.Equals(tag, Vector128.Create((ushort)0xd800));
-            if (invalid != Vector128<ushort>.Zero)
-                break;
-            values.StoreUnsafe(ref dst, (nuint)written);
-            written += 8;
-            position += 24;
-        }
-        return written;
     }
 }
 #endif

@@ -13,7 +13,7 @@ namespace LuminPack.Burst
 {
     internal static unsafe class CoreTextAlgorithms
     {
-// Core source SHA256: Utility/Text/StringSerializer.cs 2314DF0692B04536934875E36E2F6168825A850C26D8B99AC3223D4EBC1150F9
+// Core source SHA256: Utility/Text/StringSerializer.cs 4B2FDB19B6329F5E56E61F86AB51302A5A8CC32F0A8116511C287C2B3B839CA4
 /// <summary>Performs the prefer custom simd step for the current operation.</summary>
 /// <param name = "source">The input data to process.</param>
 /// <param name = "destinationLength">The destination length used by this operation.</param>
@@ -2439,7 +2439,7 @@ internal static unsafe void Copy256(ref byte input, ref byte output, ref nint bl
     }
 }
 }
-// Core source SHA256: Utility/Text/StringSerializer.Latin1Record.cs 5B02B76BB828F96FF48591CDE9E8654659E43D7E0BF0D3E6281F76CD6C04F42F
+// Core source SHA256: Utility/Text/StringSerializer.Latin1Record.cs D6D64156F37C96FBA41D6CB8481920FF9CE43A8E500E98381075B497AA4D6950
 internal static unsafe class CoreLatin1Records
 {
 /// <summary>Checks a character span using the same bounded Latin-1 kernels as string records.</summary>

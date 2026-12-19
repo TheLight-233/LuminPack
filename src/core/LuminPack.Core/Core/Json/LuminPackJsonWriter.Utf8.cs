@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
+using LuminPack.Internal;
 
 namespace LuminPack.Core;
 
@@ -60,40 +61,6 @@ public ref partial struct LuminPackJsonWriter
         return true;
     }
 
-    /// <summary>Holds the shuffle masks for groups of eight one- or two-byte sequences.</summary>
-    private static class Utf8PairShuffle
-    {
-        internal static readonly Vector128<byte>[] Table = Create(false);
-
-        /// <summary>Builds contiguous or overlapping shuffle masks for eight one- or two-byte characters.</summary>
-        /// <param name="contiguous">Whether private room allows one padded store.</param>
-        /// <returns>One shuffle per mask of two-byte output sequences.</returns>
-        internal static Vector128<byte>[] Create(bool contiguous)
-        {
-            var result = new Vector128<byte>[256];
-            Span<byte> indices = stackalloc byte[16];
-            for (int mask = 0; mask < result.Length; mask++)
-            {
-                int n = 0;
-                for (int bit = 0; bit < 8; bit++)
-                {
-                    // The mask selects the optional first byte of each pair.
-                    if ((mask & (1 << bit)) != 0)
-                        indices[n++] = (byte)(2 * bit);
-                    indices[n++] = (byte)(2 * bit + 1);
-                }
-                if (contiguous)
-                {
-                    indices.Slice(n).Fill(0x80);
-                    result[mask] = Vector128.LoadUnsafe(ref indices[0]);
-                }
-                else
-                    result[mask] = Vector128.Create(Vector64.LoadUnsafe(ref indices[0]), Vector64.LoadUnsafe(ref indices[n - 8]));
-            }
-            return result;
-        }
-    }
-
     /// <summary>Writes the two overlapping ends of one expanded group.</summary>
     /// <param name="output">The next byte in a window with space for sixteen bytes.</param>
     /// <param name="pairs">Eight optional first bytes interleaved with the required last bytes.</param>
@@ -104,7 +71,7 @@ public ref partial struct LuminPackJsonWriter
     {
         // A byte shuffle operates within one 128-bit lane even on wider x86 targets.
         // The two stores overlap by 8 - popcount(mask) identical bytes.
-        var bytes = Ssse3.Shuffle(pairs, Utf8PairShuffle.Table[mask]);
+        var bytes = Ssse3.Shuffle(pairs, Utf8Runs.PairShuffle.Table[mask]);
         uint count = Popcnt.PopCount(mask);
         bytes.GetLower().StoreUnsafe(ref output);
         bytes.GetUpper().StoreUnsafe(ref output, count);
@@ -164,11 +131,11 @@ public ref partial struct LuminPackJsonWriter
                 var slash = Vector128.Create(Backslash);
                 if (AdvSimd.Arm64.IsSupported)
                 {
-                    ref var table = ref MemoryMarshal.GetArrayDataReference(Utf8PairShuffle.Table);
+                    ref var table = ref MemoryMarshal.GetArrayDataReference(Utf8Runs.PairShuffle.Table);
                     var low = Vector128.WidenLower(special.AsSByte()).AsUInt16();
                     var high = Vector128.WidenUpper(special.AsSByte()).AsUInt16();
-                    written += WritePairGroupArm64(ref table, ref Unsafe.Add(ref output, written), AdvSimd.Arm64.ZipLow(slash, codes), low);
-                    written += WritePairGroupArm64(ref table, ref Unsafe.Add(ref output, written), AdvSimd.Arm64.ZipHigh(slash, codes), high);
+                    written += Utf8Runs.WritePairGroupArm64(ref table, ref Unsafe.Add(ref output, written), AdvSimd.Arm64.ZipLow(slash, codes), low);
+                    written += Utf8Runs.WritePairGroupArm64(ref table, ref Unsafe.Add(ref output, written), AdvSimd.Arm64.ZipHigh(slash, codes), high);
                 }
                 else
                 {
@@ -263,118 +230,25 @@ public ref partial struct LuminPackJsonWriter
                 Avx2.IsSupported && Ssse3.IsSupported && Popcnt.IsSupported && TryWriteVariableUtf8(value, 0);
         }
 
-        int index = 0;
-        int count = 0;
-        ref ushort input = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value));
-        ref byte output = ref Current;
-
-#if NET9_0_OR_GREATER
-        if (AdvSimd.Arm64.IsSupported && value.Length >= 16)
+        int index = Utf8Runs.EncodeTriples(value, ref Current);
+        int count = index * 3;
+        if (index == value.Length)
         {
-            index = WriteTriplesArm64(ref input, ref output, value.Length);
-            count = index * 3;
-            if (index == value.Length)
-            {
-                Advance(count);
-                return true;
-            }
+            Advance(count);
+            return true;
         }
-#endif
-        // Each lane produces 24 bytes. Store [0, 16) and [8, 24) with identical
-        // overlap. A high shuffle bit contributes zero for the other vector.
-        const byte X = 0x80;
-        var leadStart = Vector128.Create((byte)0, X, X, 2, X, X, 4, X, X, 6, X, X, 8, X, X, 10);
-        var tailStart = Vector128.Create(X, 0, 1, X, 2, 3, X, 4, 5, X, 6, 7, X, 8, 9, X);
-        var leadEnd = Vector128.Create(X, 6, X, X, 8, X, X, 10, X, X, 12, X, X, 14, X, X);
-        var tailEnd = Vector128.Create((byte)5, X, 6, 7, X, 8, 9, X, 10, 11, X, 12, 13, X, 14, 15);
-
-        while (Avx2.IsSupported && index <= value.Length - 16)
+        if (value.Length - index >= 8)
         {
-            var block = Vector256.LoadUnsafe(ref input, (nuint)index);
-            var tag = block & Vector256.Create((ushort)0xf800);
-            if ((Vector256.Equals(tag, Vector256<ushort>.Zero) |
-                Vector256.Equals(tag, Vector256.Create((ushort)0xd800))) != Vector256<ushort>.Zero)
-                break;
-
-            var lead = ((block >> 12) | Vector256.Create((ushort)0xe0)).AsByte();
-            var tail = (((block >> 6) & Vector256.Create((ushort)0x003f)) | ((block << 8) & Vector256.Create((ushort)0x3f00)) |
-                Vector256.Create((ushort)0x8080)).AsByte();
-            var start = Avx2.Shuffle(lead, Vector256.Create(leadStart, leadStart)) |
-                Avx2.Shuffle(tail, Vector256.Create(tailStart, tailStart));
-            var end = Avx2.Shuffle(lead, Vector256.Create(leadEnd, leadEnd)) |
-                Avx2.Shuffle(tail, Vector256.Create(tailEnd, tailEnd));
-            start.GetLower().StoreUnsafe(ref output, (nuint)count);
-            end.GetLower().StoreUnsafe(ref output, (nuint)count + 8);
-            start.GetUpper().StoreUnsafe(ref output, (nuint)count + 24);
-            end.GetUpper().StoreUnsafe(ref output, (nuint)count + 32);
-            index += 16;
-            count += 48;
-        }
-
-        while (index <= value.Length - 8)
-        {
-            var block = Vector128.LoadUnsafe(ref input, (nuint)index);
-            var tag = block & Vector128.Create((ushort)0xf800);
-            if ((Vector128.Equals(tag, Vector128<ushort>.Zero) |
-                Vector128.Equals(tag, Vector128.Create((ushort)0xd800))) != Vector128<ushort>.Zero)
-            {
-                if (AdvSimd.Arm64.IsSupported)
-                    return TryWriteVariableArm64(value.Slice(index), count);
-                if (value.Length - index >= 16 && Avx2.IsSupported && Ssse3.IsSupported && Popcnt.IsSupported)
-                    return TryWriteVariableUtf8(value.Slice(index), count);
-                break;
-            }
-
-            var lead = ((block >> 12) | Vector128.Create((ushort)0xe0)).AsByte();
-            var tail = (((block >> 6) & Vector128.Create((ushort)0x003f)) | ((block << 8) & Vector128.Create((ushort)0x3f00)) |
-                Vector128.Create((ushort)0x8080)).AsByte();
-            // ARM64 looks up the lead bytes and continuation pairs in two consecutive registers.
-            var start = AdvSimd.Arm64.IsSupported
-                ? AdvSimd.Arm64.VectorTableLookup((lead, tail), Vector128.Create((byte)0, 16, 17, 2, 18, 19, 4, 20, 21, 6, 22, 23, 8, 24, 25, 10))
-                : Vector128.Shuffle(lead, leadStart) | Vector128.Shuffle(tail, tailStart);
-            var end = AdvSimd.Arm64.IsSupported
-                ? AdvSimd.Arm64.VectorTableLookup((lead, tail), Vector128.Create((byte)21, 6, 22, 23, 8, 24, 25, 10, 26, 27, 12, 28, 29, 14, 30, 31))
-                : Vector128.Shuffle(lead, leadEnd) | Vector128.Shuffle(tail, tailEnd);
-            start.StoreUnsafe(ref output, (nuint)count);
-            end.StoreUnsafe(ref output, (nuint)count + 8);
-            index += 8;
-            count += 24;
+            if (AdvSimd.Arm64.IsSupported)
+                return TryWriteVariableArm64(value.Slice(index), count);
+            if (value.Length - index >= 16 && Avx2.IsSupported && Ssse3.IsSupported && Popcnt.IsSupported)
+                return TryWriteVariableUtf8(value.Slice(index), count);
         }
 
         // Leave long mixed runs on other architectures to the general transcoder.
         if (value.Length - index > 256)
             return false;
         return TryWriteMixedUtf8(value.Slice(index), count);
-    }
-
-    /// <summary>Shuffle controls for four UTF-16 input units that each produce one, two or three bytes.</summary>
-    private static class Utf8MixedShuffle
-    {
-        internal static readonly Vector128<byte>[] Table = Create();
-
-        /// <summary>Packs optional leading bytes and a mandatory final byte per unit.</summary>
-        /// <returns>One control vector for each combination of the eight optional-byte flags.</returns>
-        private static Vector128<byte>[] Create()
-        {
-            var table = new Vector128<byte>[256];
-            Span<byte> lanes = stackalloc byte[16];
-            for (int mask = 0; mask < table.Length; mask++)
-            {
-                lanes.Fill(0x80);
-                int n = 0;
-                for (int i = 0; i < 4; i++)
-                {
-                    // Each interleaved dword holds [lead, unused, middle, last].
-                    if ((mask & (2 << (i * 2))) != 0)
-                        lanes[n++] = (byte)(i * 4);
-                    if ((mask & (1 << (i * 2))) != 0)
-                        lanes[n++] = (byte)(i * 4 + 2);
-                    lanes[n++] = (byte)(i * 4 + 3);
-                }
-                table[mask] = Vector128.LoadUnsafe(ref lanes[0]);
-            }
-            return table;
-        }
     }
 
     /// <summary>Packs four units into a validated private window, leaving any padding uncommitted.</summary>
@@ -399,7 +273,7 @@ public ref partial struct LuminPackJsonWriter
     {
         ref ushort input = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value));
         ref byte output = ref Current;
-        ref var table = ref MemoryMarshal.GetArrayDataReference(Utf8MixedShuffle.Table);
+        ref var table = ref MemoryMarshal.GetArrayDataReference(Utf8Runs.MixedShuffle.Table);
         int room = (int)Unsafe.ByteOffset(ref Cursor, ref _end);
         int index = 0;
         while (index <= value.Length - 16)

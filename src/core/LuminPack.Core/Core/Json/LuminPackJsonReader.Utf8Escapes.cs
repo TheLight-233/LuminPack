@@ -6,17 +6,17 @@ using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
+using LuminPack.Internal;
 using LuminPack.Option;
 
 namespace LuminPack.Core;
 
 public ref partial struct LuminPackJsonReader
 {
-    /// <summary>Lookup tables for the eight short JSON escapes and the lanes left after removing their backslashes.</summary>
+    /// <summary>Lookup table for the eight short JSON escapes.</summary>
     private static class Utf8EscapeTables
     {
         internal static readonly byte[] Simple = BuildSimple();
-        internal static readonly ulong[] Retained = BuildRetained();
 
         /// <summary>Maps a simple escape to its UTF-8 byte as in yyjson's copy_escape.</summary>
         /// <returns>Zero marks all other bytes, including the Unicode escape introducer.</returns>
@@ -32,25 +32,6 @@ public ref partial struct LuminPackJsonReader
             map['r'] = (byte)'\r';
             map['f'] = (byte)'\f';
             return map;
-        }
-
-        /// <summary>Compacts each group of eight bytes in source order.</summary>
-        /// <returns>One shuffle per mask of escape introducers to remove.</returns>
-        private static ulong[] BuildRetained()
-        {
-            var table = new ulong[256];
-            for (int mask = 0; mask < table.Length; mask++)
-            {
-                int shift = 0;
-                for (int lane = 0; lane < 8; lane++)
-                {
-                    if ((mask & (1 << lane)) != 0)
-                        continue;
-                    table[mask] |= (ulong)lane << shift;
-                    shift += 8;
-                }
-            }
-            return table;
         }
     }
 
@@ -135,14 +116,14 @@ public ref partial struct LuminPackJsonReader
         int read = offset;
         int written = count;
         int limit = Math.Min(source.Length, destination.Length);
-        ref ulong table = ref MemoryMarshal.GetArrayDataReference(Utf8EscapeTables.Retained);
+        ref ulong table = ref MemoryMarshal.GetArrayDataReference(Utf8Runs.Compaction.Retained);
     Blocks:
         // Written never exceeds read. A full input block proves room for both private stores.
         while (read <= limit - 16)
         {
             var block = Vector128.LoadUnsafe(ref input, (nuint)read);
-            uint slashes = Utf8LaneMask(Vector128.Equals(block, Vector128.Create((byte)'\\')));
-            uint stops = Utf8LaneMask(Vector128.Equals(block, Vector128.Create((byte)'"')) |
+            uint slashes = Utf8Runs.LaneMask(Vector128.Equals(block, Vector128.Create((byte)'\\')));
+            uint stops = Utf8Runs.LaneMask(Vector128.Equals(block, Vector128.Create((byte)'"')) |
                 Vector128.LessThan(block, Vector128.Create((byte)32)));
             if (slashes == 0)
             {
@@ -173,7 +154,7 @@ public ref partial struct LuminPackJsonReader
                 Vector128.Create((byte)15);
             var tags = Vector128.LoadUnsafe(ref MemoryMarshal.GetReference("r/tf//\"\\////n/b/"u8));
             var expected = ShuffleEscapes(tags, key);
-            uint invalid = escaped & ~Utf8LaneMask(Vector128.Equals(expected, block));
+            uint invalid = escaped & ~Utf8Runs.LaneMask(Vector128.Equals(expected, block));
             // Check only lanes before the first terminator. A pending escape at bit 16
             // belongs to the next block.
             uint beforeEnd = unchecked(ends - 1) & ~ends & 0xffff;
