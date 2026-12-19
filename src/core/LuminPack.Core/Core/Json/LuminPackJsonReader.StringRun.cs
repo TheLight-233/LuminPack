@@ -88,7 +88,7 @@ public ref partial struct LuminPackJsonReader
                 }
             }
             string value;
-            if (length >= 4 && Unsafe.Add(ref content, length) == '"')
+            if (Unsafe.Add(ref content, length) == '"')
             {
                 value = WidenAscii(ref content, length);
                 consumed = offset + length + 1;
@@ -123,11 +123,70 @@ public ref partial struct LuminPackJsonReader
             if ((append == null && count == items.Length) || remaining - consumed < 18 ||
                 Unsafe.ReadUnaligned<ushort>(ref Unsafe.Add(ref input, consumed)) != 0x222c)
                 break;
+            // Probe two more boundaries occasionally. The repeated width only
+            // predicts where to check, including after an escaped or UTF-8 value.
+            if ((count & 7) == 1 && (uint)(length - 1) <= 31 && remaining - consumed >= 2 * length + 8 &&
+                (Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref input, consumed + length + 1)) >> 8) == 0x222c22 &&
+                (Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref input, consumed + length * 2 + 4)) >> 8) == 0x222c22)
+            {
+                count = ReadShortAsciiRun(ref input, (int)remaining, ref consumed, length, items, append, count);
+                break;
+            }
             offset = consumed + 2;
         } while (true);
         if (consumed != 0)
             Advance(consumed);
         CompleteValue();
+        return count;
+    }
+
+    /// <summary>Validates equal-width ASCII strings together before allocating their storage.</summary>
+    /// <param name="input">The beginning of the checked window.</param>
+    /// <param name="remaining">The size of the window.</param>
+    /// <param name="consumed">On entry and exit, the offset of the next unread comma.</param>
+    /// <param name="length">The predicted body width, from one through 32 bytes.</param>
+    /// <param name="items">The private staging array slots.</param>
+    /// <param name="append">The list to append to, if any.</param>
+    /// <param name="count">The number of slots already filled.</param>
+    /// <returns>The updated number of filled slots.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+    private static int ReadShortAsciiRun(ref byte input, int remaining, ref int consumed, int length,
+        scoped Span<string> items, List<string>? append, int count)
+    {
+        int offset = consumed + 2;
+        int stride = length + 3;
+        // The caller already checked the first comma and opening quote.
+        // Every step must fit both the vector and the three delimiter bytes.
+        int limit = remaining - Math.Max(16, stride);
+        int capacity = append == null ? items.Length - count : int.MaxValue;
+        var mask = Vector128.LessThan(Vector128.Create((byte)0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15),
+            Vector128.Create((byte)length));
+        int end = offset;
+        while (end <= limit && capacity > 0)
+        {
+            ref byte next = ref Unsafe.Add(ref input, end);
+            var stops = Utf8AsciiStops(Vector128.LoadUnsafe(ref next)) & mask;
+            if (length > 16)
+                stops |= Utf8AsciiStops(Vector128.LoadUnsafe(ref next, (nuint)(length - 16)));
+            // Load from the last body byte and discard it. Require a closing
+            // quote, comma and opening quote at the predicted positions.
+            if ((Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref next, length - 1)) >> 8) != 0x222c22 ||
+                stops != Vector128<byte>.Zero)
+                break;
+            end += stride;
+            capacity--;
+        }
+        while (offset < end)
+        {
+            string value = WidenAscii(ref Unsafe.Add(ref input, offset), length);
+            if (append == null)
+                items[count] = value;
+            else
+                append.Add(value);
+            count++;
+            offset += stride;
+        }
+        consumed = offset - 2;
         return count;
     }
 

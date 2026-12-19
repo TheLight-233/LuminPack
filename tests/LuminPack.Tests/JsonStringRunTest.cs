@@ -61,6 +61,86 @@ public sealed class JsonStringRunTest
         }
     }
 
+    /// <summary>Validate every predicted boundary, including short last tokens and a width change.</summary>
+    [Fact]
+    public void EqualWidthsAreOnlyHints()
+    {
+        for (int width = 0; width <= 34; width++)
+        {
+            string[] items = Enumerable.Range(0, 41).Select(i => new string((char)('a' + i % 26), width)).ToArray();
+            items[12] = "x\t\"\\";
+            items[14] = new string('a', width + 1);
+            items[15] = "\u00e9";
+            items[32] = string.Empty;
+            items[33] = new string(' ', width);
+            byte[] data = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(items);
+            var array = LuminPackSerializer.DeserializeJson<string[], TestStrictUtf8Length>(data);
+            Assert.Equal(items, array);
+            var list = new List<string> { items[0] };
+            LuminPackSerializer.DeserializeJson<List<string>, TestStrictUtf8Length>(data, ref list);
+            Assert.Equal(items, list);
+            Assert.Same(items[0], list![0]);
+
+            // A read can only consume a complete value and never the following comma.
+            int stride = width + 3;
+            int first = 1 + 5 * stride;
+            for (int end = first; end < first + stride; end++)
+            {
+                ReadOnlySpan<byte> window = data.AsSpan(0, end);
+                var reader = new LuminPackJsonReader(ref window, null!);
+                reader.TryConsumeArrayStart<TestStrictUtf8Length>();
+                Assert.True(reader.Read<TestStrictUtf8Length>());
+                string[] slots = new string[9];
+                slots[^1] = "guard";
+                int count;
+                try
+                {
+                    count = reader.ReadFreshStringRun<TestStrictUtf8Length>(slots.AsSpan(0, 8));
+                }
+                catch (FormatException)
+                {
+                    // With a full scan block and no closing quote the ordinary
+                    // decoder can start the sixth value and report truncation.
+                    Assert.InRange(end, first + 17, first + width + 1);
+                    Assert.Equal(first + 1, reader.Position);
+                    Assert.Equal(items[..5], slots[..5]);
+                    Assert.Null(slots[5]);
+                    Assert.Equal("guard", slots[^1]);
+                    continue;
+                }
+                Assert.InRange(count, 0, 6);
+                Assert.Equal(count == 0 ? 1 : count * stride, reader.Position);
+                Assert.True(reader.Position <= end);
+                Assert.Equal(items.AsSpan(0, count).ToArray(), slots.AsSpan(0, count).ToArray());
+                Assert.Equal("guard", slots[^1]);
+            }
+        }
+    }
+
+    /// <summary>Never consume a malformed byte inside a group of equally spaced ASCII literals.</summary>
+    [Fact]
+    public void MalformedEqualWidthRunKeepsTheValidatedListPrefix()
+    {
+        foreach (int width in new[] { 1, 2, 3, 4, 7, 8, 13, 15, 16, 17, 23, 31, 32 })
+        {
+            var items = Enumerable.Repeat(new string('a', width), 19).ToArray();
+            byte[] data = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(items);
+            int start = 2 + 8 * (width + 3);
+            for (int i = 0; i < width + 3; i++)
+            {
+                byte original = data[start + i];
+                data[start + i] = i % 2 == 0 ? (byte)0xff : (byte)0x1f;
+                string[] array = null!;
+                Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson<string[], TestStrictUtf8Length>(data, ref array));
+                Assert.Null(array);
+                var list = new List<string>();
+                Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson<List<string>, TestStrictUtf8Length>(data, ref list));
+                Assert.Equal(items.Take(i > width ? 9 : 8), list);
+                data[start + i] = original;
+            }
+        }
+    }
+
     /// <summary>Compares shared-prefix array and list runs with independent checked string reads.</summary>
     [Fact]
     public void AdjacentStringsKeepDistinctStorageAndScratch()

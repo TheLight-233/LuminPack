@@ -69,35 +69,52 @@ public ref partial struct LuminPackJsonReader
 
     /// <summary>Widens a proven ASCII run into the final, unpublished string.</summary>
     /// <param name="first">The beginning of the validated ASCII run.</param>
-    /// <param name="length">At least four validated bytes.</param>
+    /// <param name="length">The number of validated bytes.</param>
     /// <returns>A new string containing the complete run.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static string WidenAscii(ref byte first, int length)
     {
+        if (length <= 1)
+            return length == 0 ? string.Empty : char.ToString((char)first);
         string text = FastString.Allocate(length);
         ref ushort output = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in text.GetPinnableReference()));
-        if (length < 8)
+        // Overlap the last group where necessary. Both loads and stores
+        // stay inside the exact string even when its length is not aligned.
+        if (length >= 16)
         {
-            var pair = Vector128.Create(Unsafe.ReadUnaligned<uint>(ref first),
-                Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref first, length - 4)), 0u, 0u);
-            var chars = Vector128.WidenLower(pair.AsByte());
+            int last = length - 16;
+            int start = 0;
+            while (true)
+            {
+                var block = Vector128.LoadUnsafe(ref first, (nuint)start);
+                Vector128.WidenLower(block).StoreUnsafe(ref output, (nuint)start);
+                Vector128.WidenUpper(block).StoreUnsafe(ref output, (nuint)start + 8);
+                if (start == last)
+                    break;
+                start = Math.Min(start + 16, last);
+            }
+        }
+        else if (length >= 8)
+        {
+            var head = Vector64.LoadUnsafe(ref first);
+            var tail = Vector64.LoadUnsafe(ref first, (nuint)(length - 8));
+            Vector128.WidenLower(head.ToVector128Unsafe()).StoreUnsafe(ref output);
+            Vector128.WidenLower(tail.ToVector128Unsafe()).StoreUnsafe(ref output, (nuint)(length - 8));
+        }
+        else if (length >= 4)
+        {
+            var pair = Vector64.Create(Unsafe.ReadUnaligned<uint>(ref first),
+                Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref first, length - 4)));
+            var chars = Vector128.WidenLower(pair.AsByte().ToVector128Unsafe());
             chars.GetLower().StoreUnsafe(ref output);
             chars.GetUpper().StoreUnsafe(ref output, (nuint)(length - 4));
-            return text;
         }
-        int index = 0;
-        while (index < length - 16)
+        else
         {
-            var block = Vector128.LoadUnsafe(ref first, (nuint)index);
-            Vector128.WidenLower(block).StoreUnsafe(ref output, (nuint)index);
-            Vector128.WidenUpper(block).StoreUnsafe(ref output, (nuint)index + 8);
-            index += 16;
+            output = first;
+            Unsafe.Add(ref output, 1) = Unsafe.Add(ref first, 1);
+            Unsafe.Add(ref output, length - 1) = Unsafe.Add(ref first, length - 1);
         }
-        // Cover the last 8..16 bytes with two bounded, possibly overlapping loads.
-        index = Math.Min(index, length - 8);
-        var ends = Vector128.Create(Vector64.LoadUnsafe(ref first, (nuint)index), Vector64.LoadUnsafe(ref first, (nuint)(length - 8)));
-        Vector128.WidenLower(ends).StoreUnsafe(ref output, (nuint)index);
-        Vector128.WidenUpper(ends).StoreUnsafe(ref output, (nuint)(length - 8));
         return text;
     }
 
