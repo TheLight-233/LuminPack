@@ -170,6 +170,7 @@ public ref partial struct LuminPackJsonReader
     /// <param name="negative">Whether the number starts with a minus.</param>
     /// <param name="value">The rounded result, or zero on overflow.</param>
     /// <returns>Whether the requested type can represent a finite result.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool TryDocumentReal<TUnit, T>(ReadOnlySpan<TUnit> token, bool negative, out T value)
         where TUnit : unmanaged where T : struct
     {

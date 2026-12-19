@@ -304,7 +304,17 @@ public readonly partial struct LuminJsonElement
         var doc = Document;
         if (doc.TryIndexedNumber(Index, out double cached))
             return cached;
-        return TryReadNumber(doc, Index, out double value) ? value : Number<double>();
+        return ReadDouble(doc, Index);
+    }
+
+    /// <summary>Converts a non-indexed token and preserves the scalar reader's error behavior.</summary>
+    /// <param name="doc">The owning document.</param>
+    /// <param name="index">The token row.</param>
+    /// <returns>The finite double.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static double ReadDouble(LuminJsonDocument doc, int index)
+    {
+        return TryReadNumber(doc, index, out double value) ? value : new LuminJsonElement(doc, index).Number<double>();
     }
 
     /// <summary>Reads the original decimal token without passing through double precision.</summary>
