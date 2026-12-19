@@ -104,6 +104,16 @@ python benchmarks/LuminPack.MatrixBenchmark/chart.py .tmp/benchmark-artifacts/be
 
 `make-charts.py` draws one host and one JIT job; it requires `--job` when a report contains several and never merges their rows. `chart.py` needs a timed matrix artifact (validation-only runs have no samples). Update the machine table in both README editions with the run.
 
+### JSON DOM comparison
+
+The [DOM probe](tools/LuminPack.JsonDomProbe) compares LuminPack with `System.Text.Json` in the same process. Run from the repository root with the .NET 11 SDK.
+
+```shell
+dotnet run --project tools/LuminPack.JsonDomProbe -c Release -- --samples 15 --ms 100
+```
+
+Use `--cases small,rows,ints,decimals,wide,escaped` to select inputs. Both readers borrow the same UTF-8 memory or receive the same string. The probe sets a depth limit of 1024, verifies results, discards three warm-up pairs, then alternates execution order. It reports median time, managed bytes per operation and the median and quartiles of paired LuminPack / System.Text.Json time ratios. The wide-object fixture measures the first lookup including parsing separately from repeated lookups. Editing includes parsing and producing the new string. Writing uses reusable UTF-8 destinations and checks byte equality. Keep local results out of published charts.
+
 ### Native yyjson comparison
 
 The [JSON probe](tools/LuminPack.JsonPerformanceProbe) runs [yyjson 0.13.0](https://github.com/ibireme/yyjson/tree/0.13.0) in a standalone C process. Fetch its source from the repository root, then build for your platform.

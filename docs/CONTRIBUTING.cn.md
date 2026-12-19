@@ -104,6 +104,16 @@ python benchmarks/LuminPack.MatrixBenchmark/chart.py .tmp/benchmark-artifacts/be
 
 `make-charts.py` 只画一台主机、一个 JIT 任务；报告含多个任务时必须用 `--job` 选择，不会合并不同任务的数据。`chart.py` 需要计时过的矩阵产物（只做校验的运行没有样本）。同时更新两个 README 版本中的测试环境表。
 
+### JSON DOM 对比
+
+[DOM 性能探针](../tools/LuminPack.JsonDomProbe)在同一进程内对比 LuminPack 和 `System.Text.Json`。使用 .NET 11 SDK 在仓库根目录运行。
+
+```shell
+dotnet run --project tools/LuminPack.JsonDomProbe -c Release -- --samples 15 --ms 100
+```
+
+使用 `--cases small,rows,ints,decimals,wide,escaped` 选择输入。两边借用同一份 UTF-8 内存或接收同一条字符串，深度上限均设为 1024。探针校验结果，丢弃三组预热数据，再交替运行两边。报告包括耗时中位数、每次操作的托管分配字节数，以及配对耗时比（LuminPack / System.Text.Json）的中位数和上下四分位数。宽对象将包含解析的首次查找与重复查找分开测量。编辑包含解析和生成新字符串。写出使用可复用的 UTF-8 缓冲区，并逐字节校验结果。本地结果不用于发布图表。
+
 ### 对比原生 yyjson
 
 [JSON 性能探针](../tools/LuminPack.JsonPerformanceProbe)通过独立的 C 进程运行 [yyjson 0.13.0](https://github.com/ibireme/yyjson/tree/0.13.0)。在仓库根目录获取源码，然后按平台构建。
