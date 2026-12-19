@@ -270,6 +270,64 @@ public class JsonFusedStringScannerTest
         }
     }
 
+    /// <summary>Checks all four-byte scalars, mixed sequence widths, input alignment and private buffer edges.</summary>
+    [Fact]
+    public void FreshUtf8DecodesEverySupplementaryScalar()
+    {
+        var text = new StringBuilder();
+        for (int first = 0x10000; first < 0x110000; first += 128)
+        {
+            text.Clear();
+            for (int scalar = first; scalar < first + 128; scalar++)
+                text.Append(char.ConvertFromUtf32(scalar));
+            Check(text.ToString(), first >> 7 & 15);
+        }
+        const string mixed = "\U00010000\u0080a\u07ff\u0800\ud7ff\ue000\uffff\U0010ffff";
+        foreach (int width in new[] { 1, 3, 47, 49, 50, 51, 52, 53, 64, 128 })
+        for (int lane = 0; lane < 16; lane++)
+            Check(new string('p', lane) + string.Concat(Enumerable.Repeat(mixed, width)), lane);
+
+        static void Check(string expected, int padding)
+        {
+            byte[] data = Encoding.UTF8.GetBytes(" \"" + expected + "\"" + new string('x', padding));
+            data.AsSpan(data.Length - padding).Fill(0xff);
+            ReadOnlySpan<byte> input = data.AsSpan(1);
+            var reader = new LuminPackJsonReader(ref input, null!);
+            string value = null!;
+            reader.Read<TestStrictUtf8Length>(ref value);
+            Assert.Equal(expected, value);
+            Assert.Equal(input.Length - padding, reader.Position);
+        }
+    }
+
+    /// <summary>Checks each continuation boundary and the high nibble restrictions at the edges of blocks.</summary>
+    [Fact]
+    public void MixedUtf8RejectsBrokenSequencesAcrossLanes()
+    {
+        byte[][] broken =
+        [
+            [0x80], [0xc0, 0x80], [0xc1, 0xbf], [0xe0, 0x9f, 0xbf], [0xed, 0xa0, 0x80],
+            [0xf0, 0x8f, 0xbf, 0xbf], [0xf4, 0x90, 0x80, 0x80], [0xf5, 0x80, 0x80, 0x80],
+            [0xf0, 0x90, 0x7f, 0x80], [0xf0, 0x90, 0x80, 0xc0], [0xf0], [0xf0, 0x90], [0xf0, 0x90, 0x80]
+        ];
+        for (int lane = 0; lane < 32; lane++)
+        foreach (byte[] invalid in broken)
+        foreach (bool atQuote in new[] { true, false })
+        {
+            byte[] prefix = Encoding.UTF8.GetBytes("\"\U0001f389" + new string('a', lane));
+            byte[] tail = atQuote ? "\""u8.ToArray() : "\u4e2d\u00e9\U0001f600abcde\"           "u8.ToArray();
+            ReadOnlySpan<byte> input = [.. prefix, .. invalid, .. tail];
+            var reader = new LuminPackJsonReader(ref input, null!);
+            string value = null!;
+            FormatException? failure = null;
+            try { reader.Read<TestStrictUtf8Length>(ref value); }
+            catch (FormatException error) { failure = error; }
+            Assert.NotNull(failure);
+            Assert.Null(value);
+            Assert.Equal(1, reader.Position);
+        }
+    }
+
     /// <summary>Corrupts leading and continuation bytes in every lane, including the final partial group.</summary>
     [Fact]
     public void MalformedUtf8NeverPublishesAStringOrConsumesItsPayload()

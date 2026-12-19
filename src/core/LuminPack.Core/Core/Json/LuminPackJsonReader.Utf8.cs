@@ -166,6 +166,13 @@ public ref partial struct LuminPackJsonReader
             return literal;
         }
 #endif
+        if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian && source.Length >= 16 &&
+            Vector128.GreaterThanAny(Vector128.LoadUnsafe(ref MemoryMarshal.GetReference(source)), Vector128.Create((byte)0xdf)) &&
+            TryReadMixedArm64(source, out int taken) is { } mixed)
+        {
+            AdvanceFromPosition(start, taken);
+            return mixed;
+        }
         int special = FindUtf8StringSpecial(source, out bool ascii);
         if (special < 0)
             LuminPackExceptionHelper.ThrowFormatException("Unterminated JSON string");
