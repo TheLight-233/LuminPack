@@ -679,7 +679,7 @@ public ref partial struct LuminPackJsonReader
                 i += 16;
             }
         }
-        if (BitConverter.IsLittleEndian)
+        if (IntPtr.Size == 8 && BitConverter.IsLittleEndian)
         {
             const ulong High = 0x8080808080808080UL;
             const ulong Ones = 0x0101010101010101UL;
