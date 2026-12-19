@@ -70,9 +70,9 @@ public class JsonFusedCollectionTest
         static void CheckProperties<TValue>(Dictionary<string, TValue> value, string json, Func<TValue, string> item)
             => Assert.Equal("{" + string.Join(",", value.Select(pair => Text(pair.Key) + ":" + item(pair.Value))) + "}", json);
 
-        // <summary>Compares fused output with pair arrays built from single-value token writes.</summary>
+        // <summary>Compares fused output with objects built from single-value token writes.</summary>
         static void Check<TKey, TValue>(Dictionary<TKey, TValue> value, string json, Func<TKey, string> key, Func<TValue, string> item) where TKey : notnull
-            => Assert.Equal("[" + string.Join(",", value.Select(pair => "[" + key(pair.Key) + "," + item(pair.Value) + "]")) + "]", json);
+            => Assert.Equal("{" + string.Join(",", value.Select(pair => Text(key(pair.Key)) + ":" + item(pair.Value))) + "}", json);
 
         // <summary>Writes one string through the unfused enumerable path and removes its array brackets.</summary>
         static string Text(string? value)

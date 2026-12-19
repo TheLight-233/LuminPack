@@ -48,7 +48,7 @@ internal static partial class PortableGenerateCommand
             "string" => "Text",
             "contract" => Symbol(contracts[PortableManifest.Normalize((string)w["type"]!)]),
             "sequence" => "Slice_" + Shape(Child(w, "element")),
-            _ => "Dict_" + Shape(Child(w, "key")) + "_" + Shape(Child(w, "value"))
+            _ => (w["key"]?["enumType"] == null ? "Dict_" : "EnumDict_") + Shape(Child(w, "key")) + "_" + Shape(Child(w, "value"))
         };
         string Function(string prefix, JsonObject w) => prefix + (Kind(w) == "contract" ? "" : rootName + "_") + Shape(w);
         bool Supported(JsonObject w)
@@ -129,7 +129,8 @@ internal static partial class PortableGenerateCommand
                     Line($"return r.{name}({(!json && kind == "string" ? profile.ToString() : "")})");
                 else
                 {
-                    bool dict = kind == "dictionary", obj = dict && Kind(Child(w, "key")) == "string";
+                    bool dict = kind == "dictionary", textKey = dict && Kind(Child(w, "key")) == "string";
+                    bool obj = dict && w["key"]?["enumType"] == null && (textKey || json);
                     string open = obj ? "{" : "[", close = obj ? "}" : "]";
                     if (json)
                     {
@@ -164,8 +165,14 @@ internal static partial class PortableGenerateCommand
                             Line("luminpack.DocumentDepth(d-1); r.Expect('[')");
                         if (json && !obj)
                             Line("r.RequireKey()");
-                        Line($"key:={Function(read, k)}(r,d-{(json ? 1 : 0)})");
-                        if (obj)
+                        if (json && obj && !textKey)
+                        {
+                            int bits = scalarTypes[(string)k["type"]!].Width * 8;
+                            Line($"var key {Type(k)};if pairs {{r.RequireKey();key={Function(read, k)}(r,d-1)}}else{{key={Type(k)}(r.IntegerKey({bits}))}}");
+                        }
+                        else
+                            Line($"key:={Function(read, k)}(r,d-{(json ? 1 : 0)})");
+                        if (textKey)
                             Line("if !key.Present {luminpack.DocumentError(\"null dictionary key\")}");
                         if (json && obj)
                             Line("if pairs {r.Expect(',')}else{r.Expect(':')}");
@@ -198,7 +205,8 @@ internal static partial class PortableGenerateCommand
                     Line($"w.{name}(v{(!json && kind == "string" ? "," + profile : "")})");
                 else
                 {
-                    bool dict = kind == "dictionary", obj = dict && Kind(Child(w, "key")) == "string";
+                    bool dict = kind == "dictionary", textKey = dict && Kind(Child(w, "key")) == "string";
+                    bool obj = dict && w["key"]?["enumType"] == null && (textKey || json);
                     if (!json && dict)
                         Line($"seen:=make(map[{(obj ? "string" : Type(Child(w, "key")))}]struct{{}},len(v))");
                     if (json)
@@ -208,13 +216,17 @@ internal static partial class PortableGenerateCommand
                     Line(json ? "for i,x:=range v {if i>0 {w.Raw(\",\")}" : "for _,x:=range v {");
                     if (dict)
                     {
-                        if (obj)
+                        if (textKey)
                             Line("if !x.Key.Present {luminpack.DocumentError(\"null dictionary key\")}");
                         if (!json)
                             Line($"identity:={(obj ? "x.Key.Identity()" : "x.Key")};if _,dup:=seen[identity];dup{{luminpack.DocumentError(\"duplicate dictionary key\")}};seen[identity]=struct{{}}{{}}");
                         if (json && !obj)
                             Line("luminpack.DocumentDepth(d-1);w.Raw(\"[\")");
+                        if (json && obj && !textKey)
+                            Line("""w.Raw(`"`)""");
                         Line($"{Function(write, Child(w, "key"))}(w,x.Key,d-{(json ? 1 : 0)})");
+                        if (json && obj && !textKey)
+                            Line("""w.Raw(`"`)""");
                         if (json)
                             Line($"w.Raw(\"{(obj ? ":" : ",")}\")");
                         Line($"{Function(write, Child(w, "value"))}(w,x.Value,d-{(json ? (obj ? 1 : 2) : 0)})");

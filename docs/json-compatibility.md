@@ -2,6 +2,8 @@
 
 [Chinese](json-compatibility.cn.md)
 
+A `Dictionary<int, int>` with key `42` and value `7` already writes `{"42":7}` in [native JSON](formats.md#json). Check that the receiving library converts property names to the declared key type. If it requires strings, use a string-keyed DTO and validate keys when mapping back.
+
 Use a public DTO when an API or client expects its own JSON shape. Map the application model to the DTO on write and back on read. The selected JSON library reads and writes the DTO. All LuminPack runtimes can still exchange LuminPack documents through the [exported contract workflow](portable-runtime.md).
 
 | Runtime | JSON library | Entry point |

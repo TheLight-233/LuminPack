@@ -2,6 +2,8 @@
 
 [English](json-compatibility.md)
 
+键为 `42`、值为 `7` 的 `Dictionary<int, int>` 在[原生 JSON](formats.cn.md#json) 中直接写成 `{"42":7}`。接收端还需能把属性名转为声明的键类型。如果接收库只支持字符串键，可使用字符串键 DTO，映射回业务模型时校验键。
+
 如果 API 或客户端要求特定的 JSON 结构，就定义一个对外 DTO。写入时把业务模型映射成 DTO，读取时映射回模型，由所选 JSON 库负责读写 DTO。各语言的 LuminPack 运行时仍可以通过[导出契约](portable-runtime.cn.md)交换 LuminPack 文档。
 
 | 运行时 | JSON 库 | 接入方式 |

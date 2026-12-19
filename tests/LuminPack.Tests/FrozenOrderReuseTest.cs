@@ -103,7 +103,7 @@ public sealed class FrozenOrderReuseTest
         Assert.Equal(70, prior.Count);
     }
 
-    /// <summary>Checks pair arrays with omitted values and distinct external destinations.</summary>
+    /// <summary>Checks integer properties and pair arrays with omitted values against distinct external destinations.</summary>
     [Fact]
     public void JsonPairsKeepMissingValuesAndRespectExternalResults()
     {
@@ -118,8 +118,14 @@ public sealed class FrozenOrderReuseTest
         LuminPackSerializer.DeserializeJson(json, ref result);
         Assert.NotSame(external, result);
         Assert.NotSame(prior, result);
-        string missing = json.Replace("[72,\"v72\"]", "[72]", StringComparison.Ordinal);
-        Assert.NotEqual(json, missing);
+        string changed = json.Replace("\"72\":\"v72\"", "\"72\":null", StringComparison.Ordinal);
+        Assert.NotEqual(json, changed);
+        LuminPackSerializer.DeserializeJson(changed, ref result);
+        Assert.Null(result[72]);
+        LuminPackSerializer.DeserializeJson(json, ref result);
+        Assert.Equal("v72", result[72]);
+        string missing = "[" + string.Join(",", input.Select(pair =>
+            pair.Key == 72 ? "[72]" : $"[{pair.Key},\"{pair.Value}\"]")) + "]";
         LuminPackSerializer.DeserializeJson(missing, ref result);
         Assert.Null(result[72]);
         Assert.Equal("v72", prior[72]);

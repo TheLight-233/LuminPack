@@ -89,13 +89,15 @@ The default text encoding is UTF-16; select UTF-8 with `[LuminPackOption(StringE
 | Multidimensional arrays | `{"Lengths":[2,2],"LowerBounds":[0,0],"Values":[1,2,3,4]}` |
 | `KeyValuePair<K,V>` | `[key, value]` |
 | String-keyed framework dictionaries | `{"one":1,"two":2}`. Readers also accept `[["one",1],["two",2]]`. |
+| Dictionaries keyed by `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long` or `ulong` | `{"5":true,"-7":false}`. An empty map is `{}`. |
 | Dictionaries with other key types | `[[key1, value1], [key2, value2]]` |
 | `Tuple`, `ValueTuple` | array of members in order |
 | `Lazy<T>` | `{"Value": value}`; a `null` instance is `null` |
 | Class or interface Union | `{"$type": hash, "$value": {...}}` for a generated case. Registered cases use numeric tags. See [polymorphism](polymorphism.md#json). |
 | Reference tracking | `$id` on the first occurrence, `{"$ref": id}` afterwards |
 
-- A map's property names use the JSON string escaping rules, and duplicate keys follow its insertion or replacement behavior. An interface or read-only wrapper whose underlying map cannot be identified can still emit pairs, preserving keys such as `null` from a custom implementation. Priority queues and lists of key/value pairs keep pair framing.
+- Integer property names use decimal ASCII digits and an optional minus for negative keys. The reader checks the declared range and rejects aliases such as `+1`, `01` and `-0`. Pair arrays are also accepted. A string key such as `"01"` stays a string.
+- A map's property names use the JSON string escaping rules, and duplicate keys follow its insertion or replacement behavior. A string-keyed interface or read-only wrapper whose underlying map cannot be identified can still emit pairs, preserving keys such as `null` from a custom implementation. Priority queues and lists of key/value pairs keep pair framing.
 - Unknown properties are skipped; missing members keep their default value. Property order does not matter.
 - `NaN` and infinities are not valid JSON numbers: writing them throws, and out-of-range numbers such as `1e999` are rejected on read.
 - Reading enforces `MaxJsonDepth` (1024 by default). Enable `ValidateJsonSyntax` for JSON from outside sources.

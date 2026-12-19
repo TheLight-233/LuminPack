@@ -256,6 +256,8 @@ internal static partial class WireFixtures
         Put(directory, "dictionary", new Dictionary<string, int> { ["one"] = 1, ["\u4E2D\u6587"] = 2 });
 #if LUMINPACK_NEXT_WIRE
         File.WriteAllBytes(Path.Combine(directory, "dictionary-string.json"), JsonDictionaryBytes());
+        File.WriteAllText(Path.Combine(directory, "dictionary-integer.json"),
+            LuminPackSerializer.SerializeJson(new Dictionary<int, bool> { [5] = true, [-7] = false }));
         File.WriteAllText(Path.Combine(directory, "references.json"), ReferenceJson());
         File.WriteAllText(Path.Combine(directory, "union-hash.json"), LuminPackSerializer.SerializeJson<Choice>(new Selected { Value = 123 }));
         WriteBagFixtures(directory);
@@ -404,6 +406,9 @@ internal static partial class WireFixtures
     /// <param name="directory">The fixture directory.</param>
     private static void VerifyJsonDictionary(string directory)
     {
+        var numbers = LuminPackSerializer.DeserializeJson<Dictionary<int, bool>, LuminPackUtf8LengthOptions>(
+            File.ReadAllBytes(Path.Combine(directory, "dictionary-integer.json")));
+        Check(numbers.Count == 2 && numbers[5] && !numbers[-7], "dictionary-integer.json");
         foreach (string name in new[] { "dictionary-string.json", "dictionary-string-pairs.json" })
         {
             Dictionary<string, int> map = null!;

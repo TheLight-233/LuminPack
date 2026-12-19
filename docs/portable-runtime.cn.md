@@ -4,6 +4,8 @@
 
 LuminPack 的各个运行时共用一份二进制和 JSON 契约。在 C# 中定义模型，导出编译器生成的契约，再为各个应用生成所需的绑定。导出文件记录成员顺序、配置、JSON 名称、Union 分支、Version 描述符、输入限制和物理布局。模型发生变化后重新生成绑定。
 
+对于 `Dictionary<int, bool>`，各端都写出 `{"5":true,"-7":false}` 这样的对象。强类型读取器根据导出的类型还原整数键，通用 JSON 工具看到的是字符串。64 位键应保留为文本，直接转换为能精确表示它的整数类型。支持的键类型见 [JSON 格式](formats.cn.md#json)。
+
 如果 API 需要自定义 JSON 结构，见 [JSON 兼容指南](json-compatibility.cn.md)，把业务模型映射为对外 DTO。
 
 | 运行时 | 指南 |

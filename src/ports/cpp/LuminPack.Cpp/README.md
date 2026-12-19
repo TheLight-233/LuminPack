@@ -136,7 +136,7 @@ auto written = luminpack::write_json_document<Numbers, luminpack::json_encoding:
 
 Use `json_record_member` to bind a DTO field to its C# property name and any former names, and `json_record_codec` to compose the object. Use `json_record_body` for a non-null value or Union case payload. `json_union_codec` uses the emitted `$type` hash and `$value` envelope. `json_custom_codec` binds application-owned JSON functions.
 
-The reader validates JSON grammar and the document boundary. Set `json_read_options::max_depth` to limit nested objects and arrays. The default is 1024. String-key dictionaries write object properties and accept either properties or pairs on read. Other dictionaries use arrays of key/value pairs.
+The reader validates JSON grammar and the document boundary. Set `json_read_options::max_depth` to limit nested objects and arrays. The default is 1024. Dictionaries with string keys or fixed-width integer keys through 64 bits write object properties and accept either properties or pairs on read. Other dictionaries use arrays of key/value pairs.
 
 JSON readers scan complete literal runs before decoding escapes or non-ASCII UTF-8. The UTF-16 writer uses the same bounded scan for long literal runs. On x64 the scan selects AVX-512BW, AVX2, or SSE2 under the existing SIMD cap. ARM64 uses NEON when SIMD is enabled. Each scan finishes with a scalar tail. The UTF-8 writer also uses the C# short ASCII path for 4–16 code units with SSE2 or NEON and 17–32 with AVX2. It validates the whole span for JSON escapes before committing the narrowed bytes.
 

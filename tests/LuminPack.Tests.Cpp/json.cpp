@@ -98,9 +98,16 @@ void dotnet_fixtures(const std::filesystem::path& directory)
     require(std::ranges::equal(json.written(), bytes(std::string_view(mapping))),
         "Write the .NET string dictionary JSON fixture.");
 
-    const auto numeric_map = read_json_document<numeric_dictionary, utf8>(bytes("[[5,true],[-7,false]]"));
+    const auto numbers = fixture(directory, "dictionary-integer.json");
+    const auto numeric_map = read_json_document<numeric_dictionary, utf8>(bytes(std::string_view(numbers)));
     require(numeric_map && numeric_map->size() == 2 && numeric_map->at(5) && !numeric_map->at(-7),
-        "Read non-string dictionary pairs.");
+        "Read .NET integer dictionary properties.");
+    basic_json_writer<utf8> numeric_output(output);
+    const std::array<std::pair<std::int32_t, bool>, 2> integers{{{5, true}, {-7, false}}};
+    numeric_dictionary::write_entries(numeric_output, integers);
+    require(std::ranges::equal(numeric_output.written(), bytes(std::string_view(numbers))), "Write .NET integer keys.");
+    for (const auto invalid : {R"({"01":true})", R"({"-0":true})", R"({"2147483648":true})"})
+        malformed([&] { (void)read_json_document<numeric_dictionary, utf8>(bytes(std::string_view(invalid))); }, "Invalid integer key.");
     const auto replacement = read_json_document<dictionary, utf8>(bytes("{\"one\":1,\"one\":2}"));
     require(replacement && replacement->at(u"one") == 2, ".NET JSON map replacement behavior.");
 

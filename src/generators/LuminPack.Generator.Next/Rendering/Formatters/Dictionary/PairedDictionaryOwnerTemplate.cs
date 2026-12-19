@@ -887,7 +887,7 @@ internal static class PairedDictionaryOwnerTemplate
             FormatterElementEmitter.CollectionMinimum(fact.Contract.Arguments[1]) : (key != "string" ? memory + ".SizeOf<" + key + ">()" : "1") + " + " +
             (value != "string" && fact.Element == null && !fact.ForwardedValue ? memory + ".SizeOf<" + value + ">()" : "1");
         const string generic = "    where TLuminProfile : struct, ";
-        bool propertyKeys = key == "string" && fact.Family.IsMap;
+        bool propertyKeys = fact.Family.IsMap && DictionaryJsonPropertyReader.Supports(key);
         var context = new PairedDictionaryContext(w, dictionary, key, value, memory, extension, spec.Source, spec.KeyMember, spec.ValueMember,
             fact.Element, fact.ForwardedValue, fact.Contract, set, nativeEntries, checkedUnion);
         bool optimizeTreeWrite = context.OptimizeBinaryTraversal &&
@@ -1085,16 +1085,16 @@ internal static class PairedDictionaryOwnerTemplate
                     w.Close();
                     w.Blank();
                     bool readOnlyWrapper = dictionary.StartsWith("global::System.Collections.ObjectModel.ReadOnlyDictionary<", StringComparison.Ordinal);
-                    bool properties = propertyKeys && (!readOnlyWrapper || context.Supports("ReadOnlyTypedDictionaryStorage"));
+                    bool properties = propertyKeys && (key != "string" || !readOnlyWrapper || context.Supports("ReadOnlyTypedDictionaryStorage"));
                     // An arbitrary interface implementation or wrapper can enumerate a null key, which requires pair framing.
-                    if (properties && fact.Family.ForwardsToDictionary)
+                    if (properties && key == "string" && fact.Family.ForwardsToDictionary)
                     {
                         string known = readOnlyWrapper
                             ? "global::LuminPack.Code.LuminPackCollectionAccess.GetReadOnlyDictionaryStorage(value) is not null"
                             : "value.GetType() == typeof(global::System.Collections.Generic.Dictionary<string, " + value + ">)";
                         EmitUnknownMap(known);
                     }
-                    else if (properties && dictionary.StartsWith("global::System.Collections.Immutable.IImmutableDictionary<", StringComparison.Ordinal))
+                    else if (properties && key == "string" && dictionary.StartsWith("global::System.Collections.Immutable.IImmutableDictionary<", StringComparison.Ordinal))
                     {
                         EmitUnknownMap("value is global::System.Collections.Immutable.ImmutableDictionary<string, " + value +
                             "> || value is global::System.Collections.Immutable.ImmutableSortedDictionary<string, " + value + ">");
@@ -1102,7 +1102,7 @@ internal static class PairedDictionaryOwnerTemplate
                     w.Line(properties ? "writer.WriteObjectStart<TLuminProfile>();" : "writer.WriteArrayStart<TLuminProfile>();");
                     var pairWriter = new DictionaryJsonPairWriter(w, keyOwner, valueOwner, key, value,
                         context.Supports("JsonIntegerPair") && context.RawPairs, utf8Only: context.Supports("PriorityQueueTraversal"),
-                        capturedPair: spec.CapturesJsonPairs, stringProperties: properties);
+                        capturedPair: spec.CapturesJsonPairs, properties: properties);
                     bool hashTree = EmitTree("ImmutableDictionary", "CopyImmutableHashTree");
                     bool sortedTree = EmitTree("ImmutableSortedDictionary", "CopyImmutableSortedTree");
                     if ((hashTree || sortedTree) && !dictionary.StartsWith("global::System.Collections.Immutable.IImmutableDictionary<", StringComparison.Ordinal))
@@ -1299,7 +1299,7 @@ internal static class PairedDictionaryOwnerTemplate
                             context.Supports("SortedListTraversal") ? dictionary : null,
                             context.Supports("ConcurrentTraversal") ? (dictionary, context.Source) : null,
                             boundedSnapshot: spec.BoundedJsonSnapshot,
-                            stringProperties: propertyKeys,
+                            properties: propertyKeys,
                             stagedConcurrent: context.Supports("StagedStringPublication"),
                             matchScalars: context.UsesRawOrStringEntries && context.Supports("ConcurrentDictionaryKeyRefill"),
                             sortedTree: context.Supports("RetainSortedNodes") ? dictionary : null,
@@ -1321,7 +1321,7 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Line("static void ReadExistingDictionary(ref " + jsonReader + " reader, " + concrete + " value)");
                         w.Open();
                         DictionaryJsonReuseEmitter.Emit(w, key, value, keyOwner, valueOwner, "value[key] = itemValue;", jsonReader,
-                            stringProperties: propertyKeys, stableKeys: key == "string" && context.Supports("JsonStableKeys"),
+                            properties: propertyKeys, stableKeys: key == "string" && context.Supports("JsonStableKeys"),
                             orderedPairs: context.UsesRawOrStringEntries && context.Supports("JsonPositionalPairs"));
                         w.Close();
                         w.Blank();
@@ -1362,7 +1362,7 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Open();
                         DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, value, jsonReader, store,
                             ordered ? FrozenOrderEmitter.Seed("Keys") : null, seedValue, match,
-                            compact: !ordered && context.Supports("JsonCompactProperties"));
+                            compact: !ordered && context.Supports("JsonCompactProperties"), keyType: key);
                         w.Close();
                         w.Line("else");
                         w.Open();

@@ -20,6 +20,7 @@ public final class FastPathChecks {
         checkScalarBlock();
         checkScalarRoot();
         checkOrderedJson();
+        checkIntegerKeys();
         checkFloatingJson();
     }
 
@@ -161,6 +162,29 @@ public final class FastPathChecks {
                 throw new AssertionError("Accepted invalid ordered JSON");
             } catch (IllegalArgumentException | ArithmeticException expectedFailure) {
                 // The ordered path and its fallback must enforce the same syntax, width and shape limits.
+            }
+        }
+    }
+
+    private static void checkIntegerKeys() {
+        var codec = LuminPack.fromManifest("""
+            {"version":1,"root":"Shape","contracts":[{"id":"Shape","type":"Shape","kind":"Record",
+             "profile":{},"members":[{"name":"Map","profile":{},"wire":{"kind":"dictionary","key":{"kind":"scalar","type":"int"},
+             "value":{"kind":"scalar","type":"bool"}}}]}]}
+            """);
+        for (int encoding : new int[]{LuminPack.UTF8, LuminPack.UTF16}) {
+            var charset = encoding == LuminPack.UTF8 ? StandardCharsets.UTF_8 : StandardCharsets.UTF_16LE;
+            byte[] document = "{\"Map\":{\"5\":true,\"-7\":false}}".getBytes(charset);
+            Object model = codec.readJson(document, encoding);
+            require(model.equals(Map.of("Map", Map.of(5, true, -7, false))), "Typed integer keys");
+            require(Arrays.equals(document, codec.writeJson(model, encoding)), "Integer properties");
+            for (String key : List.of("+1", "01", "-0", "2147483648")) {
+                try {
+                    codec.readJson(("{\"Map\":{\"" + key + "\":true}}").getBytes(charset), encoding);
+                    throw new AssertionError("Accepted invalid integer key");
+                } catch (IllegalArgumentException | ArithmeticException expected) {
+                    // Both readers enforce the declared integer width and spelling.
+                }
             }
         }
     }

@@ -4,6 +4,8 @@
 
 LuminPack uses one contract for Binary and JSON across its runtimes. Define the model in C#, export its compiler-generated contract, and generate the bindings needed by each application. The export records member order, profiles, JSON names, Union cases, Version descriptors, input limits, and physical layouts. Regenerate the bindings when the model changes.
 
+For `Dictionary<int, bool>`, every binding writes an object such as `{"5":true,"-7":false}`. Typed readers recover integer keys using the exported type. Generic JSON tools see strings. Keep 64-bit names as text until converting directly to an exact integer type. See [JSON formats](formats.md#json) for the supported key types.
+
 When an API needs its own JSON shape, use the [JSON compatibility guide](json-compatibility.md) to map the model to a public DTO.
 
 | Runtime | Guide |

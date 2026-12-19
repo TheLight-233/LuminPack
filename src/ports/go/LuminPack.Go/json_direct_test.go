@@ -24,7 +24,7 @@ func TestDirectJSONMatchesStagedReader(t *testing.T) {
 		t.Fatal("test model did not select the direct reader")
 	}
 	staged.get("").jsonDirect = false
-	const ordered = "{\"Count\":-2147483648,\"Values\":[-2,0,2147483647],\"Scores\":[[-9,9223372036854775807]],\"Choice\":{\"$type\":12,\"$value\":{\"X\":1.25}}}"
+	const ordered = "{\"Count\":-2147483648,\"Values\":[-2,0,2147483647],\"Scores\":{\"-9\":9223372036854775807},\"Choice\":{\"$type\":12,\"$value\":{\"X\":1.25}}}"
 	inputs := []string{
 		ordered,
 		"{ \"Choice\" : {\"$value\" : {\"X\": 1.25}, \"$type\": 12}, \"Scores\": [[-9,9223372036854775807]], \"Values\": [-2, 0, 2147483647], \"Earl\\u0069er\" : -2147483648, \"Unknown\": [true]}",
@@ -64,6 +64,7 @@ func TestDirectJSONRejectsInvalidHeadsAndNumbers(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, malformed := range []string{
+		`{"Scores":{"01":2}}`, `{"Scores":{"-0":2}}`, `{"Scores":{"2147483648":2}}`,
 		"{\"Count\":01}", "{\"Count\":-2147483649}", "{\"Count\":1e2}", "{\"Count\":1.0}", "{\"Count\":2147483648}",
 		"{\"Count\":", "{\"Count\":0,\"Values\":[1,]}", "{\"Count\":0 \"Values\":[1]}", "{\"Count\":0,\"Values\":[1],}",
 		"{\"Choice\":{\"$type\":", "{\"Choice\":{\"$type\":12,\"$value\":{}}", "{\"Scores\":[[1,2,3]]}", "{}[]",

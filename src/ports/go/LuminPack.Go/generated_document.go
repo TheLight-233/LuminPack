@@ -133,6 +133,25 @@ func (r *DocumentJSONReader) RequireKey() {
 	}
 }
 func (r *DocumentJSONReader) Name() string { r.expect('"'); return r.text() }
+
+// IntegerKey decodes a byte, Int32 or Int64 property in a generated document.
+func (r *DocumentJSONReader) IntegerKey(bits int) int64 {
+	name := r.Name()
+	checkIntegerName(name)
+	if bits == 8 {
+		value, err := strconv.ParseUint(name, 10, bits)
+		if err != nil {
+			fail(r.pos, "invalid byte key")
+		}
+		return int64(value)
+	}
+	value, err := strconv.ParseInt(name, 10, bits)
+	if err != nil {
+		fail(r.pos, "invalid integer key")
+	}
+	return value
+}
+
 func (r *DocumentJSONReader) Text() Text {
 	if r.null() {
 		return Text{}

@@ -22,7 +22,7 @@ internal static partial class PortableGenerateCommand
             "scalar" => "S" + (string)w["type"]!,
             "string" => "Text",
             "sequence" => "List_" + Shape((JsonObject)w["element"]!),
-            _ => "Dict_" + Shape((JsonObject)w["key"]!) + "_" + Shape((JsonObject)w["value"]!)
+            _ => (w["key"]?["enumType"] == null ? "Dict_" : "EnumDict_") + Shape((JsonObject)w["key"]!) + "_" + Shape((JsonObject)w["value"]!)
         };
         bool Accept(JsonObject w)
         {
@@ -110,6 +110,12 @@ internal static partial class PortableGenerateCommand
                     // Only array-index property names can change order when a JSON object becomes a Map.
                     Line("    return numeric ? new Map(Object.entries(Object.fromEntries(fields))) : fields; }");
                 }
+                else if (wire["key"]?["enumType"] == null && k is "Sint" or "Slong" or "Sbyte")
+                {
+                    Line("  if (r.consume('{')) { const fields=new Map();");
+                    Line($"    if (!r.consume('}}')) {{ do {{ r.expect('\"'); if(r.consume('-0'))r.miss(); const key=gr{k}(r,d+1);r.expect('\"');if(!fields.has(key))r.count(fields.size);r.expect(':');fields.set(key,gr{v}(r,d+1)); }} while(r.consume(',')); r.expect('}}'); }}");
+                    Line("    return fields; }");
+                }
                 Line("  const entries=new Map(); let count=0; r.expect('['); if(r.consume(']')) return entries;");
                 Line($"  do {{ r.count(count++); r.depth(d+1); r.expect('['); const key=gr{k}(r,d+2); if(key===null) r.miss(); r.expect(','); entries.set(key,gr{v}(r,d+2)); r.expect(']'); }} while(r.consume(',')); r.expect(']'); return entries;");
             }
@@ -131,6 +137,8 @@ internal static partial class PortableGenerateCommand
                     Line("  const fields: Record<string,unknown>=Object.create(null);for(const [key,value] of entries){if(typeof key!=='string')out.invalid();fields[key]=value;}");
                     Line($"  out.token(123);for(const key of Object.keys(fields)){{if(!first)out.token(44);first=false;out.text(key);out.token(58);gw{v}(out,fields[key],d);}}out.token(125);");
                 }
+                else if (wire["key"]?["enumType"] == null && k is "Sint" or "Slong" or "Sbyte")
+                    Line($"  out.token(123);for(const [key,value] of entries){{if(!first)out.token(44);first=false;out.token(34);gw{k}(out,key,d+1);out.token(34);out.token(58);gw{v}(out,value,d+1);}}out.token(125);");
                 else
                     Line($"  out.token(91);for(const [key,value] of entries){{if(!first)out.token(44);first=false;out.token(91);gw{k}(out,key,d);out.token(44);gw{v}(out,value,d);out.token(93);}}out.token(93);");
             }

@@ -180,12 +180,27 @@ final class JsonDocument {
         return result;
     }
 
+    Object readPropertyKey(Schema.Wire wire, String name) {
+        if (wire.kind == STRING) return string(name);
+        int start = name.startsWith("-") ? 1 : 0;
+        if (name.length() > 20 || name.length() == start || name.length() > 1 && name.charAt(start) == '0')
+            throw fail("Invalid LuminPack JSON integer key");
+        for (int i = start; i < name.length(); i++)
+            if (name.charAt(i) < '0' || name.charAt(i) > '9') throw fail("Invalid LuminPack JSON integer key");
+        return scalar(wire.type, new BigInteger(name));
+    }
+
+    String writePropertyKey(Schema.Wire wire, Object key) {
+        if (key == null) throw fail("Null LuminPack JSON dictionary key");
+        return wire.kind == STRING ? string(key) : scalar(wire.type, key).toString();
+    }
+
     private Object readDictionary(Schema.Wire wire, Object value) {
         if (value == null) return null;
         var result = new LinkedHashMap<Object, Object>();
-        if (wire.key.kind == STRING && value instanceof Map<?, ?> object) {
+        if (wire.key.propertyKey() && value instanceof Map<?, ?> object) {
             checkCollection(object.size());
-            for (var item : object.entrySet()) result.put(string(item.getKey()), readWire(wire.value, item.getValue()));
+            for (var item : object.entrySet()) result.put(readPropertyKey(wire.key, (String) item.getKey()), readWire(wire.value, item.getValue()));
         } else {
             List<?> pairs = Schema.array(value);
             checkCollection(pairs.size());
@@ -204,11 +219,10 @@ final class JsonDocument {
         if (value == null) return null;
         Map<?, ?> map = object(value);
         checkCollection(map.size());
-        if (wire.key.kind == STRING) {
+        if (wire.key.propertyKey()) {
             var result = new LinkedHashMap<String, Object>(map.size());
             for (var entry : map.entrySet()) {
-                String key = string(entry.getKey());
-                if (key == null) throw fail("Null LuminPack JSON dictionary key");
+                String key = writePropertyKey(wire.key, entry.getKey());
                 result.put(key, writeWire(wire.value, entry.getValue()));
             }
             return result;

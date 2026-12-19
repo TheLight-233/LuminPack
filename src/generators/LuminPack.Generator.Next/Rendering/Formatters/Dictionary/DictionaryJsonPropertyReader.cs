@@ -2,9 +2,15 @@ using LuminPack.SourceGenerator.Next.Rendering.Emitters;
 
 namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 
-/// <summary>Emits the object form of a JSON dictionary with string keys.</summary>
+/// <summary>Emits the object form of a JSON dictionary with string or integral keys.</summary>
 internal static class DictionaryJsonPropertyReader
 {
+    /// <summary>Checks whether a key has a lossless JSON property representation.</summary>
+    /// <param name="key">The closed key or shared formatter placeholder.</param>
+    /// <returns>Whether to emit an object for a map with these keys.</returns>
+    internal static bool Supports(string key) => GenericFormatterReuse.Real(key) is
+        "string" or "byte" or "sbyte" or "short" or "ushort" or "int" or "uint" or "long" or "ulong";
+
     /// <summary>Consumes the opening delimiter and selects the first property or the empty object's terminator.</summary>
     /// <param name="w">The generated source writer.</param>
     internal static void SelectFirst(CodeWriter w)
@@ -25,10 +31,11 @@ internal static class DictionaryJsonPropertyReader
     /// <param name="beforeStore">An optional emitter preparing storage for the decoded entry.</param>
     /// <param name="firstPropertySelected">Whether the first property token has already been selected.</param>
     /// <param name="matchScalar">Whether a concurrent key lookup supplies both the key and scalar seed.</param>
+    /// <param name="keyType">The declared dictionary key or its shared placeholder.</param>
     /// <param name="compact">Whether a fresh key can be decoded together with the value head.</param>
     internal static void Emit(CodeWriter w, string keyOwner, string valueOwner, string valueType, string jsonReader,
         string store, string? seedKey = null, string? seedValue = null, System.Action<CodeWriter>? beforeStore = null,
-        bool firstPropertySelected = false, bool matchScalar = false, bool compact = false)
+        bool firstPropertySelected = false, bool matchScalar = false, bool compact = false, string keyType = "string")
     {
         const string exception = "global::LuminPack.Code.LuminPackExceptionHelper";
         string tokens = jsonReader + ".JsonTokenType.";
@@ -51,7 +58,20 @@ internal static class DictionaryJsonPropertyReader
         }
         w.Line("if (reader.CurrentTokenType != " + tokens + "String)");
         w.Indented(() => w.Line(exception + ".ThrowFormatException(\"Expected a JSON dictionary property name.\");"));
-        if (matchScalar)
+        if (keyType != "string")
+        {
+            string scalar = GenericFormatterReuse.Real(keyType);
+            w.Line("string name = reader.Read<string, TLuminProfile>();");
+            w.Line("if (!" + scalar + ".TryParse(name, global::System.Globalization.NumberStyles.AllowLeadingSign,");
+            w.Line("    global::System.Globalization.CultureInfo.InvariantCulture, out var number) ||");
+            w.Line("    name[0] == '+' || name[name.Length - 1] == '\\0' || (name.Length > 1 && name[0] == '0') ||");
+            w.Line("    (name[0] == '-' && name[1] == '0'))");
+            w.Indented(() => w.Line(exception + ".ThrowFormatException(\"Invalid integer dictionary key.\");"));
+            string decoded = scalar == keyType ? "number" :
+                w.A("Unsafe") + ".As<" + scalar + ", " + keyType + ">(ref number)";
+            w.Line(keyType + " key = " + decoded + ";");
+        }
+        else if (matchScalar)
             w.Line("string key = keyRefill.ReadJsonKey<TLuminProfile>(ref reader, out var previousValue);");
         else
         {

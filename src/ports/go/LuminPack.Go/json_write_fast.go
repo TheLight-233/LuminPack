@@ -72,7 +72,7 @@ func (s *Schema) jsonInteger(name string, value any) (bits uint64, signed bool, 
 	}
 }
 
-func (w *jsonWriter) integerPair(key, value *descriptor, entry Entry) bool {
+func (w *jsonWriter) integerPair(key, value *descriptor, entry Entry, property bool) bool {
 	if key.Kind != "scalar" || value.Kind != "scalar" {
 		return false
 	}
@@ -85,6 +85,11 @@ func (w *jsonWriter) integerPair(key, value *descriptor, entry Entry) bool {
 		return false
 	}
 	out := slices.Grow(w.data, 43)
+	if property {
+		out = appendJSONInteger(append(out, '"'), left, leftSigned, leftWidth)
+		w.data = appendJSONInteger(append(out, '"', ':'), right, rightSigned, rightWidth)
+		return true
+	}
 	out = appendJSONInteger(append(out, '['), left, leftSigned, leftWidth)
 	out = appendJSONInteger(append(out, ','), right, rightSigned, rightWidth)
 	w.data = append(out, ']')

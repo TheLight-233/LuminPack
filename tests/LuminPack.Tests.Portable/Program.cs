@@ -76,8 +76,8 @@ if (args[0] == "write")
 }
 else
 {
-    BenchmarkFixtures.Verify(Path.Combine(directory, "simple"), simple, "Map1");
-    BenchmarkFixtures.Verify(Path.Combine(directory, "serialize"), save, "SkillLevels");
+    BenchmarkFixtures.Verify(Path.Combine(directory, "simple"), simple);
+    BenchmarkFixtures.Verify(Path.Combine(directory, "serialize"), save);
 }
 
 Console.WriteLine(args[0] == "write" ? ".NET emitted both benchmark models." : ".NET verified both benchmark models.");
@@ -107,18 +107,17 @@ internal static class BenchmarkFixtures
     /// <typeparam name="T">The original benchmark model type.</typeparam>
     /// <param name="prefix">The common output pathname before the fixture route and format.</param>
     /// <param name="original">The model produced by its benchmark factory.</param>
-    /// <param name="pairs">The integer-key dictionary property whose order is unspecified.</param>
-    internal static void Verify<T>(string prefix, T original, string pairs)
+    internal static void Verify<T>(string prefix, T original)
     {
-        JsonNode expected = Canonical(original, pairs);
+        JsonNode expected = Canonical(original);
         for (int format = 0; format < Suffixes.Length; format++)
         {
-            Check(prefix + Suffixes[format], format, expected, pairs);
+            Check(prefix + Suffixes[format], format, expected);
             Check(prefix + ".from-" + ((format + Suffixes.Length - 1) % Suffixes.Length).ToString(System.Globalization.CultureInfo.InvariantCulture)
-                + Suffixes[format], format, expected, pairs);
+                + Suffixes[format], format, expected);
         }
 
-        void Check(string path, int format, JsonNode model, string unorderedPairs)
+        void Check(string path, int format, JsonNode model)
         {
             byte[] bytes = File.ReadAllBytes(path);
             T value = default!;
@@ -135,23 +134,19 @@ internal static class BenchmarkFixtures
                     break;
             }
 
-            if (!JsonNode.DeepEquals(model, Canonical(value, unorderedPairs)))
+            if (!JsonNode.DeepEquals(model, Canonical(value)))
                 throw new InvalidDataException("Portable output changed the benchmark model: " + path);
         }
     }
 
-    /// <summary>Sorts the one integer-key pair list without changing array or list order elsewhere.</summary>
+    /// <summary>Compares JSON objects independently of property order while preserving array order.</summary>
     /// <typeparam name="T">The original benchmark model type.</typeparam>
     /// <param name="value">The model to compare.</param>
-    /// <param name="pairs">The dictionary property to order by key.</param>
     /// <returns>The managed semantic comparison node.</returns>
-    private static JsonNode Canonical<T>(T value, string pairs)
+    private static JsonNode Canonical<T>(T value)
     {
         JsonNode node = JsonNode.Parse(LuminPackSerializer.SerializeJson(value))
             ?? throw new InvalidDataException("Missing benchmark object.");
-        if (node[pairs] is JsonArray unordered)
-            node[pairs] = new JsonArray(unordered.OrderBy(item => item![0]!.GetValue<int>())
-                .Select(item => item?.DeepClone()).ToArray());
         return node;
     }
 }

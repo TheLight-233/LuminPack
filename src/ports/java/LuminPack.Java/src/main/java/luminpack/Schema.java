@@ -248,6 +248,13 @@ final class Schema {
             family = metadata.get("family") instanceof String name ? normalize(name) : "";
         }
 
+        boolean propertyKey() {
+            return kind == STRING || kind == SCALAR && !metadata.containsKey("enumType") && switch (type) {
+                case "byte", "sbyte", "short", "ushort", "int", "uint", "long", "ulong" -> true;
+                default -> false;
+            };
+        }
+
         void resolve(Map<String, Contract> contracts) {
             if (kind == CONTRACT) {
                 contract = contracts.get(type);

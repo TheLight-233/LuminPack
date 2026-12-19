@@ -129,7 +129,7 @@ public class CollectionFastPathTest
         Assert.Equal("[3,2,1]", json);
     }
 
-    /// <summary>Checks that integer pair fusion preserves a sparse dictionary's enumeration order and native widths.</summary>
+    /// <summary>Checks that integer property framing preserves a sparse dictionary's enumeration order and native widths.</summary>
     [Fact]
     public void SparseDictionaryInterfaceKeepsLongPairWire()
     {
@@ -137,7 +137,7 @@ public class CollectionFastPathTest
         dictionary.Remove(12);
         IReadOnlyDictionary<int, long> source = dictionary;
         Assert.Equal(LuminPackSerializer.Serialize(dictionary), LuminPackSerializer.Serialize(source));
-        Assert.Equal("[[7,-9223372036854775808],[-1,9223372036854775807]]",
+        Assert.Equal("{\"7\":-9223372036854775808,\"-1\":9223372036854775807}",
             LuminPackSerializer.SerializeJson<IReadOnlyDictionary<int, long>, LuminPackUtf16LengthOptions>(source));
     }
 

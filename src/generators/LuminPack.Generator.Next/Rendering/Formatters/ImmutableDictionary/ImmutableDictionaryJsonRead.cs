@@ -14,7 +14,7 @@ internal static class ImmutableDictionaryJsonRead
     {
         const string ns = "global::System.Collections.Immutable.";
         bool sorted = c.Dictionary.StartsWith(ns + "ImmutableSortedDictionary<", System.StringComparison.Ordinal);
-        bool properties = c.Key == "string";
+        bool properties = DictionaryJsonPropertyReader.Supports(c.Key);
         if (!c.UsesRawOrStringEntries || !c.Supports(sorted ? "CopyImmutableSortedTree" : "CopyImmutableHashTree"))
             return;
 
@@ -30,7 +30,7 @@ internal static class ImmutableDictionaryJsonRead
         string token = reader + ".JsonTokenType.";
         w.Line("if (reader.CurrentTokenType == " + token + (properties ? "ObjectStart &&" : "ArrayStart &&"));
         w.Line("    " + reader + ".CanStageCollection<TLuminProfile>(includeTokens: true)" +
-            (sorted && properties ? " && " + culture + ".CurrentCulture.GetType() == typeof(" + culture + ")" : "") + ")");
+            (sorted && c.Key == "string" ? " && " + culture + ".CurrentCulture.GetType() == typeof(" + culture + ")" : "") + ")");
         w.Open();
         if (properties)
         {
@@ -57,11 +57,11 @@ internal static class ImmutableDictionaryJsonRead
         string? seedValue = c.Value == "string" ? "if (same && count < seeded) itemValue = pairs[count].Value;" : null;
         if (properties)
             DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, c.Value, reader, "count++;",
-                seedKey: "count < seeded ? pairs[count].Key : default!", seedValue: seedValue, beforeStore: Store, firstPropertySelected: true);
+                seedKey: "count < seeded ? pairs[count].Key : default!", seedValue: seedValue, beforeStore: Store, firstPropertySelected: true, keyType: c.Key);
         else
             DictionaryJsonArrayReader.Emit(w, keyOwner, valueOwner, c.Key, c.Value, reader, "count++;", seedValue, Store);
         w.Line("same &= count == seeded" + (properties ? "" : " && reader.CurrentTokenType == " + token + "ArrayEnd") + ";");
-        if (sorted && properties)
+        if (sorted && c.Key == "string")
             ImmutableDictionaryTextRead.VerifyOrder(w, comparer, "count");
         w.Line("if (same)");
         w.Open();

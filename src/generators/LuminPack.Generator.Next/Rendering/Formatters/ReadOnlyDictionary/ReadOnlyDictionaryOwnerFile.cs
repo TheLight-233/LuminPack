@@ -52,7 +52,7 @@ internal static class ReadOnlyDictionaryOwnerFile
     internal static void ReadJsonStrings(PairedDictionaryContext c, string keyOwner, string valueOwner, string reader)
     {
         var w = c.W;
-        bool properties = c.Key == "string";
+        bool properties = DictionaryJsonPropertyReader.Supports(c.Key);
         const string access = "global::LuminPack.Code.LuminPackCollectionAccess.";
         const string generic = "global::System.Collections.Generic.";
         w.Line("if (value is not null && reader.CurrentTokenType == " + reader + ".JsonTokenType." +
@@ -64,18 +64,24 @@ internal static class ReadOnlyDictionaryOwnerFile
         w.Line("var slots = previous.GetEnumerator();");
         w.Line("var result = new " + generic + "Dictionary<" + c.Key + ", " + c.Value + ">();");
         const string add = "result.Add(key!, itemValue);";
-        if (properties)
+        if (c.Key == "string")
             DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, c.Value, reader, add,
                 seedKey: "slots.MoveNext() ? slots.Current.Key : default!",
                 seedValue: c.Value == "string" ? "if (result.Count < previous.Count) itemValue = slots.Current.Value;" : null,
                 beforeStore: output => output.Line("if (result.Count == 0 && global::System.Object.ReferenceEquals(key, slots.Current.Key)) result.EnsureCapacity(previous.Count);"));
         else
         {
-            w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
-            DictionaryJsonArrayReader.Emit(w, keyOwner, valueOwner, c.Key, c.Value, reader, add,
-                seedValue: "if (slots.MoveNext()) itemValue = slots.Current.Value;",
-                beforeStore: output => output.Line("if (result.Count == 0 && " + generic + "EqualityComparer<" + c.Key +
-                    ">.Default.Equals(key, slots.Current.Key)) result.EnsureCapacity(previous.Count);"));
+            const string seed = "if (slots.MoveNext()) itemValue = slots.Current.Value;";
+            void Reserve(CodeWriter output) => output.Line("if (result.Count == 0 && " + generic + "EqualityComparer<" + c.Key +
+                ">.Default.Equals(key, slots.Current.Key)) result.EnsureCapacity(previous.Count);");
+            if (properties)
+                DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, c.Value, reader, add,
+                    seedValue: seed, beforeStore: Reserve, keyType: c.Key);
+            else
+            {
+                w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
+                DictionaryJsonArrayReader.Emit(w, keyOwner, valueOwner, c.Key, c.Value, reader, add, seed, Reserve);
+            }
         }
         w.Line("value = new " + c.Dictionary + "(result);");
         w.Line("return;");

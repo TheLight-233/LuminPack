@@ -1,5 +1,8 @@
 using System.Collections;
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
+using System.Collections.Immutable;
+using System.Collections.ObjectModel;
 using System.Text;
 using LuminPack;
 using LuminPack.Core;
@@ -10,10 +13,69 @@ using StrictUtf8 = LuminPack.Option.LuminPackOptions<LuminPack.Option.LuminPackU
 
 namespace LuminPackUnitTest;
 
-/// <summary>Checks object framing and compatibility for JSON string-keyed dictionaries.</summary>
+/// <summary>Checks object framing and compatibility for JSON dictionaries.</summary>
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class JsonDictionaryObjectTest
 {
+    /// <summary>Integer property names use the declared width in both encodings.</summary>
+    [Fact]
+    public void IntegerPropertiesKeepTheirWidthAndValueShape()
+    {
+        var map = new Dictionary<long, int[]?> { [long.MinValue] = [1, 2], [long.MaxValue] = null };
+        string json = LuminPackSerializer.SerializeJson(map);
+        Assert.Equal("""{"-9223372036854775808":[1,2],"9223372036854775807":null}""", json);
+        var copy = LuminPackSerializer.DeserializeJson<Dictionary<long, int[]?>, StrictUtf8>(Encoding.UTF8.GetBytes(json));
+        Assert.Equal(map[long.MinValue], copy[long.MinValue]);
+        Assert.Null(copy[long.MaxValue]);
+        var unsigned = new Dictionary<ulong, byte> { [ulong.MaxValue] = 8 };
+        Assert.Equal("""{"18446744073709551615":8}""", LuminPackSerializer.SerializeJson(unsigned));
+        LuminPackSerializer.DeserializeJson("""{"\u0031":3,"1":7}""", ref unsigned);
+        Assert.Equal((byte)7, Assert.Single(unsigned).Value);
+        Assert.Equal("{}", LuminPackSerializer.SerializeJson(new Dictionary<int, string>()));
+    }
+
+    /// <summary>Checks the property convention across the specialized map owners and integer widths.</summary>
+    [Fact]
+    public void IntegerPropertiesUseTheSameShapeAcrossOwners()
+    {
+        const string json = """{"7":9}""";
+        Assert.Equal(json, LuminPackSerializer.SerializeJson(
+            LuminPackSerializer.DeserializeJson<SortedList<byte, int>>(json)));
+        Assert.Equal(json, LuminPackSerializer.SerializeJson(
+            LuminPackSerializer.DeserializeJson<SortedDictionary<sbyte, int>>(json)));
+        Assert.Equal(json, LuminPackSerializer.SerializeJson(
+            LuminPackSerializer.DeserializeJson<ConcurrentDictionary<short, int>>(json)));
+        Assert.Equal(json, LuminPackSerializer.SerializeJson(
+            LuminPackSerializer.DeserializeJson<ReadOnlyDictionary<ushort, int>>(json)));
+        Assert.Equal(json, LuminPackSerializer.SerializeJson(
+            LuminPackSerializer.DeserializeJson<ImmutableSortedDictionary<int, int>>(json)));
+        Assert.Equal(json, LuminPackSerializer.SerializeJson(
+            LuminPackSerializer.DeserializeJson<ImmutableDictionary<uint, int>>(json)));
+        Assert.Equal(json, LuminPackSerializer.SerializeJson(
+            LuminPackSerializer.DeserializeJson<FrozenDictionary<long, int>>(json)));
+        IReadOnlyDictionary<ulong, int> view = new SortedList<ulong, int> { [7] = 9 };
+        Assert.Equal(json, LuminPackSerializer.SerializeJson(view));
+    }
+
+    /// <summary>Invalid property names cannot publish a partially decoded dictionary.</summary>
+    /// <param name="name">A noncanonical or out-of-range Int32.</param>
+    [Theory]
+    [InlineData("")]
+    [InlineData("+1")]
+    [InlineData("01")]
+    [InlineData("-0")]
+    [InlineData("1e2")]
+    [InlineData("1\\u0000")]
+    [InlineData("2147483648")]
+    [InlineData("-2147483649")]
+    public void InvalidIntegerPropertyKeepsDestination(string name)
+    {
+        var map = new Dictionary<int, int> { [7] = 42 };
+        string json = "{\"1\":2,\"" + name + "\":3}";
+        Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson(json, ref map));
+        Assert.Equal(42, Assert.Single(map).Value);
+    }
+
     /// <summary>Exercises fresh string keys through both the compact scanner and ordinary value formatters.</summary>
     [Fact]
     public void FreshPropertiesSelectTheValueAfterEachKey()

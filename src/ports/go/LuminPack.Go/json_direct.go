@@ -236,13 +236,13 @@ func (r *directJSONReader) sequence(element *descriptor, depth int) []any {
 
 func (r *directJSONReader) dictionary(d *descriptor, depth int) Dictionary {
 	result := make(Dictionary, 0)
-	if d.Key.Kind == "string" && r.scan.accept('{') {
+	if (d.Key.Kind == "string" || d.Key.integerProperty()) && r.scan.accept('{') {
 		if r.scan.accept('}') {
 			return result
 		}
 		for {
 			r.scan.expect('"')
-			key := r.scan.text()
+			key := r.fallback.property(d.Key, r.scan.text())
 			r.scan.expect(':')
 			result = append(result, Entry{key, r.shape(d.Value, depth)})
 			if !r.scan.accept(',') {

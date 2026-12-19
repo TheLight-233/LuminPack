@@ -92,7 +92,7 @@ interface StoragePlan {
 interface NullableModel { stride: number; presence: number; payload: number; read: FixedScalarRead; }
 
 type Wire = { rawCollection?: boolean; layout?: Storage } & (
-    | { kind: "scalar"; type: string }
+    | { kind: "scalar"; type: string; enumType?: string }
     | { kind: "string" }
     | { kind: "contract"; type: string }
     | { kind: "sequence"; element: Wire; family?: string; required?: boolean }
@@ -101,6 +101,18 @@ type Wire = { rawCollection?: boolean; layout?: Storage } & (
     | { kind: "nullable"; element: Wire; nullableEncoding?: number; nullableLayout?: Storage; nativeNullableElement?: boolean }
     | { kind: "pair" | "tuple"; elements: Wire[]; rawCompoundStorage?: Storage; raw?: boolean }
 );
+
+type IntegerKey = "byte" | "sbyte" | "short" | "ushort" | "int" | "uint" | "long" | "ulong";
+
+function integerProperty(wire: Wire): wire is { kind: "scalar"; type: IntegerKey } {
+    return wire.kind === "scalar" && !wire.enumType && /^(?:s?byte|u?short|u?int|u?long)$/.test(wire.type);
+}
+
+function readIntegerProperty(text: string, type: string, nativeBytes: number): number | bigint {
+    if (text.length > 20 || !/^(?:0|-?[1-9][0-9]*)$/.test(text))
+        throw new WireError("Invalid LuminPack JSON integer key.");
+    return readJsonNumericScalar(text, type, nativeBytes);
+}
 
 interface Member {
     name: string;
@@ -1417,6 +1429,18 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
             case "dictionary": {
                 if (input.consume("null")) return null;
                 input.depth(depth);
+                if (integerProperty(wire.key) && input.consume("{")) {
+                    const entries = new Map<number | bigint, unknown>();
+                    if (input.consume("}")) return entries;
+                    do {
+                        const key = readIntegerProperty(input.string(), wire.key.type, this.nativeBytes);
+                        if (entries.size >= maximum && !entries.has(key)) throw orderedJsonMiss;
+                        input.expect(":");
+                        entries.set(key, this.readOrderedJsonWire(wire.value, input, utf8, depth + 1));
+                    } while (input.consume(","));
+                    input.expect("}");
+                    return entries;
+                }
                 if (wire.key.kind === "string" && input.consume("{")) {
                     const values: Target = {};
                     let count = 0;
@@ -1487,7 +1511,7 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
                         this.checkDictionaryPairs(shape.key, pair[0], pairs);
                         this.checkDictionaryPairs(shape.value, pair[1], pairs);
                     }
-                } else if (shape.key.kind === "string") {
+                } else if (shape.key.kind === "string" || integerProperty(shape.key)) {
                     for (const item of Object.values(value)) this.checkDictionaryPairs(shape.value, item, pairs);
                 }
         }
@@ -1512,11 +1536,13 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
             case "dictionary": {
                 if (value === null) return null;
                 const dictionary = new Map<unknown, unknown>();
-                if (wire.key.kind === "string" && !Array.isArray(value)) {
+                if ((wire.key.kind === "string" || integerProperty(wire.key)) && !Array.isArray(value)) {
                     const object = jsonObject(value);
                     const keys = state.keyOrder?.get(object) ?? Object.keys(object);
                     if (keys.length > this.limits.maxCollection) throw new WireError("LuminPack JSON dictionary exceeds its limit.");
-                    for (const key of keys) dictionary.set(this.readJsonWire(wire.key, key, encoding, state),
+                    for (const key of keys) dictionary.set(wire.key.kind === "scalar"
+                        ? readIntegerProperty(key, wire.key.type, this.nativeBytes)
+                        : this.readJsonWire(wire.key, key, encoding, state),
                         this.readJsonWire(wire.value, object[key], encoding, state));
                 } else {
                     for (const item of jsonArray(value, this.limits.maxCollection)) {
@@ -1603,6 +1629,17 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
                 if (value === null) { parts.push("null"); return; }
                 if (!(value instanceof Map) || value.size > this.limits.maxCollection)
                     throw new WireError("Expected a LuminPack JSON dictionary Map.");
+                if (integerProperty(wire.key)) {
+                    parts.push("{");
+                    let first = true;
+                    for (const [key, item] of value) {
+                        parts.push(first ? '"' : ',"', writeJsonScalar(wire.key.type, key, this.nativeBytes), '":');
+                        first = false;
+                        this.writeJsonWire(wire.value, item, encoding, state, parts);
+                    }
+                    parts.push("}");
+                    return;
+                }
                 if (wire.key.kind === "string") {
                     if (this.trackedJson && wire.value.kind !== "scalar") {
                         parts.push("{");

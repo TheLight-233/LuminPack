@@ -846,10 +846,10 @@ internal static class DictionaryOwnerFile
                     w.Line("return;");
                     w.Close();
                     w.Blank();
-                    bool properties = key == "string";
+                    bool properties = DictionaryJsonPropertyReader.Supports(key);
                     w.Line(properties ? "writer.WriteObjectStart<TLuminProfile>();" : "writer.WriteArrayStart<TLuminProfile>();");
                     var pairWriter = new DictionaryJsonPairWriter(w, keyOwner, valueOwner, key, value,
-                        pair && contractModel?.Supports("JsonIntegerPair") == true, capturedPair: true, stringProperties: properties);
+                        pair && contractModel?.Supports("JsonIntegerPair") == true, capturedPair: true, properties: properties);
                     pairWriter.Begin();
                     w.Line("foreach (var item in value)");
                     w.Open();
@@ -914,7 +914,7 @@ internal static class DictionaryOwnerFile
                     w.Line("if (value is not null && value.GetType() != typeof(" + dictionary + "))");
                     w.Indented(() => w.Line("value = null;"));
                     DictionaryJsonReuseEmitter.Emit(w, key, value, keyOwner, valueOwner, "value[key] = itemValue;", jsonReader,
-                        stringProperties: key == "string",
+                        properties: DictionaryJsonPropertyReader.Supports(key),
                         orderedPairs: contractModel?.Supports("JsonPositionalPairs") == true,
                         stableKeys: key == "string" && contractModel?.Supports("JsonStableKeys") == true,
                         compactScalarLease: GenericIdentity.IsRaw(GenericFormatterReuse.Real(key)) &&
@@ -925,12 +925,12 @@ internal static class DictionaryOwnerFile
                     w.Line("else");
                     w.Indented(() => w.Line("value.Clear();"));
                     w.Blank();
-                    if (key == "string")
+                    if (DictionaryJsonPropertyReader.Supports(key))
                     {
                         w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ObjectStart)");
                         w.Open();
                         DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, value, jsonReader, "value[key] = itemValue;",
-                            compact: contractModel?.Supports("JsonCompactProperties") == true);
+                            compact: contractModel?.Supports("JsonCompactProperties") == true, keyType: key);
                         w.Line("return;");
                         w.Close();
                     }

@@ -229,6 +229,30 @@ func (r *jsonReader) contract(c *contract, value any) any {
 	return result
 }
 
+func (d *descriptor) integerProperty() bool {
+	if d.Kind == "scalar" && d.EnumType == "" {
+		switch d.Type {
+		case "byte", "sbyte", "short", "ushort", "int", "uint", "long", "ulong":
+			return true
+		}
+	}
+	return false
+}
+
+func checkIntegerName(name string) {
+	if name == "" || name[0] == '+' || len(name) > 1 && (name[0] == '0' || name[:2] == "-0") {
+		fail(-1, "invalid JSON integer key")
+	}
+}
+
+func (r *jsonReader) property(d *descriptor, name string) any {
+	if d.Kind == "string" {
+		return name
+	}
+	checkIntegerName(name)
+	return r.shape(d, json.Number(name))
+}
+
 func (r *jsonReader) shape(d *descriptor, value any) any {
 	if d == nil {
 		fail(-1, "missing portable JSON descriptor")
@@ -286,9 +310,9 @@ func (r *jsonReader) shape(d *descriptor, value any) any {
 		return out
 	case "dictionary":
 		result := make(Dictionary, 0)
-		if object, ok := value.(jsonObject); ok && d.Key.Kind == "string" {
+		if object, ok := value.(jsonObject); ok && (d.Key.Kind == "string" || d.Key.integerProperty()) {
 			for _, item := range object {
-				result = append(result, Entry{item.key, r.shape(d.Value, item.value)})
+				result = append(result, Entry{r.property(d.Key, item.key), r.shape(d.Value, item.value)})
 			}
 			return result
 		}
@@ -615,8 +639,9 @@ func (w *jsonWriter) shape(d *descriptor, value any) {
 		if !ok {
 			fail(-1, "expected Dictionary value")
 		}
-		strings := d.Key.Kind == "string"
-		if strings {
+		integer := d.Key.integerProperty()
+		properties := integer || d.Key.Kind == "string"
+		if properties {
 			w.byte('{')
 		} else {
 			w.byte('[')
@@ -628,11 +653,17 @@ func (w *jsonWriter) shape(d *descriptor, value any) {
 			if i > 0 {
 				w.byte(',')
 			}
-			if !strings && w.integerPair(d.Key, d.Value, item) {
+			if w.integerPair(d.Key, d.Value, item, integer) {
 				continue
 			}
-			if strings {
+			if properties {
+				if integer {
+					w.byte('"')
+				}
 				w.shape(d.Key, item.Key)
+				if integer {
+					w.byte('"')
+				}
 				w.byte(':')
 			} else {
 				w.byte('[')
@@ -640,11 +671,11 @@ func (w *jsonWriter) shape(d *descriptor, value any) {
 				w.byte(',')
 			}
 			w.shape(d.Value, item.Value)
-			if !strings {
+			if !properties {
 				w.byte(']')
 			}
 		}
-		if strings {
+		if properties {
 			w.byte('}')
 		} else {
 			w.byte(']')

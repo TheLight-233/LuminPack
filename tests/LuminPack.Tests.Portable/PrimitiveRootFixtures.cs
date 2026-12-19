@@ -29,8 +29,8 @@ internal static class PrimitiveRootFixtures
             foreach (var (name, json) in new[]
             {
                 ("scalar", "-2147483648"), ("float", "1.5"), ("bools", "[true,false,true]"),
-                ("nested", "[[-1,[1.25]]]"), ("empty", "[]"), ("null", "null"),
-                ("array", "[1,null,-7]"), ("list", "[1.5,null,-2.25]"), ("dict", "[[3,null]]"),
+                ("nested", "{\"-1\":[1.25]}"), ("empty", "[]"), ("null", "null"),
+                ("array", "[1,null,-7]"), ("list", "[1.5,null,-2.25]"), ("dict", "{\"3\":null}"),
                 ("derived", """{"Label":42,"$items":[11,22]}""")
             })
             {

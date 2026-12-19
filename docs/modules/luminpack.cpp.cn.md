@@ -136,7 +136,7 @@ auto written = luminpack::write_json_document<Numbers, luminpack::json_encoding:
 
 用 `json_record_member` 绑定 C# 属性名和旧名称，以 `json_record_codec` 组合 DTO。非空值或 Union case 的对象体使用 `json_record_body`。`json_union_codec` 使用 Next 发出的 `$type` 哈希和 `$value` 包装。`json_custom_codec` 绑定应用自己的 JSON 读写函数。
 
-Reader 校验 JSON 语法和文档边界。`json_read_options::max_depth` 限制对象和数组的嵌套深度，默认为 1024。字符串键字典写成 JSON 对象，读取时兼容对象和键值对数组。其他键类型的字典使用键值对数组。
+Reader 校验 JSON 语法和文档边界。`json_read_options::max_depth` 限制对象和数组的嵌套深度，默认为 1024。字符串键或 64 位以内的定宽整数键字典写成 JSON 对象，读取时兼容对象和键值对数组。其他键类型的字典使用键值对数组。
 
 JSON 读取器先扫描完整的普通文本段，再解码转义或非 ASCII UTF-8。UTF-16 写入器对较长的普通文本段使用同一个有界扫描。x64 按现有 SIMD 宽度上限选择 AVX-512BW、AVX2 或 SSE2。ARM64 启用 SIMD 时使用 NEON。每条路径均用标量处理尾部。UTF-8 写入器还沿用 C# 的短 ASCII 路径，SSE2 和 NEON 处理 4–16 个码元，AVX2 处理 17–32 个码元。它先校验整个范围内的 JSON 转义条件，再提交窄化后的字节。
 

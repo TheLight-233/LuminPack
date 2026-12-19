@@ -15,7 +15,7 @@ internal static class DictionaryJsonReuseEmitter
     /// <param name="sortedList">The exact sorted-list type when the runtime can traverse its validated storage.</param>
     /// <param name="exactSnapshot">The exact runtime type and its existing value traversal, if available.</param>
     /// <param name="boundedSnapshot">Whether enumeration can observe later inserts or removals.</param>
-    /// <param name="stringProperties">Whether this family accepts the object form for string keys.</param>
+    /// <param name="properties">Whether this family accepts the object form for these keys.</param>
     /// <param name="stagedConcurrent">Whether the runtime can publish this concrete string-keyed concurrent dictionary.</param>
     /// <param name="compactScalarLease">Whether built-in profiles and the default comparer can stage only incoming scalar entries.</param>
     /// <param name="matchScalars">Whether exact concurrent scalar maps can use order-independent key matching.</param>
@@ -25,7 +25,7 @@ internal static class DictionaryJsonReuseEmitter
     /// <param name="appendSorted">Whether the sorted list can use its checked append.</param>
     internal static void Emit(CodeWriter w, string key, string value, string keyOwner, string valueOwner, string store, string jsonReader,
         string? sortedList = null, (string Type, string Source)? exactSnapshot = null,
-        bool boundedSnapshot = false, bool stringProperties = false, bool stagedConcurrent = false, bool compactScalarLease = false,
+        bool boundedSnapshot = false, bool properties = false, bool stagedConcurrent = false, bool compactScalarLease = false,
         bool matchScalars = false, string? sortedTree = null, bool orderedPairs = false, bool appendSorted = false,
         bool stableKeys = false)
     {
@@ -34,7 +34,7 @@ internal static class DictionaryJsonReuseEmitter
         string clear = "global::System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<" + pair + ">()";
         w.Line("if (value is not null)");
         w.Open();
-        if (stringProperties)
+        if (properties)
         {
             w.Line("bool objectForm = reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ObjectStart;");
             w.Line("int length = 16;");
@@ -51,14 +51,14 @@ internal static class DictionaryJsonReuseEmitter
             w.Open();
         }
         w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
-        w.Line((stringProperties ? "" : "int ") + "length = reader.CountArrayElements<TLuminProfile>();");
+        w.Line((properties ? "" : "int ") + "length = reader.CountArrayElements<TLuminProfile>();");
         w.Line("if (length == 0)");
         w.Open();
         w.Line("reader.ConsumeArrayEnd<TLuminProfile>();");
         w.Line("value.Clear();");
         w.Line("return;");
         w.Close();
-        if (stringProperties)
+        if (properties)
             w.Close();
         string capacity = "global::System.Math.Max(length, oldCount)";
         if (compactScalarLease)
@@ -74,7 +74,7 @@ internal static class DictionaryJsonReuseEmitter
         {
             w.Line("int oldCount = value.Count;");
         }
-        if (matchScalars && stringProperties)
+        if (matchScalars && properties && key == "string")
         {
             w.Line("if (objectForm && oldCount > 64 && " + jsonReader + ".CanStageCollection<TLuminProfile>(includeTokens: true) &&");
             w.Line("    global::LuminPack.Code.LuminPackCollectionAccess.TryBeginConcurrentDictionaryKeyRefill(value, oldCount, out var keyRefill))");
@@ -127,7 +127,7 @@ internal static class DictionaryJsonReuseEmitter
         w.Line("try");
         w.Open();
         const string firstEntry = "ref var firstEntry = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(entries);";
-        if (!stringProperties)
+        if (!properties)
             w.Line(firstEntry);
         const string unsafeType = "global::System.Runtime.CompilerServices.Unsafe";
         if (sortedTree != null && (key == "string" || ordered && value == "string"))
@@ -190,7 +190,7 @@ internal static class DictionaryJsonReuseEmitter
             }
         }
 
-        if (stringProperties)
+        if (properties)
         {
             w.Line("if (objectForm)");
             w.Open();
@@ -206,7 +206,7 @@ internal static class DictionaryJsonReuseEmitter
                     writer.Line(pool + ".Return(entries, " + clear + ");");
                     writer.Line("entries = larger;");
                     writer.Close();
-                }, firstPropertySelected: true);
+                }, firstPropertySelected: true, keyType: key);
             w.Close();
             w.Line("else");
             w.Open();
@@ -239,7 +239,7 @@ internal static class DictionaryJsonReuseEmitter
         w.Close();
         w.Line("entries[count++] = new " + pair + "(key!, itemValue);");
         w.Close();
-        if (stringProperties)
+        if (properties)
         {
             w.Close();
             w.Line(firstEntry);

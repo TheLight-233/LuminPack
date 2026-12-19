@@ -175,7 +175,37 @@ struct json_codec<list_codec<Element>> : json_list_codec<json_codec<Element>>
 {
 };
 
-/// String-key maps write JSON objects. Other key types write an array of two-element pairs.
+namespace detail
+{
+template<class Key>
+inline constexpr bool json_integer_key = false;
+
+template<scalar T>
+inline constexpr bool json_integer_key<json_codec<scalar_codec<T>>> = std::integral<T> && !std::same_as<T, char16_t>;
+
+template<class T>
+T read_integer_key(std::u16string_view text)
+{
+    char digits[20];
+    if (text.empty() || text.size() > sizeof digits ||
+        (text.size() > 1 && (text[0] == u'0' || text.starts_with(u"-0"))))
+        throw wire_error("Invalid LuminPack JSON integer key.");
+    for (std::size_t i = 0; i < text.size(); ++i)
+    {
+        if (text[i] > 127)
+            throw wire_error("Invalid LuminPack JSON integer key.");
+        digits[i] = static_cast<char>(text[i]);
+    }
+    T value{};
+    const auto end = digits + text.size();
+    const auto result = std::from_chars(digits, end, value);
+    if (result.ec != std::errc{} || result.ptr != end)
+        throw wire_error("Invalid LuminPack JSON integer key.");
+    return value;
+}
+}
+
+/// String and fixed-width integer keys use object properties. Other keys retain pair framing.
 template<class Key, class Value, class Hash = detail::key_hash<typename Key::value_type>,
     class Equal = detail::key_equal<typename Key::value_type>>
 struct json_dictionary_codec
@@ -185,6 +215,8 @@ struct json_dictionary_codec
     using value_type = std::optional<dictionary_type>;
     static constexpr bool string_keys = std::same_as<key_type, std::u16string> ||
         std::same_as<key_type, std::optional<std::u16string>>;
+    static constexpr bool integer_keys = detail::json_integer_key<Key>;
+    static constexpr bool properties = string_keys || integer_keys;
 
     static value_type read(auto& input)
     {
@@ -203,7 +235,7 @@ struct json_dictionary_codec
 
         auto& entries = destination ? *destination : destination.emplace();
         entries.clear();
-        if constexpr (string_keys)
+        if constexpr (properties)
         {
             if (input.peek() == '{')
             {
@@ -212,7 +244,12 @@ struct json_dictionary_codec
                     return;
                 do
                 {
-                    auto key = input.read_string();
+                    auto key = [&] {
+                        if constexpr (integer_keys)
+                            return detail::read_integer_key<key_type>(input.read_string());
+                        else
+                            return input.read_string();
+                    }();
                     input.expect(':');
                     entries.insert_or_assign(std::move(key), Value::read(input));
                 }
@@ -251,7 +288,7 @@ struct json_dictionary_codec
     /// Writes entries in traversal order.
     static void write_entries(auto& output, const auto& entries)
     {
-        output.token(string_keys ? '{' : '[');
+        output.token(properties ? '{' : '[');
         bool first = true;
         for (const auto& [key, value] : entries)
         {
@@ -259,15 +296,19 @@ struct json_dictionary_codec
                 throw std::invalid_argument("Null key in a LuminPack JSON dictionary.");
             if (!std::exchange(first, false))
                 output.token(',');
-            if constexpr (!string_keys)
+            if constexpr (!properties)
                 output.token('[');
+            if constexpr (integer_keys)
+                output.token('"');
             Key::write(output, key);
-            output.token(string_keys ? ':' : ',');
+            if constexpr (integer_keys)
+                output.token('"');
+            output.token(properties ? ':' : ',');
             Value::write(output, value);
-            if constexpr (!string_keys)
+            if constexpr (!properties)
                 output.token(']');
         }
-        output.token(string_keys ? '}' : ']');
+        output.token(properties ? '}' : ']');
     }
 };
 

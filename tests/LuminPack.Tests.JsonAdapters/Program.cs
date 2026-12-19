@@ -34,8 +34,8 @@ internal static class Program
         string expected = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "public-envelope.json")).TrimEnd();
         var model = new Envelope { Items = [new ScoreMessage { Scores = new() { [42] = 7 } }, null], Tail = 9 };
         string native = LuminPackSerializer.SerializeJson(model);
-        Check(native.Contains("\"$value\":", StringComparison.Ordinal) && native.Contains("[[42,7]]", StringComparison.Ordinal),
-            "The native fixture contains a Union envelope and integer-key pairs.");
+        Check(native.Contains("\"$value\":", StringComparison.Ordinal) && native.Contains("{\"42\":7}", StringComparison.Ordinal),
+            "The native fixture contains a Union envelope and an integer-key object.");
         Envelope fromNative = LuminPackSerializer.DeserializeJson<Envelope>(native);
 
         string stjJson = JsonSerializer.Serialize(fromNative, stj.Envelope);

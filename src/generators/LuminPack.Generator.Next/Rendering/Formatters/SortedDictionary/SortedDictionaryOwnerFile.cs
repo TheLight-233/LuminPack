@@ -26,7 +26,7 @@ internal static class SortedDictionaryOwnerFile
     internal static void ReadFreshJson(PairedDictionaryContext c, string keyOwner, string valueOwner, string reader)
     {
         var w = c.W;
-        bool properties = c.Key == "string";
+        bool properties = DictionaryJsonPropertyReader.Supports(c.Key);
         const string tree = "global::LuminPack.Utility.LuminTreeStorage.";
         const string culture = "global::System.Globalization.CultureInfo";
         string pool = "global::LuminPack.Utility.LuminStaging<" + c.Pair + ">";
@@ -34,7 +34,7 @@ internal static class SortedDictionaryOwnerFile
         w.Line("if (value is null && reader.CurrentTokenType == " + reader + ".JsonTokenType." +
             (properties ? "ObjectStart" : "ArrayStart") + " &&");
         w.Line("    " + reader + ".CanStageCollection<TLuminProfile>(includeTokens: true)" +
-            (properties ? " && " + culture + ".CurrentCulture.GetType() == typeof(" + culture + ")" : "") + ")");
+            (c.Key == "string" ? " && " + culture + ".CurrentCulture.GetType() == typeof(" + culture + ")" : "") + ")");
         w.Open();
         w.Line("value = new " + c.Dictionary + "();");
         if (properties)
@@ -55,7 +55,7 @@ internal static class SortedDictionaryOwnerFile
         const string add = "if (streaming) value.Add(key!, itemValue);";
         if (properties)
             DictionaryJsonPropertyReader.Emit(w, keyOwner, valueOwner, c.Value, reader, add,
-                beforeStore: Store, firstPropertySelected: true);
+                beforeStore: Store, firstPropertySelected: true, keyType: c.Key);
         else
             DictionaryJsonArrayReader.Emit(w, keyOwner, valueOwner, c.Key, c.Value, reader, add, beforeStore: Store);
         w.Close();

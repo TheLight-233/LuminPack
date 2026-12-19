@@ -171,13 +171,13 @@ final class JsonDirect {
         if (reader.consumeNull()) return null;
         reader.checkDepth(depth);
         var values = new LinkedHashMap<Object, Object>();
-        if (wire.key.kind == STRING && reader.next('{')) {
+        if (wire.key.propertyKey() && reader.next('{')) {
             reader.expect('{');
             reader.space();
             if (!reader.consume('}')) {
                 do {
                     reader.space();
-                    String key = general.string(reader.string());
+                    Object key = general.readPropertyKey(wire.key, reader.string());
                     reader.expect(':');
                     values.put(key, readWire(reader, wire.value, depth + 1));
                     general.checkCollection(values.size());
@@ -328,20 +328,20 @@ final class JsonDirect {
         checkDepth(depth);
         Map<?, ?> dictionary = Schema.object(value);
         general.checkCollection(dictionary.size());
-        boolean textKeys = wire.key.kind == STRING;
-        if (textKeys && dictionary instanceof IdentityHashMap<?, ?>) {
+        boolean properties = wire.key.propertyKey();
+        if (properties && dictionary instanceof IdentityHashMap<?, ?>) {
             writeGeneral(output, general.writeWire(wire, value), depth);
             return;
         }
-        output.token(textKeys ? '{' : '[');
+        output.token(properties ? '{' : '[');
         boolean subsequent = false;
         for (var entry : dictionary.entrySet()) {
             if (subsequent) output.token(',');
             subsequent = true;
             Object key = entry.getKey();
             if (key == null) throw Schema.fail("Null LuminPack JSON dictionary key");
-            if (textKeys) {
-                output.string(general.string(key));
+            if (properties) {
+                output.string(general.writePropertyKey(wire.key, key));
                 output.token(':');
                 writeWire(output, wire.value, entry.getValue(), depth + 1);
             } else {
@@ -353,7 +353,7 @@ final class JsonDirect {
                 output.token(']');
             }
         }
-        output.token(textKeys ? '}' : ']');
+        output.token(properties ? '}' : ']');
     }
 
     private void writeTuple(JsonUtf8Writer output, Schema.Wire wire, Object value, int depth) {
