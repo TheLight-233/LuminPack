@@ -61,6 +61,94 @@ public sealed class JsonStringRunTest
         }
     }
 
+    /// <summary>Compares shared-prefix array and list runs with independent checked string reads.</summary>
+    [Fact]
+    public void AdjacentStringsKeepDistinctStorageAndScratch()
+    {
+        string[] tokens =
+        [
+            string.Concat(Enumerable.Repeat("\u4e2d\U0001f389\u00e9", 12)),
+            string.Concat(Enumerable.Repeat("a\\\\directory\\t", 8)),
+            string.Concat(Enumerable.Repeat("\\n\\t\\\\\\\"", 18)),
+            new string('p', 48) + "\\\\",
+            new string('t', 60) + "\\u00e9",
+            new string('k', 32) + "\\uD83D\\uDE00",
+            new string('\u4e2d', 341),
+            new string('\u4e2d', 342)
+        ];
+        foreach (string token in tokens)
+        foreach (int width in new[] { 0, 1, 7, 15, 16, 17 })
+        {
+            string head = token + new string('p', width);
+            string[] bodies = [token + "x", token + "y", token, head, head, token + "\\n", token + "\U0001f389", "done"];
+            byte[] data = Encoding.UTF8.GetBytes("[\"" + string.Join("\",\"", bodies) + "\"]");
+            var expected = System.Text.Json.JsonSerializer.Deserialize<string[]>(data)!;
+            var array = LuminPackSerializer.DeserializeJson<string[], TestStrictUtf8Length>(data);
+            var list = LuminPackSerializer.DeserializeJson<List<string>, TestStrictUtf8Length>(data);
+            Assert.Equal(expected, array);
+            Assert.Equal(expected, list);
+            Assert.NotSame(array[3], array[4]);
+            Assert.NotSame(list[3], list[4]);
+
+            ReadOnlySpan<byte> window = data;
+            var batch = new LuminPackJsonReader(ref window, null!);
+            var scalar = new LuminPackJsonReader(ref window, null!);
+            batch.Utf8StringScratch = new byte[2048];
+            scalar.Utf8StringScratch = new byte[2048];
+            batch.TryConsumeArrayStart<TestStrictUtf8Length>();
+            scalar.TryConsumeArrayStart<TestStrictUtf8Length>();
+            Assert.True(batch.Read<TestStrictUtf8Length>());
+            string[] slots = new string[5];
+            int taken = batch.ReadFreshStringRun<TestStrictUtf8Length>(slots);
+            if (taken == 0)
+                continue;
+            for (int i = 0; i < taken; i++)
+            {
+                Assert.True(scalar.Read<TestStrictUtf8Length>());
+                string item = null!;
+                scalar.Read<TestStrictUtf8Length>(ref item);
+                Assert.Equal(item, slots[i]);
+            }
+            Assert.Equal(scalar.Position, batch.Position);
+            Assert.Equal(scalar.CurrentTokenType, batch.CurrentTokenType);
+            Assert.Equal(scalar.GrammarState, batch.GrammarState);
+            Assert.Equal(scalar.Utf8StringScratch, batch.Utf8StringScratch);
+        }
+    }
+
+    /// <summary>Never treats matching bytes as proof beyond a complete scalar or escape.</summary>
+    [Fact]
+    public void PrefixMissesLeaveTheFirstChangedByteForValidation()
+    {
+        string head = new string('a', 48);
+        foreach (var pair in new[] { ("\\n", "\\t"), ("\\u0061", "\\u0062"), ("\u4e00", "\u4e01"), ("\U00010000", "\U00010001") })
+        {
+            byte[] input = Encoding.UTF8.GetBytes("[\"" + head + pair.Item1 + "\",\"" + head + pair.Item2 + "\",\"" + head + "\"]");
+            var expected = System.Text.Json.JsonSerializer.Deserialize<string[]>(input);
+            Assert.Equal(expected, LuminPackSerializer.DeserializeJson<string[], TestStrictUtf8Length>(input));
+        }
+
+        string common = string.Concat(Enumerable.Repeat("\u03b1\u4e2d\U0001f600", 13));
+        string before = "[\"" + common + "0\",\"" + common + "1\",\"";
+        byte[] full = Encoding.UTF8.GetBytes(before + common + "2\",\"" + common + "3\"]");
+        int start = Encoding.UTF8.GetByteCount(before);
+        for (int i = start; i <= start + Encoding.UTF8.GetByteCount(common); i++)
+        {
+            byte saved = full[i];
+            full[i] = 0xff;
+            Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson<string[], TestStrictUtf8Length>(full));
+            full[i] = saved;
+        }
+
+        foreach (string invalid in new[] { "\\q", "\\uD800", "\u001f", "\n" })
+        {
+            byte[] input = Encoding.UTF8.GetBytes(before + common + invalid + "\",\"" + common + "\"]");
+            var list = new List<string>();
+            Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson<List<string>, TestStrictUtf8Length>(input, ref list));
+            Assert.Equal(new[] { common + "0", common + "1" }, list);
+        }
+    }
+
     /// <summary>A high byte or control in any lane must take the validating reader.</summary>
     [Fact]
     public void InvalidBytesCannotBecomeAscii()
