@@ -67,60 +67,106 @@ public ref partial struct LuminPackJsonReader
         if (utf8 && remaining - offset >= 12)
         {
             ref byte start = ref Unsafe.Add(ref cursor, (nint)(uint)offset);
-            bool negative = start == '-';
-            if (negative)
-            {
-                offset++;
-                start = ref Unsafe.Add(ref start, 1);
-            }
-            int number = start - '0';
-            if ((uint)number > 9)
-                return 0;
-            int count;
-            int next = Unsafe.Add(ref start, 1);
-            if ((uint)(next - '0') > 9)
-                count = 1;
-            else if (number == 0)
-                return 0;
-            else if (!AppendAndTestNext(ref start, 2, ref number, ref next))
-                count = 2;
-            else if (!AppendAndTestNext(ref start, 3, ref number, ref next))
-                count = 3;
-            else if (!AppendAndTestNext(ref start, 4, ref number, ref next))
-                count = 4;
-            else if (!AppendAndTestNext(ref start, 5, ref number, ref next))
-                count = 5;
-            else if (!AppendAndTestNext(ref start, 6, ref number, ref next))
-                count = 6;
-            else if (!AppendAndTestNext(ref start, 7, ref number, ref next))
-                count = 7;
-            else if (!AppendAndTestNext(ref start, 8, ref number, ref next))
-                count = 8;
-            else if (!AppendAndTestNext(ref start, 9, ref number, ref next))
-                count = 9;
-            else
-            {
-                if (number > 214748364 || (number == 214748364 && next > (negative ? '8' : '7')))
-                    return 0;
-                number = unchecked(number * 10 + (next - '0'));
-                next = Unsafe.Add(ref start, 10);
-                count = 10;
-            }
-
-            if (next is not (',' or '}' or ']' or ' ' or '\r' or '\n' or '\t'))
-                return 0;
-            value = negative ? unchecked(-number) : number;
-            return offset + count;
+            return ReadInt32Digits(ref start, offset, out value);
         }
         return ReadGeneratedInt32Tail(ref cursor, remaining, offset, utf8, out value);
+    }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        static bool AppendAndTestNext(ref byte start, int index, ref int number, ref int next)
+    /// <summary>Reads an optional sign and a delimited Int32 from a checked twelve-byte window.</summary>
+    /// <param name="start">The first number byte, after any property head.</param>
+    /// <param name="offset">The number of already matched property bytes, or zero for a scalar.</param>
+    /// <param name="value">The decoded integer on success.</param>
+    /// <returns>The total matched byte count, or zero without consuming input.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int ReadInt32Digits(ref byte start, int offset, out int value)
+    {
+        value = 0;
+        bool negative = start == '-';
+        if (negative)
         {
-            number = number * 10 + (next - '0');
-            next = Unsafe.Add(ref start, index);
-            return (uint)(next - '0') <= 9;
+            offset++;
+            start = ref Unsafe.Add(ref start, 1);
         }
+        int number = start - '0';
+        if ((uint)number > 9)
+            return 0;
+        int count;
+        int next = Unsafe.Add(ref start, 1);
+        if ((uint)(next - '0') > 9)
+            count = 1;
+        else if (number == 0)
+            return 0;
+        else if (!AppendAndTestNext(ref start, 2, ref number, ref next))
+            count = 2;
+        else if (!AppendAndTestNext(ref start, 3, ref number, ref next))
+            count = 3;
+        else if (!AppendAndTestNext(ref start, 4, ref number, ref next))
+            count = 4;
+        else if (!AppendAndTestNext(ref start, 5, ref number, ref next))
+            count = 5;
+        else if (!AppendAndTestNext(ref start, 6, ref number, ref next))
+            count = 6;
+        else if (!AppendAndTestNext(ref start, 7, ref number, ref next))
+            count = 7;
+        else if (!AppendAndTestNext(ref start, 8, ref number, ref next))
+            count = 8;
+        else if (!AppendAndTestNext(ref start, 9, ref number, ref next))
+            count = 9;
+        else
+        {
+            if (number > 214748364 || (number == 214748364 && next > (negative ? '8' : '7')))
+                return 0;
+            number = unchecked(number * 10 + (next - '0'));
+            next = Unsafe.Add(ref start, 10);
+            count = 10;
+        }
+
+        if (next is not (',' or '}' or ']' or ' ' or '\r' or '\n' or '\t'))
+            return 0;
+        value = negative ? unchecked(-number) : number;
+        return offset + count;
+    }
+
+    /// <summary>Stops at eight digits so a second eight-byte group can be reduced at once.</summary>
+    /// <param name="start">The validated nonzero digit at the start of a checked nine-byte window.</param>
+    /// <param name="number">The first digit on entry and the accumulated value on return.</param>
+    /// <param name="next">The byte following the accumulated digits.</param>
+    /// <returns>The number of accumulated digits, between one and eight.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int ReadFirstEightDigits(ref byte start, ref int number, out int next)
+    {
+        next = Unsafe.Add(ref start, 1);
+        if ((uint)(next - '0') > 9)
+            return 1;
+        if (!AppendAndTestNext(ref start, 2, ref number, ref next))
+            return 2;
+        if (!AppendAndTestNext(ref start, 3, ref number, ref next))
+            return 3;
+        if (!AppendAndTestNext(ref start, 4, ref number, ref next))
+            return 4;
+        if (!AppendAndTestNext(ref start, 5, ref number, ref next))
+            return 5;
+        if (!AppendAndTestNext(ref start, 6, ref number, ref next))
+            return 6;
+        if (!AppendAndTestNext(ref start, 7, ref number, ref next))
+            return 7;
+        number = number * 10 + (next - '0');
+        next = Unsafe.Add(ref start, 8);
+        return 8;
+    }
+
+    /// <summary>Appends the pending decimal digit and checks the next byte in the validated window.</summary>
+    /// <param name="start">The first validated digit.</param>
+    /// <param name="index">The byte offset of the next digit candidate.</param>
+    /// <param name="number">A decimal accumulator with at most eight digits on entry.</param>
+    /// <param name="next">The pending digit on entry and the following byte on return.</param>
+    /// <returns>Whether the following byte is another decimal digit.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool AppendAndTestNext(ref byte start, int index, ref int number, ref int next)
+    {
+        number = number * 10 + (next - '0');
+        next = Unsafe.Add(ref start, index);
+        return (uint)(next - '0') <= 9;
     }
 
     /// <summary>Reads a matched integer field in UTF-16 or a short UTF-8 window.</summary>

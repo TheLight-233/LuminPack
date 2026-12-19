@@ -1,6 +1,8 @@
 using System.Globalization;
+using System.Text;
 using LuminPack;
 using LuminPack.Attribute;
+using LuminPack.Core;
 using LuminPack.Option;
 using Xunit;
 
@@ -104,6 +106,71 @@ public class JsonNumberSyntaxTest
                 Assert.True(Record.Exception(() => TestProfileSerializer.DeserializeJson<long>(malformed, profile)) != null, "Accepted invalid integer: " + malformed + " under " + profile);
             Assert.Equal(long.MinValue, TestProfileSerializer.DeserializeJson<long>("-9223372036854775808", profile));
             Assert.Equal(long.MaxValue, TestProfileSerializer.DeserializeJson<long>("9223372036854775807", profile));
+        }
+    }
+
+    /// <summary>Exercises scalar integer exits with and without enough bytes for the checked groups.</summary>
+    [Fact]
+    public void ScalarIntegerWidthsKeepTheirDelimiters()
+    {
+        const string digits = "1234567890123456789";
+        string[] limits = { "0", "2147483647", "2147483648", "4294967295", "9223372036854775807", "9223372036854775808", "18446744073709551615" };
+        var suffixes = ",]} \r\n\t".Select(c => c + "01234567890123456789").Prepend(",").Prepend("").ToArray();
+        foreach (string token in Enumerable.Range(1, digits.Length).Select(n => digits[..n]).Concat(limits))
+        foreach (string sign in new[] { "", "-" })
+        foreach (string suffix in suffixes)
+        {
+            string text = sign + token;
+            byte[] data = Encoding.UTF8.GetBytes("!" + text + suffix);
+            if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int narrow))
+                CheckScalar(data, text.Length, narrow);
+            if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long wide))
+                CheckScalar(data, text.Length, wide);
+            if (uint.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out uint unsigned))
+                CheckScalar(data, text.Length, unsigned);
+            if (ulong.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong full))
+                CheckScalar(data, text.Length, full);
+        }
+
+        static void CheckScalar<T>(byte[] bytes, int end, T expected)
+        {
+            ReadOnlySpan<byte> input = bytes.AsSpan(1);
+            var reader = new LuminPackJsonReader(ref input, null!);
+            Assert.Equal(expected, reader.Read<T, TestStrictUtf8Length>());
+            Assert.Equal(end, reader.Position);
+            Assert.Equal(LuminPackJsonReader.JsonTokenType.None, reader.CurrentTokenType);
+        }
+    }
+
+    /// <summary>Rejects invalid digits, overflow, leading zeros and non-integer suffixes in wide windows.</summary>
+    [Fact]
+    public void ScalarIntegerBlocksCannotHideMalformedTokens()
+    {
+        foreach (string token in new[] { "01", "-01", "0000000000000000", "2147483648", "-2147483649", "123456789e1", "123456789.5", "123456789!" })
+            Reject<int>(token);
+        foreach (string token in new[] { "0123456789012345", "1234567890123456e1", "1234567890123456.0", "9223372036854775808",
+                     "-9223372036854775809", "10000000000000000000", "1234567890123456789X" })
+            Reject<long>(token);
+        Reject<ulong>("18446744073709551616");
+
+        for (int index = 1; index < 19; index++)
+        foreach (byte bad in new byte[] { 0, (byte)'/', (byte)':', (byte)'e', (byte)'x', 0x80, 0xff })
+        {
+            byte[] bytes = "1234567890123456789,00000000000000000000"u8.ToArray();
+            bytes[index] = bad;
+            Assert.Throws<FormatException>(() => ReadInvalid<long>(bytes));
+        }
+
+        static void Reject<T>(string token)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(token + ",12345678901234567890");
+            Assert.Throws<FormatException>(() => ReadInvalid<T>(bytes));
+        }
+
+        static void ReadInvalid<T>(ReadOnlySpan<byte> bytes)
+        {
+            var reader = new LuminPackJsonReader(ref bytes, null!);
+            reader.Read<T, TestStrictUtf8Length>();
         }
     }
 

@@ -865,6 +865,41 @@ namespace LuminPack.Core
         {
             if (CurrentTokenType != JsonTokenType.Number)
                 LuminPackExceptionHelper.ThrowInvalidOperationException("Expected number");
+#if NET8_0_OR_GREATER
+            if (IsBuiltInStrictJson<TOptions>() && default(TOptions).JsonByteCount(1) == 1)
+            {
+                // Reuse the generated property kernel without requiring a name.
+                // The largest input has a sign, ten digits and a delimiter.
+                int start = Position;
+                if ((uint)start <= (uint)Buffer.Length && Buffer.Length - start >= 12)
+                {
+                    int used = ReadInt32Digits(ref Current, 0, out int number);
+                    if (used != 0)
+                    {
+                        AdvanceFromPosition(start, used);
+                        return number;
+                    }
+                }
+                return ReadIntFallback<TOptions>();
+            }
+#endif
+            return ReadIntCore<TOptions>();
+        }
+
+#if NET8_0_OR_GREATER
+        /// <summary>Keeps general syntax and range checks out of the inlined strict UTF-8 field reader.</summary>
+        /// <typeparam name="TOptions">The compiled document profile.</typeparam>
+        /// <returns>The parsed Int32.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private int ReadIntFallback<TOptions>() where TOptions : struct, ILuminPackOptions => ReadIntCore<TOptions>();
+#endif
+
+        /// <summary>Checks short windows, other encodings and input that missed the bounded Int32 parser.</summary>
+        /// <typeparam name="TOptions">The compiled document profile.</typeparam>
+        /// <returns>The parsed Int32.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private int ReadIntCore<TOptions>() where TOptions : struct, ILuminPackOptions
+        {
             if (TryReadPlainInteger<TOptions>(out long plain) && plain >= int.MinValue && plain <= int.MaxValue)
                 return (int)plain;
             return ReadIntSlow<TOptions>();

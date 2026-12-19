@@ -1095,6 +1095,36 @@ namespace LuminPack.Core
             ulong magnitude = first;
             int digits = 1;
             int j = i + step;
+#if NET8_0_OR_GREATER
+            if (IntPtr.Size == 8 && BitConverter.IsLittleEndian && step == 1 && IsBuiltInStrictJson<TOptions>() &&
+                Buffer.Length - i >= 9)
+            {
+                // The leading digit is valid. Match a bounded prefix and
+                // keep small magnitudes out of the 64-bit overflow loop.
+                ref byte start = ref Unsafe.Add(ref MemoryMarshal.GetReference(Buffer), i);
+                int number = (int)first;
+                digits = ReadFirstEightDigits(ref start, ref number, out int next);
+                j = i + digits;
+                if ((uint)(next - '0') > 9)
+                {
+                    if (next is not (',' or '}' or ']' or ' ' or '\r' or '\n' or '\t'))
+                        return false;
+                    Position = j;
+                    value = negative ? -number : number;
+                    return true;
+                }
+
+                magnitude = (uint)number;
+                // A following digit implies a complete eight-digit prefix.
+                // Accumulating a second group still fits the signed range.
+                if (Buffer.Length - j >= 8 && TryReadEightDigits(ref Unsafe.Add(ref start, 8), out uint tail))
+                {
+                    magnitude = magnitude * 100_000_000 + tail;
+                    digits = 16;
+                    j += 8;
+                }
+            }
+#endif
             while (true)
             {
                 uint digit = NumberDigitOrNonDigit<TOptions>(j);
