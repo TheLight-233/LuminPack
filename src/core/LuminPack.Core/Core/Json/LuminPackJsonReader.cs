@@ -1263,7 +1263,7 @@ namespace LuminPack.Core
         /// <typeparam name="TOptions">The fixed document profile.</typeparam>
         /// <param name="length">The validated property head width in bytes.</param>
         /// <returns>Whether the separator was legal and a value was selected.</returns>
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private bool SelectFollowingProperty<TOptions>(int length) where TOptions : struct, ILuminPackOptions
         {
             if (default(TOptions).TracksJsonGrammar())
