@@ -14,8 +14,8 @@ namespace LuminPack;
 
 public sealed partial class LuminJsonDocument
 {
-    // Small objects stay linear. A second random access can justify an index for a
-    // wide container. Sequential enumeration never builds one.
+    // Small objects stay linear. Repeated random accesses can justify an index
+    // for a wide container. Sequential enumeration never builds one.
     private const int IndexThreshold = 32;
     private int _recent;
     private int[]? _firstTable;
@@ -53,11 +53,16 @@ public sealed partial class LuminJsonDocument
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal Row Container(int index, LuminJsonValueKind expected)
     {
-        Row token = At(index);
+        var rows = Rows;
+        if ((uint)index >= (uint)rows.Length)
+            LuminPackExceptionHelper.ThrowSpanOutOfRange(index);
+        ref Row token = ref Unsafe.Add(ref LuminPackMarshal.GetNotNullArrayReference(rows), index);
         if (!token.Container || token.IsObject != (expected == LuminJsonValueKind.Object))
             LuminPackExceptionHelper.ThrowInvalidOperationException(expected == LuminJsonValueKind.Array
                 ? "Expected a JSON array." : "Expected a JSON object.");
-        return At(index + 1);
+        if (index >= rows.Length - 1)
+            LuminPackExceptionHelper.ThrowSpanOutOfRange(index + 1);
+        return Unsafe.Add(ref token, 1);
     }
 
     /// <summary>Indexes a flat array by arithmetic and skips nested subtrees for mixed arrays.</summary>
@@ -94,7 +99,7 @@ public sealed partial class LuminJsonDocument
         return new LuminJsonElement(this, first);
     }
 
-    /// <summary>Searches decoded names or compares a string, transcoding a query at most once.</summary>
+    /// <summary>Returns a view of the last matching property, if present.</summary>
     /// <typeparam name="T">The input code unit.</typeparam>
     /// <param name="index">The object row.</param>
     /// <param name="name">The decoded name.</param>
@@ -103,14 +108,27 @@ public sealed partial class LuminJsonDocument
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool Find<T>(int index, ReadOnlySpan<T> name, out LuminJsonElement value) where T : unmanaged
     {
+        int match = FindIndex(index, name);
+        value = match < 0 ? default : new LuminJsonElement(this, match);
+        return match >= 0;
+    }
+
+    /// <summary>Finds the last matching row, transcoding the query at most once.</summary>
+    /// <typeparam name="T">The query code unit.</typeparam>
+    /// <param name="index">The object row.</param>
+    /// <param name="name">The decoded property name.</param>
+    /// <returns>The last matching value row, or minus one.</returns>
+    // Keep the search loop out of callers that walk many properties. Only the
+    // row index crosses this boundary, leaving the element in caller registers.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal int FindIndex<T>(int index, ReadOnlySpan<T> name) where T : unmanaged
+    {
         Row link = Container(index, LuminJsonValueKind.Object);
-        int match = Utf8 == (typeof(T) == typeof(byte))
-            ? Search(index, link, MemoryMarshal.AsBytes(name))
+        return Utf8 == (typeof(T) == typeof(byte))
+            ? Search(index, link, MemoryMarshal.AsBytes(name), typeof(T) == typeof(byte) ? 0 : 1)
             : typeof(T) == typeof(char) && name.Length <= 32
                 ? FindShortName(index, link, MemoryMarshal.Cast<T, char>(name))
                 : TranscodeQuery(index, link, name);
-        value = match < 0 ? default : new LuminJsonElement(this, match);
-        return match >= 0;
     }
 
     /// <summary>Compares unquoted string content without constructing a managed string.</summary>
@@ -118,24 +136,15 @@ public sealed partial class LuminJsonDocument
     /// <param name="index">The string row.</param>
     /// <param name="text">The decoded query text.</param>
     /// <returns>Whether the decoded string matches.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool StringEquals<T>(int index, ReadOnlySpan<T> text) where T : unmanaged
     {
         ref readonly Row token = ref At(index);
         if (token.Kind is not (RowKind.PlainString or RowKind.EscapedString))
             LuminPackExceptionHelper.ThrowInvalidOperationException("Expected a JSON string.");
-        if (typeof(T) == typeof(byte) && Utf8)
-        {
-            var query = MemoryMarshal.AsBytes(text);
-            if (token.IsEscapedString)
-                return text.Length != 0 && token.Length - 2 > text.Length &&
-                    LuminPackJsonReader.DocumentTextEquals(Bytes.Slice(token.Offset + 1, token.Length - 2), query);
-            return token.Length - 2 == text.Length &&
-                Bytes.Slice(token.Offset + 1, text.Length).SequenceEqual(query);
-        }
-        return Utf8 == (typeof(T) == typeof(byte))
-            ? Matches(in token, MemoryMarshal.AsBytes(text), text.Length)
-            : TranscodeQuery(index, default, text) >= 0;
+        if (Utf8 != (typeof(T) == typeof(byte)))
+            return TranscodeQuery(index, default, text) >= 0;
+        return Matches(token, typeof(T) == typeof(byte) ? Bytes : MemoryMarshal.AsBytes(Text),
+            MemoryMarshal.AsBytes(text), text.Length, typeof(T) == typeof(byte) ? 0 : 1);
     }
 
     /// <summary>Packs a short ASCII query once for direct comparison with UTF-8 names.</summary>
@@ -165,7 +174,7 @@ public sealed partial class LuminJsonDocument
                 Unsafe.Add(ref bytes, i) = (byte)c;
             }
         }
-        return Search(index, link, local.Slice(0, name.Length));
+        return Search(index, link, local.Slice(0, name.Length), 0);
     }
 
     /// <summary>Converts a cross-encoding query into the native encoding of the document.</summary>
@@ -198,7 +207,7 @@ public sealed partial class LuminJsonDocument
             var encoded = buffer.Slice(0, length);
             if (link.Offset == 0)
                 return Matches(At(index), encoded) ? index : -1;
-            return Search(index, link, encoded);
+            return Search(index, link, encoded, typeof(T) == typeof(char) ? 0 : 1);
         }
         finally
         {
@@ -220,15 +229,18 @@ public sealed partial class LuminJsonDocument
     /// <param name="index">The object row.</param>
     /// <param name="link">The exclusive end and property count.</param>
     /// <param name="name">Decoded query in the document's encoding.</param>
+    /// <param name="shift">Zero for bytes, one for UTF-16 code units.</param>
     /// <returns>The last matching value row or minus one.</returns>
-    private int Search(int index, Row link, ReadOnlySpan<byte> name)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private int Search(int index, Row link, ReadOnlySpan<byte> name, int shift)
     {
         Row[] rows = Rows;
         int count = link.ChildCount;
         if (count >= IndexThreshold && Table(index, count, true) is { } table)
             return Lookup(table, count, name);
 
-        int units = Utf8 ? name.Length : name.Length / 2;
+        var source = shift == 0 ? Bytes : MemoryMarshal.AsBytes(Text);
+        int units = name.Length >> shift;
         int result = -1;
         ref Row first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
         int end = link.Offset;
@@ -239,14 +251,14 @@ public sealed partial class LuminJsonDocument
         if (end - index - 2 == 2 * count)
         {
             for (int i = end - 2; i > index; i -= 2)
-                if (Matches(Unsafe.Add(ref first, i), name, units))
+                if (Matches(Unsafe.Add(ref first, i), source, name, units, shift))
                     return i + 1;
             return -1;
         }
         for (int i = index + 2; (uint)i < (uint)(end - 1);)
         {
             // The checked extent contains a name and at least one value row.
-            if (Matches(Unsafe.Add(ref first, i), name, units))
+            if (Matches(Unsafe.Add(ref first, i), source, name, units, shift))
                 result = i + 1;
             if (Unsafe.Add(ref first, i + 1).Container)
             {
@@ -258,6 +270,37 @@ public sealed partial class LuminJsonDocument
                 i += 2;
         }
         return result;
+    }
+
+    /// <summary>Compares a name against one checked source window shared by the entire search.</summary>
+    /// <param name="row">The validated name token.</param>
+    /// <param name="source">The original document as bytes.</param>
+    /// <param name="name">The query in document encoding.</param>
+    /// <param name="units">The number of query code units.</param>
+    /// <param name="shift">Zero for bytes, one for UTF-16 code units.</param>
+    /// <returns>Whether the complete ordinal name matches.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool Matches(in Row row, ReadOnlySpan<byte> source, ReadOnlySpan<byte> name, int units, int shift)
+    {
+        // Plain strings have no kind bits set. Every escape contracts in its
+        // original encoding, including surrogate pairs.
+        if (row.Meta != (uint)units + 2 || units > Row.MaxLength - 2)
+            return row.IsEscapedString && units != 0 && row.Length - 2 > units &&
+                MatchesEscaped(row, source, name, shift);
+        var body = source.Slice((row.Offset + 1) << shift, name.Length);
+        if ((uint)(name.Length - 4) <= 4)
+        {
+            // Two bounded words cover the entire name, overlapping for shorter lengths.
+            ref byte a = ref MemoryMarshal.GetReference(body);
+            ref byte b = ref MemoryMarshal.GetReference(name);
+            int last = name.Length - 4;
+            return (Unsafe.ReadUnaligned<uint>(ref a) == Unsafe.ReadUnaligned<uint>(ref b)) &
+                (Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref a, last)) == Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref b, last)));
+        }
+        if (name.Length == 2)
+            return Unsafe.ReadUnaligned<ushort>(ref MemoryMarshal.GetReference(body)) ==
+                Unsafe.ReadUnaligned<ushort>(ref MemoryMarshal.GetReference(name));
+        return body.SequenceEqual(name);
     }
 
     /// <summary>Probes an immutable bucket chain, verifying every name before returning its value.</summary>
@@ -288,37 +331,24 @@ public sealed partial class LuminJsonDocument
     /// <param name="name">The decoded comparison bytes.</param>
     /// <returns>Whether both sequences are equal.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool Matches(in Row row, ReadOnlySpan<byte> name) =>
-        Matches(in row, name, Utf8 ? name.Length : name.Length / 2);
-
-    /// <summary>Filters by the native unit count before reading a name or decoding an escape.</summary>
-    /// <param name="row">A validated name or string.</param>
-    /// <param name="name">The decoded query in document encoding.</param>
-    /// <param name="units">The query length in document units.</param>
-    /// <returns>Whether the entire decoded name matches.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool Matches(in Row row, ReadOnlySpan<byte> name, int units)
+    private bool Matches(in Row row, ReadOnlySpan<byte> name)
     {
-        // Every escape contracts in its own encoding, including surrogate pairs.
-        if (row.IsEscapedString)
-            return units != 0 && row.Length - 2 > units && MatchesEscaped(row, name);
-        if (row.Length - 2 != units)
-            return false;
-        return Utf8 ? Bytes.Slice(row.Offset + 1, units).SequenceEqual(name)
-            : MemoryMarshal.AsBytes(Text.Slice(row.Offset + 1, units)).SequenceEqual(name);
+        int shift = Utf8 ? 0 : 1;
+        return Matches(row, Utf8 ? Bytes : MemoryMarshal.AsBytes(Text), name, name.Length >> shift, shift);
     }
 
-    /// <summary>Compares escaped content directly in the query encoding.</summary>
-    /// <param name="row">An escaped token.</param>
+    /// <summary>Compares an escaped token against a nonempty query in the same encoding.</summary>
+    /// <param name="row">The validated token.</param>
+    /// <param name="source">The complete source in bytes.</param>
     /// <param name="name">The decoded query.</param>
-    /// <returns>Whether the decoded bytes match.</returns>
-    private bool MatchesEscaped(Row row, ReadOnlySpan<byte> name)
+    /// <param name="shift">Zero for bytes, one for UTF-16 code units.</param>
+    /// <returns>Whether both sequences are equal.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool MatchesEscaped(in Row row, ReadOnlySpan<byte> source, ReadOnlySpan<byte> name, int shift)
     {
-        int start = row.Offset + 1;
-        int length = row.Length - 2;
-        if (!Utf8)
-            return LuminPackJsonReader.DocumentTextEquals(Text.Slice(start, length), MemoryMarshal.Cast<byte, char>(name));
-        var body = Bytes.Slice(start, length);
+        var body = source.Slice((row.Offset + 1) << shift, (row.Length - 2) << shift);
+        if (shift != 0)
+            return LuminPackJsonReader.DocumentTextEquals(MemoryMarshal.Cast<byte, char>(body), MemoryMarshal.Cast<byte, char>(name));
         byte initial = MemoryMarshal.GetReference(body);
         return (initial == '\\' || initial == MemoryMarshal.GetReference(name)) &&
             LuminPackJsonReader.DocumentTextEquals(body, name);
@@ -431,7 +461,7 @@ public sealed partial class LuminJsonDocument
     /// <param name="index">The container row.</param>
     /// <param name="count">The number of children.</param>
     /// <param name="isObject">Whether to build name buckets or array offsets.</param>
-    /// <returns>The published table, or null on the initial probe.</returns>
+    /// <returns>The published table, or null while linear probes are cheaper.</returns>
     private int[]? Table(int index, int count, bool isObject)
     {
         var first = Volatile.Read(ref _firstTable);
@@ -444,11 +474,19 @@ public sealed partial class LuminJsonDocument
         // Two recent fingerprints let a repeated array/object path qualify both
         // levels. A collision can only build a table early. Published tables
         // always use the complete row index and compare the complete name.
-        int tag = (int)(unchecked((uint)index * 2654435769u) >> 16) | 1;
+        // Store a small probe count in each fingerprint. Name hashing and
+        // decoding cost more to build than the ordinal offsets of an array.
+        const int probeMask = 7;
+        const int tagMask = 0xffff & ~probeMask;
+        int tag = (int)(unchecked((uint)index * 2654435769u) >> 16) & tagMask;
         int recent = Volatile.Read(ref _recent);
-        if (tag != (recent & 0xffff) && tag != (int)((uint)recent >> 16))
+        int older = (int)((uint)recent >> 16);
+        bool newest = (recent & tagMask) == tag;
+        int hits = newest ? recent & probeMask : (older & tagMask) == tag ? older & probeMask : 0;
+        if (hits < (isObject ? 4 : 1))
         {
-            Volatile.Write(ref _recent, (recent << 16) | tag);
+            int previous = newest ? recent & ~0xffff : recent << 16;
+            Volatile.Write(ref _recent, previous | tag | (hits + 1));
             return null;
         }
 
@@ -517,10 +555,13 @@ public sealed partial class LuminJsonDocument
             return;
         }
         table.AsSpan(1, count).Clear();
+        int shift = Utf8 ? 0 : 1;
+        var source = Utf8 ? Bytes : MemoryMarshal.AsBytes(Text);
         for (int entry = count + 1; entry < length; entry += 2)
         {
-            using var decoded = new DecodedText(this, At(row));
-            int bucket = Bucket(decoded.Bytes, count);
+            ref readonly Row token = ref At(row);
+            int bucket = token.IsEscapedString ? EscapedBucket(token, count) :
+                Bucket(source.Slice((token.Offset + 1) << shift, (token.Length - 2) << shift), count);
             ref int head = ref Unsafe.Add(ref first, bucket);
             Unsafe.Add(ref first, entry) = row;
             Unsafe.Add(ref first, entry + 1) = head;
@@ -529,10 +570,21 @@ public sealed partial class LuminJsonDocument
         }
     }
 
+    /// <summary>Acquires decoding scratch only for escaped names during table construction.</summary>
+    /// <param name="row">The escaped name token.</param>
+    /// <param name="count">Number of hash buckets.</param>
+    /// <returns>The bucket for the decoded name.</returns>
+    private int EscapedBucket(Row row, int count)
+    {
+        using var decoded = new DecodedText(this, row);
+        return Bucket(decoded.Bytes, count);
+    }
+
     /// <summary>Maps native name bytes to one of the occupied hash table buckets.</summary>
     /// <param name="bytes">The decoded name in its document encoding.</param>
     /// <param name="count">The bucket count.</param>
     /// <returns>A one-based bucket number.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int Bucket(ReadOnlySpan<byte> bytes, int count) =>
         1 + (int)(((ulong)(uint)XxHash3.Hash64Utf8(bytes) * (uint)count) >> 32);
 

@@ -303,6 +303,7 @@ public sealed partial class LuminJsonDocument : IDisposable
     }
 
     /// <summary>Releases private storage. All readers must be finished before disposal.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Dispose()
     {
         Row[]? rows = Interlocked.Exchange(ref _rows, null);
@@ -310,11 +311,20 @@ public sealed partial class LuminJsonDocument : IDisposable
             return;
         if (Pooled)
             ArrayPool<Row>.Shared.Return(rows);
-        if (_storage == Storage.RentedInputAndIndex && MemoryMarshal.TryGetArray(_utf8, out var segment))
-            ReturnBytes(segment.Array!, _utf8.Length);
-        ReleaseTables();
+        if (_storage == Storage.RentedInputAndIndex)
+            ReturnInput();
+        if (_firstTable is not null)
+            ReleaseTables();
         _text = null;
         _utf8 = default;
+    }
+
+    /// <summary>Returns an owned UTF-8 lease outside the borrowed document disposal path.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ReturnInput()
+    {
+        if (MemoryMarshal.TryGetArray(_utf8, out var segment))
+            ReturnBytes(segment.Array!, _utf8.Length);
     }
 
     /// <summary>Clears the initialized payload before returning its lease.</summary>

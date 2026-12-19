@@ -92,6 +92,15 @@ public abstract partial class LuminJsonNode
             WriteTree<TOptions>(ref writer, (LuminJsonContainer)this);
     }
 
+#if NET8_0_OR_GREATER
+    // Short edit paths fit in a local frame stack. Deeper edits spill to the same pooled traversal.
+    [InlineArray(4)]
+    private struct LocalFrames
+    {
+        private Frame _first;
+    }
+#endif
+
     /// <summary>Walks only edited containers, with bounded call stack even for deeply nested changes.</summary>
     /// <typeparam name="TOptions">The document profile.</typeparam>
     /// <param name="writer">The active writer.</param>
@@ -99,7 +108,13 @@ public abstract partial class LuminJsonNode
     private static void WriteTree<TOptions>(ref LuminPackJsonWriter writer, LuminJsonContainer root)
         where TOptions : struct, ILuminPackOptions
     {
-        Frame[]? stack = null;
+        Frame[]? rental = null;
+#if NET8_0_OR_GREATER
+        LocalFrames local = default;
+        scoped Span<Frame> stack = local;
+#else
+        Span<Frame> stack = default;
+#endif
         int depth = 0;
         var frame = new Frame(root);
         try
@@ -112,28 +127,26 @@ public abstract partial class LuminJsonNode
                 {
                     if (depth == 0)
                         return;
-                    frame = Unsafe.Add(ref LuminPackMarshal.GetNotNullArrayReference(stack!), --depth);
+                    frame = Unsafe.Add(ref MemoryMarshal.GetReference(stack), --depth);
                     continue;
                 }
-                if (stack is null || depth == stack.Length)
+                if (depth == stack.Length)
                 {
                     var larger = ArrayPool<Frame>.Shared.Rent(checked(depth + 1));
-                    if (stack is not null)
-                    {
-                        stack.AsSpan().CopyTo(larger);
-                        ArrayPool<Frame>.Shared.Return(stack, true);
-                    }
-                    stack = larger;
+                    stack.CopyTo(larger);
+                    if (rental is not null)
+                        ArrayPool<Frame>.Shared.Return(rental, true);
+                    stack = rental = larger;
                 }
-                Unsafe.Add(ref LuminPackMarshal.GetNotNullArrayReference(stack), depth++) = frame;
+                Unsafe.Add(ref MemoryMarshal.GetReference(stack), depth++) = frame;
                 frame = new Frame(next);
                 frame.Begin<TOptions>(ref writer);
             }
         }
         finally
         {
-            if (stack is not null)
-                ArrayPool<Frame>.Shared.Return(stack, true);
+            if (rental is not null)
+                ArrayPool<Frame>.Shared.Return(rental, true);
         }
     }
 

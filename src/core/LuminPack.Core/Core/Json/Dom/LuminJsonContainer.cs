@@ -61,20 +61,30 @@ public abstract class LuminJsonContainer : LuminJsonNode
     /// <summary>Inserts one ordered slot, preserving the inline representation until a second child is stored.</summary>
     /// <param name="index">The checked insertion point.</param>
     /// <param name="value">The new slot.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void InsertSlot(int index, Slot value)
     {
         int count = SlotCount;
         if ((uint)index > (uint)count)
             LuminPackExceptionHelper.ThrowArgumentOutOfRangeException(nameof(index));
+        if (count == 0)
+        {
+            _single = value;
+            SlotCount = 1;
+            return;
+        }
+        InsertAdditionalSlot(index, value, count);
+    }
+
+    /// <summary>Moves the inline child to ordered storage and grows that storage as needed.</summary>
+    /// <param name="index">The checked insertion point.</param>
+    /// <param name="value">The new slot.</param>
+    /// <param name="count">The nonzero slot count before insertion.</param>
+    private void InsertAdditionalSlot(int index, Slot value, int count)
+    {
         var slots = _slots;
         if (slots is null)
         {
-            if (count == 0)
-            {
-                _single = value;
-                SlotCount = 1;
-                return;
-            }
             slots = new Slot[4];
             LuminPackMarshal.GetNotNullArrayReference(slots) = _single;
             _single = default;
@@ -173,7 +183,7 @@ public abstract class LuminJsonContainer : LuminJsonNode
         if (name is null)
             LuminPackExceptionHelper.ThrowArgumentNullException(nameof(name));
         if (!Expanded)
-            return Source.TryGetProperty(name, out var value) ? value.Index : -1;
+            return Source.Document.FindIndex(Source.Index, name.AsSpan());
         if (SlotCount >= 32)
         {
             if (_names is null)
@@ -194,7 +204,7 @@ public abstract class LuminJsonContainer : LuminJsonNode
     internal int FindName(ReadOnlySpan<char> name)
     {
         if (!Expanded)
-            return Source.TryGetProperty(name, out var value) ? value.Index : -1;
+            return Source.Document.FindIndex(Source.Index, name);
         for (int i = SlotCount - 1; i >= 0; i--)
         {
             var slot = SlotAt(i);

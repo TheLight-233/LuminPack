@@ -117,15 +117,23 @@ public readonly partial struct LuminJsonElement
     /// <param name="name">The property name.</param>
     /// <returns>The last matching value.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public LuminJsonElement GetProperty(ReadOnlySpan<char> name) =>
-        TryGetProperty(name, out var value) ? value : LuminPackExceptionHelper.ThrowKeyNotFoundException<LuminJsonElement>();
+    public LuminJsonElement GetProperty(ReadOnlySpan<char> name)
+    {
+        var doc = Document;
+        int match = doc.FindIndex(Index, name);
+        return match >= 0 ? new LuminJsonElement(doc, match) : LuminPackExceptionHelper.ThrowKeyNotFoundException<LuminJsonElement>();
+    }
 
     /// <summary>Gets a property by its decoded UTF-8 name.</summary>
     /// <param name="utf8Name">The unquoted UTF-8 name.</param>
     /// <returns>The last matching value.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public LuminJsonElement GetProperty(ReadOnlySpan<byte> utf8Name) =>
-        TryGetProperty(utf8Name, out var value) ? value : LuminPackExceptionHelper.ThrowKeyNotFoundException<LuminJsonElement>();
+    public LuminJsonElement GetProperty(ReadOnlySpan<byte> utf8Name)
+    {
+        var doc = Document;
+        int match = doc.FindIndex(Index, utf8Name);
+        return match >= 0 ? new LuminJsonElement(doc, match) : LuminPackExceptionHelper.ThrowKeyNotFoundException<LuminJsonElement>();
+    }
 
     /// <summary>Tries to locate a property by its decoded ordinal name.</summary>
     /// <param name="name">The property name.</param>
@@ -281,41 +289,30 @@ public readonly partial struct LuminJsonElement
     {
         var doc = Document;
         ref readonly Row row = ref doc.At(Index);
-        if (row.Kind == RowKind.IntegerPositive)
-        {
-            if (row.Number <= int.MaxValue)
-                return (int)row.Number;
-        }
-        else if (row.Kind == RowKind.IntegerNegative)
-        {
-            if (row.Number < 2147483648UL)
-                return -(int)row.Number;
-            if (row.Number == 2147483648UL)
-                return int.MinValue;
-        }
-        return GetInt32Slow();
+        RowKind kind = row.Kind;
+        ulong magnitude = row.Number;
+        if (kind == RowKind.IntegerPositive && magnitude <= int.MaxValue)
+            return (int)magnitude;
+        if (kind == RowKind.IntegerNegative && magnitude <= 2147483648UL)
+            return unchecked(-(int)magnitude);
+        return Number<int>(doc, Index);
     }
-
-    /// <summary>Preserves conversion errors for non-int32 tokens outside the hot path.</summary>
-    /// <returns>Never returns; throws the scalar conversion exception.</returns>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private int GetInt32Slow() => Number<int>();
 
     /// <summary>Reads an exact unsigned 32-bit integer.</summary>
     /// <returns>The integer value.</returns>
-    public uint GetUInt32() => TryGetUInt32(out var value) ? value : Number<uint>();
+    public uint GetUInt32() => TryGetUInt32(out var value) ? value : Number<uint>(Document, Index);
 
     /// <summary>Reads an exact signed 64-bit integer.</summary>
     /// <returns>The integer value.</returns>
-    public long GetInt64() => TryGetInt64(out var value) ? value : Number<long>();
+    public long GetInt64() => TryGetInt64(out var value) ? value : Number<long>(Document, Index);
 
     /// <summary>Reads an exact unsigned 64-bit integer.</summary>
     /// <returns>The integer value.</returns>
-    public ulong GetUInt64() => TryGetUInt64(out var value) ? value : Number<ulong>();
+    public ulong GetUInt64() => TryGetUInt64(out var value) ? value : Number<ulong>(Document, Index);
 
     /// <summary>Reads a finite single-precision number.</summary>
     /// <returns>The rounded number.</returns>
-    public float GetSingle() => TryGetSingle(out var value) ? value : Number<float>();
+    public float GetSingle() => TryGetSingle(out var value) ? value : Number<float>(Document, Index);
 
     /// <summary>Reads a finite double-precision number.</summary>
     /// <returns>The rounded number.</returns>
@@ -324,32 +321,29 @@ public readonly partial struct LuminJsonElement
     {
         var doc = Document;
         ref readonly Row row = ref doc.At(Index);
-        if (row.Kind == RowKind.Floating)
+        RowKind kind = row.Kind;
+        if (kind == RowKind.Floating)
             return BitConverter.Int64BitsToDouble(unchecked((long)row.Number));
-        if (row.Kind == RowKind.IntegerPositive)
+        if (kind == RowKind.IntegerPositive)
             return row.Number;
-        if (row.Kind == RowKind.IntegerNegative)
+        if (kind == RowKind.IntegerNegative)
             return -(double)row.Number;
-        return GetDoubleSlow();
+        return Number<double>(doc, Index);
     }
-
-    /// <summary>Preserves conversion errors for non-number tokens outside the hot path.</summary>
-    /// <returns>Never returns; throws the scalar conversion exception.</returns>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private double GetDoubleSlow() => Number<double>();
 
     /// <summary>Reads the original decimal token without passing through double precision.</summary>
     /// <returns>The decimal value.</returns>
-    public decimal GetDecimal() => TryGetDecimal(out var value) ? value : Number<decimal>();
+    public decimal GetDecimal() => TryGetDecimal(out var value) ? value : Number<decimal>(Document, Index);
 
     /// <summary>Decodes a number through the same bounded scalar kernel as a generated model.</summary>
     /// <typeparam name="T">The target numeric type.</typeparam>
+    /// <param name="doc">The owner of the token.</param>
+    /// <param name="index">The token row.</param>
     /// <returns>The decoded value.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private T Number<T>() where T : struct
+    private static T Number<T>(LuminJsonDocument doc, int index) where T : struct
     {
-        var doc = Document;
-        Row row = doc.At(Index);
+        Row row = doc.At(index);
         var input = doc.Utf8 ? doc.Bytes.Slice(row.Start, row.Length) :
             MemoryMarshal.AsBytes(doc.Text.Slice(row.Start, row.Length));
         int head = doc.Utf8 ? MemoryMarshal.GetReference(input) : MemoryMarshal.GetReference(MemoryMarshal.Cast<byte, char>(input));

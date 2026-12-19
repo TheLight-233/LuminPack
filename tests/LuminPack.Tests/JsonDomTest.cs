@@ -193,6 +193,102 @@ public sealed class JsonDomTest
         }
     }
 
+    /// <summary>Checks short names and escaped duplicates before and after repeated wide-object probes.</summary>
+    /// <param name="utf8">Selects the source encoding.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ShortNamesAcrossLookupModes(bool utf8)
+    {
+        string[] names = { "", "a", "ab", "abc", "abcd", "abcde", "abcdef", "abcdefg", "abcdefgh", "abcdefghi", "a\u00e9", "\U0001F600" };
+        string fields = string.Join(',', names.Select((name, i) => $"\"{name}\":{i}"));
+        string padding = string.Join(',', Enumerable.Range(0, 48).Select(i => $"\"pad{i}\":{i}"));
+        foreach (string middle in new[] { "", ",\"nested\":[{},[1]]" })
+        {
+            string json = "{" + fields + middle + "," + padding + ",\"abcd\\u0065fg\":91,\"\\ud83d\\ude00\":92}";
+            using var doc = Parse(json, utf8);
+            var root = doc.RootElement;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                Assert.Equal(91, root.GetProperty("abcdefg"u8).GetInt32());
+                Assert.Equal(92, root["\U0001F600"].GetInt32());
+                Assert.False(root.TryGetProperty("abcdXfgh"u8, out var missing));
+                Assert.Equal(LuminJsonValueKind.Undefined, missing.ValueKind);
+                Assert.Equal(0, root[""].GetInt32());
+                for (int i = 0; i < names.Length; i++)
+                {
+                    string name = names[i];
+                    int expected = name switch { "abcdefg" => 91, "\U0001F600" => 92, _ => i };
+                    Assert.Equal(expected, root[name].GetInt32());
+                    Assert.Equal(expected, root.GetProperty(Encoding.UTF8.GetBytes(name)).GetInt32());
+                }
+            }
+            Assert.Equal(json, root.GetRawText());
+        }
+    }
+
+    /// <summary>Checks array cursor copies, exhaustion and lifetime across flat and nested siblings.</summary>
+    [Fact]
+    public void ArrayCursorBoundaries()
+    {
+        using var doc = LuminJsonDocument.Parse("[[],[1,-2147483648],[[],2,[3]],4]"u8);
+        var root = doc.RootElement;
+        var empty = root[0].EnumerateArray();
+        Assert.False(empty.MoveNext());
+        Assert.Throws<InvalidOperationException>(() => empty.Current);
+        for (int i = 1; i <= 2; i++)
+        {
+            var array = root[i];
+            var cursor = array.EnumerateArray();
+            Assert.Throws<InvalidOperationException>(() => cursor.Current);
+            Assert.True(cursor.MoveNext());
+            var copy = cursor;
+            for (int item = 1; item < array.GetArrayLength(); item++)
+            {
+                Assert.True(cursor.MoveNext());
+                Assert.Equal(array[item].GetRawText(), cursor.Current.GetRawText());
+            }
+            Assert.False(cursor.MoveNext());
+            Assert.False(cursor.MoveNext());
+            Assert.Throws<InvalidOperationException>(() => cursor.Current);
+            Assert.Equal(array[0].GetRawText(), copy.Current.GetRawText());
+            Assert.True(copy.MoveNext());
+            Assert.Equal(i == 1 ? int.MinValue : 2, copy.Current.GetInt32());
+        }
+        var live = root[1].EnumerateArray();
+        Assert.True(live.MoveNext());
+        doc.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => live.Current);
+        Assert.Throws<ObjectDisposedException>(() => live.MoveNext());
+    }
+
+    /// <summary>Resumes pending sibling patches after crossing the local traversal stack and pool boundaries.</summary>
+    /// <param name="utf8">Selects the source encoding.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NestedEditStackBoundaries(bool utf8)
+    {
+        foreach (int depth in new[] { 1, 3, 4, 5, 16, 17, 33 })
+        {
+            string input = string.Concat(Enumerable.Repeat("[ 0, ", depth)) + "1.00e2" +
+                string.Concat(Enumerable.Repeat(", 2 ]", depth));
+            var tree = utf8 ? LuminJsonNode.Parse(Encoding.UTF8.GetBytes(input)) : LuminJsonNode.Parse(input);
+            var current = tree;
+            for (int i = 0; i < depth; i++)
+            {
+                current[2] = -2;
+                current[0] = 7;
+                current = current[1];
+            }
+            string expected = input.Replace("[ 0,", "[ 7,").Replace(", 2 ]", ", -2 ]");
+            Assert.Equal(expected, tree.ToJsonString());
+            var output = new ArrayBufferWriter<byte>();
+            tree.WriteTo(output);
+            Assert.Equal(Encoding.UTF8.GetBytes(expected), output.WrittenSpan.ToArray());
+        }
+    }
+
     /// <summary>Checks exact patches, sparse and dense edits, ordering, cycle rejection and independent snapshots.</summary>
     /// <param name="utf8">Selects the source encoding.</param>
     [Theory]

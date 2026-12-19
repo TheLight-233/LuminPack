@@ -49,7 +49,11 @@ public sealed partial class LuminJsonDocument
                 Unit(ref source, end) is not (',' or '}' or ']' or ' ' or '\t' or '\n' or '\r')))
                 InvalidJson(end, "Invalid selected JSON value boundary");
             if (!pooled)
-                return rows.AsSpan(0, count).ToArray();
+            {
+                var owned = LuminPackMarshal.AllocateUninitializedArray<Row>(count);
+                rows.AsSpan(0, count).CopyTo(owned);
+                return owned;
+            }
             keep = true;
             return rows;
         }
