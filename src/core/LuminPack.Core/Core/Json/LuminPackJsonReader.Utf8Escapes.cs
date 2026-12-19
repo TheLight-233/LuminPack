@@ -98,7 +98,7 @@ public ref partial struct LuminPackJsonReader
     private string FinishFreshEscapes<TOptions>(scoped ReadOnlySpan<byte> bytes, int rawLength)
         where TOptions : struct, ILuminPackOptions
     {
-        // Every substitution is ASCII and replaces only ASCII. Validation of the result
+        // Every replacement encodes a complete scalar and consumes ASCII. Validation of the result
         // checks precisely the same multibyte sequences as validation of the raw token.
         string text;
         if ((uint)(bytes.Length - 33) <= 512 - 33)
@@ -201,8 +201,6 @@ public ref partial struct LuminPackJsonReader
             written += 16 - BitOperations.PopCount(starts);
         }
 
-        // Handle the bounded tail and ASCII Unicode escapes. Resume at the next full
-        // block after a hexadecimal escape. Leave all other forms to the full reader.
         while (read < limit)
         {
             byte value = Unsafe.Add(ref input, read);
@@ -218,17 +216,7 @@ public ref partial struct LuminPackJsonReader
                 {
                     if (tag != 'u')
                         return OperationStatus.InvalidData;
-                    if (read > limit - 6)
-                        break;
-                    if (Unsafe.Add(ref input, read + 2) != '0' || Unsafe.Add(ref input, read + 3) != '0')
-                        return OperationStatus.InvalidData;
-                    int high = HexDigits.Values[Unsafe.Add(ref input, read + 4)];
-                    int low = HexDigits.Values[Unsafe.Add(ref input, read + 5)];
-                    if (high > 7 || low > 15)
-                        return OperationStatus.InvalidData;
-                    Unsafe.Add(ref output, written++) = (byte)((high << 4) | low);
-                    read += 6;
-                    goto Blocks;
+                    goto Unicode;
                 }
                 read++;
             }
@@ -237,9 +225,52 @@ public ref partial struct LuminPackJsonReader
             Unsafe.Add(ref output, written++) = value;
             read++;
         }
+
+    More:
         offset = read;
         count = written;
         return OperationStatus.DestinationTooSmall;
+
+    Unicode:
+        // Follow yyjson's read_uni_esc through adjacent escapes. Keep a split
+        // surrogate pair at its first backslash until the whole pair fits.
+        do
+        {
+            if (read > limit - 6)
+                goto More;
+            ref byte digits = ref Unsafe.Add(ref input, read + 2);
+            // Keep the two-digit shortcut for ASCII \u00XX escapes.
+            if (Unsafe.ReadUnaligned<ushort>(ref digits) == 0x3030)
+            {
+                int high = HexDigits.Values[Unsafe.Add(ref digits, 2)];
+                int low = HexDigits.Values[Unsafe.Add(ref digits, 3)];
+                if (high <= 7 && low <= 15)
+                {
+                    Unsafe.Add(ref output, written++) = (byte)((high << 4) | low);
+                    read += 6;
+                    goto Blocks;
+                }
+            }
+
+            int scalar = ReadEscapeHex(ref digits);
+            if (scalar < 0)
+                return OperationStatus.InvalidData;
+            if ((uint)(scalar - 0xD800) < 0x800u)
+            {
+                if (read > limit - 12)
+                    goto More;
+                if (scalar >= 0xDC00 || source[read + 6] != '\\' || source[read + 7] != 'u')
+                    return OperationStatus.InvalidData;
+                int low = ReadEscapeHex(ref Unsafe.Add(ref input, read + 8));
+                if ((uint)(low - 0xDC00) > 0x3ffu)
+                    return OperationStatus.InvalidData;
+                scalar = 0x10000 + ((scalar - 0xD800) << 10) + (low - 0xDC00);
+                read += 6;
+            }
+            WriteUtf8Scalar(destination, ref written, scalar);
+            read += 6;
+        } while (read <= limit - 2 && source[read] == '\\' && source[read + 1] == 'u');
+        goto Blocks;
 
     Quote:
         offset = read;

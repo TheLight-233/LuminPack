@@ -96,6 +96,31 @@ public class JsonFusedStringScannerTest
         }
     }
 
+    /// <summary>Checks adjacent Unicode escapes across the vector and scratch windows, including split surrogate pairs.</summary>
+    [Fact]
+    public void StrictFreshUnicodeRunsPublishOnlyDecodedBytes()
+    {
+        using var state = new LuminPackReaderOptionalState();
+        foreach (int width in new[] { 2, 14, 15, 16, 499, 500, 501, 506, 507, 511, 512, 513, 131067 })
+        {
+            string prefix = new('x', width - 2);
+            string body = "\\n" + prefix + "\\uD83d\\uDE03\\u0080\\u07ff\\u0800\\u96Ea\\uFFFF\\u0041\\t\u00e9";
+            string expected = "\n" + prefix + "\U0001f603\u0080\u07ff\u0800\u96ea\uffffA\t\u00e9";
+            byte[] decoded = Encoding.UTF8.GetBytes(expected);
+            byte[] scratch = new byte[Encoding.UTF8.GetByteCount(body)];
+            scratch[decoded.Length] = 0xff;
+            ReadOnlySpan<byte> input = Encoding.UTF8.GetBytes("\"" + body + "\",0");
+            var reader = new LuminPackJsonReader(ref input, state);
+            reader.Utf8StringScratch = scratch;
+            string value = null!;
+            reader.Read<TestStrictUtf8Length>(ref value);
+            Assert.Equal(expected, value);
+            Assert.Equal(input.Length - 2, reader.Position);
+            Assert.True(decoded.AsSpan().SequenceEqual(scratch.AsSpan(0, decoded.Length)));
+            Assert.Equal(0xff, scratch[decoded.Length]);
+        }
+    }
+
     /// <summary>Compares the fresh decoder with the byte reader at the vector, local and pooled window boundaries.</summary>
     [Fact]
     public void StrictFreshEscapesPreserveValidationAndCursor()
@@ -113,7 +138,8 @@ public class JsonFusedStringScannerTest
         foreach (int width in new[] { 15, 31, 506, 508, 511, 512, 1024, 131071, 131072 })
         {
             string prefix = "\"\\n" + new string('x', width - 2);
-            foreach (string tail in new[] { "\\u0000", "\\u007F", "\\u0080", "\\u00fc", "\\u004G", "\\ud800", "\\ud83d\\ude00", "\\\\", "\\\"" })
+            foreach (string tail in new[] { "\\u0000", "\\u007F", "\\u0080", "\\u00fc", "\\u004G", "\\ud800", "\\ud83d\\ude00",
+                "\\u96ea\\uDC00", "\\u0800\\ud800\\u1234", "\\u00ff\\udbff\\udfGf", "\\u0800\\u96ea\\udbff\\udfff", "\\\\", "\\\"" })
             {
                 byte[] input = Encoding.UTF8.GetBytes(prefix + tail + "\u4e2d\ud83d\ude00\"");
                 Compare(input);

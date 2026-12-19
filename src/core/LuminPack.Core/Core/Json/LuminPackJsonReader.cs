@@ -635,14 +635,24 @@ namespace LuminPack.Core
             if (index < 0 || source.Length - index < 4)
                 LuminPackExceptionHelper.ThrowFormatException("Incomplete Unicode escape sequence");
             ref byte digit = ref Unsafe.Add(ref MemoryMarshal.GetReference(source), (nint)(uint)index);
-            ref byte table = ref MemoryMarshal.GetReference(HexDigits.Values);
-            int a = Unsafe.Add(ref table, (nint)(uint)digit);
-            int b = Unsafe.Add(ref table, (nint)(uint)Unsafe.Add(ref digit, 1));
-            int c = Unsafe.Add(ref table, (nint)(uint)Unsafe.Add(ref digit, 2));
-            int d = Unsafe.Add(ref table, (nint)(uint)Unsafe.Add(ref digit, 3));
-            if (((a | b | c | d) & 0xF0) != 0)
+            int value = ReadEscapeHex(ref digit);
+            if (value < 0)
                 LuminPackExceptionHelper.ThrowFormatException("Invalid Unicode escape sequence");
-            return (a << 12) | (b << 8) | (c << 4) | d;
+            return value;
+        }
+
+        /// <summary>Decodes four available hexadecimal bytes without advancing the reader.</summary>
+        /// <param name="start">The first of four readable bytes.</param>
+        /// <returns>A UTF-16 code unit or -1.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int ReadEscapeHex(ref byte start)
+        {
+            ref byte table = ref MemoryMarshal.GetReference(HexDigits.Values);
+            int a = Unsafe.Add(ref table, start);
+            int b = Unsafe.Add(ref table, Unsafe.Add(ref start, 1));
+            int c = Unsafe.Add(ref table, Unsafe.Add(ref start, 2));
+            int d = Unsafe.Add(ref table, Unsafe.Add(ref start, 3));
+            return ((a | b | c | d) & 0xF0) == 0 ? (a << 12) | (b << 8) | (c << 4) | d : -1;
         }
 
         /// <summary>Parses four validated UTF-16 hexadecimal code units with the same ASCII table.</summary>
