@@ -538,7 +538,7 @@ public sealed partial class LuminJsonDocument
         if ((uint)(length - 4) <= 4)
         {
             if (length == 8)
-                return Unsafe.ReadUnaligned<ulong>(ref body) == Unsafe.ReadUnaligned<ulong>(ref query);
+                return LuminPackReader.Read<ulong>(ref body) == LuminPackReader.Read<ulong>(ref query);
             int last = length - 4;
             return (Unsafe.ReadUnaligned<uint>(ref body) == Unsafe.ReadUnaligned<uint>(ref query)) &
                 (Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref body, last)) == Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref query, last)));
@@ -546,8 +546,8 @@ public sealed partial class LuminJsonDocument
         if ((uint)(length - 9) <= 7)
         {
             int last = length - 8;
-            return (Unsafe.ReadUnaligned<ulong>(ref body) == Unsafe.ReadUnaligned<ulong>(ref query)) &
-                (Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref body, last)) == Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref query, last)));
+            return (LuminPackReader.Read<ulong>(ref body) == LuminPackReader.Read<ulong>(ref query)) &
+                (LuminPackReader.Read<ulong>(ref Unsafe.Add(ref body, last)) == LuminPackReader.Read<ulong>(ref Unsafe.Add(ref query, last)));
         }
         return MemoryMarshal.CreateReadOnlySpan(ref body, length).SequenceEqual(name);
     }
@@ -932,8 +932,8 @@ public sealed partial class LuminJsonDocument
         {
             if (length <= 16)
             {
-                ulong tail = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref bytes, length - 8));
-                hash = Unsafe.ReadUnaligned<ulong>(ref bytes) ^ ((tail << 23) | (tail >> 41)) ^ (ulong)length;
+                ulong tail = LuminPackReader.Read<ulong>(ref Unsafe.Add(ref bytes, length - 8));
+                hash = LuminPackReader.Read<ulong>(ref bytes) ^ ((tail << 23) | (tail >> 41)) ^ (ulong)length;
             }
             else
             {
@@ -941,11 +941,11 @@ public sealed partial class LuminJsonDocument
                 int index = 0;
                 for (; index + 8 <= length; index += 8)
                 {
-                    mixed ^= Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref bytes, index));
+                    mixed ^= LuminPackReader.Read<ulong>(ref Unsafe.Add(ref bytes, index));
                     mixed *= 0xBF58476D1CE4E5B9UL;
                     mixed = (mixed << 31) | (mixed >> 33);
                 }
-                ulong tail = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref bytes, length - 8));
+                ulong tail = LuminPackReader.Read<ulong>(ref Unsafe.Add(ref bytes, length - 8));
                 hash = mixed ^ ((tail << 17) | (tail >> 47));
             }
         }

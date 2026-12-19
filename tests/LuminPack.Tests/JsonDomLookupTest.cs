@@ -141,6 +141,30 @@ public sealed class JsonDomLookupTest
         Assert.Equal(123, root.GetProperty("key_0_").GetInt32());
     }
 
+    /// <summary>Checks exact and overlapping words at every byte alignment before and after table publication.</summary>
+    [Fact]
+    public void UnalignedNameAndValueWindows()
+    {
+        string[] names = Enumerable.Range(0, 48).Select(i => $"{i:D2}" + new string('x', 6 + i % 19)).ToArray();
+        string json = "{" + string.Join(",", names.Select(name => $"\"{name}\":\"{name}\"")) + "}";
+        for (int offset = 0; offset < 8; offset++)
+        {
+            byte[] input = Encoding.UTF8.GetBytes(new string(' ', offset) + json);
+            using var doc = LuminJsonDocument.ParseBorrowed(input.AsMemory(offset));
+            var root = doc.RootElement;
+            foreach (string name in names)
+            {
+                byte[] query = Encoding.UTF8.GetBytes(new string(' ', offset) + name);
+                var key = query.AsSpan(offset);
+                var value = root.GetProperty(key);
+                Assert.True(value.ValueEquals(key));
+                key[key.Length / 2] = (byte)'!';
+                Assert.False(value.ValueEquals(key));
+                Assert.False(root.TryGetProperty(key, out _));
+            }
+        }
+    }
+
     /// <summary>Checks duplicate semantics when a table build follows earlier duplicate matches.</summary>
     [Fact]
     public void WideDuplicateLastMatch()
