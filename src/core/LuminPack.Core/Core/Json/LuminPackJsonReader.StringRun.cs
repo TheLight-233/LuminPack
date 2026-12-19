@@ -244,10 +244,7 @@ public ref partial struct LuminPackJsonReader
                 !JsonLiteralBytes.EqualPrefix(ref MemoryMarshal.GetReference(prefix), ref Unsafe.Add(ref separator, 2), shared))
                 break;
             ref byte suffix = ref Unsafe.Add(ref separator, shared + 2);
-            var stop = Utf8AsciiStops(Vector128.LoadUnsafe(ref suffix));
-            int tail = AdvSimd.Arm64.IsSupported
-                ? BitOperations.TrailingZeroCount(AdvSimd.ShiftRightLogicalNarrowingLower(stop.AsUInt16(), 4).AsUInt64().ToScalar()) >> 2
-                : BitOperations.TrailingZeroCount(stop.ExtractMostSignificantBits());
+            int tail = FirstAsciiStop(ref suffix);
             if (tail >= 16 || Unsafe.Add(ref suffix, tail) != '"')
                 break;
             // Preserve the scalar scratch growth and its decoded contents.

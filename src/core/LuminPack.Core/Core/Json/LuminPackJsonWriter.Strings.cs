@@ -255,6 +255,42 @@ namespace LuminPack.Core
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         private void WritePropertyNameEncoded<TOptions, TCodeUnit>(string propertyName) where TOptions : struct, ILuminPackOptions where TCodeUnit : unmanaged
         {
+#if NET8_0_OR_GREATER
+            if (Unsafe.SizeOf<TCodeUnit>() == 1 && Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian &&
+                global::LuminPack.Internal.ShortAsciiTranscoder.IsSupported &&
+                (HasConstantGeneratedPropertyEncoding<TOptions>() || LuminPackJsonReader.IsBuiltInStrictJson<TOptions>()) &&
+                propertyName is { Length: >= 1 and <= 32 } && propertyName[0] <= 127 &&
+                HasUtf8Window(propertyName, propertyName.Length + 4))
+            {
+                // Validate the name before committing its comma, quotes and colon.
+                int prefix = IsFirstElement ? 1 : 2;
+                ref byte dst = ref Current;
+                ref byte body = ref Unsafe.Add(ref dst, prefix);
+                int length = propertyName.Length;
+                if (length < 4 ? TryWriteTinyName(propertyName, ref body) :
+                    global::LuminPack.Internal.ShortAsciiTranscoder.TryEncode(propertyName, MemoryMarshal.CreateSpan(ref body, length), escapeJson: true))
+                {
+                    if (prefix == 1)
+                        dst = Quote;
+                    else
+                        Unsafe.WriteUnaligned(ref dst, (ushort)0x222c);
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref body, length), (ushort)0x3a22);
+                    Advance(prefix + length + 2);
+                    IsFirstElement = true;
+                    return;
+                }
+
+                // The checked window fits the literal, but escapes can still
+                // exhaust it. Preserve the scalar writer's partial position.
+                WriteCommaIfNeeded<TOptions>();
+                WriteByteRaw<TOptions>(Quote);
+                WriteShortUtf8Fallback<TOptions>(propertyName);
+                WriteByteRaw<TOptions>(Quote);
+                WriteByteRaw<TOptions>(Colon);
+                IsFirstElement = true;
+                return;
+            }
+#endif
             WriteCommaIfNeeded<TOptions>();
             WriteByteRaw<TOptions>(Quote);
             if ((Unsafe.SizeOf<TCodeUnit>() == 1))
@@ -265,6 +301,26 @@ namespace LuminPack.Core
             WriteByteRaw<TOptions>(Colon);
             IsFirstElement = true;
         }
+
+#if NET8_0_OR_GREATER
+        /// <summary>Validates up to three ASCII name characters before narrowing them.</summary>
+        /// <param name="name">A name of length one, two or three.</param>
+        /// <param name="body">A disjoint destination of at least the same length.</param>
+        /// <returns>Whether the complete name was written without escapes.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool TryWriteTinyName(string name, ref byte body)
+        {
+            char first = name[0];
+            char middle = name[name.Length >> 1];
+            char last = name[^1];
+            if ((first | middle | last) > 127 || NeedsJsonEscape(first) || NeedsJsonEscape(middle) || NeedsJsonEscape(last))
+                return false;
+            body = (byte)first;
+            Unsafe.Add(ref body, name.Length >> 1) = (byte)middle;
+            Unsafe.Add(ref body, name.Length - 1) = (byte)last;
+            return true;
+        }
+#endif
 
         /// <summary>Writes string to the current output.</summary>
         /// <param name = "value">The value consumed or produced by this operation.</param>
@@ -1112,6 +1168,33 @@ namespace LuminPack.Core
             IsFirstElement = false;
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>Writes a short string after the ASCII transcoder declined a checked destination.</summary>
+        /// <typeparam name="TOptions">The compiled document profile.</typeparam>
+        /// <param name="value">At most 32 characters with room for their literal ASCII representation.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void WriteShortUtf8Fallback<TOptions>(scoped ReadOnlySpan<char> value) where TOptions : struct, ILuminPackOptions
+        {
+            ref byte destination = ref Current;
+            for (int i = 0; i < value.Length; i++)
+            {
+                char c = value[i];
+                if (c > 0x7F || NeedsJsonEscape(c))
+                {
+                    if (c <= 0x7F)
+                        WriteStringContentSlow<TOptions>(value);
+                    else
+                        WriteStringContentUtf8Encoded<TOptions>(value);
+                    return;
+                }
+
+                Unsafe.Add(ref destination, (nint)(uint)(i)) = (byte)c;
+            }
+
+            Advance(value.Length);
+        }
+#endif
+
         /// <summary>Writes string content utf8 to the current output.</summary>
         /// <param name = "value">The value consumed or produced by this operation.</param>
         /// <typeparam name = "TOptions">The stateless serialization profile specialized by the runtime compiler.</typeparam>
@@ -1141,23 +1224,7 @@ namespace LuminPack.Core
                     return;
                 }
 
-                ref byte destination = ref Current;
-                for (int i = 0; i < value.Length; i++)
-                {
-                    char c = value[i];
-                    if (c > 0x7F || NeedsJsonEscape(c))
-                    {
-                        if (c <= 0x7F)
-                            WriteStringContentSlow<TOptions>(value);
-                        else
-                            WriteStringContentUtf8Encoded<TOptions>(value);
-                        return;
-                    }
-
-                    Unsafe.Add(ref destination, (nint)(uint)(i)) = (byte)c;
-                }
-
-                Advance(value.Length);
+                WriteShortUtf8Fallback<TOptions>(value);
                 return;
             }
 

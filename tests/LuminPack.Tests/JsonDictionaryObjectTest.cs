@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.Text;
 using LuminPack;
+using LuminPack.Core;
 using LuminPack.Option;
 using Xunit;
 using ReuseNode = LuminPackUnitTest.DeserializeReuseTest.ReuseNode;
@@ -54,6 +55,89 @@ public sealed class JsonDictionaryObjectTest
             invalid[i] = 0xff;
             Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson<Dictionary<string, int>, StrictUtf8>(invalid));
             invalid[i] = saved;
+        }
+    }
+
+    /// <summary>Checks property framing for every short name length and non-literal characters at each offset.</summary>
+    [Fact]
+    public void ShortPropertiesStayWithinTheirWindow()
+    {
+        for (int length = 0; length <= 33; length++)
+        {
+            string name = new string('k', length);
+            Verify(name, name);
+            for (int i = 0; i < length; i++)
+            {
+                string prefix = name[..i];
+                string suffix = name[(i + 1)..];
+                foreach (var (input, encoded) in new[] { ("\"", "\\\""), ("\\", "\\\\"), ("\n", "\\n"), ("\0", "\\u0000"), ("\u03bb", "\u03bb") })
+                    Verify(prefix + input + suffix, prefix + encoded + suffix);
+            }
+        }
+
+        static void Verify(string name, string encoded)
+        {
+            byte[] expected = Encoding.UTF8.GetBytes("{\"" + encoded + "\":null,\"" + encoded + "\":null}");
+            byte[] guarded = Enumerable.Repeat((byte)0xcc, expected.Length + 2).ToArray();
+            Span<byte> output = guarded.AsSpan(1, expected.Length);
+            var writer = new LuminPackJsonWriter(ref output, null!);
+            writer.WriteObjectStart<StrictUtf8>();
+            writer.WritePropertyName<StrictUtf8>(name);
+            writer.WriteNull<StrictUtf8>();
+            writer.WritePropertyName<StrictUtf8>(name);
+            writer.WriteNull<StrictUtf8>();
+            writer.WriteObjectEnd<StrictUtf8>();
+            Assert.Equal(expected.Length, writer.Position);
+            Assert.True(output.SequenceEqual(expected));
+            Assert.Equal(0xcc, guarded[0]);
+            Assert.Equal(0xcc, guarded[^1]);
+        }
+    }
+
+    /// <summary>Falls back to the normal escape writer on a partial property without advancing beyond the buffer.</summary>
+    [Fact]
+    public void EscapedNameRetainsPartialWritePosition()
+    {
+        const string name = "aaa\u0001aaaaaaa\u00dfaaaaa\raaaaaa";
+        byte[] guarded = Enumerable.Repeat((byte)0xcc, 32).ToArray();
+        Span<byte> output = guarded.AsSpan(1, 30);
+        var writer = new LuminPackJsonWriter(ref output, null!);
+        writer.WriteObjectStart<StrictUtf8>();
+        Exception? error = null;
+        try
+        {
+            writer.WritePropertyName<StrictUtf8>(name);
+        }
+        catch (Exception exception)
+        {
+            error = exception;
+        }
+
+        Assert.NotNull(error);
+        Assert.Equal(output.Length, writer.Position);
+        Assert.True(output.SequenceEqual("{\"aaa\\u0001aaaaaaa\u00dfaaaaa\\raaa"u8));
+        Assert.Equal(0xcc, guarded[0]);
+        Assert.Equal(0xcc, guarded[^1]);
+    }
+
+    /// <summary>Leaves the quote and grammar untouched when the fast name probe cannot select a property.</summary>
+    [Fact]
+    public void CompactNameMissesPreserveReaderState()
+    {
+        for (int length = 0; length <= 32; length++)
+        foreach (string suffix in new[] { "", "\"", "\":", "\" :1}", "\"!1}", "\\n\":1}", "\u03bb\":1}", "\u0001\":1}" })
+        {
+            string text = "{\"" + new string('a', length) + suffix;
+            ReadOnlySpan<byte> input = Encoding.UTF8.GetBytes(text);
+            var reader = new LuminPackJsonReader(ref input, null!);
+            reader.TryConsumeObjectStart<StrictUtf8>();
+            int position = reader.Position;
+            byte grammar = reader.GrammarState;
+            var token = reader.CurrentTokenType;
+            Assert.False(reader.TryReadCompactProperty<StrictUtf8>(out _));
+            Assert.Equal(position, reader.Position);
+            Assert.Equal(grammar, reader.GrammarState);
+            Assert.Equal(token, reader.CurrentTokenType);
         }
     }
 

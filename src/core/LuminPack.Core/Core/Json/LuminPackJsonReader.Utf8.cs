@@ -29,6 +29,18 @@ public ref partial struct LuminPackJsonReader
         Vector128.LessThan(block.AsSByte(), Vector128.Create((sbyte)32)).AsByte() |
         Vector128.Equals(block, Vector128.Create((byte)'"')) | Vector128.Equals(block, Vector128.Create((byte)'\\'));
 
+    /// <summary>Finds a non-literal byte in one checked ASCII block.</summary>
+    /// <param name="source">At least sixteen readable bytes.</param>
+    /// <returns>The stop position, or a value of at least sixteen for an all-literal block.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int FirstAsciiStop(ref byte source)
+    {
+        var stop = Utf8AsciiStops(Vector128.LoadUnsafe(ref source));
+        return AdvSimd.Arm64.IsSupported
+            ? BitOperations.TrailingZeroCount(AdvSimd.ShiftRightLogicalNarrowingLower(stop.AsUInt16(), 4).AsUInt64().ToScalar()) >> 2
+            : BitOperations.TrailingZeroCount(stop.ExtractMostSignificantBits());
+    }
+
     /// <summary>Finds the first special byte while proving a literal ASCII prefix in sixteen-byte groups.</summary>
     /// <param name="source">The remaining window starting just after the opening quote.</param>
     /// <param name="ascii">Whether the complete literal prefix is ASCII.</param>
@@ -148,19 +160,44 @@ public ref partial struct LuminPackJsonReader
             return false;
 
         var source = Buffer.Slice(index + 1);
-        int size = FindUtf8StringSpecial(source, out bool ascii);
-        if (size < 0 || size > source.Length - 3 || source[size] != '"' || source[size + 1] != ':' ||
-            (!ascii && !System.Text.Ascii.IsValid(source.Slice(0, size))))
+        int size;
+        // The final candidate at index 15 must still have its colon
+        // and at least one byte for selecting the next value.
+        bool hasBlock = source.Length >= 18;
+        if (hasBlock && (size = FirstAsciiStop(ref MemoryMarshal.GetReference(source))) < 16)
+        {
+            ref byte name = ref MemoryMarshal.GetReference(source);
+            if (Unsafe.ReadUnaligned<ushort>(ref Unsafe.Add(ref name, size)) != 0x3a22)
+                return false;
+            key = WidenAscii(ref name, size);
+        }
+        else if ((size = ReadLongAsciiProperty(source, hasBlock ? 16 : 0, out key)) < 0)
             return false;
-        key = (uint)(size - 4) <= 12
-            ? WidenAscii(ref MemoryMarshal.GetReference(source), size)
-            : CreateUtf8String(source.Slice(0, size));
         int end = index + size + 3;
         if (Buffer[end] == ' ')
             end++;
         CompleteValue();
         GrammarState = JsonStateValue;
         return SelectPropertyValue<TOptions>(end);
+    }
+
+    /// <summary>Checks longer property names and names near the end of the input.</summary>
+    /// <param name="source">Bytes following the opening quote.</param>
+    /// <param name="checkedBytes">The literal ASCII prefix already checked by the caller.</param>
+    /// <param name="key">The widened name if the closing quote, colon and value window match.</param>
+    /// <returns>The name length in bytes, or minus one for a miss.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int ReadLongAsciiProperty(ReadOnlySpan<byte> source, int checkedBytes, out string key)
+    {
+        key = null!;
+        ReadOnlySpan<byte> tail = source.Slice(checkedBytes);
+        int length = FindUtf8StringSpecial(tail, out bool ascii);
+        if (length < 0 || length > tail.Length - 3 || tail[length] != '"' || tail[length + 1] != ':' ||
+            (!ascii && !System.Text.Ascii.IsValid(tail.Slice(0, length))))
+            return -1;
+        int size = checkedBytes + length;
+        key = WidenAscii(ref MemoryMarshal.GetReference(source), size);
+        return size;
     }
 
     /// <summary>Reads a fresh strict string while the scanner still knows which bytes are ASCII.</summary>
