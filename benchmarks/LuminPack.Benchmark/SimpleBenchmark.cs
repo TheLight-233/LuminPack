@@ -24,7 +24,7 @@ using Nino.Core;
 [MemoryPackable]
 [MemoryPackUnion(1, typeof(SimpleClass))]
 [MessagePackObject]
-[Union(1, typeof(SimpleClass))]
+[UnionTag<SimpleClass>(1)]
 public abstract partial class SimpleClassBase
 {
     /// <summary>Stores the base id.</summary>
