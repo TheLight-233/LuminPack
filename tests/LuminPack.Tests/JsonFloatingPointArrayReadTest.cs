@@ -141,8 +141,29 @@ public sealed class JsonFloatingPointArrayReadTest
             var reader = new LuminPackJsonReader(ref input, null!);
             reader.TryConsumeArrayStart<TOptions>();
             Assert.True(reader.Read<TOptions>());
-            Assert.True(reader.TryReadFreshFloatingPointArray<TOptions, T>(out var values));
-            Assert.True(MemoryMarshal.AsBytes(expected.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(values.AsSpan())));
+            var original = reader;
+            bool staged = reader.TryReadFreshFloatingPointArray<TOptions, T>(out var values);
+            Assert.Equal(IntPtr.Size == 8 && BitConverter.IsLittleEndian, staged);
+            if (!staged)
+            {
+                Assert.Null(values);
+                Assert.Equal(original.Position, reader.Position);
+                Assert.Equal(original.GrammarState, reader.GrammarState);
+                Assert.Equal(2, reader.Depth);
+                Assert.Equal(LuminPackJsonReader.JsonTokenType.ArrayStart, reader.CurrentTokenType);
+            }
+
+            // Read from the declined cursor on x86 and cross-check the same fallback on fast-path hosts.
+            var scalar = staged ? original : reader;
+            var fallback = new T[expected.Length];
+            for (int i = 0; i < fallback.Length; i++)
+                fallback[i] = scalar.Read<T, TOptions>();
+            Assert.True(scalar.Read<TOptions>());
+            Assert.True(MemoryMarshal.AsBytes(expected.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(fallback.AsSpan())));
+            if (staged)
+                Assert.True(MemoryMarshal.AsBytes(expected.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(values.AsSpan())));
+            else
+                reader = scalar;
             Assert.Equal(numbers.Length + 3, reader.Position);
             Assert.Equal(1, reader.Depth);
             Assert.Equal(LuminPackJsonReader.JsonTokenType.ArrayEnd, reader.CurrentTokenType);
