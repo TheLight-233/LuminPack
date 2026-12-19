@@ -8,6 +8,7 @@ using Xunit;
 namespace LuminPackUnitTest;
 
 /// <summary>Checks concurrent profile initialization without leaving a deadlocked registry in the test host.</summary>
+[Collection(nameof(RuntimeStateCollection))]
 public sealed class FormatterRegistryInitializationTest
 {
     /// <summary>Creates an observable registration token for publication and invalidation checks.</summary>
@@ -84,14 +85,16 @@ public sealed class FormatterRegistryInitializationTest
         using var worker = Process.Start(start)!;
         var output = worker.StandardOutput.ReadToEndAsync();
         var error = worker.StandardError.ReadToEndAsync();
-        bool finished = worker.WaitForExit(45_000);
+        // Allow for apphost startup and the worker's independent, bounded synchronization waits.
+        bool finished = worker.WaitForExit(120_000);
         if (!finished)
         {
             worker.Kill(entireProcessTree: true);
             worker.WaitForExit();
         }
-        Assert.True(finished, "The isolated registry initialization worker did not complete.");
-        Assert.True(worker.ExitCode == 0, "Worker exit code " + worker.ExitCode + ": " + output.GetAwaiter().GetResult() + error.GetAwaiter().GetResult());
+        string diagnostics = output.GetAwaiter().GetResult() + error.GetAwaiter().GetResult();
+        Assert.True(finished, "The isolated registry initialization worker did not complete. " + diagnostics);
+        Assert.True(worker.ExitCode == 0, "Worker exit code " + worker.ExitCode + ": " + diagnostics);
     }
 
     /// <summary>Coordinates the first lookup and registration for one fresh closed profile.</summary>
@@ -135,7 +138,9 @@ public sealed class FormatterRegistryInitializationTest
                 return 17;
             if (!LuminPackFormatterRegistry<EquivalentProfile>.TryGetValue(in key, out entry) || ((Func<nint>)entry.WriteValue!)() != 1 || ((Func<nint>)entry.ReadValue!)() != 2)
                 return 18;
+            Console.WriteLine("Checking concurrent publication.");
             if (!CheckPublication(compiled: true) || !CheckPublication(compiled: false)) return 20;
+            Console.WriteLine("Checking cache invalidation and collection.");
             FormatterRegistryCacheTest.Run();
             Console.WriteLine("Concurrent initialization and equivalent-profile registration sharing passed.");
             return 0;
@@ -178,7 +183,7 @@ public sealed class FormatterRegistryInitializationTest
             ready.Signal();
             start.Wait();
             int index = readerIndex;
-            while (Volatile.Read(ref stopped) == 0)
+            do
             {
                 try
                 {
@@ -191,10 +196,12 @@ public sealed class FormatterRegistryInitializationTest
                 }
                 catch (Exception exception) { Interlocked.CompareExchange(ref failure, exception.ToString(), null); }
                 index = (index + 1) & 31;
-            }
+                // Give the publisher a turn even on a host with fewer cores than readers.
+                if (index == readerIndex) Thread.Yield();
+            } while (Volatile.Read(ref stopped) == 0);
         }) { IsBackground = true }).ToArray();
         foreach (var reader in readers) reader.Start();
-        ready.Wait();
+        Assert.True(ready.Wait(10_000));
         start.Set();
         try
         {
@@ -207,7 +214,7 @@ public sealed class FormatterRegistryInitializationTest
         finally
         {
             Volatile.Write(ref stopped, 1);
-            foreach (var reader in readers) reader.Join();
+            foreach (var reader in readers) Assert.True(reader.Join(10_000));
         }
         GC.KeepAlive(payloads);
         if (failure == null) return true;
