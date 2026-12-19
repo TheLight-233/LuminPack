@@ -85,14 +85,24 @@ public sealed partial class LuminJsonDocument
             {
                 int p = start;
                 bool negative = head == '-';
+                int firstDigit = head;
+                if (negative)
+                {
+                    p++;
+                    if (p >= length)
+                        goto NumberFallback;
+                    firstDigit = Unsafe.Add(ref source, p);
+                }
+                if ((uint)(firstDigit - '0') > 9)
+                    goto NumberFallback;
                 ulong sig;
                 int digits;
                 int nextUnit = -1;
-                if ((uint)(head - '1') <= 8)
+                if (firstDigit != '0')
                 {
-                    sig = (uint)(head - '0');
+                    sig = (uint)(firstDigit - '0');
                     digits = 1;
-                    p = start + 1;
+                    p++;
                     while (p < length)
                     {
                         int unit = Unsafe.Add(ref source, p);
@@ -111,44 +121,10 @@ public sealed partial class LuminJsonDocument
                 }
                 else
                 {
-                    int firstDigit = head;
-                    if (negative)
-                    {
-                        p++;
-                        if (p >= length)
-                            goto NumberFallback;
-                        firstDigit = Unsafe.Add(ref source, p);
-                    }
-                    if ((uint)(firstDigit - '0') > 9)
-                        goto NumberFallback;
-                    if (firstDigit == '0')
-                    {
-                        sig = 0;
-                        digits = 1;
-                        p++;
-                        nextUnit = p < length ? Unsafe.Add(ref source, p) : -1;
-                    }
-                    else
-                    {
-                        sig = (uint)(firstDigit - '0');
-                        digits = 1;
-                        p++;
-                        while (p < length)
-                        {
-                            int unit = Unsafe.Add(ref source, p);
-                            uint d = (uint)(unit - '0');
-                            if (d > 9)
-                            {
-                                nextUnit = unit;
-                                break;
-                            }
-                            if (digits >= 18)
-                                goto NumberFallback;
-                            sig = sig * 10 + d;
-                            digits++;
-                            p++;
-                        }
-                    }
+                    sig = 0;
+                    digits = 1;
+                    p++;
+                    nextUnit = p < length ? Unsafe.Add(ref source, p) : -1;
                 }
                 if (nextUnit == '.')
                 {

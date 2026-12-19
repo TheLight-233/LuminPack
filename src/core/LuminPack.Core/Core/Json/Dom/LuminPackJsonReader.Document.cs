@@ -79,11 +79,12 @@ public ref partial struct LuminPackJsonReader
         unit = Unsafe.Add(ref first, 8);
         if (unit == '"')
             return 10;
-        if (!UseUtf8StringScan || tail.Length < 16)
+        if (!UseUtf8StringScan || tail.Length < 24)
             return 0;
+        ref byte rest = ref Unsafe.Add(ref first, 8);
         if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
         {
-            var block = Vector128.LoadUnsafe(ref first);
+            var block = Vector128.LoadUnsafe(ref rest);
             var quotes = Vector128.Equals(block, Vector128.Create((byte)'"'));
             var other = Vector128.LessThan(block.AsSByte(), Vector128.Create((sbyte)32)).AsByte() |
                         Vector128.Equals(block, Vector128.Create((byte)'\\'));
@@ -91,15 +92,14 @@ public ref partial struct LuminPackJsonReader
             ulong stops = AdvSimd.ShiftRightLogicalNarrowingLower(other.AsUInt16(), 4).AsUInt64().ToScalar();
             // The first quote must precede every control, escape and non-ASCII byte.
             if (ends != 0 && (unchecked(ends - 1) & stops) == 0)
-                return (BitOperations.TrailingZeroCount(ends) >> 2) + 2;
+                return (BitOperations.TrailingZeroCount(ends) >> 2) + 10;
             int index = BitOperations.TrailingZeroCount(stops) >> 2;
-            return index < 16 ? SpecialDocumentString(tail, index) : ContinueDocumentString(tail, 16);
+            return index < 16 ? SpecialDocumentString(tail, 8 + index) : ContinueDocumentString(tail, 24);
         }
-        int stop = FirstAsciiStop(ref first);
+        int stop = FirstAsciiStop(ref rest);
         if (stop >= 16)
-            return ContinueDocumentString(tail, 16);
-        unit = Unsafe.Add(ref first, stop);
-        return unit == '"' ? stop + 2 : SpecialDocumentString(tail, stop);
+            return ContinueDocumentString(tail, 24);
+        return Unsafe.Add(ref first, 8 + stop) == '"' ? 10 + stop : SpecialDocumentString(tail, 8 + stop);
     }
 
     /// <summary>Completes a plain ASCII UTF-8 string after a verified prefix without calls.</summary>
@@ -522,124 +522,305 @@ public ref partial struct LuminPackJsonReader
     /// <param name="source">A checked name or string body without its quotes.</param>
     /// <param name="query">Decoded text in the same encoding.</param>
     /// <returns>Whether the two strings are ordinally equal.</returns>
-    internal static bool DocumentTextEquals<T>(ReadOnlySpan<T> source, ReadOnlySpan<T> query) where T : unmanaged
+    internal static bool DocumentTextEquals<T>(ReadOnlySpan<T> source, ReadOnlySpan<T> query) where T : unmanaged =>
+        typeof(T) == typeof(byte)
+            ? DocumentTextEqualsUtf8(MemoryMarshal.AsBytes(source), MemoryMarshal.AsBytes(query))
+            : DocumentTextEqualsUtf16(MemoryMarshal.Cast<T, char>(source), MemoryMarshal.Cast<T, char>(query));
+
+    /// <summary>Compares a validated escaped UTF-8 body against decoded UTF-8 bytes.</summary>
+    /// <param name="source">A checked name or string body without its quotes.</param>
+    /// <param name="query">Decoded text in UTF-8.</param>
+    /// <returns>Whether both sequences decode to the same bytes.</returns>
+    private static bool DocumentTextEqualsUtf8(ReadOnlySpan<byte> source, ReadOnlySpan<byte> query)
     {
-        ref T input = ref MemoryMarshal.GetReference(source);
-        ref T expected = ref MemoryMarshal.GetReference(query);
+        ref byte input = ref MemoryMarshal.GetReference(source);
+        ref byte expected = ref MemoryMarshal.GetReference(query);
         int i = 0, j = 0;
-        while (i < source.Length && j < query.Length)
+        int sLength = source.Length, qLength = query.Length;
+        while (i < sLength)
         {
-            int unit = LuminJsonDocument.Unit(ref input, i++);
-            if (unit == '\\')
+            if (Unsafe.Add(ref input, i) != '\\')
             {
-                if (i == source.Length)
+                int available = Math.Min(sLength - i, qLength - j);
+                if (available <= 0)
                     return false;
-                int escape = LuminJsonDocument.Unit(ref input, i++);
-                if (escape == 'u')
-                {
-                    unit = DocumentHex(source, i);
-                    i += 4;
-                    // A UTF-16 query compares both halves on consecutive iterations.
-                    if (typeof(T) == typeof(byte) && unit >= 0x80)
-                    {
-                        if ((uint)(unit - 0xd800) < 0x400)
-                        {
-                            if (source.Length - i < 6)
-                                return false;
-                            int low = DocumentHex(source, i + 2);
-                            unit = 0x10000 + ((unit - 0xd800) << 10) + (low - 0xdc00);
-                            i += 6;
-                        }
-                        if (!MatchDocumentScalar(MemoryMarshal.AsBytes(query), ref j, unit))
-                            return false;
-                        continue;
-                    }
-                }
-#if NET8_0_OR_GREATER
-                else if (typeof(T) == typeof(byte))
-                    unit = Unsafe.Add(ref LuminPackMarshal.GetNotNullArrayReference(Utf8EscapeTables.Simple), escape);
-#endif
-                else
-                    unit = escape switch
-                    {
-                        'b' => '\b', 'f' => '\f', 'n' => '\n', 'r' => '\r', 't' => '\t',
-                        _ => escape
-                    };
+                int literal = MatchDocumentLiteralUtf8(ref Unsafe.Add(ref input, i), ref Unsafe.Add(ref expected, j), available);
+                if (literal < 0)
+                    return false;
+                i += literal;
+                j += literal;
+                if (i >= sLength)
+                    return j == qLength;
+                if (Unsafe.Add(ref input, i) != '\\')
+                    return false;
             }
-#if NET8_0_OR_GREATER
-            else if (typeof(T) == typeof(byte) && IntPtr.Size == 8 && BitConverter.IsLittleEndian &&
-                query.Length - j >= 8 && source.Length - i >= 7)
-            {
-                // This byte is literal. Stop at the first mismatch or escape.
-                // A borrow may affect later lanes but cannot hide the first slash.
-                int start = i - 1;
-                ulong literal = Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<T, byte>(ref Unsafe.Add(ref input, start)));
-                ulong target = Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<T, byte>(ref Unsafe.Add(ref expected, j)));
-                ulong slashes = literal ^ 0x5c5c5c5c5c5c5c5cUL;
-                ulong stop = (literal ^ target) |
-                    (unchecked(slashes - 0x0101010101010101UL) & ~slashes & 0x8080808080808080UL);
-                int count = BitOperations.TrailingZeroCount(stop) >> 3;
-                i = start + count;
-                j += count;
-                if (stop != 0)
-                {
-                    if (Unsafe.As<T, byte>(ref Unsafe.Add(ref input, i)) != '\\')
-                        return false;
-                }
-                else if (query.Length - j >= 16 && source.Length - i >= 16)
-                {
-                    int length = DocumentLiteralLength(MemoryMarshal.AsBytes(source).Slice(i), MemoryMarshal.AsBytes(query).Slice(j));
-                    if (length < 0)
-                        return false;
-                    i += length;
-                    j += length;
-                }
-                continue;
-            }
-#endif
-            if (unit != LuminJsonDocument.Unit(ref expected, j++))
+            i++;
+            if (i >= sLength)
                 return false;
+            int escape = Unsafe.Add(ref input, i++);
+            if (escape == 'u')
+            {
+                int code = ParseHex4(source, i);
+                i += 4;
+                if (code < 0x80)
+                {
+                    if (j >= qLength || Unsafe.Add(ref expected, j) != code)
+                        return false;
+                    j++;
+                    continue;
+                }
+                if ((uint)(code - 0xd800) < 0x400)
+                {
+                    if (sLength - i < 6)
+                        return false;
+                    int low = ParseHex4(source, i + 2);
+                    code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
+                    i += 6;
+                }
+                if (!MatchDocumentScalar(query, ref j, code))
+                    return false;
+            }
+            else
+            {
+#if NET8_0_OR_GREATER
+                byte unit = Unsafe.Add(ref LuminPackMarshal.GetNotNullArrayReference(Utf8EscapeTables.Simple), escape);
+#else
+                byte unit = (byte)(escape switch
+                {
+                    'b' => '\b', 'f' => '\f', 'n' => '\n', 'r' => '\r', 't' => '\t',
+                    _ => escape
+                });
+#endif
+                if (j >= qLength || Unsafe.Add(ref expected, j) != unit)
+                    return false;
+                j++;
+            }
         }
-        return i == source.Length && j == query.Length;
+        return j == qLength;
     }
 
-#if NET8_0_OR_GREATER
-    /// <summary>Compares a literal run up to the first escape in the bounded source window.</summary>
-    /// <param name="source">Remaining validated UTF-8 bytes.</param>
-    /// <param name="query">Remaining decoded query bytes.</param>
-    /// <returns>The matching prefix length, or minus one for a mismatch.</returns>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static int DocumentLiteralLength(ReadOnlySpan<byte> source, ReadOnlySpan<byte> query)
+    /// <summary>Compares a validated escaped UTF-16 body against decoded UTF-16 text.</summary>
+    /// <param name="source">A checked name or string body without its quotes.</param>
+    /// <param name="query">Decoded text in UTF-16.</param>
+    /// <returns>Whether both sequences decode to the same code units.</returns>
+    private static bool DocumentTextEqualsUtf16(ReadOnlySpan<char> source, ReadOnlySpan<char> query)
     {
-        int length = Math.Min(source.Length, query.Length);
-        int offset = 0;
-        if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+        ref char input = ref MemoryMarshal.GetReference(source);
+        ref char expected = ref MemoryMarshal.GetReference(query);
+        int i = 0, j = 0;
+        int sLength = source.Length, qLength = query.Length;
+        while (i < sLength)
         {
-            ref byte first = ref MemoryMarshal.GetReference(source);
-            ref byte expected = ref MemoryMarshal.GetReference(query);
-            var slash = Vector128.Create((byte)'\\');
-            while (offset <= length - 16)
+            int available = Math.Min(sLength - i, qLength - j);
+            if (available <= 0)
+                return false;
+            int literal = MatchDocumentLiteralUtf16(ref Unsafe.Add(ref input, i), ref Unsafe.Add(ref expected, j), available);
+            if (literal < 0)
+                return false;
+            i += literal;
+            j += literal;
+            if (i >= sLength)
+                return j == qLength;
+            if (Unsafe.Add(ref input, i) != '\\')
+                return false;
+            i++;
+            if (i >= sLength)
+                return false;
+            int escape = Unsafe.Add(ref input, i++);
+            int unit;
+            if (escape == 'u')
             {
-                var input = Vector128.LoadUnsafe(ref first, (nuint)offset);
-                var compare = Vector128.LoadUnsafe(ref expected, (nuint)offset);
-                var equal = Vector128.Equals(input, compare);
-                var stops = Vector128.Equals(input, slash) | ~equal;
-                ulong mask = AdvSimd.ShiftRightLogicalNarrowingLower(stops.AsUInt16(), 4).AsUInt64().ToScalar();
+                unit = ParseHex4(source, i);
+                i += 4;
+            }
+            else
+            {
+                unit = escape switch
+                {
+                    'b' => '\b', 'f' => '\f', 'n' => '\n', 'r' => '\r', 't' => '\t',
+                    _ => escape
+                };
+            }
+            if (j >= qLength || Unsafe.Add(ref expected, j) != unit)
+                return false;
+            j++;
+        }
+        return j == qLength;
+    }
+
+    /// <summary>Compares a literal UTF-8 run up to the first escape or mismatch.</summary>
+    /// <param name="source">First remaining validated source byte.</param>
+    /// <param name="query">First remaining decoded query byte.</param>
+    /// <param name="length">The shorter remaining length in bytes.</param>
+    /// <returns>The matching prefix length, or minus one for a mismatch.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int MatchDocumentLiteralUtf8(ref byte source, ref byte query, int length)
+    {
+        int i = 0;
+#if NET8_0_OR_GREATER
+        if (IntPtr.Size == 8 && BitConverter.IsLittleEndian && Vector128.IsHardwareAccelerated)
+        {
+            var slash = Vector128.Create((byte)'\\');
+            while (i <= length - 16)
+            {
+                var input = Vector128.LoadUnsafe(ref source, (nuint)i);
+                var expected = Vector128.LoadUnsafe(ref query, (nuint)i);
+                var stops = ~Vector128.Equals(input, expected) | Vector128.Equals(input, slash);
+                ulong mask = AdvSimd.Arm64.IsSupported
+                    ? AdvSimd.ShiftRightLogicalNarrowingLower(stops.AsUInt16(), 4).AsUInt64().ToScalar()
+                    : stops.ExtractMostSignificantBits();
                 if (mask != 0)
                 {
-                    offset += BitOperations.TrailingZeroCount(mask) >> 2;
-                    return Unsafe.Add(ref first, offset) == '\\' ? offset : -1;
+                    int index = AdvSimd.Arm64.IsSupported
+                        ? BitOperations.TrailingZeroCount(mask) >> 2
+                        : BitOperations.TrailingZeroCount(mask);
+                    return Unsafe.Add(ref source, i + index) == '\\' ? i + index : -1;
                 }
-                offset += 16;
+                i += 16;
             }
         }
-        var rest = source.Slice(offset, length - offset);
-        int n = rest.IndexOf((byte)'\\');
-        if (n < 0)
-            n = rest.Length;
-        return rest.Slice(0, n).SequenceEqual(query.Slice(offset, n)) ? offset + n : -1;
-    }
+        if (BitConverter.IsLittleEndian)
+        {
+            const ulong High = 0x8080808080808080UL;
+            const ulong Ones = 0x0101010101010101UL;
+            const ulong Low7 = 0x7f7f7f7f7f7f7f7fUL;
+            while (i <= length - 8)
+            {
+                ulong input = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, i));
+                ulong expected = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref query, i));
+                ulong diff = input ^ expected;
+                ulong slashes = input ^ 0x5c5c5c5c5c5c5c5cUL;
+                ulong stop = ((((diff & Low7) + Low7) | diff) | ((slashes - Ones) & ~slashes)) & High;
+                if (stop != 0)
+                {
+                    int index = BitOperations.TrailingZeroCount(stop) >> 3;
+                    return Unsafe.Add(ref source, i + index) == '\\' ? i + index : -1;
+                }
+                i += 8;
+            }
+            if (i < length && length >= 8)
+            {
+                // The prefix before i matched; an overlapping final word checks the tail.
+                int start = length - 8;
+                ulong input = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, start));
+                ulong expected = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref query, start));
+                ulong diff = input ^ expected;
+                ulong slashes = input ^ 0x5c5c5c5c5c5c5c5cUL;
+                ulong stop = ((((diff & Low7) + Low7) | diff) | ((slashes - Ones) & ~slashes)) & High;
+                if (stop == 0)
+                    return length;
+                int index = start + (BitOperations.TrailingZeroCount(stop) >> 3);
+                return Unsafe.Add(ref source, index) == '\\' ? index : -1;
+            }
+            if (i <= length - 4)
+            {
+                const uint High4 = 0x80808080u;
+                const uint Ones4 = 0x01010101u;
+                const uint Low74 = 0x7f7f7f7fu;
+                uint input = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref source, i));
+                uint expected = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref query, i));
+                uint diff = input ^ expected;
+                uint slashes = input ^ 0x5c5c5c5cu;
+                uint stop = ((((diff & Low74) + Low74) | diff) | ((slashes - Ones4) & ~slashes)) & High4;
+                if (stop != 0)
+                {
+                    int index = i + (BitOperations.TrailingZeroCount(stop) >> 3);
+                    return Unsafe.Add(ref source, index) == '\\' ? index : -1;
+                }
+                i += 4;
+            }
+        }
 #endif
+        while (i < length)
+        {
+            byte unit = Unsafe.Add(ref source, i);
+            if (unit == '\\')
+                return i;
+            if (unit != Unsafe.Add(ref query, i))
+                return -1;
+            i++;
+        }
+        return length;
+    }
+
+    /// <summary>Compares a literal UTF-16 run up to the first escape or mismatch.</summary>
+    /// <param name="source">First remaining validated source code unit.</param>
+    /// <param name="query">First remaining decoded query code unit.</param>
+    /// <param name="length">The shorter remaining length in code units.</param>
+    /// <returns>The matching prefix length, or minus one for a mismatch.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int MatchDocumentLiteralUtf16(ref char source, ref char query, int length)
+    {
+        int i = 0;
+#if NET8_0_OR_GREATER
+        if (IntPtr.Size == 8 && BitConverter.IsLittleEndian && Vector128.IsHardwareAccelerated)
+        {
+            ref ushort input = ref Unsafe.As<char, ushort>(ref source);
+            ref ushort expected = ref Unsafe.As<char, ushort>(ref query);
+            var slash = Vector128.Create((ushort)'\\');
+            while (i <= length - 8)
+            {
+                var left = Vector128.LoadUnsafe(ref input, (nuint)i);
+                var right = Vector128.LoadUnsafe(ref expected, (nuint)i);
+                var stops = ~Vector128.Equals(left, right) | Vector128.Equals(left, slash);
+                ulong mask = AdvSimd.Arm64.IsSupported
+                    ? AdvSimd.ShiftRightLogicalNarrowingLower(stops, 8).AsUInt64().ToScalar()
+                    : Vector128.ExtractMostSignificantBits(stops.AsByte());
+                if (mask != 0)
+                {
+                    int index = AdvSimd.Arm64.IsSupported
+                        ? BitOperations.TrailingZeroCount(mask) >> 3
+                        : BitOperations.TrailingZeroCount(mask) >> 1;
+                    return Unsafe.Add(ref source, i + index) == '\\' ? i + index : -1;
+                }
+                i += 8;
+            }
+            if (BitConverter.IsLittleEndian)
+            {
+                const ulong High = 0x8000800080008000UL;
+                const ulong Ones = 0x0001000100010001UL;
+                const ulong Low7 = 0x7fff7fff7fff7fffUL;
+                while (i <= length - 4)
+                {
+                    ulong left = Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<char, byte>(ref Unsafe.Add(ref source, i)));
+                    ulong right = Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<char, byte>(ref Unsafe.Add(ref query, i)));
+                    ulong diff = left ^ right;
+                    ulong slashes = left ^ 0x005c005c005c005cUL;
+                    ulong stop = ((((diff & Low7) + Low7) | diff) | ((slashes - Ones) & ~slashes)) & High;
+                    if (stop != 0)
+                    {
+                        int index = BitOperations.TrailingZeroCount(stop) >> 4;
+                        return Unsafe.Add(ref source, i + index) == '\\' ? i + index : -1;
+                    }
+                    i += 4;
+                }
+                if (i < length && length >= 4)
+                {
+                    int start = length - 4;
+                    ulong left = Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<char, byte>(ref Unsafe.Add(ref source, start)));
+                    ulong right = Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<char, byte>(ref Unsafe.Add(ref query, start)));
+                    ulong diff = left ^ right;
+                    ulong slashes = left ^ 0x005c005c005c005cUL;
+                    ulong stop = ((((diff & Low7) + Low7) | diff) | ((slashes - Ones) & ~slashes)) & High;
+                    if (stop == 0)
+                        return length;
+                    int index = start + (BitOperations.TrailingZeroCount(stop) >> 4);
+                    return Unsafe.Add(ref source, index) == '\\' ? index : -1;
+                }
+            }
+        }
+#endif
+        while (i < length)
+        {
+            char unit = Unsafe.Add(ref source, i);
+            if (unit == '\\')
+                return i;
+            if (unit != Unsafe.Add(ref query, i))
+                return -1;
+            i++;
+        }
+        return length;
+    }
 
     /// <summary>Compares the UTF-8 encoding of one non-ASCII escaped scalar.</summary>
     /// <param name="query">The decoded query.</param>

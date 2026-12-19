@@ -1,0 +1,228 @@
+using System.Globalization;
+using System.Text;
+using LuminPack;
+using Xunit;
+
+namespace LuminPackUnitTest;
+
+/// <summary>Checks the DOM string and decimal kernels across token boundaries and encodings.</summary>
+[Collection(nameof(RuntimeStateCollection))]
+public sealed class JsonDomParserKernelTest
+{
+    /// <summary>Parses one small document in the requested encoding.</summary>
+    /// <param name="json">The JSON text.</param>
+    /// <param name="utf8">Whether to encode the input as UTF-8.</param>
+    /// <returns>The parsed document.</returns>
+    private static LuminJsonDocument Parse(string json, bool utf8) =>
+        utf8 ? LuminJsonDocument.Parse(Encoding.UTF8.GetBytes(json)) : LuminJsonDocument.Parse(json);
+
+    /// <summary>Queries a property with the document's native query encoding.</summary>
+    /// <param name="root">The object element.</param>
+    /// <param name="name">The decoded property name.</param>
+    /// <param name="utf8">Whether the document uses UTF-8.</param>
+    /// <param name="value">The selected value when present.</param>
+    /// <returns>Whether the property exists.</returns>
+    private static bool TryGetProperty(LuminJsonElement root, string name, bool utf8, out LuminJsonElement value) =>
+        utf8 ? root.TryGetProperty(Encoding.UTF8.GetBytes(name), out value) : root.TryGetProperty(name, out value);
+
+    /// <summary>Checks matching and mismatching decoded comparisons for one string element.</summary>
+    /// <param name="value">The string element.</param>
+    /// <param name="expected">The decoded text that must match.</param>
+    private static void AssertValueEquals(LuminJsonElement value, string expected)
+    {
+        Assert.True(value.ValueEquals(expected));
+        Assert.True(value.ValueEquals(Encoding.UTF8.GetBytes(expected)));
+        Assert.False(value.ValueEquals(expected + "x"));
+        Assert.False(value.ValueEquals(Encoding.UTF8.GetBytes(expected + "x")));
+    }
+
+    /// <summary>Compares escaped literal runs and single escapes across every comparison boundary.</summary>
+    /// <param name="utf8">Selects the document encoding.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EscapedLiteralSegmentsMatchAndRejectEveryByte(bool utf8)
+    {
+        const string json = """{"abcdefgh\u0069":1,"val":"abcdefgh\u0069","quoted":"\u0041\uD83D\uDE42\n\"\\\b","escaped\u0020name":"\t"}""";
+        using var doc = Parse(json, utf8);
+        var root = doc.RootElement;
+        Assert.True(TryGetProperty(root, "abcdefghi", utf8, out var escapedKey));
+        Assert.Equal(1, escapedKey.GetInt32());
+        Assert.False(TryGetProperty(root, "accdefghi", utf8, out _));
+        Assert.False(TryGetProperty(root, "abcdefgh", utf8, out _));
+        Assert.False(TryGetProperty(root, "abcdefghij", utf8, out _));
+        Assert.True(TryGetProperty(root, "escaped name", utf8, out var spaced));
+        Assert.Equal("\t", spaced.GetString());
+        Assert.False(TryGetProperty(root, "escaped  name", utf8, out _));
+
+        Assert.True(TryGetProperty(root, "val", utf8, out var value));
+        Assert.True(value.ValueEquals("abcdefghi"));
+        Assert.True(value.ValueEquals("abcdefghi"u8));
+        Assert.False(value.ValueEquals("accdefghi"));
+        Assert.False(value.ValueEquals("accdefghi"u8));
+        Assert.False(value.ValueEquals("abcdefgh"));
+        Assert.False(value.ValueEquals("abcdefghij"));
+
+        Assert.True(TryGetProperty(root, "quoted", utf8, out var quoted));
+        const string decoded = "A\U0001F642\n\"\\\b";
+        Assert.True(quoted.ValueEquals(decoded));
+        Assert.True(quoted.ValueEquals(Encoding.UTF8.GetBytes(decoded)));
+        Assert.False(quoted.ValueEquals("B\U0001F642\n\"\\\b"));
+        Assert.False(quoted.ValueEquals("A\U0001F643\n\"\\\b"));
+        Assert.False(quoted.ValueEquals("A\U0001F642\n\"\\"));
+        Assert.False(quoted.ValueEquals("\U0001F642\n\"\\\b"));
+    }
+
+    /// <summary>Checks every literal and escaped position around the vector and word boundaries.</summary>
+    /// <param name="utf8">Selects the document encoding.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EscapedNamesAndValuesAcrossLengthBoundaries(bool utf8)
+    {
+        for (int length = 0; length <= 48; length++)
+        {
+            string prefix = new string('a', length);
+            string rawName = prefix + "\\u0062cdef";
+            string decoded = prefix + "bcdef";
+            string json = "{\"" + rawName + "\":1,\"s\":\"" + rawName + "\"}";
+            using var doc = Parse(json, utf8);
+            var root = doc.RootElement;
+            Assert.True(TryGetProperty(root, decoded, utf8, out var property));
+            Assert.Equal(1, property.GetInt32());
+            Assert.True(TryGetProperty(root, "s", utf8, out var value));
+            Assert.True(value.ValueEquals(decoded));
+            Assert.Equal("\"" + rawName + "\"", value.GetRawText());
+            AssertValueEquals(value, decoded);
+
+            // Mutate each position for short tokens and the boundary positions for longer ones.
+            int last = decoded.Length - 1;
+            for (int position = 0; position <= last; position++)
+            {
+                if (length > 12 && position is not (0 or 1 or 7 or 8 or 9 or 15 or 16 or 23 or 24))
+                    if (position != last && position != last / 2)
+                        continue;
+                char replacement = decoded[position] == 'z' ? 'y' : 'z';
+                string wrong = decoded.Substring(0, position) + replacement + decoded.Substring(position + 1);
+                Assert.False(TryGetProperty(root, wrong, utf8, out _));
+                Assert.False(value.ValueEquals(wrong));
+                Assert.False(value.ValueEquals(Encoding.UTF8.GetBytes(wrong)));
+            }
+        }
+    }
+
+    /// <summary>Checks simple, Unicode and supplementary escapes in both encodings.</summary>
+    /// <param name="utf8">Selects the document encoding.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EscapedSimpleAndUnicodeScalars(bool utf8)
+    {
+        const string json = """["\u0041\u00e9\u4e2d\ud83d\ude00\n\r\t\b\f\"\\\/","\u65e5\u672c\u8a9e\ud83d\ude00","\u007f",""]""";
+        using var doc = Parse(json, utf8);
+        var root = doc.RootElement;
+        string first = "A\u00e9\u4e2d\U0001F600\n\r\t\b\f\"\\/";
+        Assert.Equal(first, root[0].GetString());
+        AssertValueEquals(root[0], first);
+        Assert.False(root[0].ValueEquals(first.Substring(0, first.Length - 1)));
+        Assert.Equal("\u65e5\u672c\u8a9e\U0001F600", root[1].GetString());
+        AssertValueEquals(root[1], "\u65e5\u672c\u8a9e\U0001F600");
+        Assert.False(root[1].ValueEquals("\u65e5\u672c\u8a9e\U0001F601"));
+        Assert.Equal("\u007f", root[2].GetString());
+        AssertValueEquals(root[2], "\u007f");
+        Assert.Equal("\"\"", root[3].GetRawText());
+        Assert.True(root[3].ValueEquals(""));
+        Assert.True(root[3].ValueEquals(Encoding.UTF8.GetBytes("")));
+    }
+
+    /// <summary>Checks shifted string scanning at quotes, escapes and non-ASCII bytes.</summary>
+    /// <param name="utf8">Selects the document encoding.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StringTokensAcrossScanBoundaries(bool utf8)
+    {
+        var bodies = new List<(string Raw, string Decoded)>();
+        for (int length = 0; length <= 72; length++)
+        {
+            string literal = new string('a', length);
+            bodies.Add((literal, literal));
+        }
+        for (int position = 0; position <= 30; position++)
+        {
+            string prefix = new string('a', position);
+            string suffix = new string('b', 24);
+            bodies.Add((prefix + "\\n" + suffix, prefix + "\n" + suffix));
+            bodies.Add((prefix + "\\\\" + suffix, prefix + "\\" + suffix));
+            bodies.Add((prefix + "\\u4e2d" + suffix, prefix + "\u4e2d" + suffix));
+            bodies.Add((prefix + "\u4e2d" + suffix, prefix + "\u4e2d" + suffix));
+        }
+        string json = "[" + string.Join(',', bodies.Select(pair => "\"" + pair.Raw + "\"")) + "]";
+        using var doc = Parse(json, utf8);
+        var root = doc.RootElement;
+        for (int i = 0; i < bodies.Count; i++)
+        {
+            var (raw, expected) = bodies[i];
+            Assert.Equal(expected, root[i].GetString());
+            Assert.Equal("\"" + raw + "\"", root[i].GetRawText());
+            Assert.True(root[i].ValueEquals(expected));
+            Assert.True(root[i].ValueEquals(Encoding.UTF8.GetBytes(expected)));
+        }
+    }
+
+    /// <summary>Checks that all accepted decimal shapes keep exact binary64 and binary32 rounding bits.</summary>
+    /// <param name="utf8">Selects the document encoding.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DecimalBitsMatchFramework(bool utf8)
+    {
+        var literals = new List<string>
+        {
+            "0", "-0", "0.0", "-0.0", "1.25", "-1.25", "65.61", "1.000000000000001",
+            "65.613616999999977", "-65.613616999999977", "43.420273000000009",
+            "-65.619720000000029", "-114.06330810000001", "9.0000000000000001",
+            "0.1234567890123456789012345678", "123456789.1534e-2", "1.2345678901234567e-20",
+            "7.2057594037927933e16", "9007199254740993", "2.2250738585072014e-308",
+            "5e-324", "1.7976931348623157e308", "12345678901234567.0"
+        };
+        for (int digits = 1; digits <= 16; digits++)
+        {
+            literals.Add("1." + new string('3', digits));
+            literals.Add("-65." + new string('9', digits));
+            literals.Add(new string('7', digits) + ".5");
+        }
+        string json = "[" + string.Join(',', literals) + "]";
+        using var doc = Parse(json, utf8);
+        var root = doc.RootElement;
+        var format = NumberFormatInfo.InvariantInfo;
+        for (int i = 0; i < literals.Count; i++)
+        {
+            double expected = double.Parse(literals[i], NumberStyles.Float, format);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(expected), BitConverter.DoubleToInt64Bits(root[i].GetDouble()));
+        }
+    }
+
+    /// <summary>Checks exact binary32 rounding for the same composition paths.</summary>
+    /// <param name="utf8">Selects the document encoding.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SingleBitsMatchFramework(bool utf8)
+    {
+        string[] literals =
+        {
+            "0", "-0", "0.1", "-0.1", "65.613616999999977", "3.4028235e38", "1.17549435e-38",
+            "1.401298e-45", "1.000000000000001", "9.0000000000000001", "16777217", "16777216.5"
+        };
+        string json = "[" + string.Join(',', literals) + "]";
+        using var doc = Parse(json, utf8);
+        var root = doc.RootElement;
+        var format = NumberFormatInfo.InvariantInfo;
+        for (int i = 0; i < literals.Length; i++)
+        {
+            float expected = float.Parse(literals[i], NumberStyles.Float, format);
+            Assert.Equal(BitConverter.SingleToInt32Bits(expected), BitConverter.SingleToInt32Bits(root[i].GetSingle()));
+        }
+    }
+}
