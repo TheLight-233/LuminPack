@@ -89,7 +89,11 @@ public readonly partial struct LuminJsonElement
     public LuminJsonElement this[string name] => GetProperty(name);
 
     /// <summary>Returns an array element at a zero-based index.</summary>
-    public LuminJsonElement this[int index] => Document.ArrayItem(Index, index);
+    public LuminJsonElement this[int index]
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => Document.ArrayItem(Index, index);
+    }
 
     /// <summary>Gets the number of immediate array items without traversing them.</summary>
     /// <returns>The number of items.</returns>
@@ -112,12 +116,14 @@ public readonly partial struct LuminJsonElement
     /// <summary>Gets a property by its decoded ordinal name.</summary>
     /// <param name="name">The property name.</param>
     /// <returns>The last matching value.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LuminJsonElement GetProperty(ReadOnlySpan<char> name) =>
         TryGetProperty(name, out var value) ? value : LuminPackExceptionHelper.ThrowKeyNotFoundException<LuminJsonElement>();
 
     /// <summary>Gets a property by its decoded UTF-8 name.</summary>
     /// <param name="utf8Name">The unquoted UTF-8 name.</param>
     /// <returns>The last matching value.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LuminJsonElement GetProperty(ReadOnlySpan<byte> utf8Name) =>
         TryGetProperty(utf8Name, out var value) ? value : LuminPackExceptionHelper.ThrowKeyNotFoundException<LuminJsonElement>();
 
@@ -136,6 +142,7 @@ public readonly partial struct LuminJsonElement
     /// <param name="name">The property name.</param>
     /// <param name="value">The last matching value, or an undefined element.</param>
     /// <returns>Whether the property exists.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGetProperty(ReadOnlySpan<char> name, out LuminJsonElement value) =>
         Document.Find(Index, name, out value);
 
@@ -143,6 +150,7 @@ public readonly partial struct LuminJsonElement
     /// <param name="utf8Name">The unquoted UTF-8 name.</param>
     /// <param name="value">The last matching value, or an undefined element.</param>
     /// <returns>Whether the property exists.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGetProperty(ReadOnlySpan<byte> utf8Name, out LuminJsonElement value) =>
         Document.Find(Index, utf8Name, out value);
 
@@ -248,6 +256,7 @@ public readonly partial struct LuminJsonElement
     /// <summary>Compares a string token without allocating a decoded string.</summary>
     /// <param name="text">The decoded text.</param>
     /// <returns>Whether the text is ordinally equal.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool ValueEquals(ReadOnlySpan<char> text) => Document.StringEquals(Index, text);
 
     /// <summary>Compares a string token with unescaped UTF-8 bytes.</summary>
@@ -284,8 +293,13 @@ public readonly partial struct LuminJsonElement
             if (row.Number == 2147483648UL)
                 return int.MinValue;
         }
-        return Number<int>();
+        return GetInt32Slow();
     }
+
+    /// <summary>Preserves conversion errors for non-int32 tokens outside the hot path.</summary>
+    /// <returns>Never returns; throws the scalar conversion exception.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int GetInt32Slow() => Number<int>();
 
     /// <summary>Reads an exact unsigned 32-bit integer.</summary>
     /// <returns>The integer value.</returns>
@@ -316,8 +330,13 @@ public readonly partial struct LuminJsonElement
             return row.Number;
         if (row.Kind == RowKind.IntegerNegative)
             return -(double)row.Number;
-        return Number<double>();
+        return GetDoubleSlow();
     }
+
+    /// <summary>Preserves conversion errors for non-number tokens outside the hot path.</summary>
+    /// <returns>Never returns; throws the scalar conversion exception.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private double GetDoubleSlow() => Number<double>();
 
     /// <summary>Reads the original decimal token without passing through double precision.</summary>
     /// <returns>The decimal value.</returns>
