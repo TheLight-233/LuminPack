@@ -857,10 +857,14 @@ namespace LuminPack.Core
         /// <param name = "value">The destination storage.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Read(ref string value) => Read<LuminPackDefaultOptions>(ref value);
+        // Let the JIT weigh the combined fresh and reused string paths. Forcing
+        // both into each property duplicates token handling in generated loops.
         /// <summary>Reads a complete compiled-profile JSON value into its selected storage.</summary>
         /// <typeparam name = "TOptions">The stateless JSON profile.</typeparam>
         /// <param name = "value">The destination storage.</param>
+#if !NET8_0_OR_GREATER
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#endif
         public void Read<TOptions>(ref string value)
             where TOptions : struct, ILuminPackOptions
         {
