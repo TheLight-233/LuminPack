@@ -51,9 +51,15 @@ internal static class FormatterCapabilities
         if (type is not INamedTypeSymbol { IsGenericType: true } named)
             return result.ToArray();
         string definition = named.OriginalDefinition.ContainingNamespace.ToDisplayString() + "." + named.Name;
-        if (modern && !unity && definition == "System.Collections.Generic.List" &&
-            named.TypeArguments[0].SpecialType == SpecialType.System_String && FormatterRuntimeTraits.HasJsonStringRunReader(compilation, named))
-            result.Add("ReadJsonStringRun");
+        if (modern && !unity && definition == "System.Collections.Generic.List" && named.TypeArguments.Length == 1 &&
+            named.TypeArguments[0].SpecialType == SpecialType.System_String)
+        {
+            if (FormatterRuntimeTraits.HasJsonStringRunReader(compilation, named))
+                result.Add("ReadJsonStringRun");
+            if (FormatterRuntimeTraits.HasStrictJsonProfile(compilation) && FormatterRuntimeTraits.HasJsonWriterOwner(compilation) &&
+                FormatterRuntimeTraits.HasReadOnlySpanWriter(compilation, "LuminPackJsonWriter", "WriteStringRun", named.TypeArguments[0]))
+                result.Add("WriteJsonStringRun");
+        }
         if (modern && !unity && named.TypeArguments.Length == 1 && named.TypeArguments[0].IsReferenceType &&
             named.TypeArguments[0].SpecialType != SpecialType.System_String && ObjectWindowSequence(definition) &&
             FormatterConcurrentTraits.HasObjectWindow(compilation, definition is "System.Collections.Generic.ISet" or "System.Collections.Generic.IReadOnlySet"))

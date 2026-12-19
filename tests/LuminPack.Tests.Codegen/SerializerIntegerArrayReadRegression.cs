@@ -71,14 +71,18 @@ internal static class SerializerIntegerArrayReadRegression
                 if (metadata == noFloatingWriter ? floatWrites != 0 : floatWrites < 7)
                     throw new InvalidOperationException("Incorrect floating-point writer in " + mode + " with " + floatWrites + " calls.");
                 int fresh = all.Split(".IsBuiltInStrictJson<", StringSplitOptions.None).Length - 1;
-                if (fresh != (metadata == noStrict ? 0 : 2))
+                bool listRun = metadata != noStrict && metadata != noStringWriter;
+                if (fresh != (metadata == noStrict ? 0 : listRun ? 3 : 2))
                     throw new InvalidOperationException("Incorrect strict array eligibility in " + mode + " with " + fresh + " calls.");
                 if (all.Contains(".TryReadFollowingProperty<", StringComparison.Ordinal) != (metadata != noFollowing) ||
                     !all.Contains(".TryReadOrderedJsonProperty<", StringComparison.Ordinal))
                     throw new InvalidOperationException("Incorrect adjacent property selection or fallback in " + mode);
                 int strings = all.Split(".ReadFreshStringRun<", StringSplitOptions.None).Length - 1;
+                int stringWrites = all.Split(".WriteStringRun<", StringSplitOptions.None).Length - 1;
                 if (strings != (metadata == noStringReader ? 0 : 2) ||
-                    all.Contains(".WriteStringRun<", StringComparison.Ordinal) != (metadata != noStringWriter))
+                    stringWrites != (metadata == noStringWriter ? 0 : listRun ? 2 : 1) ||
+                    all.Contains("writer.WriteStringRun<TOptions>(span)", StringComparison.Ordinal) != listRun ||
+                    !all.Contains("writer.WriteElement<TOptions>(", StringComparison.Ordinal))
                     throw new InvalidOperationException("Incorrect string array or list run in " + mode + " with " + strings + " readers.");
                 int minimum = metadata == noAppend ? 27 : 28;
                 int matches = driver.GetRunResult().GeneratedTrees
@@ -148,6 +152,7 @@ internal static class SerializerIntegerArrayReadRegression
             public static void Strings(string json, ref string[] items, ref List<string> list)
             {
                 _ = LuminPackSerializer.SerializeJson(items);
+                _ = LuminPackSerializer.SerializeJson(list);
                 LuminPackSerializer.DeserializeJson(json, ref items);
                 LuminPackSerializer.DeserializeJson(json, ref list);
             }

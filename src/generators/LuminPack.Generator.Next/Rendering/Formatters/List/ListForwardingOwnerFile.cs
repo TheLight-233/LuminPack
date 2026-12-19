@@ -112,7 +112,14 @@ internal static class ListForwardingOwnerFile
                     w.Close();
                     w.Line("writer.WriteArrayStart<TOptions>();");
                     w.Line("var span = " + marshal + ".GetListSpan(value);");
-                    w.Line("if (!span.IsEmpty)");
+                    bool stringRun = stringElement && set.FindFormatter(collection)?.Supports("WriteJsonStringRun") == true;
+                    if (stringRun)
+                    {
+                        // WriteElement has its own capacity and callback order on external destinations.
+                        w.Line("if (writer.Owner is not null && " + jsonReader + ".IsBuiltInStrictJson<TOptions>())");
+                        w.Line("    writer.WriteStringRun<TOptions>(span);");
+                    }
+                    w.Line((stringRun ? "else " : "") + "if (!span.IsEmpty)");
                     w.Open();
                     w.Line("ref var first = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(span);");
                     w.Line("int index = 0;");

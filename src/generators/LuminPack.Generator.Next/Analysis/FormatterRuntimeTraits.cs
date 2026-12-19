@@ -536,6 +536,18 @@ internal static class FormatterRuntimeTraits
             SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options)) == true;
     }
 
+    /// <summary>Checks whether the generated list loop can distinguish owned buffers from external destinations.</summary>
+    /// <param name="compilation">The consuming compilation.</param>
+    /// <returns>Whether the JSON writer exposes its buffer owner.</returns>
+    internal static bool HasJsonWriterOwner(Compilation compilation)
+    {
+        var writer = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonWriter");
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Utility.LuminBufferWriter");
+        return owner is { IsReferenceType: true } && writer?.GetMembers("Owner").OfType<IPropertySymbol>().Any(property =>
+            !property.IsStatic && !property.IsIndexer && property.GetMethod?.DeclaredAccessibility == Accessibility.Public &&
+            SymbolEqualityComparer.Default.Equals(property.Type, owner)) == true;
+    }
+
     /// <summary>Checks one exact string run overload on the referenced JSON reader.</summary>
     /// <param name="compilation">The consuming compilation.</param>
     /// <param name="destination">The closed staging span or list type.</param>

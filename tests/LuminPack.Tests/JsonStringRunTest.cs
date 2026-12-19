@@ -91,6 +91,33 @@ public sealed class JsonStringRunTest
         Assert.Equal(values, LuminPackSerializer.DeserializeJson<List<string>, TestStrictUtf8Token>(bytes));
     }
 
+    /// <summary>Compare owned list batches and the external element loop with scalar output.</summary>
+    [Fact]
+    public void ListWritesMatchScalarAcrossDestinations()
+    {
+        var values = Enumerable.Range(0, 512).Select(i => "key-" + i).ToList();
+        values.AddRange([null!, "", "tab\t", new string('z', 99), "\u96ea\ud83d\ude00", "last"]);
+        using var buffer = new LuminBufferWriter(true);
+        var writer = new LuminPackJsonWriter(buffer);
+        writer.WriteArrayStart<TestStrictUtf8Length>();
+        for (int i = 0; i < values.Count; i++)
+            writer.WriteElement<TestStrictUtf8Length>(values[i], i != 0);
+        writer.WriteArrayEnd<TestStrictUtf8Length>();
+        byte[] expected = writer.GetSpan().ToArray();
+        buffer.Reset();
+        LuminPackSerializer.SerializeJson<List<string>, TestStrictUtf8Length>(values, buffer);
+        Assert.Equal(expected, buffer.GetSpan().ToArray());
+        var external = new System.Buffers.ArrayBufferWriter<byte>(1);
+        LuminPackSerializer.SerializeJson<List<string>, TestStrictUtf8Length>(values, external);
+        Assert.Equal(expected, external.WrittenSpan.ToArray());
+        buffer.Reset();
+        LuminPackSerializer.SerializeJson<List<string>, TestUtf8Length>(values, buffer);
+        Assert.Equal(expected, buffer.GetSpan().ToArray());
+        buffer.Reset();
+        LuminPackSerializer.SerializeJson<List<string>, TestStrictUtf16Length>(values, buffer);
+        Assert.Equal(values, LuminPackSerializer.DeserializeJson<List<string>, TestStrictUtf16Length>(buffer.GetSpan().ToArray()));
+    }
+
     /// <summary>Compare owner growth, unaligned fixed windows and the generated array against scalar writes.</summary>
     [Fact]
     public void MixedRunsMatchScalarBytes()
