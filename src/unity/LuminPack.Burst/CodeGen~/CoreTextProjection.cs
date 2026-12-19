@@ -377,7 +377,14 @@ internal static class CoreTextProjection
         /// <inheritdoc/>
         public override SyntaxNode? VisitIfStatement(IfStatementSyntax node)
         {
-            if (node.Condition.ToString().Contains("Avx512", StringComparison.Ordinal))
+            string condition = node.Condition.ToString();
+            // Use Core's vector fallbacks for JSON saturating narrows and four-register
+            // mask reductions until Burst maps those primitives. Keep ARM64 table lookups.
+            if (condition.Contains("AdvSimd.Arm64.IsSupported", StringComparison.Ordinal) &&
+                node.Statement.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>().Any(call =>
+                    call.Expression.ToString() is "AdvSimd.ExtractNarrowingSaturateUnsignedUpper" or "TryEncodeJsonArm64" or "ScanHintArm64"))
+                return node.Else is null ? null : Visit(node.Else.Statement);
+            if (condition.Contains("Avx512", StringComparison.Ordinal))
                 return node.Else is null ? SyntaxFactory.EmptyStatement() : Visit(node.Else.Statement);
             return base.VisitIfStatement(node);
         }

@@ -1048,7 +1048,7 @@ internal static unsafe OperationStatus Encode(ReadOnlySpan<char> source, Span<by
     }
 }
     }
-// Core source SHA256: Internal/ShortAsciiTranscoder.cs 4A182F3A50A329AA3FB61D89F68024BD5D289424A18455C4D2D7DAB6AEE041E5
+// Core source SHA256: Internal/ShortAsciiTranscoder.cs 7F2E1BF7EDB789E6CB75149B136F5E72BFB966EC2495A8D30A9B7F6E2CFAB658
     internal static unsafe class CoreShortAscii
     {
 // Two overlapping loads/stores cover 4..32 characters without touching bytes
@@ -1275,7 +1275,7 @@ internal static unsafe bool Matches(ReadOnlySpan<byte> bytes, ReadOnlySpan<char>
     return byteOffset == bytes.Length;
 }
     }
-// Core source SHA256: Core/Json/LuminPackJsonReader.Capacity.cs 437DA31514E1541CEE543FAE56D1237240452E66287717E1FF99BF42AA8C400D
+// Core source SHA256: Core/Json/LuminPackJsonReader.Capacity.cs A9DA1BBE9B43E4810DB43E3AEB8792D58D5232EE31F8628C504722D0E1F54730
 internal static unsafe class CoreJsonCapacity
 {
 /// <summary>Scans complete UTF-8 blocks with cross-block quote and escape state.</summary>
@@ -2079,7 +2079,7 @@ internal static unsafe uint ReadUnaligned(ref byte b) => Unsafe.ReadUnaligned<ui
 [MethodImpl(MethodImplOptions.AggressiveInlining)]
 internal static unsafe void WriteUnaligned(ref byte b, uint value) => Unsafe.WriteUnaligned(ref b, value);
 }
-// Core source SHA256: Utility/Layout/LuminLayout.cs C659BD6360F2771F76F71EED25D7C0C2B03C688B7F5FEB32D77EE2C6D0152927
+// Core source SHA256: Utility/Layout/LuminLayout.cs 1B017836E9EB1417844F17E952C2798836590DB77B9C0F10CE4FBB2905BC6B4C
 internal unsafe struct CoreLayout
 {
 private int _sourceStride;
@@ -2439,7 +2439,7 @@ internal static unsafe void Copy256(ref byte input, ref byte output, ref nint bl
     }
 }
 }
-// Core source SHA256: Utility/Text/StringSerializer.Latin1Record.cs 3D7C633172E002F73E240B5F375BCB2DF6737D8DCE36F004CFEA56E95E2855C9
+// Core source SHA256: Utility/Text/StringSerializer.Latin1Record.cs 5B02B76BB828F96FF48591CDE9E8654659E43D7E0BF0D3E6281F76CD6C04F42F
 internal static unsafe class CoreLatin1Records
 {
 /// <summary>Checks a character span using the same bounded Latin-1 kernels as string records.</summary>

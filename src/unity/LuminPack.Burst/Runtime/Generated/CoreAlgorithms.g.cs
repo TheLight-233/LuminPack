@@ -9,7 +9,7 @@ namespace LuminPack.Burst
 {
     internal static unsafe class CoreAlgorithms
     {
-// Core source SHA256: Utility/Memory/Simd/LuminPackMarshal.Copy.cs BD08B9C810474ABFF1885D811CD6B55138036894E5D5836CE6A553AF60014CF9
+// Core source SHA256: Utility/Memory/Simd/LuminPackMarshal.Copy.cs FDABF0038239895B2CAB7CB7F1535D43AD854ACF24F12644972AFE1BFA7F296E
 /// <summary>Copies at most sixteen bytes with scalar head and tail accesses inside the ranges.</summary>
 /// <param name = "destination">The valid writable range on a 64-bit target.</param>
 /// <param name = "source">The valid readable non-overlapping range.</param>
