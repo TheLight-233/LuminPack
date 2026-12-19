@@ -1,4 +1,7 @@
 using System.Buffers;
+#if NET8_0_OR_GREATER
+using System.Numerics;
+#endif
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPack.Code;
@@ -79,7 +82,7 @@ public sealed partial class LuminJsonDocument
             // Reserve a possible property row and both rows of a container together.
             if (used > capacity)
             {
-                Grow(ref rows, used);
+                Grow(ref rows, used, input.Length, position);
                 capacity = rows.Length - 3;
                 first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
             }
@@ -91,6 +94,8 @@ public sealed partial class LuminJsonDocument
                 if (Head(ref source, input.Length, ref position) != ':')
                     InvalidJson(position, "Expected ':' after a property name");
                 position++;
+                if (position < input.Length && Unit(ref source, position) == ' ')
+                    position++;
                 head = Head(ref source, input.Length, ref position);
             }
 
@@ -99,8 +104,21 @@ public sealed partial class LuminJsonDocument
                 Unsafe.Add(ref first, used++) = StringRow(input, ref position);
             else if ((uint)(head - '0') <= 9 || head == '-')
             {
-                position = NumberEnd(input, start);
-                Unsafe.Add(ref first, used++) = new Row(start, position - start);
+                do
+                {
+                    position = NumberEnd(input, start, head);
+                    Unsafe.Add(ref first, used++) = new Row(start, position - start);
+                    // Continue a compact run only if another row and the next head are both available.
+                    if (inObject || parent < 0 || used > capacity || position > input.Length - 2 ||
+                        Unit(ref source, position) != ',')
+                        break;
+                    head = Unit(ref source, position + 1);
+                    if ((uint)(head - '0') > 9 && head != '-')
+                        break;
+                    children++;
+                    start = position + 1;
+                }
+                while (true);
             }
             else if (head is '[' or '{')
             {
@@ -196,7 +214,16 @@ public sealed partial class LuminJsonDocument
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static int SkipSpace<T>(ref T source, int length, int position) where T : unmanaged
     {
-        while ((uint)position < (uint)length && Unit(ref source, position) is ' ' or '\n' or '\r' or '\t')
+        int head = Unit(ref source, position);
+        if (head is '\n' or ' ')
+            position++;
+        if (typeof(T) == typeof(byte) && IntPtr.Size == 8)
+        {
+            while (position <= length - 8 &&
+                Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<T, byte>(ref Unsafe.Add(ref source, position))) == 0x2020202020202020UL)
+                position += 8;
+        }
+        while (position < length && Unit(ref source, position) is ' ' or '\n' or '\r' or '\t')
             position++;
         return position;
     }
@@ -211,6 +238,17 @@ public sealed partial class LuminJsonDocument
     {
         int start = position;
         var tail = input.Slice(start + 1);
+#if NET8_0_OR_GREATER
+        if (typeof(T) == typeof(byte))
+        {
+            int length = LuminPackJsonReader.ShortDocumentString(MemoryMarshal.AsBytes(tail));
+            if (length != 0)
+            {
+                position = start + Math.Abs(length);
+                return new Row(start, length);
+            }
+        }
+#endif
         int size = typeof(T) == typeof(byte)
             ? LuminPackJsonReader.DocumentStringSize(MemoryMarshal.AsBytes(tail))
             : LuminPackJsonReader.DocumentStringSize(MemoryMarshal.Cast<T, char>(tail));
@@ -222,17 +260,20 @@ public sealed partial class LuminJsonDocument
     /// <typeparam name="T">The document code unit.</typeparam>
     /// <param name="input">The full source.</param>
     /// <param name="start">The number head.</param>
+    /// <param name="firstDigitValue">The digit or minus sign at the start of the token.</param>
     /// <returns>The first position beyond the number.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int NumberEnd<T>(ReadOnlySpan<T> input, int start) where T : unmanaged
+    private static int NumberEnd<T>(ReadOnlySpan<T> input, int start, int firstDigitValue) where T : unmanaged
     {
         ref T source = ref MemoryMarshal.GetReference(input);
-        int i = start;
-        if (Unit(ref source, i) == '-')
-            i++;
-        if (i == input.Length || (uint)(Unit(ref source, i) - '0') > 9)
-            InvalidJson(i, "Expected a digit");
-        if (Unit(ref source, i++) != '0')
+        int i = start + 1;
+        if (firstDigitValue == '-')
+        {
+            if (i == input.Length || (uint)(Unit(ref source, i) - '0') > 9)
+                InvalidJson(i, "Expected a digit");
+            firstDigitValue = Unit(ref source, i++);
+        }
+        if (firstDigitValue != '0')
         {
             while (i < input.Length && (uint)(Unit(ref source, i) - '0') <= 9)
                 i++;
@@ -244,6 +285,22 @@ public sealed partial class LuminJsonDocument
         if (i < input.Length && Unit(ref source, i) == '.')
         {
             int fraction = ++i;
+#if NET8_0_OR_GREATER
+            if (typeof(T) == typeof(byte) && IntPtr.Size == 8 && BitConverter.IsLittleEndian && i <= input.Length - 8)
+            {
+                // A valid ASCII digit cannot borrow or carry into the next byte.
+                // Only the prefix up to the first non-digit is significant.
+                do
+                {
+                    ulong word = Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<T, byte>(ref Unsafe.Add(ref source, i)));
+                    ulong nonDigits = unchecked((word - 0x3030303030303030UL) | (word + 0x4646464646464646UL)) & 0x8080808080808080UL;
+                    i += BitOperations.TrailingZeroCount(nonDigits) >> 3;
+                    if (nonDigits != 0)
+                        break;
+                }
+                while (i <= input.Length - 8);
+            }
+#endif
             while (i < input.Length && (uint)(Unit(ref source, i) - '0') <= 9)
                 i++;
             if (i == fraction)
@@ -280,6 +337,7 @@ public sealed partial class LuminJsonDocument
     /// <param name="start">The first literal position.</param>
     /// <param name="head">The first unit or end marker.</param>
     /// <returns>The number of consumed units.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int LiteralLength<T>(ReadOnlySpan<T> input, int start, int head) where T : unmanaged
     {
         var tail = input.Slice(start);
@@ -310,10 +368,17 @@ public sealed partial class LuminJsonDocument
     /// <summary>Replaces a full index lease, preserving only initialized rows.</summary>
     /// <param name="rows">The current lease.</param>
     /// <param name="used">The initialized prefix.</param>
+    /// <param name="length">Available code units.</param>
+    /// <param name="position">Current parsing position.</param>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void Grow(ref Row[] rows, int used)
+    private static void Grow(ref Row[] rows, int used, int length, int position)
     {
-        var replacement = ArrayPool<Row>.Shared.Rent(checked(Math.Max(used + 3, used + used / 2)));
+        int size = checked(Math.Max(used + 3, used + used / 2));
+        // Once the initial cap is reached, use observed row density to avoid
+        // another large copy. Bound the estimate even for a dense prefix.
+        if (rows.Length == 65536 && position > 0)
+            size = Math.Max(size, (int)Math.Min(262144, (long)length * used / position));
+        var replacement = ArrayPool<Row>.Shared.Rent(size);
         rows.AsSpan(0, used).CopyTo(replacement);
         ArrayPool<Row>.Shared.Return(rows);
         rows = replacement;

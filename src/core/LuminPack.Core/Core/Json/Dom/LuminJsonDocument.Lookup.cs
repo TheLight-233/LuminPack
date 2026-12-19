@@ -271,14 +271,16 @@ public sealed partial class LuminJsonDocument
             : MemoryMarshal.AsBytes(Text.Slice(row.Offset + 1, units)).SequenceEqual(name);
     }
 
-    /// <summary>Compares escaped content using a short-lived decoded lease.</summary>
+    /// <summary>Compares escaped content directly in the query encoding.</summary>
     /// <param name="row">An escaped token.</param>
     /// <param name="name">The decoded query.</param>
     /// <returns>Whether the decoded bytes match.</returns>
     private bool MatchesEscaped(Row row, ReadOnlySpan<byte> name)
     {
-        using var decoded = new DecodedText(this, row);
-        return decoded.Bytes.SequenceEqual(name);
+        int start = row.Offset + 1;
+        int length = row.Length - 2;
+        return Utf8 ? LuminPackJsonReader.DocumentTextEquals(Bytes.Slice(start, length), name)
+            : LuminPackJsonReader.DocumentTextEquals(Text.Slice(start, length), MemoryMarshal.Cast<byte, char>(name));
     }
 
     /// <summary>Decodes one string or property name on demand.</summary>

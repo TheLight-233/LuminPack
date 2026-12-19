@@ -24,10 +24,42 @@ public ref partial struct LuminPackJsonReader
         CompleteValue();
     }
 
+#if NET8_0_OR_GREATER
+    /// <summary>Recognizes a short ASCII string or its first escape within a bounded vector.</summary>
+    /// <param name="tail">The code units following the opening quote.</param>
+    /// <returns>The signed row length (negative for escapes), or zero if a full scan is required.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int ShortDocumentString(ReadOnlySpan<byte> tail)
+    {
+        if (!UseUtf8StringScan || tail.Length < 16)
+            return 0;
+        ref byte first = ref MemoryMarshal.GetReference(tail);
+        if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+        {
+            var block = Vector128.LoadUnsafe(ref first);
+            var quotes = Vector128.Equals(block, Vector128.Create((byte)'"'));
+            var other = Vector128.LessThan(block.AsSByte(), Vector128.Create((sbyte)32)).AsByte() |
+                        Vector128.Equals(block, Vector128.Create((byte)'\\'));
+            ulong ends = AdvSimd.ShiftRightLogicalNarrowingLower(quotes.AsUInt16(), 4).AsUInt64().ToScalar();
+            ulong stops = AdvSimd.ShiftRightLogicalNarrowingLower(other.AsUInt16(), 4).AsUInt64().ToScalar();
+            // The first quote must precede every control, escape and non-ASCII byte.
+            if (ends != 0 && (unchecked(ends - 1) & stops) == 0)
+                return (BitOperations.TrailingZeroCount(ends) >> 2) + 2;
+            int index = BitOperations.TrailingZeroCount(stops) >> 2;
+            return index < 16 && Unsafe.Add(ref first, index) == '\\' ? EscapedDocumentStringSize(tail, index, true) : 0;
+        }
+        int stop = FirstAsciiStop(ref first);
+        if (stop >= 16)
+            return 0;
+        byte unit = Unsafe.Add(ref first, stop);
+        return unit == '"' ? stop + 2 : unit == '\\' ? EscapedDocumentStringSize(tail, stop, true) : 0;
+    }
+#endif
+
     /// <summary>Scans a UTF-8 name or value using the reader's bounded literal and escape kernels.</summary>
     /// <param name="tail">The source after the opening quote.</param>
     /// <returns>The length including both quotes, negated for an escaped token.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     internal static int DocumentStringSize(ReadOnlySpan<byte> tail)
     {
         ref byte first = ref MemoryMarshal.GetReference(tail);
@@ -53,7 +85,7 @@ public ref partial struct LuminPackJsonReader
         }
         if (Unsafe.Add(ref first, stop) != '\\')
             ThrowMalformedJson("Unescaped control character in JSON string");
-        return EscapedDocumentStringSize(tail, stop);
+        return EscapedDocumentStringSize(tail, stop, ascii);
     }
 
     /// <summary>Scans UTF-16 text and rejects malformed literal and escaped surrogate pairs.</summary>
@@ -120,15 +152,19 @@ public ref partial struct LuminPackJsonReader
     /// <typeparam name="T">The input code unit.</typeparam>
     /// <param name="tail">The source after the opening quote.</param>
     /// <param name="stop">The first backslash in the token.</param>
+    /// <param name="ascii">Whether the prefix is known to contain only ASCII bytes.</param>
     /// <returns>The negated length including the quotes.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static int EscapedDocumentStringSize<T>(ReadOnlySpan<T> tail, int stop) where T : unmanaged
+    private static int EscapedDocumentStringSize<T>(ReadOnlySpan<T> tail, int stop, bool ascii = false) where T : unmanaged
     {
         ref T source = ref MemoryMarshal.GetReference(tail);
         int scan = stop;
+        int high = ascii ? 0 : 128;
         while (scan < tail.Length)
         {
             int unit = LuminJsonDocument.Unit(ref source, scan++);
+            if (typeof(T) == typeof(byte))
+                high |= unit;
             if (unit == '\\')
             {
                 if (scan == tail.Length)
@@ -154,7 +190,10 @@ public ref partial struct LuminPackJsonReader
             {
                 var raw = tail.Slice(0, scan - 1);
                 if (typeof(T) == typeof(byte))
-                    LuminPackJsonPolicy.ValidateUtf8(MemoryMarshal.AsBytes(raw));
+                {
+                    if (high >= 128)
+                        LuminPackJsonPolicy.ValidateUtf8(MemoryMarshal.AsBytes(raw));
+                }
                 else
                     ValidateDocumentText(MemoryMarshal.Cast<T, char>(raw));
                 return -(scan + 1);
@@ -170,6 +209,7 @@ public ref partial struct LuminPackJsonReader
                     : MemoryMarshal.Cast<T, char>(remaining).IndexOfAny(NumberCharLookup.Utf16.StringSpecial);
                 if (next < 0)
                     break;
+                high = 128;
                 scan += next;
             }
 #endif
@@ -230,6 +270,73 @@ public ref partial struct LuminPackJsonReader
                 : reader.ReadDouble<LuminPackUtf16LengthOptions>();
         }
         return shape.End / Unsafe.SizeOf<T>();
+    }
+
+    /// <summary>Compares a validated escaped body without acquiring scratch for the full token.</summary>
+    /// <typeparam name="T">Byte or char.</typeparam>
+    /// <param name="source">A checked name or string body without its quotes.</param>
+    /// <param name="query">Decoded text in the same encoding.</param>
+    /// <returns>Whether the two strings are ordinally equal.</returns>
+    internal static bool DocumentTextEquals<T>(ReadOnlySpan<T> source, ReadOnlySpan<T> query) where T : unmanaged
+    {
+        ref T input = ref MemoryMarshal.GetReference(source);
+        ref T expected = ref MemoryMarshal.GetReference(query);
+        int i = 0, j = 0;
+        while (i < source.Length && j < query.Length)
+        {
+            int unit = LuminJsonDocument.Unit(ref input, i++);
+            if (unit == '\\')
+            {
+                if (i == source.Length)
+                    return false;
+                int escape = LuminJsonDocument.Unit(ref input, i++);
+                if (escape == 'u')
+                {
+                    unit = DocumentHex(source, i);
+                    i += 4;
+                    // A UTF-16 query compares both halves on consecutive iterations.
+                    if (typeof(T) == typeof(byte) && unit >= 0x80)
+                    {
+                        if ((uint)(unit - 0xd800) < 0x400)
+                        {
+                            if (source.Length - i < 6)
+                                return false;
+                            int low = DocumentHex(source, i + 2);
+                            unit = 0x10000 + ((unit - 0xd800) << 10) + (low - 0xdc00);
+                            i += 6;
+                        }
+                        if (!MatchDocumentScalar(MemoryMarshal.AsBytes(query), ref j, unit))
+                            return false;
+                        continue;
+                    }
+                }
+                else
+                    unit = escape switch
+                    {
+                        'b' => '\b', 'f' => '\f', 'n' => '\n', 'r' => '\r', 't' => '\t',
+                        _ => escape
+                    };
+            }
+            if (unit != LuminJsonDocument.Unit(ref expected, j++))
+                return false;
+        }
+        return i == source.Length && j == query.Length;
+    }
+
+    /// <summary>Compares the UTF-8 encoding of one non-ASCII escaped scalar.</summary>
+    /// <param name="query">The decoded query.</param>
+    /// <param name="offset">Next byte to compare.</param>
+    /// <param name="scalar">The validated Unicode scalar.</param>
+    /// <returns>Whether the next bytes match the entire scalar.</returns>
+    private static bool MatchDocumentScalar(ReadOnlySpan<byte> query, ref int offset, int scalar)
+    {
+        Span<byte> bytes = stackalloc byte[4];
+        int count = 0;
+        WriteUtf8Scalar(bytes, ref count, scalar);
+        if (!query.Slice(offset).StartsWith(bytes.Slice(0, count)))
+            return false;
+        offset += count;
+        return true;
     }
 
     /// <summary>Decodes an already validated UTF-8 body into a caller-owned lease.</summary>

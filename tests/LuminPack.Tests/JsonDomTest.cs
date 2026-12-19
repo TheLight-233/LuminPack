@@ -651,6 +651,41 @@ public sealed class JsonDomTest
         Assert.Equal(0, allocated);
     }
 
+    /// <summary>Exercises compact runs through index growth, mixed tails and incomplete separators.</summary>
+    /// <param name="utf8">Selects byte input when true.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CompactRunsRespectBoundaries(bool utf8)
+    {
+        const int count = 70000;
+        string json = "[" + string.Concat(Enumerable.Repeat("1,", count)) +
+            """-2,0.12345678901234567,true,null,{"v" :       3},[4,5], "a\n\u00e9"]""";
+        using var doc = Parse(json, utf8);
+        var root = doc.RootElement;
+        Assert.Equal(count + 7, root.GetArrayLength());
+        Assert.Equal(1, root[count - 1].GetInt32());
+        Assert.Equal(-2, root[count].GetInt32());
+        Assert.Equal(0.12345678901234567, root[count + 1].GetDouble());
+        Assert.True(root[count + 2].GetBoolean());
+        Assert.Equal(LuminJsonValueKind.Null, root[count + 3].ValueKind);
+        Assert.Equal(3, root[count + 4]["v"].GetInt32());
+        Assert.Equal(5, root[count + 5][1].GetInt32());
+        Assert.True(root[count + 6].ValueEquals("a\n\u00e9"));
+        Assert.Equal(json, root.GetRawText());
+        foreach (string invalid in new[] { "1,2", "[1,-]", "[1,2,]", "[1,01]", "[1,0.e1]", "[1,2e-]", "[1,2,3}" })
+            Assert.Throws<FormatException>(() => Parse(invalid, utf8));
+        for (int i = 0; i <= 24; i++)
+        {
+            string prefix = "[1,2,0." + new string('1', i);
+            Assert.Throws<FormatException>(() => Parse(prefix + "x12345678]", utf8));
+            Assert.Throws<FormatException>(() => Parse(prefix + "e+]", utf8));
+            byte[] bytes = Encoding.UTF8.GetBytes("[\"\\n" + new string('x', i) + "xabcdefghijklmnopqrstuvwxy0123456789\"]");
+            bytes[4 + i] = 0x80;
+            Assert.Throws<FormatException>(() => LuminJsonDocument.ParseBorrowed(bytes));
+        }
+    }
+
     private sealed class Segment : ReadOnlySequenceSegment<byte>
     {
         /// <summary>Appends a possibly empty segment.</summary>
