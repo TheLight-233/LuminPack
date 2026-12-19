@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using LuminPack.Code;
 #if NETSTANDARD2_1
 using System.Threading;
@@ -209,48 +210,58 @@ internal sealed class LuminLayout
         => false;
 #endif
 
-    /// <summary>Consumes two possibly different strides without reading into the next member.</summary>
-    /// <param name="left">The remaining source record.</param>
-    /// <param name="right">The remaining destination record.</param>
+    /// <summary>Appends only the declared field runs of one complete block in storage declaration order.</summary>
+    /// <param name="source">The current input, advanced by the full storage extent including gaps.</param>
     /// <param name="count">The number of elements in the block.</param>
-    /// <returns>Whether both complete field sequences were present and equal.</returns>
-    internal bool ConsumeFields(ref ReadOnlySpan<byte> left, ref ReadOnlySpan<byte> right, int count)
+    /// <param name="hash">The running snapshot hash.</param>
+    /// <returns>Whether the whole storage extent fits in the input.</returns>
+    internal bool HashFields(ref ReadOnlySpan<byte> source, int count, ref LuminBinaryHash64 hash)
     {
-        long a = (long)count * _sourceStride;
-        long b = (long)count * _destinationStride;
-        if (count < 0 || a > left.Length || b > right.Length ||
-            !FieldsEqual(left.Slice(0, (int)a), right.Slice(0, (int)b), count))
+        long length = (long)count * _sourceStride;
+        if (count < 0 || length > source.Length)
             return false;
-        left = left.Slice((int)a);
-        right = right.Slice((int)b);
-        return true;
-    }
-
-    /// <summary>Compares complete blocks in field order, skipping the gaps in each layout.</summary>
-    /// <param name="left">The source-layout payload without framing.</param>
-    /// <param name="right">The destination-layout payload without framing.</param>
-    /// <param name="count">The common nonnegative element count.</param>
-    /// <returns>Whether both payloads have the exact expected lengths and matching field bytes.</returns>
-    internal bool FieldsEqual(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right, int count)
-    {
-        if (left.Length != (long)count * _sourceStride || right.Length != (long)count * _destinationStride)
-            return false;
+        var block = source.Slice(0, (int)length);
+        source = source.Slice((int)length);
         if (_segments.Length == 0)
             return true;
-        if (_segments.Length == 1 && _segments[0].Length == _sourceStride && _sourceStride == _destinationStride)
-            return left.SequenceEqual(right);
-
+        if (_segments.Length == 1 && _segments[0].Length == _sourceStride)
+        {
+            hash.Append(block);
+            return true;
+        }
+        if (count >= 8 && _destinationStride <= HashBufferSize)
+        {
+            HashBlocks(block, count, ref hash);
+            return true;
+        }
         for (int element = 0; element < count; element++)
         {
             foreach (var run in _segments)
-            {
-                if (!left.Slice(run.Source, run.Length).SequenceEqual(right.Slice(run.Destination, run.Length)))
-                    return false;
-            }
-            left = left.Slice(_sourceStride);
-            right = right.Slice(_destinationStride);
+                hash.Append(block.Slice(run.Source, run.Length));
+            block = block.Slice(_sourceStride);
         }
         return true;
+    }
+
+    private const int HashBufferSize = 1024;
+
+    /// <summary>Reuses the bounded layout kernels to gather a batch of complete elements into packed field order.</summary>
+    /// <param name="source">The validated source block.</param>
+    /// <param name="count">The element count.</param>
+    /// <param name="hash">The running snapshot hash.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void HashBlocks(ReadOnlySpan<byte> source, int count, ref LuminBinaryHash64 hash)
+    {
+        Span<byte> packed = stackalloc byte[HashBufferSize];
+        int capacity = packed.Length / _destinationStride;
+        while (count > 0)
+        {
+            int batch = Math.Min(count, capacity);
+            Convert(ref MemoryMarshal.GetReference(source), ref MemoryMarshal.GetReference(packed), batch);
+            hash.Append(packed.Slice(0, batch * _destinationStride));
+            source = source.Slice(batch * _sourceStride);
+            count -= batch;
+        }
     }
 
     /// <summary>Converts every element between the two layouts.</summary>

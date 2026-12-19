@@ -16,7 +16,7 @@ A struct without references is stored as its raw memory, padding included, unles
 
 Under `Tagged` and `Packed`, each `DateTimeOffset` occupies 10 bytes. The first eight bytes are signed UTC ticks (`Int64`), followed by the signed UTC offset in minutes (`Int16`). Arrays and lists keep their count header and use this representation for each element. The reader rejects offsets outside ±14 hours and values whose UTC or local ticks fall outside the `DateTime` range. Explicit `Native` storage requires identical runtime layouts.
 
-[`BinaryEquals<T>`](options.md#binary-equality) follows the declared type through nested records and collections. It skips struct padding and compares the remaining field bits, encoded strings and entry order.
+[`BinaryHash<T>(record)`](options.md#binary-hash) hashes one snapshot in field order. It skips struct padding and layout tags while retaining field bits, encoded strings and entry order.
 
 ### Object
 

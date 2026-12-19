@@ -13,7 +13,7 @@ LuminPack 自动选择需要生成的操作。每个模型通过自己的 `Gener
 
 控制台或桌面应用程序，以及没有友元访问的 Unity `Assembly-CSharp` 和 `Assembly-CSharp-Editor`，按负载独立选择二进制写、二进制读、JSON 写和 JSON 读。只调用 `Serialize(player)` 时，保留 `Player` 及其依赖的成员图和 Union 图的二进制写入。另一个模型的 JSON 调用不会让 `Player` 生成 JSON。引用 LuminPack 运行库不影响这条规则。
 
-[二进制比较](options.cn.md#binary-equality)单独按需生成，类库也遵循这条规则。代码没有引用 `LuminPackSerializer.BinaryEquals` 时，Next 不生成比较入口、比较方法和比较所需的布局描述。直接调用 `BinaryEquals<Order[]>` 只会请求该闭合类型及其成员所需的比较代码。多处调用共享同一份实现，比较操作本身不会要求生成读写方法。
+[快照哈希](options.cn.md#binary-hash)单独按需生成，类库也遵循这条规则。只有代码引用 `LuminPackSerializer.BinaryHash` 时，Next 才会生成入口、方法和所需的布局描述。直接调用 `BinaryHash<Order[]>(record)` 只会请求该闭合类型及其成员所需的哈希代码。多处调用共享同一份实现，哈希操作本身不会要求生成读写方法。
 
 库或声明了 `InternalsVisibleTo` 的编译保留已发现模型图的四种操作，因为调用方可能在当前编译外。直接调用序列化状态时，会为已发现的负载保守地保留对应方向。注册、直接调用生成的格式化器扩展方法或无法解析的序列化表达式可能保留全部四种操作。
 

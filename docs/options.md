@@ -194,10 +194,10 @@ public partial struct Packet
 - None of these modes converts byte order; LuminPack requires little-endian. JSON members are not affected.
 - Raw padded structs can carry stale padding bytes. Use `Packed` or a field-oriented model for public protocols.
 
-<a id="binary-equality"></a>
-### Comparing records with padding
+<a id="binary-hash"></a>
+### Snapshot hashes that skip padding
 
-Two snapshots can have identical fields and different padding. When both binary records are available, pass their **serialized type** to `LuminPackSerializer.BinaryEquals<T>`. The generated comparison reads the corresponding field bytes directly. It leaves both inputs and the writer unchanged.
+LuminPack can copy struct padding without clearing it. The same fields can therefore produce different raw bytes. `LuminPackSerializer.BinaryHash<T>(record)` reads one complete binary record and returns a `ulong`. Keep those eight bytes between snapshots. You can release the input immediately after the call.
 
 ```csharp
 [LuminPackable]
@@ -206,36 +206,34 @@ public partial struct Sample
     public byte Kind;
     public int Count;
 }
-
-// In application code, before and after are Sample[] snapshots.
-byte[] first = LuminPackSerializer.Serialize(before);
-byte[] second = LuminPackSerializer.Serialize(after);
-bool unchanged = LuminPackSerializer.BinaryEquals<Sample[]>(first, second);
 ```
-
-Use a direct call with the exact closed type and two complete, uncompressed records written under the same declared binary profile. Next generates the [comparison on demand](generation-modes.md#operation-selection). For example, when the root is a dictionary of arrays, pass the dictionary type so the comparison can follow each string key and each array's layout.
 
 ```csharp
-bool SameBatches(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right) =>
-    LuminPackSerializer.BinaryEquals<Dictionary<string, Sample[]>>(left, right);
+static ulong Snapshot(ReadOnlySpan<byte> record) =>
+    LuminPackSerializer.BinaryHash<Sample[]>(record);
+
+ulong previous = Snapshot(LuminPackSerializer.Serialize(before));
+// The first buffer can be released or reused here.
+ulong current = Snapshot(LuminPackSerializer.Serialize(after));
+bool changed = current != previous;
 ```
 
-| Supported contracts | What counts as equal |
+Pass the **exact closed root type** used for serialization. For a dictionary of arrays, use `BinaryHash<Dictionary<string, Sample[]>>(record)`. Next [generates the traversal on demand](generation-modes.md#operation-selection). The traversal leaves the input and the wire format unchanged.
+
+The result is seed-zero XXH64 over the significant bytes in field order. Compare results only for the same type and declared binary profile. Different hashes prove a change. **Matching hashes can collide.** Use this for change detection where that risk is acceptable. It provides no authentication.
+
+| Contract | Bytes that participate |
 | --- | --- |
-| Fixed-width unmanaged values and their supported nullable forms | All stored field bits match. `Native` requires identical host layouts. `Tagged` blocks can have different known layout tags and strides. `Packed` uses wire order. |
-| Strings, ordinary positional classes and managed structs | Encoded strings and members match in wire order. UTF-8 and UTF-16 support length, VarInt and token framing. |
-| Arrays, including rectangular and jagged arrays, `List<T>`, `ImmutableArray<T>`, `Memory<T>`, `ReadOnlyMemory<T>`, `ArraySegment<T>` and `ReadOnlySequence<T>` | Dimensions, counts and elements match. A null collection differs from an empty one. |
-| `Dictionary<TKey,TValue>`, `HashSet<T>`, `LinkedList<T>`, `Stack<T>` and `Queue<T>` | Entries match in **serialized order**, including stored queue metadata. |
-| `Nullable<T>`, `KeyValuePair<TKey,TValue>`, tuples and `Lazy<T>` | The markers and stored components match. |
-| [Generated Unions](polymorphism.md), including C# `union` declarations | Both records select the same known case and its payloads match. Two nulls match. |
-| Recursive objects and [tracked references](versioning.md) | Child records match, including the position and ID of each back reference. Two distinct objects with equal fields differ from two references to the same object. |
-| [Version-tolerant records](versioning.md#binary-framing) | Both records use the same wire descriptors, string profile and scoped ordinals. The comparison follows each field's own boundaries on each side. |
-| [Compressed members](compression.md) | Supported `[LuminPackCompress]` array and list blocks are decoded into pooled scratch buffers. Padding in the decoded elements is ignored even when the compressed lengths differ. |
+| Fixed-width values, nullable storage and nested structs | All stored field bits, including raw private or ignored fields, presence markers and the sign of floating-point zero. Padding is skipped. |
+| `Tagged`, `Packed` and `Native` | Known tags and strides locate fields. The tag itself is omitted. Packed fields use wire order. Native requires the same host layout and a known field description. |
+| `DateTimeOffset` under Tagged or Packed | UTC ticks and signed offset minutes. Two offsets for the same instant have different field bytes. |
+| Strings, positional classes and managed structs | Object markers, encoded strings and members in wire order. UTF-8 and UTF-16 support length, VarInt and token framing. |
+| Arrays, lists, memory views, sequences and collection interfaces | Counts, dimensions and elements. Null and empty collections are distinct. Stored queue metadata participates. |
+| Dictionaries, sorted maps, sets, tuples, key/value pairs and `Lazy<T>` | Markers and components in serialized order. Changing dictionary or set enumeration order can change the hash. |
+| [Generated Unions](polymorphism.md), recursive objects and [tracked references](versioning.md) | Case tags, members and back-reference IDs. A repeated reference differs from two separate objects with identical fields. |
+| [Versioned records](versioning.md#binary-framing) | Full descriptor tables, short ordinals, profiles and fields. Layout-dependent field lengths are checked and skipped. |
+| [Compressed members](compression.md) | Supported array and list blocks are decoded into a pooled buffer. The hash includes their counts and decoded fields, skipping padding and compressed lengths. Decompress a whole-record envelope before hashing. |
 
-For example, `BinaryEquals<Node[]>(left, right)` can follow cycles when `Node` uses reference tracking. A recursive edge reuses the same generated method. The eight-level analysis limit applies to expanding new member and container shapes. Runtime recursion checks stack space.
+Next can follow cycles and reuse recursive methods. New member and container shapes have an eight-level analysis limit. Runtime recursion checks stack space. Revision 4 and 5 records from an older schema can be hashed if every incoming field maps to a known member, including former names. A schema change can change the hash even when member values match.
 
-Next compares revision 4 full tables and revision 5 short records. A newer model can compare two records from the same older schema when every incoming field still maps to a known member, including former names. Different tables, unknown members, invalid ordinals, revision 1 records and runtime-registered Union cases return `false`. Open generic calls, custom formatters and layouts that the generator cannot determine have no generated comparison and throw `NotSupportedException`. Decompress a whole-record envelope before calling this API.
-
-Stored private or ignored fields copied by raw storage, nullable storage fields and the sign of floating-point zero all count. The comparison never calls user equality methods. Truncation, trailing bytes, inconsistent counts and unknown layout tags return `false`. The comparison does not validate field domains or decode text.
-
-If the application keeps only a hash, hashing the original records can still include padding. Use a supported `Packed` contract throughout the data being hashed when designing a new format. Changing an existing layout can change persisted bytes.
+Truncation, trailing bytes, inconsistent counts, unknown layout tags, fields or Union cases, invalid ordinals and revision 1 records throw `InvalidDataException`. The traversal checks framing without decoding text or validating field domains. Open generic calls, custom formatters and contracts without a proven layout throw `NotSupportedException`.

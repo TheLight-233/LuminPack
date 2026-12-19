@@ -134,7 +134,7 @@ internal static partial class NextPipeline
     {
         private readonly ImmutableArray<ModeledPayload> _payloads;
         private readonly ImmutableArray<SerializerCallModel> _calls;
-        private readonly ImmutableArray<BinaryComparison> _comparisons;
+        private readonly ImmutableArray<BinarySnapshot> _snapshots;
         private readonly GeneratorOptions _options;
         private readonly WirePolicy _policy;
         private readonly GeneratedOperations _whole;
@@ -146,7 +146,7 @@ internal static partial class NextPipeline
 
         /// <summary>Captures compilation-independent facts shared by the three output families.</summary>
         /// <param name="calls">The bound serializer calls.</param>
-        /// <param name="comparisons">The comparisons with proven storage layouts.</param>
+        /// <param name="snapshots">The snapshots with proven storage layouts.</param>
         /// <param name="diagnostics">The normalized declaration and assembly diagnostics.</param>
         /// <param name="options">The normalized project settings.</param>
         /// <param name="payloads">The normalized declaration results.</param>
@@ -155,7 +155,7 @@ internal static partial class NextPipeline
         /// <param name="usage">Operations retained by direct state access, registration or method groups.</param>
         /// <param name="fallback">Operations retained by facade calls without a closed binding.</param>
         internal PublicationRequest(ImmutableArray<ModeledPayload> payloads, ImmutableArray<SerializerCallModel> calls,
-            ImmutableArray<BinaryComparison> comparisons, GeneratorOptions options, WirePolicy policy, DiagnosticInfo[] diagnostics,
+            ImmutableArray<BinarySnapshot> snapshots, GeneratorOptions options, WirePolicy policy, DiagnosticInfo[] diagnostics,
             GeneratedOperations fixedOperations, GeneratedOperations usage, GeneratedOperations fallback)
         {
             _fixed = fixedOperations;
@@ -164,7 +164,7 @@ internal static partial class NextPipeline
             _whole = fixedOperations | usage | fallback;
             _payloads = payloads;
             _calls = calls;
-            _comparisons = comparisons;
+            _snapshots = snapshots;
             _options = options;
             _policy = policy;
             Diagnostics = diagnostics;
@@ -205,7 +205,7 @@ internal static partial class NextPipeline
                 SharedFormatterSet formatters = snapshot.SharedInputs.Set;
                 var sources = NextPipeline.Render(_payloads, formatters, _options, _policy, snapshot, plan, out var checkedFrameworkReads);
                 bool register = _options.RegisterMode != RegisterMode.Disabled;
-                bool intercept = (_options.Interceptors && !_calls.IsEmpty) || !_comparisons.IsEmpty;
+                bool intercept = (_options.Interceptors && !_calls.IsEmpty) || !_snapshots.IsEmpty;
                 var sharedRoots = register || intercept && !_calls.IsEmpty ? snapshot.SharedInputs.PublishedRoots : null;
                 if (register)
                     AddFormatterRegistration(sources, _payloads, _calls, formatters, sharedRoots!, plan, _options, _policy, checkedFrameworkReads);
@@ -214,7 +214,7 @@ internal static partial class NextPipeline
                 {
                     var rootsCatalog = _calls.IsEmpty ? null : Catalog(_payloads, formatters, sharedRoots!,
                         snapshot.SharedSources, _policy, checkedFrameworkReads);
-                    string interceptors = InterceptorRenderer.Render(_calls, _comparisons, rootsCatalog, _options.IlRewrite,
+                    string interceptors = InterceptorRenderer.Render(_calls, _snapshots, rootsCatalog, _options.IlRewrite,
                         _options.RequireCompleteBinaryInput, snapshot.DocumentStrategies, sources);
                     if (interceptors.Length != 0)
                         sources.Add(new GeneratedSource("LuminPackGen.Interceptors.g.cs", interceptors, GenerationKind.Binary));
@@ -301,7 +301,7 @@ internal static partial class NextPipeline
         /// <inheritdoc/>
         public bool Equals(PublicationRequest? other) => other != null && _fixed == other._fixed && _usage == other._usage && _fallback == other._fallback &&
             _options.Equals(other._options) && _policy.Equals(other._policy) &&
-            Same(_payloads, other._payloads) && Same(_calls, other._calls) && Same(_comparisons, other._comparisons) && Same(Diagnostics, other.Diagnostics);
+            Same(_payloads, other._payloads) && Same(_calls, other._calls) && Same(_snapshots, other._snapshots) && Same(Diagnostics, other.Diagnostics);
 
         /// <inheritdoc/>
         public override bool Equals(object? obj) => Equals(obj as PublicationRequest);

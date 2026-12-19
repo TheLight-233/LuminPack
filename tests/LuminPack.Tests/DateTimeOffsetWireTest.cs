@@ -66,8 +66,9 @@ public sealed class DateTimeOffsetWireTest
         var bytes = CollectionBytes(values);
         Assert.Equal(bytes, LuminPackSerializer.Serialize(values));
         Assert.Equal(bytes, LuminPackSerializer.Serialize(values.ToList()));
-        Assert.True(LuminPackSerializer.BinaryEquals<DateTimeOffset[]>(bytes, bytes.ToArray()));
-        Assert.False(LuminPackSerializer.BinaryEquals<DateTimeOffset[]>(bytes[..^1], bytes[..^1]));
+        Assert.Equal(LuminPackSerializer.BinaryHash<DateTimeOffset[]>(bytes),
+            LuminPackSerializer.BinaryHash<List<DateTimeOffset>>(LuminPackSerializer.Serialize(values.ToList())));
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.BinaryHash<DateTimeOffset[]>(bytes[..^1]));
         var destination = new DateTimeOffset[values.Length];
         var original = destination;
         var window = MemoryMarshal.AsBytes(destination.AsSpan())[..bytes.Length];

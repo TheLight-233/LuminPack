@@ -11,37 +11,26 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Facade;
 
 internal static partial class InterceptorRenderer
 {
-    /// <summary>Binds direct comparisons to storage descriptors without retaining any serialization entry.</summary>
+    /// <summary>Binds snapshot hashes to storage descriptors without retaining any serialization entry.</summary>
     /// <param name="output">The opened serializer facade.</param>
-    /// <param name="comparisons">The comparison calls collected from this compilation.</param>
-    private static void Comparisons(StringBuilder output, IReadOnlyList<BinaryComparison> comparisons)
+    /// <param name="snapshots">The snapshot calls collected from this compilation.</param>
+    private static void Snapshots(StringBuilder output, IReadOnlyList<BinarySnapshot> snapshots)
     {
-        const string inputs = "global::System.ReadOnlySpan<byte> left, global::System.ReadOnlySpan<byte> right";
-        const string core = "global::LuminPack.Utility.LuminBinaryComparison.";
+        const string input = "global::System.ReadOnlySpan<byte> record";
+        const string core = "global::LuminPack.Utility.LuminBinaryHash.";
         const string cursor = core + "Cursor";
-        var layouts = new Dictionary<ComparisonShape, (string Name, bool Direct, bool Nested, bool Compressed)>();
-        var parts = new Dictionary<ComparisonShape, string>();
+        var layouts = new Dictionary<SnapshotShape, (string Name, bool Nested, bool Compressed)>();
+        var parts = new Dictionary<SnapshotShape, string>();
         var recursive = new Dictionary<string, string>(StringComparer.Ordinal);
         var tracked = new Dictionary<string, int>(StringComparer.Ordinal);
         var fallback = new List<(string Type, string Method)>();
         using var w = new CodeWriter(0);
         int index = 0;
-        foreach (var group in comparisons.GroupBy(item => item.Payload).OrderBy(group => group.Key, StringComparer.Ordinal))
+        foreach (var group in snapshots.GroupBy(item => item.Payload).OrderBy(group => group.Key, StringComparer.Ordinal))
         {
-            BinaryComparison item = group.First();
-            string method = "CompareBinary" + Number(index++);
-            ComparisonShape shape = item.Shape;
-            string call;
-            bool direct = shape.DirectBlock != null;
-            if (shape.DirectBlock is { } block)
-            {
-                string collection = shape == block ? "false" : "true";
-                call = block.Storage == ComparisonStorage.Packed
-                    ? core + "Packed(left, right, " + Number(block.Layout!.WireSize) + ", " + collection + ")"
-                    : Layout(block, true) + ".Match(left, right" + (block.Storage == ComparisonStorage.Tagged ? "" : ", " + collection) + ")";
-            }
-            else
-                call = Consume(shape);
+            BinarySnapshot item = group.First();
+            string method = "HashBinary" + Number(index++);
+            string call = Consume(item.Shape);
             foreach (string site in group.Select(entry => entry.Location).Distinct().OrderBy(site => site, StringComparer.Ordinal))
             {
                 if (site.Length == 0)
@@ -49,32 +38,23 @@ internal static partial class InterceptorRenderer
                 else
                     w.Line(site);
             }
-            w.Line("internal static bool " + method + "(" + inputs + ")" + (direct ? " =>" : ""));
-            if (direct)
-                w.IndentedLine(call + ";");
-            else
-            {
-                w.Open();
-                w.Line("var cursor = new " + cursor + "(left, right);");
-                w.Line("return " + call + " && cursor.Complete;");
-                w.Close();
-            }
+            w.Line("internal static ulong " + method + "(" + input + ")");
+            w.Open();
+            w.Line("var cursor = new " + cursor + "(record);");
+            w.Line("bool valid = " + call + ";");
+            w.Line("return cursor.Finish(valid);");
+            w.Close();
             w.Blank();
         }
 
         foreach (var pair in layouts)
         {
             var layout = pair.Key.Layout!;
-            bool tagged = pair.Key.Storage == ComparisonStorage.Tagged;
+            bool tagged = pair.Key.Storage == SnapshotStorage.Tagged;
             w.Line("private static class " + pair.Value.Name);
             w.Open();
             FormatterStorageEmitter.Support(w, layout);
             string operation = (tagged ? "Tagged<" : "Native<" + layout.Type + ", ") + FormatterStorageEmitter.Layout(layout) + ">";
-            if (pair.Value.Direct)
-            {
-                w.Line("internal static bool Match(" + inputs + (tagged ? "" : ", bool collection") + ") =>");
-                w.IndentedLine(core + operation + "(left, right" + (tagged ? "" : ", collection") + ");");
-            }
             if (pair.Value.Nested)
             {
                 w.Line("internal static bool Consume(ref " + cursor + " cursor, int count) =>");
@@ -91,13 +71,13 @@ internal static partial class InterceptorRenderer
 
         if (fallback.Count != 0)
         {
-            w.Line("static partial void TryBinaryEquals<T>(" + inputs + ", ref bool? result)");
+            w.Line("static partial void TryBinaryHash<T>(" + input + ", ref ulong? result)");
             w.Open();
             foreach (var entry in fallback)
             {
                 w.Line("if (typeof(T) == typeof(" + entry.Type + "))");
                 w.Open();
-                w.Line("result = " + entry.Method + "(left, right);");
+                w.Line("result = " + entry.Method + "(record);");
                 w.Line("return;");
                 w.Close();
             }
@@ -107,34 +87,34 @@ internal static partial class InterceptorRenderer
 
         static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 
-        static bool Empty(ComparisonShape shape) => shape.Storage == ComparisonStorage.Packed && shape.Layout!.WireSize == 0 ||
-            shape.Storage == ComparisonStorage.Compound && shape.Children.All(Empty);
+        static bool Empty(SnapshotShape shape) => shape.Storage == SnapshotStorage.Packed && shape.Layout!.WireSize == 0 ||
+            shape.Storage == SnapshotStorage.Compound && shape.Children.All(Empty);
 
-        string Layout(ComparisonShape shape, bool direct, bool compressed = false)
+        string Layout(SnapshotShape shape, bool compressed = false)
         {
             if (!layouts.TryGetValue(shape, out var item))
-                item = ("BinaryFields" + Number(layouts.Count), false, false, false);
-            layouts[shape] = (item.Name, item.Direct || direct, item.Nested || !direct && !compressed, item.Compressed || compressed);
+                item = ("BinaryFields" + Number(layouts.Count), false, false);
+            layouts[shape] = (item.Name, item.Nested || !compressed, item.Compressed || compressed);
             return item.Name;
         }
 
         // Publish each composite once, even when several roots or fields have the same wire shape.
-        string Consume(ComparisonShape shape, string count = "1")
+        string Consume(SnapshotShape shape, string count = "1")
         {
-            if (shape.Storage == ComparisonStorage.Recursive)
+            if (shape.Storage == SnapshotStorage.Recursive)
                 return "(global::System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack() && " +
                     recursive[shape.Target!] + "(ref cursor))";
-            if (shape.Storage == ComparisonStorage.Compressed)
+            if (shape.Storage == SnapshotStorage.Compressed)
             {
                 var block = shape.Children[0];
-                return block.Storage == ComparisonStorage.Packed
+                return block.Storage == SnapshotStorage.Packed
                     ? "cursor.Compressed(" + Number(block.Layout!.WireSize) + ")"
-                    : Layout(block, false, true) + ".Compressed(ref cursor)";
+                    : Layout(block, compressed: true) + ".Compressed(ref cursor)";
             }
-            if (shape.Storage == ComparisonStorage.Packed)
+            if (shape.Storage == SnapshotStorage.Packed)
                 return "cursor.Packed(" + Number(shape.Layout!.WireSize) + ", " + count + ")";
             if (shape.Layout != null)
-                return Layout(shape, false) + ".Consume(ref cursor, " + count + ")";
+                return Layout(shape) + ".Consume(ref cursor, " + count + ")";
             if (shape.Strings is { } strings)
                 return "cursor.Text(global::LuminPack.Option.LuminPackStringEncoding." +
                     (strings.Encoding == StringEncoding.Utf8 ? "UTF8" : "UTF16") +
@@ -142,11 +122,11 @@ internal static partial class InterceptorRenderer
             if (parts.TryGetValue(shape, out string? existing))
                 return existing + "(ref cursor)";
 
-            string name = "CompareFields" + Number(parts.Count);
+            string name = "HashFields" + Number(parts.Count);
             parts.Add(shape, name);
             if (shape.Target != null)
                 recursive[shape.Target] = name;
-            if (shape.Storage == ComparisonStorage.Union)
+            if (shape.Storage == SnapshotStorage.Union)
             {
                 string[] cases = shape.Children.Select(child => Consume(child)).ToArray();
                 w.Line("private static bool " + name + "(ref " + cursor + " cursor)");
@@ -166,7 +146,7 @@ internal static partial class InterceptorRenderer
                 w.Blank();
                 return name + "(ref cursor)";
             }
-            bool sequence = shape.Storage is ComparisonStorage.Sequence or ComparisonStorage.Queue;
+            bool sequence = shape.Storage is SnapshotStorage.Sequence or SnapshotStorage.Queue;
             bool bulk = sequence && shape.Children.Length == 1 && shape.Children[0].Layout != null;
             bool empty = shape.Children.All(Empty);
             string[] children = shape.Children.Select(child => Consume(child, bulk ? "count" : "1")).ToArray();
@@ -197,7 +177,7 @@ internal static partial class InterceptorRenderer
             }
             if (sequence)
             {
-                w.Line(shape.Storage == ComparisonStorage.Queue ? "int count = cursor.QueueCount();" :
+                w.Line(shape.Storage == SnapshotStorage.Queue ? "int count = cursor.QueueCount();" :
                     "int count = cursor.Count(" + Number(shape.Header) + ");");
                 if (empty)
                     body = "count >= 0";
@@ -211,19 +191,19 @@ internal static partial class InterceptorRenderer
                     body = "true";
                 }
             }
-            else if (shape.Storage == ComparisonStorage.SizedField)
+            else if (shape.Storage == SnapshotStorage.SizedField)
                 body = "cursor.EnterField(out var scope) && " + body + " && cursor.ExitField(scope)";
-            else if (shape.Storage == ComparisonStorage.FixedNullable)
+            else if (shape.Storage == SnapshotStorage.FixedNullable)
             {
                 w.Line("int present = cursor.Header(0);");
-                w.Line("if (present != 1) return present == 0 && cursor.Packed(" + Number(shape.Header) + ");");
+                w.Line("if (present != 1) return present == 0 && cursor.Padding(" + Number(shape.Header) + ");");
             }
-            else if (shape.Storage is ComparisonStorage.Record or ComparisonStorage.ValueRecord)
+            else if (shape.Storage is SnapshotStorage.Record or SnapshotStorage.ValueRecord)
             {
                 string marker = shape.VersionProfile < 0 ? "cursor.Header(" + Number(shape.Header) + ")" :
                     "cursor.Version(" + Number(shape.VersionProfile) + ", " + name + "Schema.Table, out var map)";
                 w.Line("int present = " + marker + ";");
-                w.Line("if (present != 1) return " + (shape.Storage == ComparisonStorage.Record ? "present == 0" : "false") + ";");
+                w.Line("if (present != 1) return " + (shape.Storage == SnapshotStorage.Record ? "present == 0" : "false") + ";");
                 if (shape.VersionProfile >= 0)
                 {
                     w.Line("int fields = map?.Count ?? " + Number(children.Length) + ";");

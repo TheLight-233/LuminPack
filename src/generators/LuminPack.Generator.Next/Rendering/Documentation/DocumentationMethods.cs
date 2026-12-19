@@ -63,7 +63,7 @@ internal static class DocumentationMethods
                 position++;
             string name = source.Substring(nameStart, position - nameStart);
             if (!(name.StartsWith("Serialize", StringComparison.Ordinal) || name.StartsWith("Deserialize", StringComparison.Ordinal) ||
-                name is "Register" or "Compress" or "Decompress" or "BinaryEquals"))
+                name is "Register" or "Compress" or "Decompress" or "BinaryHash"))
                 continue;
             string[] generics = Array.Empty<string>();
             SkipWhitespace(source, ref position);

@@ -63,15 +63,15 @@ internal static class SerializerDocumentation
     /// <param name="method">The caller's signature.</param>
     private static void Method(PooledTextBuffer xml, string source, DocumentationMethods.Method method)
     {
-        if (method.Name == "BinaryEquals")
+        if (method.Name == "BinaryHash")
         {
-            Line(xml, method.Indent, "<summary>Compares the field bytes of two complete binary records, ignoring struct padding.</summary>");
+            Line(xml, method.Indent, "<summary>Hashes one complete binary snapshot in field order, skipping struct padding.</summary>");
             Element(xml, method.Indent, "typeparam", "T", "The closed serialized type, including all enclosing containers.");
-            Element(xml, method.Indent, "param", "left", "The first complete binary record.");
-            Element(xml, method.Indent, "param", "right", "The second complete binary record.");
-            Line(xml, method.Indent, "<returns>True for matching field bits and collection shape, false for differences or invalid framing.</returns>");
-            Line(xml, method.Indent, "<remarks>Use the same declared binary profile. Generated Union cases, recursive members, reference identities, version tables and decoded compressed members participate in comparison. Encoded string bytes and entry order matter. Neither input is modified. Field domains are not validated.</remarks>");
-            Line(xml, method.Indent, "<exception cref='global::System.NotSupportedException'>No comparison was generated for this call.</exception>");
+            Element(xml, method.Indent, "param", "record", "One complete binary record without an outer compression envelope.");
+            Line(xml, method.Indent, "<returns>The seed-zero XXH64 of the significant bytes. Collisions are possible.</returns>");
+            Line(xml, method.Indent, "<remarks>Compare hashes for the same declared type and binary profile. Layout tags select field positions. Encoded strings, entry order, reference identities, version descriptors and decoded compressed fields participate. Field domains are not validated.</remarks>");
+            Line(xml, method.Indent, "<exception cref='global::System.IO.InvalidDataException'>The record has invalid framing or trailing bytes.</exception>");
+            Line(xml, method.Indent, "<exception cref='global::System.NotSupportedException'>No snapshot hash was generated for this call.</exception>");
             return;
         }
         bool read = method.Name.StartsWith("Deserialize", StringComparison.Ordinal);

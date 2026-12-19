@@ -39,17 +39,17 @@ internal static class SerializerCallAnalysis
         InvocationName(invocation) is "Serialize" or "Deserialize" or "SerializeJson" or "DeserializeJson" or
             "SerializeAsync" or "DeserializeAsync";
 
-    /// <summary>Binds comparison references without adding a permanent method to every consumer's facade.</summary>
+    /// <summary>Binds snapshot references without adding a permanent method to every consumer's facade.</summary>
     /// <param name="compilation">The consumer compilation with the fixed serializer declarations.</param>
     /// <param name="names">Potential calls, method groups or name references.</param>
     /// <param name="token">Cancels semantic analysis.</param>
     /// <returns>One fact per bound use. A use without a proven shape needs only the throwing facade.</returns>
-    internal static ImmutableArray<CallFact> AnalyzeComparisons(Compilation compilation,
+    internal static ImmutableArray<CallFact> AnalyzeSnapshots(Compilation compilation,
         ImmutableArray<SimpleNameSyntax> names, CancellationToken token)
     {
         if (names.IsEmpty)
             return ImmutableArray<CallFact>.Empty;
-        var declaration = CSharpSyntaxTree.ParseText(SerializerFacadeSource.Comparison,
+        var declaration = CSharpSyntaxTree.ParseText(SerializerFacadeSource.Snapshot,
             (CSharpParseOptions)names[0].SyntaxTree.Options, cancellationToken: token);
         var view = compilation.AddSyntaxTrees(declaration);
         var options = GeneratorOptionsFactory.From(compilation);
@@ -72,7 +72,7 @@ internal static class SerializerCallAnalysis
             string? site = !options.Interceptors || call == null || call.Expression != expression ? null :
                 options.IlRewrite ? StaticCallKey.Attribute(method, -1) : Location(model, call, token);
             results.Add(new CallFact(null, GeneratedOperations.None, IsClosed(type) && Accessible(type)
-                ? TypeModelFactory.Comparison(type, view, site ?? string.Empty) : null));
+                ? TypeModelFactory.Snapshot(type, view, site ?? string.Empty) : null));
         }
         return results.ToImmutable();
 
@@ -143,7 +143,7 @@ internal static class SerializerCallAnalysis
         }
         var retained = ImmutableArray.CreateBuilder<CallFact>();
         foreach (CallFact result in results)
-            if (result.Call != null || result.Comparison != null || result.Whole != GeneratedOperations.None)
+            if (result.Call != null || result.Snapshot != null || result.Whole != GeneratedOperations.None)
                 retained.Add(result);
         return retained.ToImmutable();
 

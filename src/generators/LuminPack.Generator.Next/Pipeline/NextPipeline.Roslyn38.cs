@@ -59,7 +59,7 @@ internal static partial class NextPipeline
                     invocations.Add((InvocationExpressionSyntax)node);
                 else if (node is SimpleNameSyntax name)
                 {
-                    if (name.Identifier.ValueText == "BinaryEquals")
+                    if (name.Identifier.ValueText == "BinaryHash")
                         names.Add(name);
                     if (OperationUsageAnalysis.IsUsageCandidate(name))
                         usage |= OperationUsageAnalysis.Usage(name, compilation, token);
@@ -85,9 +85,9 @@ internal static partial class NextPipeline
         declarations.AddRange(derived);
         declarations.AddRange(ExternalPayloads(compilation, token));
         var declared = declarations.ToImmutable();
-        var comparisons = SerializerCallAnalysis.AnalyzeComparisons(compilation, names.ToImmutable(), token);
-        PublishComparison(context, ComparisonSource(comparisons));
-        var calls = SerializerCallAnalysis.Analyze(compilation, invocations.ToImmutable(), token).AddRange(comparisons);
+        var snapshots = SerializerCallAnalysis.AnalyzeSnapshots(compilation, names.ToImmutable(), token);
+        PublishSnapshot(context, SnapshotSource(snapshots));
+        var calls = SerializerCallAnalysis.Analyze(compilation, invocations.ToImmutable(), token).AddRange(snapshots);
         PublishElement(context, UsesElement(calls));
         if (ExportContract(context.AnalyzerConfigOptions))
             PublishContract(context, compilation, declared, calls);

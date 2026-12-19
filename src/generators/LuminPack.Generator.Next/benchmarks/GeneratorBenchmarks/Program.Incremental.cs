@@ -36,7 +36,7 @@ internal static partial class Program
                 public static void Main() { }
                 public static object Run(Item value) => LuminPackSerializer.Serialize(value);
                 public static byte[] Values(List<int> value) => LuminPackSerializer.Serialize(value);
-                public static bool Same(byte[] a, byte[] b) => LuminPackSerializer.BinaryEquals<Snapshot[]>(a, b);
+                public static ulong Hash(byte[] record) => LuminPackSerializer.BinaryHash<Snapshot[]>(record);
             }
             """;
         const string noise = "public static class Noise { public static int Value() => 1; }";
@@ -66,7 +66,7 @@ internal static partial class Program
         CheckRun(original.ReplaceSyntaxTree(modelTree, CSharpSyntaxTree.ParseText(models.Replace("public int Number;", "public long Number;"),
             parse, "Models.cs")), "member type");
         CheckRun(original.ReplaceSyntaxTree(modelTree, CSharpSyntaxTree.ParseText(models.Replace("public int Id;", "public long Id;"),
-            parse, "Models.cs")), "comparison-only layout changed from headerless to tagged");
+            parse, "Models.cs")), "snapshot-only layout changed from headerless to tagged");
         CheckRun(original.ReplaceSyntaxTree(callTree, CSharpSyntaxTree.ParseText(calls.Replace("List<int>", "List<long>"), parse, "Calls.cs")),
             "root element type");
         CheckRun(original.ReplaceSyntaxTree(callTree, CSharpSyntaxTree.ParseText(calls.Replace("Serialize(value);", "SerializeJson(value);")
@@ -88,67 +88,67 @@ internal static partial class Program
             "removed declaration");
         CheckRun(original.WithOptions(options.WithAllowUnsafe(false)), "unsafe setting");
         var unused = original.ReplaceSyntaxTree(callTree, CSharpSyntaxTree.ParseText(
-            calls.Replace("LuminPackSerializer.BinaryEquals<Snapshot[]>(a, b)", "a == b"), parse, "Calls.cs"));
-        CheckRun(unused, "removed last comparison");
-        NoComparison();
-        CheckRun(unused.WithOptions(options.WithOutputKind(OutputKind.DynamicallyLinkedLibrary)), "library without comparison");
-        NoComparison();
+            calls.Replace("LuminPackSerializer.BinaryHash<Snapshot[]>(record)", "0UL"), parse, "Calls.cs"));
+        CheckRun(unused, "removed last snapshot");
+        NoSnapshot();
+        CheckRun(unused.WithOptions(options.WithOutputKind(OutputKind.DynamicallyLinkedLibrary)), "library without snapshot");
+        NoSnapshot();
         const string shadow = """
             public static class Noise
             {
-                public static bool BinaryEquals<T>(byte[] a, byte[] b) => a == b;
-                public static bool Test(byte[] bytes) => BinaryEquals<Snapshot>(bytes, bytes);
+                public static ulong BinaryHash<T>(byte[] data) => 0;
+                public static ulong Test(byte[] bytes) => BinaryHash<Snapshot>(bytes);
             }
             """;
         CheckRun(unused.ReplaceSyntaxTree(noiseTree, CSharpSyntaxTree.ParseText(shadow, parse, "Noise.cs")),
-            "unrelated comparison name");
-        NoComparison();
-        const string comparisonOnly = """
+            "unrelated snapshot name");
+        NoSnapshot();
+        const string snapshotOnly = """
             using S = LuminPack.LuminPackSerializer;
             using static LuminPack.LuminPackSerializer;
             public static class Consumer
             {
                 public static void Main() { }
                 public static bool Check(byte[] a, byte[] b) =>
-                    S.BinaryEquals<Item>(a, b) && BinaryEquals<Item>(b, a);
+                    S.BinaryHash<Item>(a) == BinaryHash<Item>(b);
             }
             """;
-        CheckRun(original.ReplaceSyntaxTree(callTree, CSharpSyntaxTree.ParseText(comparisonOnly, parse, "Calls.cs")),
-            "aliased comparison only");
-        string comparisonSource = string.Join("\n", Sources(retained).Values);
-        RequireIncremental(comparisonSource.Contains("public static bool BinaryEquals<T>") &&
-            comparisonSource.Contains("bool CompareBinary0(") && !comparisonSource.Contains("bool CompareBinary1(") &&
-            !comparisonSource.Contains("RootWrite(") && !comparisonSource.Contains("RootRead("),
-            "Repeated calls must share a comparison and retain no serialization bodies.");
+        CheckRun(original.ReplaceSyntaxTree(callTree, CSharpSyntaxTree.ParseText(snapshotOnly, parse, "Calls.cs")),
+            "aliased snapshot only");
+        string snapshotSource = string.Join("\n", Sources(retained).Values);
+        RequireIncremental(snapshotSource.Contains("public static ulong BinaryHash<T>") &&
+            snapshotSource.Contains("ulong HashBinary0(") && !snapshotSource.Contains("ulong HashBinary1(") &&
+            !snapshotSource.Contains("RootWrite(") && !snapshotSource.Contains("RootRead("),
+            "Repeated calls must share a snapshot and retain no serialization bodies.");
         const string referencesOnly = """
             using S = LuminPack.LuminPackSerializer;
             public static class Consumer
             {
                 public static void Main() { }
-                public const string Name = nameof(S.BinaryEquals);
-                public static bool Check<T>(byte[] a, byte[] b) => S.BinaryEquals<T>(a, b);
+                public const string Name = nameof(S.BinaryHash);
+                public static ulong Check<T>(byte[] data) => S.BinaryHash<T>(data);
             }
             """;
         CheckRun(original.ReplaceSyntaxTree(callTree, CSharpSyntaxTree.ParseText(referencesOnly, parse, "Calls.cs")),
-            "name and open comparison");
+            "name and open snapshot");
         string openSource = string.Join("\n", Sources(retained).Values);
-        RequireIncremental(openSource.Contains("public static bool BinaryEquals<T>") && !openSource.Contains("TryBinaryEquals") &&
-            !openSource.Contains("CompareBinary") && !openSource.Contains("BinaryFields"),
+        RequireIncremental(openSource.Contains("public static ulong BinaryHash<T>") && !openSource.Contains("TryBinaryHash") &&
+            !openSource.Contains("HashBinary") && !openSource.Contains("BinaryFields"),
             "An open reference needs only the public declaration.");
         const string methodGroup = """
             using S = LuminPack.LuminPackSerializer;
             public static class Consumer
             {
                 public static void Main() { }
-                public delegate bool Match(System.ReadOnlySpan<byte> a, System.ReadOnlySpan<byte> b);
-                public static Match Get() => S.BinaryEquals<Snapshot>;
+                public delegate ulong Hash(System.ReadOnlySpan<byte> record);
+                public static Hash Get() => S.BinaryHash<Snapshot>;
             }
             """;
         CheckRun(original.ReplaceSyntaxTree(callTree, CSharpSyntaxTree.ParseText(methodGroup, parse, "Calls.cs")),
-            "closed comparison method group");
+            "closed snapshot method group");
         string delegateSource = string.Join("\n", Sources(retained).Values);
-        RequireIncremental(delegateSource.Contains("TryBinaryEquals") && delegateSource.Contains("bool CompareBinary0("),
-            "A closed method group needs its non-intercepted comparison.");
+        RequireIncremental(delegateSource.Contains("TryBinaryHash") && delegateSource.Contains("ulong HashBinary0("),
+            "A closed method group needs its non-intercepted snapshot.");
         const string graph = """
             using LuminPack.Attribute;
             using LuminPack.Option;
@@ -160,27 +160,27 @@ internal static partial class Program
             }
             """;
         var graphModel = unused.AddSyntaxTrees(CSharpSyntaxTree.ParseText(graph, parse, "Graph.cs"));
-        var graphCalls = comparisonOnly.Replace("BinaryEquals<Item>", "BinaryEquals<GraphNode>");
+        var graphCalls = snapshotOnly.Replace("BinaryHash<Item>", "BinaryHash<GraphNode>");
         CheckRun(graphModel.ReplaceSyntaxTree(graphModel.SyntaxTrees.Single(tree => tree.FilePath == "Calls.cs"),
-            CSharpSyntaxTree.ParseText(graphCalls, parse, "Calls.cs")), "tracked graph comparison only");
+            CSharpSyntaxTree.ParseText(graphCalls, parse, "Calls.cs")), "tracked graph snapshot only");
         string graphSource = string.Join("\n", Sources(retained).Values);
         RequireIncremental(graphSource.Contains("cursor.Reference(") && graphSource.Contains("cursor.Version(") &&
-            graphSource.Contains("cursor.Compressed(") && !graphSource.Contains("bool CompareBinary1(") &&
+            graphSource.Contains("cursor.Compressed(") && !graphSource.Contains("ulong HashBinary1(") &&
             !graphSource.Contains("RootRead(") && !graphSource.Contains("RootWrite("),
-            "A recursive comparison must reuse its body and retain no serialization operations.");
-        CheckRun(graphModel, "removed tracked graph comparison");
-        NoComparison();
+            "A recursive snapshot must reuse its body and retain no serialization operations.");
+        CheckRun(graphModel, "removed tracked graph snapshot");
+        NoSnapshot();
         CheckRun(original, "restored input");
         VerifyFormatterDependencies(original, modelTree, models, parse);
         Console.WriteLine("Next incremental contracts: 22 retained/fresh compilations and formatter dependency checks passed.");
         return 0;
 
-        void NoComparison()
+        void NoSnapshot()
         {
             foreach (var source in Sources(retained))
-                RequireIncremental(!source.Key.Contains("BinaryEquals") && !source.Value.Contains("BinaryEquals") &&
-                    !source.Value.Contains("CompareBinary") && !source.Value.Contains("BinaryFields") &&
-                    !source.Value.Contains("LuminBinaryComparison"), "Unused comparison code in " + source.Key);
+                RequireIncremental(!source.Key.Contains("BinaryHash") && !source.Value.Contains("BinaryHash") &&
+                    !source.Value.Contains("HashBinary") && !source.Value.Contains("BinaryFields") &&
+                    !source.Value.Contains("LuminBinaryHash"), "Unused snapshot code in " + source.Key);
         }
 
         void CheckRun(CSharpCompilation input, string scenario)

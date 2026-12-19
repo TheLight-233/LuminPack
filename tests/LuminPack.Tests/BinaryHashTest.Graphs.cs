@@ -7,7 +7,7 @@ using Xunit;
 
 namespace LuminPackUnitTest;
 
-public partial class BinaryEqualsTest
+public partial class BinaryHashTest
 {
 #if NET11_0_OR_GREATER
     /// <summary>Compiler unions use an ordinal, including zero for their first non-null case.</summary>
@@ -18,15 +18,17 @@ public partial class BinaryEqualsTest
         byte[] data = LuminPackSerializer.Serialize(value);
         byte[] copy = data.ToArray();
         copy[2] ^= 1;
-        Assert.True(LuminPackSerializer.BinaryEquals<BinaryCompilerChoice>(data, copy));
+        Assert.Equal(LuminPackSerializer.BinaryHash<BinaryCompilerChoice>(data),
+            LuminPackSerializer.BinaryHash<BinaryCompilerChoice>(copy));
         copy[5] ^= 1;
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryCompilerChoice>(data, copy));
-        Assert.True(LuminPackSerializer.BinaryEquals<BinaryCompilerChoice>([255], [255]));
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryCompilerChoice>([250, 0, 0], [250, 0, 0]));
+        Assert.NotEqual(LuminPackSerializer.BinaryHash<BinaryCompilerChoice>(data),
+            LuminPackSerializer.BinaryHash<BinaryCompilerChoice>(copy));
+        Assert.Equal(0x95634172A60B7544UL, LuminPackSerializer.BinaryHash<BinaryCompilerChoice>([255]));
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.BinaryHash<BinaryCompilerChoice>([250, 0, 0]));
     }
 #endif
 
-    /// <summary>Compares the actual Next name hash and the headerless body of the selected class.</summary>
+    /// <summary>Hashes the actual Next case tag and the headerless body of the selected class.</summary>
     [Fact]
     public void UnionCasesShareFieldsButKeepTheirIdentity()
     {
@@ -34,23 +36,23 @@ public partial class BinaryEqualsTest
         byte[] first = LuminPackSerializer.Serialize(choice);
         byte[] second = first.ToArray();
         second[5] ^= 1;
-        Assert.True(LuminPackSerializer.BinaryEquals<BinaryChoice>(first, second));
+        Assert.Equal(LuminPackSerializer.BinaryHash<BinaryChoice>(first), LuminPackSerializer.BinaryHash<BinaryChoice>(second));
         second[8] ^= 1;
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryChoice>(first, second));
+        Assert.NotEqual(LuminPackSerializer.BinaryHash<BinaryChoice>(first), LuminPackSerializer.BinaryHash<BinaryChoice>(second));
         BinaryChoice other = new BinaryChoiceB { Data = ((BinaryChoiceA)choice).Data };
         byte[] different = LuminPackSerializer.Serialize(other);
         Assert.True(first.AsSpan(4).SequenceEqual(different.AsSpan(4)));
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryChoice>(first, different));
+        Assert.NotEqual(LuminPackSerializer.BinaryHash<BinaryChoice>(first), LuminPackSerializer.BinaryHash<BinaryChoice>(different));
         byte[] array = LuminPackSerializer.Serialize(new BinaryChoice?[] { choice, null, other });
-        Assert.True(LuminPackSerializer.BinaryEquals<BinaryChoice[]>(array, array));
-        Assert.True(LuminPackSerializer.BinaryEquals<BinaryChoice>(new byte[4], new byte[4]));
+        _ = LuminPackSerializer.BinaryHash<BinaryChoice[]>(array);
+        Assert.Equal(0x3AEFA6FD5CF2DEB4UL, LuminPackSerializer.BinaryHash<BinaryChoice>(new byte[4]));
         second.AsSpan(0, 4).Fill(0xff);
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryChoice>(second, second));
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.BinaryHash<BinaryChoice>(second));
         for (int i = 0; i < first.Length; i++)
-            Assert.False(LuminPackSerializer.BinaryEquals<BinaryChoice>(first.AsSpan(0, i), first.AsSpan(0, i)));
+            Assert.Throws<InvalidDataException>(() => LuminPackSerializer.BinaryHash<BinaryChoice>(first.AsSpan(0, i)));
     }
 
-    /// <summary>A recursive element re-enters the same comparison and leaves the parent cursor at its next member.</summary>
+    /// <summary>A recursive element re-enters the same hash method and leaves the parent cursor at its next member.</summary>
     [Fact]
     public void RecursiveBranchesResumeAtParentFields()
     {
@@ -63,10 +65,10 @@ public partial class BinaryEqualsTest
         Assert.True(number > 32);
         second[number - 1] ^= 1;
         second[^1] ^= 1;
-        Assert.True(LuminPackSerializer.BinaryEquals<BinaryBranch>(first, second));
+        Assert.Equal(LuminPackSerializer.BinaryHash<BinaryBranch>(first), LuminPackSerializer.BinaryHash<BinaryBranch>(second));
         second[number] ^= 1;
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryBranch>(first, second));
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryBranch>(first[..^1], first[..^1]));
+        Assert.NotEqual(LuminPackSerializer.BinaryHash<BinaryBranch>(first), LuminPackSerializer.BinaryHash<BinaryBranch>(second));
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.BinaryHash<BinaryBranch>(first[..^1]));
     }
 
     /// <summary>Checks the enclosing id, the repeated positional count and multi-byte reference identifiers.</summary>
@@ -77,18 +79,18 @@ public partial class BinaryEqualsTest
         nodes[128].Next = nodes[128];
         nodes[130] = nodes[128];
         byte[] first = LuminPackSerializer.Serialize(nodes);
-        Assert.True(LuminPackSerializer.BinaryEquals<BinaryLink[]>(first, first));
+        _ = LuminPackSerializer.BinaryHash<BinaryLink[]>(first);
         byte[] copy = first.ToArray();
         copy[^2] ^= 1;
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryLink[]>(first, copy));
+        Assert.NotEqual(LuminPackSerializer.BinaryHash<BinaryLink[]>(first), LuminPackSerializer.BinaryHash<BinaryLink[]>(copy));
         copy[^1] = 1;
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryLink[]>(copy, copy));
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.BinaryHash<BinaryLink[]>(copy));
         byte[] alias = LuminPackSerializer.Serialize(new[] { nodes[0], nodes[0] });
         byte[] distinct = LuminPackSerializer.Serialize(new[] { nodes[0], new BinaryLink() });
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryLink[]>(alias, distinct));
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryLink>([250, 0], [250, 0]));
+        Assert.NotEqual(LuminPackSerializer.BinaryHash<BinaryLink[]>(alias), LuminPackSerializer.BinaryHash<BinaryLink[]>(distinct));
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.BinaryHash<BinaryLink>([250, 0]));
         distinct[5] = 1;
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryLink[]>(distinct, distinct));
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.BinaryHash<BinaryLink[]>(distinct));
     }
 
     /// <summary>Verifies registration before a cycle, short tables, null markers and field boundaries.</summary>
@@ -102,16 +104,16 @@ public partial class BinaryEqualsTest
         int number = second.AsSpan().IndexOf(BitConverter.GetBytes(0x12345678));
         Assert.True(number > 0);
         second[number - 1] ^= 1;
-        Assert.True(LuminPackSerializer.BinaryEquals<BinaryTracked[]>(first, second));
+        Assert.Equal(LuminPackSerializer.BinaryHash<BinaryTracked[]>(first), LuminPackSerializer.BinaryHash<BinaryTracked[]>(second));
         second[number] ^= 1;
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryTracked[]>(first, second));
+        Assert.NotEqual(LuminPackSerializer.BinaryHash<BinaryTracked[]>(first), LuminPackSerializer.BinaryHash<BinaryTracked[]>(second));
         int shortHeader = second.AsSpan().IndexOf(new byte[] { 251, 0x52, 0 });
         Assert.True(shortHeader > number);
         second[shortHeader + 2] = 1;
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryTracked[]>(second, second));
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.BinaryHash<BinaryTracked[]>(second));
         first[^1] = 9;
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryTracked[]>(first, first));
-        Assert.True(LuminPackSerializer.BinaryEquals<BinaryTracked>([255], [255]));
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.BinaryHash<BinaryTracked[]>(first));
+        Assert.Equal(0x95634172A60B7544UL, LuminPackSerializer.BinaryHash<BinaryTracked>([255]));
     }
 
     /// <summary>An older sender's common table can reorder and omit members, with short ordinals scoped per field.</summary>
@@ -122,23 +124,23 @@ public partial class BinaryEqualsTest
         byte[] first = LuminPackSerializer.Serialize(new[] { old, old });
         byte[] copy = first.ToArray();
         copy[4 + 11 + 16 + 1] ^= 1;
-        Assert.True(LuminPackSerializer.BinaryEquals<BinaryCurrent[]>(first, copy));
+        Assert.Equal(LuminPackSerializer.BinaryHash<BinaryCurrent[]>(first), LuminPackSerializer.BinaryHash<BinaryCurrent[]>(copy));
         copy[^1] ^= 1;
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryCurrent[]>(first, copy));
+        Assert.NotEqual(LuminPackSerializer.BinaryHash<BinaryCurrent[]>(first), LuminPackSerializer.BinaryHash<BinaryCurrent[]>(copy));
         var group = new BinaryGroup { First = [old, old], Second = [old, old] };
         byte[] data = LuminPackSerializer.Serialize(group);
-        Assert.True(LuminPackSerializer.BinaryEquals<BinaryGroup>(data, data));
+        _ = LuminPackSerializer.BinaryHash<BinaryGroup>(data);
         int last = data.AsSpan().LastIndexOf(new byte[] { 251, 0x52, 1 });
         Assert.True(last > 0);
         data[last + 2] = 2;
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryGroup>(data, data));
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.BinaryHash<BinaryGroup>(data));
         foreach (int offset in new[] { 4, 5, 6, 7, 15, 22 })
         {
             first[offset] ^= 1;
-            Assert.False(LuminPackSerializer.BinaryEquals<BinaryCurrent[]>(first, first));
+            Assert.Throws<InvalidDataException>(() => LuminPackSerializer.BinaryHash<BinaryCurrent[]>(first));
             first[offset] ^= 1;
         }
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryEarlier>([251, 0x52, 0], [251, 0x52, 0]));
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.BinaryHash<BinaryEarlier>([251, 0x52, 0]));
     }
 
     /// <summary>Different lengths of a versioned tagged block must not shift the following nullable or tail field.</summary>
@@ -151,25 +153,27 @@ public partial class BinaryEqualsTest
         int tail = header + sizeof(int) + BitConverter.ToInt32(local, header);
         byte[] block = Convert.FromHexString("010000000201EEEEEE0200000000000000");
         byte[] narrow = [.. local.AsSpan(0, header), .. BitConverter.GetBytes(block.Length), .. block, .. local.AsSpan(tail)];
-        Assert.True(LuminPackSerializer.BinaryEquals<BinaryBatch>(local, narrow));
-        Assert.True(LuminPackSerializer.BinaryEquals<BinaryBatch>(narrow, local));
+        ulong snapshot = LuminPackSerializer.BinaryHash<BinaryBatch>(local);
+        Assert.Equal(snapshot, LuminPackSerializer.BinaryHash<BinaryBatch>(narrow));
+        narrow.AsSpan(narrow.Length - 16, 12).Fill(0xAB);
+        Assert.Equal(snapshot, LuminPackSerializer.BinaryHash<BinaryBatch>(narrow));
         narrow[^1] ^= 1;
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryBatch>(local, narrow));
+        Assert.NotEqual(snapshot, LuminPackSerializer.BinaryHash<BinaryBatch>(narrow));
         narrow[header]++;
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryBatch>(narrow, narrow));
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.BinaryHash<BinaryBatch>(narrow));
         value.Optional = new BinaryPadded { Number = 74 };
         byte[] present = LuminPackSerializer.Serialize(value);
         byte[] copy = present.ToArray();
         copy[^5] ^= 1;
-        Assert.True(LuminPackSerializer.BinaryEquals<BinaryBatch>(present, copy));
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryBatch>(present, local));
+        Assert.Equal(LuminPackSerializer.BinaryHash<BinaryBatch>(present), LuminPackSerializer.BinaryHash<BinaryBatch>(copy));
+        Assert.NotEqual(LuminPackSerializer.BinaryHash<BinaryBatch>(present), LuminPackSerializer.BinaryHash<BinaryBatch>(local));
         for (int i = 0; i < local.Length; i++)
-            Assert.False(LuminPackSerializer.BinaryEquals<BinaryBatch>(local.AsSpan(0, i), local.AsSpan(0, i)));
+            Assert.Throws<InvalidDataException>(() => LuminPackSerializer.BinaryHash<BinaryBatch>(local.AsSpan(0, i)));
     }
 
     /// <summary>Distinct compressed frames can decode to equal fields with different gaps.</summary>
     [Fact]
-    public void CompressedBlocksCompareDecodedFieldsAndPreserveTheTail()
+    public void CompressedBlocksHashDecodedFieldsAndPreserveTheTail()
     {
         var items = new BinaryPadded[64];
         var value = new BinaryCompressed { Items = items, List = items.ToList(), Codes = [1, 2, 3], Rows = [[1, 2], []], Tail = 9 };
@@ -180,26 +184,28 @@ public partial class BinaryEqualsTest
         value.List = items.ToList();
         byte[] second = LuminPackSerializer.Serialize(value);
         Assert.NotEqual(first.Length, second.Length);
-        Assert.True(LuminPackSerializer.BinaryEquals<BinaryCompressed>(first, second));
-        Assert.True(LuminPackSerializer.BinaryEquals<BinaryCompressed>(second, first));
+        Assert.Equal(LuminPackSerializer.BinaryHash<BinaryCompressed>(first), LuminPackSerializer.BinaryHash<BinaryCompressed>(second));
         second[^1] ^= 1;
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryCompressed>(first, second));
+        Assert.NotEqual(LuminPackSerializer.BinaryHash<BinaryCompressed>(first), LuminPackSerializer.BinaryHash<BinaryCompressed>(second));
         value.Rows[0][1]++;
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryCompressed>(first, LuminPackSerializer.Serialize(value)));
+        Assert.NotEqual(LuminPackSerializer.BinaryHash<BinaryCompressed>(first),
+            LuminPackSerializer.BinaryHash<BinaryCompressed>(LuminPackSerializer.Serialize(value)));
         value.Rows[0][1]--;
         value.List[0] = new BinaryPadded { Number = 1 };
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryCompressed>(first, LuminPackSerializer.Serialize(value)));
+        Assert.NotEqual(LuminPackSerializer.BinaryHash<BinaryCompressed>(first),
+            LuminPackSerializer.BinaryHash<BinaryCompressed>(LuminPackSerializer.Serialize(value)));
         foreach (int offset in new[] { 1, 5, 9, 13, 17 })
         {
             first[offset] ^= 0xff;
-            Assert.False(LuminPackSerializer.BinaryEquals<BinaryCompressed>(first, first));
+            Assert.Throws<InvalidDataException>(() => LuminPackSerializer.BinaryHash<BinaryCompressed>(first));
             first[offset] ^= 0xff;
         }
         for (int i = 0; i < first.Length; i++)
-            Assert.False(LuminPackSerializer.BinaryEquals<BinaryCompressed>(first.AsSpan(0, i), first.AsSpan(0, i)));
+            Assert.Throws<InvalidDataException>(() => LuminPackSerializer.BinaryHash<BinaryCompressed>(first.AsSpan(0, i)));
         var empty = LuminPackSerializer.Serialize(new BinaryCompressed { Items = [], List = [] });
-        Assert.True(LuminPackSerializer.BinaryEquals<BinaryCompressed>(empty, empty));
-        Assert.False(LuminPackSerializer.BinaryEquals<BinaryCompressed>(empty, LuminPackSerializer.Serialize(new BinaryCompressed())));
+        _ = LuminPackSerializer.BinaryHash<BinaryCompressed>(empty);
+        Assert.NotEqual(LuminPackSerializer.BinaryHash<BinaryCompressed>(empty),
+            LuminPackSerializer.BinaryHash<BinaryCompressed>(LuminPackSerializer.Serialize(new BinaryCompressed())));
     }
 }
 

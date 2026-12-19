@@ -15,7 +15,7 @@ int    Deserialize(ReadOnlySpan<byte> buffer, ref T value);        // returns by
 int    Deserialize(ReadOnlySequence<byte> buffer, ref T value);
 int    Deserialize(LuminBufferWriter bufferWriter, ref T value);
 T      Deserialize<T>(ReadOnlySpan<byte> buffer);                  // also ReadOnlySequence, LuminBufferWriter
-bool   BinaryEquals<T>(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right);
+ulong  BinaryHash<T>(ReadOnlySpan<byte> record);
 
 // JSON
 string SerializeJson(T value);
@@ -34,9 +34,9 @@ byte[] bytes = LuminPackSerializer.Serialize<Message, LuminPackUtf8LengthOptions
 int consumed = LuminPackSerializer.Deserialize<Message, LuminPackUtf8LengthOptions>(bytes, ref message);
 ```
 
-With Next, call `BinaryEquals<T>` directly with the exact closed type of two complete binary records. Next emits comparison code only when referenced. Pass the entire root, for example `Dictionary<string, Sample[]>`, and use the same declared profile for both records. Supported fixed layouts, strings, classes and structs, nullable values, tuples and collections compare encoded field bits in order, skipping padding and matching tagged fields across known layouts. Dictionary and set order matters.
+With Next, use `ulong previous = LuminPackSerializer.BinaryHash<Dictionary<string, Sample[]>>(record);` for a [snapshot hash](../../../docs/options.md#binary-hash). Use a direct call with the exact closed root and one complete record. Keep the hash and reuse the buffer. Compare only hashes of the same declared type and binary profile. A changed hash proves the records differ. Matching hashes can collide.
 
-Generated Union cases, recursive objects, tracked references and compressed members participate in the comparison. Back references must identify the same earlier objects. A compressed array or list uses pooled buffers to compare decoded fields. Decompress a whole-record envelope first. Revision 4 and 5 records must agree on their tables and ordinals. A receiving model can compare two records from the same older schema if it recognizes every incoming field. Unknown cases or fields and invalid framing return `false`. Open generic calls and custom formatters lack generated comparison code and throw `NotSupportedException`. See [binary equality](../../../docs/options.md#binary-equality).
+Next hashes stored field bits in order, skipping padding and normalizing known tagged layouts. Strings, entry order, generated Union cases, reference IDs, version descriptors and decoded compressed fields participate. Under Tagged and Packed, `DateTimeOffset` includes UTC ticks and the offset in minutes. Decompress a whole-record envelope first. Invalid framing, unknown fields or cases and trailing bytes throw `InvalidDataException`. Open generic calls, custom formatters and unproven layouts throw `NotSupportedException`.
 
 Intercepted calls and legacy concrete overloads call the type's generated code directly. With Next, generic fallback uses explicit registrations first, then automatically registered built-in, Custom and emitted closed-type operations. First use of the facade initializes registration. The original generator uses explicit and Custom registrations for generic fallback. Generation automatically retains declared model graphs and used convenience families. With both compiler and IL integration disabled, explicit generic payload calls use registered fallback; use concrete `Deserialize(bytes, ref value)` for direct roots. See [static interception](../../../docs/generation-modes.md#static-interception) for wrapper and compiler boundaries.
 

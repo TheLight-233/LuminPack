@@ -58,20 +58,20 @@ internal static partial class NextPipeline
             .WithTrackingName("LuminPack.Next.DerivedPayloadModels")
             .Collect().WithComparer(FactArrayComparer<ModeledPayload>.Instance);
         var facts = context.CompilationProvider.Select(static (compilation, _) => new ProjectFacts(compilation));
-        var comparisons = context.SyntaxProvider.CreateSyntaxProvider(
-                static (node, _) => node is SimpleNameSyntax { Identifier.ValueText: "BinaryEquals" } && ConsumerTree(node.SyntaxTree),
+        var snapshots = context.SyntaxProvider.CreateSyntaxProvider(
+                static (node, _) => node is SimpleNameSyntax { Identifier.ValueText: "BinaryHash" } && ConsumerTree(node.SyntaxTree),
                 static (syntax, _) => (SimpleNameSyntax)syntax.Node)
             .Collect().Combine(context.CompilationProvider)
-            .Select(static (input, token) => SerializerCallAnalysis.AnalyzeComparisons(input.Right, input.Left, token))
+            .Select(static (input, token) => SerializerCallAnalysis.AnalyzeSnapshots(input.Right, input.Left, token))
             .WithComparer(FactArrayComparer<CallFact>.Instance);
-        context.RegisterSourceOutput(comparisons.Select(static (items, _) => ComparisonSource(items)),
-            static (production, source) => PublishComparison(production, source));
+        context.RegisterSourceOutput(snapshots.Select(static (items, _) => SnapshotSource(items)),
+            static (production, source) => PublishSnapshot(production, source));
         var calls = context.SyntaxProvider.CreateSyntaxProvider(
             static (node, _) => SerializerCallAnalysis.IsCandidate(node) && ConsumerTree(node.SyntaxTree),
             static (syntax, _) => (InvocationExpressionSyntax)syntax.Node)
             .Collect().Combine(context.CompilationProvider)
             .Select(static (input, token) => SerializerCallAnalysis.Analyze(input.Right, input.Left, token))
-            .Combine(comparisons).Select(static (pair, _) => pair.Right.IsEmpty ? pair.Left : pair.Left.AddRange(pair.Right))
+            .Combine(snapshots).Select(static (pair, _) => pair.Right.IsEmpty ? pair.Left : pair.Left.AddRange(pair.Right))
             .WithComparer(FactArrayComparer<CallFact>.Instance)
             .WithTrackingName("LuminPack.Next.CollectedCalls");
         context.RegisterSourceOutput(calls.Select(static (items, _) => UsesElement(items)),
@@ -121,17 +121,17 @@ internal static partial class NextPipeline
     }
 #endif
 
-    /// <summary>Selects the comparison facade required by the bound calls.</summary>
-    /// <param name="items">Comparison usages in the consumer.</param>
+    /// <summary>Selects the snapshot facade required by the bound calls.</summary>
+    /// <param name="items">Snapshot usages in the consumer.</param>
     /// <returns>The declaration text, or null when there are no uses.</returns>
-    private static string? ComparisonSource(ImmutableArray<CallFact> items)
+    private static string? SnapshotSource(ImmutableArray<CallFact> items)
     {
         if (items.IsEmpty)
             return null;
         foreach (var fact in items)
-            if (fact.Comparison is { Location.Length: 0 })
-                return SerializerFacadeSource.ComparisonWithFallback;
-        return SerializerFacadeSource.Comparison;
+            if (fact.Snapshot is { Location.Length: 0 })
+                return SerializerFacadeSource.SnapshotWithFallback;
+        return SerializerFacadeSource.Snapshot;
     }
 
     /// <summary>Detects use of the consumer-owned extension independently of the payload's binding mode.</summary>
@@ -154,13 +154,13 @@ internal static partial class NextPipeline
             production.AddSource(PublicationHint(GenerationKind.Json, "LuminPackGen.JsonElement.g.cs"), JsonElementFacadeSource.Source);
     }
 
-    /// <summary>Publishes the optional comparison facade.</summary>
+    /// <summary>Publishes the optional snapshot facade.</summary>
     /// <param name="production">The current source output.</param>
     /// <param name="source">The selected declaration text.</param>
-    private static void PublishComparison(SourceProductionContext production, string? source)
+    private static void PublishSnapshot(SourceProductionContext production, string? source)
     {
         if (source != null)
-            production.AddSource(PublicationHint(GenerationKind.Binary, "LuminPackGen.BinaryEquals.g.cs"),
+            production.AddSource(PublicationHint(GenerationKind.Binary, "LuminPackGen.BinaryHash.g.cs"),
                 SerializerDocumentation.Facade(source, typeSummary: false));
     }
 
@@ -215,7 +215,7 @@ internal static partial class NextPipeline
 
     /// <summary>Combines declaration and call facts into one compiler-independent publication request.</summary>
     /// <param name="payloads">Local, derived and imported payloads.</param>
-    /// <param name="calls">Bound serializer calls and comparisons.</param>
+    /// <param name="calls">Bound serializer calls and snapshots.</param>
     /// <param name="project">Assembly options, policies and diagnostics.</param>
     /// <param name="usage">Operations retained by indirect usages.</param>
     /// <param name="report">Whether to keep each retention reason for output accounting.</param>
@@ -224,14 +224,14 @@ internal static partial class NextPipeline
         ProjectFacts project, GeneratedOperations usage, bool report)
     {
         var bound = ImmutableArray.CreateBuilder<SerializerCallModel>();
-        ImmutableArray<BinaryComparison>.Builder? comparisons = null;
+        ImmutableArray<BinarySnapshot>.Builder? snapshots = null;
         var diagnostics = new List<DiagnosticInfo>(project.Diagnostics);
         HashSet<DiagnosticInfo>? callDiagnostics = null;
         GeneratedOperations fallback = GeneratedOperations.None;
         foreach (CallFact call in calls)
         {
-            if (call.Comparison != null)
-                (comparisons ??= ImmutableArray.CreateBuilder<BinaryComparison>()).Add(call.Comparison);
+            if (call.Snapshot != null)
+                (snapshots ??= ImmutableArray.CreateBuilder<BinarySnapshot>()).Add(call.Snapshot);
             fallback |= call.Whole;
             if (call.Call != null)
             {
@@ -249,7 +249,7 @@ internal static partial class NextPipeline
             fixedOperations |= usage | fallback;
             usage = fallback = GeneratedOperations.None;
         }
-        return new PublicationRequest(payloads, bound.ToImmutable(), comparisons?.ToImmutable() ?? ImmutableArray<BinaryComparison>.Empty,
+        return new PublicationRequest(payloads, bound.ToImmutable(), snapshots?.ToImmutable() ?? ImmutableArray<BinarySnapshot>.Empty,
             project.Options, project.Policy, diagnostics.ToArray(), fixedOperations, usage, fallback);
     }
 

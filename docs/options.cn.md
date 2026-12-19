@@ -194,10 +194,10 @@ public partial struct Packet
 - 这几种模式都不做字节序转换；LuminPack 要求小端。JSON 成员不受影响。
 - 带 padding 的原始结构体可能带出残留的 padding 字节。对外协议请使用 `Packed` 或按字段建模。
 
-<a id="binary-equality"></a>
-### 比较含有 padding 的二进制记录
+<a id="binary-hash"></a>
+### 跳过结构体填充的快照哈希
 
-两份快照可能字段相同，padding 却不同。如果保留了两次序列化的结果，可以把**序列化时的类型**传给 `LuminPackSerializer.BinaryEquals<T>`。生成的比较代码直接读取两份记录中相应的字段字节，既不修改输入，也不改变写入过程。
+LuminPack 复制结构体时可能保留未清零的填充字节，导致相同字段产生不同的原始字节。`LuminPackSerializer.BinaryHash<T>(record)` 读取一份完整的二进制记录并返回 `ulong`。两次快照之间只需保存这 8 个字节，调用结束后即可释放或复用输入缓冲区。
 
 ```csharp
 [LuminPackable]
@@ -206,36 +206,34 @@ public partial struct Sample
     public byte Kind;
     public int Count;
 }
-
-// 在业务代码中，before 和 after 是两份 Sample[] 快照。
-byte[] first = LuminPackSerializer.Serialize(before);
-byte[] second = LuminPackSerializer.Serialize(after);
-bool unchanged = LuminPackSerializer.BinaryEquals<Sample[]>(first, second);
 ```
-
-直接调用时，指定序列化使用的完整闭合类型，并传入两份按同一声明配置写出的、未经压缩的完整记录。Next 会[按需生成比较代码](generation-modes.cn.md#操作选择)。例如，比较按名称分组的采样数据时，传入整个字典类型，生成器才能定位每个字符串键和每个数组中的字段。
 
 ```csharp
-bool SameBatches(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right) =>
-    LuminPackSerializer.BinaryEquals<Dictionary<string, Sample[]>>(left, right);
+static ulong Snapshot(ReadOnlySpan<byte> record) =>
+    LuminPackSerializer.BinaryHash<Sample[]>(record);
+
+ulong previous = Snapshot(LuminPackSerializer.Serialize(before));
+// 此处可以释放或复用第一份记录的缓冲区。
+ulong current = Snapshot(LuminPackSerializer.Serialize(after));
+bool changed = current != previous;
 ```
 
-| 支持的类型 | 相等条件 |
+请传入**序列化时的完整闭合根类型**。例如，字典的值是数组时，调用 `BinaryHash<Dictionary<string, Sample[]>>(record)`。Next [按需生成遍历代码](generation-modes.cn.md#操作选择)，计算过程不会修改输入或改变线格式。
+
+哈希采用种子为零的 XXH64，按字段顺序处理有效字节。仅比较相同类型、相同声明配置下的结果。哈希不同可以确定快照发生了变化。**哈希相同仍有碰撞的可能**。此方法适合能接受碰撞风险的变化检测场景，不提供身份认证。
+
+| 类型或契约 | 参与计算的内容 |
 | --- | --- |
-| 可确定布局的定宽非托管值及其可空形式 | 所有字段的位模式相同。`Native` 要求双方本机布局一致。`Tagged` 块可以使用不同的已知布局标签和步幅。`Packed` 按写入顺序比较。 |
-| 字符串、按位置写入的普通类和含引用的结构体 | 字符串的编码字节和各成员按写入顺序相同。UTF-8 和 UTF-16 均支持定长前缀、VarInt 前缀和终止符。 |
-| 数组（含矩形数组和交错数组）、`List<T>`、`ImmutableArray<T>`、`Memory<T>`、`ReadOnlyMemory<T>`、`ArraySegment<T>` 和 `ReadOnlySequence<T>` | 各维长度、元素数量和对应元素相同。`null` 与空集合不同。 |
-| `Dictionary<TKey,TValue>`、`HashSet<T>`、`LinkedList<T>`、`Stack<T>` 和 `Queue<T>` | 按**序列化顺序**逐项相同。队列写入的头尾位置和大小也参与比较。 |
-| `Nullable<T>`、`KeyValuePair<TKey,TValue>`、元组和 `Lazy<T>` | 标记和写入的各个部分相同。 |
-| [生成的 Union](polymorphism.cn.md)，包括 C# `union` 声明 | 两边选择相同的已知分支，且分支数据相同。两个空值也相等。 |
-| 递归对象和[引用跟踪](versioning.cn.md) | 子记录相同，回引用的位置和编号也相同。两次引用同一对象，与分别引用两个字段相同的对象，比较结果不同。 |
-| [版本容错记录](versioning.cn.md#binary-framing) | 两边的字段描述符表、字符串配置和作用域内的表序号一致。比较时分别按两边的字段长度读取。 |
-| [压缩成员](compression.cn.md) | 对支持的 `[LuminPackCompress]` 数组和列表，先借用缓冲区解压，再跳过元素中的 padding。两边压缩后的长度可以不同。 |
+| 定宽值、可空存储与嵌套结构体 | 所有实际存储的字段位，包括原始存储中的私有字段、被忽略的字段、存在标记和浮点零的符号位。跳过填充字节。 |
+| `Tagged`、`Packed` 和 `Native` | 通过已知标签和步长定位字段，标签本身不参与计算。Packed 使用线格式顺序。Native 要求两端主机布局一致，且能确定字段位置。 |
+| Tagged 或 Packed 下的 `DateTimeOffset` | UTC ticks 和带符号的偏移分钟数。同一时刻采用不同偏移量时，字段字节不同。 |
+| 字符串、普通位置记录和含托管字段的结构体 | 按线格式顺序处理对象标记、字符串编码字节和成员。UTF-8 和 UTF-16 均支持长度、VarInt 和终止符三种记录方式。 |
+| 数组、列表、内存视图、序列和集合接口 | 数量、维度和元素。`null` 与空集合有区别。队列写入的元数据也参与计算。 |
+| 字典、有序映射、集合、元组、键值对和 `Lazy<T>` | 按序列化顺序处理标记和组成部分。字典或集合的枚举顺序变化可能改变哈希。 |
+| [生成的 Union](polymorphism.cn.md)、递归对象和[引用跟踪](versioning.cn.md) | 分支标签、成员和回引用 ID。重复引用同一对象与引用两个字段相同的独立对象有区别。 |
+| [版本容错记录](versioning.cn.md#binary-framing) | 完整描述符表、短序号、配置和字段。对随布局变化的字段长度只做校验。 |
+| [压缩成员](compression.cn.md) | 支持的数组和列表块使用池化缓冲区解压。计算数量和解压后的字段，跳过填充及压缩长度。整份记录有压缩外层时，先解压再调用。 |
 
-例如，`Node` 启用引用跟踪后，`BinaryEquals<Node[]>(left, right)` 可以比较带环的对象图。遇到递归成员时会复用已经生成的比较方法。生成器向下展开新成员和容器类型时仍有八层限制，运行时递归会检查剩余栈空间。
+Next 支持带环对象图并复用递归方法。生成器向下展开新成员和容器类型时有八层限制，运行时递归会检查剩余栈空间。对于修订版 4 和 5 的旧架构记录，只要所有传入字段都能映射到已知成员（包括旧名称），就能计算哈希。架构变化可能使字段值相同的记录产生不同的哈希。
 
-支持修订版 4 的完整字段表和修订版 5 的简写记录。用新模型比较同一旧版本写出的两份记录时，所有传入字段都必须能映射到已知成员，映射时会考虑曾用名。两边字段表不同、成员未知、表序号无效、修订版 1 记录或运行时注册的 Union 分支，都会返回 `false`。开放泛型调用、自定义格式化器和无法确定的布局缺少生成的比较实现，调用时会抛出 `NotSupportedException`。如果压缩了整份记录，调用前需要先解压。
-
-原始复制带入的私有字段、被忽略的字段、可空类型的存储字段，以及浮点数零的符号位都参与比较。比较过程不会调用用户定义的相等方法。记录截断、尾部多出字节、元素数量不一致或布局标签无效时返回 `false`。此 API 不校验字段取值是否合法，也不解码文本。
-
-如果业务只保留哈希值，直接对原始结果做哈希仍可能包含 padding。设计新格式时，可以为参与哈希的数据统一选择受支持的 `Packed` 契约。修改已有布局可能改变持久化字节。
+记录截断、尾随字节、数量不一致、未知布局标签、未知字段或 Union 分支、无效序号以及修订版 1 的记录会抛出 `InvalidDataException`。遍历时检查帧结构，不解码文本或验证字段取值范围。开放泛型调用、自定义格式化器以及无法确定布局的契约会抛出 `NotSupportedException`。

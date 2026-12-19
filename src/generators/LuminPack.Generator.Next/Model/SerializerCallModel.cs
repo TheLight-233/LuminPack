@@ -367,7 +367,7 @@ internal sealed class SerializerCallModel : IEquatable<SerializerCallModel>
 }
 
 /// <summary>The bytes used by an individual value or a contiguous collection block.</summary>
-internal enum ComparisonStorage
+internal enum SnapshotStorage
 {
     Packed,
     Native,
@@ -385,12 +385,12 @@ internal enum ComparisonStorage
     Compound
 }
 
-/// <summary>Comparison-only wire facts, shared by equal subtrees regardless of their declaring member.</summary>
-internal sealed class ComparisonShape : IEquatable<ComparisonShape>
+/// <summary>Snapshot-only wire facts, shared by equal subtrees regardless of their declaring member.</summary>
+internal sealed class SnapshotShape : IEquatable<SnapshotShape>
 {
-    internal readonly ComparisonStorage Storage;
+    internal readonly SnapshotStorage Storage;
     internal readonly FormatterStorageModel? Layout;
-    internal readonly ComparisonShape[] Children;
+    internal readonly SnapshotShape[] Children;
     internal readonly StringProfile? Strings;
     internal readonly int Header;
     internal readonly string? Target;
@@ -399,11 +399,6 @@ internal sealed class ComparisonShape : IEquatable<ComparisonShape>
     internal readonly ulong[] Descriptors;
     internal readonly uint[] Aliases;
     internal readonly int VersionProfile;
-
-    /// <summary>The simple complete-block helper, when no nested cursor is necessary.</summary>
-    internal ComparisonShape? DirectBlock => Layout != null ? this :
-        Storage == ComparisonStorage.Sequence && Header == 1 && Children.Length == 1 && Children[0].Layout != null
-            ? Children[0] : null;
 
     /// <summary>Captures a block, a string or an ordered group of child records.</summary>
     /// <param name="storage">Wire operation.</param>
@@ -417,14 +412,14 @@ internal sealed class ComparisonShape : IEquatable<ComparisonShape>
     /// <param name="descriptors">Closed version descriptors in member order.</param>
     /// <param name="aliases">Additional version slot and name-key pairs.</param>
     /// <param name="versionProfile">The expected version header profile, or minus one for positional data.</param>
-    internal ComparisonShape(ComparisonStorage storage, FormatterStorageModel? layout = null, int header = 0,
-        ComparisonShape[]? children = null, StringProfile? strings = null, string? target = null, string? trackedType = null,
+    internal SnapshotShape(SnapshotStorage storage, FormatterStorageModel? layout = null, int header = 0,
+        SnapshotShape[]? children = null, StringProfile? strings = null, string? target = null, string? trackedType = null,
         uint[]? tags = null, ulong[]? descriptors = null, uint[]? aliases = null, int versionProfile = -1)
     {
         Storage = storage;
         Layout = layout;
         Header = header;
-        Children = children ?? Array.Empty<ComparisonShape>();
+        Children = children ?? Array.Empty<SnapshotShape>();
         Strings = strings;
         Target = target;
         TrackedType = trackedType;
@@ -435,31 +430,31 @@ internal sealed class ComparisonShape : IEquatable<ComparisonShape>
     }
 
     /// <inheritdoc/>
-    public bool Equals(ComparisonShape? other) => ReferenceEquals(this, other) || other != null &&
+    public bool Equals(SnapshotShape? other) => ReferenceEquals(this, other) || other != null &&
         Storage == other.Storage && Header == other.Header && Equals(Layout, other.Layout) &&
         Equals(Strings, other.Strings) && Target == other.Target && TrackedType == other.TrackedType &&
         VersionProfile == other.VersionProfile && Tags.SequenceEqual(other.Tags) &&
         Descriptors.SequenceEqual(other.Descriptors) && Aliases.SequenceEqual(other.Aliases) && Children.SequenceEqual(other.Children);
 
     /// <inheritdoc/>
-    public override bool Equals(object? obj) => Equals(obj as ComparisonShape);
+    public override bool Equals(object? obj) => Equals(obj as SnapshotShape);
 
     /// <inheritdoc/>
     public override int GetHashCode() => (int)Storage ^ Header ^ (Layout?.GetHashCode() ?? 0) ^ (Strings?.GetHashCode() ?? 0);
 }
 
-/// <summary>A closed comparison that does not retain either serialization operation.</summary>
-internal sealed class BinaryComparison : IEquatable<BinaryComparison>
+/// <summary>A closed snapshot that does not retain either serialization operation.</summary>
+internal sealed class BinarySnapshot : IEquatable<BinarySnapshot>
 {
     internal readonly string Payload;
-    internal readonly ComparisonShape Shape;
+    internal readonly SnapshotShape Shape;
     internal readonly string Location;
 
-    /// <summary>Captures a comparison and its static call site.</summary>
+    /// <summary>Captures a snapshot and its static call site.</summary>
     /// <param name="payload">The complete serialized type.</param>
     /// <param name="shape">The proven wire operation tree.</param>
     /// <param name="location">The compiler or IL attribute, empty for fallback.</param>
-    internal BinaryComparison(string payload, ComparisonShape shape, string location)
+    internal BinarySnapshot(string payload, SnapshotShape shape, string location)
     {
         Payload = payload;
         Shape = shape;
@@ -467,20 +462,20 @@ internal sealed class BinaryComparison : IEquatable<BinaryComparison>
     }
 
     /// <inheritdoc/>
-    public bool Equals(BinaryComparison? other) => other != null && Payload == other.Payload &&
+    public bool Equals(BinarySnapshot? other) => other != null && Payload == other.Payload &&
         Shape.Equals(other.Shape) && Location == other.Location;
 
     /// <inheritdoc/>
-    public override bool Equals(object? obj) => Equals(obj as BinaryComparison);
+    public override bool Equals(object? obj) => Equals(obj as BinarySnapshot);
 
     /// <inheritdoc/>
     public override int GetHashCode() => Payload.GetHashCode() ^ Location.GetHashCode();
 }
 
-/// <summary>One facade invocation: a closed root, a layout comparison, or operations retained for fallback.</summary>
+/// <summary>One facade invocation: a closed root, a layout snapshot, or operations retained for fallback.</summary>
 internal readonly struct CallFact : IEquatable<CallFact>
 {
-    internal readonly BinaryComparison? Comparison;
+    internal readonly BinarySnapshot? Snapshot;
 
     /// <summary>Whether this call needs the optional JSON element extensions, even for an open payload.</summary>
     internal readonly bool Element;
@@ -494,23 +489,23 @@ internal readonly struct CallFact : IEquatable<CallFact>
     /// <summary>Captures the precise call or the conservative operation selection.</summary>
     /// <param name="call">The bound call, if available.</param>
     /// <param name="whole">The operations every payload retains.</param>
-    /// <param name="comparison">A closed comparison that needs no serialization operations.</param>
+    /// <param name="snapshot">A closed snapshot that needs no serialization operations.</param>
     /// <param name="element">Whether an open call uses the JSON element extension.</param>
-    internal CallFact(SerializerCallModel? call, Rendering.Emitters.GeneratedOperations whole, BinaryComparison? comparison = null,
+    internal CallFact(SerializerCallModel? call, Rendering.Emitters.GeneratedOperations whole, BinarySnapshot? snapshot = null,
         bool element = false)
     {
         Call = call;
         Whole = whole;
-        Comparison = comparison;
+        Snapshot = snapshot;
         Element = element || call?.Api == SerializerApi.DeserializeJsonElement;
     }
 
     /// <inheritdoc/>
-    public bool Equals(CallFact other) => Element == other.Element && Whole == other.Whole && Equals(Call, other.Call) && Equals(Comparison, other.Comparison);
+    public bool Equals(CallFact other) => Element == other.Element && Whole == other.Whole && Equals(Call, other.Call) && Equals(Snapshot, other.Snapshot);
 
     /// <inheritdoc/>
     public override bool Equals(object? obj) => obj is CallFact other && Equals(other);
 
     /// <inheritdoc/>
-    public override int GetHashCode() => (Call?.GetHashCode() ?? 0) ^ (Comparison?.GetHashCode() ?? 0) ^ (int)Whole ^ Element.GetHashCode();
+    public override int GetHashCode() => (Call?.GetHashCode() ?? 0) ^ (Snapshot?.GetHashCode() ?? 0) ^ (int)Whole ^ Element.GetHashCode();
 }

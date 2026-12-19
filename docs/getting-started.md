@@ -81,7 +81,7 @@ For dynamic fields or a partial read, use the [JSON DOM](json-dom.md). With Core
 
 Every entry also has a form with an option profile, for example `Serialize<Person, LuminPackUtf8LengthOptions>(value)`; see [Options](options.md).
 
-To compare two complete binary snapshots while skipping struct padding, use [`BinaryEquals<T>`](options.md#binary-equality). This API requires [Core and Next from source](#from-source) and is unavailable in NuGet RC.4.
+For snapshot change detection, save the 64-bit result of [`BinaryHash<T>(record)`](options.md#binary-hash). It skips struct padding. This API requires [Core and Next from source](#from-source) and is unavailable in NuGet RC.4.
 
 Streams stay owned by the caller and are not closed. Asynchronous reads buffer the complete input; framing consecutive messages is up to your protocol.
 

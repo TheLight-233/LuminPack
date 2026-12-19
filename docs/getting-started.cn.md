@@ -81,7 +81,7 @@ LuminPackSerializer.Deserialize(bytes, ref copy);
 
 每个入口还有一个带选项配置的形式，例如 `Serialize<Person, LuminPackUtf8LengthOptions>(value)`，见[选项](options.cn.md)。
 
-若要比较两份完整的二进制快照并跳过结构体填充，请使用 [`BinaryEquals<T>`](options.cn.md#binary-equality)。该 API 需要[从源码引用](#从源码引用)当前的 Core 和 Next，NuGet RC.4 尚未包含此功能。
+判断快照是否变化时，可保存 [`BinaryHash<T>(record)`](options.cn.md#binary-hash) 返回的 64 位哈希值。计算时会跳过结构体填充。该 API 需要[从源码引用](#从源码引用)当前的 Core 和 Next，NuGet RC.4 尚未包含此功能。
 
 流由调用方持有，不会被关闭。异步读取会缓冲完整输入；连续消息的分帧由你的协议负责。
 

@@ -79,7 +79,7 @@ internal static partial class Program
         tracked.Next = tracked;
         byte[] trackedBytes = LuminPackSerializer.Serialize(tracked);
 #if LUMINPACK_NEXT_WIRE
-        Check(LuminPackSerializer.BinaryEquals<Tracked>(trackedBytes, trackedBytes), "Tracked version comparison failed.");
+        _ = LuminPackSerializer.BinaryHash<Tracked>(trackedBytes);
 #endif
         var trackedCopy = global::LuminPackUnitTest.ConcreteReads.Read<Tracked>(trackedBytes, static (global::System.ReadOnlySpan<byte> concreteReadInput, ref Tracked concreteReadTarget) => LuminPackSerializer.Deserialize(concreteReadInput, ref concreteReadTarget));
         Check(ReferenceEquals(trackedCopy, trackedCopy.Next), "Tracked identity was lost.");
@@ -146,14 +146,16 @@ internal static partial class Program
 #if LUMINPACK_NEXT_WIRE
         byte[] local = LuminPackSerializer.Serialize(converted);
         foreign[6] ^= 0xFF;
-        Check(LuminPackSerializer.BinaryEquals<AotTagged[]>(foreign, local), "Tagged comparison included padding.");
+        ulong snapshot = LuminPackSerializer.BinaryHash<AotTagged[]>(local);
+        Check(LuminPackSerializer.BinaryHash<AotTagged[]>(foreign) == snapshot, "Tagged hash included padding.");
         byte[] nested = [1, 0, 0, 0, .. foreign];
-        Check(LuminPackSerializer.BinaryEquals<AotTagged[][]>(nested, [1, 0, 0, 0, .. local]), "Nested comparison lost its layout.");
+        Check(LuminPackSerializer.BinaryHash<AotTagged[][]>(nested) ==
+            LuminPackSerializer.BinaryHash<AotTagged[][]>([1, 0, 0, 0, .. local]), "Nested hash lost its layout.");
         Choice choice = new Selected { Value = 123 };
         byte[] choiceBytes = LuminPackSerializer.Serialize(choice);
-        Check(LuminPackSerializer.BinaryEquals<Choice>(choiceBytes, choiceBytes), "Union comparison failed.");
+        _ = LuminPackSerializer.BinaryHash<Choice>(choiceBytes);
         foreign[^1] ^= 1;
-        Check(!LuminPackSerializer.BinaryEquals<AotTagged[]>(local, foreign), "Tagged comparison skipped a field byte.");
+        Check(LuminPackSerializer.BinaryHash<AotTagged[]>(foreign) != snapshot, "Tagged hash skipped a field byte.");
 #endif
         AotSizeNode? node = null;
         for (int i = 0; i < 128; i++) node = new AotSizeNode { Value = i, Next = node };

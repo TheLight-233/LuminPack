@@ -15,7 +15,7 @@ The removed `Sizeof` and `CalculateOffset` APIs are not generated. Direct alloca
 
 A console or desktop application, or Unity's `Assembly-CSharp` and `Assembly-CSharp-Editor` without friend access, selects binary write, binary read, JSON write and JSON read independently for each payload. Calling only `Serialize(player)` retains binary write for `Player` and its required member and Union graphs. A JSON call for a separate model does not enable JSON for `Player`. A reference to the LuminPack runtime library does not affect the policy.
 
-[Binary equality](options.md#binary-equality) is selected separately, including in libraries. With no reference to `LuminPackSerializer.BinaryEquals`, Next emits no comparison entry, methods or layout descriptions. A direct `BinaryEquals<Order[]>` call requests only the comparison for that closed record and its members. Repeated calls share the implementation. Comparing a record does not request its readers or writers.
+[Snapshot hashing](options.md#binary-hash) is selected separately, including in libraries. Next emits the entry, methods and layout descriptions only when code references `LuminPackSerializer.BinaryHash`. A direct `BinaryHash<Order[]>(record)` call requests the hash for that closed record and its members. Repeated calls share the implementation. Hashing alone does not request readers or writers.
 
 A library or a compilation with `InternalsVisibleTo` keeps all four for its discovered model graph because its callers can live outside the current compilation. A direct state call keeps its direction conservatively for the discovered graph. Registration, direct calls to generated formatter extensions, or an unresolved serializer expression can keep all four.
 

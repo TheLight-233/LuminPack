@@ -160,15 +160,15 @@ internal static class NextCompatibilityRegression
         [assembly: LuminPackGeneratorOptions(LuminPackRegisterMode.REGISTRATION)]
 
         [LuminPackable]
-        public struct ComparisonOnly { public byte Kind; public int Id; }
+        public struct SnapshotOnly { public byte Kind; public int Id; }
 
         [LuminPackable]
-        public sealed class ComparisonRecord { public string Label; public ComparisonOnly Value; }
+        public sealed class SnapshotRecord { public string Label; public SnapshotOnly Value; }
 
         [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true)]
-        public sealed class ComparisonGraph
+        public sealed class SnapshotGraph
         {
-            public ComparisonGraph Next;
+            public SnapshotGraph Next;
             [LuminPackCompress] public int[] Values;
         }
 
@@ -214,20 +214,20 @@ internal static class NextCompatibilityRegression
                     LuminPackSerializer.SerializeJson(utf8) != data)
                     return false;
 
-                byte[] first = new byte[8];
-                byte[] second = new byte[8];
-                second[1] = 42;
-                if (!LuminPackSerializer.BinaryEquals<ComparisonOnly>(first, second))
+                // Independent XXH64 vectors for the five field bytes and the enclosing record.
+                byte[] storage = new byte[8];
+                storage[1] = 42;
+                ulong snapshot = LuminPackSerializer.BinaryHash<SnapshotOnly>(storage);
+                if (snapshot != 0x00F4F72FB7A8C648UL)
                     return false;
                 byte[] container = new byte[13];
                 container[0] = 2;
                 container[1] = container[2] = container[3] = container[4] = 255;
-                byte[] differentPadding = (byte[])container.Clone();
-                differentPadding[6] = 1;
-                if (!LuminPackSerializer.BinaryEquals<ComparisonRecord>(container, differentPadding))
+                container[6] = 1;
+                if (LuminPackSerializer.BinaryHash<SnapshotRecord>(container) != 0x94E2D7BD73734809UL)
                     return false;
-                second[4] = 1;
-                if (LuminPackSerializer.BinaryEquals<ComparisonOnly>(first, second))
+                storage[4] = 1;
+                if (snapshot == LuminPackSerializer.BinaryHash<SnapshotOnly>(storage))
                     return false;
                 foreach (int[] numbers in new[] { null, Array.Empty<int>(), Enumerable.Range(0, 20000).ToArray() })
                 {
@@ -245,9 +245,8 @@ internal static class NextCompatibilityRegression
                 }
                 byte[] unionBytes = WriteUnion(new KnownCase { Number = 41 });
                 byte[] missing = new byte[] { 255 };
-                if (!LuminPackSerializer.BinaryEquals<UnionRoot>(unionBytes, unionBytes) ||
-                    !LuminPackSerializer.BinaryEquals<ComparisonGraph>(missing, missing))
-                    return false;
+                _ = LuminPackSerializer.BinaryHash<UnionRoot>(unionBytes);
+                _ = LuminPackSerializer.BinaryHash<SnapshotGraph>(missing);
                 const uint knownCaseHash = 0xBBC92100u; // FNV-1a of the canonical name KnownCase.
                 if (BinaryPrimitives.ReadUInt32LittleEndian(unionBytes) != knownCaseHash ||
                     LuminPackSerializer.Deserialize<UnionRoot, LuminPackUtf8VarIntOptions>(unionBytes) is not KnownCase { Number: 41 })
