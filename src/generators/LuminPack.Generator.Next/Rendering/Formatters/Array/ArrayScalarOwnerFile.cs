@@ -37,16 +37,6 @@ internal static class ArrayScalarOwnerFile
         return FormatterOwnerFile.Render(w, operations, "internal static partial class LuminRoots_" + readable, "internal static partial class Binary_" + extension + "_" + readable,
             "internal static partial class " + extension, EmitBinaryWrite, EmitBinaryRead, EmitJsonWrite, EmitJsonRead);
 
-        void RejectNestedInteger()
-        {
-            // The scalar reader can advance from a container start. Here the array loop already selected the token.
-            if (GenericFormatterReuse.Real(scalar) is "sbyte" or "byte" or "short" or "ushort" or "int" or "uint" or "long" or "ulong")
-            {
-                w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ArrayStart || reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ObjectStart)");
-                w.Indented(() => w.Line(exception + ".ThrowFormatException(\"Expected an integer array element.\");"));
-            }
-        }
-
         void EmitBinaryWrite(FormatterSection section)
         {
             switch (section)
@@ -377,7 +367,7 @@ internal static class ArrayScalarOwnerFile
                     w.Line("do");
                     w.Open();
                     w.Line("reader.Read<TLuminProfile>();");
-                    RejectNestedInteger();
+                    JsonIntegerRunReader.RejectNestedNumber(w, scalar);
                     w.Line(elementOwner + ".Read<TLuminProfile>(ref reader, ref " + memory + ".Add(ref first, (nint)(uint)index));");
                     w.Close();
                     w.Line("while (++index < length);");
@@ -400,7 +390,7 @@ internal static class ArrayScalarOwnerFile
                     w.Line("    break;");
                     w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ObjectEnd)");
                     w.Line("    continue;");
-                    RejectNestedInteger();
+                    JsonIntegerRunReader.RejectNestedNumber(w, scalar);
                     w.Line("if (count >= capacity)");
                     w.Open();
                     w.Line("int newCapacity = capacity * 2;");

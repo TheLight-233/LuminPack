@@ -689,6 +689,8 @@ internal static class ContiguousOwnerFile
                 w.Indented(() => w.Line("break;"));
                 w.Line("if (reader.CurrentTokenType == LuminPackJsonReader.JsonTokenType.ObjectEnd)");
                 w.Indented(() => w.Line("continue;"));
+                if (element.Definition == FormatterDefinitions.Scalar)
+                    JsonIntegerRunReader.RejectNestedNumber(w, element.Type);
                 w.Line(element.Type + " item = count < value.Count ? value[count] : default!;");
                 w.Line(FormatterElementEmitter.Owner(set, element) + ".Read<TLuminProfile>(ref reader, ref item);");
                 w.Line("if (count < value.Count)");
@@ -774,6 +776,8 @@ internal static class ContiguousOwnerFile
             w.Line("do");
             w.Open();
             w.Line("if (reader.CurrentTokenType == " + objectEnd + ") " + unterminated);
+            if (element.Definition == FormatterDefinitions.Scalar)
+                JsonIntegerRunReader.RejectNestedNumber(w, element.Type);
             w.Line("if (count == capacity)");
             w.Open();
             w.Line("var larger = pool.Rent(checked(capacity * 2));");
@@ -827,6 +831,8 @@ internal static class ContiguousOwnerFile
             if (json)
             {
                 w.Line("reader.Read<TLuminProfile>();");
+                if (element.Definition == FormatterDefinitions.Scalar)
+                    JsonIntegerRunReader.RejectNestedNumber(w, element.Type);
                 if (shape == ContiguousShape.ArraySegment && element.Definition == FormatterDefinitions.Scalar &&
                     element.Underlying == null && GenericFormatterReuse.Real(element.Type) is "int" or "long")
                     w.Line(slot + " = reader.Read<" + element.Type + ", TLuminProfile>();");

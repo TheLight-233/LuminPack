@@ -6,6 +6,24 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 /// <summary>Shares checked JSON integer array staging across exact built-in scalar collections.</summary>
 internal static class JsonIntegerRunReader
 {
+    /// <summary>Rejects a container already selected as a primitive numeric element.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="scalar">The actual element or its shared formatter placeholder.</param>
+    internal static void RejectNestedNumber(CodeWriter w, string scalar)
+    {
+        // A standalone scalar read can select the next token after a container opener.
+        // The collection loop has already selected an element and must not enter another rank.
+        string type = GenericFormatterReuse.Real(scalar);
+        bool integer = type is "sbyte" or "byte" or "short" or "ushort" or "int" or "uint" or "long" or "ulong";
+        if (!integer && type is not ("float" or "double" or "decimal"))
+            return;
+
+        string token = w.A("LuminPackJsonReader") + ".JsonTokenType.";
+        string expected = integer ? "an integer" : "a numeric";
+        w.Line("if (reader.CurrentTokenType == " + token + "ArrayStart || reader.CurrentTokenType == " + token + "ObjectStart)");
+        w.Indented(() => w.Line(w.A("LuminPackExceptionHelper") + ".ThrowFormatException(\"Expected " + expected + " array element.\");"));
+    }
+
     /// <summary>Checks the selected element contract and the referenced reader.</summary>
     /// <param name="set">The framework formatter set.</param>
     /// <param name="collection">The exact collection type.</param>

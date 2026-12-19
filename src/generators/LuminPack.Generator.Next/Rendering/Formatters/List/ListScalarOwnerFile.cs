@@ -471,6 +471,7 @@ internal static class ListScalarOwnerFile
                     w.Line("    break;");
                     w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ObjectEnd)");
                     w.Line("    continue;");
+                    JsonIntegerRunReader.RejectNestedNumber(w, scalar);
                     w.Line(scalar + " item = count < value.Count ? value[count] : default !;");
                     w.Line(elementOwner + ".Read<TLuminProfile>(ref reader, ref item);");
                     w.Line("if (count < value.Count)");
