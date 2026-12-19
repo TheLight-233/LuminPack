@@ -33,7 +33,10 @@ public sealed partial class LuminJsonDocument
         bool keep = false;
         try
         {
-            int count = ParseValue(input, ref rows, maxDepth, Math.Max(0, parentDepth));
+            int startDepth = Math.Max(0, parentDepth);
+            int count = typeof(T) == typeof(byte)
+                ? ParseValueUtf8(MemoryMarshal.AsBytes(input), ref rows, maxDepth, startDepth)
+                : ParseValue(input, ref rows, maxDepth, startDepth);
             Row root = LuminPackMarshal.GetNotNullArrayReference(rows);
             int end = root.Start + root.Length;
             ref T source = ref MemoryMarshal.GetReference(input);

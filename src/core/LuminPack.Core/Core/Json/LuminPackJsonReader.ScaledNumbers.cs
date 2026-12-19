@@ -17,6 +17,15 @@ public ref partial struct LuminPackJsonReader
         typeof(TOptions) == typeof(LuminPackFixedOptions<LuminPackUtf8VarIntOptions>) ||
         typeof(TOptions) == typeof(LuminPackFixedOptions<LuminPackUtf16VarIntOptions>);
 
+    /// <summary>Rounds a wide decimal mantissa away from the inlined shortcut branches.</summary>
+    /// <param name="mantissa">Up to nineteen leading digits of the checked decimal.</param>
+    /// <param name="power">The signed decimal exponent after accounting for fractional and omitted digits.</param>
+    /// <param name="bits">The positive finite bit pattern when the complete rounding interval agrees.</param>
+    /// <returns>False for an uncovered exponent, a range boundary or an ambiguous midpoint.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool TryRoundDocumentDouble(ulong mantissa, int power, out ulong bits) =>
+        TryRoundScaled<double>(mantissa, power, true, out bits);
+
     /// <summary>Rounds a scanned decimal when a bounded high product determines the normal IEEE result.</summary>
     /// <typeparam name="T">The target Single or Double precision.</typeparam>
     /// <param name="mantissa">Up to nineteen leading digits of the checked decimal.</param>

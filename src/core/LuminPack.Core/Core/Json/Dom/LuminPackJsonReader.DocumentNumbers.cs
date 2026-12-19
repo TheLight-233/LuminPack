@@ -163,7 +163,7 @@ public ref partial struct LuminPackJsonReader
                 : (double)(long)mantissa * Unsafe.Add(ref scale, power);
         }
 #if NET8_0_OR_GREATER
-        else if (IntPtr.Size == 8 && TryRoundScaled<double>(mantissa, power, true, out ulong rounded) &&
+        else if (IntPtr.Size == 8 && TryRoundDocumentDouble(mantissa, power, out ulong rounded) &&
             rounded < 0x7ff0000000000000UL)
             number = BitConverter.UInt64BitsToDouble(rounded);
 #endif

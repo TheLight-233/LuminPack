@@ -93,13 +93,27 @@ public ref partial struct LuminPackJsonReader
             if (ends != 0 && (unchecked(ends - 1) & stops) == 0)
                 return (BitOperations.TrailingZeroCount(ends) >> 2) + 2;
             int index = BitOperations.TrailingZeroCount(stops) >> 2;
-            return index < 16 ? SpecialDocumentString(tail, index) : 0;
+            return index < 16 ? SpecialDocumentString(tail, index) : ContinueDocumentString(tail, 16);
         }
         int stop = FirstAsciiStop(ref first);
         if (stop >= 16)
-            return 0;
+            return ContinueDocumentString(tail, 16);
         unit = Unsafe.Add(ref first, stop);
         return unit == '"' ? stop + 2 : SpecialDocumentString(tail, stop);
+    }
+
+    /// <summary>Completes a plain ASCII UTF-8 string after a verified prefix without calls.</summary>
+    /// <param name="tail">The bytes after the opening quote.</param>
+    /// <param name="offset">The verified plain ASCII prefix length.</param>
+    /// <returns>The complete token length including both quotes, or zero to fall back for escapes, controls, high bytes or truncation.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int ContinueDocumentString(ReadOnlySpan<byte> tail, int offset)
+    {
+        int next = ScanDocumentStringUtf8(tail, offset, out bool high);
+        if (high || (uint)next >= (uint)tail.Length)
+            return 0;
+        ref byte first = ref MemoryMarshal.GetReference(tail);
+        return Unsafe.Add(ref first, next) == '"' ? next + 2 : 0;
     }
 
     /// <summary>Continues a short ASCII prefix at its first escape, control or UTF-8 byte.</summary>
@@ -139,9 +153,88 @@ public ref partial struct LuminPackJsonReader
         if (stop == '"')
             return offset + 2;
         if (stop == '\\')
-            return EscapedDocumentStringSize(tail, offset, true);
+            return EscapedDocumentStringSizeUtf8(tail, offset, true);
         int length = DocumentStringSize(tail.Slice(offset));
         return length < 0 ? length - offset : length + offset;
+    }
+#endif
+
+    /// <summary>Finds the next UTF-8 control, quote or escape byte and tracks non-ASCII presence.</summary>
+    /// <param name="tail">The source after the opening quote.</param>
+    /// <param name="offset">First unscanned byte.</param>
+    /// <param name="high">Whether any scanned byte had its high bit set.</param>
+    /// <returns>The stop offset, or minus one for a truncated string.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int ScanDocumentStringUtf8(ReadOnlySpan<byte> tail, int offset, out bool high)
+    {
+        ref byte first = ref MemoryMarshal.GetReference(tail);
+        int length = tail.Length;
+        int i = offset;
+        high = false;
+#if NET8_0_OR_GREATER
+        if (IntPtr.Size == 8 && BitConverter.IsLittleEndian && Vector128.IsHardwareAccelerated)
+        {
+            var control = Vector128.Create((byte)32);
+            var quote = Vector128.Create((byte)'"');
+            var slash = Vector128.Create((byte)'\\');
+            var limit = Vector128.Create((byte)127);
+            var highBytes = Vector128<byte>.Zero;
+            while (i <= length - 16)
+            {
+                var block = Vector128.LoadUnsafe(ref Unsafe.Add(ref first, i));
+                highBytes |= block;
+                var stop = Vector128.LessThan(block, control) |
+                    Vector128.Equals(block, quote) |
+                    Vector128.Equals(block, slash);
+                int index = AdvSimd.Arm64.IsSupported
+                    ? BitOperations.TrailingZeroCount(AdvSimd.ShiftRightLogicalNarrowingLower(
+                        stop.AsUInt16(), 4).AsUInt64().ToScalar()) >> 2
+                    : BitOperations.TrailingZeroCount(stop.ExtractMostSignificantBits());
+                if (index < 16)
+                {
+                    high = Vector128.GreaterThanAny(highBytes, limit);
+                    return i + index;
+                }
+                i += 16;
+            }
+            high = Vector128.GreaterThanAny(highBytes, limit);
+            while (i <= length - 8)
+            {
+                ulong word = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref first, i));
+                if ((word & 0x8080808080808080UL) != 0)
+                    high = true;
+                ulong stop = DocumentStringStopMask(word);
+                if (stop != 0)
+                    return i + (BitOperations.TrailingZeroCount(stop) >> 3);
+                i += 8;
+            }
+        }
+#endif
+        while (i < length)
+        {
+            int unit = Unsafe.Add(ref first, i);
+            if (unit == '"' || unit == '\\' || unit < 32)
+                return i;
+            if (unit >= 128)
+                high = true;
+            i++;
+        }
+        return -1;
+    }
+
+#if NET8_0_OR_GREATER
+    /// <summary>Marks control, quote and backslash bytes in one little-endian word.</summary>
+    /// <param name="word">Eight consecutive source bytes.</param>
+    /// <returns>Bit seven of each byte that stops a literal string.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong DocumentStringStopMask(ulong word)
+    {
+        const ulong High = 0x8080808080808080UL;
+        const ulong Ones = 0x0101010101010101UL;
+        ulong quote = word ^ 0x2222222222222222UL;
+        ulong slash = word ^ 0x5c5c5c5c5c5c5c5cUL;
+        ulong control = (word - 0x2020202020202020UL) & ~word;
+        return (((quote - Ones) & ~quote) | ((slash - Ones) & ~slash) | control) & High;
     }
 #endif
 
@@ -151,30 +244,86 @@ public ref partial struct LuminPackJsonReader
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static int DocumentStringSize(ReadOnlySpan<byte> tail)
     {
-        ref byte first = ref MemoryMarshal.GetReference(tail);
-#if NET8_0_OR_GREATER
-        bool ascii = false;
-        int stop = UseUtf8StringScan ? FindUtf8StringSpecial(tail, out ascii) : tail.IndexOfAny(NumberCharLookup.Utf8.StringSpecial);
-#else
-        bool ascii = true;
-        int stop = 0;
-        while (stop < tail.Length && Unsafe.Add(ref first, stop) >= 32 && Unsafe.Add(ref first, stop) is not ((byte)'"' or (byte)'\\'))
-        {
-            ascii &= Unsafe.Add(ref first, stop) < 128;
-            stop++;
-        }
-#endif
+        int stop = ScanDocumentStringUtf8(tail, 0, out bool high);
         if ((uint)stop >= (uint)tail.Length)
             ThrowMalformedJson("Unterminated JSON string");
+        ref byte first = ref MemoryMarshal.GetReference(tail);
         if (Unsafe.Add(ref first, stop) == '"')
         {
-            if (!ascii)
+            if (high)
                 LuminPackJsonPolicy.ValidateUtf8(tail.Slice(0, stop));
             return stop + 2;
         }
         if (Unsafe.Add(ref first, stop) != '\\')
             ThrowMalformedJson("Unescaped control character in JSON string");
-        return EscapedDocumentStringSize(tail, stop, ascii);
+        return EscapedDocumentStringSizeUtf8(tail, stop, !high);
+    }
+
+    /// <summary>Validates UTF-8 escape pairs while locating the closing quote without allocating decoded storage.</summary>
+    /// <param name="tail">The source after the opening quote.</param>
+    /// <param name="stop">The first backslash offset within the tail.</param>
+    /// <param name="validPrefix">Whether the literal prefix before the first escape is already validated ASCII.</param>
+    /// <returns>The negated length including the quotes.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int EscapedDocumentStringSizeUtf8(ReadOnlySpan<byte> tail, int stop, bool validPrefix)
+    {
+        ref byte source = ref MemoryMarshal.GetReference(tail);
+        int length = tail.Length;
+        int scan = stop;
+        bool validate = !validPrefix;
+        while (true)
+        {
+            if (scan >= length)
+            {
+                ThrowMalformedJson("Unterminated JSON string");
+                return 0;
+            }
+            int unit = Unsafe.Add(ref source, scan);
+            if (unit == '"')
+            {
+                if (validate)
+                    LuminPackJsonPolicy.ValidateUtf8(tail.Slice(0, scan));
+                return -(scan + 2);
+            }
+            if (unit < 32)
+                ThrowMalformedJson("Unescaped control character in JSON string");
+            if (unit == '\\')
+            {
+                scan++;
+                if (scan == length)
+                    ThrowMalformedJson("Unterminated JSON escape sequence");
+                int escape = Unsafe.Add(ref source, scan++);
+                if (escape == 'u')
+                {
+                    int code = ParseHex4(tail, scan);
+                    scan += 4;
+                    if ((uint)(code - 0xd800) <= 0x7ff)
+                    {
+                        if (code >= 0xdc00 || length - scan < 6 || Unsafe.Add(ref source, scan) != '\\' ||
+                            Unsafe.Add(ref source, scan + 1) != 'u' ||
+                            (uint)(ParseHex4(tail, scan + 2) - 0xdc00) > 0x3ff)
+                            ThrowMalformedJson("Invalid JSON surrogate pair");
+                        scan += 6;
+                    }
+                }
+#if NET8_0_OR_GREATER
+                else if (Unsafe.Add(ref LuminPackMarshal.GetNotNullArrayReference(Utf8EscapeTables.Simple), escape) == 0)
+                    ThrowMalformedJson("Invalid JSON escape sequence");
+#else
+                else if (escape is not ('"' or '\\' or '/' or 'b' or 'f' or 'n' or 'r' or 't'))
+                    ThrowMalformedJson("Invalid JSON escape sequence");
+#endif
+                continue;
+            }
+            int next = ScanDocumentStringUtf8(tail, scan, out bool high);
+            validate |= high;
+            if ((uint)next >= (uint)length)
+            {
+                ThrowMalformedJson("Unterminated JSON string");
+                return 0;
+            }
+            scan = next;
+        }
     }
 
     /// <summary>Scans UTF-16 text and rejects malformed literal and escaped surrogate pairs.</summary>
