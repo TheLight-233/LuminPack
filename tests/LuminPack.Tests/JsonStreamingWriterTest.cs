@@ -371,6 +371,25 @@ public class JsonStreamingWriterTest
             CheckUtf8String(owner, new string('\u754c', i) + insert + new string('\u0800', 47 - i));
     }
 
+    /// <summary>Checks short literals and every overlap in the last sixteen UTF-16 units.</summary>
+    [Fact]
+    public void Utf8ShortAndOverlappingTriplesPreserveBoundaries()
+    {
+        using var owner = new LuminPack.Utility.LuminBufferWriter(true);
+        string[] inserts = ["\u00e9", "\u07ff", "a", "\"", "\\", "\n", "\0", "\ud800", "\udfff", "\ud83d\ude00"];
+        for (int length = 1; length <= 48; length++)
+        {
+            string text = new string(Enumerable.Range(0, length).Select(i => (char)(0x0800 + i * 719)).ToArray());
+            CheckUtf8String(owner, text);
+            // An invalid lane in the overlapping vector must leave the last
+            // complete block intact and resume at the first unencoded unit.
+            int start = length < 8 ? 0 : length / 16 * 16;
+            for (int index = start; index < length; index++)
+            foreach (string insert in inserts)
+                CheckUtf8String(owner, text[..index] + insert + text[(index + 1)..]);
+        }
+    }
+
     /// <summary>Exercises every local width combination and both halves of a UTF-16 surrogate pair.</summary>
     [Fact]
     public void Utf8MixedGroupsKeepEveryScalarAndBoundary()

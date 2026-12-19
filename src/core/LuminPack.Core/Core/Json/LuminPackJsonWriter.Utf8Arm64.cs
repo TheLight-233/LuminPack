@@ -46,7 +46,7 @@ public ref partial struct LuminPackJsonWriter
     /// <summary>Writes sixteen validated three-byte sequences with one interleaved ARM64 store.</summary>
     /// <param name="input">A bounded UTF-16 source.</param>
     /// <param name="output">Private output space for three bytes per UTF-16 unit.</param>
-    /// <param name="length">The complete input length.</param>
+    /// <param name="length">The complete input length, at least sixteen code units.</param>
     /// <returns>The number of UTF-16 units written.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static unsafe int WriteTriplesArm64(ref ushort input, ref byte output, int length)
@@ -54,10 +54,13 @@ public ref partial struct LuminPackJsonWriter
         int index = 0;
         fixed (byte* destination = &output)
         {
-            while (index <= length - 16)
+            while (index < length)
             {
-                var a = Vector128.LoadUnsafe(ref input, (nuint)index);
-                var b = Vector128.LoadUnsafe(ref input, (nuint)index + 8);
+                // In a short tail, re-encode the final full vector. Any overlap
+                // contains identical triples and stays inside the checked window.
+                int offset = Math.Min(index, length - 16);
+                var a = Vector128.LoadUnsafe(ref input, (nuint)offset);
+                var b = Vector128.LoadUnsafe(ref input, (nuint)offset + 8);
                 var first = a & Vector128.Create((ushort)0xf800);
                 var second = b & Vector128.Create((ushort)0xf800);
                 var invalid = Vector128.Equals(first, Vector128<ushort>.Zero) | Vector128.Equals(second, Vector128<ushort>.Zero) |
@@ -71,8 +74,8 @@ public ref partial struct LuminPackJsonWriter
                 var middle = AdvSimd.ShiftRightLogicalNarrowingUpper(AdvSimd.ShiftRightLogicalNarrowingLower(a, 6), b, 6);
                 middle = (middle & Vector128.Create((byte)63)) | Vector128.Create((byte)0x80);
                 var last = (low & Vector128.Create((byte)63)) | Vector128.Create((byte)0x80);
-                AdvSimd.Arm64.StoreVectorAndZip(destination + 3 * index, (lead, middle, last));
-                index += 16;
+                AdvSimd.Arm64.StoreVectorAndZip(destination + 3 * offset, (lead, middle, last));
+                index = offset + 16;
             }
         }
         return index;

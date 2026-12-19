@@ -273,6 +273,11 @@ public ref partial struct LuminPackJsonWriter
         {
             index = WriteTriplesArm64(ref input, ref output, value.Length);
             count = index * 3;
+            if (index == value.Length)
+            {
+                Advance(count);
+                return true;
+            }
         }
 #endif
         // Each lane produces 24 bytes. Store [0, 16) and [8, 24) with identical

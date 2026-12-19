@@ -1278,7 +1278,15 @@ namespace LuminPack.Core
         {
             if (value.Length >= 32 && value[0] < 0x800 && TryWriteNarrowUtf8(value))
                 return;
-            if (value.Length >= 8 && value[0] >= 0x800 && TryWriteUtf8Triples(value))
+            if (value.Length >= 8)
+            {
+                if (value[0] >= 0x800 && TryWriteUtf8Triples(value))
+                    return;
+            }
+            // A short non-ASCII literal can be encoded while checking for
+            // escapes. Only private, disjoint storage allows a late fallback.
+            else if (!value.IsEmpty && value[0] > 0x7f && Owner is not null &&
+                HasUtf8Window(value, value.Length * 3) && TryWriteMixedUtf8(value, 0))
                 return;
 
             int escapeIndex = value.IndexOfAny(StringEscapeCharacters);
