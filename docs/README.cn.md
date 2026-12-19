@@ -494,7 +494,9 @@ public partial class Room
 
 ## 📄 许可与致谢
 
-LuminPack 采用 [MIT 许可证](../LICENSE)。早期设计借鉴了 [MemoryPack](https://github.com/Cysharp/MemoryPack)。JSON 浮点数格式化移植自 [xjb](xjb-NOTICE.md)，遵循 [Apache 2.0 许可证](xjb-LICENSE.txt)。
+LuminPack 采用 [MIT 许可证](../LICENSE)。早期设计借鉴了 [MemoryPack](https://github.com/Cysharp/MemoryPack)。
+
+JSON 读取器在字符串扫描、转义解码和数字解析上借鉴了 [yyjson](https://github.com/ibireme/yyjson)。JSON 浮点数格式化移植自 [xjb](xjb-NOTICE.md)，遵循 [Apache 2.0 许可证](xjb-LICENSE.txt)。
 
 [xxHash 许可证](xxhash-LICENSE.txt) · [Poly1305 声明](poly1305-donna-NOTICE.txt) · [Mono.Cecil 许可证](mono-cecil-LICENSE.txt)
 
