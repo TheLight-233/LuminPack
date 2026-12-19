@@ -66,6 +66,7 @@ public sealed partial class LuminJsonDocument : IDisposable
         /// <param name="kind">Scalar representation kind.</param>
         /// <param name="number">Decoded integer magnitude or floating-point bits.</param>
         /// <returns>The initialized token row.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static Row Token(int start, int length, RowKind kind, ulong number = 0) =>
             new(start, ((uint)kind << 29) | (uint)length, number);
 

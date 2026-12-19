@@ -119,23 +119,23 @@ public sealed partial class LuminJsonDocument
                 Unsafe.Add(ref first, used++) = StringRow(input, ref position);
             else if ((uint)(head - '0') <= 9 || head == '-')
             {
-                do
+                if (!inObject && parent >= 0)
+                {
+                    ParseNumberRun(input, ref rows, capacity, used, position, start, head, children,
+                        out int runUsed, out int runPosition, out int runCapacity, out int runChildren);
+                    used = runUsed;
+                    position = runPosition;
+                    capacity = runCapacity;
+                    children = runChildren;
+                    first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
+                }
+                else
                 {
                     position = NumberEnd(input, start, head, out bool floating, out ulong number);
                     RowKind kind = floating ? RowKind.Floating :
                         head == '-' ? RowKind.IntegerNegative : RowKind.IntegerPositive;
                     Unsafe.Add(ref first, used++) = Row.Token(start, position - start, kind, number);
-                    // Continue a compact run only if another row and the next head are both available.
-                    if (inObject || parent < 0 || used > capacity || position > input.Length - 2 ||
-                        Unit(ref source, position) != ',')
-                        break;
-                    head = Unit(ref source, position + 1);
-                    if ((uint)(head - '0') > 9 && head != '-')
-                        break;
-                    children++;
-                    start = position + 1;
                 }
-                while (true);
             }
             else if (head is '[' or '{')
             {
@@ -189,6 +189,59 @@ public sealed partial class LuminJsonDocument
             depth--;
             goto Complete;
         }
+    }
+
+    /// <summary>Parses one number or a compact comma-separated number run directly into rows.</summary>
+    /// <typeparam name="T">The physical code unit.</typeparam>
+    /// <param name="input">The full source.</param>
+    /// <param name="rows">The growable row lease.</param>
+    /// <param name="capacity">Usable row count before growth.</param>
+    /// <param name="used">Initialized row count before the run.</param>
+    /// <param name="position">Current position before the first number.</param>
+    /// <param name="start">First code unit of the first number.</param>
+    /// <param name="head">First digit or minus sign of the first number.</param>
+    /// <param name="children">Array child count before the run.</param>
+    /// <param name="newUsed">Initialized row count after the run.</param>
+    /// <param name="newPosition">Position after the last parsed number.</param>
+    /// <param name="newCapacity">Usable row count after any growth.</param>
+    /// <param name="newChildren">Array child count after compact separators.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ParseNumberRun<T>(ReadOnlySpan<T> input, ref Row[] rows, int capacity,
+        int used, int position, int start, int head, int children,
+        out int newUsed, out int newPosition, out int newCapacity, out int newChildren) where T : unmanaged
+    {
+        ref Row first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
+        ref T source = ref MemoryMarshal.GetReference(input);
+        int localUsed = used;
+        int localPosition = position;
+        int localCapacity = capacity;
+        int localChildren = children;
+        while (true)
+        {
+            localPosition = NumberEnd(input, start, head, out bool floating, out ulong number);
+            if (localUsed > localCapacity)
+            {
+                Grow(ref rows, localUsed, input.Length, localPosition);
+                localCapacity = rows.Length - 3;
+                first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
+            }
+            RowKind kind = floating ? RowKind.Floating :
+                head == '-' ? RowKind.IntegerNegative : RowKind.IntegerPositive;
+            Unsafe.Add(ref first, localUsed++) = Row.Token(start, localPosition - start, kind, number);
+            // Continue a compact run only if another row and the next head are both available.
+            if (localUsed > localCapacity || localPosition > input.Length - 2 ||
+                Unit(ref source, localPosition) != ',')
+                break;
+            head = Unit(ref source, localPosition + 1);
+            if ((uint)(head - '0') > 9 && head != '-')
+                break;
+            localChildren++;
+            start = localPosition + 1;
+        }
+        newUsed = localUsed;
+        newPosition = localPosition;
+        newCapacity = localCapacity;
+        newChildren = localChildren;
     }
 
     /// <summary>Reads one code unit inside a caller-validated range without narrowing UTF-16 to ASCII.</summary>
@@ -276,6 +329,7 @@ public sealed partial class LuminJsonDocument
     }
 
     /// <summary>Validates decimal grammar and decodes the token into the row payload.</summary>
+    /// <remarks>The fast scanner follows the structure of yyjson's number reader; see docs/yyjson-LICENSE.txt.</remarks>
     /// <typeparam name="T">The document code unit.</typeparam>
     /// <param name="input">The full source.</param>
     /// <param name="start">The number head.</param>
@@ -285,6 +339,151 @@ public sealed partial class LuminJsonDocument
     /// <returns>The first position beyond the number.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int NumberEnd<T>(ReadOnlySpan<T> input, int start, int firstDigitValue,
+        out bool floating, out ulong number) where T : unmanaged
+    {
+        if (firstDigitValue == '0')
+            return NumberEndSlow(input, start, firstDigitValue, out floating, out number);
+        ref T source = ref MemoryMarshal.GetReference(input);
+        bool negative = firstDigitValue == '-';
+        int digitStart = negative ? start + 1 : start;
+        int first = Unit(ref source, digitStart);
+        if ((uint)(first - '0') > 9)
+        {
+            if (negative)
+                InvalidJson(digitStart, "Expected a digit");
+            return NumberEndSlow(input, start, firstDigitValue, out floating, out number);
+        }
+        if (first == '0')
+            return NumberEndSlow(input, start, firstDigitValue, out floating, out number);
+        ulong sig = (uint)(first - '0');
+        int digits = 1;
+        int cur = digitStart + 1;
+#if NET8_0_OR_GREATER
+        if (BitConverter.IsLittleEndian && digitStart <= input.Length - 4 &&
+            LuminPackJsonReader.TryReadDigitQuad(
+                ref Unsafe.As<T, byte>(ref Unsafe.Add(ref source, digitStart)),
+                typeof(T) == typeof(byte) ? 1 : 2, out uint initial))
+        {
+            sig = initial;
+            digits = 4;
+            cur = digitStart + 4;
+        }
+#endif
+        while (digits < 18 && cur < input.Length)
+        {
+            uint d = (uint)(Unit(ref source, cur) - '0');
+            if (d > 9)
+                break;
+            sig = sig * 10 + d;
+            digits++;
+            cur++;
+        }
+        if (cur < input.Length && (uint)(Unit(ref source, cur) - '0') <= 9)
+            return NumberEndSlow(input, start, firstDigitValue, out floating, out number);
+        int next = cur < input.Length ? Unit(ref source, cur) : -1;
+        bool isFloating = false;
+        int fractionDigits = 0;
+        if (next == '.')
+        {
+            isFloating = true;
+            cur++;
+            if (cur >= input.Length || (uint)(Unit(ref source, cur) - '0') > 9)
+                InvalidJson(cur, "Expected digits after the decimal point");
+            if (digits > 14)
+                return NumberEndSlow(input, start, firstDigitValue, out floating, out number);
+            bool fractionQuad = false;
+#if NET8_0_OR_GREATER
+            if (BitConverter.IsLittleEndian && cur <= input.Length - 4 &&
+                LuminPackJsonReader.TryReadDigitQuad(
+                    ref Unsafe.As<T, byte>(ref Unsafe.Add(ref source, cur)),
+                    typeof(T) == typeof(byte) ? 1 : 2, out uint fraction))
+            {
+                sig = sig * 10000 + fraction;
+                digits += 4;
+                fractionDigits = 4;
+                cur += 4;
+                fractionQuad = true;
+            }
+#endif
+            if (!fractionQuad)
+            {
+                uint d = (uint)(Unit(ref source, cur) - '0');
+                sig = sig * 10 + d;
+                digits++;
+                fractionDigits++;
+                cur++;
+            }
+            while (digits < 18 && cur < input.Length)
+            {
+                uint d = (uint)(Unit(ref source, cur) - '0');
+                if (d > 9)
+                    break;
+                sig = sig * 10 + d;
+                digits++;
+                fractionDigits++;
+                cur++;
+            }
+            if (cur < input.Length && (uint)(Unit(ref source, cur) - '0') <= 9)
+                return NumberEndSlow(input, start, firstDigitValue, out floating, out number);
+            next = cur < input.Length ? Unit(ref source, cur) : -1;
+        }
+        bool exponentNegative = false;
+        int exponent = 0;
+        if (next is 'e' or 'E')
+        {
+            isFloating = true;
+            cur++;
+            if (cur < input.Length && Unit(ref source, cur) == '-')
+            {
+                exponentNegative = true;
+                cur++;
+            }
+            else if (cur < input.Length && Unit(ref source, cur) == '+')
+                cur++;
+            int firstExponentDigit = cur;
+            int exponentDigits = 0;
+            while (cur < input.Length)
+            {
+                uint d = (uint)(Unit(ref source, cur) - '0');
+                if (d > 9)
+                    break;
+                if (exponentDigits >= 3)
+                    return NumberEndSlow(input, start, firstDigitValue, out floating, out number);
+                exponent = exponent * 10 + (int)d;
+                exponentDigits++;
+                cur++;
+            }
+            if (cur == firstExponentDigit)
+                InvalidJson(cur, "Expected digits in the exponent");
+            if (!exponentNegative && (long)digits + exponent > 308)
+                return NumberEndSlow(input, start, firstDigitValue, out floating, out number);
+        }
+        if (!isFloating)
+        {
+            floating = false;
+            number = sig;
+            return cur;
+        }
+        if (LuminPackJsonReader.TryComposeDouble(sig,
+            (exponentNegative ? -exponent : exponent) - fractionDigits, negative, out double real))
+        {
+            floating = true;
+            number = unchecked((ulong)BitConverter.DoubleToInt64Bits(real));
+            return cur;
+        }
+        return NumberEndSlow(input, start, firstDigitValue, out floating, out number);
+    }
+
+    /// <summary>Validates long, leading-zero, and range-limited decimal tokens that bypass the fast reader.</summary>
+    /// <typeparam name="T">The document code unit.</typeparam>
+    /// <param name="input">The full source.</param>
+    /// <param name="start">The number head.</param>
+    /// <param name="firstDigitValue">The digit or minus sign at the start of the token.</param>
+    /// <param name="floating">Whether the payload holds decoded binary floating-point bits.</param>
+    /// <param name="number">The integer magnitude, or double bits for a floating token.</param>
+    /// <returns>The first position beyond the number.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int NumberEndSlow<T>(ReadOnlySpan<T> input, int start, int firstDigitValue,
         out bool floating, out ulong number) where T : unmanaged
     {
         ref T source = ref MemoryMarshal.GetReference(input);
@@ -301,48 +500,38 @@ public sealed partial class LuminJsonDocument
         bool overflow = false;
         if (firstDigitValue != '0')
         {
-            bool quadRead = false;
-#if NET8_0_OR_GREATER
-            if (i < input.Length && (uint)(Unit(ref source, i) - '0') <= 9)
-            {
-                int numberStart = negative ? start + 1 : start;
-                if (BitConverter.IsLittleEndian && numberStart <= input.Length - 4 &&
-                    LuminPackJsonReader.TryReadDigitQuad(ref Unsafe.As<T, byte>(ref Unsafe.Add(ref source, numberStart)),
-                        typeof(T) == typeof(byte) ? 1 : 2, out uint quad))
-                {
-                    mantissa = quad;
-                    digits = 4;
-                    i = numberStart + 4;
-                    quadRead = true;
-                }
-            }
-#endif
-            if (!quadRead)
-                mantissa = (uint)(firstDigitValue - '0');
-            while (i < input.Length)
+            mantissa = (uint)(firstDigitValue - '0');
+            int fastEnd = input.Length - i > 18 ? i + 18 : input.Length;
+            while (i < fastEnd)
             {
                 uint digit = (uint)(Unit(ref source, i) - '0');
                 if (digit > 9)
                     break;
-                if (digits < 19)
-                {
-                    mantissa = mantissa * 10 + digit;
-                    digits++;
-                    i++;
-                    continue;
-                }
+                mantissa = mantissa * 10 + digit;
                 i++;
-                if (digits == 19)
+            }
+            digits += i - (negative ? start + 2 : start + 1);
+            if (i == fastEnd && i < input.Length)
+            {
+                while (i < input.Length)
                 {
-                    digits = 20;
-                    if (mantissa < 1844674407370955161UL ||
-                        (mantissa == 1844674407370955161UL && digit <= 5))
-                        mantissa = mantissa * 10 + digit;
-                    else
-                        overflow = true;
+                    uint digit = (uint)(Unit(ref source, i) - '0');
+                    if (digit > 9)
+                        break;
+                    i++;
+                    if (!overflow)
+                    {
+                        if (digits >= 20)
+                            overflow = true;
+                        else if (digits == 19 &&
+                            (mantissa > 1844674407370955161UL ||
+                            (mantissa == 1844674407370955161UL && digit > 5)))
+                            overflow = true;
+                        else
+                            mantissa = mantissa * 10 + digit;
+                        digits++;
+                    }
                 }
-                else
-                    overflow = true;
             }
         }
         // The enclosing loop checks the delimiter, including after a leading zero.
