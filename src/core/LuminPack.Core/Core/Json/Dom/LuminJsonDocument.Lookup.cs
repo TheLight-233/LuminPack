@@ -104,6 +104,17 @@ public sealed partial class LuminJsonDocument
     internal bool StringEquals<T>(int index, ReadOnlySpan<T> text) where T : unmanaged
     {
         ref readonly Row token = ref At(index);
+        if (typeof(T) == typeof(byte) && Utf8 && !token.Container)
+        {
+            var query = MemoryMarshal.AsBytes(text);
+            if (token.Size < 0)
+                return text.Length != 0 && -token.Size - 2 > text.Length &&
+                    LuminPackJsonReader.DocumentTextEquals(Bytes.Slice(token.Offset + 1, -token.Size - 2), query);
+            var raw = Bytes.Slice(token.Offset, token.Size);
+            if (MemoryMarshal.GetReference(raw) != '"')
+                LuminPackExceptionHelper.ThrowInvalidOperationException("Expected a JSON string.");
+            return raw.Length - 2 == text.Length && raw.Slice(1, text.Length).SequenceEqual(query);
+        }
         // A non-container with a negative size is always an escaped string.
         if (token.Container || (token.Size >= 0 && (Utf8 ? MemoryMarshal.GetReference(Bytes.Slice(token.Offset, 1))
                 : MemoryMarshal.GetReference(Text.Slice(token.Offset, 1))) != '"'))

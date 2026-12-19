@@ -858,6 +858,68 @@ public sealed class JsonDomTest
         }
     }
 
+    /// <summary>Exercises UTF-8 scalar boundaries before a quote, an escape and mixed text.</summary>
+    [Fact]
+    public void Utf8StringBoundaries()
+    {
+        string unicode = "\u0080\u07ff\u0800\ud7ff\ue000\uffff\U00010000\U0010ffff";
+        var malformed = new byte[][]
+        {
+            new byte[] { 0x80 }, new byte[] { 0xc0, 0x80 }, new byte[] { 0xc1, 0xbf },
+            new byte[] { 0xc2, 0x7f }, new byte[] { 0xdf, 0xc0 }, new byte[] { 0xe0, 0x9f, 0xbf },
+            new byte[] { 0xed, 0xa0, 0x80 }, new byte[] { 0xed, 0xbf, 0xbf }, new byte[] { 0xef, 0x80, 0x7f },
+            new byte[] { 0xf0, 0x8f, 0xbf, 0xbf }, new byte[] { 0xf4, 0x90, 0x80, 0x80 },
+            new byte[] { 0xf5, 0x80, 0x80, 0x80 }, new byte[] { 0xf0, 0x90, 0x80, 0xc0 },
+            new byte[] { 0xc2 }, new byte[] { 0xe1, 0x80 }, new byte[] { 0xf0, 0x90, 0x80 }
+        };
+        for (int length = 0; length <= 17; length++)
+        {
+            string prefix = new string('a', length);
+            string name = prefix + unicode;
+            string raw = "{\"" + name + "\":\"" + name + "\\u0061" + unicode + "suffix\\t\"}";
+            using var doc = LuminJsonDocument.ParseBorrowed(Encoding.UTF8.GetBytes(raw));
+            var value = doc.RootElement.GetProperty(Encoding.UTF8.GetBytes(name));
+            Assert.True(value.ValueEquals(Encoding.UTF8.GetBytes(name + "a" + unicode + "suffix\t")));
+            Assert.Equal(raw, doc.RootElement.GetRawText());
+            foreach (byte[] bad in malformed)
+            {
+                byte[] bytes = Encoding.UTF8.GetBytes("\"" + prefix).Concat(bad)
+                    .Concat("\\ntrailing-text\""u8.ToArray()).ToArray();
+                Assert.Throws<FormatException>(() => LuminJsonDocument.ParseBorrowed(bytes));
+                byte[] truncated = Encoding.UTF8.GetBytes("\"" + prefix + unicode).Concat(bad).Append((byte)'"').ToArray();
+                Assert.Throws<FormatException>(() => LuminJsonDocument.ParseBorrowed(truncated));
+            }
+        }
+    }
+
+    /// <summary>Requires ordinal comparison up to each escape, including across vector boundaries.</summary>
+    [Fact]
+    public void EscapedLiteralRuns()
+    {
+        foreach (int count in Enumerable.Range(0, 34).Concat(new[] { 63, 64, 65, 255, 256, 257, 1024 }))
+        {
+            string run = new string('a', count);
+            string escaped = run + "\\\\" + run + "\\uD83D\\uDE00" + run + "\\n" + run;
+            string decoded = run + "\\" + run + "😀" + run + "\n" + run;
+            string json = "{\"" + escaped + "\":\"" + escaped + "\"}";
+            using var doc = LuminJsonDocument.ParseBorrowed(Encoding.UTF8.GetBytes(json));
+            byte[] query = Encoding.UTF8.GetBytes(decoded);
+            var item = doc.RootElement.GetProperty(query);
+            Assert.True(item.ValueEquals(query));
+            Assert.True(item.ValueEquals(decoded.AsSpan()));
+            Assert.False(item.ValueEquals(query.AsSpan(0, query.Length - 1)));
+            Assert.False(item.ValueEquals(Encoding.UTF8.GetBytes(decoded + "x")));
+            foreach (int offset in new[] { 0, count, count + 1, 2 * count, 2 * count + 1, query.Length - 1 })
+            {
+                query[offset] ^= 1;
+                Assert.False(item.ValueEquals(query));
+                Assert.False(doc.RootElement.TryGetProperty(query, out _));
+                query[offset] ^= 1;
+            }
+            Assert.Equal(json, doc.RootElement.GetRawText());
+        }
+    }
+
     private sealed class Segment : ReadOnlySequenceSegment<byte>
     {
         /// <summary>Appends a possibly empty segment.</summary>
