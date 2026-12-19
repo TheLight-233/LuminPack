@@ -155,6 +155,17 @@ public ref partial struct LuminPackJsonReader
         Advance(1);
         int start = Position;
         var source = Buffer.Slice(start);
+#if NET9_0_OR_GREATER
+        // Two candidate leads four scalars apart are only a width hint.
+        // LD3 validates all bytes, including the skipped units, before publication.
+        if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian && source.Length >= 48 &&
+            (source[0] & 0xf0) == 0xe0 && (source[12] & 0xf0) == 0xe0 &&
+            TryReadTripleStringArm64(source, out int size) is { } literal)
+        {
+            AdvanceFromPosition(start, size);
+            return literal;
+        }
+#endif
         int special = FindUtf8StringSpecial(source, out bool ascii);
         if (special < 0)
             LuminPackExceptionHelper.ThrowFormatException("Unterminated JSON string");
@@ -183,6 +194,63 @@ public ref partial struct LuminPackJsonReader
             return text;
         return CreateUtf8String(ReadStringUtf8Escaped<TOptions>(start, start + special, true));
     }
+
+#if NET9_0_OR_GREATER
+    /// <summary>Finds the end of a three-byte run while validating and decoding the same bytes.</summary>
+    /// <param name="source">At least 48 bytes following the opening quote.</param>
+    /// <param name="size">The consumed byte count including the closing quote on success.</param>
+    /// <returns>The decoded literal or null to resume normal scanning at the original position.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static unsafe string? TryReadTripleStringArm64(ReadOnlySpan<byte> source, out int size)
+    {
+        size = 0;
+        Span<char> chars = stackalloc char[Utf8LocalChars];
+        ref ushort dst = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(chars));
+        int count = 0;
+        fixed (byte* input = source)
+        {
+            do
+            {
+                // LD3 separates sixteen sequences. Any quote, escape or ASCII byte
+                // interrupts a triple, even if it occurs in a continuation lane.
+                var (lead, middle, end) = AdvSimd.Arm64.Load3xVector128AndUnzip(input + count * 3);
+                var high = (lead << 4) | ((middle >> 2) & Vector128.Create((byte)15));
+                var low = (middle << 6) | (end & Vector128.Create((byte)63));
+                var tag = high & Vector128.Create((byte)0xf8);
+                var invalid = ((lead & Vector128.Create((byte)0xf0)) ^ Vector128.Create((byte)0xe0)) |
+                    (((middle ^ Vector128.Create((byte)0x80)) | (end ^ Vector128.Create((byte)0x80))) & Vector128.Create((byte)0xc0)) |
+                    Vector128.Equals(tag, Vector128<byte>.Zero) | Vector128.Equals(tag, Vector128.Create((byte)0xd8));
+                AdvSimd.Arm64.ZipLow(low, high).AsUInt16().StoreUnsafe(ref dst, (nuint)count);
+                AdvSimd.Arm64.ZipHigh(low, high).AsUInt16().StoreUnsafe(ref dst, (nuint)count + 8);
+                // Normalize to full lanes before narrowing. Only the validated prefix
+                // can escape the private buffer, even when another token shares this load.
+                var stop = ~Vector128.Equals(invalid, Vector128<byte>.Zero);
+                ulong flags = AdvSimd.ShiftRightLogicalNarrowingLower(stop.AsUInt16(), 4).AsUInt64().ToScalar();
+                if (flags != 0)
+                {
+                    count += BitOperations.TrailingZeroCount(flags) >> 2;
+                    break;
+                }
+                count += 16;
+            } while (count <= chars.Length - 16 && count * 3 <= source.Length - 48);
+        }
+
+        int index = count * 3;
+        while (index < source.Length)
+        {
+            byte next = source[index++];
+            if (next == '"')
+            {
+                size = index;
+                return count == 1 ? char.ToString(chars[0]) : new string(chars.Slice(0, count));
+            }
+            if ((uint)(next - 32) > 95 || next == '\\' || count == chars.Length)
+                break;
+            chars[count++] = (char)next;
+        }
+        return null;
+    }
+#endif
 
     /// <summary>Decodes and validates a short bounded token with one UTF-8 pass.</summary>
     /// <param name="bytes">At most 512 bytes, or up to 1536 starting with a three-byte lead.</param>

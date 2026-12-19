@@ -229,6 +229,47 @@ public class JsonFusedStringScannerTest
         }
     }
 
+    /// <summary>Stops the interleaved triple scan at the first invalid lane, including across tokens.</summary>
+    [Fact]
+    public void TripleRunsDoNotPublishSpeculativeLanes()
+    {
+        using var state = new LuminPackReaderOptionalState();
+        foreach (int start in new[] { 0, 16, 480, 496, 512 })
+        for (int lane = 0; lane < 16; lane++)
+        {
+            string prefix = new('\u4e22', start + lane);
+            foreach (string suffix in new[] { "", "a", "abc", "\u007f", "\u00a2", "\ud83d\ude00", "\\n", "\\u0041" })
+            {
+                string token = "\"" + prefix + suffix + "\"";
+                byte[] data = Encoding.UTF8.GetBytes(" " + token + ",\"" + new string('\u4e5c', 32) + "\"");
+                int end = Encoding.UTF8.GetByteCount(token);
+                data[end + 1] = 0xff;
+                ReadOnlySpan<byte> input = data.AsSpan(1);
+                var reader = new LuminPackJsonReader(ref input, state);
+                string value = null!;
+                reader.Read<TestStrictUtf8Length>(ref value);
+                Assert.Equal(JsonSerializer.Deserialize<string>(token), value);
+                Assert.Equal(end, reader.Position);
+            }
+            foreach (byte invalid in new byte[] { 0, 31, (byte)'"', (byte)'\\', 0xc0, 0xff })
+            for (int split = 1; split <= 2; split++)
+            {
+                byte[] bytes = Encoding.UTF8.GetBytes("\"" + prefix + "\u4e22" + new string('\u96ea', 17) + "\"");
+                int index = 1 + prefix.Length * 3 + split;
+                bytes[index] = invalid;
+                ReadOnlySpan<byte> input = bytes;
+                var reader = new LuminPackJsonReader(ref input, state);
+                string value = null!;
+                FormatException? error = null;
+                try { reader.Read<TestStrictUtf8Length>(ref value); }
+                catch (FormatException exception) { error = exception; }
+                Assert.NotNull(error);
+                Assert.Null(value);
+                Assert.Equal(1, reader.Position);
+            }
+        }
+    }
+
     /// <summary>Corrupts leading and continuation bytes in every lane, including the final partial group.</summary>
     [Fact]
     public void MalformedUtf8NeverPublishesAStringOrConsumesItsPayload()
