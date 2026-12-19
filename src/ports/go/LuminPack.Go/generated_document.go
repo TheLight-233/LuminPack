@@ -134,6 +134,11 @@ func (r *DocumentJSONReader) RequireKey() {
 }
 func (r *DocumentJSONReader) Name() string { r.expect('"'); return r.text() }
 
+// ReadDocumentJSONEntry reads both named fields with the generated key and value operations.
+func ReadDocumentJSONEntry[K, V any](r *DocumentJSONReader, depth int, key func(*DocumentJSONReader, int) K, value func(*DocumentJSONReader, int) V) TypedEntry[K, V] {
+	return readJSONEntry(&r.jsonScanner, depth, func(d int) K { return key(r, d) }, func(d int) V { return value(r, d) })
+}
+
 // IntegerKey decodes a byte, Int32 or Int64 property in a generated document.
 func (r *DocumentJSONReader) IntegerKey(bits int) int64 {
 	name := r.Name()

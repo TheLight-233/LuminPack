@@ -147,7 +147,30 @@ private:
     static constexpr wire_layout layout{{Models...}};
 };
 
-/// The JSON KeyValuePair is a two-element array in key, value order.
+namespace detail
+{
+inline constexpr auto pair_key = json_name{u"Key"};
+inline constexpr auto pair_value = json_name{u"Value"};
+
+/// Read the named members of a framework object, including escaped and unordered names.
+void read_json_members(auto& input, auto&& read)
+{
+    const auto container = input.begin('{');
+    if (input.consume('}'))
+        return;
+    do
+    {
+        const auto name = input.read_name();
+        input.expect(':');
+        if (!read(name))
+            input.skip_value();
+    }
+    while (input.consume(','));
+    input.expect('}');
+}
+}
+
+/// KeyValuePair and non-property dictionary entries share the same JSON object.
 template<class Key, class Value>
 struct json_pair_codec
 {
@@ -155,6 +178,26 @@ struct json_pair_codec
 
     static value_type read(auto& input)
     {
+        std::optional<typename Key::value_type> key;
+        std::optional<typename Value::value_type> value;
+        detail::read_json_members(input, [&](const auto& name) {
+            if (name.template matches<detail::pair_key>())
+                key.emplace(Key::read(input));
+            else if (name.template matches<detail::pair_value>())
+                value.emplace(Value::read(input));
+            else
+                return false;
+            return true;
+        });
+        if (!key || !value)
+            throw wire_error("LuminPack JSON pair requires Key and Value.");
+        return {std::move(*key), std::move(*value)};
+    }
+
+    static value_type read_entry(auto& input)
+    {
+        if (input.peek() != '[')
+            return read(input);
         const auto array = input.begin('[');
         auto key = Key::read(input);
         input.expect(',');
@@ -163,13 +206,18 @@ struct json_pair_codec
         return {std::move(key), std::move(value)};
     }
 
+    static void write_fields(auto& output, const auto& key, const auto& value)
+    {
+        output.template write_opening_property<detail::pair_key>();
+        Key::write(output, key);
+        output.template write_ordered_property<detail::pair_value>(false);
+        Value::write(output, value);
+        output.token('}');
+    }
+
     static void write(auto& output, const value_type& value)
     {
-        output.token('[');
-        Key::write(output, value.first);
-        output.token(',');
-        Value::write(output, value.second);
-        output.token(']');
+        write_fields(output, value.first, value.second);
     }
 };
 

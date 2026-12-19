@@ -383,6 +383,32 @@ internal static class RectangularArrayOwnerFile
             w.Line("writer.WriteNull<" + Profile + ">();");
             w.Line("return;");
             w.Close();
+            w.Line("bool nested = " + string.Join(" && ", axes.Select(axis => "value.GetLowerBound(" + axis + ") == 0")) + ";");
+            // An empty axis hides subsequent lengths. Even an empty last axis can need more
+            // delimiters than fit in a UTF-16 document (for example 50000 x 50000 x 0).
+            w.Line("if (nested && value.Length == 0)");
+            w.Open();
+            w.Line("long units = 2;");
+            w.Line("for (int axis = " + axes[rank - 2] + "; axis >= 0; --axis)");
+            w.Open();
+            w.Line("int size = value.GetLength(axis);");
+            w.Line("units = (units + 1) * size + 1;");
+            w.Line("if (size == 0 || units > int.MaxValue / sizeof(char))");
+            w.Open();
+            w.Line("nested = false;");
+            w.Line("break;");
+            w.Close();
+            w.Close();
+            w.Close();
+            w.Line("if (nested)");
+            w.Open();
+            FirstJson(w);
+            w.Line("int offset = 0;");
+            w.Line("int columns = value.GetLength(" + axes[rank - 1] + ");");
+            WriteAxis(w, 0);
+            w.Line("return;");
+            w.Close();
+            w.Open();
             w.Line("writer.WriteObjectStart<" + Profile + ">();");
             WriteShape(w, "Lengths", "GetLength");
             WriteShape(w, "LowerBounds", "GetLowerBound");
@@ -405,6 +431,32 @@ internal static class RectangularArrayOwnerFile
             }
             w.Line("writer.WriteArrayEnd<" + Profile + ">();");
             w.Line("writer.WriteObjectEnd<" + Profile + ">();");
+            w.Close();
+        }
+
+        void WriteAxis(CodeWriter w, int axis)
+        {
+            w.Line("writer.WriteArrayStart<" + Profile + ">();");
+            if (axis + 1 != rank)
+            {
+                string index = "row" + axes[axis];
+                w.Line("for (int " + index + " = 0; " + index + " < value.GetLength(" + axes[axis] + "); ++" + index + ")");
+                w.Open();
+                WriteAxis(w, axis + 1);
+                w.Close();
+            }
+            else if (JsonNumberRunWriter.TryEmit(w, set, type, item,
+                Marshal + ".CreateReadOnlySpan(ref first, value.Length).Slice(offset, columns)", readBeforeSeparator: true))
+                w.Line("offset += columns;");
+            else
+            {
+                w.Line("for (int column = 0; column < columns; ++column)");
+                w.Open();
+                w.Line("ref var item = ref " + Unsafe + ".Add(ref first, (nint)(uint)offset++);");
+                w.Line(owner + ".Write<" + Profile + ">(ref writer, in item);");
+                w.Close();
+            }
+            w.Line("writer.WriteArrayEnd<" + Profile + ">();");
         }
 
         void WriteShape(CodeWriter w, string property, string accessor)
@@ -423,75 +475,47 @@ internal static class RectangularArrayOwnerFile
             w.Line("value = null;");
             w.Line("return;");
             w.Close();
-            w.Line("reader.TryConsumeObjectStart<" + Profile + ">();");
             string rankText = rank.ToString(CultureInfo.InvariantCulture);
             w.Line("global::System.Span<int> lengths = stackalloc int[" + rankText + "];");
             w.Line("global::System.Span<int> lowerBounds = stackalloc int[" + rankText + "];");
-            w.Line("bool hasLengths = false, hasLowerBounds = false;");
-            w.Line("bool hasValues = false;");
+            string tokens = reader + ".JsonTokenType.";
+            bool integerRun = JsonIntegerRunReader.Supports(set, type, item);
             w.Line("var items = global::System.Array.Empty<" + item + ">();");
             w.Line("int itemCount = 0;");
             string pool = "global::System.Buffers.ArrayPool<" + item + ">.Shared";
             string release = pool + ".Return(items, global::System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<" + item + ">());";
             w.Line("try");
             w.Open();
-            w.Line("while (reader.Read<" + Profile + ">())");
+            w.Line("if (reader.CurrentTokenType == " + reader + ".JsonTokenType.ArrayStart)");
             w.Open();
-            w.Line("if (reader.CurrentTokenType == " + reader + ".JsonTokenType.ObjectEnd) break;");
-            MatchProperty(w);
-            w.Line("reader.Read<" + Profile + ">();");
-            w.Line("if (property == 1 || property == 2)");
-            w.Open();
-            w.Line("reader.TryConsumeArrayStart<" + Profile + ">();");
-            w.Line("var shape = property == 1 ? lengths : lowerBounds;");
-            w.Line("ref int firstDimension = ref " + Marshal + ".GetReference(shape);");
-            w.Line("int index = 0;");
-            w.Line("do");
-            w.Open();
-            w.Line("reader.Read<" + Profile + ">();");
-            w.Line(Unsafe + ".Add(ref firstDimension, (nint)(uint)index) = reader.Read<int, " + Profile + ">();");
+            w.Line("lengths.Fill(-1);");
+            w.Line("lowerBounds.Clear();");
+            ReadAxis(0);
             w.Close();
-            w.Line("while (++index < shape.Length);");
-            w.Line("reader.ConsumeArrayEnd<" + Profile + ">();");
-            w.Line("if (property == 1) hasLengths = true;");
-            w.Line("else hasLowerBounds = true;");
-            w.Close();
-            w.Line("else if (property == 3)");
+            w.Line("else");
             w.Open();
-            w.Line("hasValues = true;");
-            w.Line("reader.TryConsumeArrayStart<" + Profile + ">();");
-            if (JsonIntegerRunReader.Supports(set, type, item))
+            JsonNamedFields.Read(w, reader, new[] { "Lengths", "LowerBounds", "Values" }, property =>
             {
-                w.Line("if (reader.TryRentIntegerArray<" + Profile + ", " + item + ">(out var staged, out int stagedCount))");
+                w.Line("if (reader.CurrentTokenType != " + tokens + "ArrayStart) " + Error + ".ThrowFormatException(\"Expected an array.\");");
+                if (property == 2)
+                {
+                    w.Line("itemCount = 0;");
+                    ReadItems(flat: true);
+                    return;
+                }
+                w.Line("var shape = " + (property == 0 ? "lengths" : "lowerBounds") + ";");
+                w.Line("ref int firstDimension = ref " + Marshal + ".GetReference(shape);");
+                w.Line("int index = 0;");
+                w.Line("do");
                 w.Open();
-                w.Line("if (items.Length != 0) " + release);
-                w.Line("items = staged;");
-                w.Line("itemCount = stagedCount;");
-                w.Line("continue;");
+                w.Line("if (!reader.Read<" + Profile + ">() || reader.CurrentTokenType != " + tokens + "Number)");
+                w.Indented(() => w.Line(Error + ".ThrowFormatException(\"Expected an integer dimension.\");"));
+                w.Line(Unsafe + ".Add(ref firstDimension, (nint)(uint)index) = reader.Read<int, " + Profile + ">();");
                 w.Close();
-            }
-            w.Line("int counted = reader.CountArrayElements<" + Profile + ">();");
-            w.Line("if (items.Length < counted)");
-            w.Open();
-            w.Line("if (items.Length != 0) " + release);
-            w.Line("items = global::System.Array.Empty<" + item + ">();");
-            w.Line("items = " + pool + ".Rent(counted);");
+                w.Line("while (++index < shape.Length);");
+                w.Line("reader.ConsumeArrayEnd<" + Profile + ">();");
+            });
             w.Close();
-            w.Line("itemCount = 0;");
-            w.Line("ref var firstItem = ref " + PackMarshal + ".GetNotNullArrayReference(items);");
-            w.Line("while (reader.Read<" + Profile + ">())");
-            w.Open();
-            w.Line("if (reader.CurrentTokenType == " + reader + ".JsonTokenType.ArrayEnd) break;");
-            w.Line(item + " item = default!;");
-            w.Line(owner + ".Read<" + Profile + ">(ref reader, ref item);");
-            w.Line("if (itemCount == items.Length) " + Error + ".ThrowMultiDimensionalArrayLengthMismatch();");
-            w.Line(Unsafe + ".Add(ref firstItem, (nint)(uint)itemCount++) = item;");
-            w.Close();
-            w.Close();
-            w.Line("else reader.Skip<" + Profile + ">();");
-            w.Close();
-            w.Line("if (!hasLengths || !hasLowerBounds || !hasValues) " + Error +
-                ".ThrowFormatException(\"A multidimensional JSON object requires Lengths, LowerBounds and Values properties.\");");
             w.Line("long expectedLength = " + string.Join(" || ", axes.Select(axis => "lengths[" + axis + "] == 0")) + " ? 0 : 1;");
             w.Line("ref int firstLength = ref " + Marshal + ".GetReference(lengths);");
             w.Line("int lengthIndex = 0;");
@@ -524,6 +548,105 @@ internal static class RectangularArrayOwnerFile
             w.Open();
             w.Line("if (items.Length != 0) " + release);
             w.Close();
+
+            void ReadAxis(int axis)
+            {
+                string count = "count" + axes[axis];
+                string length = "lengths[" + axes[axis] + "]";
+                if (axis + 1 == rank)
+                {
+                    w.Line("int rowStart = itemCount;");
+                    ReadItems(flat: false);
+                    w.Line("int " + count + " = itemCount - rowStart;");
+                }
+                else
+                {
+                    w.Line("int " + count + " = 0;");
+                    BeginItems();
+                    w.Line("if (reader.CurrentTokenType != " + tokens + "ArrayStart) " + Error +
+                        ".ThrowFormatException(\"Expected a nested JSON array.\");");
+                    ReadAxis(axis + 1);
+                    w.Line("++" + count + ";");
+                    w.Close();
+                }
+                w.Line("if (" + length + " != -1 && " + length + " != " + count + ") " + Error + ".ThrowMultiDimensionalArrayLengthMismatch();");
+                w.Line(length + " = " + count + ";");
+                if (axis + 1 != rank)
+                    w.Line("if (" + count + " == 0) lengths.Slice(" + axes[axis + 1] + ").Fill(0);");
+            }
+
+            void BeginItems()
+            {
+                w.Line("while (true)");
+                w.Open();
+                w.Line("if (!reader.Read<" + Profile + ">()) " + Error + ".ThrowFormatException(\"Unterminated JSON array.\");");
+                w.Line("if (reader.CurrentTokenType == " + tokens + "ArrayEnd) break;");
+            }
+
+            // Both the flat Values field and each nested row can use the checked integer run.
+            // Adopt the first lease, then append subsequent rows before returning their leases.
+            void ReadItems(bool flat)
+            {
+                if (integerRun)
+                {
+                    w.Line("if (reader.TryRentIntegerArray<" + Profile + ", " + item + ">(out var staged, out int stagedCount))");
+                    w.Open();
+                    if (!flat)
+                    {
+                        w.Line("if (itemCount != 0)");
+                        w.Open();
+                        w.Line("try");
+                        w.Open();
+                        Grow("stagedCount");
+                        w.Line("global::System.Array.Copy(staged, 0, items, itemCount, stagedCount);");
+                        w.Line("itemCount += stagedCount;");
+                        w.Close();
+                        w.Line("finally");
+                        w.Open();
+                        w.Line(pool + ".Return(staged);");
+                        w.Close();
+                        w.Close();
+                        w.Line("else");
+                        w.Open();
+                    }
+                    w.Line("if (items.Length != 0) " + release);
+                    w.Line("items = staged;");
+                    w.Line("itemCount = stagedCount;");
+                    if (!flat)
+                        w.Close();
+                    w.Close();
+                    w.Line("else");
+                    w.Open();
+                }
+                if (flat)
+                {
+                    w.Line("int counted = reader.CountArrayElements<" + Profile + ">();");
+                    Grow("counted");
+                }
+                BeginItems();
+                JsonIntegerRunReader.RejectNestedNumber(w, item);
+                w.Line(item + " item = default!;");
+                w.Line(owner + ".Read<" + Profile + ">(ref reader, ref item);");
+                if (flat)
+                    w.Line("if (itemCount == counted) " + Error + ".ThrowMultiDimensionalArrayLengthMismatch();");
+                else
+                    Grow("1");
+                w.Line("items[itemCount++] = item;");
+                w.Close();
+                if (integerRun)
+                    w.Close();
+            }
+
+            void Grow(string additional)
+            {
+                w.Line("if (" + additional + " > items.Length - itemCount)");
+                w.Open();
+                w.Line("var larger = " + pool + ".Rent(checked(itemCount + " + additional + "));");
+                w.Line("global::System.Array.Copy(items, larger, itemCount);");
+                w.Line("if (items.Length != 0) " + release);
+                w.Line("items = larger;");
+                w.Close();
+            }
         }
 
         void FirstJson(CodeWriter w)
@@ -553,40 +676,5 @@ internal static class RectangularArrayOwnerFile
         w.Line("if (" + dimension + " < 0) " + Error + ".ThrowNegativeMultiDimensionalArrayDimension();");
         w.Line("expectedLength *= " + dimension + ";");
         w.Line("if (expectedLength > int.MaxValue) " + Error + ".ThrowMultiDimensionalArrayDimensionsTooLarge();");
-    }
-
-    /// <summary>Matches the fixed envelope property names without allocating strings.</summary>
-    /// <param name="w">The source writer.</param>
-    private static void MatchProperty(CodeWriter w)
-    {
-        w.Line("int property;");
-        w.Line("if (default(" + Profile + ").JsonByteCount(1) == 1)");
-        w.Open();
-        w.Line("var propertyName = reader.ReadStringUtf8<" + Profile + ">();");
-        WriteChoice();
-        w.Close();
-        w.Line("else");
-        w.Open();
-        w.Line("var propertyName = reader.ReadStringUtf16<" + Profile + ">();");
-        WriteChoice();
-        w.Close();
-        w.Line("reader.CompleteValue();");
-
-        void WriteChoice()
-        {
-            w.Line("property =");
-            string[] names = { "Lengths", "LowerBounds", "Values" };
-            for (int index = 0; index < names.Length; index++)
-            {
-                string name = names[index];
-                w.IndentedLine("propertyName.Length == " + name.Length.ToString(CultureInfo.InvariantCulture) + " &&");
-                for (int position = 0; position < name.Length; position++)
-                {
-                    string suffix = position + 1 == name.Length ? " ? " + (index + 1).ToString(CultureInfo.InvariantCulture) + " :" : " &&";
-                    w.IndentedLine("propertyName[" + position.ToString(CultureInfo.InvariantCulture) + "] == '" + name[position] + "'" + suffix);
-                }
-            }
-            w.IndentedLine("0;");
-        }
     }
 }

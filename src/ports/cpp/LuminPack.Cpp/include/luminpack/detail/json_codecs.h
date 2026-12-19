@@ -118,6 +118,7 @@ struct json_codec<required_codec<string_codec<Profile>>> : json_string_codec
 template<class Element>
 struct json_list_codec
 {
+    using element_codec = Element;
     using element_type = typename Element::value_type;
     using value_type = std::optional<std::vector<element_type>>;
 
@@ -205,7 +206,10 @@ T read_integer_key(std::u16string_view text)
 }
 }
 
-/// String and fixed-width integer keys use object properties. Other keys retain pair framing.
+template<class Key, class Value>
+struct json_pair_codec;
+
+/// String and fixed-width integer keys use object properties. Other keys use named entries.
 template<class Key, class Value, class Hash = detail::key_hash<typename Key::value_type>,
     class Equal = detail::key_equal<typename Key::value_type>>
 struct json_dictionary_codec
@@ -264,13 +268,9 @@ struct json_dictionary_codec
             return;
         do
         {
-            const auto pair = input.begin('[');
-            auto key = Key::read(input);
+            auto [key, value] = json_pair_codec<Key, Value>::read_entry(input);
             if (detail::is_null_key(key))
                 throw wire_error("Null key in a LuminPack JSON dictionary.");
-            input.expect(',');
-            auto value = Value::read(input);
-            input.expect(']');
             entries.insert_or_assign(std::move(key), std::move(value));
         }
         while (input.consume(','));
@@ -296,17 +296,18 @@ struct json_dictionary_codec
                 throw std::invalid_argument("Null key in a LuminPack JSON dictionary.");
             if (!std::exchange(first, false))
                 output.token(',');
-            if constexpr (!properties)
-                output.token('[');
-            if constexpr (integer_keys)
-                output.token('"');
-            Key::write(output, key);
-            if constexpr (integer_keys)
-                output.token('"');
-            output.token(properties ? ':' : ',');
-            Value::write(output, value);
-            if constexpr (!properties)
-                output.token(']');
+            if constexpr (properties)
+            {
+                if constexpr (integer_keys)
+                    output.token('"');
+                Key::write(output, key);
+                if constexpr (integer_keys)
+                    output.token('"');
+                output.token(':');
+                Value::write(output, value);
+            }
+            else
+                json_pair_codec<Key, Value>::write_fields(output, key, value);
         }
         output.token(properties ? '}' : ']');
     }

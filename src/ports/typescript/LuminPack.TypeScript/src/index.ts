@@ -305,6 +305,33 @@ function defaultMemory(family?: string): boolean {
     return family === "System.Memory" || family === "System.ReadOnlyMemory" || family === "System.Buffers.ReadOnlySequence";
 }
 
+function componentName(kind: "pair" | "tuple", index: number): string {
+    if (kind === "pair") return index === 0 ? "Key" : "Value";
+    return index === 7 ? "Rest" : "Item" + (index + 1);
+}
+
+function requiredMember(value: JsonValue, name: string): JsonValue {
+    const fields = jsonObject(value);
+    if (!own(fields, name)) throw new WireError("Missing LuminPack JSON member " + name + ".");
+    return fields[name];
+}
+
+function checkJsonRank(rank: number): void {
+    if (!Number.isInteger(rank) || rank < 2 || rank > 32) throw new WireError("Invalid LuminPack JSON rectangular rank.");
+}
+
+function canNest(lengths: number[], lowerBounds: number[]): boolean {
+    if (!lengths.length || lowerBounds.some(lower => lower !== 0)) return false;
+    if (!lengths.includes(0)) return true;
+    // Only a last-axis zero is unambiguous, and the expanded brackets must fit in UTF-16.
+    let units = 2;
+    for (let i = lengths.length - 2; i >= 0; --i) {
+        units = (units + 1) * lengths[i] + 1;
+        if (!lengths[i] || units > 0x3fff_ffff) return false;
+    }
+    return true;
+}
+
 function dimensions(value: unknown, rank: number): number[] {
     const items = sequence(value, rank);
     if (items.length !== rank || items.some(item => typeof item !== "number" || !Number.isInteger(item) ||
@@ -1416,14 +1443,14 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
             }
             case "pair": case "tuple": {
                 input.depth(depth);
-                if (wire.elements.length > maximum) throw orderedJsonMiss;
-                input.expect("[");
+                input.expect("{");
                 const values = [];
                 for (const element of wire.elements) {
                     if (values.length !== 0) input.expect(",");
+                    input.expect('"' + componentName(wire.kind, values.length) + '":');
                     values.push(this.readOrderedJsonWire(element, input, utf8, depth + 1));
                 }
-                input.expect("]");
+                input.expect("}");
                 return values;
             }
             case "dictionary": {
@@ -1462,12 +1489,12 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
                 do {
                     if (++count > maximum) throw orderedJsonMiss;
                     input.depth(depth + 1);
-                    input.expect("[");
+                    input.expect('{"Key":');
                     const key = this.readOrderedJsonWire(wire.key, input, utf8, depth + 2);
                     if (key === null) throw orderedJsonMiss;
-                    input.expect(",");
+                    input.expect(',"Value":');
                     values.set(key, this.readOrderedJsonWire(wire.value, input, utf8, depth + 2));
-                    input.expect("]");
+                    input.expect("}");
                 } while (input.consume(","));
                 input.expect("]");
                 return values;
@@ -1496,20 +1523,33 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
             case "contract": return this.checkDictionaryPairs(this.plan(shape.type), value, pairs);
             case "nullable": return this.checkDictionaryPairs(shape.element, value, pairs);
             case "sequence": case "rectangular": {
-                const items = shape.kind === "sequence" ? value : !Array.isArray(value) && value.Values;
-                if (Array.isArray(items)) for (const item of items) this.checkDictionaryPairs(shape.element, item, pairs);
+                const visit = (row: JsonValue, rank: number): void => {
+                    if (!Array.isArray(row)) return;
+                    for (const item of row) {
+                        if (rank > 1) visit(item, rank - 1);
+                        else this.checkDictionaryPairs(shape.element, item, pairs);
+                    }
+                };
+                if (shape.kind === "sequence") visit(value, 1);
+                else if (Array.isArray(value)) visit(value, shape.rank);
+                else visit(value.Values, 1);
                 return;
             }
             case "pair": case "tuple":
-                if (Array.isArray(value)) shape.elements.forEach((wire, i) => this.checkDictionaryPairs(wire, value[i], pairs));
+                if (!Array.isArray(value)) shape.elements.forEach((wire, i) =>
+                    this.checkDictionaryPairs(wire, value[componentName(shape.kind, i)], pairs));
                 return;
             case "dictionary":
                 if (Array.isArray(value)) {
                     for (const pair of value) {
-                        if (!Array.isArray(pair) || pair.length !== 2) continue;
-                        pairs.delete(pair);
-                        this.checkDictionaryPairs(shape.key, pair[0], pairs);
-                        this.checkDictionaryPairs(shape.value, pair[1], pairs);
+                        if (Array.isArray(pair) && pair.length === 2) {
+                            pairs.delete(pair);
+                            this.checkDictionaryPairs(shape.key, pair[0], pairs);
+                            this.checkDictionaryPairs(shape.value, pair[1], pairs);
+                        } else if (pair && typeof pair === "object" && !(pair instanceof JsonNumber) && !Array.isArray(pair)) {
+                            this.checkDictionaryPairs(shape.key, pair.Key, pairs);
+                            this.checkDictionaryPairs(shape.value, pair.Value, pairs);
+                        }
                     }
                 } else if (shape.key.kind === "string" || integerProperty(shape.key)) {
                     for (const item of Object.values(value)) this.checkDictionaryPairs(shape.value, item, pairs);
@@ -1529,9 +1569,8 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
             case "sequence": return value === null ? nullSequence(wire) :
                 jsonArray(value, this.limits.maxCollection).map(item => this.readJsonWire(wire.element, item, encoding, state));
             case "pair": case "tuple": {
-                const values = jsonArray(value, wire.elements.length);
-                if (values.length !== wire.elements.length) throw new WireError("Incorrect LuminPack JSON tuple length.");
-                return wire.elements.map((item, index) => this.readJsonWire(item, values[index], encoding, state));
+                return wire.elements.map((item, index) => this.readJsonWire(item,
+                    requiredMember(value, componentName(wire.kind, index)), encoding, state));
             }
             case "dictionary": {
                 if (value === null) return null;
@@ -1546,7 +1585,7 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
                         this.readJsonWire(wire.value, object[key], encoding, state));
                 } else {
                     for (const item of jsonArray(value, this.limits.maxCollection)) {
-                        const pair = jsonArray(item, 2);
+                        const pair = Array.isArray(item) ? item : [requiredMember(item, "Key"), requiredMember(item, "Value")];
                         if (pair.length !== 2) throw new WireError("Invalid LuminPack JSON dictionary entry.");
                         const key = this.readJsonWire(wire.key, pair[0], encoding, state);
                         if (key === null) throw new WireError("Null LuminPack JSON dictionary key.");
@@ -1557,6 +1596,25 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
             }
             case "rectangular": {
                 if (value === null) return null;
+                checkJsonRank(wire.rank);
+                if (Array.isArray(value)) {
+                    const lengths = new Array<number>(wire.rank).fill(0);
+                    const values: unknown[] = [];
+                    const visit = (row: JsonValue[], axis: number, first: boolean): void => {
+                        if (axis >= wire.rank || !first && row.length !== lengths[axis])
+                            throw new WireError("Inconsistent LuminPack JSON rectangular dimensions.");
+                        lengths[axis] = row.length;
+                        if (axis + 1 === wire.rank) {
+                            if (values.length + row.length > this.limits.maxCollection)
+                                throw new WireError("LuminPack rectangular array exceeds its size limit.");
+                            for (const item of row) values.push(this.readJsonWire(wire.element, item, encoding, state));
+                        } else {
+                            row.forEach((child, i) => visit(jsonArray(child, this.limits.maxCollection), axis + 1, first && i === 0));
+                        }
+                    };
+                    visit(jsonArray(value, this.limits.maxCollection), 0, true);
+                    return { lengths, lowerBounds: new Array<number>(wire.rank).fill(0), values };
+                }
                 const rect = jsonObject(value);
                 const lengths = dimensions(jsonArray(rect.Lengths, wire.rank).map(item => readJsonScalar(item, "int", 4, true)), wire.rank);
                 const lowerBounds = dimensions(jsonArray(rect.LowerBounds, wire.rank).map(item => readJsonScalar(item, "int", 4, true)), wire.rank);
@@ -1570,19 +1628,20 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
         }
     }
 
-    private writeJsonElements(wire: Wire, values: ArrayLike<unknown>, encoding: JsonEncoding, state: WriteState, parts: JsonSink): void {
+    private writeJsonElements(wire: Wire, values: ArrayLike<unknown>, encoding: JsonEncoding, state: WriteState,
+        parts: JsonSink, start = 0, end = values.length): void {
         if (parts instanceof JsonByteOutput && wire.kind === "scalar" && wire.type === "int") {
             parts.token(91);
-            for (let i = 0; i < values.length; i++) {
-                if (i) parts.token(44);
+            for (let i = start; i < end; i++) {
+                if (i !== start) parts.token(44);
                 parts.int(values[i]);
             }
             parts.token(93);
             return;
         }
         parts.push("[");
-        for (let index = 0; index < values.length; index++) {
-            if (index !== 0) parts.push(",");
+        for (let index = start; index < end; index++) {
+            if (index !== start) parts.push(",");
             this.writeJsonWire(wire, values[index], encoding, state, parts);
         }
         parts.push("]");
@@ -1617,12 +1676,13 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
             case "pair": case "tuple": {
                 const values = sequence(value, wire.elements.length);
                 if (values.length !== wire.elements.length) throw new WireError("Incorrect LuminPack JSON tuple length.");
-                parts.push("[");
+                parts.push("{");
                 for (let index = 0; index < values.length; index++) {
                     if (index !== 0) parts.push(",");
+                    parts.push('"', componentName(wire.kind, index), '":');
                     this.writeJsonWire(wire.elements[index], values[index], encoding, state, parts);
                 }
-                parts.push("]");
+                parts.push("}");
                 return;
             }
             case "dictionary": {
@@ -1672,18 +1732,11 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
                     let first = true;
                     for (const [key, item] of value) {
                         if (key === null) throw new WireError("Null LuminPack JSON dictionary key.");
-                        if (wire.key.kind === "scalar") {
-                            parts.push(first ? "[" : ",[", writeJsonScalar(wire.key.type, key, this.nativeBytes), ",");
-                            this.writeJsonWire(wire.value, item, encoding, state, parts);
-                            parts.push("]");
-                        } else {
-                            // Preserve the reference-registration order for keyed records.
-                            const keyParts: string[] = [];
-                            const itemParts: string[] = [];
-                            this.writeJsonWire(wire.value, item, encoding, state, itemParts);
-                            this.writeJsonWire(wire.key, key, encoding, state, keyParts);
-                            parts.push(first ? "[" : ",[", keyParts.join(""), ",", itemParts.join(""), "]");
-                        }
+                        parts.push(first ? '{"Key":' : ',{"Key":');
+                        this.writeJsonWire(wire.key, key, encoding, state, parts);
+                        parts.push(',"Value":');
+                        this.writeJsonWire(wire.value, item, encoding, state, parts);
+                        parts.push("}");
                         first = false;
                     }
                     parts.push("]");
@@ -1692,6 +1745,7 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
             }
             case "rectangular": {
                 if (value === null) { parts.push("null"); return; }
+                checkJsonRank(wire.rank);
                 const rect = object(value);
                 const lengths = dimensions(rect.lengths, wire.rank);
                 const lowerBounds = dimensions(rect.lowerBounds, wire.rank);
@@ -1699,6 +1753,24 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
                 if (rectangularSize(lengths, this.limits.maxCollection) !== items.length)
                     throw new WireError("LuminPack JSON rectangular dimensions differ from its element count.");
                 rectangularBounds(lengths, lowerBounds);
+                if (canNest(lengths, lowerBounds)) {
+                    let offset = 0;
+                    const visit = (axis: number): void => {
+                        if (axis + 1 === lengths.length) {
+                            this.writeJsonElements(wire.element, items, encoding, state, parts, offset, offset + lengths[axis]);
+                            offset += lengths[axis];
+                            return;
+                        }
+                        parts.push("[");
+                        for (let i = 0; i < lengths[axis]; ++i) {
+                            if (i) parts.push(",");
+                            visit(axis + 1);
+                        }
+                        parts.push("]");
+                    };
+                    visit(0);
+                    return;
+                }
                 parts.push('{"Lengths":');
                 this.writeJsonDimensions(lengths, parts);
                 parts.push(',"LowerBounds":');

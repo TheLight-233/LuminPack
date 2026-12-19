@@ -8,7 +8,7 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 /// two raw scalars store packed raw pairs. The binary write copies the dense entry storage when the runtime layout is the 64-bit
 /// one and the dictionary has no removed entries, and enumerates otherwise. The binary read reuses a non-null destination
 /// through a staged refill, or builds a fresh dictionary directly in its entry storage and rebuilds its buckets, falling back to
-/// <c>Add</c>. JSON string keys name object properties. Readers also accept the array-of-pairs form.</remarks>
+/// <c>Add</c>. JSON string and fixed-width integer keys name object properties. Other keys use named entries.</remarks>
 internal static class DictionaryOwnerFile
 {
     // The sparse scalar template is used only for these native nullable payloads.
@@ -850,7 +850,6 @@ internal static class DictionaryOwnerFile
                     w.Line(properties ? "writer.WriteObjectStart<TLuminProfile>();" : "writer.WriteArrayStart<TLuminProfile>();");
                     var pairWriter = new DictionaryJsonPairWriter(w, keyOwner, valueOwner, key, value,
                         pair && contractModel?.Supports("JsonIntegerPair") == true, capturedPair: true, properties: properties);
-                    pairWriter.Begin();
                     w.Line("foreach (var item in value)");
                     w.Open();
                     pairWriter.Write("item.Key", "item.Value");
@@ -935,37 +934,7 @@ internal static class DictionaryOwnerFile
                         w.Close();
                     }
                     w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
-                    w.Line("while (reader.Read<TLuminProfile>())");
-                    w.Open();
-                    w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ArrayEnd)");
-                    w.Line("    break;");
-                    // An entry that is not an array is skipped whole, which keeps the outer array boundary.
-                    w.Line("if (reader.CurrentTokenType != " + jsonReader + ".JsonTokenType.ArrayStart)");
-                    w.Open();
-                    w.Line("reader.Skip<TLuminProfile>();");
-                    w.Line("continue;");
-                    w.Close();
-                    w.Blank();
-                    w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
-                    w.Line(key + " key = default !;");
-                    w.Line(value + " itemValue = default !;");
-                    w.Line("if (reader.Read<TLuminProfile>() && reader.CurrentTokenType != " + jsonReader + ".JsonTokenType.ArrayEnd)");
-                    w.Open();
-                    w.Line(keyOwner + ".Read<TLuminProfile>(ref reader, ref key);");
-                    w.Line("if (reader.Read<TLuminProfile>() && reader.CurrentTokenType != " + jsonReader + ".JsonTokenType.ArrayEnd)");
-                    w.Open();
-                    w.Line(valueOwner + ".Read<TLuminProfile>(ref reader, ref itemValue);");
-                    // A missing value has already consumed the entry end; drain only after an actual value.
-                    w.Line("while (reader.Read<TLuminProfile>())");
-                    w.Open();
-                    w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ArrayEnd)");
-                    w.Line("    break;");
-                    w.Line("reader.Skip<TLuminProfile>();");
-                    w.Close();
-                    w.Close();
-                    w.Close();
-                    w.Line("value[key] = itemValue;");
-                    w.Close();
+                    DictionaryJsonArrayReader.Emit(w, keyOwner, valueOwner, key, value, jsonReader, "value[key] = itemValue;");
                     w.Close();
                     w.Blank();
                     break;

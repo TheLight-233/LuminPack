@@ -16,23 +16,44 @@ internal static class DictionaryJsonArrayReader
     /// <param name="seedValue">An optional seed applied only when a value token is present.</param>
     /// <param name="beforeStore">An optional emitter preparing storage for this pair.</param>
     /// <param name="seedKey">An optional seed applied only when an entry key is present.</param>
+    /// <param name="keyName">The entry key or element property.</param>
+    /// <param name="valueName">The entry value or priority property.</param>
     internal static void Emit(CodeWriter w, string keyOwner, string valueOwner, string key, string value, string jsonReader,
-        string store, string? seedValue = null, System.Action<CodeWriter>? beforeStore = null, string? seedKey = null)
+        string store, string? seedValue = null, System.Action<CodeWriter>? beforeStore = null, string? seedKey = null,
+        string keyName = "Key", string valueName = "Value")
     {
         w.Line("while (reader.Read<TLuminProfile>())");
         w.Open();
         w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ArrayEnd)");
         w.Line("    break;");
-        // An entry that is not an array is skipped whole, which keeps the outer array boundary.
-        w.Line("if (reader.CurrentTokenType != " + jsonReader + ".JsonTokenType.ArrayStart)");
+        w.Line("if (reader.CurrentTokenType is not (" + jsonReader + ".JsonTokenType.ObjectStart or " + jsonReader + ".JsonTokenType.ArrayStart))");
         w.Open();
         w.Line("reader.Skip<TLuminProfile>();");
         w.Line("continue;");
         w.Close();
         w.Blank();
-        w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
         w.Line(key + " key = default !;");
         w.Line(value + " itemValue = default !;");
+        w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ObjectStart)");
+        w.Open();
+        JsonNamedFields.Read(w, jsonReader, new[] { keyName, valueName }, index =>
+        {
+            if (index == 0)
+            {
+                if (seedKey != null)
+                    w.Line(seedKey);
+                w.Line(keyOwner + ".Read<TLuminProfile>(ref reader, ref key);");
+            }
+            else
+            {
+                if (seedValue != null)
+                    w.Line("if ((fields & 1) != 0) { " + seedValue + " }");
+                w.Line(valueOwner + ".Read<TLuminProfile>(ref reader, ref itemValue);");
+            }
+        });
+        w.Close();
+        w.Line("else");
+        w.Open();
         w.Line("if (reader.Read<TLuminProfile>() && reader.CurrentTokenType != " + jsonReader + ".JsonTokenType.ArrayEnd)");
         w.Open();
         if (seedKey != null)
@@ -52,8 +73,11 @@ internal static class DictionaryJsonArrayReader
         w.Close();
         w.Close();
         w.Close();
+        w.Close();
         beforeStore?.Invoke(w);
         w.Line(store);
         w.Close();
+        w.Line("if (reader.CurrentTokenType != " + jsonReader + ".JsonTokenType.ArrayEnd)");
+        w.Indented(() => w.Line("global::LuminPack.Code.LuminPackExceptionHelper.ThrowFormatException(\"Unterminated JSON entry array.\");"));
     }
 }

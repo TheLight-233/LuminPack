@@ -367,27 +367,23 @@ internal static class ClosedGenericOwnerFile
 
             if (lazy)
             {
-                w.Line("writer.WriteObjectStart<TLuminProfile>();");
-                w.Line("writer.WritePropertyName<TLuminProfile>(\"Value\");");
+                LazyJson(w, c, writing: true);
+                return;
             }
-            else if (!nullable)
-                w.Line("writer.WriteArrayStart<TLuminProfile>();");
+            if (!nullable)
+                w.Line("writer.WriteObjectStart<TLuminProfile>();");
             for (int i = 0; i < model.Arguments.Length; i++)
             {
                 if (i != 0)
-                {
-                    w.Line("writer.WriteByteRaw<TLuminProfile>((byte)',');");
-                    w.Line("writer.SetFirstElement(true);");
-                }
-
+                    w.Line("writer.SetFirstElement(false);");
+                if (!nullable)
+                    w.Line("writer.WritePropertyName<TLuminProfile>(\"" + names[i] + "\");");
                 w.Line(model.Arguments[i].Type + " item" + i + " = value." + names[i] + ";");
                 w.Line(FormatterElementEmitter.Owner(set, model.Arguments[i]) + ".Write<TLuminProfile>(ref writer, in item" + i + ");");
             }
 
-            if (lazy)
+            if (!nullable)
                 w.Line("writer.WriteObjectEnd<TLuminProfile>();");
-            else if (!nullable)
-                w.Line("writer.WriteArrayEnd<TLuminProfile>();");
         }
 
         void JsonRead(CodeWriter w, SpecialOwnerContext c)
@@ -401,45 +397,122 @@ internal static class ClosedGenericOwnerFile
                 w.Close();
             }
 
+            if (lazy)
+            {
+                LazyJson(w, c, writing: false);
+                return;
+            }
+
             // Present managed records can refill their existing members through the ordinary JSON read.
             bool reuseNullable = nullable && !model.UnmanagedNullablePayload &&
                 model.Arguments[0].Payload is StructModel { Storage: StructStorage.ManagedRecord };
             for (int i = 0; i < model.Arguments.Length; i++)
                 w.Line(model.Arguments[i].Type + " item" + i + " = " + (reuseNullable ? "value.GetValueOrDefault()" : "default!") + ";");
-            if (lazy)
-            {
-                w.Line("reader.TryConsumeObjectStart<TLuminProfile>();");
-                w.Line("bool hasValue = false;");
-                w.Line("while (reader.Read<TLuminProfile>())");
-                w.Open();
-                w.Line("if (reader.CurrentTokenType == " + c.JsonReader + ".JsonTokenType.ObjectEnd) break;");
-                GenericOwnerFile.ReadLazyPropertyName(w, "TLuminProfile", c.JsonReader);
-                w.Line("reader.CompleteValue();");
-                w.Line("reader.Read<TLuminProfile>();");
-                w.Line("if (isValueProperty)");
-                w.Open();
-                w.Line(FormatterElementEmitter.Owner(set, model.Arguments[0]) + ".Read<TLuminProfile>(ref reader, ref item0);");
-                w.Line("hasValue = true;");
-                w.Close();
-                w.Line("else reader.Skip<TLuminProfile>();");
-                w.Close();
-                w.Line("if (!hasValue) global::LuminPack.Code.LuminPackExceptionHelper.ThrowFormatException(\"A Lazy JSON object requires a Value property.\");");
-            }
-            else if (nullable)
+            if (nullable)
                 w.Line(FormatterElementEmitter.Owner(set, model.Arguments[0]) + ".Read<TLuminProfile>(ref reader, ref item0);");
             else
-            {
-                w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
-                for (int i = 0; i < model.Arguments.Length; i++)
-                {
-                    w.Line("reader.Read<TLuminProfile>();");
-                    w.Line(FormatterElementEmitter.Owner(set, model.Arguments[i]) + ".Read<TLuminProfile>(ref reader, ref item" + i + ");");
-                }
-
-                w.Line("reader.ConsumeArrayEnd<TLuminProfile>();");
-            }
+                JsonNamedFields.Read(w, c.JsonReader, names, i =>
+                    w.Line(FormatterElementEmitter.Owner(set, model.Arguments[i]) + ".Read<TLuminProfile>(ref reader, ref item" + i + ");"));
 
             Assign(w);
+        }
+
+        // A marker must be outside the leaf's JSON domain. An object can itself have a single
+        // Value property, so use a string for structured leaves and an object for scalars.
+        void LazyJson(CodeWriter w, SpecialOwnerContext c, bool writing)
+        {
+            var layers = new System.Collections.Generic.List<FormatterModel>();
+            var leaf = model;
+            while (leaf.Definition == GenericIdentity.Lazy)
+            {
+                layers.Add(leaf);
+                leaf = leaf.Arguments[0];
+            }
+            var payload = leaf.Definition == GenericIdentity.Nullable ? leaf.Arguments[0] : leaf;
+            bool scalar = payload.Definition is FormatterDefinitions.Scalar or FormatterRegistry.String or
+                FormatterRegistry.CultureInfo or "System.Uri" or "System.Version" or "System.Text.StringBuilder" or
+                "System.TimeZoneInfo" or "System.Type" or "System.Numerics.BigInteger" ||
+                payload.Definition == FormatterDefinitions.FrameworkScalar && !payload.Type.StartsWith("global::System.Numerics.", StringComparison.Ordinal);
+            bool singleScalar = scalar && layers.Count == 1;
+            // Some value-type collections also represent an absent backing store with JSON null.
+            string? absentStorage = leaf.Definition switch
+            {
+                GenericIdentity.ArraySegment => ".Array is null",
+                "System.Collections.Immutable.ImmutableArray" => ".IsDefault",
+                _ => null
+            };
+            bool nullableLeaf = absentStorage != null || leaf.Definition == GenericIdentity.Nullable || !(leaf.Raw || leaf.RawCollection ||
+                leaf.Definition is GenericIdentity.KeyValuePair or GenericIdentity.ValueTuple || leaf.Payload is StructModel);
+            string owner = FormatterElementEmitter.Owner(set, leaf);
+            if (writing)
+            {
+                for (int i = 0; i < layers.Count; ++i)
+                {
+                    string local = "item" + i;
+                    w.Line("var " + local + " = " + (i == 0 ? "value" : "item" + (i - 1)) + ".Value;");
+                    if (i == layers.Count - 1 && !nullableLeaf)
+                        break;
+                    if (singleScalar)
+                    {
+                        GenericOwnerFile.WriteLazyNull(w, local);
+                        continue;
+                    }
+                    w.Line("if (" + (i + 1 == layers.Count && absentStorage != null
+                        ? local + absentStorage : "(object?)" + local + " is null") + ")");
+                    w.Open();
+                    if (scalar)
+                    {
+                        w.Line("writer.WriteObjectStart<TLuminProfile>();");
+                        w.Line("writer.WritePropertyName<TLuminProfile>(\"$lazyNull\");");
+                        w.Line("writer.Write<TLuminProfile>(" + (i + 1) + ");");
+                        w.Line("writer.WriteObjectEnd<TLuminProfile>();");
+                    }
+                    else
+                        w.Line("writer.Write<TLuminProfile>(\"$lazy:null:" + (i + 1) + "\");");
+                    w.Line("return;");
+                    w.Close();
+                }
+                w.Line(owner + ".Write<TLuminProfile>(ref writer, in item" + (layers.Count - 1) + ");");
+                return;
+            }
+
+            w.Line(leaf.Type + " item = default!;");
+            void ReadItem() => w.Line(owner + ".Read<TLuminProfile>(ref reader, ref item);");
+            if (!nullableLeaf && layers.Count == 1 && !scalar)
+                ReadItem();
+            else if (singleScalar)
+                GenericOwnerFile.ReadLazyScalar(w, c.JsonReader, ReadItem);
+            else
+            {
+                w.Line("if (reader.CurrentTokenType == " + c.JsonReader + ".JsonTokenType." + (scalar ? "ObjectStart" : "String") + ")");
+                w.Open();
+                if (scalar)
+                {
+                    w.Line("int depth = 0;");
+                    JsonNamedFields.Read(w, c.JsonReader, new[] { "$lazyNull" }, _ => w.Line("depth = reader.Read<int, TLuminProfile>();"));
+                }
+                else
+                    w.Line("string depth = reader.Read<string, TLuminProfile>();");
+                for (int i = 0; i < layers.Count - (nullableLeaf ? 0 : 1); ++i)
+                {
+                    w.Line("if (depth == " + (scalar ? (i + 1).ToString() : "\"$lazy:null:" + (i + 1) + "\"") + ")");
+                    w.Open();
+                    Construct(i, "default(" + layers[i].Arguments[0].Type + ")!");
+                    w.Line("return;");
+                    w.Close();
+                }
+                w.Line("global::LuminPack.Code.LuminPackExceptionHelper.ThrowFormatException(\"Invalid Lazy null depth.\");");
+                w.Close();
+                ReadItem();
+            }
+            Construct(layers.Count - 1, "item!");
+
+            void Construct(int index, string expression)
+            {
+                for (; index >= 0; --index)
+                    expression = "new " + layers[index].Type + "(" + expression + ")";
+                w.Line("value = " + expression + ";");
+            }
         }
 
         void Assign(CodeWriter w)

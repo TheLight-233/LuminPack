@@ -21,6 +21,7 @@ public final class FastPathChecks {
         checkScalarRoot();
         checkOrderedJson();
         checkIntegerKeys();
+        checkNamedJson();
         checkFloatingJson();
     }
 
@@ -162,6 +163,35 @@ public final class FastPathChecks {
                 throw new AssertionError("Accepted invalid ordered JSON");
             } catch (IllegalArgumentException | ArithmeticException expectedFailure) {
                 // The ordered path and its fallback must enforce the same syntax, width and shape limits.
+            }
+        }
+    }
+
+    private static void checkNamedJson() {
+        var codec = LuminPack.fromManifest("""
+            {"version":1,"root":"Shape","rootWire":{"kind":"tuple","elements":[
+             {"kind":"pair","elements":[{"kind":"scalar","type":"int"},{"kind":"string"}]},
+             {"kind":"rectangular","rank":2,"element":{"kind":"scalar","type":"int"}}]}}
+            """);
+        String canonical = "{\"Item1\":{\"Key\":1,\"Value\":null},\"Item2\":[[1,2],[3,4]]}";
+        String shuffled = "{\"Item2\":[[1,2],[3,4]],\"Extra\":[1],\"Item1\":{\"Value\":null,\"K\\u0065y\":1}}";
+        for (int encoding : new int[]{LuminPack.UTF8, LuminPack.UTF16}) {
+            var charset = encoding == LuminPack.UTF8 ? StandardCharsets.UTF_8 : StandardCharsets.UTF_16LE;
+            Object decoded = codec.readJson(shuffled.getBytes(charset), encoding);
+            require(Arrays.equals(canonical.getBytes(charset), codec.writeJson(decoded, encoding)), "Named JSON components");
+            for (String rows : List.of("[[],[]]", "{\"Lengths\":[0,2],\"LowerBounds\":[0,0],\"Values\":[]}")) {
+                byte[] empty = canonical.replace("[[1,2],[3,4]]", rows).getBytes(charset);
+                require(Arrays.equals(empty, codec.writeJson(codec.readJson(empty, encoding), encoding)), "Empty JSON rows");
+            }
+        }
+        for (String invalid : List.of(canonical.replace(",\"Value\":null", ""),
+                canonical.replace("[3,4]", "[3]"), canonical.replace("[3,4]", "null"),
+                canonical.replace("[[1,2],[3,4]]", "{\"Lengths\":[2,1],\"LowerBounds\":[2147483647,0],\"Values\":[1,2]}"))) {
+            try {
+                codec.readJson(invalid.getBytes(StandardCharsets.UTF_8), LuminPack.UTF8);
+                throw new AssertionError("Accepted malformed named JSON: " + invalid);
+            } catch (IllegalArgumentException expectedFailure) {
+                // Required fields, equal row lengths and valid bounds are part of the wire contract.
             }
         }
     }

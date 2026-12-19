@@ -80,7 +80,7 @@ void exchange_json(const interop_models::path& directory, const std::string& fil
     verify(value);
     std::vector<std::byte> buffer(original.size());
     const auto encoded = write_json_document<Json, Encoding>(buffer, value);
-    require(std::ranges::equal(encoded, original), "Write the exact managed rectangular JSON envelope.");
+    require(std::ranges::equal(encoded, original), "Write the exact managed rectangular JSON representation.");
     interop_models::store(directory / "out" / filename, encoded);
 }
 
@@ -123,6 +123,9 @@ void check_validation(const interop_models::path& directory)
     reject<std::invalid_argument>([&] { (void)write_binary_document<bounds::root_binary>(output, bounded); },
         "Accepts nonzero lower bounds in binary.");
     for (std::string_view malformed : {
+        R"({"Grid":[[1],[2,3]]})",
+        R"({"Grid":[[1],null]})",
+        R"({"Grid":[[],[1]]})",
         R"({"Grid":{"Lengths":[2,2],"LowerBounds":[0,0],"Values":[1]}})",
         R"({"Grid":{"Lengths":[0,-1],"LowerBounds":[0,0],"Values":[]}})",
         R"({"Grid":{"Lengths":[1,1,1],"LowerBounds":[0,0],"Values":[1]}})",

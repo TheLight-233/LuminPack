@@ -4,6 +4,8 @@
 
 键为 `42`、值为 `7` 的 `Dictionary<int, int>` 在[原生 JSON](formats.cn.md#json) 中直接写成 `{"42":7}`。接收端还需能把属性名转为声明的键类型。如果接收库只支持字符串键，可使用字符串键 DTO，映射回业务模型时校验键。
 
+原生键值对使用 `Key` 和 `Value`，元组使用 `Item1`、`Item2` 等名称，优先队列条目使用 `Element` 和 `Priority`。零下界矩形数组如 `[[1,2],[3,4]]` 可按嵌套列表读取。请核对接收库的字段包含规则和命名设置。例如，.NET 值元组暴露的是字段。使用 System.Text.Json 时可设置 `JsonSerializerOptions.IncludeFields = true`，也可改用包含属性的 DTO。空形状、非零下界及内部空值的表示见 [JSON 格式](formats.cn.md#json)。
+
 如果 API 或客户端要求特定的 JSON 结构，就定义一个对外 DTO。写入时把业务模型映射成 DTO，读取时映射回模型，由所选 JSON 库负责读写 DTO。各语言的 LuminPack 运行时仍可以通过[导出契约](portable-runtime.cn.md)交换 LuminPack 文档。
 
 | 运行时 | JSON 库 | 接入方式 |

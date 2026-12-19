@@ -90,9 +90,9 @@ func (w *jsonWriter) integerPair(key, value *descriptor, entry Entry, property b
 		w.data = appendJSONInteger(append(out, '"', ':'), right, rightSigned, rightWidth)
 		return true
 	}
-	out = appendJSONInteger(append(out, '['), left, leftSigned, leftWidth)
-	out = appendJSONInteger(append(out, ','), right, rightSigned, rightWidth)
-	w.data = append(out, ']')
+	out = appendJSONInteger(append(out, `{"Key":`...), left, leftSigned, leftWidth)
+	out = appendJSONInteger(append(out, `,"Value":`...), right, rightSigned, rightWidth)
+	w.data = append(out, '}')
 	return true
 }
 

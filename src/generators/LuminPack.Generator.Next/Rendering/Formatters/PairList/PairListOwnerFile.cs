@@ -4,7 +4,7 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 /// <summary>Renders the shared owner of one closed <c>List&lt;KeyValuePair&lt;TKey, TValue&gt;&gt;</c> whose key is a raw scalar and
 /// whose value is a raw scalar or a string.</summary>
 /// <remarks>The wire is the entry count followed by each key and its value. The write counts the enumeration of the list; the
-/// read creates a presized list or clears the reused one and adds each pair. The JSON form is an array of key and value arrays.</remarks>
+/// read creates a presized list or clears the reused one and adds each pair. The JSON form is an array of objects with Key and Value properties.</remarks>
 internal static class PairListOwnerFile
 {
     private static readonly PairedDictionarySpec Spec = new PairedDictionarySpec(c => c.CountedWrite(), Read,

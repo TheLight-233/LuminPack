@@ -253,6 +253,27 @@ func (r *jsonReader) property(d *descriptor, name string) any {
 	return r.shape(d, json.Number(name))
 }
 
+func componentName(kind string, index int) string {
+	if kind == "pair" {
+		if index == 0 {
+			return "Key"
+		}
+		return "Value"
+	}
+	if index == 7 {
+		return "Rest"
+	}
+	return "Item" + strconv.Itoa(index+1)
+}
+
+func (v jsonObject) required(name string) any {
+	field, ok := v.prop(name)
+	if !ok {
+		fail(-1, "missing JSON member "+name)
+	}
+	return field
+}
+
 func (r *jsonReader) shape(d *descriptor, value any) any {
 	if d == nil {
 		fail(-1, "missing portable JSON descriptor")
@@ -264,7 +285,7 @@ func (r *jsonReader) shape(d *descriptor, value any) any {
 		if d.Kind == "sequence" && nullSequenceIsEmpty(d) {
 			return []any{}
 		}
-		if d.Kind != "scalar" {
+		if d.Kind != "scalar" && d.Kind != "pair" && d.Kind != "tuple" {
 			return nil
 		}
 	}
@@ -317,28 +338,39 @@ func (r *jsonReader) shape(d *descriptor, value any) any {
 			return result
 		}
 		for _, item := range array(value) {
-			pair := array(item)
-			if len(pair) != 2 {
-				fail(-1, "wrong JSON dictionary pair width")
+			var k, v any
+			if entry, ok := item.(jsonObject); ok {
+				k, v = entry.required("Key"), entry.required("Value")
+			} else {
+				pair := array(item)
+				if len(pair) != 2 {
+					fail(-1, "wrong JSON dictionary pair width")
+				}
+				k, v = pair[0], pair[1]
 			}
-			key := r.shape(d.Key, pair[0])
+			key := r.shape(d.Key, k)
 			if key == nil {
 				fail(-1, "null JSON dictionary key")
 			}
-			result = append(result, Entry{key, r.shape(d.Value, pair[1])})
+			result = append(result, Entry{key, r.shape(d.Value, v)})
 		}
 		return result
 	case "pair", "tuple":
-		items := array(value)
-		if len(items) != len(d.Elements) {
-			fail(-1, "wrong JSON tuple arity")
-		}
-		result := make([]any, len(items))
+		object := obj(value)
+		result := make([]any, len(d.Elements))
 		for i, e := range d.Elements {
-			result[i] = r.shape(e, items[i])
+			result[i] = r.shape(e, object.required(componentName(d.Kind, i)))
 		}
 		return result
 	case "rectangular":
+		if d.Rank < 2 || d.Rank > 32 {
+			fail(-1, "invalid JSON rectangular rank")
+		}
+		if nested, ok := value.([]any); ok {
+			result := Rectangular{Lengths: make([]int32, d.Rank), LowerBounds: make([]int32, d.Rank), Values: []any{}}
+			r.readRows(d, &result, nested, 0, true)
+			return result
+		}
 		object := obj(value)
 		lengths, foundLengths := object.prop("Lengths")
 		bounds, foundBounds := object.prop("LowerBounds")
@@ -356,6 +388,7 @@ func (r *jsonReader) shape(d *descriptor, value any) any {
 			result.LowerBounds[i] = int32(r.s.scalarValue("int", boundaries[i]).(int64))
 		}
 		values := array(items)
+		checkJSONBounds(result)
 		if dimensions(result.Lengths) != len(values) {
 			fail(-1, "rectangular dimensions do not match values")
 		}
@@ -368,6 +401,26 @@ func (r *jsonReader) shape(d *descriptor, value any) any {
 		fail(-1, "unsupported JSON descriptor "+d.Kind)
 	}
 	return nil
+}
+
+// The first branch sets each length. Every sibling must match it, including empty rows.
+func (r *jsonReader) readRows(d *descriptor, result *Rectangular, row []any, axis int, first bool) {
+	if axis >= d.Rank || len(row) > math.MaxInt32 || !first && int(result.Lengths[axis]) != len(row) {
+		fail(-1, "inconsistent JSON rectangular dimensions")
+	}
+	result.Lengths[axis] = int32(len(row))
+	if axis+1 == d.Rank {
+		if len(row) > math.MaxInt32-len(result.Values) {
+			fail(-1, "rectangular dimensions exceed element limit")
+		}
+		for _, value := range row {
+			result.Values = append(result.Values, r.shape(d.Element, value))
+		}
+		return
+	}
+	for i, child := range row {
+		r.readRows(d, result, array(child), axis+1, first && i == 0)
+	}
 }
 
 func appendJSONNode(output []byte, value any) []byte {
@@ -579,7 +632,7 @@ func (w *jsonWriter) shape(d *descriptor, value any) {
 			w.append("[]")
 			return
 		}
-		if d.Kind != "scalar" {
+		if d.Kind != "scalar" && d.Kind != "pair" && d.Kind != "tuple" {
 			w.append("null")
 			return
 		}
@@ -626,14 +679,16 @@ func (w *jsonWriter) shape(d *descriptor, value any) {
 		if len(items) != len(d.Elements) {
 			fail(-1, "wrong tuple arity")
 		}
-		w.byte('[')
+		w.byte('{')
 		for i, e := range d.Elements {
 			if i > 0 {
 				w.byte(',')
 			}
+			w.text(componentName(d.Kind, i))
+			w.byte(':')
 			w.shape(e, items[i])
 		}
-		w.byte(']')
+		w.byte('}')
 	case "dictionary":
 		dictionary, ok := value.(Dictionary)
 		if !ok {
@@ -666,13 +721,13 @@ func (w *jsonWriter) shape(d *descriptor, value any) {
 				}
 				w.byte(':')
 			} else {
-				w.byte('[')
+				w.append(`{"Key":`)
 				w.shape(d.Key, item.Key)
-				w.byte(',')
+				w.append(`,"Value":`)
 			}
 			w.shape(d.Value, item.Value)
 			if !properties {
-				w.byte(']')
+				w.byte('}')
 			}
 		}
 		if properties {
@@ -682,8 +737,13 @@ func (w *jsonWriter) shape(d *descriptor, value any) {
 		}
 	case "rectangular":
 		arr, ok := value.(Rectangular)
-		if !ok || len(arr.Lengths) != d.Rank || len(arr.LowerBounds) != d.Rank || dimensions(arr.Lengths) != len(arr.Values) {
+		if !ok || d.Rank < 2 || d.Rank > 32 || len(arr.Lengths) != d.Rank || len(arr.LowerBounds) != d.Rank || dimensions(arr.Lengths) != len(arr.Values) {
 			fail(-1, "invalid JSON rectangular value")
+		}
+		checkJSONBounds(arr)
+		if canNest(arr) {
+			w.writeRows(d.Element, arr.Lengths, arr.Values)
+			return
 		}
 		w.append(`{"Lengths":`)
 		w.data = appendSignedJSONItems(w.data, arr.Lengths)
@@ -695,6 +755,49 @@ func (w *jsonWriter) shape(d *descriptor, value any) {
 	default:
 		fail(-1, "unsupported JSON descriptor "+d.Kind)
 	}
+}
+
+func checkJSONBounds(arr Rectangular) {
+	for axis, length := range arr.Lengths {
+		if int64(arr.LowerBounds[axis])+int64(length)-1 > math.MaxInt32 {
+			fail(-1, "invalid JSON rectangular upper bound")
+		}
+	}
+}
+
+func canNest(arr Rectangular) bool {
+	for _, lower := range arr.LowerBounds {
+		if lower != 0 {
+			return false
+		}
+	}
+	// A last-axis zero is lossless if the expanded brackets fit in a UTF-16 document.
+	if len(arr.Values) == 0 {
+		units := int64(2)
+		for i := len(arr.Lengths) - 2; i >= 0; i-- {
+			units = (units+1)*int64(arr.Lengths[i]) + 1
+			if arr.Lengths[i] == 0 || units > math.MaxInt32/2 {
+				return false
+			}
+		}
+	}
+	return len(arr.Lengths) != 0
+}
+
+func (w *jsonWriter) writeRows(element *descriptor, lengths []int32, values []any) []any {
+	if len(lengths) == 1 {
+		w.jsonItems(element, values[:lengths[0]])
+		return values[lengths[0]:]
+	}
+	w.byte('[')
+	for i := int32(0); i < lengths[0]; i++ {
+		if i > 0 {
+			w.byte(',')
+		}
+		values = w.writeRows(element, lengths[1:], values)
+	}
+	w.byte(']')
+	return values
 }
 
 func (w *jsonWriter) jsonItems(d *descriptor, items []any) {

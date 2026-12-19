@@ -86,19 +86,22 @@ The default text encoding is UTF-16; select UTF-8 with `[LuminPackOption(StringE
 | `Guid`, `DateTime`, `DateTimeOffset`, `TimeSpan` and similar | string |
 | `[LuminPackable]` object | object; property names are the C# member names |
 | Arrays and sequential collections | `[1, 2, 3]` |
-| Multidimensional arrays | `{"Lengths":[2,2],"LowerBounds":[0,0],"Values":[1,2,3,4]}` |
-| `KeyValuePair<K,V>` | `[key, value]` |
-| String-keyed framework dictionaries | `{"one":1,"two":2}`. Readers also accept `[["one",1],["two",2]]`. |
+| Multidimensional arrays | `[[1,2],[3,4]]` |
+| `KeyValuePair<K,V>` | `{"Key":"one","Value":1}` |
+| String-keyed framework dictionaries | `{"one":1,"two":2}`. Readers also accept an array of `Key` and `Value` objects. |
 | Dictionaries keyed by `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long` or `ulong` | `{"5":true,"-7":false}`. An empty map is `{}`. |
-| Dictionaries with other key types | `[[key1, value1], [key2, value2]]` |
-| `Tuple`, `ValueTuple` | array of members in order |
-| `Lazy<T>` | `{"Value": value}`; a `null` instance is `null` |
+| Dictionaries with other key types | `[{"Key":true,"Value":7}]` |
+| `Tuple`, `ValueTuple` | `{"Item1":7,"Item2":"text"}`. The eighth CLR component is a nested `Rest` object. |
+| `PriorityQueue<TElement,TPriority>` | `[{"Element":"task","Priority":3}]` in heap enumeration order |
+| `Lazy<T>` | The evaluated value, such as `7` or `"text"`. A missing instance is `null`. |
 | Class or interface Union | `{"$type": hash, "$value": {...}}` for a generated case. Registered cases use numeric tags. See [polymorphism](polymorphism.md#json). |
 | Reference tracking | `$id` on the first occurrence, `{"$ref": id}` afterwards |
 
 - Integer property names use decimal ASCII digits and an optional minus for negative keys. The reader checks the declared range and rejects aliases such as `+1`, `01` and `-0`. Pair arrays are also accepted. A string key such as `"01"` stays a string.
-- A map's property names use the JSON string escaping rules, and duplicate keys follow its insertion or replacement behavior. A string-keyed interface or read-only wrapper whose underlying map cannot be identified can still emit pairs, preserving keys such as `null` from a custom implementation. Priority queues and lists of key/value pairs keep pair framing.
-- Unknown properties are skipped; missing members keep their default value. Property order does not matter.
+- A map's property names use the JSON string escaping rules, and duplicate keys follow its insertion or replacement behavior. A string-keyed interface or read-only wrapper whose underlying map cannot be identified can still emit pairs, preserving keys such as `null` from a custom implementation. Lists of key/value pairs preserve duplicate keys and order, for example `[{"Key":"a","Value":1},{"Key":"a","Value":2}]`.
+- Property order does not matter. Readers skip unknown properties. Missing ordinary record members keep their defaults. Pairs, tuples and priority entries require all their named components.
+- A rectangular array has one level of nesting per dimension. Each sibling row must have the same shape. `[[],[]]` represents a 2 × 0 matrix. Nonzero lower bounds, an empty axis hiding later lengths, or empty rows whose delimiters exceed the UTF-16 document size use the shape object, for example `{"Lengths":[0,3],"LowerBounds":[0,0],"Values":[]}`. Values are in row-major order.
+- A present `Lazy<string>` containing null writes `{"Value":null}`. For nested scalar wrappers, `{"$lazyNull":2}` means the second wrapper holds null. A structured payload can itself have a `Value` or `$lazyNull` property, so its null marker is a JSON string such as `"$lazy:null:1"`. Depth starts at one. A string payload with that text is an ordinary string. A default `ArraySegment<T>` or `ImmutableArray<T>` inside a lazy value also needs the null marker. An initialized empty collection writes `[]`.
 - `NaN` and infinities are not valid JSON numbers: writing them throws, and out-of-range numbers such as `1e999` are rejected on read.
 - Reading enforces `MaxJsonDepth` (1024 by default). Enable `ValidateJsonSyntax` for JSON from outside sources.
 - `$type`, `$value`, `$id` and `$ref` are reserved names.

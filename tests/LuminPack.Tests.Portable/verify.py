@@ -108,6 +108,7 @@ def suite_routes(suite):
                 ("array", "int?[]"), ("empty", "int?[]"), ("null", "int?[]"),
                 ("list", "System.Collections.Generic.List<float?>"),
                 ("dict", "System.Collections.Generic.Dictionary<int,int?>"),
+                ("entries", "System.Collections.Generic.Dictionary<bool,int>"),
                 ("derived", derived),
             ):
                 filename = name + ".bin"

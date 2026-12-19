@@ -193,12 +193,14 @@ final class JsonDirect {
                 do {
                     general.checkCollection(++count);
                     reader.checkDepth(depth + 1);
-                    reader.expect('[');
+                    reader.expect('{');
+                    expectMember(reader, "Key");
                     Object key = readWire(reader, wire.key, depth + 2);
                     if (key == null) throw Schema.fail("Null LuminPack JSON dictionary key");
                     reader.expect(',');
+                    expectMember(reader, "Value");
                     Object value = readWire(reader, wire.value, depth + 2);
-                    reader.expect(']');
+                    reader.expect('}');
                     values.put(BinaryDocument.normalizeKey(key), value);
                     reader.space();
                 } while (reader.consume(','));
@@ -208,15 +210,23 @@ final class JsonDirect {
         return values;
     }
 
+    private static void expectMember(Json.Reader reader, String name) {
+        reader.space();
+        // Noncanonical order and extra properties use the ordinary object reader.
+        if (!name.equals(reader.string())) throw Schema.fail("Unexpected LuminPack JSON member");
+        reader.expect(':');
+    }
+
     private List<Object> readTuple(Json.Reader reader, Schema.Wire wire, int depth) {
         reader.checkDepth(depth);
-        reader.expect('[');
+        reader.expect('{');
         var values = new ArrayList<Object>(wire.elements.size());
         for (Schema.Wire element : wire.elements) {
             if (!values.isEmpty()) reader.expect(',');
+            expectMember(reader, JsonDocument.componentName(wire, values.size()));
             values.add(readWire(reader, element, depth + 1));
         }
-        reader.expect(']');
+        reader.expect('}');
         return values;
     }
 
@@ -346,11 +356,15 @@ final class JsonDirect {
                 writeWire(output, wire.value, entry.getValue(), depth + 1);
             } else {
                 checkDepth(depth + 1);
-                output.token('[');
+                output.token('{');
+                output.string("Key");
+                output.token(':');
                 writeWire(output, wire.key, key, depth + 2);
                 output.token(',');
+                output.string("Value");
+                output.token(':');
                 writeWire(output, wire.value, entry.getValue(), depth + 2);
-                output.token(']');
+                output.token('}');
             }
         }
         output.token(properties ? '}' : ']');
@@ -360,12 +374,14 @@ final class JsonDirect {
         checkDepth(depth);
         List<?> tuple = Schema.array(value);
         if (tuple.size() != wire.elements.size()) throw Schema.fail("Invalid LuminPack JSON tuple width");
-        output.token('[');
+        output.token('{');
         for (int i = 0; i < tuple.size(); i++) {
             if (i > 0) output.token(',');
+            output.string(JsonDocument.componentName(wire, i));
+            output.token(':');
             writeWire(output, wire.elements.get(i), tuple.get(i), depth + 1);
         }
-        output.token(']');
+        output.token('}');
     }
 
     private void writeGeneral(JsonUtf8Writer output, Object value, int depth) {

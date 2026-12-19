@@ -211,34 +211,9 @@ internal static class DictionaryJsonReuseEmitter
             w.Line("else");
             w.Open();
         }
-        w.Line("while (reader.Read<TLuminProfile>())");
-        w.Open();
-        w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ArrayEnd) break;");
-        w.Line("if (reader.CurrentTokenType != " + jsonReader + ".JsonTokenType.ArrayStart)");
-        w.Open();
-        w.Line("reader.Skip<TLuminProfile>();");
-        w.Line("continue;");
-        w.Close();
-        w.Line(key + " key = default!;");
-        w.Line(value + " itemValue = default!;");
-        w.Line("if (reader.Read<TLuminProfile>() && reader.CurrentTokenType != " + jsonReader + ".JsonTokenType.ArrayEnd)");
-        w.Open();
-        if (key == "string")
-            w.Line("key = count < oldCount ? entries[count].Key : default!;");
-        w.Line(keyOwner + ".Read<TLuminProfile>(ref reader, ref key);");
-        w.Line("if (reader.Read<TLuminProfile>() && reader.CurrentTokenType != " + jsonReader + ".JsonTokenType.ArrayEnd)");
-        w.Open();
-        w.Line(lookup);
-        w.Line(valueOwner + ".Read<TLuminProfile>(ref reader, ref itemValue);");
-        w.Line("while (reader.Read<TLuminProfile>())");
-        w.Open();
-        w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ArrayEnd) break;");
-        w.Line("reader.Skip<TLuminProfile>();");
-        w.Close();
-        w.Close();
-        w.Close();
-        w.Line("entries[count++] = new " + pair + "(key!, itemValue);");
-        w.Close();
+        DictionaryJsonArrayReader.Emit(w, keyOwner, valueOwner, key, value, jsonReader,
+            "entries[count++] = new " + pair + "(key!, itemValue);", lookup,
+            seedKey: key == "string" ? "key = count < oldCount ? entries[count].Key : default!;" : null);
         if (properties)
         {
             w.Close();

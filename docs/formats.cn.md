@@ -86,19 +86,22 @@ C# `union` 声明的分支序号 0 到 249 写 `(byte tag, value)`，更大的�
 | `Guid`、`DateTime`、`DateTimeOffset`、`TimeSpan` 等 | string |
 | `[LuminPackable]` 对象 | object；属性名就是 C# 成员名 |
 | 数组和顺序集合 | `[1, 2, 3]` |
-| 多维数组 | `{"Lengths":[2,2],"LowerBounds":[0,0],"Values":[1,2,3,4]}` |
-| `KeyValuePair<K,V>` | `[key, value]` |
-| 字符串键的框架字典 | `{"one":1,"two":2}`。读取也接受 `[["one",1],["two",2]]`。 |
+| 多维数组 | `[[1,2],[3,4]]` |
+| `KeyValuePair<K,V>` | `{"Key":"one","Value":1}` |
+| 字符串键的框架字典 | `{"one":1,"two":2}`。读取时也接受包含 `Key` 和 `Value` 的对象数组。 |
 | 键为 `sbyte`、`byte`、`short`、`ushort`、`int`、`uint`、`long` 或 `ulong` 的字典 | `{"5":true,"-7":false}`。空字典写成 `{}`。 |
-| 其他键类型的字典 | `[[key1, value1], [key2, value2]]` |
-| `Tuple`、`ValueTuple` | 按成员顺序排列的数组 |
-| `Lazy<T>` | `{"Value": value}`；实例为 `null` 时写 `null` |
+| 其他键类型的字典 | `[{"Key":true,"Value":7}]` |
+| `Tuple`、`ValueTuple` | `{"Item1":7,"Item2":"text"}`。CLR 第八个组件是嵌套的 `Rest` 对象。 |
+| `PriorityQueue<TElement,TPriority>` | 按堆枚举顺序写成 `[{"Element":"task","Priority":3}]` |
+| `Lazy<T>` | 直接写求值结果，如 `7` 或 `"text"`。实例为空时写 `null`。 |
 | 类或接口 Union | 生成 case 使用 `{"$type": hash, "$value": {...}}`。注册 case 使用数字标签。参见[多态](polymorphism.cn.md#json)。 |
 | 引用跟踪 | 第一次出现时写 `$id`，之后写 `{"$ref": id}` |
 
 - 整数属性名使用十进制 ASCII 数字，负数以减号开头。读取时检查声明类型的范围，拒绝 `+1`、`01` 和 `-0` 等写法。读取也接受键值对数组。字符串键 `"01"` 仍按字符串处理。
-- 字典属性名按 JSON 字符串规则转义。重复键沿用相应字典的插入或覆盖行为。若无法识别字符串键接口或只读包装器的底层字典，仍可写出键值对数组，以保存自定义实现的 `null` 键等值。优先队列和键值对列表保持键值对数组形式。
-- 未知属性会被跳过；缺失的成员保持默认值。属性顺序不影响匹配。
+- 字典属性名按 JSON 字符串规则转义。重复键沿用相应字典的插入或覆盖行为。若无法识别字符串键接口或只读包装器的底层字典，仍可写出键值对数组，以保存自定义实现的 `null` 键等值。键值对列表保留重复键和顺序，如 `[{"Key":"a","Value":1},{"Key":"a","Value":2}]`。
+- 属性顺序不影响匹配。读取器跳过未知属性。普通记录缺失的成员保持默认值，键值对、元组和优先队列条目则要求所有具名组件齐全。
+- 矩形数组每一维对应一层嵌套，同级各行的形状必须一致。`[[],[]]` 表示 2 × 0 矩阵。如果下界非零、空维度遮住后续维度的长度，或展开空行所需的分隔符超过 UTF-16 文档大小上限，则使用形状对象，如 `{"Lengths":[0,3],"LowerBounds":[0,0],"Values":[]}`。元素按行优先顺序排列。
+- `Lazy<string>` 实例存在但内部值为空时写 `{"Value":null}`。嵌套的标量包装用 `{"$lazyNull":2}` 表示第 2 层的值为空。结构化负载本身可能有 `Value` 或 `$lazyNull` 属性，因此内部空值使用 `"$lazy:null:1"` 这样的字符串标记，层数从 1 开始。字符串负载中的同名文本仍是普通字符串。`Lazy` 内的默认 `ArraySegment<T>` 或 `ImmutableArray<T>` 也需要空值标记。已初始化的空集合写成 `[]`。
 - `NaN` 和无穷大不是合法的 JSON 数字：写入时抛出异常，读取时 `1e999` 这类超出范围的数字会被拒绝。
 - 读取时执行 `MaxJsonDepth`（默认 1024）。处理外部来源的 JSON 请开启 `ValidateJsonSyntax`。
 - `$type`、`$value`、`$id`、`$ref` 是保留名。

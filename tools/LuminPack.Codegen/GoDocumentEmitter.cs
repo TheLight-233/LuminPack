@@ -159,34 +159,31 @@ internal static partial class PortableGenerateCommand
                     {
                         var k = Child(w, "key");
                         var val = Child(w, "value");
-                        if (json && obj)
-                            Line("valueDepth:=d-1;if pairs {luminpack.DocumentDepth(valueDepth);valueDepth--;r.Expect('[')}");
-                        if (json && !obj)
-                            Line("luminpack.DocumentDepth(d-1); r.Expect('[')");
-                        if (json && !obj)
-                            Line("r.RequireKey()");
-                        if (json && obj && !textKey)
+                        if (json)
                         {
-                            int bits = scalarTypes[(string)k["type"]!].Width * 8;
-                            Line($"var key {Type(k)};if pairs {{r.RequireKey();key={Function(read, k)}(r,d-1)}}else{{key={Type(k)}(r.IntegerKey({bits}))}}");
+                            if (obj)
+                                Line("if pairs {");
+                            Line($"v=append(v,luminpack.ReadDocumentJSONEntry(r,d-1,{Function(read, k)},{Function(read, val)}))");
+                            if (obj)
+                            {
+                                Line("}else{");
+                                if (textKey)
+                                    Line($"key:={Function(read, k)}(r,d-1);if !key.Present {{luminpack.DocumentError(\"null dictionary key\")}}");
+                                else
+                                    Line($"key:={Type(k)}(r.IntegerKey({scalarTypes[(string)k["type"]!].Width * 8}))");
+                                Line("r.Expect(':')");
+                                Line($"v=append(v,luminpack.TypedEntry[{Type(k)},{Type(val)}]{{Key:key,Value:{Function(read, val)}(r,d-1)}})");
+                                Line("}");
+                            }
                         }
                         else
-                            Line($"key:={Function(read, k)}(r,d-{(json ? 1 : 0)})");
-                        if (textKey)
-                            Line("if !key.Present {luminpack.DocumentError(\"null dictionary key\")}");
-                        if (json && obj)
-                            Line("if pairs {r.Expect(',')}else{r.Expect(':')}");
-                        else if (json)
-                            Line("r.Expect(',')");
-                        else
                         {
+                            Line($"key:={Function(read, k)}(r,d)");
+                            if (textKey)
+                                Line("if !key.Present {luminpack.DocumentError(\"null dictionary key\")}");
                             Line($"identity:={(obj ? "key.Identity()" : "key")}; if _,dup:=seen[identity];dup {{luminpack.DocumentError(\"duplicate dictionary key\")}};seen[identity]=struct{{}}{{}}");
+                            Line($"v=append(v,luminpack.TypedEntry[{Type(k)},{Type(val)}]{{Key:key,Value:{Function(read, val)}(r,d)}})");
                         }
-                        Line($"v=append(v,luminpack.TypedEntry[{Type(k)},{Type(val)}]{{Key:key,Value:{Function(read, val)}(r,{(json && obj ? "valueDepth" : json ? "d-2" : "d")})}})");
-                        if (json && obj)
-                            Line("if pairs {r.Expect(']')}");
-                        else if (json)
-                            Line("r.Expect(']')");
                     }
                     else
                         Line($"v=append(v,{Function(read, Child(w, "element"))}(r,d-{(json ? 1 : 0)}))");
@@ -221,17 +218,17 @@ internal static partial class PortableGenerateCommand
                         if (!json)
                             Line($"identity:={(obj ? "x.Key.Identity()" : "x.Key")};if _,dup:=seen[identity];dup{{luminpack.DocumentError(\"duplicate dictionary key\")}};seen[identity]=struct{{}}{{}}");
                         if (json && !obj)
-                            Line("luminpack.DocumentDepth(d-1);w.Raw(\"[\")");
+                            Line("""luminpack.DocumentDepth(d-1);w.Raw(`{"Key":`)""");
                         if (json && obj && !textKey)
                             Line("""w.Raw(`"`)""");
-                        Line($"{Function(write, Child(w, "key"))}(w,x.Key,d-{(json ? 1 : 0)})");
+                        Line($"{Function(write, Child(w, "key"))}(w,x.Key,d-{(json ? (obj ? 1 : 2) : 0)})");
                         if (json && obj && !textKey)
                             Line("""w.Raw(`"`)""");
                         if (json)
-                            Line($"w.Raw(\"{(obj ? ":" : ",")}\")");
+                            Line(obj ? "w.Raw(\":\")" : """w.Raw(`,"Value":`)""");
                         Line($"{Function(write, Child(w, "value"))}(w,x.Value,d-{(json ? (obj ? 1 : 2) : 0)})");
                         if (json && !obj)
-                            Line("w.Raw(\"]\")");
+                            Line("w.Raw(\"}\")");
                     }
                     else
                         Line($"{Function(write, Child(w, "element"))}(w,x,d-{(json ? 1 : 0)})");

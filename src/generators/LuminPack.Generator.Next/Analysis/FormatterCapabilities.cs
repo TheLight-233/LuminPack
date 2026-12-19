@@ -689,6 +689,20 @@ internal static class FormatterCapabilities
             named.TypeArguments.All(argument => argument.SpecialType == SpecialType.System_Int32) &&
             FormatterConcurrentTraits.HasSmallDenseInt32DictionaryWriter(compilation))
             result.Add("SmallDenseInt32Dictionary");
+        // The interface itself permits implementations with null keys. Recognize only framework
+        // implementations that are present and implement the requested closed interface.
+        if (definition is "System.Collections.Generic.IDictionary" or "System.Collections.Generic.IReadOnlyDictionary" &&
+            named.TypeArguments[0].SpecialType == SpecialType.System_String)
+        {
+            foreach (string family in new[] { "System.Collections.Generic.SortedList", "System.Collections.Generic.SortedDictionary",
+                "System.Collections.Concurrent.ConcurrentDictionary" })
+            {
+                if (compilation.GetTypeByMetadataName(family + "`2") is { DeclaredAccessibility: Accessibility.Public } map &&
+                    map.Construct(named.TypeArguments[0], named.TypeArguments[1]).AllInterfaces.Any(candidate =>
+                        SymbolEqualityComparer.Default.Equals(candidate, named)))
+                    result.Add("JsonPropertyMap:" + family);
+            }
+        }
         if (definition is "System.Collections.Generic.IDictionary" or "System.Collections.Generic.IReadOnlyDictionary" && modern && !unity)
         {
             bool raw = named.TypeArguments.All(argument => argument.IsUnmanagedType);

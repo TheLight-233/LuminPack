@@ -99,7 +99,10 @@ void check_json_tuple_shape()
 {
     using scalar_json = json_codec<scalar_codec<std::int32_t>>;
     using tuple = json_tuple_codec<scalar_json, scalar_json, json_tuple_codec<scalar_json>>;
-    for (const auto malformed : {std::string_view("[1,2]"), std::string_view("[1,2,3]"), std::string_view("[1,2,[3],4]")})
+    constexpr std::string_view reordered = R"({"Item3":{"Item1":3},"Item2":2,"Item\u0031":1})";
+    check(read_json_document<tuple, json_encoding::utf8>(std::as_bytes(std::span{reordered})) == tuple::value_type{1, 2, std::tuple{3}},
+        "Named tuple fields must be independent of property order.");
+    for (std::string_view malformed : {R"({"Item1":1,"Item2":2})", R"({"Item1":1,"Item2":2,"Item3":{}})", "[1,2,[3]]"})
     {
         try
         {

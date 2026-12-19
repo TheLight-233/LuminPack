@@ -13,6 +13,8 @@ internal sealed class DictionaryJsonPairWriter
     private readonly bool _integer;
     private readonly bool _utf8Only;
     private readonly bool _scalarSeparators;
+    private readonly string _keyName;
+    private readonly string _valueName;
     private readonly bool _properties;
 
     /// <summary>Captures the compiled key and value operations.</summary>
@@ -24,9 +26,11 @@ internal sealed class DictionaryJsonPairWriter
     /// <param name="integer">Whether the runtime exposes the scalar entry writer.</param>
     /// <param name="utf8Only">Whether UTF-16 retains the original formatting callback boundaries.</param>
     /// <param name="capturedPair">Whether both members come from an already captured dictionary entry.</param>
+    /// <param name="keyName">The entry key or element property.</param>
+    /// <param name="valueName">The entry value or priority property.</param>
     /// <param name="properties">Whether each key names an object property.</param>
     internal DictionaryJsonPairWriter(CodeWriter writer, string keyOwner, string valueOwner, string keyType, string valueType, bool integer,
-        bool utf8Only = false, bool capturedPair = false, bool properties = false)
+        bool utf8Only = false, bool capturedPair = false, bool properties = false, string keyName = "Key", string valueName = "Value")
     {
         _writer = writer;
         _keyOwner = keyOwner;
@@ -38,6 +42,8 @@ internal sealed class DictionaryJsonPairWriter
             (GenericFormatterReuse.Real(valueType) is "int" or "long");
         _utf8Only = utf8Only;
         _scalarSeparators = capturedPair && !_integer && UsesScalarSeparator(keyType) && UsesScalarSeparator(valueType);
+        _keyName = keyName;
+        _valueName = valueName;
     }
 
     // These concrete owners write exactly one value and always handle its leading comma, including null strings.
@@ -45,13 +51,6 @@ internal sealed class DictionaryJsonPairWriter
     /// <param name="type">The type being analyzed or emitted.</param>
     /// <returns>Whether the input satisfies the uses scalar separator check.</returns>
     private static bool UsesScalarSeparator(string type) => type is "string" or "int" or "uint" or "long" or "ulong";
-
-    /// <summary>Initializes the separator state used by the individual formatter calls.</summary>
-    internal void Begin()
-    {
-        if (!_properties && !_scalarSeparators && (!_integer || _utf8Only))
-            _writer.Line("bool isFirst = true;");
-    }
 
     /// <summary>Writes a pair already captured by the original enumeration step.</summary>
     /// <param name="key">The key expression, evaluated as the original formatter takes it.</param>
@@ -80,6 +79,8 @@ internal sealed class DictionaryJsonPairWriter
                 w.Line("writer.SetFirstElement(false);");
             return;
         }
+        w.Line("writer.WriteObjectStart<TLuminProfile>();");
+        w.Line("writer.WritePropertyName<TLuminProfile>(\"" + _keyName + "\");");
         if (_integer)
         {
             string memory = w.A("Unsafe");
@@ -92,7 +93,10 @@ internal sealed class DictionaryJsonPairWriter
             string pairValue = _utf8Only ? "integerValue" : "itemValue";
             w.Line("var " + pairKey + " = " + key + ";");
             w.Line("var " + pairValue + " = " + value + ";");
-            w.Line("writer.WriteIntegerEntry<TLuminProfile>(" + Integer(pairKey, _keyType) + ", " + Integer(pairValue, _valueType) + ");");
+            w.Line("writer.Write<TLuminProfile>(" + Integer(pairKey, _keyType) + ");");
+            w.Line("writer.WritePropertyName<TLuminProfile>(\"" + _valueName + "\");");
+            w.Line("writer.Write<TLuminProfile>(" + Integer(pairValue, _valueType) + ");");
+            w.Line("writer.WriteObjectEnd<TLuminProfile>();");
             if (!_utf8Only)
                 return;
             w.Line("continue;");
@@ -102,25 +106,13 @@ internal sealed class DictionaryJsonPairWriter
                 ? memory + ".As<" + type + ", " + GenericFormatterReuse.Real(type) + ">(ref " + local + ")" : local;
         }
 
-        if (!_scalarSeparators)
-        {
-            w.Line("if (!isFirst)");
-            w.Line("    writer.WriteByteRaw<TLuminProfile>((byte)',');");
-            w.Line("else");
-            w.Line("    isFirst = false;");
-            w.Line("writer.SetFirstElement(true);");
-        }
-        w.Line("writer.WriteArrayStart<TLuminProfile>();");
         w.Line("var key = " + key + ";");
-        if (!_scalarSeparators)
-            w.Line("writer.SetFirstElement(true);");
         w.Line(_keyOwner + ".Write<TLuminProfile>(ref writer, key);");
         if (!_scalarSeparators)
-            w.Line("writer.WriteByteRaw<TLuminProfile>((byte)',');");
+            w.Line("writer.SetFirstElement(false);");
+        w.Line("writer.WritePropertyName<TLuminProfile>(\"" + _valueName + "\");");
         w.Line("var itemValue = " + value + ";");
-        if (!_scalarSeparators)
-            w.Line("writer.SetFirstElement(true);");
         w.Line(_valueOwner + ".Write<TLuminProfile>(ref writer, itemValue);");
-        w.Line("writer.WriteArrayEnd<TLuminProfile>();");
+        w.Line("writer.WriteObjectEnd<TLuminProfile>();");
     }
 }

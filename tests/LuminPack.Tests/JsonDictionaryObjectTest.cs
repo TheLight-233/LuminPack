@@ -218,10 +218,19 @@ public sealed class JsonDictionaryObjectTest
         LuminPackSerializer.DeserializeJson(json, ref copy);
         Assert.Equal(7, copy["name"]);
 
-        writable = new SortedList<string, int> { ["name"] = 7 };
-        Assert.Equal("""[["name",7]]""", LuminPackSerializer.SerializeJson(writable));
+        foreach (IDictionary<string, int> standard in new IDictionary<string, int>[]
+        {
+            new SortedList<string, int>(source), new SortedDictionary<string, int>(source),
+            new ConcurrentDictionary<string, int>(source), new ReadOnlyDictionary<string, int>(source)
+        })
+            Assert.Equal(json, LuminPackSerializer.SerializeJson(standard));
+        foreach (IReadOnlyDictionary<string, int> standard in new IReadOnlyDictionary<string, int>[]
+        {
+            source.ToImmutableDictionary(), source.ToImmutableSortedDictionary(), source.ToFrozenDictionary()
+        })
+            Assert.Equal(json, LuminPackSerializer.SerializeJson(standard));
         readable = new NullKeyDictionary();
-        Assert.Equal("""[[null,7]]""", LuminPackSerializer.SerializeJson(readable));
+        Assert.Equal("""[{"Key":null,"Value":7}]""", LuminPackSerializer.SerializeJson(readable));
     }
 
     /// <summary>Checks that escaped object keys and matching values retain identity across staging growth.</summary>

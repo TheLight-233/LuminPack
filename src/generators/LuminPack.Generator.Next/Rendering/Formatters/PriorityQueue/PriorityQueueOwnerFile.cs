@@ -4,7 +4,7 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 /// <summary>Renders the shared owner of one closed <c>PriorityQueue&lt;TElement, TPriority&gt;</c> of raw scalar or string entries.</summary>
 /// <remarks>The wire is the node count followed by each element and its priority in the heap's own node order, which the
 /// unordered enumeration yields. The read creates a presized queue or clears the reused one and enqueues the nodes in the order
-/// stored, which rebuilds the heap array that was written. The JSON form is an array of element and priority arrays.</remarks>
+/// stored, which rebuilds the heap array that was written. The JSON form is an array of objects with Element and Priority properties.</remarks>
 internal static class PriorityQueueOwnerFile
 {
     private static readonly PairedDictionarySpec Spec = new PairedDictionarySpec(Write, Read, "value.Enqueue(key!, itemValue);",
@@ -197,7 +197,7 @@ internal static class PriorityQueueOwnerFile
         w.Line("bool seed = true;");
         DictionaryJsonArrayReader.Emit(w, keyOwner, valueOwner, c.Key, c.Value, reader, "refill.Enqueue(key!, itemValue);",
             beforeStore: output => output.Line("if (value.Count == 0) seed = global::System.Object.ReferenceEquals(key, refill.Next);"),
-            seedKey: "if (seed) key = refill.Next!;");
+            seedKey: "if (seed) key = refill.Next!;", keyName: "Element", valueName: "Priority");
         w.Close();
         w.Line("finally");
         w.Open();

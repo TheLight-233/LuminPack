@@ -1092,6 +1092,21 @@ internal static class PairedDictionaryOwnerTemplate
                         string known = readOnlyWrapper
                             ? "global::LuminPack.Code.LuminPackCollectionAccess.GetReadOnlyDictionaryStorage(value) is not null"
                             : "value.GetType() == typeof(global::System.Collections.Generic.Dictionary<string, " + value + ">)";
+                        if (!readOnlyWrapper && set.FindFormatter(dictionary) is { } map)
+                        {
+                            const string prefix = "JsonPropertyMap:";
+                            foreach (string capability in map.Capabilities)
+                                if (capability.StartsWith(prefix, StringComparison.Ordinal))
+                                    known += " || value.GetType() == typeof(global::" + capability.Substring(prefix.Length) + "<string, " + value + ">)";
+                            foreach (string family in new[] { "ImmutableDictionary", "ImmutableSortedDictionary" })
+                                if (map.Supports(family + "Traversal"))
+                                    known += " || value is global::System.Collections.Immutable." + family + "<string, " + value + ">";
+                            if (map.Supports("FrozenDictionaryTraversal"))
+                                known += " || value is global::System.Collections.Frozen.FrozenDictionary<string, " + value + ">";
+                            if (map.Supports("ReadOnlyTypedDictionaryStorage"))
+                                known += " || (value is global::System.Collections.ObjectModel.ReadOnlyDictionary<string, " + value +
+                                    "> wrapper && global::LuminPack.Code.LuminPackCollectionAccess.GetReadOnlyDictionaryStorage(wrapper) is not null)";
+                        }
                         EmitUnknownMap(known);
                     }
                     else if (properties && key == "string" && dictionary.StartsWith("global::System.Collections.Immutable.IImmutableDictionary<", StringComparison.Ordinal))
@@ -1102,7 +1117,7 @@ internal static class PairedDictionaryOwnerTemplate
                     w.Line(properties ? "writer.WriteObjectStart<TLuminProfile>();" : "writer.WriteArrayStart<TLuminProfile>();");
                     var pairWriter = new DictionaryJsonPairWriter(w, keyOwner, valueOwner, key, value,
                         context.Supports("JsonIntegerPair") && context.RawPairs, utf8Only: context.Supports("PriorityQueueTraversal"),
-                        capturedPair: spec.CapturesJsonPairs, properties: properties);
+                        capturedPair: spec.CapturesJsonPairs, properties: properties, keyName: spec.KeyMember, valueName: spec.ValueMember);
                     bool hashTree = EmitTree("ImmutableDictionary", "CopyImmutableHashTree");
                     bool sortedTree = EmitTree("ImmutableSortedDictionary", "CopyImmutableSortedTree");
                     if ((hashTree || sortedTree) && !dictionary.StartsWith("global::System.Collections.Immutable.IImmutableDictionary<", StringComparison.Ordinal))
@@ -1116,7 +1131,6 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Line("if (value.GetType() == typeof(" + dictionary + ") &&");
                         w.Line("    global::LuminPack.Code.LuminPackCollectionAccess.TryGetSortedListTraversal(value, out var keys, out var values, out int version))");
                         w.Open();
-                        pairWriter.Begin();
                         w.Line("if (!keys.IsEmpty)");
                         w.Open();
                         w.Line("ref var firstKey = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(keys);");
@@ -1143,7 +1157,6 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Line("if (value.GetType() == typeof(" + dictionary + ") &&");
                         w.Line("    " + access + "TryGetPriorityQueueTraversal(value, out var nodes, out int version))");
                         w.Open();
-                        pairWriter.Begin();
                         w.Line("foreach (var node in nodes)");
                         w.Open();
                         w.Line(access + "CheckPriorityQueueTraversalVersion(value, version);");
@@ -1186,7 +1199,6 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Line("writer.WriteArrayStart<TLuminProfile>();");
                         var entries = new DictionaryJsonPairWriter(w, keyOwner, valueOwner, key, value, integer: false,
                             capturedPair: spec.CapturesJsonPairs);
-                        entries.Begin();
                         w.Line("foreach (var item in value)");
                         w.Open();
                         entries.Write("item.Key", "item.Value");
@@ -1215,7 +1227,6 @@ internal static class PairedDictionaryOwnerTemplate
                             w.Open();
                             ImmutableTreeTraversal.Lease(w, source, context.Pair, context.Supports("CollectionStaging"), () =>
                             {
-                                pairWriter.Begin();
                                 ImmutableTreeTraversal.Items(w, () =>
                                     pairWriter.Write("item.Key", "item.Value"));
                             });
@@ -1228,7 +1239,6 @@ internal static class PairedDictionaryOwnerTemplate
 
                     void EmitLoop(string source)
                     {
-                        pairWriter.Begin();
                         w.Line("foreach (var item in " + source + ")");
                         w.Open();
                         pairWriter.Write("item." + spec.KeyMember, "item." + spec.ValueMember);
@@ -1376,7 +1386,8 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Line("if (capacity >= 1024) value.EnsureCapacity(capacity);");
                         w.Close();
                     }
-                    DictionaryJsonArrayReader.Emit(w, keyOwner, valueOwner, key, value, jsonReader, store, seedValue, match);
+                    DictionaryJsonArrayReader.Emit(w, keyOwner, valueOwner, key, value, jsonReader, store, seedValue, match,
+                        keyName: spec.KeyMember, valueName: spec.ValueMember);
                     if (propertyKeys)
                         w.Close();
                     spec.JsonAfter?.Invoke(context);

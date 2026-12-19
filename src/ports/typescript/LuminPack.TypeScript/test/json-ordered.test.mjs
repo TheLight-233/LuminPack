@@ -30,6 +30,47 @@ test("counts dictionary entries independently of their fixed pair width", () => 
     assert.throws(() => nested.readJson(utf8(' { "Map": [[7,[1,2]]] }'), "utf8"), WireError);
 });
 
+test("uses named components for tuples, pairs and dictionaries with structured keys", () => {
+    const pair = { kind: "pair", elements: [int, string] };
+    const key = { kind: "tuple", elements: [int, int] };
+    const model = codec([{ name: "Items", wire: { kind: "dictionary", key, value: pair } }],
+        { limits: { maxCollection: 1 } });
+    const value = { Items: new Map([[[1, 2], [3, null]]]) };
+    const canonical = '{"Items":[{"Key":{"Item1":1,"Item2":2},"Value":{"Key":3,"Value":null}}]}';
+    const shuffled = '{"Items":[{"Value":{"Value":null,"K\\u0065y":3},"Extra":[1],"Key":{"Item2":2,"Item1":1}}]}';
+    for (const [encoding, bufferEncoding] of [["utf8", "utf8"], ["utf16", "utf16le"]]) {
+        const expected = Buffer.from(canonical, bufferEncoding);
+        assert.deepEqual(Buffer.from(model.writeJson(value, encoding)), expected);
+        assert.deepEqual(model.readJson(expected, encoding), value);
+        assert.deepEqual(model.readJson(Buffer.from(shuffled, bufferEncoding), encoding), value);
+    }
+    for (const invalid of [canonical.replace(',"Item2":2', ""), canonical.replace(',"Value":null', ""),
+        canonical.replace('{"Key":3,"Value":null}', "null"), '{"Items":[{}]}'])
+        assert.throws(() => model.readJson(utf8(invalid), "utf8"), WireError);
+});
+
+test("preserves nested rectangular rows, hidden dimensions and size limits", () => {
+    const wire = { kind: "rectangular", element: int, rank: 2 };
+    const model = codec([{ name: "Grid", wire }], { limits: { maxCollection: 4 } });
+    for (const [rows, lengths, values] of [
+        ["[[1,2],[3,4]]", [2, 2], [1, 2, 3, 4]],
+        ["[[],[]]", [2, 0], []],
+        ['{"Lengths":[0,2],"LowerBounds":[0,0],"Values":[]}', [0, 2], []],
+    ]) {
+        const value = { Grid: { lengths, lowerBounds: [0, 0], values } };
+        const expected = utf8('{"Grid":' + rows + '}');
+        assert.deepEqual(Buffer.from(model.writeJson(value, "utf8")), expected);
+        assert.deepEqual(model.readJson(expected, "utf8"), value);
+    }
+    for (const rows of ["[[1],[2,3]]", "[[],[1]]", "[[1],null]", "[[1,2,3],[4,5,6]]"])
+        assert.throws(() => model.readJson(utf8('{"Grid":' + rows + '}'), "utf8"), WireError);
+    const large = codec([{ name: "Grid", wire: { ...wire, rank: 3 } }]);
+    const value = { Grid: { lengths: [50000, 50000, 0], lowerBounds: [0, 0, 0], values: [] } };
+    const text = '{"Grid":{"Lengths":[50000,50000,0],"LowerBounds":[0,0,0],"Values":[]}}';
+    assert.deepEqual(Buffer.from(large.writeJson(value, "utf8")), utf8(text));
+    assert.deepEqual(large.readJson(utf8(text), "utf8"), value);
+});
+
 test("keeps unsigned 64-bit property names exact", () => {
     const wire = { kind: "dictionary", key: { kind: "scalar", type: "ulong" }, value: int };
     const model = codec([{ name: "Map", wire }]);

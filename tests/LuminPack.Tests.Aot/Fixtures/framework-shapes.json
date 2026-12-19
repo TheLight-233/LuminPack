@@ -1,0 +1,1 @@
+{"Pair":{"Key":1,"Value":"one"},"Tuple":{"Item1":2,"Item2":3},"Map":[{"Key":{"Item1":4,"Item2":5},"Value":6}],"Heap":[{"Element":"low","Priority":3}],"Grid":[[7,8],[9,10]],"Empty":{"Lengths":[0,2],"LowerBounds":[0,0],"Values":[]},"Lazy":11,"PresentNull":{"Value":null}}

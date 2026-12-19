@@ -106,7 +106,7 @@ struct rectangular_array_codec
     }
 };
 
-/// CLR JSON uses the Lengths, LowerBounds and Values envelope in both document encodings.
+/// Rectangular JSON uses nested arrays whenever they retain the complete CLR shape.
 template<std::size_t Rank, class Sequence>
 struct json_rectangular_array_codec
 {
@@ -117,6 +117,13 @@ struct json_rectangular_array_codec
     {
         if (input.consume_null())
             return std::nullopt;
+        if (input.peek() == '[')
+        {
+            typename value_type::value_type result;
+            read_rows(input, result, 0, true);
+            detail::check_rectangular_values<wire_error>(result);
+            return result;
+        }
         const auto container = input.begin('{');
         std::optional<dimensions> lengths;
         std::optional<dimensions> lower_bounds;
@@ -156,6 +163,12 @@ struct json_rectangular_array_codec
         }
         detail::check_rectangular_values<std::invalid_argument>(*value);
         check_upper_bounds<std::invalid_argument>(*value);
+        if (can_nest(*value))
+        {
+            std::size_t offset = 0;
+            write_rows(output, *value, 0, offset);
+            return;
+        }
         output.template write_opening_property<detail::rectangular_lengths>();
         write_dimensions(output, value->lengths);
         output.template write_ordered_property<detail::rectangular_lower_bounds>(false);
@@ -167,6 +180,68 @@ struct json_rectangular_array_codec
 
 private:
     using dimensions = std::array<std::int32_t, Rank>;
+
+    using array_type = typename value_type::value_type;
+    using element_codec = typename Sequence::element_codec;
+
+    static bool can_nest(const array_type& value)
+    {
+        for (const auto bound : value.lower_bounds)
+            if (bound != 0)
+                return false;
+        if (!value.values.empty())
+            return true;
+        // A last-axis zero is unambiguous if its expanded brackets fit in a UTF-16 document.
+        std::int64_t units = 2;
+        for (std::size_t axis = Rank - 1; axis > 0; --axis)
+        {
+            const auto length = value.lengths[axis - 1];
+            units = (units + 1) * length + 1;
+            if (length == 0 || units > std::numeric_limits<std::int32_t>::max() / 2)
+                return false;
+        }
+        return true;
+    }
+
+    static void read_rows(auto& input, array_type& value, std::size_t axis, bool first)
+    {
+        const auto container = input.begin('[');
+        std::int32_t length = 0;
+        if (!input.consume(']'))
+        {
+            do
+            {
+                if (length == std::numeric_limits<std::int32_t>::max() ||
+                    value.values.size() == std::numeric_limits<std::int32_t>::max())
+                    throw wire_error("LuminPack rectangular array exceeds the supported element count.");
+                if (axis + 1 == Rank)
+                    value.values.emplace_back(element_codec::read(input));
+                else
+                    read_rows(input, value, axis + 1, first && length == 0);
+                ++length;
+            }
+            while (input.consume(','));
+            input.expect(']');
+        }
+        if (!first && length != value.lengths[axis])
+            throw wire_error("Inconsistent LuminPack JSON rectangular dimensions.");
+        value.lengths[axis] = length;
+    }
+
+    static void write_rows(auto& output, const array_type& value, std::size_t axis, std::size_t& offset)
+    {
+        output.token('[');
+        for (std::int32_t i = 0; i < value.lengths[axis]; ++i)
+        {
+            if (i != 0)
+                output.token(',');
+            if (axis + 1 == Rank)
+                element_codec::write(output, value.values[offset++]);
+            else
+                write_rows(output, value, axis + 1, offset);
+        }
+        output.token(']');
+    }
 
     static dimensions read_dimensions(auto& input)
     {

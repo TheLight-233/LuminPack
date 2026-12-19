@@ -222,7 +222,7 @@ LuminPackSerializer.Deserialize<List<KeyValuePair<string, int>>, LuminPackUtf16L
         var pairs = new List<KeyValuePair<string, int>> { new("a", 1), new("b", 2) };
         var json = LuminPackSerializer.SerializeJson(pairs);
         using var document = JsonDocument.Parse(json);
-        Assert.Equal("[[\"a\",1],[\"b\",2]]", json);
+        Assert.Equal("""[{"Key":"a","Value":1},{"Key":"b","Value":2}]""", json);
         Assert.Equal(pairs, global::LuminPackUnitTest.ConcreteReads.ReadJson<List<KeyValuePair<string, int>>>(json, static (string concreteReadInput, ref List<KeyValuePair<string, int>> concreteReadTarget) => LuminPackSerializer.DeserializeJson(concreteReadInput, ref concreteReadTarget)));
         var frozen = new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 }.ToFrozenDictionary();
         json = LuminPackSerializer.SerializeJson(frozen);
@@ -236,7 +236,7 @@ LuminPackSerializer.Deserialize<List<KeyValuePair<string, int>>, LuminPackUtf16L
         priorities.Enqueue("b", 2);
         json = LuminPackSerializer.SerializeJson(priorities);
         using var priorityDocument = JsonDocument.Parse(json);
-        Assert.Equal("[[\"a\",1],[\"b\",2]]", json);
+        Assert.Equal("""[{"Element":"a","Priority":1},{"Element":"b","Priority":2}]""", json);
         var restoredPriorities = global::LuminPackUnitTest.ConcreteReads.ReadJson<PriorityQueue<string, int>>(json, static (string concreteReadInput, ref PriorityQueue<string, int> concreteReadTarget) => LuminPackSerializer.DeserializeJson(concreteReadInput, ref concreteReadTarget));
         Assert.Equal("a", restoredPriorities.Dequeue());
         Assert.Equal("b", restoredPriorities.Dequeue());
@@ -254,6 +254,7 @@ LuminPackSerializer.Deserialize<List<KeyValuePair<string, int>>, LuminPackUtf16L
         Assert.Null(copy.Value);
         Assert.Null(global::LuminPackUnitTest.ConcreteReads.ReadJson<Lazy<string?>>("null", static (string concreteReadInput, ref Lazy<string?> concreteReadTarget) => LuminPackSerializer.DeserializeJson(concreteReadInput, ref concreteReadTarget)));
         var nested = new Lazy<Lazy<int>>(new Lazy<int>(42));
+        Assert.Equal("42", LuminPackSerializer.SerializeJson(nested));
         Assert.Equal(42, global::LuminPackUnitTest.ConcreteReads.ReadJson<Lazy<Lazy<int>>>(LuminPackSerializer.SerializeJson(nested), static (string concreteReadInput, ref Lazy<Lazy<int>> concreteReadTarget) => LuminPackSerializer.DeserializeJson(concreteReadInput, ref concreteReadTarget)).Value.Value);
         Assert.Equal(7, global::LuminPackUnitTest.ConcreteReads.ReadJson<Lazy<int>>("{\"Extra\":[1,2],\"Value\":7}", static (string concreteReadInput, ref Lazy<int> concreteReadTarget) => LuminPackSerializer.DeserializeJson(concreteReadInput, ref concreteReadTarget)).Value);
         Assert.Equal(9, global::LuminPackUnitTest.ConcreteReads.ReadJson<Lazy<int>>("{\"Val\\u0075e\":9}", static (string concreteReadInput, ref Lazy<int> concreteReadTarget) => LuminPackSerializer.DeserializeJson(concreteReadInput, ref concreteReadTarget)).Value);

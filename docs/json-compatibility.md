@@ -4,6 +4,8 @@
 
 A `Dictionary<int, int>` with key `42` and value `7` already writes `{"42":7}` in [native JSON](formats.md#json). Check that the receiving library converts property names to the declared key type. If it requires strings, use a string-keyed DTO and validate keys when mapping back.
 
+Native pairs use `Key` and `Value`. Tuples use `Item1`, `Item2` and so on, and priority queues contain `Element` and `Priority` entries. A zero-based rectangular array like `[[1,2],[3,4]]` can be read as a list of lists. Check the receiving library's field inclusion and naming settings. For example, a .NET value tuple exposes fields. Set `JsonSerializerOptions.IncludeFields = true` in System.Text.Json or use a DTO with properties. See [JSON formats](formats.md#json) for the exceptional empty shapes, bounds and null values.
+
 Use a public DTO when an API or client expects its own JSON shape. Map the application model to the DTO on write and back on read. The selected JSON library reads and writes the DTO. All LuminPack runtimes can still exchange LuminPack documents through the [exported contract workflow](portable-runtime.md).
 
 | Runtime | JSON library | Entry point |

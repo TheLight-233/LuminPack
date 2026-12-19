@@ -6,6 +6,10 @@ LuminPack uses one contract for Binary and JSON across its runtimes. Define the 
 
 For `Dictionary<int, bool>`, every binding writes an object such as `{"5":true,"-7":false}`. Typed readers recover integer keys using the exported type. Generic JSON tools see strings. Keep 64-bit names as text until converting directly to an exact integer type. See [JSON formats](formats.md#json) for the supported key types.
 
+For exported pair and value-tuple contracts, a JSON client sees `{"Key":"id","Value":7}` and `{"Item1":1,"Item2":2}`. Maps that cannot use property names use an array of pair objects. A rectangular array such as `[[1,2],[3,4]]` uses nested rows. A nonzero lower bound or an empty shape that cannot be expanded losslessly in one document requires the shape object. These rules apply to the JSON document. Keep each binding's in-memory pair, tuple and rectangular types when using its typed API.
+
+The portable schema supports `ValueTuple`. Reference tuples (`Tuple`), `PriorityQueue` and `Lazy` have .NET JSON formatters only. For a shared model, expose the required fields on a record or use a sequence of records.
+
 When an API needs its own JSON shape, use the [JSON compatibility guide](json-compatibility.md) to map the model to a public DTO.
 
 | Runtime | Guide |

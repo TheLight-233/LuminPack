@@ -35,7 +35,7 @@ struct tuple_codec
     }
 };
 
-/// The JSON ValueTuple uses an array, with a nested eighth Rest tuple when present.
+/// The JSON ValueTuple uses Item1 through Item7 and a nested Rest tuple when present.
 template<class... Elements>
 struct json_tuple_codec
 {
@@ -44,39 +44,46 @@ struct json_tuple_codec
 
     static value_type read(auto& input)
     {
-        const auto array = input.begin('[');
-        value_type result = read_elements(input, std::index_sequence_for<Elements...>{});
-        input.expect(']');
-        return result;
+        return read_elements(input, std::index_sequence_for<Elements...>{});
     }
 
     static void write(auto& output, const value_type& value)
     {
-        output.token('[');
+        output.token('{');
         write_elements(output, value, std::index_sequence_for<Elements...>{});
-        output.token(']');
+        output.token('}');
     }
 
 private:
-    template<std::size_t Index, class Element>
-    static typename Element::value_type read_element(auto& input)
-    {
-        if constexpr (Index != 0)
-            input.expect(',');
-        return Element::read(input);
-    }
+    template<std::size_t Index>
+    static constexpr auto member = [] {
+        if constexpr (Index == 7)
+            return json_name{u"Rest"};
+        else
+        {
+            auto name = json_name{u"Item1"};
+            name.units[4] += Index;
+            return name;
+        }
+    }();
 
     template<std::size_t... Indices>
     static value_type read_elements(auto& input, std::index_sequence<Indices...>)
     {
-        return {read_element<Indices, Elements>(input)...};
+        std::tuple<std::optional<typename Elements::value_type>...> values;
+        detail::read_json_members(input, [&](const auto& name) {
+            return ((name.template matches<member<Indices>>() &&
+                (std::get<Indices>(values).emplace(Elements::read(input)), true)) || ...);
+        });
+        if (!(std::get<Indices>(values).has_value() && ...))
+            throw wire_error("Missing LuminPack JSON tuple member.");
+        return {std::move(*std::get<Indices>(values))...};
     }
 
     template<std::size_t Index, class Element>
     static void write_element(auto& output, const typename Element::value_type& value)
     {
-        if constexpr (Index != 0)
-            output.token(',');
+        output.template write_ordered_property<member<Index>>(Index == 0);
         Element::write(output, value);
     }
 

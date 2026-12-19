@@ -6,6 +6,7 @@ import static luminpack.Schema.object;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -205,11 +206,19 @@ final class JsonDocument {
             List<?> pairs = Schema.array(value);
             checkCollection(pairs.size());
             for (Object item : pairs) {
-                List<?> pair = Schema.array(item);
-                if (pair.size() != 2) throw fail("Invalid LuminPack JSON dictionary entry");
-                Object key = readWire(wire.key, pair.get(0));
+                Object rawKey, rawValue;
+                if (item instanceof Map<?, ?> fields) {
+                    rawKey = required(fields, "Key");
+                    rawValue = required(fields, "Value");
+                } else {
+                    List<?> pair = Schema.array(item);
+                    if (pair.size() != 2) throw fail("Invalid LuminPack JSON dictionary entry");
+                    rawKey = pair.get(0);
+                    rawValue = pair.get(1);
+                }
+                Object key = readWire(wire.key, rawKey);
                 if (key == null) throw fail("Null LuminPack JSON dictionary key");
-                result.put(BinaryDocument.normalizeKey(key), readWire(wire.value, pair.get(1)));
+                result.put(BinaryDocument.normalizeKey(key), readWire(wire.value, rawValue));
             }
         }
         return result;
@@ -227,38 +236,107 @@ final class JsonDocument {
             }
             return result;
         }
-        var result = new ArrayList<List<Object>>(map.size());
+        var result = new ArrayList<Map<String, Object>>(map.size());
         for (var entry : map.entrySet()) {
             if (entry.getKey() == null) throw fail("Null LuminPack JSON dictionary key");
-            var pair = new ArrayList<Object>(2);
-            pair.add(writeWire(wire.key, entry.getKey()));
-            pair.add(writeWire(wire.value, entry.getValue()));
+            var pair = new LinkedHashMap<String, Object>(2);
+            pair.put("Key", writeWire(wire.key, entry.getKey()));
+            pair.put("Value", writeWire(wire.value, entry.getValue()));
             result.add(pair);
         }
         return result;
     }
 
+    static String componentName(Schema.Wire wire, int index) {
+        if (wire.kind == PAIR) return index == 0 ? "Key" : "Value";
+        return index == 7 ? "Rest" : "Item" + (index + 1);
+    }
+
+    private static Object required(Map<?, ?> fields, String name) {
+        if (!fields.containsKey(name)) throw fail("Missing LuminPack JSON member " + name);
+        return fields.get(name);
+    }
+
     private Object tuple(Schema.Wire wire, Object value, boolean write) {
-        List<?> items = Schema.array(value);
-        if (items.size() != wire.elements.size()) throw fail("Invalid LuminPack JSON tuple width");
-        var result = new ArrayList<Object>(items.size());
-        for (int index = 0; index < items.size(); index++) {
-            Schema.Wire child = wire.elements.get(index);
-            result.add(write ? writeWire(child, items.get(index)) : readWire(child, items.get(index)));
+        int count = wire.elements.size();
+        if (write) {
+            List<?> items = Schema.array(value);
+            if (items.size() != count) throw fail("Invalid LuminPack JSON tuple width");
+            var fields = new LinkedHashMap<String, Object>(count);
+            for (int i = 0; i < count; i++)
+                fields.put(componentName(wire, i), writeWire(wire.elements.get(i), items.get(i)));
+            return fields;
         }
+        Map<?, ?> fields = object(value);
+        var result = new ArrayList<Object>(count);
+        for (int i = 0; i < count; i++)
+            result.add(readWire(wire.elements.get(i), required(fields, componentName(wire, i))));
         return result;
     }
 
     private Object rectangle(Schema.Wire wire, Object value, boolean write) {
         if (value == null) return null;
+        if (wire.rank < 2 || wire.rank > 32) throw fail("Invalid LuminPack JSON rectangular rank");
+        if (!write && value instanceof List<?> rows) {
+            var lengths = new ArrayList<>(Collections.nCopies(wire.rank, 0));
+            var values = new ArrayList<>();
+            readRows(wire, rows, lengths, values, 0, true);
+            return BinaryDocument.rectangle(lengths, Collections.nCopies(wire.rank, 0), values);
+        }
         Map<?, ?> object = object(value);
         List<?> lengths = Schema.array(object.get("Lengths"));
         List<?> bounds = Schema.array(object.get("LowerBounds"));
         List<?> values = Schema.array(object.get("Values"));
-        if (lengths.size() != wire.rank || bounds.size() != wire.rank || BinaryDocument.rectangularCount(lengths) != values.size())
+        if (lengths.size() != wire.rank || bounds.size() != wire.rank)
             throw fail("Invalid LuminPack JSON rectangular shape");
-        for (Object bound : bounds) Math.toIntExact(Schema.longValue(bound));
-        return BinaryDocument.rectangle(lengths, bounds, sequenceElements(wire.element, values, write));
+        boolean nested = true, empty = false;
+        for (int axis = 0; axis < wire.rank; ++axis) {
+            int lower = Math.toIntExact(Schema.longValue(bounds.get(axis)));
+            int size = Math.toIntExact(Schema.longValue(lengths.get(axis)));
+            if (size < 0 || (long) lower + size - 1 > Integer.MAX_VALUE)
+                throw fail("Invalid LuminPack JSON rectangular dimension");
+            nested &= lower == 0;
+            empty |= size == 0;
+        }
+        if ((empty ? 0 : BinaryDocument.rectangularCount(lengths)) != values.size())
+            throw fail("Invalid LuminPack JSON rectangular shape");
+        if (write && nested && empty) {
+            // A last-axis zero is unambiguous only if all parent axes fit in a UTF-16 document.
+            long units = 2;
+            for (int axis = wire.rank - 2; axis >= 0; --axis) {
+                long size = Schema.longValue(lengths.get(axis));
+                units = (units + 1) * size + 1;
+                if (size == 0 || units > Integer.MAX_VALUE / 2) {
+                    nested = false;
+                    break;
+                }
+            }
+        }
+        List<Object> items = sequenceElements(wire.element, values, write);
+        if (write && nested) return writeRows(lengths, items.iterator(), 0);
+        return BinaryDocument.rectangle(lengths, bounds, items);
+    }
+
+    private void readRows(Schema.Wire wire, List<?> row, List<Integer> lengths, List<Object> values, int axis, boolean first) {
+        if (!first && lengths.get(axis) != row.size()) throw fail("Inconsistent LuminPack JSON rectangular dimensions");
+        lengths.set(axis, row.size());
+        if (axis + 1 == wire.rank) {
+            checkCollection(Math.addExact(values.size(), row.size()));
+            for (Object item : row) values.add(readWire(wire.element, item));
+        } else {
+            for (Object child : row) {
+                readRows(wire, Schema.array(child), lengths, values, axis + 1, first);
+                first = false;
+            }
+        }
+    }
+
+    private static List<Object> writeRows(List<?> lengths, java.util.Iterator<Object> items, int axis) {
+        int length = Math.toIntExact(Schema.longValue(lengths.get(axis)));
+        var row = new ArrayList<>(length);
+        for (int i = 0; i < length; i++)
+            row.add(axis + 1 == lengths.size() ? items.next() : writeRows(lengths, items, axis + 1));
+        return row;
     }
 
     Object scalar(String type, Object value) {

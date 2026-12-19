@@ -79,9 +79,9 @@ int main()
 
 `nullable_codec` 用 `std::optional<T>` 表示带标记的 `Nullable<T>` 字段。定宽 Version 字段的第二个模板参数是描述符给出的总宽度。`nullable_storage_codec` 和 `nullable_list_codec` 用 CLR 的步长和偏移描述原生字典值与连续可空集合。读取先校验整个范围及布尔标记，再转换为 C++ 值。多模型 Tagged 集合接受导出的每个标签，并以规范模型写出。对于 Native 存储，生成代码在编译时核对目标 ABI 的存在标记偏移、载荷偏移和步长，要求它们与导出的 CLR 布局匹配。两端须使用相同的布局。
 
-`pair_codec` 将 .NET 的 `KeyValuePair<TKey, TValue>` 字段或字典值映射为 `std::pair`。二进制按键、值顺序写入，JSON 使用 `[key,value]`。生成的一维数组和 List 支持逐元素编码、无填充的定宽键值对，以及存储方案匹配的 Packed 键值对。对于定宽数值、字符或枚举组成的多模型 Tagged 键值对，`tagged_pair_list_codec` 接受所有已导出的布局标签，写入时将字段转换到 CLR 的规范模型。
+`pair_codec` 将 .NET 的 `KeyValuePair<TKey, TValue>` 字段或字典值映射为 `std::pair`。二进制按键、值顺序写入，JSON 使用 `{"Key":1,"Value":"one"}`。生成的一维数组和 List 支持逐元素编码、无填充的定宽键值对，以及存储方案匹配的 Packed 键值对。对于定宽数值、字符或枚举组成的多模型 Tagged 键值对，`tagged_pair_list_codec` 接受所有已导出的布局标签，写入时将字段转换到 CLR 的规范模型。
 
-`tuple_codec` 将受支持的 .NET `ValueTuple` 映射为 `std::tuple`。二进制沿用 CLR 的组件顺序，JSON 使用数组，第八个 `Rest` 组件保留为嵌套元组。生成的集合使用导出的 Packed 或 Tagged 布局，或经过证明的声明顺序无填充 CLR 布局。Tagged 读取在发布结果前验证直接和嵌套的布尔字节。codec 用 `std::get` 访问元组组件。
+`tuple_codec` 将受支持的 .NET `ValueTuple` 映射为 `std::tuple`。二进制沿用 CLR 的组件顺序，JSON 使用对象，按需写入 `Item1` 至 `Item7`，第八个 `Rest` 组件保留为嵌套元组对象。生成的集合使用导出的 Packed 或 Tagged 布局，或经过证明的声明顺序无填充 CLR 布局。Tagged 读取在发布结果前验证直接和嵌套的布尔字节。codec 用 `std::get` 访问元组组件。
 
 对已证明且带填充的无标签 CLR pair 或 tuple 布局，生成器会发出带显式填充字段的结构体，并在编译期检查 C++ 的偏移和步长。二进制复制保留包括填充在内的完整表示。JSON 沿用 pair 或 tuple 的组件，读取时将额外填充置零。
 
@@ -97,7 +97,7 @@ Version rev4 和 rev5 用 `version_member` 与 `version_codec` 绑定生成的�
 
 多模型 Tagged 数组支持原始字段。用 `sizeof` 和 `offsetof` 描述本地步长和字段偏移。参与原始复制的字段必须接受其对象表示的任意位模式，例如定宽整数。写出本地布局前应初始化会进入 wire 的填充字节。
 
-CLR 矩形数组映射为 `std::optional<rectangular_array<T, Rank>>`，其中 `lengths` 和 `lower_bounds` 是定长数组，`values` 是行主序 vector。Binary 使用零下界和导出的集合块格式。JSON 通过 C# 的 `Lengths`、`LowerBounds`、`Values` 对象保留非零下界。两种读取器都校验形状与元素数量是否一致。
+CLR 矩形数组映射为 `std::optional<rectangular_array<T, Rank>>`，其中 `lengths` 和 `lower_bounds` 是定长数组，`values` 是行主序 vector。Binary 使用零下界和导出的集合块格式。JSON 使用嵌套数组。下界非零或单个文档无法无损展开空形状时，使用 C# 的 `Lengths`、`LowerBounds`、`Values` 对象。两种读取器都校验形状与元素数量是否一致。
 
 生成器沿用 Next 的存储方案绑定递归 Packed 字段以及多模型 Tagged 数组和 List。多模型 Tagged 值独立出现或作为字典值时，使用紧凑字段顺序。非空的多模型 Tagged 集合携带导出模型的从 1 开始的标签。C++ 字段偏移与步长匹配模型时直接复制，否则转换到导出的第一个模型。无需标签的原始结构体可在 CLR 与目标 C++ 的字段偏移和步长一致时走 Native 路径。生成的填充字段让 DTO 复制保留这些原始字节。
 
@@ -136,7 +136,7 @@ auto written = luminpack::write_json_document<Numbers, luminpack::json_encoding:
 
 用 `json_record_member` 绑定 C# 属性名和旧名称，以 `json_record_codec` 组合 DTO。非空值或 Union case 的对象体使用 `json_record_body`。`json_union_codec` 使用 Next 发出的 `$type` 哈希和 `$value` 包装。`json_custom_codec` 绑定应用自己的 JSON 读写函数。
 
-Reader 校验 JSON 语法和文档边界。`json_read_options::max_depth` 限制对象和数组的嵌套深度，默认为 1024。字符串键或 64 位以内的定宽整数键字典写成 JSON 对象，读取时兼容对象和键值对数组。其他键类型的字典使用键值对数组。
+Reader 校验 JSON 语法和文档边界。`json_read_options::max_depth` 限制对象和数组的嵌套深度，默认为 1024。字符串键或 64 位以内的定宽整数键字典写成 JSON 对象，读取时兼容对象和键值对数组。其他键类型的字典写成由 `{"Key":true,"Value":7}` 这类对象组成的数组。
 
 JSON 读取器先扫描完整的普通文本段，再解码转义或非 ASCII UTF-8。UTF-16 写入器对较长的普通文本段使用同一个有界扫描。x64 按现有 SIMD 宽度上限选择 AVX-512BW、AVX2 或 SSE2。ARM64 启用 SIMD 时使用 NEON。每条路径均用标量处理尾部。UTF-8 写入器还沿用 C# 的短 ASCII 路径，SSE2 和 NEON 处理 4–16 个码元，AVX2 处理 17–32 个码元。它先校验整个范围内的 JSON 转义条件，再提交窄化后的字节。
 

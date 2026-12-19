@@ -128,3 +128,52 @@ func TestDirectJSONFloatIntegerTokens(t *testing.T) {
 		}
 	}
 }
+
+func TestNamedComponentsAndNestedRows(t *testing.T) {
+	const integer = `{"kind":"scalar","type":"int"}`
+	const pair = `{"kind":"pair","elements":[` + integer + `,{"kind":"string"}]}`
+	const tuple = `{"kind":"tuple","elements":[` + integer + `,` + pair + `]}`
+	const entries = `{"kind":"dictionary","key":{"kind":"scalar","type":"bool"},"value":` + integer + `}`
+	const grid = `{"kind":"rectangular","rank":2,"element":` + integer + `}`
+	for _, example := range []struct {
+		wire, input, canonical string
+		invalid                []string
+	}{
+		{tuple, `{"Item2":{"Value":null,"K\u0065y":2},"Extra":[1],"Item1":3}`,
+			`{"Item1":3,"Item2":{"Key":2,"Value":null}}`,
+			[]string{`null`, `{"Item1":3}`, `{"Item1":3,"Item2":{"Key":2}}`}},
+		{entries, `[{"Value":7,"Extra":[1],"K\u0065y":true}]`, `[{"Key":true,"Value":7}]`,
+			[]string{`[{"Key":true}]`, `[{"Value":7}]`}},
+		{grid, `[[1,2],[3,4]]`, `[[1,2],[3,4]]`, []string{`[[1],[2,3]]`, `[[1],null]`, `[[],[1]]`,
+			`{"Lengths":[2,1],"LowerBounds":[2147483647,0],"Values":[1,2]}`}},
+		{grid, `[[],[]]`, `[[],[]]`, nil},
+		{grid, `{"Lengths":[0,2],"LowerBounds":[0,0],"Values":[]}`,
+			`{"Lengths":[0,2],"LowerBounds":[0,0],"Values":[]}`, nil},
+	} {
+		schema, err := LoadSchema([]byte(`{"version":1,"root":"value","rootWire":` + example.wire + `,"contracts":[]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, encoding := range []JSONEncoding{UTF8, UTF16} {
+			encode := func(text string) []byte {
+				if encoding == UTF16 {
+					return appendUTF16Text(nil, text)
+				}
+				return []byte(text)
+			}
+			value, err := schema.DecodeJSONWithEncoding("", encode(example.input), encoding)
+			if err != nil {
+				t.Fatalf("read %s: %v", example.input, err)
+			}
+			output, err := schema.EncodeJSONWithEncoding("", value, encoding)
+			if err != nil || !reflect.DeepEqual(output, encode(example.canonical)) {
+				t.Fatalf("write %s: %q, %v", example.canonical, output, err)
+			}
+			for _, invalid := range example.invalid {
+				if _, err := schema.DecodeJSONWithEncoding("", encode(invalid), encoding); err == nil {
+					t.Errorf("accepted %s", invalid)
+				}
+			}
+		}
+	}
+}

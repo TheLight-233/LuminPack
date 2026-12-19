@@ -117,7 +117,7 @@ internal static partial class PortableGenerateCommand
                     Line("    return fields; }");
                 }
                 Line("  const entries=new Map(); let count=0; r.expect('['); if(r.consume(']')) return entries;");
-                Line($"  do {{ r.count(count++); r.depth(d+1); r.expect('['); const key=gr{k}(r,d+2); if(key===null) r.miss(); r.expect(','); entries.set(key,gr{v}(r,d+2)); r.expect(']'); }} while(r.consume(',')); r.expect(']'); return entries;");
+                Line($"  do {{ r.count(count++); r.depth(d+1); r.expect('{{\"Key\":'); const key=gr{k}(r,d+2); if(key===null) r.miss(); r.expect(',\"Value\":'); entries.set(key,gr{v}(r,d+2)); r.expect('}}'); }} while(r.consume(',')); r.expect(']'); return entries;");
             }
             Line("}");
             Line($"function gw{name}(out: DocumentOutput,x: unknown,d: number): void {{");
@@ -140,7 +140,7 @@ internal static partial class PortableGenerateCommand
                 else if (wire["key"]?["enumType"] == null && k is "Sint" or "Slong" or "Sbyte")
                     Line($"  out.token(123);for(const [key,value] of entries){{if(!first)out.token(44);first=false;out.token(34);gw{k}(out,key,d+1);out.token(34);out.token(58);gw{v}(out,value,d+1);}}out.token(125);");
                 else
-                    Line($"  out.token(91);for(const [key,value] of entries){{if(!first)out.token(44);first=false;out.token(91);gw{k}(out,key,d);out.token(44);gw{v}(out,value,d);out.token(93);}}out.token(93);");
+                    Line($"  out.token(91);for(const [key,value] of entries){{if(!first)out.token(44);first=false;out.ascii('{{\"Key\":');gw{k}(out,key,d+2);out.ascii(',\"Value\":');gw{v}(out,value,d+2);out.token(125);}}out.token(93);");
             }
             Line("}");
         }

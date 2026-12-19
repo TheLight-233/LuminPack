@@ -21,6 +21,8 @@ internal static class PrimitiveRootFixtures
         Check("array", LuminPackSerializer.Serialize<int?[]>([1, null, -7]));
         Check("list", LuminPackSerializer.Serialize<List<float?>>([1.5f, null, -2.25f]));
         Check("dict", LuminPackSerializer.Serialize<Dictionary<int, int?>>(new() { [3] = null }));
+        var entries = new Dictionary<bool, int> { [true] = 7 };
+        Check("entries", LuminPackSerializer.Serialize(entries));
         var derived = new PrimitiveList { 11, 22 };
         derived.Label = 42;
         Check("derived", LuminPackSerializer.Serialize(derived));
@@ -31,6 +33,7 @@ internal static class PrimitiveRootFixtures
                 ("scalar", "-2147483648"), ("float", "1.5"), ("bools", "[true,false,true]"),
                 ("nested", "{\"-1\":[1.25]}"), ("empty", "[]"), ("null", "null"),
                 ("array", "[1,null,-7]"), ("list", "[1.5,null,-2.25]"), ("dict", "{\"3\":null}"),
+                ("entries", LuminPackSerializer.SerializeJson(entries)),
                 ("derived", """{"Label":42,"$items":[11,22]}""")
             })
             {

@@ -3,6 +3,7 @@
 #include "bools.hpp"
 #include "derived.hpp"
 #include "dict.hpp"
+#include "entries.hpp"
 #include "float.hpp"
 #include "list.hpp"
 #include "nested.hpp"
@@ -40,6 +41,7 @@ int main(int argc, char** argv)
     namespace array_root = luminpack_generated::root_int_x003f_x005b_x005d;
     namespace list_root = luminpack_generated::root_System_x002eCollections_x002eGeneric_x002eList_x003cfloat_x003f_x003e;
     namespace dict_root = luminpack_generated::root_System_x002eCollections_x002eGeneric_x002eDictionary_x003cint_x002cint_x003f_x003e;
+    namespace entries_root = luminpack_generated::root_System_x002eCollections_x002eGeneric_x002eDictionary_x003cbool_x002cint_x003e;
     namespace derived_root = luminpack_generated::root_LuminPackPortableFixtures_x002ePrimitiveList;
     check<scalar_root::root_binary, scalar_root::root_json>(directory, "scalar");
     check<float_root::root_binary, float_root::root_json>(directory, "float");
@@ -50,6 +52,7 @@ int main(int argc, char** argv)
     check<array_root::root_binary, array_root::root_json>(directory, "null");
     check<list_root::root_binary, list_root::root_json>(directory, "list");
     check<dict_root::root_binary, dict_root::root_json>(directory, "dict");
+    check<entries_root::root_binary, entries_root::root_json>(directory, "entries");
     check<derived_root::root_binary, derived_root::root_json>(directory, "derived");
     try
     {

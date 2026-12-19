@@ -257,22 +257,62 @@ func (r *directJSONReader) dictionary(d *descriptor, depth int) Dictionary {
 		return result
 	}
 	for {
-		r.scan.expect('[')
-		pairDepth := r.scan.begin(depth)
-		key := r.shape(d.Key, pairDepth)
-		if key == nil {
+		pair := readJSONEntry(&r.scan, depth, func(depth int) any {
+			return r.shape(d.Key, depth)
+		}, func(depth int) any {
+			return r.shape(d.Value, depth)
+		})
+		if pair.Key == nil {
 			fail(-1, "null JSON dictionary key")
 		}
-		r.scan.expect(',')
-		value := r.shape(d.Value, pairDepth)
-		r.scan.expect(']')
-		result = append(result, Entry{key, value})
+		result = append(result, Entry{pair.Key, pair.Value})
 		if !r.scan.accept(',') {
 			break
 		}
 	}
 	r.scan.expect(']')
 	return result
+}
+
+func readJSONEntry[K, V any](s *jsonScanner, depth int, key func(int) K, value func(int) V) TypedEntry[K, V] {
+	var entry TypedEntry[K, V]
+	depth = s.begin(depth)
+	if s.accept('[') {
+		if s.null() {
+			fail(s.pos, "null JSON dictionary key")
+		}
+		entry.Key = key(depth)
+		s.expect(',')
+		entry.Value = value(depth)
+		s.expect(']')
+		return entry
+	}
+	s.expect('{')
+	var hasKey, hasValue bool
+	for {
+		s.expect('"')
+		name := s.text()
+		s.expect(':')
+		switch name {
+		case "Key":
+			if s.null() {
+				fail(s.pos, "null JSON dictionary key")
+			}
+			entry.Key, hasKey = key(depth), true
+		case "Value":
+			entry.Value, hasValue = value(depth), true
+		default:
+			s.skip(depth)
+		}
+		if !s.accept(',') {
+			break
+		}
+	}
+	s.expect('}')
+	if !hasKey || !hasValue {
+		fail(s.pos, "incomplete JSON dictionary entry")
+	}
+	return entry
 }
 
 func (r *directJSONReader) scalar(d *descriptor, depth int) any {

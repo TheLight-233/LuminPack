@@ -68,8 +68,53 @@ internal static class Program
         Expect<ArgumentException>(() => new LuminPack.NewtonsoftJson.LuminPackJsonConverter<Message, Message>(
             static value => value, static value => value));
 
+        CheckFrameworkObjects();
         CheckDocumentAdapters(fromNative, native, expected);
         Console.WriteLine("All .NET JSON adapters passed the public contract checks.");
+    }
+
+    /// <summary>Exchanges ordinary framework objects and nested rows with all four external serializers.</summary>
+    private static void CheckFrameworkObjects()
+    {
+        var pair = new KeyValuePair<int, string>(7, "seven");
+        string native = LuminPackSerializer.SerializeJson(pair);
+        var lit = new LuminPack.LitJson.LuminPackJsonAdapter<KeyValuePair<int, string>, PairContract>(
+            static p => new() { Key = p.Key, Value = p.Value }, static p => new(p.Key, p.Value));
+        var stack = new LuminPack.ServiceStackText.LuminPackJsonAdapter<KeyValuePair<int, string>, PairContract>(
+            static p => new() { Key = p.Key, Value = p.Value }, static p => new(p.Key, p.Value));
+        var context = new AdapterContext(new JsonSerializerOptions { IncludeFields = true });
+        Check(JsonSerializer.Deserialize(native, context.IntegerPair).Equals(pair) &&
+              JsonNet.DeserializeObject<KeyValuePair<int, string>>(native).Equals(pair) &&
+              lit.Deserialize(native).Equals(pair) && stack.Deserialize(native).Equals(pair),
+              "Every serializer reads the native Key and Value properties.");
+        foreach (string text in new[] { JsonSerializer.Serialize(pair, context.IntegerPair), JsonNet.SerializeObject(pair),
+                     lit.Serialize(pair), stack.Serialize(pair) })
+            Check(LuminPackSerializer.DeserializeJson<KeyValuePair<int, string>>(text).Equals(pair),
+                "A named pair from each serializer reads back into the native model.");
+
+        var tuple = (7, "seven");
+        string members = LuminPackSerializer.SerializeJson(tuple);
+        Check(JsonSerializer.Deserialize(members, context.TupleFields) == tuple &&
+              JsonNet.DeserializeObject<(int, string)>(members) == tuple,
+            "Value tuples expose their public fields to field-aware readers.");
+        Check(LuminPackSerializer.DeserializeJson<(int, string)>(JsonSerializer.Serialize(tuple, context.TupleFields)) == tuple &&
+              LuminPackSerializer.DeserializeJson<(int, string)>(JsonNet.SerializeObject(tuple)) == tuple,
+            "External tuple fields read back by name.");
+
+        var structured = new Dictionary<(int, string), int> { [tuple] = 12 };
+        string entries = LuminPackSerializer.SerializeJson(structured);
+        var external = JsonSerializer.Deserialize(entries, context.Entries)!;
+        Check(external.Length == 1 && external[0].Key == tuple && external[0].Value == 12,
+            "An external JSON reader recovers a structured dictionary key as a pair.");
+        Check(LuminPackSerializer.DeserializeJson<Dictionary<(int, string), int>>(JsonNet.SerializeObject(external))[tuple] == 12,
+            "The original key type survives an exchange through two external serializers.");
+
+        var grid = new int[,] { { 1, 2 }, { 3, 4 } };
+        string rows = LuminPackSerializer.SerializeJson(grid);
+        Check(JsonSerializer.Deserialize(rows, context.Rows)![1][1] == 4 && JsonNet.DeserializeObject<int[,]>(rows)![0, 1] == 2,
+            "Nested rows are consumable as a jagged or rectangular array.");
+        Check(LuminPackSerializer.DeserializeJson<int[,]>(JsonNet.SerializeObject(grid))[1, 0] == 3,
+            "A rectangular array written by Newtonsoft.Json recovers its dimensions.");
     }
 
     /// <summary>Checks the standalone JSON document adapters with the shared client fixture.</summary>
@@ -213,6 +258,12 @@ public readonly record struct Quantity(int Value);
 public sealed record MessageContract(string Kind, Dictionary<int, int> Scores);
 public sealed record EnvelopeContract(MessageContract?[] Items, int Tail);
 
+public sealed class PairContract
+{
+    public int Key { get; set; }
+    public string Value { get; set; } = "";
+}
+
 public sealed class PublicEnvelope
 {
     public PublicMessage?[] items { get; set; } = [];
@@ -231,4 +282,8 @@ public sealed class PublicMessage
 [JsonSerializable(typeof(EnvelopeContract))]
 [JsonSerializable(typeof(Quantity))]
 [JsonSerializable(typeof(int))]
+[JsonSerializable(typeof(KeyValuePair<int, string>), TypeInfoPropertyName = "IntegerPair")]
+[JsonSerializable(typeof(int[][]), TypeInfoPropertyName = "Rows")]
+[JsonSerializable(typeof(ValueTuple<int, string>), TypeInfoPropertyName = "TupleFields")]
+[JsonSerializable(typeof(KeyValuePair<(int, string), int>[]), TypeInfoPropertyName = "Entries")]
 internal partial class AdapterContext : JsonSerializerContext;

@@ -44,7 +44,10 @@ void check_json_pair_shape()
     using namespace luminpack;
     using integer = json_codec<scalar_codec<std::int32_t>>;
     using pair = json_pair_codec<integer, integer>;
-    for (const auto malformed : {std::string_view("[1]"), std::string_view("[1,2,3]")})
+    constexpr std::string_view reordered = R"({"Value":2,"Extra":[1,2],"K\u0065y":1})";
+    check(read_json_document<pair, json_encoding::utf8>(std::as_bytes(std::span{reordered})) == pair::value_type{1, 2},
+        "Named pair fields must be independent of property order.");
+    for (std::string_view malformed : {R"({"Key":1})", R"({"Value":2})", R"({"Key":1,"Value":})", "[1,2]"})
     {
         try
         {
@@ -54,7 +57,7 @@ void check_json_pair_shape()
         {
             continue;
         }
-        throw std::runtime_error("A JSON pair must have exactly two elements.");
+        throw std::runtime_error("A JSON pair must supply Key and Value.");
     }
 }
 

@@ -258,6 +258,14 @@ internal static partial class WireFixtures
         File.WriteAllBytes(Path.Combine(directory, "dictionary-string.json"), JsonDictionaryBytes());
         File.WriteAllText(Path.Combine(directory, "dictionary-integer.json"),
             LuminPackSerializer.SerializeJson(new Dictionary<int, bool> { [5] = true, [-7] = false }));
+        var shapes = new JsonFrameworkShapes
+        {
+            Pair = new(1, "one"), Tuple = (2, 3), Map = new() { [(4, 5)] = 6 },
+            Heap = new(), Grid = new int[,] { { 7, 8 }, { 9, 10 } }, Empty = new int[0, 2],
+            Lazy = new(11), PresentNull = new(() => null)
+        };
+        shapes.Heap.Enqueue("low", 3);
+        File.WriteAllText(Path.Combine(directory, "framework-shapes.json"), LuminPackSerializer.SerializeJson(shapes));
         File.WriteAllText(Path.Combine(directory, "references.json"), ReferenceJson());
         File.WriteAllText(Path.Combine(directory, "union-hash.json"), LuminPackSerializer.SerializeJson<Choice>(new Selected { Value = 123 }));
         WriteBagFixtures(directory);
@@ -285,6 +293,12 @@ internal static partial class WireFixtures
         VerifyBagFixtures(directory);
         VerifyStackFixtures(directory);
         VerifyJsonDictionary(directory);
+        var shapes = LuminPackSerializer.DeserializeJson<JsonFrameworkShapes, LuminPackUtf8LengthOptions>(
+            File.ReadAllBytes(Path.Combine(directory, "framework-shapes.json")));
+        Check(shapes.Pair is { Key: 1, Value: "one" } && shapes.Tuple == (2, 3) && shapes.Map[(4, 5)] == 6 &&
+            shapes.Heap.TryDequeue(out var name, out int priority) && name == "low" && priority == 3 &&
+            shapes.Grid[1, 0] == 9 && shapes.Empty.GetLength(1) == 2 && shapes.Lazy.Value == 11 &&
+            shapes.PresentNull is { Value: null }, "framework-shapes.json");
         VerifyReferenceJson(directory);
         Check(LuminPackSerializer.DeserializeJson<Choice, LuminPackUtf8LengthOptions>(
             File.ReadAllBytes(Path.Combine(directory, "union-hash.json"))) is Selected { Value: 123 }, "union-hash.json");
@@ -585,3 +599,27 @@ public struct WireStats
     /// <summary>Stores the alive.</summary>
     public bool Alive;
 }
+
+#if LUMINPACK_NEXT_WIRE
+/// <summary>Exercises framework JSON shapes inside an ordinary generated record.</summary>
+[LuminPackable]
+public sealed class JsonFrameworkShapes
+{
+    /// <summary>A standalone pair.</summary>
+    public KeyValuePair<int, string> Pair;
+    /// <summary>A positional tuple.</summary>
+    public (int, int) Tuple;
+    /// <summary>A structured dictionary key.</summary>
+    public Dictionary<(int, int), int> Map = null!;
+    /// <summary>A priority queue with explicit priorities.</summary>
+    public PriorityQueue<string, int> Heap = null!;
+    /// <summary>A zero-based matrix.</summary>
+    public int[,] Grid = null!;
+    /// <summary>An empty axis hiding another dimension.</summary>
+    public int[,] Empty = null!;
+    /// <summary>A present integer.</summary>
+    public Lazy<int> Lazy = null!;
+    /// <summary>A present null string.</summary>
+    public Lazy<string?> PresentNull = null!;
+}
+#endif

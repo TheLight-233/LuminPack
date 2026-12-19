@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using LuminPack.SourceGenerator.Next.Rendering.Emitters;
 
 namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
@@ -151,15 +152,15 @@ internal static class GenericOwnerFile
     /// <param name="extension">The generated extension container name.</param>
     private static void PairJsonWrite(CodeWriter w, SpecialOwnerContext c, string[] args, string extension)
     {
-        w.Line("writer.WriteArrayStart<" + c.Profile + ">();");
+        w.Line("writer.WriteObjectStart<TLuminProfile>();");
+        w.Line("writer.WritePropertyName<TLuminProfile>(\"Key\");");
         w.Line(args[0] + " key = value.Key;");
-        w.Line("writer.SetFirstElement(true);");
-        w.Line(Owner(extension, args[0]) + ".Write<" + c.Profile + ">(ref writer, key);");
-        w.Line("writer.WriteByteRaw<" + c.Profile + ">((byte)',');");
+        w.Line(Owner(extension, args[0]) + ".Write<TLuminProfile>(ref writer, key);");
+        w.Line("writer.SetFirstElement(false);");
+        w.Line("writer.WritePropertyName<TLuminProfile>(\"Value\");");
         w.Line(args[1] + " itemValue = value.Value;");
-        w.Line("writer.SetFirstElement(true);");
-        w.Line(Owner(extension, args[1]) + ".Write<" + c.Profile + ">(ref writer, itemValue);");
-        w.Line("writer.WriteArrayEnd<" + c.Profile + ">();");
+        w.Line(Owner(extension, args[1]) + ".Write<TLuminProfile>(ref writer, itemValue);");
+        w.Line("writer.WriteObjectEnd<TLuminProfile>();");
     }
 
     /// <summary>Handles pair JSON read for <c>GenericOwnerFile</c>.</summary>
@@ -170,16 +171,10 @@ internal static class GenericOwnerFile
     /// <param name="extension">The generated extension container name.</param>
     private static void PairJsonRead(CodeWriter w, SpecialOwnerContext c, string[] args, string declared, string extension)
     {
-        w.Line("reader.TryConsumeArrayStart<" + c.Profile + ">();");
         w.Line(Declare(args[0], "key"));
         w.Line(Declare(args[1], "itemValue"));
-        w.Line("if (reader.Read<" + c.Profile + ">())");
-        w.Open();
-        w.Line(Owner(extension, args[0]) + ".Read<" + c.Profile + ">(ref reader, ref key);");
-        w.Line("if (reader.Read<" + c.Profile + ">())");
-        w.Indented(() => w.Line(Owner(extension, args[1]) + ".Read<" + c.Profile + ">(ref reader, ref itemValue);"));
-        w.Close();
-        w.Line("reader.ConsumeArrayEnd<" + c.Profile + ">();");
+        JsonNamedFields.Read(w, c.JsonReader, new[] { "Key", "Value" }, i =>
+            w.Line(Owner(extension, args[i]) + ".Read<TLuminProfile>(ref reader, ref " + (i == 0 ? "key" : "itemValue") + ");"));
         w.Line("value = new " + declared + "(key" + (args[0] == "string" ? "!" : "") + ", itemValue" + (args[1] == "string" ? "!" : "") + ");");
     }
 
@@ -246,14 +241,24 @@ internal static class GenericOwnerFile
         w.Close();
         w.Blank();
         w.Line(type + " item = " + access + ";");
-        if (lazy)
-        {
-            w.Line("writer.WriteObjectStart<" + c.Profile + ">();");
-            w.Line("writer.WritePropertyName<" + c.Profile + ">(\"Value\");");
-        }
+        if (lazy && type == "string")
+            WriteLazyNull(w, "item");
         w.Line(Owner(extension, type) + ".Write<" + c.Profile + ">(ref writer, item);");
-        if (lazy)
-            w.Line("writer.WriteObjectEnd<" + c.Profile + ">();");
+    }
+
+    /// <summary>Distinguishes a null scalar payload from a missing Lazy instance.</summary>
+    /// <param name="w">The source writer.</param>
+    /// <param name="item">The captured payload.</param>
+    internal static void WriteLazyNull(CodeWriter w, string item)
+    {
+        w.Line("if ((object?)" + item + " is null)");
+        w.Open();
+        w.Line("writer.WriteObjectStart<TLuminProfile>();");
+        w.Line("writer.WritePropertyName<TLuminProfile>(\"Value\");");
+        w.Line("writer.WriteNull<TLuminProfile>();");
+        w.Line("writer.WriteObjectEnd<TLuminProfile>();");
+        w.Line("return;");
+        w.Close();
     }
 
     /// <summary>Handles value JSON read for <c>GenericOwnerFile</c>.</summary>
@@ -293,52 +298,22 @@ internal static class GenericOwnerFile
         w.Close();
         w.Blank();
         w.Line(Declare(type, "item"));
-        w.Line("reader.TryConsumeObjectStart<" + c.Profile + ">();");
-        w.Line("bool hasValue = false;");
-        w.Line("while (reader.Read<" + c.Profile + ">())");
-        w.Open();
-        w.Line("if (reader.CurrentTokenType == " + c.JsonReader + ".JsonTokenType.ObjectEnd)");
-        w.Line("    break;");
-        ReadLazyPropertyName(w, c.Profile, c.JsonReader);
-        w.Line("reader.CompleteValue();");
-        w.Line("reader.Read<" + c.Profile + ">();");
-        w.Line("if (isValueProperty)");
-        w.Open();
-        w.Line(Owner(extension, type) + ".Read<" + c.Profile + ">(ref reader, ref item);");
-        w.Line("hasValue = true;");
-        w.Close();
-        w.Line("else");
-        w.Indented(() => w.Line("reader.Skip<" + c.Profile + ">();"));
-        w.Close();
-        w.Line("if (!hasValue)");
-        w.Indented(() => w.Line("global::LuminPack.Code.LuminPackExceptionHelper.ThrowFormatException(\"A Lazy JSON object requires a Value property.\");"));
+        ReadLazyScalar(w, c.JsonReader, () => w.Line(Owner(extension, type) + ".Read<TLuminProfile>(ref reader, ref item);"));
         w.Line("value = new " + declared + "(" + (type == "string" ? "item!" : "item") + ");");
     }
 
-    /// <summary>Compares the decoded lazy property name in its original encoding.</summary>
-    /// <param name="w">The generated source writer.</param>
-    /// <param name="profile">The document profile type parameter.</param>
-    /// <param name="reader">The JSON reader type name.</param>
-    internal static void ReadLazyPropertyName(CodeWriter w, string profile, string reader)
+    /// <summary>Reads a scalar directly, reserving the object form for a present null.</summary>
+    /// <param name="w">The source writer.</param>
+    /// <param name="reader">The JSON reader type.</param>
+    /// <param name="read">The scalar read.</param>
+    internal static void ReadLazyScalar(CodeWriter w, string reader, Action read)
     {
-        const string match = "isValueProperty = propertyName.Length == 5 && propertyName[0] == 86 && propertyName[1] == 97 && propertyName[2] == 108 && propertyName[3] == 117 && propertyName[4] == 101;";
-        w.Line("bool isValueProperty;");
-        w.Line("if (reader.CurrentTokenType != " + reader + ".JsonTokenType.String)");
+        w.Line("if (reader.CurrentTokenType == " + reader + ".JsonTokenType.ObjectStart)");
         w.Open();
-        w.Line("string propertyName = \"Value\";");
-        w.Line("reader.Read<" + profile + ">(ref propertyName);");
-        w.Line("isValueProperty = propertyName == \"Value\";");
-        w.Close();
-        w.Line("else if (default(" + profile + ").JsonByteCount(1) == 1)");
-        w.Open();
-        w.Line("var propertyName = reader.ReadStringUtf8<" + profile + ">();");
-        w.Line(match);
+        JsonNamedFields.Read(w, reader, new[] { "Value" }, _ => read());
         w.Close();
         w.Line("else");
-        w.Open();
-        w.Line("var propertyName = reader.ReadStringUtf16<" + profile + ">();");
-        w.Line(match);
-        w.Close();
+        w.Indented(read);
     }
 
     /// <summary>Handles item name for <c>GenericOwnerFile</c>.</summary>
@@ -423,16 +398,16 @@ internal static class GenericOwnerFile
             w.Close();
             w.Blank();
         }
-        w.Line("writer.WriteArrayStart<" + c.Profile + ">();");
+        w.Line("writer.WriteObjectStart<TLuminProfile>();");
         for (int index = 0; index < args.Length; index++)
         {
             if (index > 0)
-                w.Line("writer.WriteByteRaw<" + c.Profile + ">((byte)',');");
-            w.Line("writer.SetFirstElement(true);");
+                w.Line("writer.SetFirstElement(false);");
+            w.Line("writer.WritePropertyName<TLuminProfile>(\"" + ItemName(index) + "\");");
             w.Line(args[index] + " item" + index + " = value." + ItemName(index) + ";");
             w.Line(Owner(extension, args[index]) + ".Write<" + c.Profile + ">(ref writer, item" + index + ");");
         }
-        w.Line("writer.WriteArrayEnd<" + c.Profile + ">();");
+        w.Line("writer.WriteObjectEnd<" + c.Profile + ">();");
     }
 
     /// <summary>Handles tuple JSON read for <c>GenericOwnerFile</c>.</summary>
@@ -453,14 +428,10 @@ internal static class GenericOwnerFile
             w.Close();
             w.Blank();
         }
-        w.Line("reader.TryConsumeArrayStart<" + c.Profile + ">();");
         for (int index = 0; index < args.Length; index++)
-        {
-            w.Line("reader.Read<" + c.Profile + ">();");
             w.Line(Declare(args[index], "item" + index));
-            w.Line(Owner(extension, args[index]) + ".Read<" + c.Profile + ">(ref reader, ref item" + index + ");");
-        }
-        w.Line("reader.Read<" + c.Profile + ">();");
+        JsonNamedFields.Read(w, c.JsonReader, Enumerable.Range(0, args.Length).Select(ItemName).ToArray(), i =>
+            w.Line(Owner(extension, args[i]) + ".Read<TLuminProfile>(ref reader, ref item" + i + ");"));
         w.Line("value = new " + declared + "(" + Items(args) + ");");
     }
 }
