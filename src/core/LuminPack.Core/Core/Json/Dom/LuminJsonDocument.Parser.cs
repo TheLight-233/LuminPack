@@ -121,12 +121,20 @@ public sealed partial class LuminJsonDocument
             {
                 if (!inObject && parent >= 0)
                 {
-                    ParseNumberRun(input, ref rows, capacity, used, position, start, head, children,
-                        out int runUsed, out int runPosition, out int runCapacity, out int runChildren);
-                    used = runUsed;
-                    position = runPosition;
-                    capacity = runCapacity;
-                    children = runChildren;
+                    var run = new NumberRunState
+                    {
+                        Rows = rows,
+                        Capacity = capacity,
+                        Used = used,
+                        Position = position,
+                        Children = children
+                    };
+                    ParseNumberRun(input, ref run, start, head);
+                    rows = run.Rows;
+                    capacity = run.Capacity;
+                    used = run.Used;
+                    position = run.Position;
+                    children = run.Children;
                     first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
                 }
                 else
@@ -191,31 +199,32 @@ public sealed partial class LuminJsonDocument
         }
     }
 
+    private struct NumberRunState
+    {
+        internal Row[] Rows;
+        internal int Capacity;
+        internal int Used;
+        internal int Position;
+        internal int Children;
+    }
+
     /// <summary>Parses one number or a compact comma-separated number run directly into rows.</summary>
     /// <typeparam name="T">The physical code unit.</typeparam>
     /// <param name="input">The full source.</param>
-    /// <param name="rows">The growable row lease.</param>
-    /// <param name="capacity">Usable row count before growth.</param>
-    /// <param name="used">Initialized row count before the run.</param>
-    /// <param name="position">Current position before the first number.</param>
+    /// <param name="state">Row lease and row/position/child counters updated in place.</param>
     /// <param name="start">First code unit of the first number.</param>
     /// <param name="head">First digit or minus sign of the first number.</param>
-    /// <param name="children">Array child count before the run.</param>
-    /// <param name="newUsed">Initialized row count after the run.</param>
-    /// <param name="newPosition">Position after the last parsed number.</param>
-    /// <param name="newCapacity">Usable row count after any growth.</param>
-    /// <param name="newChildren">Array child count after compact separators.</param>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ParseNumberRun<T>(ReadOnlySpan<T> input, ref Row[] rows, int capacity,
-        int used, int position, int start, int head, int children,
-        out int newUsed, out int newPosition, out int newCapacity, out int newChildren) where T : unmanaged
+    private static void ParseNumberRun<T>(ReadOnlySpan<T> input, ref NumberRunState state,
+        int start, int head) where T : unmanaged
     {
+        Row[] rows = state.Rows;
         ref Row first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
         ref T source = ref MemoryMarshal.GetReference(input);
-        int localUsed = used;
-        int localPosition = position;
-        int localCapacity = capacity;
-        int localChildren = children;
+        int localUsed = state.Used;
+        int localPosition = state.Position;
+        int localCapacity = state.Capacity;
+        int localChildren = state.Children;
         while (true)
         {
             localPosition = NumberEnd(input, start, head, out bool floating, out ulong number);
@@ -238,10 +247,11 @@ public sealed partial class LuminJsonDocument
             localChildren++;
             start = localPosition + 1;
         }
-        newUsed = localUsed;
-        newPosition = localPosition;
-        newCapacity = localCapacity;
-        newChildren = localChildren;
+        state.Rows = rows;
+        state.Used = localUsed;
+        state.Position = localPosition;
+        state.Capacity = localCapacity;
+        state.Children = localChildren;
     }
 
     /// <summary>Reads one code unit inside a caller-validated range without narrowing UTF-16 to ASCII.</summary>
@@ -403,6 +413,17 @@ public sealed partial class LuminJsonDocument
                 fractionDigits = 4;
                 cur += 4;
                 fractionQuad = true;
+                while (digits <= 14 && cur <= input.Length - 4 &&
+                    (uint)(Unit(ref source, cur) - '0') <= 9 &&
+                    LuminPackJsonReader.TryReadDigitQuad(
+                        ref Unsafe.As<T, byte>(ref Unsafe.Add(ref source, cur)),
+                        typeof(T) == typeof(byte) ? 1 : 2, out uint more))
+                {
+                    sig = sig * 10000 + more;
+                    digits += 4;
+                    fractionDigits += 4;
+                    cur += 4;
+                }
             }
 #endif
             if (!fractionQuad)
@@ -471,7 +492,7 @@ public sealed partial class LuminJsonDocument
             number = unchecked((ulong)BitConverter.DoubleToInt64Bits(real));
             return cur;
         }
-        return NumberEndSlow(input, start, firstDigitValue, out floating, out number);
+        return DecodeFloating(input, start, cur, out floating, out number);
     }
 
     /// <summary>Validates long, leading-zero, and range-limited decimal tokens that bypass the fast reader.</summary>
