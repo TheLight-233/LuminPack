@@ -23,6 +23,7 @@ namespace LuminPack.SourceGenerator.Next.Pipeline;
 
 internal static partial class NextPipeline
 {
+#if !LUMINPACK_ROSLYN_38
     /// <summary>Publishes binary, JSON and formatter folders from one normalized graph.</summary>
     /// <param name="context">The incremental generator context.</param>
     /// <param name="requests">The normalized publication inputs.</param>
@@ -30,19 +31,24 @@ internal static partial class NextPipeline
     private static void InitializePublication(IncrementalGeneratorInitializationContext context,
         IncrementalValueProvider<PublicationRequest> requests, IncrementalValueProvider<bool> report)
     {
-        context.RegisterPostInitializationOutput(static production =>
-        {
-            const string facade = "LuminPackGen.LuminPackSerializer.g.cs";
-            production.AddSource(PublicationHint(GenerationKind.Binary, facade), FixedSources.Binary.Declarations);
-            production.AddSource(PublicationHint(GenerationKind.Json, facade), FixedSources.Json.Declarations);
-            production.AddSource(PublicationHint(GenerationKind.Formatter, "LuminPackGen.FormatterDispatch.g.cs"), FixedSources.Dispatch);
-            production.AddSource(PublicationHint(GenerationKind.Formatter, "LuminPackGen.Generated.g.cs"), FixedSources.Namespace);
-        });
+        context.RegisterPostInitializationOutput(static production => PublishFixed(production.AddSource));
         var cache = new PublicationCache();
         var publication = requests.Combine(report).Select((input, token) => input.Left.Render(cache, token, input.Right))
             .SelectMany(static (files, _) => files);
         context.RegisterSourceOutput(publication, static (production, source) =>
             production.AddSource(PublicationHint(source.Kind, source.Hint), source.Text));
+    }
+#endif
+
+    /// <summary>Supplies the same facade declarations to both compiler hosts before binding calls.</summary>
+    /// <param name="addSource">Publishes a source hint and its immutable text.</param>
+    private static void PublishFixed(Action<string, SourceText> addSource)
+    {
+        const string facade = "LuminPackGen.LuminPackSerializer.g.cs";
+        addSource(PublicationHint(GenerationKind.Binary, facade), FixedSources.Binary.Declarations);
+        addSource(PublicationHint(GenerationKind.Json, facade), FixedSources.Json.Declarations);
+        addSource(PublicationHint(GenerationKind.Formatter, "LuminPackGen.FormatterDispatch.g.cs"), FixedSources.Dispatch);
+        addSource(PublicationHint(GenerationKind.Formatter, "LuminPackGen.Generated.g.cs"), FixedSources.Namespace);
     }
 
     // AddSource accepts directory separators starting with Roslyn 4.6.
@@ -55,6 +61,10 @@ internal static partial class NextPipeline
     /// <returns>The source hint for the current compiler host.</returns>
     private static string PublicationHint(GenerationKind kind, string hint)
     {
+#if LUMINPACK_ROSLYN_38
+        // Classic hosts reject the generic arity marker. Escape underscores too so List_1 and List<T> stay distinct.
+        hint = hint.Replace("_", "__").Replace("`", "_");
+#endif
         string name = kind switch
         {
             GenerationKind.Binary => "LuminPack.SourceGenerator.LuminPackSourceGenerator/" + hint,

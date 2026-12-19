@@ -6,6 +6,14 @@
 
 测试 NuGet 安装时，先[构建候选包](releasing.cn.md#本地构建候选包)，再从本地源安装 `LuminPack`。包会自动加载 Next。候选包验证会执行 `.github/scripts/verify-next-package.ps1`，检查编译器拦截、IL 重写和注册回退。
 
+## 编译器宿主
+
+NuGet 默认加载适用于 Roslyn 4.3 及以上的增量版。Roslyn 3.8 至 4.2 的 C# 9 宿主使用 `netstandard2.1` 运行时时，请显式选择 `tools/roslyn3.8/` 下的兼容版。手动导入步骤见 [Unity 安装指南](unity.cn.md#unity)。
+
+在仓库根目录执行 `dotnet build src/generators/LuminPack.Generator.Next/Roslyn38 -c Release` 即可构建兼容版。DLL 位于 `Roslyn38/bin/Release/netstandard2.0/`。生成器项目在编译 Next 时定义 `LUMINPACK_ROSLYN_38`，使用方无需定义。
+
+Roslyn 3.8 每次编译运行一次 `ISourceGenerator`。Next 先把固定入口声明加入临时编译以绑定调用，再与增量版共用模型分析、操作选择和代码渲染。旧宿主拒绝反引号，兼容版把文件名中的下划线写成双下划线，并用单下划线标记泛型参数个数。文件名不影响线格式。
+
 ## 输出结构
 
 分析器使用 `LuminPack.SourceGenerator.dll`，以便 IDE 在同一个解决方案中同时加载新版和旧版的 `LuminPack.Generator.dll`。入口类型为 `LuminPack.SourceGenerator.LuminPackSourceGenerator`。一个增量生成器共用分析流程，并在 Roslyn 4.6 及以上输出三个目录：

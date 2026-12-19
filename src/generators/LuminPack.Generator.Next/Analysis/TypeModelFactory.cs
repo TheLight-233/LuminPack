@@ -3587,7 +3587,7 @@ internal static partial class TypeModelFactory
         /// <param name="type">The declared member type.</param>
         /// <returns>The legacy Other code, or the declared class or struct code of a non-object packable.</returns>
         private int VersionOwnFormatterType(ITypeSymbol type) =>
-            type is INamedTypeSymbol { IsRecord: false, IsAbstract: false, TypeKind: TypeKind.Class or TypeKind.Struct } named &&
+            type is INamedTypeSymbol { IsAbstract: false, TypeKind: TypeKind.Class or TypeKind.Struct } named && !IsRecord(named) &&
             (IsPackable(named) || Marked(named)) && SelectedGeneration(named) != PayloadGeneration.Default ? named.TypeKind == TypeKind.Class ? 16 : 15 : 19;
 
         /// <summary>Classifies a member's declared type with the legacy schema codes.</summary>
@@ -3618,7 +3618,7 @@ internal static partial class TypeModelFactory
                 return array.ElementType is INamedTypeSymbol element && (FormatterStorage(element) != null || ContainsTypeParameter(element)) ? 19 : 18;
             if (type is INamedTypeSymbol named)
             {
-                if (Builtin(named) != null || IsCultureInfo(named) || named.IsAbstract || named.IsRecord ||
+                if (Builtin(named) != null || IsCultureInfo(named) || named.IsAbstract || IsRecord(named) ||
                     FormatterRegistry.HasStandalone(named.OriginalDefinition.ContainingNamespace.ToDisplayString() + "." + named.Name) ||
                     FormatterDefinitions.HasGeneric(named.OriginalDefinition.ContainingNamespace.ToDisplayString() + "." + named.Name) ||
                     DictionaryKind(named) != null)
@@ -3628,7 +3628,7 @@ internal static partial class TypeModelFactory
                         (FormatterStorage(item) != null || ContainsTypeParameter(item))) ? 17 : 19;
                 if (named.TypeKind == TypeKind.Struct && FormatterStorage(named) != null)
                     return 19;
-                if (named.TypeKind == TypeKind.Struct && !named.IsRecord)
+                if (named.TypeKind == TypeKind.Struct && !IsRecord(named))
                     return 15;
                 if (IsPackable(named) && !named.IsAbstract)
                     return 16;
@@ -4134,9 +4134,21 @@ internal static partial class TypeModelFactory
     /// <returns>Whether the class is a concrete, non-record, non-generic source class of this compilation.</returns>
     /// <remarks>Abstract and record classes and separately formatted records still require <c>[LuminPackable]</c>.</remarks>
     private static bool IsImplicitInlineClass(INamedTypeSymbol type) => type.TypeKind == TypeKind.Class && !type.IsAbstract &&
-        !type.IsStatic && !type.IsRecord && !type.IsGenericType && type.SpecialType == SpecialType.None &&
+        !type.IsStatic && !IsRecord(type) && !type.IsGenericType && type.SpecialType == SpecialType.None &&
         type.DeclaringSyntaxReferences.Length != 0 && !IsPackable(type) && !HasAttribute(type, UnionAttribute) &&
         !(type.ContainingNamespace?.ToDisplayString() ?? string.Empty).StartsWith("System", StringComparison.Ordinal);
+
+    /// <summary>Recognizes C# records in source and referenced assemblies.</summary>
+    /// <param name="type">The candidate declaration.</param>
+    /// <returns>Whether the type has record semantics.</returns>
+    private static bool IsRecord(INamedTypeSymbol type) =>
+#if LUMINPACK_ROSLYN_38
+        type.TypeKind == TypeKind.Class && (type.DeclaringSyntaxReferences.Length == 0
+            ? type.GetMembers("<Clone>$").OfType<IMethodSymbol>().Any(method => !method.IsStatic && method.Parameters.Length == 0)
+            : type.DeclaringSyntaxReferences.Any(part => part.GetSyntax() is RecordDeclarationSyntax));
+#else
+        type.IsRecord;
+#endif
 
     private const string CompressAttribute = "LuminPack.Attribute.LuminPackCompressAttribute";
 

@@ -42,7 +42,7 @@ using LuminPack.Attribute;
 
 特化采用保守边界。实例或虚方法、引用程序集中的方法体、不可访问的依赖、显式静态初始化、异步或迭代器方法体、lambda 或局部函数、缩减形式的扩展调用、展开的 `params`，以及绑定依赖开放负载类型的运算符，均保留原路径。特化深度有上限。这些边界需要既有的[注册兜底](custom-formatters.cn.md#runtime-registration)；类型可达不会自动注册。静态路径和兜底都不增加 Runtime Plan 或反射工厂。只有显式注册和 Custom 兜底保留强类型委托，普通静态路径不保留委托。既有 Union 虚方法派发及泛型缓存槽位保持不变。
 
-生成器仍以 Roslyn 4.3 为依赖下限；只有编译器宿主的可选能力发现使用反射，不会把反射加入生成的序列化代码。可显式禁用编译器 Interceptor，改用已安装的 IL 后端：
+增量版生成器以 Roslyn 4.3 为依赖下限，较早的 C# 9 宿主可选择 [Roslyn 3.8 兼容版](generator-next.cn.md#编译器宿主)。只有编译器宿主的可选能力发现使用反射，不会把反射加入生成的序列化代码。可显式禁用编译器 Interceptor，改用已安装的 IL 后端：
 
 ```xml
 <PropertyGroup>

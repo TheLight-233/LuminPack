@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);LUMINPACK_ROSLYN_38</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../LuminPack.Tests.Generator/CompatibilityCompilationReferences.cs" Link="CompatibilityCompilationReferences.cs" />
+    <Compile Include="../LuminPack.Tests.Generator/NextCompatibilityRegression.cs" Link="NextCompatibilityRegression.cs" />
+    <ProjectReference Include="../../src/generators/LuminPack.ILPostProcessor/LuminPack.ILPostProcessor.csproj" />
+    <ProjectReference Include="../../src/generators/LuminPack.Generator.Next/Roslyn38/LuminPack.Generator.Roslyn38.csproj"
+                      Aliases="ModelBasedAnalyzer" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="3.8.0" />
+  </ItemGroup>
+</Project>

@@ -260,11 +260,13 @@ internal static class GeneratorOptionsFactory
     private static TypeNameAmbiguities AmbiguousNames(Compilation compilation, out int availableAliases)
     {
         var reserved = new HashSet<string>(StringComparer.Ordinal);
+#if !LUMINPACK_ROSLYN_38
         foreach (var tree in compilation.SyntaxTrees)
             foreach (var directive in tree.GetCompilationUnitRoot().Usings)
                 if (directive.GlobalKeyword.RawKind != 0 && directive.Alias != null &&
                     PublicationAliases.IsCandidate(directive.Alias.Name.Identifier.ValueText))
                     reserved.Add(directive.Alias.Name.Identifier.ValueText);
+#endif
         var paths = new Dictionary<string, string>(StringComparer.Ordinal);
         HashSet<string>? ambiguous = null;
         Dictionary<string, string>? qualifications = null;

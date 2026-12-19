@@ -9,7 +9,10 @@ LuminPack 通过 `netstandard2.1` 资产支持 Unity Mono 和 IL2CPP。请把 AP
 可以用 NuGetForUnity 等 NuGet 工作流安装 `LuminPack` 包，或者手动导入：
 
 1. 把包中 `netstandard2.1` 版本的 `LuminPack.Core.dll` 及其依赖放到 `Assets/Plugins`。
-2. 把 `LuminPack.Generator.dll` 放到 `Assets/RoslynAnalyzers`，并在 Inspector 中为它添加 `RoslynAnalyzer` 标签。
+2. 只把一个版本的 `LuminPack.SourceGenerator.dll` 放到 `Assets/RoslynAnalyzers`，并在 Inspector 中添加 `RoslynAnalyzer` 标签。请按编辑器自带的 C# 编译器版本（`csc -version`）选择，同一 Unity 系列的不同补丁版也可能有差异。
+   - Roslyn 3.8 至 4.2 搭配 C# 9 和 .NET Standard 2.1 时，使用包内的 `tools/roslyn3.8/LuminPack.SourceGenerator.dll`。使用 Roslyn 3.10 的 Unity 2021.3 编辑器属于这一类。
+   - Roslyn 4.3 及以上使用 `analyzers/dotnet/cs/LuminPack.SourceGenerator.dll`。
+   - 如果之前导入过生成器，请直接替换。不要把 CodeFixes 和编译器程序集导入 Unity。[兼容版](generator-next.cn.md#编译器宿主)共用同一套 Core 和 IL 后处理器。
 3. 安装 `com.unity.nuget.mono-cecil`（1.11.4 或兼容版本）。把 `src/generators/LuminPack.ILPostProcessor/Core` 和 `src/generators/LuminPack.ILPostProcessor/Unity` 中的文件放到同一个 `Assets/LuminPack.CodeGen` 目录，保留其中的 `Unity.LuminPack.CodeGen.asmdef`。
 4. 在 `Assets/csc.rsp` 中添加 `-define:LUMINPACK_IL_REWRITE`。生成器与后处理器需要配套安装；只添加 define 不会执行改写。
 5. 声明一个 `[LuminPackable]` 类型，验证 `Serialize(value)` 及闭合静态 `Save<T>` 包装调用。Unity 后处理器在 Mono 加载和 IL2CPP 转换前替换这些调用。不透明目标保留注册兜底。

@@ -9,7 +9,10 @@ LuminPack supports Unity Mono and IL2CPP through its `netstandard2.1` asset. Set
 Install the `LuminPack` package with a NuGet workflow such as NuGetForUnity, or import it manually:
 
 1. Put the `netstandard2.1` `LuminPack.Core.dll` from the package and its dependencies under `Assets/Plugins`.
-2. Put `LuminPack.Generator.dll` under `Assets/RoslynAnalyzers` and give it the `RoslynAnalyzer` label in the Inspector.
+2. Copy exactly one `LuminPack.SourceGenerator.dll` into `Assets/RoslynAnalyzers` and give it the `RoslynAnalyzer` label in the Inspector. Choose the build by the Editor's C# compiler version (`csc -version`), which can differ between Unity patches.
+   - Roslyn 3.8 through 4.2 with C# 9 and .NET Standard 2.1, including Unity 2021.3 Editors with Roslyn 3.10, use `tools/roslyn3.8/LuminPack.SourceGenerator.dll` from the package.
+   - Roslyn 4.3 and later use `analyzers/dotnet/cs/LuminPack.SourceGenerator.dll`.
+   - Replace any previously imported generator. Leave CodeFixes and the compiler assemblies out of Unity. The [classic build](generator-next.md#compiler-hosts) uses the same Core and IL postprocessor.
 3. Install `com.unity.nuget.mono-cecil` (1.11.4 or compatible). Copy the files from `src/generators/LuminPack.ILPostProcessor/Core` and `src/generators/LuminPack.ILPostProcessor/Unity` into one `Assets/LuminPack.CodeGen` directory, keeping `Unity.LuminPack.CodeGen.asmdef` with them.
 4. Add `-define:LUMINPACK_IL_REWRITE` to `Assets/csc.rsp`. The matching generator and postprocessor are installed together; the define alone does not perform rewriting.
 5. Declare one `[LuminPackable]` type and verify both `Serialize(value)` and a closed static `Save<T>` wrapper. Unity's postprocessor replaces their calls before Mono loading and IL2CPP conversion. Opaque targets retain registered fallback.

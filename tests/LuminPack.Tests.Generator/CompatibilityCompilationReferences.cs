@@ -18,6 +18,8 @@ internal static class CompatibilityCompilationReferences
         string dotnetRoot = new FileInfo(typeof(object).Assembly.Location).Directory!.Parent!.Parent!.Parent!.FullName;
         string referenceDirectory = Path.Combine(dotnetRoot, "packs", "NETStandard.Library.Ref", "2.1.0", "ref", "netstandard2.1");
         string packages = Environment.GetEnvironmentVariable("NUGET_PACKAGES") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+        if (!Directory.Exists(referenceDirectory))
+            referenceDirectory = Path.Combine(packages, "netstandard.library.ref", "2.1.0", "ref", "netstandard2.1");
         return Directory.GetFiles(referenceDirectory, "*.dll")
             .Append(Path.Combine(packages, "system.runtime.compilerservices.unsafe", "6.1.2", "lib", "netstandard2.0", "System.Runtime.CompilerServices.Unsafe.dll"))
             .Append(Path.Combine(packages, "system.collections.immutable", "9.0.8", "lib", "netstandard2.0", "System.Collections.Immutable.dll"))

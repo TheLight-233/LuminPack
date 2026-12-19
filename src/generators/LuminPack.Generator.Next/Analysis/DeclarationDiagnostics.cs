@@ -200,7 +200,7 @@ internal static partial class TypeModelFactory
             if (IsImplicitInlineClass(named))
                 return;
             // A direct opaque value from a referenced assembly can use its registered formatter.
-            if (named is { TypeKind: TypeKind.Struct, IsGenericType: false, IsRecord: false, IsRefLikeType: false } &&
+            if (named is { TypeKind: TypeKind.Struct, IsGenericType: false, IsRefLikeType: false } && !IsRecord(named) &&
                 !IsLocal(named) && SymbolEqualityComparer.Default.Equals(named, StorageType(member)))
                 return;
             string name = named.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).Replace("global::", string.Empty);

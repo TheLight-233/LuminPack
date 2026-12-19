@@ -6,6 +6,14 @@
 
 To test NuGet installation, [build a candidate](releasing.md#build-a-candidate-locally) and install `LuminPack` from the local feed. The package loads Next automatically. The candidate validation runs `.github/scripts/verify-next-package.ps1` to exercise compiler interception, IL rewriting and registered fallback.
 
+## Compiler hosts
+
+NuGet loads the incremental build for Roslyn 4.3 and later by default. For a C# 9 host with Roslyn 3.8 through 4.2 and the `netstandard2.1` runtime, explicitly select the classic build in `tools/roslyn3.8/`. [Unity installation](unity.md#unity) covers manual import.
+
+To build the classic analyzer from source, run `dotnet build src/generators/LuminPack.Generator.Next/Roslyn38 -c Release`. The DLL is under `Roslyn38/bin/Release/netstandard2.0/`. The analyzer project defines `LUMINPACK_ROSLYN_38` when compiling Next. Consumers do not define it.
+
+Roslyn 3.8 runs `ISourceGenerator` once per compilation. Next adds its fixed facade declarations to a temporary compilation to bind calls, then uses the same model analysis, operation selection and rendering as the incremental build. Classic file hints double underscores and encode generic arity with an underscore because the host rejects backticks. These names have no effect on wire data.
+
 ## Output layout
 
 The analyzer uses `LuminPack.SourceGenerator.dll` so IDE hosts can load it alongside the legacy `LuminPack.Generator.dll` in the same solution. Its entry type is `LuminPack.SourceGenerator.LuminPackSourceGenerator`. One incremental generator shares analysis across three output directories on Roslyn 4.6 and later:

@@ -184,9 +184,14 @@ internal static class FormatterConcurrentTraits
     /// <param name="writer">The actual runtime writer.</param>
     /// <returns>Whether the current byte and its remaining record width are both available.</returns>
     private static bool HasRecordWindow(INamedTypeSymbol writer) =>
+#if LUMINPACK_ROSLYN_38
+        // C# 9 has no ref fields. Portable Core exposes a Span<byte> cursor.
+        false;
+#else
         writer.GetMembers("Cursor").OfType<IFieldSymbol>().Any(field =>
             field is { IsStatic: false, RefKind: RefKind.Ref, DeclaredAccessibility: Accessibility.Public, Type.SpecialType: SpecialType.System_Byte }) &&
         HasBinaryWriterOperation(writer, "RecordRoom", false, 0, SpecialType.System_Int32);
+#endif
 
     /// <summary>Checks direct access to the current byte and the default string record operations.</summary>
     /// <param name="compilation">The consumer's runtime references.</param>

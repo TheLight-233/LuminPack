@@ -10,6 +10,10 @@ using LuminPack.SourceGenerator.Next.Rendering.Emitters;
 using LuminPack.SourceGenerator.Next.Rendering.Facade;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
+#if LUMINPACK_ROSLYN_38
+using SourceProductionContext = Microsoft.CodeAnalysis.GeneratorExecutionContext;
+#endif
 
 namespace LuminPack.SourceGenerator.Next.Pipeline;
 
@@ -20,15 +24,17 @@ namespace LuminPack.SourceGenerator.Next.Pipeline;
 internal static partial class NextPipeline
 {
     private const string PackableAttribute = "LuminPack.Attribute.LuminPackableAttribute";
+    private const string OptionAttribute = "LuminPack.Attribute.LuminPackOptionAttribute";
 
+#if !LUMINPACK_ROSLYN_38
     /// <summary>Builds per-declaration normalized facts and one publication graph for all output folders.</summary>
     /// <param name="context">The incremental generator context.</param>
     internal static void Initialize(IncrementalGeneratorInitializationContext context)
     {
         // Check declaration-owned options even when the attributed declaration has no generated model.
         var optionScopes = context.SyntaxProvider.ForAttributeWithMetadataName(
-            "LuminPack.Attribute.LuminPackOptionAttribute", static (node, _) => ConsumerTree(node.SyntaxTree),
-            static (attributeContext, _) => InvalidOptionScopes(attributeContext))
+            OptionAttribute, static (node, _) => ConsumerTree(node.SyntaxTree),
+            static (attributeContext, _) => InvalidOptionScopes(attributeContext.TargetSymbol, attributeContext.Attributes))
             .Where(static diagnostics => !diagnostics.IsEmpty)
             .Collect();
         context.RegisterSourceOutput(optionScopes.Combine(context.CompilationProvider), static (production, input) =>
@@ -47,7 +53,7 @@ internal static partial class NextPipeline
             .WithTrackingName("LuminPack.Next.PayloadModels");
         var derived = context.SyntaxProvider.CreateSyntaxProvider(
                 static (node, _) => node is ClassDeclarationSyntax { BaseList: not null } or RecordDeclarationSyntax { BaseList: not null },
-                static (syntax, token) => AnalyzeDerivedDeclaration(syntax, token))
+                static (syntax, token) => AnalyzeDerivedDeclaration((TypeDeclarationSyntax)syntax.Node, syntax.SemanticModel, token))
             .Where(static payload => payload.HasValue).Select(static (payload, _) => payload.GetValueOrDefault())
             .WithTrackingName("LuminPack.Next.DerivedPayloadModels")
             .Collect().WithComparer(FactArrayComparer<ModeledPayload>.Instance);
@@ -58,20 +64,8 @@ internal static partial class NextPipeline
             .Collect().Combine(context.CompilationProvider)
             .Select(static (input, token) => SerializerCallAnalysis.AnalyzeComparisons(input.Right, input.Left, token))
             .WithComparer(FactArrayComparer<CallFact>.Instance);
-        context.RegisterSourceOutput(comparisons.Select(static (items, _) =>
-        {
-            if (items.IsEmpty)
-                return null;
-            foreach (var fact in items)
-                if (fact.Comparison is { Location.Length: 0 })
-                    return SerializerFacadeSource.ComparisonWithFallback;
-            return SerializerFacadeSource.Comparison;
-        }), static (production, source) =>
-        {
-            if (source != null)
-                production.AddSource(PublicationHint(GenerationKind.Binary, "LuminPackGen.BinaryEquals.g.cs"),
-                    SerializerDocumentation.Facade(source, typeSummary: false));
-        });
+        context.RegisterSourceOutput(comparisons.Select(static (items, _) => ComparisonSource(items)),
+            static (production, source) => PublishComparison(production, source));
         var calls = context.SyntaxProvider.CreateSyntaxProvider(
             static (node, _) => SerializerCallAnalysis.IsCandidate(node) && ConsumerTree(node.SyntaxTree),
             static (syntax, _) => (InvocationExpressionSyntax)syntax.Node)
@@ -83,7 +77,7 @@ internal static partial class NextPipeline
         // Generated extensions, state calls, registrations and facade method groups keep their operations for every payload.
         var usage = context.SyntaxProvider.CreateSyntaxProvider(
             static (node, _) => OperationUsageAnalysis.IsUsageCandidate(node) && ConsumerTree(node.SyntaxTree),
-            static (syntax, token) => OperationUsageAnalysis.Usage(syntax, token))
+            static (syntax, token) => OperationUsageAnalysis.Usage((SimpleNameSyntax)syntax.Node, syntax.SemanticModel.Compilation, token))
             .WithTrackingName("LuminPack.Next.OperationUsage").Collect().Select(static (input, _) =>
             {
                 var operations = GeneratedOperations.None;
@@ -99,82 +93,21 @@ internal static partial class NextPipeline
             .WithComparer(FactArrayComparer<ModeledPayload>.Instance).Combine(external)
             .Select(static (input, _) => input.Right.IsEmpty ? input.Left : input.Left.AddRange(input.Right))
             .WithComparer(FactArrayComparer<ModeledPayload>.Instance);
-        var contractExport = context.AnalyzerConfigOptionsProvider.Select(static (options, _) =>
-            (options.GlobalOptions.TryGetValue("build_property.LuminPackExportContract", out string? enabled) &&
-                string.Equals(enabled, "true", StringComparison.OrdinalIgnoreCase)) ||
-            (options.GlobalOptions.TryGetValue("build_property.LuminPackExportCppContract", out string? legacy) &&
-                string.Equals(legacy, "true", StringComparison.OrdinalIgnoreCase)));
+        var contractExport = context.AnalyzerConfigOptionsProvider.Select(static (options, _) => ExportContract(options));
         var contractCompilation = context.CompilationProvider.Combine(contractExport)
             .Select(static (input, _) => input.Right ? input.Left : null);
         var contractInputs = contractCompilation.Combine(calls)
             .Select(static (input, _) => input.Left == null ? default : input);
         context.RegisterSourceOutput(declared.Combine(contractInputs), static (production, input) =>
         {
-            if (input.Right.Left is not { } compilation)
-                return;
-
-            var roots = new List<TypeModel>();
-            var custom = new List<(string Id, string Type, bool Reference, bool Json)>();
-            foreach (ModeledPayload payload in input.Left)
-            {
-                if (payload.Result.IsComplete && payload.Result.Model is { } model)
-                    roots.Add(model);
-                if (payload.CustomContract is { } registration)
-                    custom.Add(registration);
-            }
-            var callRoots = new Dictionary<string, MemberModel>(StringComparer.Ordinal);
-            foreach (CallFact fact in input.Right.Right)
-                if (fact.Call is { Root: { } root } call)
-                    callRoots[call.Payload] = root;
-            if (roots.Count != 0 || custom.Count != 0 || callRoots.Count != 0)
-            {
-                GeneratorOptions options = GeneratorOptionsFactory.From(compilation);
-                string source = PortableContractExport.Render(roots, callRoots, options,
-                    model => TypeModelFactory.TryCreateCppNativeStorage(model, compilation, options),
-                    TypeModelFactory.CreateCppRawCompoundStorage(compilation, options), custom, TypeModelFactory.AssemblyPolicy(compilation),
-                    production.CancellationToken);
-                if (source.Length != 0)
-                    production.AddSource("LuminPackGen.CppContracts.g.cs", source);
-            }
+            if (input.Right.Left is { } compilation)
+                PublishContract(production, compilation, input.Left, input.Right.Right);
         });
-        var report = context.AnalyzerConfigOptionsProvider.Select(static (options, _) =>
-            options.GlobalOptions.TryGetValue("build_property.LuminPackReportGeneratorOutput", out string? value) &&
-            string.Equals(value, "true", StringComparison.OrdinalIgnoreCase));
-        var requests = declared
-            .Combine(calls).Combine(facts.Combine(usage)).Combine(report).Select(static (request, _) =>
+        var report = context.AnalyzerConfigOptionsProvider.Select(static (options, _) => ReportOutput(options));
+        var requests = declared.Combine(calls).Combine(facts.Combine(usage)).Combine(report).Select(static (request, _) =>
         {
-            var input = request.Left;
-            ImmutableArray<ModeledPayload> payloads = input.Left.Left;
-            var bound = ImmutableArray.CreateBuilder<SerializerCallModel>();
-            ImmutableArray<BinaryComparison>.Builder? comparisons = null;
-            ProjectFacts project = input.Right.Left;
-            var diagnostics = new List<DiagnosticInfo>(project.Diagnostics);
-            HashSet<DiagnosticInfo>? callDiagnostics = null;
-            GeneratedOperations usage = input.Right.Right;
-            GeneratedOperations fallback = GeneratedOperations.None;
-            foreach (CallFact call in input.Left.Right)
-            {
-                if (call.Comparison != null)
-                    (comparisons ??= ImmutableArray.CreateBuilder<BinaryComparison>()).Add(call.Comparison);
-                fallback |= call.Whole;
-                if (call.Call != null)
-                {
-                    bound.Add(call.Call);
-                    foreach (DiagnosticInfo diagnostic in call.Call.Binding.Diagnostics)
-                        if ((callDiagnostics ??= new HashSet<DiagnosticInfo>()).Add(diagnostic))
-                            diagnostics.Add(diagnostic);
-                }
-            }
-            foreach (ModeledPayload payload in payloads)
-                diagnostics.AddRange(payload.Diagnostics);
-            GeneratedOperations fixedOperations = project.Fixed;
-            if (!request.Right)
-            {
-                fixedOperations |= usage | fallback;
-                usage = fallback = GeneratedOperations.None;
-            }
-            return new PublicationRequest(payloads, bound.ToImmutable(), comparisons?.ToImmutable() ?? ImmutableArray<BinaryComparison>.Empty,
-                project.Options, project.Policy, diagnostics.ToArray(), fixedOperations, usage, fallback);
+            var ((payloads, calls), (project, usage)) = request.Left;
+            return CreateRequest(payloads, calls, project, usage, request.Right);
         });
         var diagnostics = requests.Select(static (request, _) => request.Diagnostics).WithComparer(DiagnosticInfoComparer.Instance);
         context.RegisterSourceOutput(diagnostics.Combine(context.CompilationProvider), static (production, input) =>
@@ -183,6 +116,119 @@ internal static partial class NextPipeline
                 production.ReportDiagnostic(DiagnosticDescriptors.Create(diagnostic, input.Right));
         });
         InitializePublication(context, requests, report);
+    }
+#endif
+
+    /// <summary>Selects the comparison facade required by the bound calls.</summary>
+    /// <param name="items">Comparison usages in the consumer.</param>
+    /// <returns>The declaration text, or null when there are no uses.</returns>
+    private static string? ComparisonSource(ImmutableArray<CallFact> items)
+    {
+        if (items.IsEmpty)
+            return null;
+        foreach (var fact in items)
+            if (fact.Comparison is { Location.Length: 0 })
+                return SerializerFacadeSource.ComparisonWithFallback;
+        return SerializerFacadeSource.Comparison;
+    }
+
+    /// <summary>Publishes the optional comparison facade.</summary>
+    /// <param name="production">The current source output.</param>
+    /// <param name="source">The selected declaration text.</param>
+    private static void PublishComparison(SourceProductionContext production, string? source)
+    {
+        if (source != null)
+            production.AddSource(PublicationHint(GenerationKind.Binary, "LuminPackGen.BinaryEquals.g.cs"),
+                SerializerDocumentation.Facade(source, typeSummary: false));
+    }
+
+    /// <summary>Checks both property names for portable contract export.</summary>
+    /// <param name="options">The consumer's analyzer configuration.</param>
+    /// <returns>Whether a contract was requested.</returns>
+    private static bool ExportContract(AnalyzerConfigOptionsProvider options) =>
+        (options.GlobalOptions.TryGetValue("build_property.LuminPackExportContract", out string? enabled) &&
+            string.Equals(enabled, "true", StringComparison.OrdinalIgnoreCase)) ||
+        (options.GlobalOptions.TryGetValue("build_property.LuminPackExportCppContract", out string? legacy) &&
+            string.Equals(legacy, "true", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Checks the generator output accounting switch.</summary>
+    /// <param name="options">The consumer's analyzer configuration.</param>
+    /// <returns>Whether to publish the output report.</returns>
+    private static bool ReportOutput(AnalyzerConfigOptionsProvider options) =>
+        options.GlobalOptions.TryGetValue("build_property.LuminPackReportGeneratorOutput", out string? value) &&
+        string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Exports portable contracts for declared and call-site roots.</summary>
+    /// <param name="production">The current source output.</param>
+    /// <param name="compilation">The compilation used to resolve native storage.</param>
+    /// <param name="declared">Local, derived and imported declarations.</param>
+    /// <param name="calls">Bound consumer calls.</param>
+    private static void PublishContract(SourceProductionContext production, Compilation compilation,
+        ImmutableArray<ModeledPayload> declared, ImmutableArray<CallFact> calls)
+    {
+        var roots = new List<TypeModel>();
+        var custom = new List<(string Id, string Type, bool Reference, bool Json)>();
+        foreach (ModeledPayload payload in declared)
+        {
+            if (payload.Result.IsComplete && payload.Result.Model is { } model)
+                roots.Add(model);
+            if (payload.CustomContract is { } registration)
+                custom.Add(registration);
+        }
+        var callRoots = new Dictionary<string, MemberModel>(StringComparer.Ordinal);
+        foreach (CallFact fact in calls)
+            if (fact.Call is { Root: { } root } call)
+                callRoots[call.Payload] = root;
+        if (roots.Count != 0 || custom.Count != 0 || callRoots.Count != 0)
+        {
+            GeneratorOptions options = GeneratorOptionsFactory.From(compilation);
+            string source = PortableContractExport.Render(roots, callRoots, options,
+                model => TypeModelFactory.TryCreateCppNativeStorage(model, compilation, options),
+                TypeModelFactory.CreateCppRawCompoundStorage(compilation, options), custom, TypeModelFactory.AssemblyPolicy(compilation),
+                production.CancellationToken);
+            if (source.Length != 0)
+                production.AddSource("LuminPackGen.CppContracts.g.cs", source);
+        }
+    }
+
+    /// <summary>Combines declaration and call facts into one compiler-independent publication request.</summary>
+    /// <param name="payloads">Local, derived and imported payloads.</param>
+    /// <param name="calls">Bound serializer calls and comparisons.</param>
+    /// <param name="project">Assembly options, policies and diagnostics.</param>
+    /// <param name="usage">Operations retained by indirect usages.</param>
+    /// <param name="report">Whether to keep each retention reason for output accounting.</param>
+    /// <returns>The normalized inputs shared by both generator hosts.</returns>
+    private static PublicationRequest CreateRequest(ImmutableArray<ModeledPayload> payloads, ImmutableArray<CallFact> calls,
+        ProjectFacts project, GeneratedOperations usage, bool report)
+    {
+        var bound = ImmutableArray.CreateBuilder<SerializerCallModel>();
+        ImmutableArray<BinaryComparison>.Builder? comparisons = null;
+        var diagnostics = new List<DiagnosticInfo>(project.Diagnostics);
+        HashSet<DiagnosticInfo>? callDiagnostics = null;
+        GeneratedOperations fallback = GeneratedOperations.None;
+        foreach (CallFact call in calls)
+        {
+            if (call.Comparison != null)
+                (comparisons ??= ImmutableArray.CreateBuilder<BinaryComparison>()).Add(call.Comparison);
+            fallback |= call.Whole;
+            if (call.Call != null)
+            {
+                bound.Add(call.Call);
+                foreach (DiagnosticInfo diagnostic in call.Call.Binding.Diagnostics)
+                    if ((callDiagnostics ??= new HashSet<DiagnosticInfo>()).Add(diagnostic))
+                        diagnostics.Add(diagnostic);
+            }
+        }
+        foreach (ModeledPayload payload in payloads)
+            diagnostics.AddRange(payload.Diagnostics);
+        GeneratedOperations fixedOperations = project.Fixed;
+        if (!report)
+        {
+            fixedOperations |= usage | fallback;
+            usage = fallback = GeneratedOperations.None;
+        }
+        return new PublicationRequest(payloads, bound.ToImmutable(), comparisons?.ToImmutable() ?? ImmutableArray<BinaryComparison>.Empty,
+            project.Options, project.Policy, diagnostics.ToArray(), fixedOperations, usage, fallback);
     }
 
     /// <summary>Models a declared payload after checking its source and assembly contracts.</summary>
@@ -226,16 +272,17 @@ internal static partial class NextPipeline
     }
 
     /// <summary>Reports invalid declaration-owned generation and reference options.</summary>
-    /// <param name="context">The bound option attribute and its target.</param>
+    /// <param name="target">The attributed symbol.</param>
+    /// <param name="attributes">The bound option attributes.</param>
     /// <returns>The declaration option diagnostics.</returns>
-    private static ImmutableArray<DiagnosticInfo> InvalidOptionScopes(GeneratorAttributeSyntaxContext context)
+    private static ImmutableArray<DiagnosticInfo> InvalidOptionScopes(ISymbol target, ImmutableArray<AttributeData> attributes)
     {
-        if (context.TargetSymbol is IAssemblySymbol)
+        if (target is IAssemblySymbol)
             return ImmutableArray<DiagnosticInfo>.Empty;
 
         ImmutableArray<DiagnosticInfo>.Builder? diagnostics = null;
         bool seen = false;
-        foreach (AttributeData option in context.TargetSymbol.GetAttributes())
+        foreach (AttributeData option in target.GetAttributes())
         {
             if (!TypeModelFactory.IsUntargetedOption(option) || option.AttributeConstructor == null)
                 continue;
@@ -243,7 +290,7 @@ internal static partial class NextPipeline
                 Report(DiagnosticDescriptors.InvalidOptionTarget.Id, option, new[] { "Apply LuminPackOption only once per type, field or property." });
             seen = true;
         }
-        foreach (AttributeData attribute in context.Attributes)
+        foreach (AttributeData attribute in attributes)
         {
             if (attribute.AttributeConstructor == null)
                 continue;
@@ -256,10 +303,10 @@ internal static partial class NextPipeline
             {
                 string? error = argument.Key switch
                 {
-                    "TrackReferences" when context.TargetSymbol is not INamedTypeSymbol { TypeKind: TypeKind.Class } =>
+                    "TrackReferences" when target is not INamedTypeSymbol { TypeKind: TypeKind.Class } =>
                         "TrackReferences applies only to class declarations.",
-                    "GeneratorType" => TypeModelFactory.GenerationOptionError(context.TargetSymbol, argument.Value),
-                    "IncludeDerivedTypes" => TypeModelFactory.DerivedInclusionOptionError(context.TargetSymbol, argument.Value),
+                    "GeneratorType" => TypeModelFactory.GenerationOptionError(target, argument.Value),
+                    "IncludeDerivedTypes" => TypeModelFactory.DerivedInclusionOptionError(target, argument.Value),
                     _ => null,
                 };
                 if (error != null)

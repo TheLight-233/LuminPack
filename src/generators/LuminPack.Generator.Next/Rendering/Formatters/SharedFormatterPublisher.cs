@@ -5,7 +5,11 @@ using LuminPack.SourceGenerator.Next.Model;
 using LuminPack.SourceGenerator.Next.Rendering.Binary;
 using LuminPack.SourceGenerator.Next.Rendering.Json;
 using LuminPack.SourceGenerator.Next.Rendering.Emitters;
+#if LUMINPACK_ROSLYN_38
+using SourceProductionContext = Microsoft.CodeAnalysis.GeneratorExecutionContext;
+#else
 using Microsoft.CodeAnalysis;
+#endif
 
 namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 

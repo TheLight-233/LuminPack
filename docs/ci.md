@@ -18,6 +18,7 @@ Pushes to `main` and `refactor`, and pull requests, trigger the hosted checks. T
 
 ## Tests and platforms
 
+- After building the Release `netstandard2.1` runtime, `ci.yml` runs `dotnet run --project tests/LuminPack.Tests.Roslyn38 -c Release` against the Roslyn 3.8 compiler.
 - `test-areas.yml` runs the public JSON adapter contracts and the AspNetCore, Avalonia, Maui, MonoGame and SkiaSharp adapter contracts on all three systems, plus Drawing and Wpf on Windows. The platform adapters consume a prebuilt Core binary.
 - Registry worker tests launch their adjacent apphost to keep the test process architecture, including self-contained x86.
 - `runtime-compatibility.yml` runs trimmed and NativeAOT programs on Windows, Linux and macOS (x64 and ARM64), the scalar/SSSE3/AVX2 fallbacks and x86. Vendor and ARM32 runs are manual and need their labeled self-hosted runners.

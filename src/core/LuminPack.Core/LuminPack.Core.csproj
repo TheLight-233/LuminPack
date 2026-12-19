@@ -32,6 +32,7 @@
   <ItemGroup>
     <!-- Build the bundled tools without adding references or NuGet dependencies. -->
     <ProjectReference Include="../../generators/LuminPack.Generator.Next/LuminPack.Generator.Next.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <ProjectReference Include="../../generators/LuminPack.Generator.Next/Roslyn38/LuminPack.Generator.Roslyn38.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
     <ProjectReference Include="../../generators/LuminPack.CodeFixes/LuminPack.CodeFixes.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
     <ProjectReference Include="../../generators/LuminPack.ILPostProcessor/LuminPack.ILPostProcessor.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
     <None Include="buildTransitive/LuminPack.props" Pack="true" PackagePath="buildTransitive/LuminPack.props" />
@@ -51,6 +52,10 @@
              Targets="GetTargetPath" Properties="Configuration=$(Configuration);TargetFramework=netstandard2.0">
       <Output TaskParameter="TargetOutputs" ItemName="_LuminPackAnalyzer" />
     </MSBuild>
+    <MSBuild Projects="../../generators/LuminPack.Generator.Next/Roslyn38/LuminPack.Generator.Roslyn38.csproj"
+             Targets="GetTargetPath" Properties="Configuration=$(Configuration);TargetFramework=netstandard2.0">
+      <Output TaskParameter="TargetOutputs" ItemName="_LuminPackClassicGenerator" />
+    </MSBuild>
     <MSBuild Projects="../../generators/LuminPack.ILPostProcessor/LuminPack.ILPostProcessor.csproj"
              Targets="GetTargetPath" Properties="Configuration=$(Configuration);TargetFramework=netstandard2.0">
       <Output TaskParameter="TargetOutputs" ItemName="_LuminPackIlAssembly" />
@@ -58,6 +63,8 @@
     <ItemGroup>
       <TfmSpecificPackageFile Include="@(_LuminPackAnalyzer);@(_LuminPackAnalyzer->'%(RootDir)%(Directory)%(Filename).xml');@(_LuminPackAnalyzer->'%(RootDir)%(Directory)%(Filename).pdb')"
                               PackagePath="analyzers/dotnet/cs/" />
+      <!-- Unity imports one generator explicitly. Never auto-load both builds into the same compiler. -->
+      <TfmSpecificPackageFile Include="@(_LuminPackClassicGenerator)" PackagePath="tools/roslyn3.8/" />
       <TfmSpecificPackageFile Include="@(_LuminPackIlAssembly);@(_LuminPackIlAssembly->'%(RootDir)%(Directory)Mono.Cecil.dll')" PackagePath="tools/" />
     </ItemGroup>
   </Target>

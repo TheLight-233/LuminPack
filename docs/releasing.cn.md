@@ -6,7 +6,7 @@
 
 ## 包范围
 
-使用方只需安装一个 `LuminPack` NuGet 包。包内的 `lib/` 存放 Core 运行时，`analyzers/dotnet/cs/` 存放 Next 生成器和 CodeFixes，`tools/` 存放 IL 后处理器和 Mono.Cecil。`buildTransitive/` 提供编译器拦截和 IL 重写所需的构建配置。Core 的可移植符号另以 `.snupkg` 上传到 NuGet 符号服务。平台适配器、Unity 和 Burst 仍通过源码分发。
+使用方只需安装一个 `LuminPack` NuGet 包。包内的 `lib/` 存放 Core 运行时，`analyzers/dotnet/cs/` 存放 Next 生成器和 CodeFixes，`tools/` 存放 IL 后处理器和 Mono.Cecil。`buildTransitive/` 提供编译器拦截和 IL 重写所需的构建配置。[Next 兼容版](generator-next.cn.md#编译器宿主)单独放在 `tools/roslyn3.8/` 中，避免 NuGet 自动加载两份生成器。Core 的可移植符号另以 `.snupkg` 上传到 NuGet 符号服务。平台适配器、Unity 和 Burst 仍通过源码分发。
 
 `eng/Versions.props` 配置开发目标版本 `2.0.0`、可选的已发布 Core 基线，以及允许上传 NuGet 的版本。`LuminPackNuGetPublishVersion` 当前设为 `2.0.0-rc.4`，留空时工作流只验证候选包。
 

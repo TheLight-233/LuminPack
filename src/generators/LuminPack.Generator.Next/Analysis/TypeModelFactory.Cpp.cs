@@ -25,14 +25,22 @@ internal static partial class TypeModelFactory
             return null;
 
         Compilation view = Complete(compilation);
+#if LUMINPACK_ROSLYN_38
+        var candidate = view.Assembly.GetTypeByMetadataName(metadataName);
+        if (candidate == null || view.SourceModule.ReferencedAssemblySymbols.Any(
+                assembly => assembly.GetTypeByMetadataName(metadataName) != null))
+            return null;
+#else
         var candidates = view.GetTypesByMetadataName(metadataName);
         if (candidates.Length != 1 || !SymbolEqualityComparer.Default.Equals(candidates[0].ContainingAssembly, view.Assembly))
             return null;
 
+        var candidate = candidates[0];
+#endif
         Session session = Sessions.GetValue(view, item => new Session(item, options));
         if (!session.Options.Equals(options))
             session = new Session(view, options);
-        return session.CppNativeStorage(candidates[0], model);
+        return session.CppNativeStorage(candidate, model);
     }
 
     private sealed partial class Session

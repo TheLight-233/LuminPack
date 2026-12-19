@@ -125,6 +125,9 @@ jobs:
           dotnet build src/core/LuminPack.Core/LuminPack.Core.csproj -c Release -f netstandard2.1 -p:CopyLocalLockFileAssemblies=true
           dotnet run --project tests/LuminPack.Tests.Generator/LuminPack.Tests.Generator.csproj -c Release -- --verify-il-rewriting
 
+      - name: Roslyn 3.8 portable source generation
+        run: dotnet run --project tests/LuminPack.Tests.Roslyn38 -c Release
+
       - name: Code fix workspace regressions
         run: dotnet run --project tests/LuminPack.Tests.CodeFixes/LuminPack.Tests.CodeFixes.csproj -c Release
 

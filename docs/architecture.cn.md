@@ -9,7 +9,7 @@
 | 路径 | 内容 |
 | --- | --- |
 | `src/core/LuminPack.Core` | 运行时（NuGet 包 `LuminPack`，程序集 `LuminPack.Core`）：二进制和 JSON 读写器、直接分配写入使用的精确长度计算器、缓冲区、集合、布局转换、文本内核、压缩、ChaCha20-Poly1305、安全策略。目标框架 `netstandard2.1`、`net8.0` 到 `net11.0`。 |
-| `src/generators/LuminPack.Generator.Next` | 基于模型的增量源代码生成器（`netstandard2.0`、Roslyn 4.3），随 `LuminPack` 一起打包。 |
+| `src/generators/LuminPack.Generator.Next` | Next 生成器的共享源码（`netstandard2.0`），分别构建 Roslyn 4.3 增量版和 Roslyn 3.8 兼容版。 |
 | `src/generators/LuminPack.Generator` | 已停更的旧生成器，保留源码供现有对照使用。 |
 | `src/generators/LuminPack.ILPostProcessor` | 共享 Cecil 静态调用改写器、包内 MSBuild 任务及 Unity 编辑器适配。只在构建期间执行，Core 和生成的序列化代码不引用它。 |
 | `src/generators/LuminPack.CodeFixes` | IDE 快速修复（`netstandard2.0`、C# Workspaces 4.3），随 `LuminPack` 一起打包。运行时和生成器可独立于 Workspaces 加载。见[代码修复](code-fixes.cn.md)。 |
@@ -306,6 +306,7 @@ Root 链接使用相对于所属序列化器的名称，避免在每个重载上
 | `tests/LuminPack.Tests` | xUnit 运行时测试。`LuminPackTestArea` 选择 `All`（默认）、`Safety`、`Simd` 或 `Hooks`（带原生 Hook 探针的 `netstandard2.1` 资产）。 |
 | `tests/LuminPack.Tests.Codegen` | 使用 SDK 自带 Roslyn 的生成代码契约：XML 文档、机制、内联、Union 游标、复用、Union 集合、外部 Union、选项。 |
 | `tests/LuminPack.Tests.Generator` | 使用 Roslyn 4.3 的生成器流水线：并发、emitter 形态、自动保留规则与旧档位迁移、增量失效（`--verify-incremental`）。 |
+| `tests/LuminPack.Tests.Roslyn38` | 使用 Roslyn 3.8 和 C# 9 检查兼容版源生成、IL 重写、注册和诊断。 |
 | `tests/LuminPack.Tests.CodeFixes` | Roslyn 4.3 工作区检查：真实生成器诊断、源码修改、跨文档修复、构造函数选择、别名、注释和 Fix All。 |
 | `tests/LuminPack.Tests.Aot` | 裁剪/NativeAOT 冒烟程序和数据格式夹具（`--wire verify`）；加 `-p:LuminPackPackageVersion=<v>` 时改用打包好的 NuGet 包运行。 |
 | `tests/LuminPack.Tests.Platforms` | 平台适配契约，用 `LuminPackPlatform` 选择平台。 |

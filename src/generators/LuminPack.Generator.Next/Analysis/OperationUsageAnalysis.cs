@@ -124,15 +124,14 @@ internal static class OperationUsageAnalysis
     }
 
     /// <summary>Selects the operations a usage keeps for every payload.</summary>
-    /// <param name="context">The syntax and its semantic model.</param>
+    /// <param name="name">The candidate name.</param>
+    /// <param name="compilation">The compilation containing the serializer declarations.</param>
     /// <param name="cancellationToken">Cancels analysis.</param>
     /// <returns>The operations every payload keeps.</returns>
-    internal static GeneratedOperations Usage(GeneratorSyntaxContext context, CancellationToken cancellationToken)
+    internal static GeneratedOperations Usage(SimpleNameSyntax name, Compilation compilation, CancellationToken cancellationToken)
     {
-        Compilation compilation = context.SemanticModel.Compilation;
         if (Fixed(compilation) == GeneratedOperations.All)
             return GeneratedOperations.None;
-        var name = (SimpleNameSyntax)context.Node;
         string text = name.Identifier.ValueText;
         SemanticModel model = BindingSemanticModel.For(compilation, name.SyntaxTree);
         bool invoked = Invoked(name, out ExpressionSyntax expression);

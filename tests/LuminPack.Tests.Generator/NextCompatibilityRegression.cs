@@ -12,15 +12,22 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Emit;
 using ModelBasedGenerator = ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator;
 
-/// <summary>Verifies Next against the span-cursor runtime with the Roslyn 4.3 compiler.</summary>
+/// <summary>Verifies Next against the span-cursor runtime on portable compiler hosts.</summary>
 internal static class NextCompatibilityRegression
 {
     /// <summary>Compiles C# 9 and 10 fixtures and executes their IL-rewritten and registered entries.</summary>
     internal static void Run()
     {
+#if LUMINPACK_ROSLYN_38
+        LanguageVersion[] languages = [LanguageVersion.CSharp9];
+        static ISourceGenerator CreateGenerator() => new ModelBasedGenerator();
+#else
+        LanguageVersion[] languages = [LanguageVersion.CSharp9, LanguageVersion.CSharp10];
+        static ISourceGenerator CreateGenerator() => new ModelBasedGenerator().AsSourceGenerator();
         if (typeof(ModelBasedGenerator).Assembly.GetName().Name ==
             typeof(LuminPack.SourceGenerator.LuminPackSourceGenerator).Assembly.GetName().Name)
             throw new InvalidOperationException("The model-based and legacy analyzers must have distinct assembly names.");
+#endif
 
         MetadataReference[] references = CompatibilityCompilationReferences.Create();
         string[] paths = Array.ConvertAll(references, reference => ((PortableExecutableReference)reference).FilePath!);
@@ -29,7 +36,7 @@ internal static class NextCompatibilityRegression
         try
         {
             context.LoadFromAssemblyPath(runtime);
-            foreach (LanguageVersion language in new[] { LanguageVersion.CSharp9, LanguageVersion.CSharp10 })
+            foreach (LanguageVersion language in languages)
             foreach (bool rewrite in new[] { false, true })
             {
                 var parse = new CSharpParseOptions(language);
@@ -40,7 +47,7 @@ internal static class NextCompatibilityRegression
                 var tree = CSharpSyntaxTree.ParseText(source, parse, name + ".cs", Encoding.UTF8);
                 var input = CSharpCompilation.Create(name, new[] { tree }, references,
                     new CSharpCompilationOptions(OutputKind.ConsoleApplication, allowUnsafe: false, optimizationLevel: OptimizationLevel.Release));
-                GeneratorDriver driver = CSharpGeneratorDriver.Create(new[] { new ModelBasedGenerator().AsSourceGenerator() }, parseOptions: parse)
+                GeneratorDriver driver = CSharpGeneratorDriver.Create(new[] { CreateGenerator() }, parseOptions: parse)
                     .RunGeneratorsAndUpdateCompilation(input, out Compilation output, out var diagnostics);
                 foreach (Diagnostic diagnostic in diagnostics)
                     if (diagnostic.Severity == DiagnosticSeverity.Error)
@@ -81,8 +88,10 @@ internal static class NextCompatibilityRegression
         {
             context.Unload();
         }
-        Console.WriteLine("Next portable compatibility: four C# 9/10 and Roslyn 4.3 backend combinations passed.");
+        Console.WriteLine($"Next portable compatibility passed on Roslyn {typeof(Compilation).Assembly.GetName().Version}.");
+#if !LUMINPACK_ROSLYN_38
         NextOperationOwnershipRegression.Run(references);
+#endif
     }
 
     /// <summary>Preserves the compiler's embedded source mapping when applying the same portable call rewrites.</summary>

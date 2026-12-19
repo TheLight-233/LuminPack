@@ -18,6 +18,7 @@
 
 ## 测试与平台
 
+- 构建 Release 版 `netstandard2.1` 运行时后，`ci.yml` 会执行 `dotnet run --project tests/LuminPack.Tests.Roslyn38 -c Release`，在 Roslyn 3.8 编译器上验证兼容版生成器。
 - `test-areas.yml` 在三个系统上运行对外 JSON 适配契约和 AspNetCore、Avalonia、Maui、MonoGame、SkiaSharp 适配契约，Windows 额外运行 Drawing 和 Wpf。平台适配模块使用预先构建好的 Core 二进制。
 - 注册表子进程测试启动测试程序集旁边的 apphost，保持与测试进程一致的架构，包括自包含 x86。
 - `runtime-compatibility.yml` 在 Windows、Linux、macOS（x64 和 ARM64）上运行裁剪版与 NativeAOT 程序、标量/SSSE3/AVX2 回退以及 x86。按 CPU 厂商和 ARM32 的运行需要手动触发，并需要带对应标签的自托管 runner。

@@ -419,9 +419,17 @@ internal static class CodeFixChecks
             .Select(entry => entry.FullName).Where(name => !name.StartsWith("lib/", StringComparison.Ordinal))
             .OrderBy(name => name, StringComparer.Ordinal).ToArray();
         string[] requiredAssemblies = ["analyzers/dotnet/cs/LuminPack.CodeFixes.dll", "analyzers/dotnet/cs/LuminPack.SourceGenerator.dll",
-            "tools/LuminPack.ILPostProcessor.dll", "tools/Mono.Cecil.dll"];
+            "tools/LuminPack.ILPostProcessor.dll", "tools/Mono.Cecil.dll", "tools/roslyn3.8/LuminPack.SourceGenerator.dll"];
         Require(assemblies.SequenceEqual(requiredAssemblies),
             "The package must contain the analyzer pair and the build-only IL rewriting tools in their own directories.");
+        using (var classic = package.GetEntry("tools/roslyn3.8/LuminPack.SourceGenerator.dll")!.Open())
+        using (var buffer = new MemoryStream())
+        {
+            classic.CopyTo(buffer);
+            var references = Assembly.Load(buffer.ToArray()).GetReferencedAssemblies();
+            Require(references.Any(r => r.Name == "Microsoft.CodeAnalysis" && r.Version == new Version(3, 8, 0, 0)),
+                "The classic generator must be built against Roslyn 3.8.");
+        }
         foreach (string name in new[] { "LuminPack.SourceGenerator", "LuminPack.CodeFixes" })
         {
             Require(package.GetEntry($"analyzers/dotnet/cs/{name}.xml") != null, "Missing analyzer XML documentation.");

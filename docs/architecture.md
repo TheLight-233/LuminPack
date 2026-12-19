@@ -9,7 +9,7 @@ All changes are subject to the [mechanism contract](mechanism-contract.md).
 | Path | Contents |
 | --- | --- |
 | `src/core/LuminPack.Core` | Runtime (NuGet package `LuminPack`, assembly `LuminPack.Core`): binary and JSON readers/writers, the exact-width evaluator behind direct allocating writes, buffers, collections, layout conversion, text kernels, compression, ChaCha20-Poly1305, security policy. Targets `netstandard2.1`, `net8.0` to `net11.0`. |
-| `src/generators/LuminPack.Generator.Next` | Model-based incremental source generator (`netstandard2.0`, Roslyn 4.3), bundled in `LuminPack`. |
+| `src/generators/LuminPack.Generator.Next` | Shared Next generator sources (`netstandard2.0`) with incremental Roslyn 4.3 and classic Roslyn 3.8 builds. |
 | `src/generators/LuminPack.Generator` | Frozen legacy generator, retained in source for existing comparisons. |
 | `src/generators/LuminPack.ILPostProcessor` | Shared Cecil static-call rewriter, packaged MSBuild task and Unity editor adapter. It runs only during builds and is not referenced by Core or generated serialization code. |
 | `src/generators/LuminPack.CodeFixes` | IDE quick actions (`netstandard2.0`, C# Workspaces 4.3), bundled in `LuminPack`. The runtime and generator load independently of Workspaces. See [code fixes](code-fixes.md). |
@@ -305,6 +305,7 @@ Root links use names relative to their containing serializer to avoid repeating 
 | `tests/LuminPack.Tests` | xUnit runtime tests. `LuminPackTestArea` selects `All` (default), `Safety`, `Simd`, or `Hooks` (the `netstandard2.1` asset with native hook probes). |
 | `tests/LuminPack.Tests.Codegen` | Generated-code contracts with the SDK's Roslyn: XML docs, mechanisms, inlining, Union cursors, reuse, Union collections, external Unions, options. |
 | `tests/LuminPack.Tests.Generator` | Generator pipeline with Roslyn 4.3: concurrency, emitter shapes, automatic retention, legacy mode migration, incremental invalidation (`--verify-incremental`). |
+| `tests/LuminPack.Tests.Roslyn38` | Classic source generation on Roslyn 3.8 with C# 9, IL rewriting, registration and diagnostics. |
 | `tests/LuminPack.Tests.CodeFixes` | Roslyn 4.3 workspace checks: real generator diagnostics, source edits, cross-document fixes, constructor selection, aliases, trivia and Fix All. |
 | `tests/LuminPack.Tests.Aot` | Trimmed/NativeAOT smoke program and wire fixtures (`--wire verify`); with `-p:LuminPackPackageVersion=<v>` it runs against the packed NuGet packages. |
 | `tests/LuminPack.Tests.Platforms` | Platform adapter contracts, selected with `LuminPackPlatform`. |

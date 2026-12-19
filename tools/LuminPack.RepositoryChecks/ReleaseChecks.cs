@@ -115,7 +115,8 @@ internal static class ReleaseChecks
                 Require(archive.GetEntry($"analyzers/dotnet/cs/{assembly}.dll") != null, $"Missing analyzer: {assembly}.");
                 Require(archive.GetEntry($"analyzers/dotnet/cs/{assembly}.pdb") != null, $"Missing analyzer symbols: {assembly}.");
             }
-            foreach (string path in new[] { "buildTransitive/LuminPack.props", "buildTransitive/LuminPack.targets", "tools/LuminPack.ILPostProcessor.dll", "tools/Mono.Cecil.dll" })
+            foreach (string path in new[] { "buildTransitive/LuminPack.props", "buildTransitive/LuminPack.targets", "tools/LuminPack.ILPostProcessor.dll", "tools/Mono.Cecil.dll",
+                         "tools/roslyn3.8/LuminPack.SourceGenerator.dll" })
                 Require(archive.GetEntry(path) != null, $"Missing build asset: {path}.");
         }
         foreach (string path in new[] { packagePath, symbolsPath })

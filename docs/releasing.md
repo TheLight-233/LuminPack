@@ -6,7 +6,7 @@ The release workflow builds and validates a candidate for review. In the upstrea
 
 ## Package scope
 
-Consumers install one `LuminPack` NuGet package. It contains the Core runtime in `lib/`, the Next generator and CodeFixes in `analyzers/dotnet/cs/`, and the IL postprocessor with Mono.Cecil in `tools/`. The `buildTransitive/` assets enable compiler interception and IL rewriting. Core's portable symbols also ship as a separate `.snupkg` for the NuGet symbol server. Platform adapters, Unity and Burst use their source distributions.
+Consumers install one `LuminPack` NuGet package. It contains the Core runtime in `lib/`, the Next generator and CodeFixes in `analyzers/dotnet/cs/`, and the IL postprocessor with Mono.Cecil in `tools/`. The `buildTransitive/` assets enable compiler interception and IL rewriting. The [classic Next generator](generator-next.md#compiler-hosts) ships separately under `tools/roslyn3.8/` so NuGet never loads both builds automatically. Core's portable symbols also ship as a separate `.snupkg` for the NuGet symbol server. Platform adapters, Unity and Burst use their source distributions.
 
 `eng/Versions.props` configures the development target `2.0.0`, the optional previously published Core baseline and the version eligible for NuGet publishing. `LuminPackNuGetPublishVersion` is set to `2.0.0-rc.4`. An empty value leaves the workflow in candidate validation mode.
 

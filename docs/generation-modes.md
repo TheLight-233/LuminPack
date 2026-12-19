@@ -42,7 +42,7 @@ For source wrappers such as `static byte[] Save<T>(T value) => LuminPackSerializ
 
 Specialization is deliberately conservative. Instance/virtual methods, referenced method bodies, inaccessible dependencies, explicit static initialization, async/iterator bodies, lambdas/local functions, reduced extension calls, expanded `params` and operators whose binding depends on an open payload remain on their original path. Specialization depth is bounded. These boundaries require the existing [registered fallback](custom-formatters.md#runtime-registration); registration is not inferred from reachability. Neither path adds a runtime Plan or reflection-based factory. Only explicit and Custom fallback registrations retain typed delegates; ordinary static paths retain no delegates. Existing Union virtual dispatch and cached generic slots remain intact.
 
-The generator still targets Roslyn 4.3; only compiler-host capability discovery uses optional reflection. This does not add reflection to generated serialization code. To disable compiler interception and select the installed IL backend explicitly:
+The incremental generator targets Roslyn 4.3. Hosts using C# 9 on earlier compilers can select the [Roslyn 3.8 build](generator-next.md#compiler-hosts). Only compiler-host capability discovery uses optional reflection. This does not add reflection to generated serialization code. To disable compiler interception and select the installed IL backend explicitly:
 
 ```xml
 <PropertyGroup>

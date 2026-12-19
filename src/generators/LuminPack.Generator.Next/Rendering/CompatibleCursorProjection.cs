@@ -67,7 +67,11 @@ internal static class CompatibleCursorProjection
             {
                 int position = match.Index - lineStart;
                 SyntaxToken token = line.FindToken(position, findInsideTrivia: true);
-                if (token.SpanStart != position || token.Kind() is not (SyntaxKind.ScopedKeyword or SyntaxKind.IdentifierToken))
+                bool modifier = token.IsKind(SyntaxKind.IdentifierToken);
+#if !LUMINPACK_ROSLYN_38
+                modifier |= token.IsKind(SyntaxKind.ScopedKeyword);
+#endif
+                if (token.SpanStart != position || !modifier)
                     continue;
             }
             (result ??= new StringBuilder(source.Length)).Append(source, copied, match.Index - copied);
