@@ -686,6 +686,178 @@ public sealed class JsonDomTest
         }
     }
 
+    /// <summary>Exercises the numeric index without losing raw spellings or cross-type conversions.</summary>
+    /// <param name="utf8">Selects the document encoding.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RepeatedNumberWalks(bool utf8)
+    {
+        string numbers = string.Join(",", Enumerable.Repeat("-0,1.25,1e2,5e-324,9007199254740993,1.00", 64));
+        string json = "{\"a\":[" + numbers + "],\"b\":[9.75,true]}";
+        using var doc = Parse(json, utf8);
+        var root = doc.RootElement;
+        var array = root["a"];
+        var first = array[0];
+        var second = array[1];
+        for (int pass = 0; pass < 4; pass++)
+        {
+            var partial = array.EnumerateArray();
+            Assert.True(partial.MoveNext());
+            Assert.Equal(long.MinValue, BitConverter.DoubleToInt64Bits(partial.Current.GetDouble()));
+        }
+        Assert.False(doc.TryIndexedNumber<double>(second.Index, out _));
+        for (int pass = 0; pass < 2; pass++)
+        {
+            int count = 0;
+            foreach (var value in array.EnumerateArray())
+            {
+                Assert.Equal(LuminJsonValueKind.Number, value.ValueKind);
+                count++;
+            }
+            Assert.Equal(384, count);
+        }
+        Assert.False(doc.TryIndexedNumber<double>(second.Index, out _));
+        Assert.True(first.TryGetDouble(out double zero));
+        Assert.Equal(long.MinValue, BitConverter.DoubleToInt64Bits(zero));
+        Assert.Equal(IntPtr.Size == 8, doc.TryIndexedNumber<double>(second.Index, out _));
+        for (int pass = 0; pass < 4; pass++)
+        {
+            int i = 0;
+            foreach (var value in array.EnumerateArray())
+            {
+                double expected = (i++ % 6) switch
+                {
+                    0 => -0d, 1 => 1.25, 2 => 100, 3 => double.Epsilon, 4 => 9007199254740992d, _ => 1
+                };
+                Assert.Equal(BitConverter.DoubleToInt64Bits(expected), BitConverter.DoubleToInt64Bits(value.GetDouble()));
+            }
+        }
+        Assert.Equal("1e2", array[2].GetRawText());
+        Assert.False(array[2].TryGetInt32(out _));
+        Assert.Equal(9007199254740993L, array[4].GetInt64());
+        Assert.Equal(decimal.GetBits(1.00m), decimal.GetBits(array[5].GetDecimal()));
+        Assert.Equal(9.75, root["b"][0].GetDouble());
+        Assert.False(root["b"][1].TryGetDouble(out _));
+        Assert.Equal(json, root.GetRawText());
+        var clone = array.Clone();
+        var tree = root.ToNode();
+        tree["a"][1] = 7;
+        Assert.Equal(1.25, second.GetDouble());
+        Assert.Equal(7, tree["a"][1].GetInt32());
+        doc.Dispose();
+        doc.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => second.GetDouble());
+        Assert.Throws<ObjectDisposedException>(() => first.TryGetDouble(out _));
+        Assert.Equal(1.25, clone[1].GetDouble());
+    }
+
+    /// <summary>Rejects mixed projections and checks that an int index coexists with name lookup tables.</summary>
+    /// <param name="utf8">Selects the document encoding.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NumericIndexPublication(bool utf8)
+    {
+        string keys = string.Join(",", Enumerable.Range(0, 80).Select(i => $"\"k{i}\":{i}"));
+        string numbers = string.Join(",", Enumerable.Repeat("0,-0,-2147483648,2147483647", 64));
+        using var doc = Parse("{\"items\":[" + numbers + "],\"obj\":{" + keys + ",\"k0\":99}}", utf8);
+        var array = doc.RootElement["items"];
+        var obj = doc.RootElement["obj"];
+        for (int pass = 0; pass < 2; pass++)
+            foreach (var value in array.EnumerateArray())
+                Assert.True(value.TryGetInt32(out _));
+        Assert.False(doc.TryIndexedNumber<int>(array[1].Index, out _));
+        Parallel.For(0, 32, _ =>
+        {
+            int i = 0;
+            foreach (var item in array.EnumerateArray())
+            {
+                int expected = (i++ & 3) switch { 2 => int.MinValue, 3 => int.MaxValue, _ => 0 };
+                Assert.Equal(expected, item.GetInt32());
+            }
+            Assert.Equal(256, i);
+        });
+        Assert.True(doc.TryIndexedNumber<int>(array[2].Index, out int minimum));
+        Assert.Equal(int.MinValue, minimum);
+        Assert.Equal(long.MinValue, BitConverter.DoubleToInt64Bits(array[1].GetDouble()));
+        Parallel.For(0, 32, i =>
+        {
+            Assert.Equal(i == 0 ? 99 : i, obj["k" + i].GetInt32());
+            Assert.Equal(99, obj["k0"].GetInt32());
+            Assert.Equal(int.MaxValue, array[3].GetInt32());
+        });
+        var retained = array[1];
+        doc.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => retained.GetInt32());
+        Assert.Throws<ObjectDisposedException>(() => retained.TryGetInt32(out _));
+
+        foreach (var invalid in new[] { "null", "false", "\"42\"", "1.0", "2147483648" })
+        {
+            using var mixed = Parse("[" + numbers + "," + invalid + ",4]", utf8);
+            var root = mixed.RootElement;
+            for (int pass = 0; pass < 5; pass++)
+            {
+                int accepted = 0;
+                foreach (var value in root.EnumerateArray())
+                    if (value.TryGetInt32(out _))
+                        accepted++;
+                Assert.Equal(257, accepted);
+            }
+            Assert.False(mixed.TryIndexedNumber<int>(root[1].Index, out _));
+            Assert.Equal(invalid, root[256].GetRawText());
+            Assert.Equal(4, root[257].GetInt32());
+        }
+    }
+
+    /// <summary>Checks both size limits and the last slot of an independently owned numeric index.</summary>
+    [Fact]
+    public void NumericIndexBounds()
+    {
+        foreach (int count in new[] { 127, 128, 65536, 65537 })
+        {
+            string numbers = string.Concat(Enumerable.Repeat("1,", count - 1));
+            var array = LuminJsonElement.Parse("[" + numbers + "-7]");
+            for (int pass = 0; pass < 4; pass++)
+            {
+                int sum = 0;
+                foreach (var number in array.EnumerateArray())
+                    sum += number.GetInt32();
+                Assert.Equal(count - 8, sum);
+                bool indexed = array.Document.TryIndexedNumber<int>(array[count - 1].Index, out int last);
+                Assert.Equal(pass >= 2 && count >= 128 && count <= 65536, indexed);
+                Assert.Equal(indexed ? -7 : 0, last);
+            }
+        }
+    }
+
+    /// <summary>Checks literal and escaped UTF-8 names, controls and multibyte tails around short probes.</summary>
+    [Fact]
+    public void ShortUtf8NamesAndEscapedScalars()
+    {
+        foreach (int scalar in new[] { 0x80, 0x7ff, 0x800, 0xffff, 0x10000, 0x1f600, 0x10ffff })
+        {
+            string decoded = char.ConvertFromUtf32(scalar);
+            string escaped = string.Concat(decoded.Select(c => "\\u" + ((int)c).ToString("X4")));
+            for (int length = 0; length <= 17; length++)
+            {
+                string prefix = new string('a', length);
+                string raw = "{\"" + prefix + escaped + "\":\"" + prefix + escaped + "\",\"post\":123456789}";
+                byte[] expected = Encoding.UTF8.GetBytes(prefix + decoded);
+                using var doc = LuminJsonDocument.Parse(Encoding.UTF8.GetBytes(raw));
+                var item = doc.RootElement.GetProperty(expected);
+                Assert.True(item.ValueEquals(expected));
+                Assert.False(item.ValueEquals(expected.AsSpan(0, expected.Length - 1)));
+                expected[expected.Length - 1] ^= 1;
+                Assert.False(item.ValueEquals(expected));
+                Assert.Equal(raw, doc.RootElement.GetRawText());
+                byte[] illegal = Encoding.UTF8.GetBytes("{\"" + prefix + "\":0,\"another\":123456789}");
+                illegal[2 + length] = 0x1f;
+                Assert.Throws<FormatException>(() => LuminJsonDocument.ParseBorrowed(illegal));
+            }
+        }
+    }
+
     private sealed class Segment : ReadOnlySequenceSegment<byte>
     {
         /// <summary>Appends a possibly empty segment.</summary>

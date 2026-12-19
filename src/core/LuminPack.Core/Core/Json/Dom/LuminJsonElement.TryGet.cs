@@ -145,12 +145,28 @@ public readonly partial struct LuminJsonElement
         var doc = _document;
         if (doc is not null)
         {
-            var row = doc.At(Index);
-            if (!row.Container && row.Size > 0)
-                return doc.Utf8
-                    ? LuminPackJsonReader.TryDocumentNumber(doc.Bytes.Slice(row.Offset, row.Size), out value)
-                    : LuminPackJsonReader.TryDocumentNumber(doc.Text.Slice(row.Offset, row.Size), out value);
+            if ((typeof(T) == typeof(double) || typeof(T) == typeof(int)) && doc.TryIndexedNumber(Index, out value))
+                return true;
+            return TryReadNumber(doc, Index, out value);
         }
+        value = default;
+        return false;
+    }
+
+    /// <summary>Reads an uncached number from its validated source window.</summary>
+    /// <typeparam name="T">The numeric result type.</typeparam>
+    /// <param name="doc">The document that owns the token.</param>
+    /// <param name="index">The validated row of the token.</param>
+    /// <param name="value">The result or zero on failure.</param>
+    /// <returns>Whether the token is representable.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool TryReadNumber<T>(LuminJsonDocument doc, int index, out T value) where T : struct
+    {
+        var row = doc.At(index);
+        if (!row.Container && row.Size > 0)
+            return doc.Utf8
+                ? LuminPackJsonReader.TryDocumentNumber(doc.Bytes.Slice(row.Offset, row.Size), out value)
+                : LuminPackJsonReader.TryDocumentNumber(doc.Text.Slice(row.Offset, row.Size), out value);
         value = default;
         return false;
     }

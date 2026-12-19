@@ -25,15 +25,63 @@ public ref partial struct LuminPackJsonReader
     }
 
 #if NET8_0_OR_GREATER
-    /// <summary>Recognizes a short ASCII string or its first escape within a bounded vector.</summary>
+    /// <summary>Recognizes a short ASCII string or its first escape in a bounded prefix.</summary>
     /// <param name="tail">The code units following the opening quote.</param>
     /// <returns>The signed row length (negative for escapes), or zero if a full scan is required.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int ShortDocumentString(ReadOnlySpan<byte> tail)
     {
-        if (!UseUtf8StringScan || tail.Length < 16)
+        if (tail.Length < 9)
             return 0;
         ref byte first = ref MemoryMarshal.GetReference(tail);
+        // A single bound covers the unrolled ASCII prefix. Stop at the first
+        // quote, escape, control or non-ASCII byte, including at the first lane.
+        byte unit = first;
+        if (unit == '"')
+            return 2;
+        if ((uint)(unit - 32) >= 96 || unit == '\\')
+            goto Scan;
+        unit = Unsafe.Add(ref first, 1);
+        if (unit == '"')
+            return 3;
+        if ((uint)(unit - 32) >= 96 || unit == '\\')
+            goto Scan;
+        unit = Unsafe.Add(ref first, 2);
+        if (unit == '"')
+            return 4;
+        if ((uint)(unit - 32) >= 96 || unit == '\\')
+            goto Scan;
+        unit = Unsafe.Add(ref first, 3);
+        if (unit == '"')
+            return 5;
+        if ((uint)(unit - 32) >= 96 || unit == '\\')
+            goto Scan;
+        unit = Unsafe.Add(ref first, 4);
+        if (unit == '"')
+            return 6;
+        if ((uint)(unit - 32) >= 96 || unit == '\\')
+            goto Scan;
+        unit = Unsafe.Add(ref first, 5);
+        if (unit == '"')
+            return 7;
+        if ((uint)(unit - 32) >= 96 || unit == '\\')
+            goto Scan;
+        unit = Unsafe.Add(ref first, 6);
+        if (unit == '"')
+            return 8;
+        if ((uint)(unit - 32) >= 96 || unit == '\\')
+            goto Scan;
+        unit = Unsafe.Add(ref first, 7);
+        if (unit == '"')
+            return 9;
+        if ((uint)(unit - 32) >= 96 || unit == '\\')
+            goto Scan;
+        unit = Unsafe.Add(ref first, 8);
+        if (unit == '"')
+            return 10;
+    Scan:
+        if (!UseUtf8StringScan || tail.Length < 16)
+            return 0;
         if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
         {
             var block = Vector128.LoadUnsafe(ref first);
@@ -51,7 +99,7 @@ public ref partial struct LuminPackJsonReader
         int stop = FirstAsciiStop(ref first);
         if (stop >= 16)
             return 0;
-        byte unit = Unsafe.Add(ref first, stop);
+        unit = Unsafe.Add(ref first, stop);
         return unit == '"' ? stop + 2 : unit == '\\' ? EscapedDocumentStringSize(tail, stop, true) : 0;
     }
 #endif
@@ -328,13 +376,34 @@ public ref partial struct LuminPackJsonReader
     /// <param name="offset">Next byte to compare.</param>
     /// <param name="scalar">The validated Unicode scalar.</param>
     /// <returns>Whether the next bytes match the entire scalar.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool MatchDocumentScalar(ReadOnlySpan<byte> query, ref int offset, int scalar)
     {
-        Span<byte> bytes = stackalloc byte[4];
-        int count = 0;
-        WriteUtf8Scalar(bytes, ref count, scalar);
-        if (!query.Slice(offset).StartsWith(bytes.Slice(0, count)))
+        int remaining = query.Length - offset;
+        ref byte first = ref Unsafe.Add(ref MemoryMarshal.GetReference(query), offset);
+        if (scalar >= 0x10000 && BitConverter.IsLittleEndian)
+        {
+            if (remaining < 4)
+                return false;
+            uint packed = 0x808080f0u | (uint)scalar >> 18 | (((uint)scalar >> 12 & 63) << 8)
+                | (((uint)scalar >> 6 & 63) << 16) | (((uint)scalar & 63) << 24);
+            if (Unsafe.ReadUnaligned<uint>(ref first) != packed)
+                return false;
+            offset += 4;
+            return true;
+        }
+        int count = scalar < 0x800 ? 2 : scalar < 0x10000 ? 3 : 4;
+        if (remaining < count)
             return false;
+        int lead = count == 2 ? 0xc0 : count == 3 ? 0xe0 : 0xf0;
+        if (first != (lead | scalar >> ((count - 1) * 6)))
+            return false;
+        for (int i = count - 1; i > 0; i--)
+        {
+            if (Unsafe.Add(ref first, i) != (0x80 | (scalar & 63)))
+                return false;
+            scalar >>= 6;
+        }
         offset += count;
         return true;
     }

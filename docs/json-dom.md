@@ -29,6 +29,8 @@ LuminJsonElement saved = document.RootElement.GetPointer("/items/1").Clone();
 
 Each element is a value-type view over the original input and an index. Array length and property count are available through `GetArrayLength()` and `GetPropertyCount()`. Use `EnumerateArray()` or `EnumerateObject()` for one pass. Their `foreach` enumerators are structs. A property exposes `Name`, `NameElement`, `NameEquals` and `Value`.
 
+After two complete walks of a flat array with 128 to 65,536 values, reading the first item as `Int32` or, on 64-bit systems, `Double` may index the entire array. This applies to both `Get` and `TryGet` methods. The document keeps at most one such index, and only if every item converts to the requested type. Building it takes one extra pass and uses 4 or 8 bytes per item plus an 8-byte header and any pool rounding. Disposing the document returns the rented buffer. Other conversions and raw text still use the original input.
+
 Property names use ordinal comparison after escape decoding. Enumeration preserves order and duplicate names. A lookup selects the last match. A missing key makes `TryGetProperty` return false with an undefined element. An explicit `null` produces `LuminJsonValueKind.Null` and `GetString()` returns null. Access with the wrong kind throws. Use `ValueKind` before reading mixed data.
 
 `GetPointer` and `TryGetPointer` use plain JSON Pointer syntax. An empty path selects the current value. Encode `/` in a name as `~1` and `~` as `~0`. Array indices start at zero and have no leading zeroes. URI fragments and append markers are unsupported.

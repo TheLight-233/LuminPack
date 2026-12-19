@@ -143,7 +143,8 @@ public readonly partial struct LuminJsonElement
 
     /// <summary>Enumerates immediate array items in source order.</summary>
     /// <returns>A value-type enumerator.</returns>
-    public ArrayEnumerator EnumerateArray() => new(Document, Index, Document.Container(Index, LuminJsonValueKind.Array).Offset);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ArrayEnumerator EnumerateArray() => new(Document, Index, Document.Container(Index, LuminJsonValueKind.Array));
 
     /// <summary>Enumerates properties in source order, retaining duplicate names.</summary>
     /// <returns>A value-type enumerator.</returns>
@@ -247,6 +248,7 @@ public readonly partial struct LuminJsonElement
     /// <summary>Compares a string token with unescaped UTF-8 bytes.</summary>
     /// <param name="utf8Text">The decoded text in UTF-8.</param>
     /// <returns>Whether the bytes encode the same text.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool ValueEquals(ReadOnlySpan<byte> utf8Text) => Document.StringEquals(Index, utf8Text);
 
     /// <summary>Reads a Boolean literal.</summary>
@@ -264,6 +266,8 @@ public readonly partial struct LuminJsonElement
     public int GetInt32()
     {
         var doc = Document;
+        if (doc.TryIndexedNumber(Index, out int cached))
+            return cached;
         Row row = doc.At(Index);
         if ((uint)(row.Size - 1) < 10 && !row.Container)
         {
@@ -294,7 +298,14 @@ public readonly partial struct LuminJsonElement
 
     /// <summary>Reads a finite double-precision number.</summary>
     /// <returns>The rounded number.</returns>
-    public double GetDouble() => TryGetDouble(out var value) ? value : Number<double>();
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public double GetDouble()
+    {
+        var doc = Document;
+        if (doc.TryIndexedNumber(Index, out double cached))
+            return cached;
+        return TryReadNumber(doc, Index, out double value) ? value : Number<double>();
+    }
 
     /// <summary>Reads the original decimal token without passing through double precision.</summary>
     /// <returns>The decimal value.</returns>

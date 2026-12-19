@@ -29,6 +29,8 @@ LuminJsonElement saved = document.RootElement.GetPointer("/items/1").Clone();
 
 元素是指向原始输入和索引的值类型视图。调用 `GetArrayLength()` 和 `GetPropertyCount()` 可以直接得到数组长度和属性数目。顺序访问用 `EnumerateArray()` 或 `EnumerateObject()`，两者都提供结构体 `foreach` 枚举器。对象属性提供 `Name`、`NameElement`、`NameEquals` 和 `Value`。
 
+连续两次完整遍历包含 128 到 65,536 个值的扁平数组后，再用 `Get` 或 `TryGet` 把首项读作 `Int32` 或 `Double`（后者仅限 64 位系统），可能触发整数组建索引。每份文档最多保留一张数值索引，且要求所有元素都能转换成所请求的类型。建索引需要额外扫描一遍，每项占 4 或 8 字节，另有 8 字节表头和数组池按档位分配的空间。释放文档时会归还租用的缓冲区。其他类型转换和原文读取仍使用原始输入。
+
 属性名按解码后的文本做区分大小写的序号比较。枚举保留原有顺序和重复键，按名称查找返回最后一个匹配项。键不存在时，`TryGetProperty` 返回 false，输出元素为 `Undefined`。显式 `null` 的种类是 `LuminJsonValueKind.Null`，此时 `GetString()` 返回 null。按错误的种类读取会抛出异常。处理混合数据时可先查看 `ValueKind`。
 
 `GetPointer` 和 `TryGetPointer` 使用普通 JSON Pointer 语法。空路径选中当前值。名称中的 `/` 写成 `~1`，`~` 写成 `~0`。数组下标从零开始，不允许前导零。路径不接受 URI 片段或追加标记。

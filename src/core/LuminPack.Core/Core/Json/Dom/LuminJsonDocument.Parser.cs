@@ -63,7 +63,9 @@ public sealed partial class LuminJsonDocument
     /// <param name="depth">The validated depth outside this value.</param>
     /// <returns>The initialized row count.</returns>
 #if NET8_0_OR_GREATER
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    // Keep the state machine optimized once. Inlining it into each caller
+    // gives the same token loop conflicting profiles and code layouts.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization | MethodImplOptions.NoInlining)]
 #endif
     private static int ParseValue<T>(ReadOnlySpan<T> input, ref Row[] rows, int maxDepth, int depth) where T : unmanaged
     {
@@ -91,12 +93,23 @@ public sealed partial class LuminJsonDocument
                 if (head != '"')
                     InvalidJson(position, "Expected a quoted property name");
                 Unsafe.Add(ref first, used++) = StringRow(input, ref position);
-                if (Head(ref source, input.Length, ref position) != ':')
-                    InvalidJson(position, "Expected ':' after a property name");
-                position++;
-                if (position < input.Length && Unit(ref source, position) == ' ')
+                if (position <= input.Length - 2 && Unit(ref source, position) == ':')
+                {
+                    head = Unit(ref source, ++position);
+                    if (head <= ' ')
+                    {
+                        if (head == ' ')
+                            position++;
+                        head = Head(ref source, input.Length, ref position);
+                    }
+                }
+                else
+                {
+                    if (Head(ref source, input.Length, ref position) != ':')
+                        InvalidJson(position, "Expected ':' after a property name");
                     position++;
-                head = Head(ref source, input.Length, ref position);
+                    head = Head(ref source, input.Length, ref position);
+                }
             }
 
             int start = position;

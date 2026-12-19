@@ -207,6 +207,12 @@ public ref partial struct LuminPackJsonReader
                 }
             }
         }
+        if (typeof(TUnit) == typeof(byte) && BitConverter.IsLittleEndian && token.Length - i >= 4 &&
+            TryReadDigitQuad(ref Unsafe.As<TUnit, byte>(ref Unsafe.Add(ref first, i)), 1, out uint group))
+        {
+            mantissa = group;
+            i += 4;
+        }
 #endif
         while (i < token.Length)
         {
@@ -224,6 +230,14 @@ public ref partial struct LuminPackJsonReader
         int power = 0;
         if (fraction != 0)
         {
+#if NET8_0_OR_GREATER
+            if (typeof(TUnit) == typeof(byte) && BitConverter.IsLittleEndian && token.Length - i >= 4 &&
+                TryReadDigitQuad(ref Unsafe.As<TUnit, byte>(ref Unsafe.Add(ref first, i)), 1, out uint quad))
+            {
+                mantissa = unchecked(mantissa * 10000 + quad);
+                i += 4;
+            }
+#endif
             while (i < token.Length)
             {
                 uint digit = (uint)(LuminJsonDocument.Unit(ref first, i) - '0');

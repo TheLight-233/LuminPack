@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using LuminPack.Code;
 
 namespace LuminPack;
@@ -44,18 +45,22 @@ public readonly partial struct LuminJsonElement
     {
         private readonly LuminJsonDocument _document;
         private readonly int _end;
+        private readonly int _flatStart;
         private int _next;
         private int _current;
 
         /// <summary>Starts immediately after the container header.</summary>
         /// <param name="document">The document owner.</param>
         /// <param name="index">The container row.</param>
-        /// <param name="end">The exclusive subtree end.</param>
-        internal ArrayEnumerator(LuminJsonDocument document, int index, int end)
+        /// <param name="link">The exclusive subtree end and direct count.</param>
+        internal ArrayEnumerator(LuminJsonDocument document, int index, LuminJsonDocument.Row link)
         {
             _document = document;
-            _end = end;
+            _end = link.Offset;
             _next = index + 2;
+            // Zero means nested rows, one means a short flat array.
+            _flatStart = _end - _next != link.Size ? 0 :
+                link.Size < LuminJsonDocument.NumericIndexThreshold ? 1 : _next;
             _current = -1;
         }
 
@@ -77,6 +82,7 @@ public readonly partial struct LuminJsonElement
 
         /// <summary>Advances to the next direct item.</summary>
         /// <returns>Whether a value is available.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool MoveNext()
         {
             if (_document is null)
@@ -84,11 +90,13 @@ public readonly partial struct LuminJsonElement
             var rows = _document.Rows;
             if (_next >= _end)
             {
+                if (_flatStart > 1 && _current >= 0)
+                    _document.ObserveArray(_flatStart);
                 _current = -1;
                 return false;
             }
             _current = _next;
-            _next = LuminJsonDocument.Next(rows, _current);
+            _next = _flatStart != 0 ? _current + 1 : LuminJsonDocument.Next(rows, _current);
             return true;
         }
     }

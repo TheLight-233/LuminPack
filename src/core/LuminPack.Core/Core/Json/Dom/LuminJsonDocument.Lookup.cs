@@ -100,12 +100,16 @@ public sealed partial class LuminJsonDocument
     /// <param name="index">The string row.</param>
     /// <param name="text">The decoded query text.</param>
     /// <returns>Whether the decoded string matches.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool StringEquals<T>(int index, ReadOnlySpan<T> text) where T : unmanaged
     {
-        if (Kind(index) != LuminJsonValueKind.String)
+        ref readonly Row token = ref At(index);
+        // A non-container with a negative size is always an escaped string.
+        if (token.Container || (token.Size >= 0 && (Utf8 ? MemoryMarshal.GetReference(Bytes.Slice(token.Offset, 1))
+                : MemoryMarshal.GetReference(Text.Slice(token.Offset, 1))) != '"'))
             LuminPackExceptionHelper.ThrowInvalidOperationException("Expected a JSON string.");
         return Utf8 == (typeof(T) == typeof(byte))
-            ? Matches(At(index), MemoryMarshal.AsBytes(text))
+            ? Matches(in token, MemoryMarshal.AsBytes(text), text.Length)
             : TranscodeQuery(index, default, text) >= 0;
     }
 
@@ -213,12 +217,19 @@ public sealed partial class LuminJsonDocument
                     return i + 1;
             return -1;
         }
-        for (int i = index + 2; (uint)i < (uint)end;)
+        for (int i = index + 2; (uint)i < (uint)(end - 1);)
         {
-            // Every property has one name followed by at least one value row.
+            // The checked extent contains a name and at least one value row.
             if (Matches(Unsafe.Add(ref first, i), name, units))
                 result = i + 1;
-            i = Next(rows, i + 1);
+            if (Unsafe.Add(ref first, i + 1).Container)
+            {
+                if (i > end - 3)
+                    LuminPackExceptionHelper.ThrowSpanOutOfRange(i + 2);
+                i = Unsafe.Add(ref first, i + 2).Offset;
+            }
+            else
+                i += 2;
         }
         return result;
     }
@@ -264,7 +275,7 @@ public sealed partial class LuminJsonDocument
     {
         // Every escape contracts in its own encoding, including surrogate pairs.
         if (row.Size < 0)
-            return -row.Size - 2 > units && MatchesEscaped(row, name);
+            return units != 0 && -row.Size - 2 > units && MatchesEscaped(row, name);
         if (row.Size - 2 != units)
             return false;
         return Utf8 ? Bytes.Slice(row.Offset + 1, units).SequenceEqual(name)
@@ -279,8 +290,12 @@ public sealed partial class LuminJsonDocument
     {
         int start = row.Offset + 1;
         int length = row.Length - 2;
-        return Utf8 ? LuminPackJsonReader.DocumentTextEquals(Bytes.Slice(start, length), name)
-            : LuminPackJsonReader.DocumentTextEquals(Text.Slice(start, length), MemoryMarshal.Cast<byte, char>(name));
+        if (!Utf8)
+            return LuminPackJsonReader.DocumentTextEquals(Text.Slice(start, length), MemoryMarshal.Cast<byte, char>(name));
+        var body = Bytes.Slice(start, length);
+        byte initial = MemoryMarshal.GetReference(body);
+        return (initial == '\\' || initial == MemoryMarshal.GetReference(name)) &&
+            LuminPackJsonReader.DocumentTextEquals(body, name);
     }
 
     /// <summary>Decodes one string or property name on demand.</summary>
@@ -500,6 +515,8 @@ public sealed partial class LuminJsonDocument
     {
         if (Pooled && _firstTable is { } first)
         {
+            if (LuminPackMarshal.GetNotNullArrayReference(first) < 0)
+                first.AsSpan().Clear();
             ArrayPool<int>.Shared.Return(first);
             if (_otherTables is not null)
                 foreach (var pair in _otherTables)
