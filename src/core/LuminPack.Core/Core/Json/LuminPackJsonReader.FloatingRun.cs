@@ -34,7 +34,85 @@ public ref partial struct LuminPackJsonReader
         return TryReadFreshNumbers<TOptions, T>(strict, out values);
     }
 
+    /// <summary>Reads complete adjacent floating-point arrays into private staging slots.</summary>
+    /// <typeparam name="TOptions">The compiled document profile.</typeparam>
+    /// <typeparam name="TRow">An array of built-in Single or Double values.</typeparam>
+    /// <param name="rows">Unused slots in the outer array's lease.</param>
+    /// <returns>The number of complete rows, or zero with the reader unchanged.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public int ReadFreshFloatingPointRows<TOptions, TRow>(scoped Span<TRow> rows)
+        where TOptions : struct, ILuminPackOptions
+    {
+        if (rows.IsEmpty || IntPtr.Size != 8 || !BitConverter.IsLittleEndian ||
+            !IsBuiltInStrictJson<TOptions>() || default(TOptions).JsonByteCount(1) != 1 ||
+            CurrentTokenType != JsonTokenType.ArrayStart || Depth < 2 ||
+            GrammarState != JsonStateValueOrEnd || IsCurrentContainerObject() || !HasArrayCapacityInput<TOptions>(1))
+            return 0;
+        ref TRow first = ref MemoryMarshal.GetReference(rows);
+        if (typeof(TRow) == typeof(double[]))
+            return ReadFloatingRows<TOptions, double>(ref Unsafe.As<TRow, double[]>(ref first), rows.Length);
+        if (typeof(TRow) == typeof(float[]))
+            return ReadFloatingRows<TOptions, float>(ref Unsafe.As<TRow, float[]>(ref first), rows.Length);
+        return 0;
+    }
+
+    /// <summary>Advances through checked sibling arrays, committing only through the last complete one.</summary>
+    /// <typeparam name="TOptions">The built-in strict UTF-8 profile.</typeparam>
+    /// <typeparam name="T">The proven element type.</typeparam>
+    /// <param name="first">First writable slot in private storage.</param>
+    /// <param name="capacity">Number of slots remaining in that storage.</param>
+    /// <returns>Number of fully initialized slots.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int ReadFloatingRows<TOptions, T>(scoped ref T[] first, int capacity)
+        where TOptions : struct, ILuminPackOptions
+    {
+        // Siblings have the same parent, depth and array mark as the selected row.
+        var parent = this;
+        parent.Depth--;
+        if (parent.IsCurrentContainerObject())
+            return 0;
+        int depth = Depth;
+        int count = 0;
+        int end = Position;
+        int position = end;
+        ref byte input = ref MemoryMarshal.GetReference(Buffer);
+        Unsafe.SkipInit(out FloatingPrefix<T> local);
+        do
+        {
+            int width = 0;
+            do
+            {
+                if (width == LocalFloatingCapacity || position == Buffer.Length ||
+                    !TryReadCompactDecimal(ref Unsafe.Add(ref input, position), Buffer.Length - position, true, out T value, out int length))
+                    goto Done;
+                local[width++] = value;
+                position += length;
+            } while (Unsafe.Add(ref input, position++) == ',');
+            Unsafe.Add(ref first, count++) = CopyFloatingPrefix(ref local, width);
+            end = position;
+            depth--;
+            if (count == capacity || Buffer.Length - position < 2 + CompactDecimalWindow ||
+                Unsafe.ReadUnaligned<ushort>(ref Unsafe.Add(ref input, position)) != 0x5b2c)
+                break;
+
+            // A comma followed by '[' starts a sibling. Check depth immediately after
+            // consuming the opener. A failed sibling leaves the separator for Read.
+            position += 2;
+            default(TOptions).CheckJsonDepth(++depth);
+        } while (true);
+    Done:
+        if (count != 0)
+        {
+            Position = end;
+            Depth--;
+            GrammarState = JsonStateAfterValue;
+            CompleteValue();
+        }
+        return count;
+    }
+
     private const int LocalFloatingCapacity = 32;
+    private const int CompactDecimalWindow = 22;
 
     /// <summary>The first few values of a private, uncommitted run.</summary>
     /// <typeparam name="T">Single or Double.</typeparam>
@@ -72,14 +150,7 @@ public ref partial struct LuminPackJsonReader
             local[count++] = item;
             if (Unsafe.Add(ref input, position++) == ']')
             {
-                values = count switch
-                {
-                    1 => new T[] { local[0] },
-                    2 => new T[] { local[0], local[1] },
-                    3 => new T[] { local[0], local[1], local[2] },
-                    4 => new T[] { local[0], local[1], local[2], local[3] },
-                    _ => ((ReadOnlySpan<T>)local).Slice(0, count).ToArray()
-                };
+                values = CopyFloatingPrefix(ref local, count);
                 goto Complete;
             }
         } while (count < LocalFloatingCapacity);
@@ -95,6 +166,22 @@ public ref partial struct LuminPackJsonReader
             GrammarState = JsonStateAfterValue;
         return true;
     }
+
+    /// <summary>Copies an initialized prefix of a checked row into its final array.</summary>
+    /// <typeparam name="T">Single or Double.</typeparam>
+    /// <param name="local">The private prefix storage.</param>
+    /// <param name="count">The verified number of initialized elements.</param>
+    /// <returns>A distinct exact-size array.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static T[] CopyFloatingPrefix<T>(ref FloatingPrefix<T> local, int count) =>
+        count switch
+        {
+            1 => new T[] { local[0] },
+            2 => new T[] { local[0], local[1] },
+            3 => new T[] { local[0], local[1], local[2] },
+            4 => new T[] { local[0], local[1], local[2], local[3] },
+            _ => ((ReadOnlySpan<T>)local).Slice(0, count).ToArray()
+        };
 
     /// <summary>Continues a larger array at the first unread value on a private cursor.</summary>
     /// <typeparam name="TOptions">The built-in UTF-8 profile.</typeparam>
@@ -254,7 +341,7 @@ public ref partial struct LuminPackJsonReader
         length = 0;
         // Like yyjson's read_num, stop the hot path at 19 digits. The widest probe includes
         // a sign, 19 digits, a decimal point and a separator. Exponents have separate bounds.
-        if (remaining < 22)
+        if (remaining < CompactDecimalWindow)
             return false;
         bool negative = first == '-';
         int start = negative ? 1 : 0;

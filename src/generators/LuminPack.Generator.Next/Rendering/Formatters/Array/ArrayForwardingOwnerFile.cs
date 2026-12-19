@@ -180,6 +180,19 @@ internal static class ArrayForwardingOwnerFile
                     w.Line("capacity = newBuffer.Length;");
                     w.Close();
                     w.Blank();
+                    if (set.FindFormatter(collection)?.Supports("ReadJsonFloatingPointRows") == true &&
+                        GenericFormatterReuse.Real(itemType) is "double[]" or "float[]" &&
+                        set.FindFormatter(GenericFormatterReuse.Real(itemType)) is
+                        { Definition: FormatterDefinitions.Array, Rank: 1, Arguments.Length: 1 } row &&
+                        row.Arguments[0] is { Definition: FormatterDefinitions.Scalar, Underlying: null })
+                    {
+                        w.Line("int taken = reader.ReadFreshFloatingPointRows<TLuminProfile, " + itemType + ">(new global::System.Span<" + itemType + ">(buffer, count, capacity - count));");
+                        w.Line("if (taken != 0)");
+                        w.Open();
+                        w.Line("count += taken;");
+                        w.Line("continue;");
+                        w.Close();
+                    }
                     w.Line(itemType + " item = default !;");
                     w.Line(elementOwner + ".Read<TLuminProfile>(ref reader, ref item);");
                     w.Line(memory + ".Add(ref " + marshal + ".GetNotNullArrayReference(buffer), (nint)(uint)count++) = item;");

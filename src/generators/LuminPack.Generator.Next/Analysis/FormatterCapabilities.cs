@@ -20,6 +20,10 @@ internal static class FormatterCapabilities
         if (type is IArrayTypeSymbol array)
         {
             ContiguousCapabilities(compilation, array.ElementType, result);
+            if (modern && !unity && array.IsSZArray && array.ElementType is IArrayTypeSymbol { IsSZArray: true } row &&
+                row.ElementType.SpecialType is SpecialType.System_Single or SpecialType.System_Double &&
+                FormatterRuntimeTraits.HasJsonFloatingPointRows(compilation))
+                result.Add("ReadJsonFloatingPointRows");
             if (modern && !unity && array.IsSZArray && array.ElementType.SpecialType == SpecialType.System_String)
             {
                 var span = compilation.GetTypeByMetadataName("System.Span`1")?.Construct(array.ElementType);

@@ -564,6 +564,24 @@ internal static class FormatterRuntimeTraits
             method.Parameters[0].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, destination)) == true;
     }
 
+    /// <summary>Checks the floating-point row reader and its generic staging span.</summary>
+    /// <param name="compilation">The consuming compilation.</param>
+    /// <returns>Whether consecutive rows can use the referenced reader.</returns>
+    internal static bool HasJsonFloatingPointRows(Compilation compilation)
+    {
+        var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
+        var span = compilation.GetTypeByMetadataName("System.Span`1");
+        return options != null && span != null && reader?.GetMembers("ReadFreshFloatingPointRows").OfType<IMethodSymbol>().Any(method =>
+            method is { IsStatic: false, Arity: 2, DeclaredAccessibility: Accessibility.Public, RefKind: RefKind.None,
+                ReturnType.SpecialType: SpecialType.System_Int32, Parameters.Length: 1 } &&
+            method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
+            SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&
+            method.TypeParameters[1] is { HasValueTypeConstraint: false, HasReferenceTypeConstraint: false, HasConstructorConstraint: false, ConstraintTypes.Length: 0 } &&
+            method.Parameters[0].RefKind == RefKind.None &&
+            SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, span.Construct(method.TypeParameters[1]))) == true;
+    }
+
     /// <summary>Checks the full reader contract for a leased or owned primitive array.</summary>
     /// <param name="compilation">The consumer metadata.</param>
     /// <param name="operation">The exact name of the requested reader.</param>
