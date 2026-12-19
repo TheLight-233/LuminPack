@@ -19,6 +19,17 @@ public static class LuminPackKnownFormatters
     public static LuminPackFormatterTable Register<TOptions>() where TOptions : struct, ILuminPackOptions
         => Cache<TOptions>.Table;
 
+    /// <summary>Supplies native binary delegates to assemblies that explicitly opt into native timestamp storage.</summary>
+    /// <typeparam name="TOptions">The JSON profile retained by the native entry.</typeparam>
+    /// <returns>A local override that leaves the shared table unchanged.</returns>
+    public static LuminPackFormatter NativeTimestamp<TOptions>() where TOptions : struct, ILuminPackOptions
+    {
+        Register<TOptions>().TryGetValue(LuminPackMarshal.GetMethodTable(typeof(DateTimeOffset)), out var formatter);
+        formatter.WriteValue = BinaryValue<DateTimeOffset>.Write;
+        formatter.ReadValue = BinaryValue<DateTimeOffset>.Read;
+        return formatter;
+    }
+
     /// <summary>Publishes the complete built-in table once per profile.</summary>
     /// <typeparam name="TOptions">The profile used by the built-in operations.</typeparam>
     private static class Cache<TOptions> where TOptions : struct, ILuminPackOptions
@@ -87,7 +98,7 @@ public static class LuminPackKnownFormatters
             RegisterValue<DateTime>(table,
                 static (ref LuminPackJsonWriter writer, in DateTime value) => writer.Write<TOptions>(value),
                 static (ref LuminPackJsonReader reader, ref DateTime value) => value = reader.ReadQuotedScalar<DateTime, TOptions>());
-            RegisterValue<DateTimeOffset>(table,
+            table.RegisterGenerated<DateTimeOffset>(LuminPackDateTimeOffset.Write, LuminPackDateTimeOffset.Read,
                 static (ref LuminPackJsonWriter writer, in DateTimeOffset value) => writer.Write<TOptions>(value),
                 static (ref LuminPackJsonReader reader, ref DateTimeOffset value) => value = reader.ReadQuotedScalar<DateTimeOffset, TOptions>());
             RegisterValue<TimeSpan>(table,
@@ -118,7 +129,7 @@ public static class LuminPackKnownFormatters
             RegisterValue<DateTime>(table,
                 static (ref LuminPackJsonWriter writer, in DateTime value) => writer.Write<TOptions>(value),
                 static (ref LuminPackJsonReader reader, ref DateTime value) => value = reader.ReadCommonQuotedScalar<DateTime, TOptions>());
-            RegisterValue<DateTimeOffset>(table,
+            table.RegisterGenerated<DateTimeOffset>(LuminPackDateTimeOffset.Write, LuminPackDateTimeOffset.Read,
                 static (ref LuminPackJsonWriter writer, in DateTimeOffset value) => writer.Write<TOptions>(value),
                 static (ref LuminPackJsonReader reader, ref DateTimeOffset value) => value = reader.ReadCommonQuotedScalar<DateTimeOffset, TOptions>());
             RegisterValue<TimeSpan>(table,

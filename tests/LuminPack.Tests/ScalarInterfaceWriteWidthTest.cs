@@ -496,7 +496,7 @@ public sealed class ScalarInterfaceWriteWidthTest
             static (ISet<System.Text.Rune> value) => LuminPackSerializer.Serialize<ISet<System.Text.Rune>, TProfile>(in value),
             static (IReadOnlySet<System.Text.Rune> value) => LuminPackSerializer.Serialize<IReadOnlySet<System.Text.Rune>, TProfile>(in value));
 
-    /// <summary>Preserves native DateTimeOffset collection bytes in every existing binary profile.</summary>
+    /// <summary>Checks portable DateTimeOffset collection bytes in every existing binary profile.</summary>
     [Fact]
     public void DateTimeOffsetProfilesKeepTheirBytes()
     {
@@ -630,12 +630,17 @@ public sealed class ScalarInterfaceWriteWidthTest
         }
     }
 
-    /// <summary>Checks the existing count header followed by the original scalar storage without reinterpretation.</summary>
+    /// <summary>Checks the count header and the exact scalar representation in enumeration order.</summary>
     /// <typeparam name="T">The unmanaged element type.</typeparam>
     /// <param name="actual">The complete written record.</param>
     /// <param name="values">The collection's original enumeration order.</param>
     private static void AssertWire<T>(byte[] actual, T[] values) where T : unmanaged
     {
+        if (values is DateTimeOffset[] timestamps)
+        {
+            Assert.Equal(DateTimeOffsetWireTest.CollectionBytes(timestamps), actual);
+            return;
+        }
         var expected = new byte[4 + checked(values.Length * Unsafe.SizeOf<T>())];
         BinaryPrimitives.WriteInt32LittleEndian(expected, values.Length);
         MemoryMarshal.AsBytes(values.AsSpan()).CopyTo(expected.AsSpan(4));

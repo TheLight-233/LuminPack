@@ -272,6 +272,7 @@ internal static partial class WireFixtures
         WriteStackFixtures(directory);
         WriteVersionFixtures(directory);
         WriteRecursivePackedFixture(directory);
+        File.WriteAllBytes(Path.Combine(directory, "date-time-offset.bin"), LuminPackSerializer.Serialize(Timestamps()));
 #endif
         Put(directory, "queue", CreateQueue());
         Put(directory, "stack", CreateStack());
@@ -284,6 +285,16 @@ internal static partial class WireFixtures
         Put(directory, "time-zone-custom", CreateCustomZone(), Utf16Length);
 #endif
     }
+
+#if LUMINPACK_NEXT_WIRE
+    /// <summary>Includes offsets of both signs and nonzero subsecond ticks.</summary>
+    /// <returns>The values encoded in the portable timestamp fixture.</returns>
+    private static DateTimeOffset[] Timestamps() =>
+    [
+        new DateTimeOffset(2026, 1, 1, 12, 34, 56, TimeSpan.FromMinutes(-210)).AddTicks(1234567),
+        new DateTimeOffset(2026, 1, 1, 12, 34, 56, TimeSpan.FromHours(8)).AddTicks(1234567)
+    ];
+#endif
 
     /// <summary>Verifies verify.</summary>
     /// <param name="directory">The directory used by this operation.</param>
@@ -304,6 +315,9 @@ internal static partial class WireFixtures
             File.ReadAllBytes(Path.Combine(directory, "union-hash.json"))) is Selected { Value: 123 }, "union-hash.json");
         VerifyVersionFixtures(directory);
         VerifyRecursivePackedFixture(directory);
+        var timestamps = LuminPackSerializer.Deserialize<DateTimeOffset[]>(File.ReadAllBytes(Path.Combine(directory, "date-time-offset.bin")));
+        Check(timestamps.Length == Timestamps().Length && timestamps.Zip(Timestamps()).All(pair => pair.First.EqualsExact(pair.Second)),
+            "timestamp UTC ticks and offsets");
         VerifyTaggedAutomaticFixtures(directory);
 #endif
         VerifyWrittenBytes(directory);

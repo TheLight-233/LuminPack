@@ -71,9 +71,15 @@ internal static class DefaultFormatterOwnerFile
     {
         return SpecialOwnerFile.Render(set, operations, ReadableTypeName.Of(GeneratedNames.PayloadKey(model.Type)), model.Type, false, (w, _) =>
         {
+            if (model.Layout != null)
+            {
+                w.Line("global::LuminPack.Code.LuminPackDateTimeOffset.Write(ref writer, in value);");
+                return;
+            }
             w.Line("writer.EnsureAdditionalCapacity(global::System.Runtime.CompilerServices.Unsafe.SizeOf<" + model.Type + ">());");
             w.Line("writer.Write(in value);");
-        }, (w, _) => w.Line("reader.Read(ref value);"), (w, _) => FrameworkScalarBody.Emit(w, model, true),
+        }, (w, _) => w.Line(model.Layout != null ? "global::LuminPack.Code.LuminPackDateTimeOffset.Read(ref reader, ref value);" :
+            "reader.Read(ref value);"), (w, _) => FrameworkScalarBody.Emit(w, model, true),
             (w, _) => FrameworkScalarBody.Emit(w, model, false, set.Options?.QuotedScalarReader ?? QuotedScalarSupport.None), w =>
         {
             if (model.Type == "global::System.DateOnly" && model.FormattedJson && (operations & GeneratedOperations.JsonRead) != 0)

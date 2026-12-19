@@ -559,7 +559,7 @@ internal static class GenericFormatterReuse
                     if (placeholders[index].Layout != null)
                     {
                         context.Laid[family.Parameters[index]] = placeholders[index];
-                        if (plan.Closed.Arguments[index].Definition is GenericIdentity.ValueTuple or FormatterDefinitions.PayloadReference)
+                        if (plan.Closed.Arguments[index].Definition is GenericIdentity.ValueTuple or FormatterDefinitions.PayloadReference or FormatterDefinitions.FrameworkScalar)
                             context.PackedWidth.Add(family.Parameters[index]);
                     }
                 }

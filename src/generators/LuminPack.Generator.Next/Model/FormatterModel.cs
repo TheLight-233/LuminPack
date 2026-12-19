@@ -127,6 +127,11 @@ internal sealed class FormatterModel : IEquatable<FormatterModel>
 /// <summary>A recursive ABI storage description used by packed and tagged formatter operations.</summary>
 internal sealed class FormatterStorageModel : IEquatable<FormatterStorageModel>
 {
+    internal const string Timestamp = "global::System.DateTimeOffset";
+    internal const int TimestampWidth = 10;
+    /// <summary>Whether any leaf needs semantic conversion instead of a byte permutation.</summary>
+    internal bool ContainsTimestamp => Type == Timestamp || Fields.Any(field => field.Storage.ContainsTimestamp);
+
     /// <summary>The CLR storage type.</summary>
     internal readonly string Type;
     /// <summary>The ABI-preserving layout attribute of the storage mirror.</summary>

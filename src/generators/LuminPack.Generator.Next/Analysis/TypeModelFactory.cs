@@ -171,6 +171,30 @@ internal static partial class TypeModelFactory
     /// <returns>The value-equal assembly policy.</returns>
     internal static WirePolicy AssemblyPolicy(Compilation compilation) => Session.Apply(WirePolicy.Default, compilation.Assembly);
 
+    /// <summary>Resolves the framework timestamp layout for typed registrations, including generic-only callers.</summary>
+    /// <param name="compilation">The consuming compilation.</param>
+    /// <returns>Whether the consuming assembly explicitly requests the native representation.</returns>
+    internal static bool NativeTimestamp(Compilation compilation)
+    {
+        bool native = false;
+        foreach (var attribute in compilation.Assembly.GetAttributes())
+        {
+            if (attribute.AttributeClass?.ToDisplayString() != OptionAttribute)
+                continue;
+            foreach (var argument in attribute.NamedArguments)
+            {
+                if (argument.Key != "StructLayout" || argument.Value.Value == null)
+                    continue;
+                bool selected = Convert.ToInt32(argument.Value.Value, CultureInfo.InvariantCulture) == 2;
+                if (IsUntargetedOption(attribute))
+                    native = selected;
+                else if (AssemblyTarget(attribute)?.ToDisplayString() == "System.DateTimeOffset")
+                    return selected;
+            }
+        }
+        return native;
+    }
+
     /// <summary>Holds the per-compilation analysis state: the consumer compilation, its project facts and the completed models.</summary>
     private sealed partial class Session
     {
@@ -712,7 +736,7 @@ internal static partial class TypeModelFactory
             if (Scalar(type) is { } scalar)
                 return new ScalarMember(name, storage, policy, scalar.Keyword, scalar.Size, raw: false, builtin: false,
                     isVolatile: member.Volatile);
-            if (Builtin(type) is { } builtin)
+            if (Builtin(type) is { } builtin && (builtin != FormatterStorageModel.Timestamp || Options.NativeTimestamp))
                 return new ScalarMember(name, storage, policy, builtin, 0, raw: true, builtin: true,
                     isVolatile: member.Volatile);
             if (type.SpecialType == SpecialType.System_String)
@@ -1126,6 +1150,8 @@ internal static partial class TypeModelFactory
         {
             if (element is ITypeParameterSymbol || element.IsRefLikeType || !element.IsUnmanagedType)
                 return false;
+            if (!Options.NativeTimestamp && Builtin(element) == FormatterStorageModel.Timestamp)
+                return false;
             if (element is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T })
                 return false;
             if (element is not INamedTypeSymbol named)
@@ -1174,11 +1200,12 @@ internal static partial class TypeModelFactory
         /// <summary>Whether a raw element is an enum or a framework built-in, whose shared scalar owner the element JSON calls.</summary>
         /// <param name="element">The raw element type.</param>
         /// <returns>The scalar owner identity, or null when no shared scalar owner serves the element.</returns>
-        private static string? ScalarFormatter(ITypeSymbol element)
+        private string? ScalarFormatter(ITypeSymbol element)
         {
             if (element is INamedTypeSymbol { TypeKind: TypeKind.Enum, EnumUnderlyingType: { } underlying } enumType && Scalar(underlying) is { } keyword)
                 return enumType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + "=" + keyword.Keyword;
-            return Builtin(element);
+            string? builtin = Builtin(element);
+            return !Options.NativeTimestamp && builtin == FormatterStorageModel.Timestamp ? null : builtin;
         }
 
         /// <summary>Whether a generic declaration still dispatches its unmanaged storage through a closed formatter.</summary>
@@ -1721,6 +1748,8 @@ internal static partial class TypeModelFactory
                 return true;
             if (type is not INamedTypeSymbol named)
                 return true;
+            if (!Options.NativeTimestamp && Builtin(named) == FormatterStorageModel.Timestamp)
+                return false;
             if (named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T || SelectedGeneration(named) != PayloadGeneration.Default ||
                 HasAttribute(named, UnionAttribute) || HasAttribute(named, "System.Runtime.CompilerServices.UnionAttribute"))
                 return false;
@@ -1989,7 +2018,7 @@ internal static partial class TypeModelFactory
             {
                 if (SelectedGeneration(symbol) != PayloadGeneration.Default)
                     return null;
-                plan = AnalyzePortable(symbol, strict: true);
+                plan = AnalyzePortable(symbol, strict: true, packed: true);
                 if (plan?.HasPadding != true)
                     return null;
             }
@@ -2095,6 +2124,8 @@ internal static partial class TypeModelFactory
             {
                 foreach (ITypeSymbol field in fields)
                 {
+                    if (!Options.NativeTimestamp && Builtin(field) == FormatterStorageModel.Timestamp)
+                        return true;
                     if (field is not INamedTypeSymbol child || !CanInheritPackedStorage(child))
                         continue;
                     int? declaration = DeclaredStructLayout(child);
@@ -2416,8 +2447,9 @@ internal static partial class TypeModelFactory
         /// <summary>Builds recursive widths and layout proofs for both architectures.</summary>
         /// <param name="type">The finite unmanaged storage type.</param>
         /// <param name="strict">Whether reference-assembly structs must be modeled from known shapes instead of placeholder fields.</param>
+        /// <param name="packed">Whether semantic leaves can be converted without building a native byte permutation.</param>
         /// <returns>The storage plan, or null for storage without an architecture-independent scalar representation.</returns>
-        private PortablePlan? AnalyzePortable(ITypeSymbol type, bool strict)
+        private PortablePlan? AnalyzePortable(ITypeSymbol type, bool strict, bool packed = false)
         {
             int scalar = PortableScalarSize(type);
             if (scalar != 0)
@@ -2425,6 +2457,14 @@ internal static partial class TypeModelFactory
                 {
                     Type = type, WireSize = scalar, Size32 = scalar, Size64 = scalar,
                     Alignment32 = Math.Min(scalar, 4), Alignment64 = Math.Min(scalar, 8)
+                };
+            // The nominal sizes only let the enclosing plan measure padding. No ABI model or copy proof
+            // may be built from the private timestamp fields.
+            if (Builtin(type) == FormatterStorageModel.Timestamp)
+                return !packed ? null : new PortablePlan
+                {
+                    Type = type, WireSize = FormatterStorageModel.TimestampWidth, HasPadding = true,
+                    Size32 = 12, Size64 = 16, Alignment32 = 4, Alignment64 = 8
                 };
             if (type is INamedTypeSymbol { TypeKind: TypeKind.Struct } opaqueNamed && Opaque(opaqueNamed) is { } opaque)
                 return new PortablePlan
@@ -2445,7 +2485,7 @@ internal static partial class TypeModelFactory
             var children = new PortablePlan[fields.Length];
             for (int index = 0; index < fields.Length; index++)
             {
-                var child = AnalyzePortable(fields[index].Type, strict);
+                var child = AnalyzePortable(fields[index].Type, strict, packed);
                 if (child == null)
                     return null;
                 children[index] = child;
@@ -3686,8 +3726,8 @@ internal static partial class TypeModelFactory
                 return 8;
             if (Builtin(type) == "global::System.Guid")
                 return 16;
-            if (Builtin(type) == "global::System.DateTimeOffset")
-                return null;
+            if (Builtin(type) == FormatterStorageModel.Timestamp)
+                return Options.NativeTimestamp ? null : FormatterStorageModel.TimestampWidth;
             if (FormatterStorage(named) is { } layout)
                 return layout.WireSize;
             var plan = AnalyzePortable(named, strict: true);

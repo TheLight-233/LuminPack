@@ -135,6 +135,7 @@ internal static partial class SerializerFrameworkEntryRegression
         var compatibility = compilation.WithReferences(references.Where(reference => !ReferenceEquals(reference, original))
             .Append(MetadataReference.CreateFromFile(portable)));
         VerifyQuotedScalarCapability(compilation, compatibility, parse);
+        VerifyTimestampLayout(compilation, parse);
         foreach (var target in new[] { compatibility, compilation })
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(target, out var output, out var diagnostics);
@@ -144,6 +145,46 @@ internal static partial class SerializerFrameworkEntryRegression
             using var image = new MemoryStream();
             var result = output.Emit(image);
             Require(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Where(item => item.Severity == DiagnosticSeverity.Error)));
+        }
+    }
+
+    /// <summary>Checks direct and generic timestamp calls after switching the assembly layout in a retained driver.</summary>
+    /// <param name="compilation">The consumer with modern framework references.</param>
+    /// <param name="parse">The caller's compiler feature set.</param>
+    private static void VerifyTimestampLayout(CSharpCompilation compilation, CSharpParseOptions parse)
+    {
+        const string source = """
+            using System;
+            using System.Runtime.CompilerServices;
+            using LuminPack;
+            using LuminPack.Attribute;
+            [assembly: LuminPackOption(StructLayout = LuminPackStructLayout.LAYOUT)]
+            public static class FrameworkEntry
+            {
+                private static byte[] Write<T>(T value) => LuminPackSerializer.Serialize(value);
+                private static T Read<T>(byte[] bytes) => LuminPackSerializer.Deserialize<T>(bytes);
+                public static void Check()
+                {
+                    var value = new DateTimeOffset(2026, 1, 1, 12, 34, 56, TimeSpan.FromMinutes(-210));
+                    int width = LuminPackStructLayout.LAYOUT == LuminPackStructLayout.Native ? Unsafe.SizeOf<DateTimeOffset>() : 10;
+                    var direct = LuminPackSerializer.Serialize(value);
+                    var registered = Write(value);
+                    if (direct.Length != width || !direct.AsSpan().SequenceEqual(registered) ||
+                        !value.EqualsExact(Read<DateTimeOffset>(registered)) ||
+                        LuminPackSerializer.Serialize(new[] { value }).Length != 4 + width)
+                        throw new Exception("Inconsistent timestamp layout.");
+                }
+            }
+            """;
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator().AsSourceGenerator()], parseOptions: parse);
+        foreach (string layout in new[] { "Tagged", "Native", "Packed", "Tagged" })
+        {
+            var tree = CSharpSyntaxTree.ParseText(source.Replace("LAYOUT", layout), parse, "Timestamp.cs");
+            var target = compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(tree);
+            driver = driver.RunGeneratorsAndUpdateCompilation(target, out var output, out var diagnostics);
+            Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
+            Execute(output);
         }
     }
 
@@ -201,6 +242,8 @@ internal static partial class SerializerFrameworkEntryRegression
     private static void CheckQuotedScalarReaders(GeneratorDriver driver, bool modern)
     {
         string text = string.Join("\n", Trees(driver));
+        if (text.Contains("using Bcl = global::System;", StringComparison.Ordinal))
+            text = text.Replace("Bcl.", "global::System.", StringComparison.Ordinal);
         string method = modern ? "ReadQuotedScalar" : "ReadCommonQuotedScalar";
         foreach (string type in new[] { "Guid", "DateTime", "DateTimeOffset", "TimeSpan" })
             Require(text.Contains($"reader.{method}<global::System.{type}, TLuminProfile>()", StringComparison.Ordinal),

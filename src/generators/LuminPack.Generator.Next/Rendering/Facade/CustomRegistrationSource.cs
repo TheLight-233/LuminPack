@@ -33,13 +33,14 @@ internal static class CustomRegistrationSource
     /// <param name="openUnionTags">The open Union definitions and the numeric tags reserved by their generated cases.</param>
     /// <param name="known">Whether the referenced Core supplies the built-in registration table.</param>
     /// <param name="checkedKnown">The built-in types whose local read delegate carries the assembly's input policy.</param>
+    /// <param name="nativeTimestamp">Whether to use native timestamp delegates in this assembly.</param>
     /// <param name="shareStructPayloads">Whether multiple closed struct payloads can share their table insertion.</param>
     /// <returns>The generated registry source.</returns>
     internal static string Render(IReadOnlyList<string> custom,
         IEnumerable<(string Type, string BinarySuffix, string JsonSuffix, string Arguments, GeneratedOperations Operations, bool CheckedFrameworkRead, bool StructPayload)> generated,
         string profile, string jsonReadProfile, string assemblyName, bool known,
         IReadOnlyList<(string Definition, string Tags)>? openUnionTags = null,
-        IEnumerable<(string Type, string Readable)>? checkedKnown = null, bool shareStructPayloads = false)
+        IEnumerable<(string Type, string Readable)>? checkedKnown = null, bool shareStructPayloads = false, bool nativeTimestamp = false)
     {
         string assembly = Sanitize(assemblyName);
         string? registryNamespace = assembly == "Unknown" ? null : "LuminPackRegisters." + assembly;
@@ -170,6 +171,11 @@ internal static class CustomRegistrationSource
                 file.Append(end).Append('\n');
             }
         }
+        if (known && nativeTimestamp)
+            file.Append("""
+                        var timestampKey = global::LuminPack.Code.LuminPackMarshal.GetMethodTable(typeof(global::System.DateTimeOffset));
+                        table.TryAdd(timestampKey, global::LuminPack.Code.LuminPackKnownFormatters.NativeTimestamp<TJsonReadOptions>());
+                """).Append('\n');
         bool emitKnownReadRegistration = false;
         if (checkedKnown != null)
             foreach (var (type, readable) in checkedKnown)

@@ -104,7 +104,7 @@ internal static partial class TypeModelFactory
 
             if ((block || slot && formatter.NativeNullableElement) && formatter.NullableStorage is { } nullable)
                 return Layout(nullable, formatter.NullableEncoding == 1 ? ComparisonStorage.Tagged : ComparisonStorage.Native);
-            if (formatter.Layout is { } portable && (block || formatter.Definition == GenericIdentity.ValueTuple ||
+            if (formatter.Layout is { } portable && (block || formatter.Definition is GenericIdentity.ValueTuple or FormatterDefinitions.FrameworkScalar ||
                 formatter.Payload is StructModel { Storage: StructStorage.PortableUnmanaged }))
                 return Layout(portable, block && portable.Tagged ? ComparisonStorage.Tagged : ComparisonStorage.Packed);
             if (block ? formatter.RawCollection : formatter.Raw && formatter.RawStorage)

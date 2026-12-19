@@ -184,6 +184,7 @@ public partial struct Packet
 
 - A struct's own setting overrides its assembly's. Referenced assemblies keep their own declarations.
 - Packed storage propagates through enclosing structures, including framework pairs and value tuples. A struct explicitly declared `Native` keeps its native storage and stops this propagation from its fields.
+- Under `Tagged` and `Packed`, `DateTimeOffset` uses [UTC ticks and offset minutes](formats.md#unmanaged-values). This packed representation propagates through enclosing unmanaged storage. Use `Native` only when both runtimes have the same field order, field widths and stride.
 - In Next, values that cannot carry a type-level `LuminPackOption` and have no LuminPack contract of their own use the consuming project's assembly option. This includes framework scalars, enums and value tuples in collections. The default is `Tagged`.
 - On supported .NET 8+ targets, collections of eligible `Nullable<T>` use the underlying type's layout. `Native` stores the complete nullable stride, including padding. A contiguous `Tagged` payload writes one tag when a nonempty block has multiple models. Element-wise collections use headerless native records for proven single-layout scalars and the element's nullable formatter for other `Tagged` payloads. `Packed` uses the nullable marker and the packed payload of each present element.
 - Older targets and unsupported nullable layouts use the element's nullable formatter. Both ends must select the same collection encoding.

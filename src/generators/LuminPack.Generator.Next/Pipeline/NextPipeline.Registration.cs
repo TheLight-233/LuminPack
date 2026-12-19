@@ -92,7 +92,7 @@ internal static partial class NextPipeline
         sources.Add(new GeneratedSource("LuminPackGen.CustomFormatterRegistry.g.cs",
             CustomRegistrationSource.Render(custom, generated.Values, ProfileNames.Type(policy.Strings), ProfileNames.Type(policy.JsonInput),
                 options.AssemblyName, options.KnownFormatters, openUnionTags, CheckedKnownFrameworkReads(),
-                shareStructPayloads: structPayloads > 1), GenerationKind.Formatter));
+                shareStructPayloads: structPayloads > 1, nativeTimestamp: options.NativeTimestamp), GenerationKind.Formatter));
 
         IEnumerable<(string Type, string Readable)> CheckedKnownFrameworkReads()
         {

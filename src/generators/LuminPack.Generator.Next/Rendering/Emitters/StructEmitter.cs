@@ -252,7 +252,9 @@ internal static class StructEmitter
                     field = snapshot;
                 }
                 string address = w.A("Unsafe") + ".Add(ref portableWire, " + offset.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")";
-                w.Line(write ? transfer(address, field) : field + " = " + (leaf.Scalar == "bool"
+                w.Line(leaf.Scalar == Model.FormatterStorageModel.Timestamp
+                    ? Formatters.FormatterStorageEmitter.TimestampTransfer(address, field, write)
+                    : write ? transfer(address, field) : field + " = " + (leaf.Scalar == "bool"
                     ? w.A("LuminPackInputPolicy") + ".ReadBoolean(ref " + address + ");"
                     : w.A("LuminPackReader") + ".Read<" + leaf.Scalar + ">(ref " + address + ");"));
                 offset += leaf.Size;

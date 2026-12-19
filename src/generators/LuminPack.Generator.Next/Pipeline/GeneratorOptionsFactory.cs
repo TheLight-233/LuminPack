@@ -106,6 +106,7 @@ internal static class GeneratorOptionsFactory
             concurrentDictionaryRefillCleanup: FormatterConcurrentTraits.HasConcurrentDictionaryRefillCleanup(compilation),
             concurrentStackSeed: FormatterConcurrentTraits.HasConcurrentStackSeed(compilation),
             binaryStringPairReader: net8 && !unity && HasBinaryStringPairReader(compilation),
+            nativeTimestamp: TypeModelFactory.NativeTimestamp(compilation),
             framedGroupings: AssemblySwitch(compilation, "FramedGroupings"), checkCultureInfo: HasCheckedCultureResolver(compilation),
             requireCompleteBinaryInput: AssemblySwitch(compilation, "RequireCompleteBinaryInput"),
             compressedListReader: HasCompressedListReader(compilation),

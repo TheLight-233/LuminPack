@@ -136,6 +136,9 @@ internal static partial class TypeModelFactory
                 return new FormatterModel(primitive.Keyword, FormatterDefinitions.Scalar, raw: true, rawCollection: true);
             if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum, EnumUnderlyingType: { } underlying } && Scalar(underlying)is { } enumeration)
                 return new FormatterModel(spelling, FormatterDefinitions.Scalar, raw: true, rawCollection: true, underlying: enumeration.Keyword);
+            if (spelling == FormatterStorageModel.Timestamp && !Options.NativeTimestamp)
+                return new FormatterModel(spelling, FormatterDefinitions.FrameworkScalar,
+                    layout: NormalizeStorage(AnalyzePortable(type, strict: true, packed: true)!), formattedJson: HasFormattedJson(type));
             if (FrameworkScalarBody.Contains(spelling))
                 return new FormatterModel(spelling, FormatterDefinitions.FrameworkScalar, raw: true, rawCollection: true, formattedJson: HasFormattedJson(type));
             if (type is IArrayTypeSymbol array)
@@ -328,7 +331,7 @@ internal static partial class TypeModelFactory
             PortablePlan? plan;
             if (strategy == 1)
             {
-                plan = AnalyzePortable(type, strict: true);
+                plan = AnalyzePortable(type, strict: true, packed: true);
                 if (plan?.HasPadding != true)
                     return null;
             }

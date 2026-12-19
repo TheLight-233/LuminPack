@@ -63,7 +63,7 @@ internal static class FormatterStorageEmitter
                 w.Blank();
             }
 
-            if (current.Volatile)
+            if (current.Volatile || current.ContainsTimestamp)
                 return;
             string inline = w.MethodImpl("AggressiveInlining");
             string layoutContract = current.NullablePayload != null ? "ILuminNullableStorageLayout" :
@@ -248,7 +248,18 @@ internal static class FormatterStorageEmitter
         }
 
         string helper = "global::LuminPack.Utility.LuminPortable<" + model.Type + ", " + Layout(model) + ">";
-        w.Line("int storageStart = " + (model.Volatile ? "0;" : write ? helper + ".Pack(ref storageFirst, " + count + ", ref storageWire);" : helper + ".Unpack(ref storageWire, " + count + ", ref storageFirst);"));
+        if (model.ContainsTimestamp)
+        {
+            // Expanding packed records can overwrite unread input in a reused array. Snapshot only aliased windows.
+            string memory = "global::System.Runtime.InteropServices.MemoryMarshal";
+            w.Line("var storageBytes = " + memory + ".AsBytes(" + memory + ".CreateSpan(ref storageFirst, " + count + "));");
+            w.Line("var wireBytes = " + memory + ".CreateSpan(ref storageWire, checked(" + count + " * " + model.WireSize + "));");
+            w.Line("if (global::System.MemoryExtensions.Overlaps(storageBytes, wireBytes))");
+            w.Indented(() => w.Line(write ?
+                "storageFirst = ref " + memory + ".CreateSpan(ref storageFirst, " + count + ").ToArray()[0];" :
+                "storageWire = ref wireBytes.ToArray()[0];"));
+        }
+        w.Line("int storageStart = " + (model.Volatile || model.ContainsTimestamp ? "0;" : write ? helper + ".Pack(ref storageFirst, " + count + ", ref storageWire);" : helper + ".Unpack(ref storageWire, " + count + ", ref storageFirst);"));
         w.Line("storageWire = ref " + Unsafe + ".Add(ref storageWire, (nint)storageStart * " + model.WireSize + ");");
         w.Line("if (storageStart < " + count + ")");
         w.Open();
@@ -275,7 +286,9 @@ internal static class FormatterStorageEmitter
         Visit(w, model, expression, ref local, (leaf, access, isVolatile) =>
         {
             string address = Unsafe + ".Add(ref " + wire + ", " + position + ")";
-            if (write)
+            if (leaf.Type == FormatterStorageModel.Timestamp)
+                w.Line(TimestampTransfer(address, access, write));
+            else if (write)
             {
                 if (isVolatile)
                 {
@@ -290,6 +303,15 @@ internal static class FormatterStorageEmitter
             position += leaf.WireSize;
         });
     }
+
+    /// <summary>Transfers one timestamp through the same codec for positional and recursive views.</summary>
+    /// <param name="address">The validated wire address.</param>
+    /// <param name="access">The timestamp field expression.</param>
+    /// <param name="write">Whether to write the field.</param>
+    /// <returns>The transfer statement.</returns>
+    internal static string TimestampTransfer(string address, string access, bool write) => write
+        ? "global::LuminPack.Code.LuminPackDateTimeOffset.WriteReserved(ref " + address + ", " + access + ");"
+        : access + " = global::LuminPack.Code.LuminPackDateTimeOffset.ReadReserved(ref " + address + ");";
 
     /// <summary>Visits fields through ABI mirrors while keeping tuple component addresses and volatile facts.</summary>
     /// <param name = "w">The generated source writer.</param>

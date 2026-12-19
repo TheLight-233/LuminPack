@@ -14,6 +14,8 @@
 
 不含引用的结构体按原始内存存储（包括 padding），除非它的 `StructLayout` 选项另有规定（见 [32/64 位结构体布局](options.cn.md#struct-layout)）。
 
+在 `Tagged` 和 `Packed` 下，每个 `DateTimeOffset` 占 10 字节。前 8 字节是 UTC 时钟的 tick 数（`Int64`），后 2 字节是带符号的 UTC 偏移分钟数（`Int16`）。数组和列表保留数量头，每个元素都使用此表示。读取端会拒绝超出 ±14 小时的偏移，以及 UTC 或本地 tick 数超出 `DateTime` 范围的值。显式选择 `Native` 时，两端运行时的布局必须相同。
+
 [`BinaryEquals<T>`](options.cn.md#binary-equality) 按声明类型逐层比较嵌套对象和集合，跳过结构体的 padding，保留字段位模式、字符串编码字节和元素顺序的差异。
 
 ### Object 对象

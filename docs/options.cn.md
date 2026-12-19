@@ -184,6 +184,7 @@ public partial struct Packet
 
 - 结构体自己的设置覆盖程序集设置。引用程序集保持各自的声明。
 - `Packed` 会递归影响外层结构体，包括框架的键值对和值元组。显式声明为 `Native` 的结构体保留自身原生布局，其字段的 `Packed` 设置不会穿透这一层。
+- 在 `Tagged` 和 `Packed` 下，`DateTimeOffset` 使用 [UTC tick 数和偏移分钟数](formats.cn.md#非托管值)。这一紧凑表示会传播到外层非托管结构体。仅当两端运行时的字段顺序、字段宽度和步幅都相同时，才能使用 `Native`。
 - 在 Next 中，无法在类型上声明 `LuminPackOption` 且没有独立 LuminPack 契约的值使用消费项目的程序集选项，包括集合里的框架标量、枚举和值元组。默认使用 `Tagged`。
 - 在受支持的 .NET 8+ 目标上，符合条件的 `Nullable<T>` 集合采用底层类型的布局。`Native` 存储包括 padding 在内的完整可空步幅。`Tagged` 的连续负载在非空块存在多套布局模型时写一个标签。逐元素集合为经证明只有单一布局的标量使用无标签原始记录，其余 `Tagged` 元素使用各自的 nullable formatter。`Packed` 写可空标记，并为非空元素写入紧凑负载。
 - 较旧目标和不支持的可空布局使用逐元素 nullable formatter。读写双方须使用同一种集合编码。

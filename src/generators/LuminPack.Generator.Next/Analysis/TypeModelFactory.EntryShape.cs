@@ -359,7 +359,8 @@ internal static partial class TypeModelFactory
         /// <param name="type">The type being analyzed or emitted.</param>
         /// <returns>Whether the operation can use unmanaged serialization.</returns>
         private bool CanUseUnmanagedSerialization(ITypeSymbol type) => type.IsUnmanagedType && !ContainsOpenParameter(type) &&
-            (type is not INamedTypeSymbol named || TryPortableLayout(named) == null && !IsUnsupportedPackedStorage(named)) &&
+            (type is not INamedTypeSymbol named || (Options.NativeTimestamp || Builtin(named) != FormatterStorageModel.Timestamp) &&
+                TryPortableLayout(named) == null && !IsUnsupportedPackedStorage(named)) &&
             !ContainsNonRawContract(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
 
         /// <summary>Checks whether known scalar.</summary>

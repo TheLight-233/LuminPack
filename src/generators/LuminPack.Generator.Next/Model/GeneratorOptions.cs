@@ -75,6 +75,9 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <summary>Whether the referenced Core supplies the built-in formatter table.</summary>
     internal readonly bool KnownFormatters;
 
+    /// <summary>Whether framework timestamps retain the consuming assembly's native representation.</summary>
+    internal readonly bool NativeTimestamp;
+
     /// <summary>The quoted framework scalars the referenced Core can read through a shared operation.</summary>
     internal readonly QuotedScalarSupport QuotedScalarReader;
 
@@ -154,6 +157,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <param name="pointerCursor">Whether to enable pointer cursor for this operation.</param>
     /// <param name="ambiguousNames">The ambiguous names supplied to <c>GeneratorOptions</c>.</param>
     /// <param name="formatterInterfaces">The formatter interfaces supplied to <c>GeneratorOptions</c>.</param>
+    /// <param name="nativeTimestamp">Whether framework timestamps use native storage.</param>
     /// <param name="knownFormatters">Whether to enable known formatters for this operation.</param>
     /// <param name="quotedScalarReader">The quoted framework scalars the referenced Core can read through a shared operation.</param>
     /// <param name="spanCursor">Whether to enable span cursor for this operation.</param>
@@ -189,7 +193,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         bool concurrentStackSeed = false, bool binaryStringPairReader = false, bool framedGroupings = false, bool checkCultureInfo = false,
         bool requireCompleteBinaryInput = false, bool compressedListReader = false, string[]? readOnlyReferenceBridgeSymbols = null,
         bool sequenceStagingCapacity = false, bool denseDictionaryView = false, bool followingJsonProperty = false,
-        bool generatedJsonInt32Writer = false)
+        bool generatedJsonInt32Writer = false, bool nativeTimestamp = false)
     {
         DenseDictionaryView = denseDictionaryView;
         ReadOnlyReferenceBridgeSymbols = readOnlyReferenceBridgeSymbols;
@@ -215,6 +219,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         GeneratedJsonInt32Writer = generatedJsonInt32Writer;
         QuotedScalarReader = quotedScalarReader;
         KnownFormatters = knownFormatters;
+        NativeTimestamp = nativeTimestamp;
         FormatterInterfaces = formatterInterfaces;
         AmbiguousNames = ambiguousNames ?? TypeNameAmbiguities.Empty;
         PointerCursor = pointerCursor;
@@ -235,7 +240,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         CSharpVersion == other.CSharpVersion && Unsafe == other.Unsafe && Unity == other.Unity &&
         RegisterMode == other.RegisterMode && AvailableAliases == other.AvailableAliases && AssemblyName == other.AssemblyName &&
         Interceptors == other.Interceptors && IlRewrite == other.IlRewrite && PointerCursor == other.PointerCursor && SpanCursor == other.SpanCursor && FormatterInterfaces == other.FormatterInterfaces &&
-        KnownFormatters == other.KnownFormatters && QuotedScalarReader == other.QuotedScalarReader &&
+        NativeTimestamp == other.NativeTimestamp && KnownFormatters == other.KnownFormatters && QuotedScalarReader == other.QuotedScalarReader &&
         GeneratedJsonPropertyWriter == other.GeneratedJsonPropertyWriter && GeneratedJsonInt32Reader == other.GeneratedJsonInt32Reader &&
         GeneratedJsonInt32Writer == other.GeneratedJsonInt32Writer && FollowingJsonProperty == other.FollowingJsonProperty &&
         FramedGroupings == other.FramedGroupings && BinaryStringPairReader == other.BinaryStringPairReader && CheckCultureInfo == other.CheckCultureInfo &&

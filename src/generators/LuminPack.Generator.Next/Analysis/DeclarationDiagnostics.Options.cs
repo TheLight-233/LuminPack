@@ -261,7 +261,8 @@ internal static partial class TypeModelFactory
         /// <returns>Whether every storage node has the legacy portable representation.</returns>
         private bool SupportedPortableStorage(ITypeSymbol type, HashSet<ITypeSymbol> visited)
         {
-            if (!visited.Add(type) || PortableScalarSize(type) != 0 || type is INamedTypeSymbol leaf && Opaque(leaf) != null)
+            if (!visited.Add(type) || PortableScalarSize(type) != 0 || Builtin(type) == FormatterStorageModel.Timestamp ||
+                type is INamedTypeSymbol leaf && Opaque(leaf) != null)
                 return true;
             if (type is ITypeParameterSymbol parameter)
                 return parameter.HasUnmanagedTypeConstraint;
