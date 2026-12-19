@@ -46,6 +46,7 @@ public readonly partial struct LuminJsonElement
         private readonly LuminJsonDocument _document;
         private readonly int _end;
         private int _next;
+        // Stores the current row index plus one; zero marks an unpositioned enumerator.
         private int _current;
 
         /// <summary>Starts immediately after the container header.</summary>
@@ -59,7 +60,7 @@ public readonly partial struct LuminJsonElement
             _next = index + 2;
             // A complemented end denotes a mixed array whose subtrees must be skipped.
             _end = link.Offset - _next == link.ChildCount ? link.Offset : ~link.Offset;
-            _current = -1;
+            _current = 0;
         }
 
         /// <summary>Gets the current item.</summary>
@@ -68,10 +69,10 @@ public readonly partial struct LuminJsonElement
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
-                if (_document is null || _current < 0)
+                if (_document is null || _current == 0)
                     LuminPackExceptionHelper.ThrowInvalidOperationException("The enumerator is not positioned on a value.");
                 _ = _document.Rows;
-                return new LuminJsonElement(_document, _current);
+                return new LuminJsonElement(_document, _current - 1);
             }
         }
 
@@ -90,16 +91,20 @@ public readonly partial struct LuminJsonElement
             var rows = _document.Rows;
             int next = _next;
             if (next < _end)
-                _next = next + 1;
-            else if (next < ~_end)
-                _next = LuminJsonDocument.Next(rows, next);
-            else
             {
-                _current = -1;
-                return false;
+                int after = next + 1;
+                _next = after;
+                _current = after;
+                return true;
             }
-            _current = next;
-            return true;
+            if (next < ~_end)
+            {
+                _next = LuminJsonDocument.Next(rows, next);
+                _current = next + 1;
+                return true;
+            }
+            _current = 0;
+            return false;
         }
     }
 

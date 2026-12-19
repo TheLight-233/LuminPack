@@ -97,11 +97,11 @@ public readonly partial struct LuminJsonElement
 
     /// <summary>Gets the number of immediate array items without traversing them.</summary>
     /// <returns>The number of items.</returns>
-    public int GetArrayLength() => Document.Container(Index, LuminJsonValueKind.Array).ChildCount;
+    public int GetArrayLength() => Document.ContainerAtValidated(Index, LuminJsonValueKind.Array).ChildCount;
 
     /// <summary>Gets the number of immediate properties, including duplicate names.</summary>
     /// <returns>The number of properties.</returns>
-    public int GetPropertyCount() => Document.Container(Index, LuminJsonValueKind.Object).ChildCount;
+    public int GetPropertyCount() => Document.ContainerAtValidated(Index, LuminJsonValueKind.Object).ChildCount;
 
     /// <summary>Gets a property by its decoded ordinal name.</summary>
     /// <param name="name">The property name.</param>
@@ -165,11 +165,20 @@ public readonly partial struct LuminJsonElement
     /// <summary>Enumerates immediate array items in source order.</summary>
     /// <returns>A value-type enumerator.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ArrayEnumerator EnumerateArray() => new(Document, Index, Document.Container(Index, LuminJsonValueKind.Array));
+    public ArrayEnumerator EnumerateArray()
+    {
+        var document = Document;
+        return new(document, Index, document.ContainerAtValidated(Index, LuminJsonValueKind.Array));
+    }
 
     /// <summary>Enumerates properties in source order, retaining duplicate names.</summary>
     /// <returns>A value-type enumerator.</returns>
-    public ObjectEnumerator EnumerateObject() => new(Document, Index, Document.Container(Index, LuminJsonValueKind.Object).Offset);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ObjectEnumerator EnumerateObject()
+    {
+        var document = Document;
+        return new(document, Index, document.ContainerAtValidated(Index, LuminJsonValueKind.Object).Offset);
+    }
 
     /// <summary>Returns the original JSON text including quotes, escapes and interior whitespace.</summary>
     /// <returns>The raw text excluding surrounding whitespace.</returns>
@@ -288,12 +297,12 @@ public readonly partial struct LuminJsonElement
     public int GetInt32()
     {
         var doc = Document;
-        ref readonly Row row = ref doc.At(Index);
-        RowKind kind = row.Kind;
+        ref readonly Row row = ref doc.RowAtValidated(Index);
+        uint kind = row.Meta >> 29;
         ulong magnitude = row.Number;
-        if (kind == RowKind.IntegerPositive && magnitude <= int.MaxValue)
+        if (kind == (uint)RowKind.IntegerPositive && magnitude <= int.MaxValue)
             return (int)magnitude;
-        if (kind == RowKind.IntegerNegative && magnitude <= 2147483648UL)
+        if (kind == (uint)RowKind.IntegerNegative && magnitude <= 2147483648UL)
             return unchecked(-(int)magnitude);
         return Number<int>(doc, Index);
     }
@@ -320,13 +329,13 @@ public readonly partial struct LuminJsonElement
     public double GetDouble()
     {
         var doc = Document;
-        ref readonly Row row = ref doc.At(Index);
-        RowKind kind = row.Kind;
-        if (kind == RowKind.Floating)
+        ref readonly Row row = ref doc.RowAtValidated(Index);
+        uint kind = row.Meta >> 29;
+        if (kind == (uint)RowKind.Floating)
             return BitConverter.Int64BitsToDouble(unchecked((long)row.Number));
-        if (kind == RowKind.IntegerPositive)
+        if (kind == (uint)RowKind.IntegerPositive)
             return row.Number;
-        if (kind == RowKind.IntegerNegative)
+        if (kind == (uint)RowKind.IntegerNegative)
             return -(double)row.Number;
         return Number<double>(doc, Index);
     }

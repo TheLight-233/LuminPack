@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPack.Core;
 using Row = LuminPack.LuminJsonDocument.Row;
+using RowKind = LuminPack.LuminJsonDocument.RowKind;
 
 namespace LuminPack;
 
@@ -30,10 +31,12 @@ public readonly partial struct LuminJsonElement
             var doc = _document;
             if (doc is null)
                 return LuminJsonNumberKind.Undefined;
-            ref readonly Row row = ref doc.At(Index);
-            if (!row.IsNumber)
-                return LuminJsonNumberKind.Undefined;
-            return row.IsFloating ? LuminJsonNumberKind.Floating : LuminJsonNumberKind.Integer;
+            uint kind = doc.RowAtValidated(Index).Meta >> 29;
+            if (kind == (uint)RowKind.Floating)
+                return LuminJsonNumberKind.Floating;
+            if (kind == (uint)RowKind.IntegerPositive || kind == (uint)RowKind.IntegerNegative)
+                return LuminJsonNumberKind.Integer;
+            return LuminJsonNumberKind.Undefined;
         }
     }
 
@@ -76,43 +79,186 @@ public readonly partial struct LuminJsonElement
     /// <param name="value">The result on success, otherwise zero.</param>
     /// <returns>True when the corresponding <see cref="GetInt32"/> accepts the value.</returns>
     /// <exception cref="ObjectDisposedException">The owning document was disposed.</exception>
-    public bool TryGetInt32(out int value) => TryGetNumber(out value);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryGetInt32(out int value)
+    {
+        value = 0;
+        var doc = _document;
+        if (doc is null)
+            return false;
+        ref readonly Row row = ref doc.RowAtValidated(Index);
+        uint kind = row.Meta >> 29;
+        ulong magnitude = row.Number;
+        if (kind == (uint)RowKind.IntegerPositive && magnitude <= int.MaxValue)
+        {
+            value = (int)magnitude;
+            return true;
+        }
+        if (kind == (uint)RowKind.IntegerNegative && magnitude <= 2147483648UL)
+        {
+            value = unchecked(-(int)magnitude);
+            return true;
+        }
+        return false;
+    }
 
     /// <summary>Tries to read an unsigned 32-bit integer.</summary>
     /// <param name="value">The result on success, otherwise zero.</param>
     /// <returns>True when the corresponding <see cref="GetUInt32"/> accepts the value.</returns>
     /// <exception cref="ObjectDisposedException">The owning document was disposed.</exception>
-    public bool TryGetUInt32(out uint value) => TryGetNumber(out value);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryGetUInt32(out uint value)
+    {
+        value = 0;
+        var doc = _document;
+        if (doc is null)
+            return false;
+        ref readonly Row row = ref doc.RowAtValidated(Index);
+        uint kind = row.Meta >> 29;
+        if (kind != (uint)RowKind.IntegerPositive && kind != (uint)RowKind.IntegerNegative)
+            return false;
+        ulong magnitude = row.Number;
+        if ((kind == (uint)RowKind.IntegerNegative && magnitude != 0) || magnitude > uint.MaxValue)
+            return false;
+        value = (uint)magnitude;
+        return true;
+    }
 
     /// <summary>Tries to read a signed 64-bit integer.</summary>
     /// <param name="value">The result on success, otherwise zero.</param>
     /// <returns>True when the corresponding <see cref="GetInt64"/> accepts the value.</returns>
     /// <exception cref="ObjectDisposedException">The owning document was disposed.</exception>
-    public bool TryGetInt64(out long value) => TryGetNumber(out value);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryGetInt64(out long value)
+    {
+        value = 0;
+        var doc = _document;
+        if (doc is null)
+            return false;
+        ref readonly Row row = ref doc.RowAtValidated(Index);
+        uint kind = row.Meta >> 29;
+        ulong magnitude = row.Number;
+        if (kind == (uint)RowKind.IntegerPositive && magnitude <= long.MaxValue)
+        {
+            value = (long)magnitude;
+            return true;
+        }
+        if (kind == (uint)RowKind.IntegerNegative && magnitude <= 1UL << 63)
+        {
+            value = unchecked(-(long)magnitude);
+            return true;
+        }
+        return false;
+    }
 
     /// <summary>Tries to read an unsigned 64-bit integer.</summary>
     /// <param name="value">The result on success, otherwise zero.</param>
     /// <returns>True when the corresponding <see cref="GetUInt64"/> accepts the value.</returns>
     /// <exception cref="ObjectDisposedException">The owning document was disposed.</exception>
-    public bool TryGetUInt64(out ulong value) => TryGetNumber(out value);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryGetUInt64(out ulong value)
+    {
+        value = 0;
+        var doc = _document;
+        if (doc is null)
+            return false;
+        ref readonly Row row = ref doc.RowAtValidated(Index);
+        uint kind = row.Meta >> 29;
+        if (kind != (uint)RowKind.IntegerPositive && kind != (uint)RowKind.IntegerNegative)
+            return false;
+        ulong magnitude = row.Number;
+        if (kind == (uint)RowKind.IntegerNegative && magnitude != 0)
+            return false;
+        value = magnitude;
+        return true;
+    }
 
     /// <summary>Tries to read a finite single-precision number.</summary>
     /// <param name="value">The result on success, otherwise zero.</param>
     /// <returns>True when the corresponding <see cref="GetSingle"/> accepts the value.</returns>
     /// <exception cref="ObjectDisposedException">The owning document was disposed.</exception>
-    public bool TryGetSingle(out float value) => TryGetNumber(out value);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryGetSingle(out float value)
+    {
+        value = 0;
+        var doc = _document;
+        if (doc is null)
+            return false;
+        ref readonly Row row = ref doc.RowAtValidated(Index);
+        uint kind = row.Meta >> 29;
+        if (kind == (uint)RowKind.Floating)
+            return TryReadNumber(doc, Index, out value);
+        if (kind == (uint)RowKind.IntegerPositive)
+        {
+            value = row.Number;
+            return true;
+        }
+        if (kind == (uint)RowKind.IntegerNegative)
+        {
+            value = -(float)row.Number;
+            return true;
+        }
+        return false;
+    }
 
     /// <summary>Tries to read a finite double-precision number.</summary>
     /// <param name="value">The result on success, otherwise zero.</param>
     /// <returns>True when the corresponding <see cref="GetDouble"/> accepts the value.</returns>
     /// <exception cref="ObjectDisposedException">The owning document was disposed.</exception>
-    public bool TryGetDouble(out double value) => TryGetNumber(out value);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryGetDouble(out double value)
+    {
+        value = 0;
+        var doc = _document;
+        if (doc is null)
+            return false;
+        ref readonly Row row = ref doc.RowAtValidated(Index);
+        uint kind = row.Meta >> 29;
+        if (kind == (uint)RowKind.Floating)
+        {
+            value = BitConverter.Int64BitsToDouble(unchecked((long)row.Number));
+            return true;
+        }
+        if (kind == (uint)RowKind.IntegerPositive)
+        {
+            value = row.Number;
+            return true;
+        }
+        if (kind == (uint)RowKind.IntegerNegative)
+        {
+            value = -(double)row.Number;
+            return true;
+        }
+        return false;
+    }
 
     /// <summary>Tries to read a decimal number.</summary>
     /// <param name="value">The result on success, otherwise zero.</param>
     /// <returns>True when the corresponding <see cref="GetDecimal"/> accepts the value.</returns>
     /// <exception cref="ObjectDisposedException">The owning document was disposed.</exception>
-    public bool TryGetDecimal(out decimal value) => TryGetNumber(out value);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryGetDecimal(out decimal value)
+    {
+        value = 0;
+        var doc = _document;
+        if (doc is null)
+            return false;
+        ref readonly Row row = ref doc.RowAtValidated(Index);
+        uint kind = row.Meta >> 29;
+        if (kind == (uint)RowKind.Floating)
+            return TryReadNumber(doc, Index, out value);
+        if (kind == (uint)RowKind.IntegerPositive)
+        {
+            value = row.Number;
+            return true;
+        }
+        if (kind == (uint)RowKind.IntegerNegative)
+        {
+            value = -(decimal)row.Number;
+            return true;
+        }
+        return false;
+    }
 
     /// <summary>Tries to read a Boolean literal.</summary>
     /// <param name="value">The Boolean result, or false on failure.</param>
@@ -143,45 +289,68 @@ public readonly partial struct LuminJsonElement
     internal bool TryGetNumber<T>(out T value) where T : struct
     {
         value = default;
-        var doc = _document;
-        if (doc is null)
-            return false;
-        ref readonly Row row = ref doc.At(Index);
-        if (!row.IsNumber)
-            return false;
-        if (row.IsFloating)
+        if (typeof(T) == typeof(int))
         {
-            if (typeof(T) == typeof(double))
+            if (TryGetInt32(out int number))
             {
-                Unsafe.As<T, double>(ref value) = BitConverter.Int64BitsToDouble(unchecked((long)row.Number));
+                Unsafe.As<T, int>(ref value) = number;
                 return true;
             }
-            if (typeof(T) == typeof(float) || typeof(T) == typeof(decimal))
-                return TryReadNumber(doc, Index, out value);
             return false;
         }
-        bool negative = row.IsNegative;
-        ulong magnitude = row.Number;
-        if (typeof(T) == typeof(int) || typeof(T) == typeof(uint) ||
-            typeof(T) == typeof(long) || typeof(T) == typeof(ulong))
-            return LuminPackJsonReader.TryDocumentInteger(negative, magnitude, out value);
+        if (typeof(T) == typeof(uint))
+        {
+            if (TryGetUInt32(out uint number))
+            {
+                Unsafe.As<T, uint>(ref value) = number;
+                return true;
+            }
+            return false;
+        }
+        if (typeof(T) == typeof(long))
+        {
+            if (TryGetInt64(out long number))
+            {
+                Unsafe.As<T, long>(ref value) = number;
+                return true;
+            }
+            return false;
+        }
+        if (typeof(T) == typeof(ulong))
+        {
+            if (TryGetUInt64(out ulong number))
+            {
+                Unsafe.As<T, ulong>(ref value) = number;
+                return true;
+            }
+            return false;
+        }
         if (typeof(T) == typeof(double))
         {
-            double number = magnitude;
-            Unsafe.As<T, double>(ref value) = negative ? -number : number;
-            return true;
+            if (TryGetDouble(out double number))
+            {
+                Unsafe.As<T, double>(ref value) = number;
+                return true;
+            }
+            return false;
         }
         if (typeof(T) == typeof(float))
         {
-            float number = magnitude;
-            Unsafe.As<T, float>(ref value) = negative ? -number : number;
-            return true;
+            if (TryGetSingle(out float number))
+            {
+                Unsafe.As<T, float>(ref value) = number;
+                return true;
+            }
+            return false;
         }
         if (typeof(T) == typeof(decimal))
         {
-            decimal number = magnitude;
-            Unsafe.As<T, decimal>(ref value) = negative ? -number : number;
-            return true;
+            if (TryGetDecimal(out decimal number))
+            {
+                Unsafe.As<T, decimal>(ref value) = number;
+                return true;
+            }
+            return false;
         }
         return false;
     }
@@ -195,8 +364,9 @@ public readonly partial struct LuminJsonElement
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool TryReadNumber<T>(LuminJsonDocument doc, int index, out T value) where T : struct
     {
-        var row = doc.At(index);
-        if (row.IsNumber)
+        Row row = doc.RowAtValidated(index);
+        uint kind = row.Meta >> 29;
+        if (kind >= (uint)RowKind.IntegerPositive && kind <= (uint)RowKind.Floating)
             return doc.Utf8
                 ? LuminPackJsonReader.TryDocumentNumber(doc.Bytes.Slice(row.Start, row.Length), out value)
                 : LuminPackJsonReader.TryDocumentNumber(doc.Text.Slice(row.Start, row.Length), out value);
