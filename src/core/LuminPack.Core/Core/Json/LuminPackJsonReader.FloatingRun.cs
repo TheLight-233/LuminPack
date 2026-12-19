@@ -2,8 +2,11 @@
 using System;
 using System.Buffers;
 using System.ComponentModel;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using LuminPack.Option;
 
 namespace LuminPack.Core;
@@ -59,7 +62,7 @@ public ref partial struct LuminPackJsonReader
         int count = 0;
         do
         {
-            if (TryReadCompactDecimal(ref Unsafe.Add(ref input, position), Buffer.Length - position, out T item, out int length))
+            if (TryReadCompactDecimal(ref Unsafe.Add(ref input, position), Buffer.Length - position, wide: true, out T item, out int length))
                 position += length;
             else if (position == Buffer.Length ||
                 !TryReadStagedFloat<TOptions, T, byte>(ref item, ref position) || position >= Buffer.Length ||
@@ -148,12 +151,13 @@ public ref partial struct LuminPackJsonReader
     /// <typeparam name="TOptions">The built-in JSON profile.</typeparam>
     /// <typeparam name="T">The supported element type.</typeparam>
     /// <typeparam name="TCodeUnit">The encoding's code unit.</typeparam>
+    /// <param name="wide">Whether the structural hint favors long decimal significands.</param>
     /// <param name="capacity">Bounded storage estimate for the current array.</param>
     /// <param name="storage">The complete lease on success.</param>
     /// <param name="count">Number of valid values.</param>
     /// <returns>Whether all elements and the closing delimiter were consumed.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private bool TryStageFloatingPoints<TOptions, T, TCodeUnit>(int capacity, out T[] storage, out int count)
+    private bool TryStageFloatingPoints<TOptions, T, TCodeUnit>(int capacity, bool wide, out T[] storage, out int count)
         where TOptions : struct, ILuminPackOptions where TCodeUnit : unmanaged
     {
         count = 0;
@@ -169,7 +173,7 @@ public ref partial struct LuminPackJsonReader
             while (index < rented.Length && position <= limit)
             {
                 if (step == 1 && BitConverter.IsLittleEndian && IntPtr.Size == 8 &&
-                    TryReadCompactDecimal(ref Unsafe.Add(ref source, (nint)(uint)position), Buffer.Length - position,
+                    TryReadCompactDecimal(ref Unsafe.Add(ref source, (nint)(uint)position), Buffer.Length - position, wide,
                         out T value, out int length))
                 {
                     rented[index++] = value;
@@ -237,13 +241,14 @@ public ref partial struct LuminPackJsonReader
 
     /// <summary>Accumulates a bounded decimal in one pass and accepts only proven rounding results.</summary>
     /// <typeparam name="T">The exact floating-point element type.</typeparam>
+    /// <param name="wide">Whether to probe for sixteen-digit significands.</param>
     /// <param name="first">First byte of the candidate number.</param>
     /// <param name="remaining">Available bytes starting at the first byte.</param>
     /// <param name="result">The decoded signed value on success.</param>
     /// <param name="length">Number of bytes before the checked separator.</param>
     /// <returns>False if the normal scanner must handle the number.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool TryReadCompactDecimal<T>(ref byte first, int remaining, out T result, out int length)
+    private static bool TryReadCompactDecimal<T>(ref byte first, int remaining, bool wide, out T result, out int length)
     {
         result = default!;
         length = 0;
@@ -257,8 +262,40 @@ public ref partial struct LuminPackJsonReader
         uint digit = (uint)(input - '0');
         if (digit > 9)
             return false;
+        int exponent = 0;
         ulong number = digit;
         int position = 1;
+        if (typeof(T) == typeof(double) && AdvSimd.Arm64.IsSupported && Dp.IsSupported && wide)
+        {
+            // The bounded significand window includes both overlapping loads. Remove
+            // exactly one decimal point and validate all remaining lanes as digits.
+            var head = Vector128.LoadUnsafe(ref input);
+            var dots = Vector128.Equals(head, Vector128.Create((byte)'.'));
+            ulong mask = AdvSimd.ShiftRightLogicalNarrowingLower(dots.AsUInt16(), 4).AsUInt64().ToScalar();
+            int point = BitOperations.TrailingZeroCount(mask) >> 2;
+            if (point < 16 && (digit != 0 || point == 1))
+            {
+                var lanes = Vector128.Create((byte)0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+                var compact = Vector128.ConditionalSelect(Vector128.LessThan(lanes, Vector128.Create((byte)point)),
+                    head, Vector128.LoadUnsafe(ref input, 1));
+                var digits = compact - Vector128.Create((byte)'0');
+                if (!Vector128.GreaterThanAny(digits, Vector128.Create((byte)9)))
+                {
+                    number = ReduceSixteenDigitsArm64(digits);
+                    position = 17;
+                    exponent = point - 16;
+                    while ((digit = (uint)(Unsafe.Add(ref input, position) - '0')) <= 9)
+                    {
+                        if (position == 20)
+                            return false;
+                        number = number * 10 + digit;
+                        position++;
+                        exponent--;
+                    }
+                    goto SignificandDone;
+                }
+            }
+        }
         if (digit == 0)
             goto IntegerDone;
         if (TryReadDigitQuad(ref input, 1, out uint quad))
@@ -322,10 +359,23 @@ public ref partial struct LuminPackJsonReader
             position = 3;
         }
     IntegerDone:
-        int exponent = 0;
         if (Unsafe.Add(ref input, position) == '.')
         {
             int point = ++position;
+            // For short fractions, stop at the first separator without trying both
+            // the eight- and four-digit probes. Keep the 19-digit budget including the integer.
+            if (typeof(T) == typeof(double) && !wide && position <= 18)
+            {
+                uint a = (uint)(Unsafe.Add(ref input, position) - '0');
+                uint b = (uint)(Unsafe.Add(ref input, position + 1) - '0');
+                if (a <= 9 && b <= 9 && (uint)(Unsafe.Add(ref input, position + 2) - '0') > 9)
+                {
+                    number = number * 100 + a * 10 + b;
+                    position += 2;
+                    exponent = -2;
+                    goto SignificandDone;
+                }
+            }
             // The point occupies one byte of the 20-byte significand window.
             if (position <= 12 && TryReadEightDigits(ref Unsafe.Add(ref input, position), out uint eight))
             {
@@ -348,6 +398,7 @@ public ref partial struct LuminPackJsonReader
                 return false;
             exponent = point - position;
         }
+    SignificandDone:
         position += start;
         byte separator = Unsafe.Add(ref first, position);
         if ((separator | 0x20) == 'e')

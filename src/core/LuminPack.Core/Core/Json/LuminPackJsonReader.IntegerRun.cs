@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 using LuminPack.Option;
 
@@ -87,6 +88,7 @@ public ref partial struct LuminPackJsonReader
         where TOptions : struct, ILuminPackOptions
     {
         // One digit and one delimiter are the smallest record. Cap larger leases using a structural hint.
+        bool wide = false;
         int available = (Buffer.Length - Position) / (2 * default(TOptions).JsonByteCount(1));
         if (available > 4096)
         {
@@ -102,6 +104,7 @@ public ref partial struct LuminPackJsonReader
                 return false;
             }
             available = Math.Min(hint, available);
+            wide = length >= 16 * hint;
             // Use the structural hint to keep wide decoding out of short-number loops.
             if (BitConverter.IsLittleEndian && length >= 8 * hint &&
                 (typeof(T) == typeof(int) || typeof(T) == typeof(uint) || typeof(T) == typeof(long) || typeof(T) == typeof(ulong) ||
@@ -112,8 +115,8 @@ public ref partial struct LuminPackJsonReader
         }
         if (typeof(T) == typeof(double) || typeof(T) == typeof(float))
             return default(TOptions).JsonByteCount(1) == 1
-                ? TryStageFloatingPoints<TOptions, T, byte>(available, out storage, out count)
-                : TryStageFloatingPoints<TOptions, T, char>(available, out storage, out count);
+                ? TryStageFloatingPoints<TOptions, T, byte>(available, wide, out storage, out count)
+                : TryStageFloatingPoints<TOptions, T, char>(available, false, out storage, out count);
         return default(TOptions).JsonByteCount(1) == 1
             ? TryRentIntegerArrayCore<byte, T, byte>(available, out storage, out count)
             : TryRentIntegerArrayCore<char, T, byte>(available, out storage, out count);
@@ -223,7 +226,8 @@ public ref partial struct LuminPackJsonReader
                 int start = position;
                 if (typeof(TDigits) == typeof(uint) && first != 0)
                 {
-                    if (IntPtr.Size == 8 && Ssse3.IsSupported && Sse2.IsSupported && width == 8 && position <= limit - 16 * step &&
+                    if (IntPtr.Size == 8 && width == 8 && position <= limit - 16 * step &&
+                        ((AdvSimd.Arm64.IsSupported && Dp.IsSupported) || (Ssse3.IsSupported && Sse2.IsSupported)) &&
                         TryReadSixteenDigits(ref Unsafe.Add(ref source, (nint)(uint)position), step, out ulong block))
                     {
                         number = block;
@@ -363,12 +367,23 @@ public ref partial struct LuminPackJsonReader
     {
         var bytes = Vector128.LoadUnsafe(ref source);
         if (step == 2)
-            bytes = Sse2.PackUnsignedSaturate(bytes.AsInt16(), Vector128.LoadUnsafe(ref source, 16).AsInt16());
+        {
+            var upper = Vector128.LoadUnsafe(ref source, 16);
+            bytes = AdvSimd.Arm64.IsSupported
+                ? AdvSimd.ExtractNarrowingSaturateUpper(AdvSimd.ExtractNarrowingSaturateLower(bytes.AsUInt16()), upper.AsUInt16())
+                : Sse2.PackUnsignedSaturate(bytes.AsInt16(), upper.AsInt16());
+        }
         var digits = bytes - Vector128.Create((byte)'0');
         if (Vector128.GreaterThanAny(digits, Vector128.Create((byte)9)))
         {
             value = 0;
             return false;
+        }
+
+        if (AdvSimd.Arm64.IsSupported && Dp.IsSupported)
+        {
+            value = ReduceSixteenDigitsArm64(digits);
+            return true;
         }
 
         // No intermediate can saturate: a pair is <= 99, a quad <= 9999.
@@ -377,6 +392,21 @@ public ref partial struct LuminPackJsonReader
         var halves = Sse2.MultiplyAddAdjacent(Sse2.PackSignedSaturate(quads, quads), Vector128.Create(0x00012710).AsInt16());
         value = (uint)halves.GetElement(0) * 100000000UL + (uint)halves.GetElement(1);
         return true;
+    }
+
+    /// <summary>Reduces one complete little-endian decimal block using four byte dot products.</summary>
+    /// <param name="digits">Sixteen validated digits with the ASCII bias removed.</param>
+    /// <returns>The unsigned decimal magnitude.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong ReduceSixteenDigitsArm64(Vector128<byte> digits)
+    {
+        // Each UDOT lane computes four digits. Split 1000 into 10 * 100 so both
+        // factors and each scaled digit fit in a byte. Sixteen digits fit in UInt64.
+        var scaled = AdvSimd.Multiply(digits, Vector128.Create((ushort)0x010a).AsByte());
+        var groups = Dp.DotProduct(Vector128<uint>.Zero, scaled, Vector128.Create(0x01016464u).AsByte());
+        var weighted = groups * Vector128.Create(10000u, 1u, 10000u, 1u);
+        var parts = AdvSimd.Arm64.AddPairwise(weighted, weighted);
+        return parts.ToScalar() * 100000000UL + parts.GetElement(1);
     }
 
     /// <summary>Checks four bounded ASCII code units and combines the two decimal pairs.</summary>

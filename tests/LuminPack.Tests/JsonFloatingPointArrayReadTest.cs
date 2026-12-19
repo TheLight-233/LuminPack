@@ -35,6 +35,37 @@ public sealed class JsonFloatingPointArrayReadTest
         Check<LuminPackUtf16TokenOptions, double>(Encoding.Unicode, doubles);
     }
 
+    /// <summary>Moves the point and the first invalid byte across both overlapping digit windows.</summary>
+    [Fact]
+    public void LongSignificandsKeepExactBitsAndTokenBoundaries()
+    {
+        const string digits = "12345078901234567890";
+        var numbers = new List<string>();
+        for (int length = 15; length <= 20; length++)
+        for (int point = 1; point < length; point++)
+        {
+            string token = digits[..length].Insert(point, ".");
+            numbers.AddRange([token, "-" + token, token + "E+17", "-" + token + "e-299", token + "e-330"]);
+        }
+        numbers.AddRange(["-0.000000000000000", "0.123456789012345678", "-0.00", "9007199254740993.25", "0.005"]);
+        string text = string.Join(",", numbers);
+        CheckFresh<StrictUtf8, double>(text);
+        Check<TestStrictUtf8Token, double>(Encoding.UTF8, text);
+
+        const string valid = "1234567.890123456789";
+        foreach (string bad in new[] { "01.2345678901234567", "0.123456789012345.678", "1234567890123456.", "123456789012345.1e+" })
+            Decline<StrictUtf8, double>(Encoding.UTF8.GetBytes("[" + bad + "," + text + "]"));
+        for (int lane = 0; lane < valid.Length; lane++)
+        {
+            var input = Encoding.UTF8.GetBytes("[" + valid + "," + text + "]");
+            foreach (byte invalid in new byte[] { 0, (byte)'/', (byte)':', 0x80, 0xff })
+            {
+                input[1 + lane] = invalid;
+                Decline<StrictUtf8, double>(input);
+            }
+        }
+    }
+
     /// <summary>Uses an unaligned nested input to check the private lease and its enclosing cursor.</summary>
     /// <typeparam name="TOptions">The document profile.</typeparam>
     /// <typeparam name="T">The target precision.</typeparam>
