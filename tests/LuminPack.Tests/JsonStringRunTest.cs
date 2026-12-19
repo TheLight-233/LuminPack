@@ -260,6 +260,59 @@ public sealed class JsonStringRunTest
         Assert.Equal(values, LuminPackSerializer.DeserializeJson<List<string>, TestStrictUtf8Token>(bytes));
     }
 
+    /// <summary>Copy only verified encoded prefixes and keep the actual characters of changed slots.</summary>
+    [Fact]
+    public void ChangingStringsShareOnlyAnIdenticalEncodedPrefix()
+    {
+        string[] parts = ["\u00e9", "\u6d77\U0001f9ed", "\t\\\"\r\n", "x\u001f", "A\ud800x", "\U0001f345"];
+        using var output = new LuminBufferWriter(true);
+        foreach (string part in parts)
+        foreach (int width in new[] { 0, 1, 2, 3, 4, 7, 8, 15, 16, 17, 31, 32, 33 })
+        {
+            string shared = string.Concat(Enumerable.Repeat(part, 39));
+            var values = Enumerable.Range(0, 24).Select(i => shared + new string((char)('A' + i), width)).ToArray();
+            values[4] = shared + "\\'";
+            values[7] = shared + "\u0000";
+            values[10] = shared + "\U0001f603";
+            values[12] = shared + "\ud800!";
+            values[15] = shared + "\u0080";
+            values[17] = shared[..^1] + "z";
+            values[19] = shared[..8] + "X" + shared[9..];
+            values[21] = null!;
+            byte[] expected = ScalarArray(values);
+            output.Reset();
+            LuminPackSerializer.SerializeJson<string[], TestStrictUtf8Length>(values, output);
+            Assert.Equal(expected, output.GetSpan().ToArray());
+            using var fresh = new LuminBufferWriter(true);
+            LuminPackSerializer.SerializeJson<List<string>, TestStrictUtf8Length>(values.ToList(), fresh);
+            Assert.Equal(expected, fresh.GetSpan().ToArray());
+        }
+    }
+
+    /// <summary>Resume at capacity boundaries, including a split supplementary scalar and a later null.</summary>
+    [Fact]
+    public void SharedWritesResumeAcrossGrowthAndSurrogateChanges()
+    {
+        string prefix = new('\u5317', 1018);
+        string[] items = Enumerable.Range(0, 73).Select(i => prefix + i).ToArray();
+        items[1] = prefix + "\ud83c\udf50";
+        items[2] = prefix + "\ud83c\udf52";
+        items[3] = prefix + "\ud83c";
+        items[4] = prefix + "\ud83cZ";
+        items[51] = null!;
+        items[54] = prefix + "last";
+        using var output = new LuminBufferWriter(true);
+        for (int i = 0; i < 3; i++)
+        {
+            for (int j = 0; j < items.Length; j++)
+                if (items[j] != null)
+                    items[j] = new string(items[j].AsSpan());
+            output.Reset();
+            LuminPackSerializer.SerializeJson<string[], TestStrictUtf8Length>(items, output);
+            Assert.Equal(ScalarArray(items), output.GetSpan().ToArray());
+        }
+    }
+
     /// <summary>Every slot, including the admission samples, must reflect its current value.</summary>
     [Fact]
     public void RepeatedLiteralsTrackChangesAcrossArraysAndLists()

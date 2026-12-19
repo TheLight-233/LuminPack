@@ -5,10 +5,10 @@ using System.Runtime.Intrinsics;
 
 namespace LuminPack.Internal;
 
-/// <summary>Transfers verified literal bytes between disjoint JSON reader and writer windows.</summary>
+/// <summary>Checks complete prefixes and transfers verified bytes between disjoint JSON windows.</summary>
 internal static class JsonLiteralBytes
 {
-    /// <summary>Copies a verified immutable body into a checked disjoint window.</summary>
+    /// <summary>Copies a stable, checked body into a disjoint window.</summary>
     /// <param name="input">The first byte of the retained body.</param>
     /// <param name="output">The start of the checked private destination.</param>
     /// <param name="length">The exact byte length of the value.</param>
@@ -37,6 +37,28 @@ internal static class JsonLiteralBytes
         Vector128.LoadUnsafe(ref input, 16).StoreUnsafe(ref output, 16);
         Vector128.LoadUnsafe(ref input, 32).StoreUnsafe(ref output, 32);
         Vector128.LoadUnsafe(ref input, 48).StoreUnsafe(ref output, 48);
+    }
+
+    /// <summary>Checks an entire common byte prefix, with both windows known to fit at least 32 bytes.</summary>
+    /// <param name="a">First checked window.</param>
+    /// <param name="b">Second checked window.</param>
+    /// <param name="size">Shared byte length in both windows.</param>
+    /// <returns>True for byte-identical input.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool EqualPrefix(ref byte a, ref byte b, int size)
+    {
+        var difference = Vector128<byte>.Zero;
+        nuint index = 0;
+        while (index < (nuint)size - 32)
+        {
+            difference |= (Vector128.LoadUnsafe(ref a, index) ^ Vector128.LoadUnsafe(ref b, index)) |
+                (Vector128.LoadUnsafe(ref a, index + 16) ^ Vector128.LoadUnsafe(ref b, index + 16));
+            index += 32;
+        }
+        index = (nuint)(uint)size - 32;
+        difference |= (Vector128.LoadUnsafe(ref a, index) ^ Vector128.LoadUnsafe(ref b, index)) |
+            (Vector128.LoadUnsafe(ref a, index + 16) ^ Vector128.LoadUnsafe(ref b, index + 16));
+        return difference == Vector128<byte>.Zero;
     }
 }
 #endif

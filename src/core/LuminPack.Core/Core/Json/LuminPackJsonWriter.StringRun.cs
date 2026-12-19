@@ -71,8 +71,7 @@ public ref partial struct LuminPackJsonWriter
                 {
                     // Do not keep retrying the ASCII kernel on long non-ASCII or escaped arrays.
                     Advance(written);
-                    while (index < items.Length)
-                        Write<TOptions>(items[index++]);
+                    WriteComplexStringRun<TOptions>(items, index);
                     return;
                 }
                 Unsafe.WriteUnaligned(ref next, (ushort)0x222c); // comma and opening quote
@@ -85,6 +84,109 @@ public ref partial struct LuminPackJsonWriter
             if (index < items.Length)
                 Write<TOptions>(items[index++]);
         }
+    }
+
+    /// <summary>Writes the remaining slots after the literal ASCII path encounters complex text.</summary>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    /// <param name="items">Strings in the active array or list.</param>
+    /// <param name="index">The next slot, following at least one completed element.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void WriteComplexStringRun<TOptions>(scoped ReadOnlySpan<string?> items, int index)
+        where TOptions : struct, ILuminPackOptions
+    {
+        if (LuminPackJsonReader.IsBuiltInStrictJson<TOptions>() && Output == null)
+        {
+            while (items.Length - index >= 3 && items[index] is { Length: >= 32 and <= 1024 } seed)
+            {
+                // Capture an offset across scalar growth. The previous element
+                // established the comma, followed here by the opening quote.
+                int start = Position + 2;
+                Write<TOptions>(seed);
+                int length = Position - start - 1;
+                index++;
+                if (length <= seed.Length || items[index] is not { Length: >= 24 } following)
+                    break;
+                int count = WriteSharedStringPrefix(items.Slice(index), seed, following, start);
+                if (count == 0)
+                    break;
+                index += count;
+            }
+        }
+        while (index < items.Length)
+            Write<TOptions>(items[index++]);
+    }
+
+    /// <summary>Copies an encoded prefix inside the same owned window after checking each source string.</summary>
+    /// <param name="items">The unconsumed suffix of the current sequence.</param>
+    /// <param name="seed">The actual immutable string just written by the scalar encoder.</param>
+    /// <param name="following">The next candidate, used only to estimate a common prefix.</param>
+    /// <param name="start">The offset of the seed's encoded body, excluding its opening quote.</param>
+    /// <returns>The number of additional elements written without growth.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+    private int WriteSharedStringPrefix(scoped ReadOnlySpan<string?> items, string seed, string following, int start)
+    {
+        int shared = seed.AsSpan().CommonPrefixLength(following);
+        int limit = Math.Max(24, Math.Max(shared - 4, seed.Length - 32));
+        while (shared > limit && char.IsAsciiLetterOrDigit(seed[shared - 1]))
+            shared--;
+        if (shared < 24 || seed.Length - shared > 32 || char.IsHighSurrogate(seed[shared - 1]))
+            return 0;
+        // Only a plain ASCII suffix has one output byte per source unit.
+        // Its width locates the exact end of the encoded prefix, escapes included.
+        for (int i = shared; i < seed.Length; i++)
+        {
+            if (seed[i] > 127 || NeedsJsonEscape(seed[i]))
+                return 0;
+        }
+        int length = Position - start - 1 - (seed.Length - shared);
+        if (length < shared || !HasUtf8Window(seed, length + 3))
+            return 0;
+        // No writes in this loop can grow the buffer or invoke user code.
+        // The already written body and the complete new destination are disjoint.
+        ref byte output = ref Current;
+        ref byte prefix = ref Buffer[start];
+        ref byte expected = ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(seed.AsSpan()));
+        int remaining = Buffer.Length - Position;
+        int index = 0;
+        int written = 0;
+        do
+        {
+            string? text = items[index];
+            if (text == null || (uint)(text.Length - shared) > 32)
+                break;
+            int suffix = text.Length - shared;
+            if (length + suffix + 3 > remaining - written)
+                break;
+            ref char src = ref MemoryMarshal.GetReference(text.AsSpan());
+            if (!JsonLiteralBytes.EqualPrefix(ref expected, ref Unsafe.As<char, byte>(ref src), shared * 2) ||
+                MemoryMarshal.AsBytes(text.AsSpan()).Overlaps(Buffer))
+                break;
+            ref byte next = ref Unsafe.Add(ref output, written);
+            ref byte dst = ref Unsafe.Add(ref next, 2 + length);
+            if (suffix < 4)
+            {
+                int i = 0;
+                for (; i < suffix; i++)
+                {
+                    char c = Unsafe.Add(ref src, shared + i);
+                    if (c > 127 || NeedsJsonEscape(c))
+                        break;
+                    Unsafe.Add(ref dst, i) = (byte)c;
+                }
+                if (i != suffix)
+                    break;
+            }
+            else if (!ShortAsciiTranscoder.TryEncode(text.AsSpan(shared), MemoryMarshal.CreateSpan(ref dst, suffix), escapeJson: true))
+                break;
+            Unsafe.WriteUnaligned(ref next, (ushort)0x222c);
+            JsonLiteralBytes.Copy(ref prefix, ref Unsafe.Add(ref next, 2), length);
+            Unsafe.Add(ref dst, suffix) = Quote;
+            written += length + suffix + 3;
+            index++;
+        } while (index < items.Length);
+        if (written != 0)
+            Advance(written);
+        return index;
     }
 }
 #endif

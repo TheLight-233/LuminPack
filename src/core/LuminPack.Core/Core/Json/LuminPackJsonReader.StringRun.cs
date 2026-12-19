@@ -241,7 +241,7 @@ public ref partial struct LuminPackJsonReader
         {
             ref byte separator = ref Unsafe.Add(ref MemoryMarshal.GetReference(remaining), consumed);
             if (Unsafe.ReadUnaligned<ushort>(ref separator) != 0x222c ||
-                !EqualPrefix(ref MemoryMarshal.GetReference(prefix), ref Unsafe.Add(ref separator, 2), shared))
+                !JsonLiteralBytes.EqualPrefix(ref MemoryMarshal.GetReference(prefix), ref Unsafe.Add(ref separator, 2), shared))
                 break;
             ref byte suffix = ref Unsafe.Add(ref separator, shared + 2);
             var stop = Utf8AsciiStops(Vector128.LoadUnsafe(ref suffix));
@@ -283,28 +283,6 @@ public ref partial struct LuminPackJsonReader
         if (consumed != 0)
             Advance(consumed);
         return count;
-    }
-
-    /// <summary>Checks an entire common byte prefix, with both windows known to fit at least 32 bytes.</summary>
-    /// <param name="a">First checked window.</param>
-    /// <param name="b">Second checked window.</param>
-    /// <param name="size">Shared byte length in both windows.</param>
-    /// <returns>True for byte-identical input.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool EqualPrefix(ref byte a, ref byte b, int size)
-    {
-        var difference = Vector128<byte>.Zero;
-        nuint index = 0;
-        while (index < (nuint)size - 32)
-        {
-            difference |= (Vector128.LoadUnsafe(ref a, index) ^ Vector128.LoadUnsafe(ref b, index)) |
-                (Vector128.LoadUnsafe(ref a, index + 16) ^ Vector128.LoadUnsafe(ref b, index + 16));
-            index += 32;
-        }
-        index = (nuint)(uint)size - 32;
-        difference |= (Vector128.LoadUnsafe(ref a, index) ^ Vector128.LoadUnsafe(ref b, index)) |
-            (Vector128.LoadUnsafe(ref a, index + 16) ^ Vector128.LoadUnsafe(ref b, index + 16));
-        return difference == Vector128<byte>.Zero;
     }
 }
 #endif
