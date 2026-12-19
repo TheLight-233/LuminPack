@@ -325,6 +325,30 @@ public class JsonStreamingWriterTest
             CheckUtf8String(owner, new string('\u07ff', i) + insert + new string('\u0080', 63 - i));
     }
 
+    /// <summary>Exercises all sixteen optional lead bits, including low-byte aliases of JSON escapes.</summary>
+    [Fact]
+    public void Utf8PairBlocksMatchEveryWidthMask()
+    {
+        using var owner = new LuminPack.Utility.LuminBufferWriter(true);
+        Span<char> input = stackalloc char[49];
+        input.Fill('a');
+        Span<byte> expected = stackalloc byte[100];
+        expected[0] = (byte)'"';
+        const string wide = "\u0080\u00ff\u0100\u011f\u0122\u015c\u07ff";
+        for (int mask = 0; mask <= ushort.MaxValue; mask++)
+        {
+            for (int lane = 0; lane < 16; lane++)
+                input[16 + lane] = (mask & (1 << lane)) != 0 ? wide[lane % wide.Length] : (char)('a' + lane);
+            input[32] = '\u07ff';
+            int length = Encoding.UTF8.GetBytes(input, expected.Slice(1));
+            expected[length + 1] = (byte)'"';
+            owner.Reset();
+            var writer = new LuminPackJsonWriter(owner);
+            writer.Write<TestStrictUtf8Length>(new string(input));
+            Assert.True(writer.GetSpan().SequenceEqual(expected.Slice(0, length + 2)));
+        }
+    }
+
     /// <summary>Compares all three-byte scalar values and mixed tails against the UTF-8 encoder.</summary>
     [Fact]
     public void Utf8TripleBlocksStopAtEscapesAndSurrogates()

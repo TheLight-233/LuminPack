@@ -15,20 +15,31 @@ public ref partial struct LuminPackJsonWriter
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool TryWriteNarrowArm64(scoped ReadOnlySpan<char> value)
     {
+        int index = EncodeAsciiPrefixArm64(value, ref Current);
+        if (index != value.Length)
+            return value.Length <= int.MaxValue / 3 && TryWritePairsArm64(value.Slice(index), index);
+        Advance(value.Length);
+        return true;
+    }
+
+    /// <summary>Narrows bounded literal blocks without publishing a partial value.</summary>
+    /// <param name="value">The entire input with at least 32 characters.</param>
+    /// <param name="output">A private disjoint window of at least the same byte length.</param>
+    /// <returns>The first unverified character, or the complete length.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int EncodeAsciiPrefixArm64(scoped ReadOnlySpan<char> value, ref byte output)
+    {
         ref short input = ref Unsafe.As<char, short>(ref MemoryMarshal.GetReference(value));
-        ref byte output = ref Current;
         int index = 0;
         int last = value.Length - 32;
         while (true)
         {
             if (!ShortAsciiTranscoder.TryEncodeJsonArm64(ref Unsafe.Add(ref input, index), ref Unsafe.Add(ref output, index), 16))
-                return value.Length <= int.MaxValue / 3 && TryWritePairsArm64(value.Slice(index), index);
+                return index;
             if (index == last)
-                break;
+                return value.Length;
             index = Math.Min(last, index + 32);
         }
-        Advance(value.Length);
-        return true;
     }
 
 #if NET9_0_OR_GREATER
@@ -68,6 +79,12 @@ public ref partial struct LuminPackJsonWriter
     }
 #endif
 
+    /// <summary>Controls for one padded store within an owned ARM64 output window.</summary>
+    private static class Arm64PairShuffle
+    {
+        internal static readonly Vector128<byte>[] Table = Utf8PairShuffle.Create(true);
+    }
+
     /// <summary>Encodes eight ASCII or two-byte characters per native table lookup.</summary>
     /// <param name="value">The unencoded suffix of a disjoint private write.</param>
     /// <param name="count">The length of the uncommitted ASCII prefix.</param>
@@ -77,25 +94,31 @@ public ref partial struct LuminPackJsonWriter
     {
         ref ushort input = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value));
         ref byte output = ref Current;
-        ref var table = ref MemoryMarshal.GetArrayDataReference(Utf8PairShuffle.Table);
+        ref var table = ref MemoryMarshal.GetArrayDataReference(Arm64PairShuffle.Table);
         int room = (int)Unsafe.ByteOffset(ref Cursor, ref _end);
         int index = 0;
         while (index <= value.Length - 16 && count <= room - 32)
         {
             var first = Vector128.LoadUnsafe(ref input, (nuint)index);
             var second = Vector128.LoadUnsafe(ref input, (nuint)index + 8);
-            // Saturate before looking for ASCII escapes so non-ASCII lanes never alias a quote.
-            var bytes = AdvSimd.ExtractNarrowingSaturateUpper(
-                AdvSimd.ExtractNarrowingSaturateLower(first), second);
-            var escape = Vector128.LessThan(bytes, Vector128.Create((byte)32)) |
-                Vector128.Equals(bytes, Vector128.Create(Quote)) | Vector128.Equals(bytes, Vector128.Create(Backslash));
-            if (escape != Vector128<byte>.Zero)
-                return false;
-            if (((first | second) & Vector128.Create((ushort)0xf800)) != Vector128<ushort>.Zero)
-                return TryWriteVariableArm64(value.Slice(index), count);
+            // Build sixteen candidate pairs at once. The continuation bit keeps
+            // the low bytes of non-ASCII units from aliasing quotes and controls.
+            var low = AdvSimd.Arm64.UnzipEven(first.AsByte(), second.AsByte());
+            var high = AdvSimd.Arm64.UnzipOdd(first.AsByte(), second.AsByte());
+            var lead = AdvSimd.ShiftRightLogicalNarrowingUpper(AdvSimd.ShiftRightLogicalNarrowingLower(first, 6), second, 6);
+            var wide = Vector128.GreaterThan(lead, Vector128.Create((byte)1));
+            var tail = Vector128.ConditionalSelect(wide, (low & Vector128.Create((byte)63)) | Vector128.Create((byte)0x80), low);
+            var escape = Vector128.LessThan(tail, Vector128.Create((byte)32)) |
+                Vector128.Equals(tail, Vector128.Create(Quote)) | Vector128.Equals(tail, Vector128.Create(Backslash));
+            var longer = Vector128.GreaterThan(high, Vector128.Create((byte)7));
+            if ((escape | longer) != Vector128<byte>.Zero)
+                return longer != Vector128<byte>.Zero && TryWriteVariableArm64(value.Slice(index), count);
 
-            count += WriteNarrowGroupArm64(ref table, ref Unsafe.Add(ref output, count), first);
-            count += WriteNarrowGroupArm64(ref table, ref Unsafe.Add(ref output, count), second);
+            lead |= Vector128.Create((byte)0xc0);
+            var left = Vector128.WidenLower(wide.AsSByte()).AsUInt16();
+            var right = Vector128.WidenUpper(wide.AsSByte()).AsUInt16();
+            count += WritePairGroupArm64(ref table, ref Unsafe.Add(ref output, count), AdvSimd.Arm64.ZipLow(lead, tail), left, padded: true);
+            count += WritePairGroupArm64(ref table, ref Unsafe.Add(ref output, count), AdvSimd.Arm64.ZipHigh(lead, tail), right, padded: true);
             index += 16;
         }
         if (index <= value.Length - 8 && count <= room - 16)
@@ -124,7 +147,7 @@ public ref partial struct LuminPackJsonWriter
         var lead = (block >> 6) | Vector128.Create((ushort)0xc0);
         var tail = ((block << 8) & Vector128.Create((ushort)0x3f00)) | Vector128.Create((ushort)0x8000);
         var pairs = Vector128.ConditionalSelect(wide, lead | tail, block << 8).AsByte();
-        return WritePairGroupArm64(ref table, ref output, pairs, wide);
+        return WritePairGroupArm64(ref table, ref output, pairs, wide, padded: true);
     }
 
     /// <summary>Compacts eight optional lead bytes using one reduction for the mask and length.</summary>
@@ -132,17 +155,23 @@ public ref partial struct LuminPackJsonWriter
     /// <param name="output">The next sixteen writable bytes.</param>
     /// <param name="pairs">One optional and one required output byte per character.</param>
     /// <param name="wide">All bits set for each two-byte output.</param>
+    /// <param name="padded">Whether the table stores consecutive indices and the full private window is writable.</param>
     /// <returns>The exact number of bytes emitted.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int WritePairGroupArm64(ref Vector128<byte> table, ref byte output, Vector128<byte> pairs, Vector128<ushort> wide)
+    private static int WritePairGroupArm64(ref Vector128<byte> table, ref byte output, Vector128<byte> pairs, Vector128<ushort> wide, bool padded = false)
     {
         // Unique powers of two cannot carry into the high byte, which counts the selected lanes.
         var weights = Vector128.Create((ushort)0x101, 0x102, 0x104, 0x108, 0x110, 0x120, 0x140, 0x180);
         int packed = AdvSimd.Arm64.AddAcross(wide & weights).ToScalar();
         var bytes = AdvSimd.Arm64.VectorTableLookup(pairs, Unsafe.Add(ref table, packed & 255));
         int extra = packed >> 8;
-        bytes.GetLower().StoreUnsafe(ref output);
-        bytes.GetUpper().StoreUnsafe(ref output, (nuint)extra);
+        if (padded)
+            bytes.StoreUnsafe(ref output);
+        else
+        {
+            bytes.GetLower().StoreUnsafe(ref output);
+            bytes.GetUpper().StoreUnsafe(ref output, (nuint)extra);
+        }
         return 8 + extra;
     }
 
@@ -194,16 +223,19 @@ public ref partial struct LuminPackJsonWriter
                 pending = -high.AsInt16().GetElement(7);
             }
 
-            // Each lane owns two adjacent bits. The same comparisons also yield its byte count.
-            var weights = Vector128.Create((ushort)1, 4, 16, 64, 256, 1024, 4096, 16384);
-            int mask = AdvSimd.Arm64.AddAcross((wide & weights) | (triples & (weights << 1))).ToScalar();
-            var lengths = Vector128.Create((ushort)1) - wide - triples;
-            int left = AdvSimd.Arm64.AddAcross(lengths.GetLower()).ToScalar();
-            int total = AdvSimd.Arm64.AddAcross(lengths).ToScalar();
+            // Reduce each half independently. The low byte holds eight unique
+            // shuffle bits and the high byte counts the optional bytes without carry.
+            var pairBits = Vector128.Create((ushort)0x101, 0x104, 0x110, 0x140, 0x101, 0x104, 0x110, 0x140);
+            var tripleBits = Vector128.Create((ushort)0x102, 0x108, 0x120, 0x180, 0x102, 0x108, 0x120, 0x180);
+            var flags = (wide & pairBits) + (triples & tripleBits);
+            var pairs = AdvSimd.Arm64.AddPairwise(flags, flags);
+            uint mask = AdvSimd.Arm64.AddPairwise(pairs, pairs).AsUInt32().ToScalar();
+            int left = 4 + (byte)(mask >> 8);
+            int total = left + 4 + (int)(mask >> 24);
             var first = AdvSimd.Arm64.ZipLow(lead, tail).AsByte();
             var second = AdvSimd.Arm64.ZipHigh(lead, tail).AsByte();
             AdvSimd.Arm64.VectorTableLookup(first, Unsafe.Add(ref table, mask & 255)).StoreUnsafe(ref output, (nuint)count);
-            AdvSimd.Arm64.VectorTableLookup(second, Unsafe.Add(ref table, mask >> 8)).StoreUnsafe(ref output, (nuint)(count + left));
+            AdvSimd.Arm64.VectorTableLookup(second, Unsafe.Add(ref table, (mask >> 16) & 255)).StoreUnsafe(ref output, (nuint)(count + left));
             index += 8 - pending;
             count += total - 2 * pending;
         }

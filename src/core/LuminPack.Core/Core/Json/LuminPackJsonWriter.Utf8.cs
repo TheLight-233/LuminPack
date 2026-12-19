@@ -63,11 +63,12 @@ public ref partial struct LuminPackJsonWriter
     /// <summary>Holds the shuffle masks for groups of eight one- or two-byte sequences.</summary>
     private static class Utf8PairShuffle
     {
-        internal static readonly Vector128<byte>[] Table = Create();
+        internal static readonly Vector128<byte>[] Table = Create(false);
 
-        /// <summary>Indexes the first and last eight encoded bytes of eight one- or two-byte characters.</summary>
+        /// <summary>Builds contiguous or overlapping shuffle masks for eight one- or two-byte characters.</summary>
+        /// <param name="contiguous">Whether private room allows one padded store.</param>
         /// <returns>One shuffle per mask of two-byte output sequences.</returns>
-        private static Vector128<byte>[] Create()
+        internal static Vector128<byte>[] Create(bool contiguous)
         {
             var result = new Vector128<byte>[256];
             Span<byte> indices = stackalloc byte[16];
@@ -81,7 +82,13 @@ public ref partial struct LuminPackJsonWriter
                         indices[n++] = (byte)(2 * bit);
                     indices[n++] = (byte)(2 * bit + 1);
                 }
-                result[mask] = Vector128.Create(Vector64.LoadUnsafe(ref indices[0]), Vector64.LoadUnsafe(ref indices[n - 8]));
+                if (contiguous)
+                {
+                    indices.Slice(n).Fill(0x80);
+                    result[mask] = Vector128.LoadUnsafe(ref indices[0]);
+                }
+                else
+                    result[mask] = Vector128.Create(Vector64.LoadUnsafe(ref indices[0]), Vector64.LoadUnsafe(ref indices[n - 8]));
             }
             return result;
         }
