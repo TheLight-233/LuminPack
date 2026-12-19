@@ -89,7 +89,14 @@ public class JsonXjbFormatterTest
         // The upstream double h7 table equals the x64 formula h + 7 for every exponent, so the
         // scalar core reproduces the aarch64 specialization bit for bit (hash of the official
         // table computed from the upstream source, see tools/xjb-tables/extract_tables.py).
-        Assert.Equal(0x8fbe1453ffa24dd9UL, Fnv1a64(H7Formula(), 1));
+        byte[] shifts = H7Formula();
+        Assert.Equal(0x8fbe1453ffa24dd9UL, Fnv1a64(shifts, 1));
+        for (int exp = 0; exp < shifts.Length; exp++)
+        {
+            XjbFloat64.GetRegularScale(exp, out int k, out int h);
+            Assert.Equal(((exp - 1075) * 78913) >> 18, k);
+            Assert.Equal(shifts[exp], h + 7);
+        }
     }
 
     // ---------------------------------------------------------------- int32/uint32 number fast path
@@ -924,6 +931,20 @@ public class JsonXjbFormatterTest
                 }
                 VerifyGroupedValue(value, single);
             }
+        }
+    }
+
+    /// <summary>Checks every decimal exponent against the independent UTF-16 emitter and guards each output length.</summary>
+    [Fact]
+    public void GroupedExponentStoresEndAtTheLastDigit()
+    {
+        for (int exponent = -324; exponent <= 308; exponent++)
+        {
+            string text = "1.2345678912345678E" + exponent.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            double value = double.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
+            VerifyGroupedValue(value, false);
+            if (float.IsFinite((float)value))
+                VerifyGroupedValue((float)value, true);
         }
     }
 

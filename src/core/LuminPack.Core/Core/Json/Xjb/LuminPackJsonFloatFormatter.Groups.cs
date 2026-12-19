@@ -37,6 +37,24 @@ internal static partial class LuminPackJsonFloatFormatter
         return (group & ~mask) | ((group & mask) << 8) | ((ulong)'.' << shift);
     }
 
+    /// <summary>Writes a scientific suffix in the remaining part of a checked grouped output window.</summary>
+    /// <param name="dest">Five available bytes following the significand in the 24- or 16-byte window.</param>
+    /// <param name="exponent">A finite leading decimal exponent between -324 and 308.</param>
+    /// <returns>Four bytes for a two-digit exponent, or five for a three-digit exponent.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int WriteGroupedExponent(ref byte dest, int exponent)
+    {
+        int sign = exponent >> 31;
+        uint magnitude = (uint)((exponent ^ sign) - sign);
+        int extra = magnitude >= 100 ? 1 : 0;
+        // Place a zero-padded quad against the true end. The exponent
+        // marker and sign replace one or two of its leading zeroes.
+        Unsafe.WriteUnaligned(ref Unsafe.Add(ref dest, extra), LuminPackJsonNumberFormatter.GetFourDigits(magnitude));
+        // Little-endian "E+" or "E-" for a sign mask of zero or -1.
+        Unsafe.WriteUnaligned(ref dest, (ushort)(0x2b45 - (sign << 9)));
+        return 4 + extra;
+    }
+
     /// <summary>Emits an exactly integral magnitude in the historical plain-number range.</summary>
     /// <param name="dest">The unsigned output window.</param>
     /// <param name="value">The exact nonnegative integer.</param>
@@ -110,7 +128,10 @@ internal static partial class LuminPackJsonFloatFormatter
     private static int WriteDoubleGroups(Span<byte> dest, ulong bits, ulong digits, uint head, uint tail,
         int exponent10, bool legacyRange)
     {
-        uint top = (uint)(digits / 10_000_000_000_000_000UL);
+        // As in yyjson, split the high nine digits into a five-digit
+        // group and a padded quad. The first group has one optional digit.
+        uint leading = head / 10_000u;
+        uint top = leading / 10_000u;
         int extra = digits >= 10_000_000_000_000_000UL ? 1 : 0;
         ulong low = EightDigits(tail);
         // The final group is nonzero, so trimming removes at most seven bytes.
@@ -118,7 +139,8 @@ internal static partial class LuminPackJsonFloatFormatter
         int point = 16 + extra + exponent10;
         bool scientific = UseScientificNotation(legacyRange, exponent10 + trim, point, false);
         int dot = scientific ? 1 : point;
-        ulong high = EightDigits(head - top * 100_000_000u);
+        ulong high = LuminPackJsonNumberFormatter.GetFourDigits(leading - top * 10_000u) |
+            (ulong)LuminPackJsonNumberFormatter.GetFourDigits(head - leading * 10_000u) << 32;
         dest[0] = (byte)'-';
         int start = (int)(bits >> 63);
         if (dot <= 0)
@@ -150,7 +172,7 @@ internal static partial class LuminPackJsonFloatFormatter
             Unsafe.WriteUnaligned(ref Unsafe.Add(ref output, 1), high);
             Unsafe.WriteUnaligned(ref output, InsertPoint(high, position));
             int end = start + 17 - trim;
-            return scientific ? end + WriteExponentUtf8(dest.Slice(end), point - 1) : end;
+            return scientific ? end + WriteGroupedExponent(ref dest[end], point - 1) : end;
         }
 
         if (position < 16 - trim)
@@ -231,7 +253,7 @@ internal static partial class LuminPackJsonFloatFormatter
                 }
                 WriteFloatDigits(ref dest[start], head, group, length, trim);
                 int end = start + length;
-                return scientific ? end + WriteExponentUtf8(dest.Slice(end), point - 1) : end;
+                return scientific ? end + WriteGroupedExponent(ref dest[end], point - 1) : end;
             }
         }
 
