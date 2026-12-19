@@ -18,6 +18,7 @@ Crossbeam's bounded MPMC queue maintains FIFO positions and per-slot publication
 | `LuminBufferWriterPool` | One writer per thread in the ordinary build | At most 32 writers |
 | Immutable framework builders | One cleared builder per closed builder type and thread | At most eight builders per closed builder type |
 | Immutable scalar payloads | One buffer of up to 32 KiB and one weak result per generated serializer and thread, shared across closed types | None |
+| Strict UTF-8 JSON string runs | Three weak admission samples and one weak record for up to 512 strings and 64 KiB of private encoded content, shared across supported profiles | None |
 | Frozen construction storage | None | At most four containers per closed type, subject to capacity admission limits |
 
 The optional `LUMINPACK_BUFFERWRITER_SECOND_TLS` build symbol adds a second thread-local writer. A rented writer remains exclusively owned even when its thread-local slot still references it; its lease state prevents reuse. Nested rentals detach the previous active writer so that it can return through shared storage. Generic object and builder caches remove their local references on rent.

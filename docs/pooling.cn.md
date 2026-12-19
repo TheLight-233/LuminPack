@@ -18,6 +18,7 @@ Crossbeam 有界 MPMC 队列维护 FIFO 位置和每槽发布序号；分段队�
 | `LuminBufferWriterPool` | 普通构建每线程一个 writer | 最多 32 个 writer |
 | 不可变集合 builder | 每个闭合 builder 类型、每线程一个已清理 builder | 每个闭合类型最多八个 |
 | 不可变标量载荷 | 每个生成的序列化器在每线程共用一个至多 32 KiB 的缓冲区和一个结果弱引用，不按闭合类型累加 | 无 |
+| 严格 UTF-8 JSON 字符串序列 | 支持的配置共用三个用于判断是否记录的弱引用和一个记录弱引用，记录最多包含 512 个字符串和 64 KiB 私有编码内容 | 无 |
 | Frozen 构造暂存 | 无 | 每个闭合类型最多四个容器，并受容量准入限制 |
 
 可选构建符号 `LUMINPACK_BUFFERWRITER_SECOND_TLS` 增加第二个线程本地 writer。正在租用的 writer 即使仍被 TLS 引用，也由租约状态阻止重复租用。嵌套租借会解除前一个活动 writer 的缓存归属，使其随后可以归还共享池。普通对象和 builder 池会在租出时移除 TLS 引用。

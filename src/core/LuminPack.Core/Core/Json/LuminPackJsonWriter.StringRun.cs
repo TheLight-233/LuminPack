@@ -35,6 +35,12 @@ public ref partial struct LuminPackJsonWriter
             return;
         }
 
+        if ((uint)(items.Length - 8) <= 512 - 8 &&
+            (items[0] is { Length: > 32 } || items[items.Length >> 1] is { Length: > 32 }) &&
+            IsFirstElement && LuminPackJsonReader.IsBuiltInStrictJson<TOptions>() &&
+            TryWriteLiteralRun<TOptions>(items))
+            return;
+
         int index = 0;
         if (!items.IsEmpty)
             Write<TOptions>(items[index++]);

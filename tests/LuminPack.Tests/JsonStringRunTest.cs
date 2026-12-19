@@ -1,4 +1,5 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR && !LUMINPACK_TEST_NETSTANDARD_CORE
+using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 using System.Text;
@@ -89,6 +90,130 @@ public sealed class JsonStringRunTest
         Assert.Equal(values, System.Text.Json.JsonSerializer.Deserialize<string[]>(bytes));
         Assert.Equal(values, LuminPackSerializer.DeserializeJson<string[], TestStrictUtf8Length>(bytes));
         Assert.Equal(values, LuminPackSerializer.DeserializeJson<List<string>, TestStrictUtf8Token>(bytes));
+    }
+
+    /// <summary>Every slot, including the admission samples, must reflect its current value.</summary>
+    [Fact]
+    public void RepeatedLiteralsTrackChangesAcrossArraysAndLists()
+    {
+        string[] values = Enumerable.Range(0, 24).Select(i => new string('\u96ea', 40) + i).ToArray();
+        values[2] = null!;
+        values[3] = "";
+        values[4] = "a\\b\"c\n";
+        using var output = new LuminBufferWriter(true);
+        for (int i = 0; i < 4; i++)
+            Check();
+        foreach (int at in new[] { 0, 1, 2, 3, 4, 7, values.Length / 2, values.Length - 1 })
+        {
+            string saved = values[at];
+            foreach (string next in new[] { "a", "", null!, "\t\"\\\0", new string('z', 107), "\ud83d\ude00", "\ud800!" })
+            {
+                values[at] = next;
+                Check();
+            }
+            values[at] = saved;
+            Check();
+        }
+        Array.Reverse(values, 5, 6);
+        Check();
+
+        void Check()
+        {
+            byte[] expected = ScalarArray(values);
+            output.Reset();
+            LuminPackSerializer.SerializeJson<string[], TestStrictUtf8Length>(values, output);
+            Assert.Equal(expected, output.GetSpan().ToArray());
+            output.GetSpan().Fill(0xcd);
+            output.Reset();
+            LuminPackSerializer.SerializeJson<List<string>, TestStrictUtf8Token>(values.ToList(), output);
+            Assert.Equal(expected, output.GetSpan().ToArray());
+        }
+    }
+
+    /// <summary>Check exact copy boundaries, retention limits, unrelated windows and owner growth.</summary>
+    [Fact]
+    public void LiteralBodiesStayWithinTheCurrentWindow()
+    {
+        int[] widths = [63, 64, 65, 127, 128, 129, 191, 192, 193, 33, 257];
+        using var source = new LuminBufferWriter(true);
+        foreach (int count in new[] { 7, 8, 32, 256, 512, 513 })
+        {
+            string[] values = Enumerable.Range(0, count)
+                .Select(i => new string((char)('a' + i % 26), widths[i % widths.Length])).ToArray();
+            byte[] expected = ScalarArray(values);
+            for (int i = 0; i < 3; i++)
+            {
+                source.Reset();
+                LuminPackSerializer.SerializeJson<string[], TestStrictUtf8Length>(values, source);
+                Assert.Equal(expected, source.GetSpan().ToArray());
+            }
+            source.ResetAndRelease();
+            using var target = new LuminBufferWriter(true);
+            var writer = new LuminPackJsonWriter(target);
+            writer.WriteArrayStart<TestStrictUtf8Length>();
+            writer.Write<TestStrictUtf8Length>(new string('x', 32700));
+            writer.WriteArrayStart<TestStrictUtf8Length>();
+            writer.WriteStringRun<TestStrictUtf8Length>(values);
+            writer.WriteArrayEnd<TestStrictUtf8Length>();
+            writer.Write<TestStrictUtf8Length>("tail");
+            writer.WriteArrayEnd<TestStrictUtf8Length>();
+            byte[] actual = writer.GetSpan().ToArray();
+            Assert.True(actual.AsSpan(32704, expected.Length).SequenceEqual(expected));
+            Assert.True(actual.AsSpan().EndsWith(",\"tail\"]"u8));
+
+            var external = new System.Buffers.ArrayBufferWriter<byte>(1);
+            LuminPackSerializer.SerializeJson<string[], TestStrictUtf8Length>(values, external);
+            Assert.Equal(expected, external.WrittenSpan.ToArray());
+        }
+    }
+
+    /// <summary>The thread must neither root old text nor rely on a retained entry surviving collection.</summary>
+    [Fact]
+    public void LiteralKeysAreCollectibleAndNewValuesCanBeWrittenAfterGc()
+    {
+        var values = Enumerable.Range(0, 32).Select(i => new string('a', 80) + i).ToArray();
+        using var buffer = new LuminBufferWriter(true);
+        var weak = FillAndReplace(values, buffer);
+        GC.Collect();
+        Assert.False(weak.IsAlive);
+        byte[] expected = ScalarArray(values);
+        for (int i = 0; i < 3; i++)
+        {
+            buffer.Reset();
+            LuminPackSerializer.SerializeJson<string[], TestStrictUtf8Length>(values, buffer);
+            Assert.Equal(expected, buffer.GetSpan().ToArray());
+        }
+    }
+
+    /// <summary>Release the original sample after its writer frame has exited.</summary>
+    /// <param name="values">A mutable source with one slot to replace.</param>
+    /// <param name="buffer">A caller-owned writer reused for several operations.</param>
+    /// <returns>A weak reference to the displaced string.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference FillAndReplace(string[] values, LuminBufferWriter buffer)
+    {
+        var weak = new WeakReference(values[0]);
+        for (int i = 0; i < 3; i++)
+        {
+            buffer.Reset();
+            LuminPackSerializer.SerializeJson<string[], TestStrictUtf8Length>(values, buffer);
+        }
+        values[0] = new string('b', 100);
+        return weak;
+    }
+
+    /// <summary>Write every element independently for an exact reference.</summary>
+    /// <param name="values">The current contents of the array.</param>
+    /// <returns>The bytes produced by the scalar writer.</returns>
+    private static byte[] ScalarArray(string[] values)
+    {
+        using var output = new LuminBufferWriter(true);
+        var writer = new LuminPackJsonWriter(output);
+        writer.WriteArrayStart<TestStrictUtf8Length>();
+        foreach (string item in values)
+            writer.Write<TestStrictUtf8Length>(item);
+        writer.WriteArrayEnd<TestStrictUtf8Length>();
+        return writer.GetSpan().ToArray();
     }
 
     /// <summary>Compare owned list batches and the external element loop with scalar output.</summary>
