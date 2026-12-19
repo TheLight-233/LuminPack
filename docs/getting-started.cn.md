@@ -67,6 +67,8 @@ LuminPackSerializer.Deserialize(bytes, ref copy);
 
 带 `ref` 参数的读取方法返回消耗的字节数（或字符数）。
 
+需要保留动态字段或只读取一部分内容时，可以用 [JSON DOM](json-dom.cn.md)。从源码引用 Core 和 Next 后，可以通过 `document.RootElement["payload"].Deserialize<Person>()` 将选中的子树读成模型。
+
 ## 入口一览
 
 | 输入 / 输出 | 二进制 | JSON |

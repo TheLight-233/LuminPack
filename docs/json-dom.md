@@ -1,0 +1,107 @@
+# JSON DOM
+
+[Chinese](json-dom.cn.md) · [Back to README](../README.md)
+
+Use the DOM when a message has a known envelope and a variable payload, when you only need a few fields, or when you need to edit a document while retaining unknown properties. For a known schema, `LuminPackSerializer.DeserializeJson<T>` can read the model directly.
+
+[Reference Core and Next from source](getting-started.md#from-source) and import `LuminPack`. Core provides the document and mutable tree. Next supplies typed subtree reads and model fields. The DOM has no binary representation.
+
+## Read selected values
+
+```csharp
+using LuminPack;
+
+using var document = LuminJsonDocument.Parse(
+    """{"items":[{"id":7,"label":"first"},{"id":9,"label":"second"}]}""");
+
+LuminJsonElement items = document.RootElement["items"];
+int firstId = items[0]["id"].GetInt32();
+bool found = items[1]["label"].ValueEquals("second"u8);
+
+foreach (var item in items.EnumerateArray())
+{
+    if (item.TryGetProperty("id"u8, out var id))
+        Console.WriteLine(id.GetInt32());
+}
+
+LuminJsonElement saved = document.RootElement.GetPointer("/items/1").Clone();
+```
+
+Each element is a value-type view over the original input and an index. Array length and property count are available through `GetArrayLength()` and `GetPropertyCount()`. Use `EnumerateArray()` or `EnumerateObject()` for one pass. Their `foreach` enumerators are structs. A property exposes `Name`, `NameElement`, `NameEquals` and `Value`.
+
+Property names use ordinal comparison after escape decoding. Enumeration preserves order and duplicate names. A lookup selects the last match. A missing key makes `TryGetProperty` return false with an undefined element. An explicit `null` produces `LuminJsonValueKind.Null` and `GetString()` returns null. Access with the wrong kind throws. Use `ValueKind` before reading mixed data.
+
+`GetPointer` and `TryGetPointer` use plain JSON Pointer syntax. An empty path selects the current value. Encode `/` in a name as `~1` and `~` as `~0`. Array indices start at zero and have no leading zeroes. URI fragments and append markers are unsupported.
+
+## Input and lifetime
+
+| Entry | Input ownership | Result |
+| --- | --- | --- |
+| `LuminJsonDocument.Parse(string)` | Retains the immutable UTF-16 source | Dispose the document |
+| `LuminJsonDocument.Parse(ReadOnlySpan<char>)` | Copies the window to a string | Dispose the document |
+| `LuminJsonDocument.Parse(ReadOnlySpan<byte>)` or `Parse(in ReadOnlySequence<byte>)` | Copies UTF-8 to private pooled storage | Dispose the document |
+| `LuminJsonDocument.ParseBorrowed(ReadOnlyMemory<byte>)` | Reads the supplied UTF-8 window in place | Keep it alive and unchanged until disposal |
+| `LuminJsonElement.Parse(...)` or `LuminJsonNode.Parse(...)` | Retains a string or copies UTF-8 into owned storage | No disposal required |
+
+A read-only document supports simultaneous readers. Finish all reads before calling `Dispose()`, including any use of borrowed spans and enumerators. Copying a `LuminJsonElement` copies the view. Use `Clone()` to keep a subtree independently or `ToNode()` to edit a private copy.
+
+Parsing validates a single complete value, including separators, escapes, UTF-8, UTF-16 surrogate pairs and finite number range. The default maximum nesting depth is 1024. Pass `maxDepth` to choose a bound. A nonpositive value disables the depth bound. Enforce a suitable input size limit before parsing external data. See [input safety](security.md).
+
+## Avoid intermediate strings
+
+- Prefer `GetProperty("id"u8)` on UTF-8 input and `GetProperty("id")` on UTF-16 input. Both accept spans. `NameEquals` and `ValueEquals` compare decoded content.
+- `TryGetStringUtf8` and `TryGetStringUtf16` borrow an unquoted span when the token is an unescaped string in the requested encoding. `CopyString(Span<byte>)` and `CopyString(Span<char>)` decode or transcode into a sufficiently large destination and return the number of units written.
+- `GetRawUtf8()` and `GetRawUtf16()` borrow the original token in the document's encoding, including quotes, escapes and internal whitespace. `GetRawText()` and `ToUtf8Bytes()` return independent results. Surrounding document whitespace is excluded.
+- Read numbers with `GetInt32`, `GetUInt32`, `GetInt64`, `GetUInt64`, `GetSingle`, `GetDouble` or `GetDecimal`. Integer access requires integer syntax and a value in range. Decimal access reads the original digits.
+- `WriteTo(IBufferWriter<byte>)` emits a UTF-8 value. Inside an existing JSON writer, use `WriteTo<TOptions>(ref writer)` with the enclosing profile so the writer maintains encoding and separators.
+
+## Edit a document
+
+```csharp
+using LuminPack;
+
+var tree = LuminJsonNode.Parse("""{ "items": [ {"id":1} ], "cost":1.00e2 }""");
+tree["items"][0]["id"] = 2;
+tree["items"].AsArray().Add(new LuminJsonObject { ["id"] = 3 });
+tree["note"] = null;
+tree.AsObject().Remove("note");
+
+string json = tree.ToJsonString();
+LuminJsonElement snapshot = tree.ToElement();
+```
+
+Parsed trees create child nodes on demand. Replacements can copy unchanged ranges directly, preserving the original number spelling, escapes and spacing. Insertions and removals rebuild the affected container's punctuation. Untouched subtrees retain their original text.
+
+Assignment replaces the last matching property or appends a new one. `Add` appends even a duplicate, and `Remove` deletes the last match. A null assignment stores JSON null. A node can have only one parent. Remove it before moving it or use `DeepClone()`. Mutable trees require caller synchronization. `ToElement()` returns a snapshot independent of later edits.
+
+## Combine generated models and dynamic JSON
+
+```csharp
+using LuminPack;
+using LuminPack.Attribute;
+using LuminPack.Option;
+
+var envelope = LuminPackSerializer.DeserializeJson<Envelope, LuminPackUtf8LengthOptions>(
+    """{"Kind":"score","Data":{"Points":9001}}"""u8);
+Score score = envelope.Data.Deserialize<Score, LuminPackUtf8LengthOptions>();
+string forwarded = LuminPackSerializer.SerializeJson(envelope);
+
+[LuminPackable]
+public partial class Envelope
+{
+    public string Kind = "";
+    public LuminJsonElement Data;
+}
+
+[LuminPackable]
+public partial class Score
+{
+    public int Points;
+}
+```
+
+`element.Deserialize<T>()` uses the target's declared profile. `element.Deserialize<T, TOptions>()` supplies a profile explicitly. Matching encodings read the indexed slice directly. A different encoding converts only the selected value. Normal generated input limits, registration and static binding apply. Keep `using LuminPack;` in scope for the generated extension.
+
+A generated `LuminJsonElement` field owns its selected value independently of the reader buffer. Use `LuminJsonNode` for editable fields, or `LuminJsonObject`, `LuminJsonArray`, `LuminJsonContainer` and `LuminJsonValue` for a restricted shape. A JSON null read into a node reference becomes a C# null. `LuminJsonNode.Parse("null")` creates a null node. A `LuminJsonDocument` field also owns its input and should be disposed. Initialize element fields before writing. A default element is undefined.
+
+The generated JSON writer emits these values directly without surrounding string quotes. A binary operation that reaches a DOM formatter throws `NotSupportedException`. Use a separate binary model if a protocol also needs a binary representation.

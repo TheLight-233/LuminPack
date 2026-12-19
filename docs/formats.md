@@ -78,6 +78,8 @@ A binary `TimeZoneInfo` record with marker `0` carries the sender’s complete s
 
 The default text encoding is UTF-16; select UTF-8 with `[LuminPackOption(StringEncoding = LuminPackStringEncoding.UTF8)]` on the root type. Both ends must use the same encoding.
 
+[JSON DOM](json-dom.md) fields embed the selected JSON value directly. An element preserves the original number spelling, escapes, property order and duplicate names. DOM types are JSON-only.
+
 | C# value | JSON |
 | --- | --- |
 | `null` | `null` |

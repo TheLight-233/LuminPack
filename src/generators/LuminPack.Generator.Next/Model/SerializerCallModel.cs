@@ -86,6 +86,9 @@ internal enum SerializerApi
 
     /// <summary><c>void DeserializeJson&lt;T&gt;(ref LuminPackJsonReader, scoped ref T)</c>.</summary>
     DeserializeJsonReader,
+
+    /// <summary><c>T Deserialize&lt;T&gt;(this LuminJsonElement)</c>.</summary>
+    DeserializeJsonElement,
 }
 
 /// <summary>The allocating write selected for a closed payload.</summary>
@@ -479,6 +482,9 @@ internal readonly struct CallFact : IEquatable<CallFact>
 {
     internal readonly BinaryComparison? Comparison;
 
+    /// <summary>Whether this call needs the optional JSON element extensions, even for an open payload.</summary>
+    internal readonly bool Element;
+
     /// <summary>The closed call, or null when the invocation stays on the generic facade or is not a facade call.</summary>
     internal readonly SerializerCallModel? Call;
 
@@ -489,19 +495,22 @@ internal readonly struct CallFact : IEquatable<CallFact>
     /// <param name="call">The bound call, if available.</param>
     /// <param name="whole">The operations every payload retains.</param>
     /// <param name="comparison">A closed comparison that needs no serialization operations.</param>
-    internal CallFact(SerializerCallModel? call, Rendering.Emitters.GeneratedOperations whole, BinaryComparison? comparison = null)
+    /// <param name="element">Whether an open call uses the JSON element extension.</param>
+    internal CallFact(SerializerCallModel? call, Rendering.Emitters.GeneratedOperations whole, BinaryComparison? comparison = null,
+        bool element = false)
     {
         Call = call;
         Whole = whole;
         Comparison = comparison;
+        Element = element || call?.Api == SerializerApi.DeserializeJsonElement;
     }
 
     /// <inheritdoc/>
-    public bool Equals(CallFact other) => Whole == other.Whole && Equals(Call, other.Call) && Equals(Comparison, other.Comparison);
+    public bool Equals(CallFact other) => Element == other.Element && Whole == other.Whole && Equals(Call, other.Call) && Equals(Comparison, other.Comparison);
 
     /// <inheritdoc/>
     public override bool Equals(object? obj) => obj is CallFact other && Equals(other);
 
     /// <inheritdoc/>
-    public override int GetHashCode() => (Call?.GetHashCode() ?? 0) ^ (Comparison?.GetHashCode() ?? 0) ^ (int)Whole;
+    public override int GetHashCode() => (Call?.GetHashCode() ?? 0) ^ (Comparison?.GetHashCode() ?? 0) ^ (int)Whole ^ Element.GetHashCode();
 }

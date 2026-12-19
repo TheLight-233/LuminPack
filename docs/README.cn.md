@@ -449,6 +449,7 @@ public partial class Room
 | | 指南 | 适用场景 |
 | :---: | --- | --- |
 | 🚀 | [**读写 API**](getting-started.cn.md) | 选择字节数组、缓冲区或流，按需使用异步读写。 |
+| 🌳 | [**JSON DOM**](json-dom.cn.md) | 查询和编辑 JSON，保留动态字段，或将子树读成强类型模型。 |
 | 🎯 | [**定义类型**](defining-types.cn.md) | 选择要保存的字段和属性，指定构造函数与序列化回调。 |
 | 📝 | [**版本兼容**](versioning.cn.md) | 让新旧存档互读，处理字段增删、重命名和缺失值。 |
 | 🎭 | [**多态与 Union**](polymorphism.cn.md) | 通过接口或抽象类读写派生类型，处理泛型和跨程序集的实现。 |

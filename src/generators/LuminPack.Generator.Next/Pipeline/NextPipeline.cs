@@ -74,6 +74,8 @@ internal static partial class NextPipeline
             .Combine(comparisons).Select(static (pair, _) => pair.Right.IsEmpty ? pair.Left : pair.Left.AddRange(pair.Right))
             .WithComparer(FactArrayComparer<CallFact>.Instance)
             .WithTrackingName("LuminPack.Next.CollectedCalls");
+        context.RegisterSourceOutput(calls.Select(static (items, _) => UsesElement(items)),
+            static (production, used) => PublishElement(production, used));
         // Generated extensions, state calls, registrations and facade method groups keep their operations for every payload.
         var usage = context.SyntaxProvider.CreateSyntaxProvider(
             static (node, _) => OperationUsageAnalysis.IsUsageCandidate(node) && ConsumerTree(node.SyntaxTree),
@@ -130,6 +132,26 @@ internal static partial class NextPipeline
             if (fact.Comparison is { Location.Length: 0 })
                 return SerializerFacadeSource.ComparisonWithFallback;
         return SerializerFacadeSource.Comparison;
+    }
+
+    /// <summary>Detects use of the consumer-owned extension independently of the payload's binding mode.</summary>
+    /// <param name="items">The normalized consumer calls.</param>
+    /// <returns>Whether the extension must be emitted.</returns>
+    private static bool UsesElement(ImmutableArray<CallFact> items)
+    {
+        foreach (var item in items)
+            if (item.Element)
+                return true;
+        return false;
+    }
+
+    /// <summary>Publishes the optional JSON subtree read extensions.</summary>
+    /// <param name="production">The current source output.</param>
+    /// <param name="used">Whether the extension was resolved in consumer code.</param>
+    private static void PublishElement(SourceProductionContext production, bool used)
+    {
+        if (used)
+            production.AddSource(PublicationHint(GenerationKind.Json, "LuminPackGen.JsonElement.g.cs"), JsonElementFacadeSource.Source);
     }
 
     /// <summary>Publishes the optional comparison facade.</summary>

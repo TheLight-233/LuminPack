@@ -17,6 +17,11 @@ namespace LuminPack.Code
         internal static void ThrowWriterDisposed() =>
             throw new ObjectDisposedException(nameof(Utility.LuminBufferWriter));
 
+        /// <summary>Rejects use of a JSON view after its index has been returned.</summary>
+        [DoesNotReturn]
+        internal static void ThrowJsonDocumentDisposed() =>
+            throw new ObjectDisposedException(nameof(LuminJsonDocument));
+
         /// <summary>Reports disposal failures after every excess pooled item has been released.</summary>
         /// <param name="errors">The exceptions observed during the completed drain.</param>
         [DoesNotReturn]

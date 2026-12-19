@@ -1,0 +1,245 @@
+using System.Runtime.CompilerServices;
+using LuminPack.Code;
+using LuminPack.Core;
+using LuminPack.Option;
+
+namespace LuminPack;
+
+/// <summary>An immutable scalar in a mutable JSON tree. Replace its parent slot to change it.</summary>
+public sealed class LuminJsonValue : LuminJsonNode
+{
+    private enum Representation : byte
+    {
+        Original,
+        String,
+        Signed,
+        Unsigned,
+        Single,
+        Double,
+        Decimal,
+        Boolean,
+        Null
+    }
+
+    private readonly Representation _format;
+    private readonly string? _text;
+    private readonly long _bits;
+    private readonly decimal _decimal;
+
+    /// <summary>Retains a validated scalar for lazy decoding.</summary>
+    /// <param name="source">An independently owned token.</param>
+    internal LuminJsonValue(LuminJsonElement source) : base(source) { }
+
+    /// <summary>Creates a scalar without boxing numeric values.</summary>
+    /// <param name="format">Selects the active field.</param>
+    /// <param name="bits">An integer, Boolean, or floating-point bit pattern.</param>
+    /// <param name="text">An unescaped string.</param>
+    /// <param name="number">An exact decimal value.</param>
+    private LuminJsonValue(Representation format, long bits = 0, string? text = null, decimal number = 0) : base(default)
+    {
+        _format = format;
+        _bits = bits;
+        _text = text;
+        _decimal = number;
+    }
+
+    /// <inheritdoc/>
+    public override LuminJsonValueKind ValueKind => _format switch
+    {
+        Representation.Original => Source.ValueKind,
+        Representation.Null => LuminJsonValueKind.Null,
+        Representation.Boolean => _bits == 0 ? LuminJsonValueKind.False : LuminJsonValueKind.True,
+        Representation.String => LuminJsonValueKind.String,
+        _ => LuminJsonValueKind.Number
+    };
+
+    /// <summary>Creates a JSON null node.</summary>
+    /// <returns>An unparented null.</returns>
+    public static LuminJsonValue CreateNull() => new(Representation.Null);
+
+    /// <summary>Creates a string or null.</summary>
+    /// <param name="value">The unescaped text.</param>
+    /// <returns>A JSON scalar.</returns>
+    public static LuminJsonValue Create(string? value)
+    {
+        if (value is null)
+            return CreateNull();
+        LuminPackJsonReader.ValidateDocumentText(value.AsSpan());
+        return new LuminJsonValue(Representation.String, text: value);
+    }
+
+    /// <summary>Creates a Boolean.</summary>
+    /// <param name="value">The Boolean value.</param>
+    /// <returns>A JSON scalar.</returns>
+    public static LuminJsonValue Create(bool value) => new(Representation.Boolean, value ? 1 : 0);
+
+    /// <summary>Creates a signed integer.</summary>
+    /// <param name="value">The exact integer.</param>
+    /// <returns>A JSON scalar.</returns>
+    public static LuminJsonValue Create(long value) => new(Representation.Signed, value);
+
+    /// <summary>Creates an unsigned integer.</summary>
+    /// <param name="value">The exact integer.</param>
+    /// <returns>A JSON scalar.</returns>
+    public static LuminJsonValue Create(ulong value) => new(Representation.Unsigned, unchecked((long)value));
+
+    /// <summary>Creates an unsigned integer.</summary>
+    /// <param name="value">The exact integer.</param>
+    /// <returns>A JSON scalar.</returns>
+    public static LuminJsonValue Create(uint value) => Create((ulong)value);
+
+    /// <summary>Creates an exact decimal.</summary>
+    /// <param name="value">The decimal value.</param>
+    /// <returns>A JSON scalar.</returns>
+    public static LuminJsonValue Create(decimal value) => new(Representation.Decimal, number: value);
+
+    /// <summary>Creates a finite single-precision number.</summary>
+    /// <param name="value">The number.</param>
+    /// <returns>A JSON scalar.</returns>
+    public static LuminJsonValue Create(float value)
+    {
+        if (!float.IsFinite(value))
+            LuminPackExceptionHelper.ThrowArgumentOutOfRangeException(nameof(value), "JSON numbers must be finite.");
+        return new LuminJsonValue(Representation.Single, BitConverter.SingleToInt32Bits(value));
+    }
+
+    /// <summary>Creates a finite double-precision number.</summary>
+    /// <param name="value">The number.</param>
+    /// <returns>A JSON scalar.</returns>
+    public static LuminJsonValue Create(double value)
+    {
+        if (!double.IsFinite(value))
+            LuminPackExceptionHelper.ThrowArgumentOutOfRangeException(nameof(value), "JSON numbers must be finite.");
+        return new LuminJsonValue(Representation.Double, BitConverter.DoubleToInt64Bits(value));
+    }
+
+    /// <summary>Reads a decoded string or JSON null.</summary>
+    /// <returns>The decoded value.</returns>
+    internal string? ReadString() => _format switch
+    {
+        Representation.Original => Source.GetString(),
+        Representation.Null or Representation.String => _text,
+        _ => LuminPackExceptionHelper.ThrowInvalidOperationException<string?>("Expected a JSON string or null.")
+    };
+
+    /// <summary>Reads a Boolean literal.</summary>
+    /// <returns>The decoded value.</returns>
+    internal bool ReadBoolean() => _format == Representation.Original ? Source.GetBoolean() :
+        _format == Representation.Boolean ? _bits != 0 :
+        LuminPackExceptionHelper.ThrowInvalidOperationException<bool>("Expected a JSON Boolean.");
+
+    /// <summary>Reads a signed 32-bit integer.</summary>
+    /// <returns>The decoded integer.</returns>
+    internal int ReadInt32() => _format == Representation.Original ? Source.GetInt32() : checked((int)ReadInt64());
+
+    /// <summary>Reads an unsigned 32-bit integer.</summary>
+    /// <returns>The decoded integer.</returns>
+    internal uint ReadUInt32() => _format == Representation.Original ? Source.GetUInt32() : checked((uint)ReadUInt64());
+
+    /// <summary>Reads an exact signed integer.</summary>
+    /// <returns>The decoded integer.</returns>
+    internal long ReadInt64() => _format switch
+    {
+        Representation.Signed => _bits,
+        Representation.Unsigned => checked((long)unchecked((ulong)_bits)),
+        Representation.Original => Source.GetInt64(),
+        _ => ReadCanonical<long>()
+    };
+
+    /// <summary>Reads an exact unsigned integer.</summary>
+    /// <returns>The decoded integer.</returns>
+    internal ulong ReadUInt64() => _format switch
+    {
+        Representation.Signed => checked((ulong)_bits),
+        Representation.Unsigned => unchecked((ulong)_bits),
+        Representation.Original => Source.GetUInt64(),
+        _ => ReadCanonical<ulong>()
+    };
+
+    /// <summary>Reads a single-precision number.</summary>
+    /// <returns>The decoded number.</returns>
+    internal float ReadSingle() => _format switch
+    {
+        Representation.Original => Source.GetSingle(),
+        Representation.Signed => _bits,
+        Representation.Unsigned => unchecked((ulong)_bits),
+        Representation.Single => BitConverter.Int32BitsToSingle((int)_bits),
+        _ => ReadCanonical<float>()
+    };
+
+    /// <summary>Reads a double-precision number.</summary>
+    /// <returns>The decoded number.</returns>
+    internal double ReadDouble() => _format switch
+    {
+        Representation.Signed => _bits,
+        Representation.Unsigned => unchecked((ulong)_bits),
+        Representation.Double => BitConverter.Int64BitsToDouble(_bits),
+        Representation.Original => Source.GetDouble(),
+        _ => ReadCanonical<double>()
+    };
+
+    /// <summary>Reads an exact decimal.</summary>
+    /// <returns>The decoded number.</returns>
+    internal decimal ReadDecimal() => _format switch
+    {
+        Representation.Signed => _bits,
+        Representation.Unsigned => unchecked((ulong)_bits),
+        Representation.Decimal => _decimal,
+        Representation.Original => Source.GetDecimal(),
+        _ => ReadCanonical<decimal>()
+    };
+
+    /// <summary>Converts an edited number through its exact JSON spelling without allocating a snapshot.</summary>
+    /// <typeparam name="T">The requested scalar type.</typeparam>
+    /// <returns>The value produced by the regular typed reader.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private T ReadCanonical<T>() where T : struct
+    {
+        if (ValueKind != LuminJsonValueKind.Number)
+            LuminPackExceptionHelper.ThrowInvalidOperationException("Expected a JSON number.");
+        // All built-in finite numeric spellings and their writer reservations fit in this window.
+        Span<byte> buffer = stackalloc byte[128];
+        var writer = new LuminPackJsonWriter(ref buffer, null!);
+        WriteScalar<LuminPackUtf8LengthOptions>(ref writer);
+        ReadOnlySpan<byte> token = writer.GetSpan();
+        var reader = new LuminPackJsonReader(ref token, null!) { CurrentTokenType = LuminPackJsonReader.JsonTokenType.Number };
+        return reader.Read<T, LuminPackUtf8LengthOptions>();
+    }
+
+    /// <summary>Writes a newly created scalar using the existing typed writer kernels.</summary>
+    /// <typeparam name="TOptions">The active document profile.</typeparam>
+    /// <param name="writer">The destination writer.</param>
+    internal void WriteScalar<TOptions>(ref LuminPackJsonWriter writer) where TOptions : struct, ILuminPackOptions
+    {
+        switch (_format)
+        {
+            case Representation.String:
+                writer.Write<TOptions>(_text);
+                break;
+            case Representation.Signed:
+                writer.Write<TOptions>(_bits);
+                break;
+            case Representation.Unsigned:
+                writer.Write<TOptions>(unchecked((ulong)_bits));
+                break;
+            case Representation.Single:
+                writer.Write<TOptions>(BitConverter.Int32BitsToSingle((int)_bits));
+                break;
+            case Representation.Double:
+                writer.Write<TOptions>(BitConverter.Int64BitsToDouble(_bits));
+                break;
+            case Representation.Decimal:
+                writer.Write<TOptions>(_decimal);
+                break;
+            case Representation.Boolean:
+                writer.Write<TOptions>(_bits != 0);
+                break;
+            case Representation.Null:
+                writer.WriteNull<TOptions>();
+                break;
+            default:
+                Source.WriteTo<TOptions>(ref writer);
+                break;
+        }
+    }
+}

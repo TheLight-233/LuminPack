@@ -74,7 +74,7 @@ internal static class NextCompatibilityRegression
                     throw new InvalidOperationException(name + ": " + string.Join(Environment.NewLine, emitted.Diagnostics));
                 byte[] image = pe.ToArray(), symbols = pdb.ToArray();
                 var rewritten = StaticCallAssembly.Rewrite(image, symbols, paths);
-                if (rewrite ? rewritten is not { Calls: 11, Pdb.Length: > 0 } : rewritten != null)
+                if (rewrite ? rewritten is not { Calls: 14, Pdb.Length: > 0 } : rewritten != null)
                     throw new InvalidOperationException(name + ": unexpected static rewrite.");
                 if (rewrite && language == LanguageVersion.CSharp9)
                     VerifyEmbeddedSymbols(output, paths, name);
@@ -106,7 +106,7 @@ internal static class NextCompatibilityRegression
             throw new InvalidOperationException(name + ": " + string.Join(Environment.NewLine, emitted.Diagnostics));
         byte[] image = emittedImage.ToArray();
         var rewritten = StaticCallAssembly.Rewrite(image, Array.Empty<byte>(), paths);
-        if (rewritten is not { Calls: 11, Pdb.Length: 0 })
+        if (rewritten is not { Calls: 14, Pdb.Length: 0 })
             throw new InvalidOperationException(name + ": unexpected rewrite result for embedded symbols.");
 
         var before = SourceMapping(image);
@@ -173,6 +173,13 @@ internal static class NextCompatibilityRegression
         }
 
         [LuminPackable]
+        public sealed class DocumentFields
+        {
+            public LuminJsonElement Item;
+            public LuminJsonNode Tree;
+        }
+
+        [LuminPackable]
         public sealed class Payload
         {
             public long Wide;
@@ -199,6 +206,14 @@ internal static class NextCompatibilityRegression
 
             public static bool Exercise()
             {
+                const string data = "{\"Item\":[42],\"Tree\":{\"ok\":false}}";
+                var element = LuminJsonElement.Parse(data);
+                var fields = element.Deserialize<DocumentFields>();
+                var utf8 = element.Deserialize<DocumentFields, LuminPackUtf8LengthOptions>();
+                if (fields.Item[0].GetInt32() != 42 || utf8.Tree["ok"].GetBoolean() || !utf8.Item.IsUtf8 ||
+                    LuminPackSerializer.SerializeJson(utf8) != data)
+                    return false;
+
                 byte[] first = new byte[8];
                 byte[] second = new byte[8];
                 second[1] = 42;

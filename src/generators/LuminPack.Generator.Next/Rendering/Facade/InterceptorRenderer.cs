@@ -420,6 +420,9 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
             case SerializerApi.DeserializeJsonString:
                 signature = type + " " + name + "(string buffer)";
                 break;
+            case SerializerApi.DeserializeJsonElement:
+                signature = type + " " + name + "(this global::LuminPack.LuminJsonElement element)";
+                break;
             case SerializerApi.DeserializeJsonBytes:
                 signature = type + " " + name + "(ReadOnlySpan<byte> buffer)";
                 break;
@@ -550,6 +553,7 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
             SerializerApi.SerializeJsonString => JsonStringWrite,
             SerializerApi.SerializeJsonBufferWriter => JsonBufferWriter,
             SerializerApi.SerializeJsonBuffer => JsonBufferWrite,
+            SerializerApi.DeserializeJsonElement => JsonElementRead + LocalRead("ReadBytes", "ReadOnlySpan<byte>", JsonSpanRead),
             SerializerApi.DeserializeJsonBytes => ReturnValue(JsonSpanRead, "buffer"),
             SerializerApi.DeserializeJsonChars => ReturnValue(JsonCharacters(), "buffer", "ReadOnlySpan<char>"),
             SerializerApi.DeserializeJsonString => StringCheck + ReturnValue(JsonCharacters(), "buffer.AsSpan()", "ReadOnlySpan<char>"),
@@ -1165,6 +1169,24 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
                         var writer = new LuminPackJsonWriter(writerBuffer);
                         %WRITE%
                         writerBuffer.CompleteWrite(writer.CurrentIndex);
+        """ + "\n";
+
+    private const string JsonElementRead = """
+                        %TYPE% result = default!;
+                        byte[]? rented = null;
+                        try
+                        {
+                            var data = global::LuminPack.LuminJsonElementExtensions.Input(element,
+                                default(%PROFILE%).JsonByteCount(1) == 1, %LIMIT_VALUE%, ref rented);
+                            ReadBytes(data, ref result);
+                            return result;
+                        }
+                        finally
+                        {
+                            if (rented != null)
+                                ArrayPool<byte>.Shared.Return(rented, true);
+                        }
+
         """ + "\n";
 
     private const string JsonSpanRead = """

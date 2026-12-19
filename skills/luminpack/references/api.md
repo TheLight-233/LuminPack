@@ -44,6 +44,16 @@ Binary and JSON `ref` overloads fill compatible existing storage. JSON reuses ob
 
 For ordinary types marked with `[LuminPackPoolRent]`, even the APIs without `ref` (`Deserialize<T>` and `DeserializeJson<T>`) rent an instance and read through its existing graph using reuse. An existing non-null `ref` target is reused without renting again.
 
+## JSON DOM
+
+Use `LuminJsonDocument.Parse` for a disposable, read-only document over a string, a character span, UTF-8 bytes or a segmented UTF-8 sequence. Byte input is copied unless you explicitly borrow stable `ReadOnlyMemory<byte>` with `ParseBorrowed`. The default depth limit is 1024. The root, subtrees, iterators and spans share the document lifetime. `element.Clone()` and `LuminJsonElement.Parse` return independently owned elements.
+
+Use `element.GetProperty("name"u8)`, `TryGetProperty`, array indexers, `EnumerateObject`, `EnumerateArray` or `GetPointer("/rows/0")`. Lookup selects the last duplicate. Inspect `ValueKind` to distinguish a missing property from JSON null. Compare strings with `ValueEquals`. Borrow plain strings with `TryGetStringUtf8` or `TryGetStringUtf16`, decode into caller storage with `CopyString`, and get original spelling with `GetRawUtf8` or `GetRawUtf16` in the input encoding.
+
+`LuminJsonNode.Parse` and `element.ToNode()` create editable trees. Use `AsObject()` or `AsArray()` for structural edits. A null assignment stores JSON null. Use `Remove` or `RemoveAt` to delete. Each node can have one parent. Use `DeepClone()` for a separate tree and `ToElement()` for a read-only snapshot. Either representation supports `WriteTo(IBufferWriter<byte>)` for UTF-8 and `WriteTo<TOptions>(ref writer)` inside a document.
+
+Next generates `element.Deserialize<T>()` and `element.Deserialize<T, TOptions>()` for subtree reads. A DOM field emits an embedded JSON value. Binary calls that reach a DOM formatter throw `NotSupportedException`. See [JSON DOM](../../../docs/json-dom.md).
+
 ## Options
 
 ```csharp

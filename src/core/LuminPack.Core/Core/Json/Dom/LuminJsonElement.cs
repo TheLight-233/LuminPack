@@ -1,0 +1,347 @@
+using System.Buffers;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using LuminPack.Code;
+using LuminPack.Core;
+using LuminPack.Option;
+using Row = LuminPack.LuminJsonDocument.Row;
+
+namespace LuminPack;
+
+/// <summary>The JSON value visible at an element or a mutable node.</summary>
+public enum LuminJsonValueKind : byte
+{
+    /// <summary>A default element with no value.</summary>
+    Undefined,
+    /// <summary>An ordered sequence of named properties.</summary>
+    Object,
+    /// <summary>An ordered sequence of values.</summary>
+    Array,
+    /// <summary>A quoted string.</summary>
+    String,
+    /// <summary>A JSON number with its original spelling.</summary>
+    Number,
+    /// <summary>The true literal.</summary>
+    True,
+    /// <summary>The false literal.</summary>
+    False,
+    /// <summary>The null literal.</summary>
+    Null
+}
+
+/// <summary>A read-only view of one JSON value. Copies refer to the same document.</summary>
+public readonly partial struct LuminJsonElement
+{
+    private readonly LuminJsonDocument? _document;
+    internal readonly int Index;
+
+    /// <summary>Constructs a view over a validated row.</summary>
+    /// <param name="document">The owner of the indexed input.</param>
+    /// <param name="index">The value row.</param>
+    internal LuminJsonElement(LuminJsonDocument document, int index)
+    {
+        _document = document;
+        Index = index;
+    }
+
+    internal bool IsDefined => _document is not null;
+
+    internal LuminJsonDocument Document => _document ??
+        LuminPackExceptionHelper.ThrowInvalidOperationException<LuminJsonDocument>("The JSON element is undefined.");
+
+    /// <summary>Parses a string as an independently retained JSON value, without a disposal obligation.</summary>
+    /// <param name="json">The complete JSON value.</param>
+    /// <param name="maxDepth">Maximum nested containers, or a nonpositive value for no limit.</param>
+    /// <returns>A standalone element.</returns>
+    public static LuminJsonElement Parse(string json, int maxDepth = 1024) => LuminJsonDocument.Own(json, maxDepth);
+
+    /// <summary>Parses a private copy of a UTF-8 JSON value.</summary>
+    /// <param name="utf8Json">The complete JSON value.</param>
+    /// <param name="maxDepth">Maximum nested containers, or a nonpositive value for no limit.</param>
+    /// <returns>A standalone element.</returns>
+    public static LuminJsonElement Parse(ReadOnlySpan<byte> utf8Json, int maxDepth = 1024) =>
+        LuminJsonDocument.Own(utf8Json.ToArray(), maxDepth);
+
+    /// <summary>Detaches this value from its document, retaining just the selected subtree.</summary>
+    /// <returns>An independently owned element with no disposal obligation.</returns>
+    public LuminJsonElement Clone() => Document.Clone(Index);
+
+    /// <summary>Gets the token kind. An uninitialized element has kind Undefined.</summary>
+    public LuminJsonValueKind ValueKind => _document is null ? LuminJsonValueKind.Undefined : _document.Kind(Index);
+
+    /// <summary>Whether the raw representation is UTF-8.</summary>
+    public bool IsUtf8
+    {
+        get
+        {
+            var document = Document;
+            _ = document.Rows;
+            return document.Utf8;
+        }
+    }
+
+    /// <summary>Returns the last occurrence of the given ordinal property name.</summary>
+    public LuminJsonElement this[string name] => GetProperty(name);
+
+    /// <summary>Returns an array element at a zero-based index.</summary>
+    public LuminJsonElement this[int index] => Document.ArrayItem(Index, index);
+
+    /// <summary>Gets the number of immediate array items without traversing them.</summary>
+    /// <returns>The number of items.</returns>
+    public int GetArrayLength() => Document.Container(Index, LuminJsonValueKind.Array).Size;
+
+    /// <summary>Gets the number of immediate properties, including duplicate names.</summary>
+    /// <returns>The number of properties.</returns>
+    public int GetPropertyCount() => Document.Container(Index, LuminJsonValueKind.Object).Size;
+
+    /// <summary>Gets a property by its decoded ordinal name.</summary>
+    /// <param name="name">The property name.</param>
+    /// <returns>The last matching value.</returns>
+    public LuminJsonElement GetProperty(string name)
+    {
+        if (name is null)
+            LuminPackExceptionHelper.ThrowArgumentNullException(nameof(name));
+        return GetProperty(name.AsSpan());
+    }
+
+    /// <summary>Gets a property by its decoded ordinal name.</summary>
+    /// <param name="name">The property name.</param>
+    /// <returns>The last matching value.</returns>
+    public LuminJsonElement GetProperty(ReadOnlySpan<char> name) =>
+        TryGetProperty(name, out var value) ? value : LuminPackExceptionHelper.ThrowKeyNotFoundException<LuminJsonElement>();
+
+    /// <summary>Gets a property by its decoded UTF-8 name.</summary>
+    /// <param name="utf8Name">The unquoted UTF-8 name.</param>
+    /// <returns>The last matching value.</returns>
+    public LuminJsonElement GetProperty(ReadOnlySpan<byte> utf8Name) =>
+        TryGetProperty(utf8Name, out var value) ? value : LuminPackExceptionHelper.ThrowKeyNotFoundException<LuminJsonElement>();
+
+    /// <summary>Tries to locate a property by its decoded ordinal name.</summary>
+    /// <param name="name">The property name.</param>
+    /// <param name="value">The last matching value, or an undefined element.</param>
+    /// <returns>Whether the property exists, even if its value is JSON null.</returns>
+    public bool TryGetProperty(string name, out LuminJsonElement value)
+    {
+        if (name is null)
+            LuminPackExceptionHelper.ThrowArgumentNullException(nameof(name));
+        return TryGetProperty(name.AsSpan(), out value);
+    }
+
+    /// <summary>Tries to locate a property by its decoded ordinal name.</summary>
+    /// <param name="name">The property name.</param>
+    /// <param name="value">The last matching value, or an undefined element.</param>
+    /// <returns>Whether the property exists.</returns>
+    public bool TryGetProperty(ReadOnlySpan<char> name, out LuminJsonElement value) =>
+        Document.Find(Index, name, out value);
+
+    /// <summary>Tries to locate a property by its decoded UTF-8 name.</summary>
+    /// <param name="utf8Name">The unquoted UTF-8 name.</param>
+    /// <param name="value">The last matching value, or an undefined element.</param>
+    /// <returns>Whether the property exists.</returns>
+    public bool TryGetProperty(ReadOnlySpan<byte> utf8Name, out LuminJsonElement value) =>
+        Document.Find(Index, utf8Name, out value);
+
+    /// <summary>Enumerates immediate array items in source order.</summary>
+    /// <returns>A value-type enumerator.</returns>
+    public ArrayEnumerator EnumerateArray() => new(Document, Index, Document.Container(Index, LuminJsonValueKind.Array).Offset);
+
+    /// <summary>Enumerates properties in source order, retaining duplicate names.</summary>
+    /// <returns>A value-type enumerator.</returns>
+    public ObjectEnumerator EnumerateObject() => new(Document, Index, Document.Container(Index, LuminJsonValueKind.Object).Offset);
+
+    /// <summary>Returns the original JSON text including quotes, escapes and interior whitespace.</summary>
+    /// <returns>The raw text excluding surrounding whitespace.</returns>
+    public string GetRawText()
+    {
+        var doc = Document;
+        return doc.RawText(doc.At(Index));
+    }
+
+    /// <summary>Borrows the exact UTF-8 token until the owner is disposed.</summary>
+    /// <returns>A UTF-8 slice. Throws for UTF-16 input.</returns>
+    public ReadOnlySpan<byte> GetRawUtf8()
+    {
+        var doc = Document;
+        Row row = doc.At(Index);
+        if (!doc.Utf8)
+            LuminPackExceptionHelper.ThrowInvalidOperationException("The JSON input is UTF-16.");
+        return doc.Bytes.Slice(row.Start, row.Length);
+    }
+
+    /// <summary>Borrows the exact UTF-16 token until the owner is disposed.</summary>
+    /// <returns>A character slice. Throws for UTF-8 input.</returns>
+    public ReadOnlySpan<char> GetRawUtf16()
+    {
+        var doc = Document;
+        Row row = doc.At(Index);
+        if (doc.Utf8)
+            LuminPackExceptionHelper.ThrowInvalidOperationException("The JSON input is UTF-8.");
+        return doc.Text.Slice(row.Start, row.Length);
+    }
+
+    /// <summary>Decodes a string value, or returns null for JSON null.</summary>
+    /// <returns>The decoded text.</returns>
+    public string? GetString()
+    {
+        var kind = ValueKind;
+        if (kind == LuminJsonValueKind.Null)
+            return null;
+        if (kind != LuminJsonValueKind.String)
+            LuminPackExceptionHelper.ThrowInvalidOperationException("Expected a JSON string or null.");
+        return Document.Decode(Index);
+    }
+
+    /// <summary>Borrows an unquoted, unescaped UTF-8 string body until its document is disposed.</summary>
+    /// <param name="value">The original content, or an empty span on failure.</param>
+    /// <returns>True for an unescaped UTF-8 string, including an empty one.</returns>
+    public bool TryGetStringUtf8(out ReadOnlySpan<byte> value)
+    {
+        value = default;
+        if (!IsDefined)
+            return false;
+        var doc = Document;
+        Row row = doc.At(Index);
+        if (!doc.Utf8 || row.Container || row.Size < 2)
+            return false;
+        var raw = doc.Bytes.Slice(row.Offset, row.Size);
+        if (MemoryMarshal.GetReference(raw) != '"')
+            return false;
+        value = raw.Slice(1, row.Size - 2);
+        return true;
+    }
+
+    /// <summary>Borrows an unquoted, unescaped UTF-16 string body until its document is disposed.</summary>
+    /// <param name="value">The original content, or an empty span on failure.</param>
+    /// <returns>True for an unescaped UTF-16 string, including an empty one.</returns>
+    public bool TryGetStringUtf16(out ReadOnlySpan<char> value)
+    {
+        value = default;
+        if (!IsDefined)
+            return false;
+        var doc = Document;
+        Row row = doc.At(Index);
+        if (doc.Utf8 || row.Container || row.Size < 2)
+            return false;
+        var raw = doc.Text.Slice(row.Offset, row.Size);
+        if (MemoryMarshal.GetReference(raw) != '"')
+            return false;
+        value = raw.Slice(1, row.Size - 2);
+        return true;
+    }
+
+    /// <summary>Decodes a string token into caller-owned UTF-8 storage, including escaped or UTF-16 input.</summary>
+    /// <param name="destination">A window large enough for the decoded bytes.</param>
+    /// <returns>The number of bytes written.</returns>
+    public int CopyString(Span<byte> destination) => Document.CopyString(Index, destination);
+
+    /// <summary>Decodes a string token into caller-owned character storage, including escaped or UTF-8 input.</summary>
+    /// <param name="destination">A window large enough for the decoded characters.</param>
+    /// <returns>The number of UTF-16 code units written.</returns>
+    public int CopyString(Span<char> destination) => Document.CopyString(Index, destination);
+
+    /// <summary>Compares a string token without allocating a decoded string.</summary>
+    /// <param name="text">The decoded text.</param>
+    /// <returns>Whether the text is ordinally equal.</returns>
+    public bool ValueEquals(ReadOnlySpan<char> text) => Document.StringEquals(Index, text);
+
+    /// <summary>Compares a string token with unescaped UTF-8 bytes.</summary>
+    /// <param name="utf8Text">The decoded text in UTF-8.</param>
+    /// <returns>Whether the bytes encode the same text.</returns>
+    public bool ValueEquals(ReadOnlySpan<byte> utf8Text) => Document.StringEquals(Index, utf8Text);
+
+    /// <summary>Reads a Boolean literal.</summary>
+    /// <returns>The Boolean value.</returns>
+    public bool GetBoolean() => ValueKind switch
+    {
+        LuminJsonValueKind.True => true,
+        LuminJsonValueKind.False => false,
+        _ => LuminPackExceptionHelper.ThrowInvalidOperationException<bool>("Expected a JSON Boolean.")
+    };
+
+    /// <summary>Reads an exact signed 32-bit integer.</summary>
+    /// <returns>The integer value.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int GetInt32()
+    {
+        var doc = Document;
+        Row row = doc.At(Index);
+        if ((uint)(row.Size - 1) < 10 && !row.Container)
+        {
+            int value = doc.Utf8
+                ? SmallInteger(doc.Bytes.Slice(row.Offset, row.Size))
+                : SmallInteger(doc.Text.Slice(row.Offset, row.Size));
+            if (value != int.MinValue)
+                return value;
+        }
+        return Number<int>();
+    }
+
+    /// <summary>Accumulates at most nine decimal digits, reserving the minimum integer as a fallback signal.</summary>
+    /// <typeparam name="T">The document code unit.</typeparam>
+    /// <param name="token">A complete, nonempty token of at most ten units.</param>
+    /// <returns>The signed integer or a request for the full numeric reader.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int SmallInteger<T>(ReadOnlySpan<T> token) where T : unmanaged
+    {
+        ref T source = ref MemoryMarshal.GetReference(token);
+        int head = LuminJsonDocument.Unit(ref source, 0);
+        bool negative = head == '-';
+        int i = negative ? 1 : 0;
+        if ((uint)(token.Length - i - 1) >= 9)
+            return int.MinValue;
+        int result = 0;
+        for (; i < token.Length; i++)
+        {
+            uint digit = (uint)(LuminJsonDocument.Unit(ref source, i) - '0');
+            if (digit > 9)
+                return int.MinValue;
+            result = result * 10 + (int)digit;
+        }
+        return negative ? -result : result;
+    }
+
+    /// <summary>Reads an exact unsigned 32-bit integer.</summary>
+    /// <returns>The integer value.</returns>
+    public uint GetUInt32() => Number<uint>();
+
+    /// <summary>Reads an exact signed 64-bit integer.</summary>
+    /// <returns>The integer value.</returns>
+    public long GetInt64() => Number<long>();
+
+    /// <summary>Reads an exact unsigned 64-bit integer.</summary>
+    /// <returns>The integer value.</returns>
+    public ulong GetUInt64() => Number<ulong>();
+
+    /// <summary>Reads a finite single-precision number.</summary>
+    /// <returns>The rounded number.</returns>
+    public float GetSingle() => Number<float>();
+
+    /// <summary>Reads a finite double-precision number.</summary>
+    /// <returns>The rounded number.</returns>
+    public double GetDouble() => Number<double>();
+
+    /// <summary>Reads the original decimal token without passing through double precision.</summary>
+    /// <returns>The decimal value.</returns>
+    public decimal GetDecimal() => Number<decimal>();
+
+    /// <summary>Decodes a number through the same bounded scalar kernel as a generated model.</summary>
+    /// <typeparam name="T">The target numeric type.</typeparam>
+    /// <returns>The decoded value.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private T Number<T>() where T : struct
+    {
+        var doc = Document;
+        Row row = doc.At(Index);
+        var input = doc.Utf8 ? doc.Bytes.Slice(row.Start, row.Length) :
+            MemoryMarshal.AsBytes(doc.Text.Slice(row.Start, row.Length));
+        int head = doc.Utf8 ? MemoryMarshal.GetReference(input) : MemoryMarshal.GetReference(MemoryMarshal.Cast<byte, char>(input));
+        if ((uint)(head - '0') > 9 && head != '-')
+            LuminPackExceptionHelper.ThrowInvalidOperationException("Expected a JSON number.");
+        var reader = new LuminPackJsonReader(ref input, null!) { CurrentTokenType = LuminPackJsonReader.JsonTokenType.Number };
+        return doc.Utf8 ? reader.Read<T, LuminPackUtf8LengthOptions>() : reader.Read<T, LuminPackUtf16LengthOptions>();
+    }
+
+    /// <summary>Returns the original JSON spelling of this value.</summary>
+    /// <returns>The raw text, or an empty string for an undefined element.</returns>
+    public override string ToString() => _document is null ? string.Empty : GetRawText();
+}

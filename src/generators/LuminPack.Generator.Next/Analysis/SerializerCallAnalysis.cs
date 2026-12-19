@@ -87,8 +87,16 @@ internal static class SerializerCallAnalysis
     {
         MemberAccessExpressionSyntax access => access.Name.Identifier.ValueText,
         SimpleNameSyntax simple => simple.Identifier.ValueText,
+        MemberBindingExpressionSyntax { Name.Identifier.ValueText: "Deserialize" } => "Deserialize",
         _ => null,
     };
+
+    /// <summary>Filters possible subtree conversions before introducing the optional extension into the binding view.</summary>
+    /// <param name="call">A candidate invocation.</param>
+    /// <returns>Whether the syntax can describe a parameterless, generic element read.</returns>
+    private static bool ElementCandidate(InvocationExpressionSyntax call) => call.ArgumentList.Arguments.Count == 0 &&
+        (call.Expression is MemberAccessExpressionSyntax { Name: GenericNameSyntax { Identifier.ValueText: "Deserialize", Arity: 1 or 2 } }
+            or MemberBindingExpressionSyntax { Name: GenericNameSyntax { Identifier.ValueText: "Deserialize", Arity: 1 or 2 } });
 
     /// <summary>Binds independent source files concurrently and retains the original discovery order.</summary>
     /// <param name="compilation">The compilation containing the candidates.</param>
@@ -100,7 +108,14 @@ internal static class SerializerCallAnalysis
     {
         GeneratorOptions options = GeneratorOptionsFactory.From(compilation);
         bool intercept = options.Interceptors && (LocationMethod != null || options.IlRewrite);
-        if (candidates.IsEmpty || !intercept && options.RegisterMode == RegisterMode.Disabled && OperationUsageAnalysis.Fixed(compilation) == GeneratedOperations.All &&
+        SyntaxTree? elementTree = null;
+        if (candidates.Any(ElementCandidate) && compilation.GetTypeByMetadataName("LuminPack.LuminJsonElement") != null)
+        {
+            elementTree = CSharpSyntaxTree.ParseText(JsonElementFacadeSource.Source,
+                (CSharpParseOptions)candidates[0].SyntaxTree.Options, cancellationToken: cancellationToken);
+            compilation = compilation.AddSyntaxTrees(elementTree);
+        }
+        if (candidates.IsEmpty || elementTree == null && !intercept && options.RegisterMode == RegisterMode.Disabled && OperationUsageAnalysis.Fixed(compilation) == GeneratedOperations.All &&
             TypeModelFactory.MarkedTypes(compilation).Count == 0)
             return ImmutableArray<CallFact>.Empty;
         var facts = Bindings.GetValue(compilation, static item => new BindingFacts(item));
@@ -138,7 +153,7 @@ internal static class SerializerCallAnalysis
             foreach (int index in tree.Value)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                results[index] = Bind(model, candidates[index], facts, intercept, options.IlRewrite, cancellationToken);
+                results[index] = Bind(model, candidates[index], facts, intercept, options.IlRewrite, elementTree, cancellationToken);
             }
         }
     }
@@ -149,11 +164,27 @@ internal static class SerializerCallAnalysis
     /// <param name="facts">The compilation's signature and payload facts.</param>
     /// <param name="intercept">Whether a static backend can bind the call.</param>
     /// <param name="il">Whether the IL postprocessor owns static binding.</param>
+    /// <param name="elementTree">The temporary declaration of the optional element extensions.</param>
     /// <param name="cancellationToken">Cancels binding.</param>
     /// <returns>The call or the operations retained for open fallback.</returns>
     private static CallFact Bind(SemanticModel semanticModel, InvocationExpressionSyntax invocation, BindingFacts facts,
-        bool intercept, bool il, CancellationToken cancellationToken)
+        bool intercept, bool il, SyntaxTree? elementTree, CancellationToken cancellationToken)
     {
+        if (elementTree != null && ElementCandidate(invocation))
+        {
+            var read = semanticModel.GetSymbolInfo(invocation, cancellationToken).Symbol as IMethodSymbol;
+            if (read?.ReducedFrom is not { DeclaringSyntaxReferences.Length: 1 } extension ||
+                extension.DeclaringSyntaxReferences[0].SyntaxTree != elementTree)
+                return default;
+            if (facts.Payloads.GetOrAdd(read.TypeArguments[0], facts.Create).Value is not { } target)
+                return new CallFact(null, GeneratedOperations.JsonRead, element: true);
+            bool explicitProfile = read.Arity == 2;
+            string? site = !intercept ? null : il
+                ? StaticCallKey.Attribute(extension.ConstructedFrom.Construct(read.TypeArguments.ToArray()), explicitProfile ? 1 : -1)
+                : Location(semanticModel, invocation, cancellationToken);
+            return new CallFact(new SerializerCallModel(SerializerApi.DeserializeJsonElement, target,
+                site ?? string.Empty, explicitProfile, false), GeneratedOperations.None);
+        }
         // The facade is static. Bind the receiver before the invocation to avoid overload resolution on unrelated APIs.
         if (invocation.Expression is MemberAccessExpressionSyntax access &&
             !HasFacadeSpelling(access.Expression) &&

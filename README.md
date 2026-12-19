@@ -449,6 +449,7 @@ Define your model in C#, [export its contract](docs/portable-runtime.md) and gen
 | | Guide | What you can do |
 | :---: | --- | --- |
 | 🚀 | [**Reading and writing**](docs/getting-started.md) | Choose byte arrays, buffers or streams and use asynchronous I/O. |
+| 🌳 | [**JSON DOM**](docs/json-dom.md) | Query and edit JSON, keep dynamic fields or read a subtree as a typed model. |
 | 🎯 | [**Defining types**](docs/defining-types.md) | Choose fields and properties, select a constructor and add callbacks. |
 | 📝 | [**Version tolerance**](docs/versioning.md) | Read older saves after adding, removing or renaming fields. |
 | 🎭 | [**Polymorphism**](docs/polymorphism.md) | Serialize derived types, generic cases and implementations in other assemblies. |

@@ -76,6 +76,8 @@ C# `union` 声明的分支序号 0 到 249 写 `(byte tag, value)`，更大的�
 
 ## JSON
 
+[JSON DOM](json-dom.cn.md) 字段直接嵌入所选 JSON 值，保留数字原文、转义、属性顺序和重复键。DOM 类型仅支持 JSON。
+
 默认文本编码为 UTF-16；在根类型上使用 `[LuminPackOption(StringEncoding = LuminPackStringEncoding.UTF8)]` 选择 UTF-8。双方必须使用相同编码。
 
 | C# 值 | JSON |

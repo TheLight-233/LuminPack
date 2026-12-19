@@ -67,6 +67,8 @@ When the payload type is known at compile time, Next can bind the call to genera
 
 Read methods that take `ref` return the number of bytes (or characters) consumed.
 
+For dynamic fields or a partial read, use the [JSON DOM](json-dom.md). With Core and Next from source you can call `document.RootElement["payload"].Deserialize<Person>()` on a selected subtree.
+
 ## Entry points
 
 | Input / output | Binary | JSON |

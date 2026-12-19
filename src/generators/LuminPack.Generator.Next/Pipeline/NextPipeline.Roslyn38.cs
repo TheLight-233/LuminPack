@@ -88,6 +88,7 @@ internal static partial class NextPipeline
         var comparisons = SerializerCallAnalysis.AnalyzeComparisons(compilation, names.ToImmutable(), token);
         PublishComparison(context, ComparisonSource(comparisons));
         var calls = SerializerCallAnalysis.Analyze(compilation, invocations.ToImmutable(), token).AddRange(comparisons);
+        PublishElement(context, UsesElement(calls));
         if (ExportContract(context.AnalyzerConfigOptions))
             PublishContract(context, compilation, declared, calls);
         bool report = ReportOutput(context.AnalyzerConfigOptions);

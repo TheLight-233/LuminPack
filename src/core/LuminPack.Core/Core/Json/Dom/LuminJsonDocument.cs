@@ -1,0 +1,277 @@
+using System.Buffers;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Runtime.InteropServices;
+using LuminPack.Utility;
+using LuminPack.Code;
+
+namespace LuminPack;
+
+/// <summary>A validated, read-only JSON document over UTF-8 bytes or UTF-16 text.</summary>
+/// <remarks>Dispose after the last reader finishes. Elements, enumerators and borrowed spans share the
+/// document lifetime. Use <see cref="LuminJsonElement.Clone"/> to retain a subtree independently.</remarks>
+public sealed partial class LuminJsonDocument : IDisposable
+{
+    // A scalar or property name occupies one eight-byte row. A container adds one
+    // continuation row with the exclusive subtree end and immediate child count.
+    // Offsets and lengths always use the original encoding's code units.
+    internal readonly struct Row
+    {
+        internal readonly int Offset;
+        internal readonly int Size;
+
+        /// <summary>Creates a token or continuation row.</summary>
+        /// <param name="offset">Offset, complemented for containers, or the next sibling index.</param>
+        /// <param name="size">Length, negated for escaped strings and objects, or the child count.</param>
+        internal Row(int offset, int size)
+        {
+            Offset = offset;
+            Size = size;
+        }
+
+        internal bool Container => Offset < 0;
+        internal int Start => Offset < 0 ? ~Offset : Offset;
+        internal int Length => Math.Abs(Size);
+    }
+
+    private Row[]? _rows;
+    private ReadOnlyMemory<byte> _utf8;
+    private string? _text;
+    // Only a detached document is unreachable through a public IDisposable owner.
+    // Sharing its root on Clone is safe even after a generated field has been replaced.
+    private enum Storage : byte { Detached, ManagedDocument, RentedIndex, RentedInputAndIndex }
+    private readonly Storage _storage;
+
+    private bool Pooled => _storage >= Storage.RentedIndex;
+
+    /// <summary>Attaches complete input storage to its finished index.</summary>
+    /// <param name="rows">Only fully validated rows are published.</param>
+    /// <param name="utf8">The UTF-8 window, empty for character input.</param>
+    /// <param name="text">The source string for UTF-16 input.</param>
+    /// <param name="storage">The ownership and lifetime of the source and metadata.</param>
+    private LuminJsonDocument(Row[] rows, ReadOnlyMemory<byte> utf8, string? text, Storage storage)
+    {
+        _rows = rows;
+        _utf8 = utf8;
+        _text = text;
+        _storage = storage;
+    }
+
+    /// <summary>Gets the single top-level JSON value.</summary>
+    public LuminJsonElement RootElement
+    {
+        get
+        {
+            _ = Rows;
+            return new LuminJsonElement(this, 0);
+        }
+    }
+
+    /// <summary>Parses an immutable string without transcoding or copying its content.</summary>
+    /// <param name="json">One complete UTF-16 JSON document.</param>
+    /// <param name="maxDepth">Maximum nested containers, or a nonpositive value for no limit.</param>
+    /// <returns>A document owning a pooled index.</returns>
+    public static LuminJsonDocument Parse(string json, int maxDepth = 1024)
+    {
+        if (json is null)
+            LuminPackExceptionHelper.ThrowArgumentNullException(nameof(json));
+        return new LuminJsonDocument(Index(json.AsSpan(), maxDepth, true), default, json, Storage.RentedIndex);
+    }
+
+    /// <summary>Copies a character window into an immutable string and parses it.</summary>
+    /// <param name="json">One complete UTF-16 JSON document.</param>
+    /// <param name="maxDepth">Maximum nested containers, or a nonpositive value for no limit.</param>
+    /// <returns>A document independent of the input.</returns>
+    public static LuminJsonDocument Parse(ReadOnlySpan<char> json, int maxDepth = 1024) =>
+        Parse(new string(json), maxDepth);
+
+    /// <summary>Copies UTF-8 bytes into private pooled storage and parses them.</summary>
+    /// <param name="utf8Json">One complete UTF-8 JSON document.</param>
+    /// <param name="maxDepth">Maximum nested containers, or a nonpositive value for no limit.</param>
+    /// <returns>A document independent of the input.</returns>
+    public static LuminJsonDocument Parse(ReadOnlySpan<byte> utf8Json, int maxDepth = 1024)
+    {
+        byte[] bytes = ArrayPool<byte>.Shared.Rent(utf8Json.Length);
+        utf8Json.CopyTo(bytes);
+        return ParseRental(bytes, utf8Json.Length, maxDepth);
+    }
+
+    /// <summary>Copies a possibly segmented UTF-8 input into one private window.</summary>
+    /// <param name="utf8Json">One complete UTF-8 JSON document.</param>
+    /// <param name="maxDepth">Maximum nested containers, or a nonpositive value for no limit.</param>
+    /// <returns>A document independent of the segments.</returns>
+    public static LuminJsonDocument Parse(in ReadOnlySequence<byte> utf8Json, int maxDepth = 1024)
+    {
+        if (utf8Json.IsSingleSegment)
+            return Parse(utf8Json.First.Span, maxDepth);
+        int length = checked((int)utf8Json.Length);
+        byte[] bytes = ArrayPool<byte>.Shared.Rent(length);
+        bool copied = false;
+        try
+        {
+            utf8Json.CopyTo(bytes.AsSpan(0, length));
+            copied = true;
+        }
+        finally
+        {
+            if (!copied)
+                ReturnBytes(bytes, length);
+        }
+        return ParseRental(bytes, length, maxDepth);
+    }
+
+    /// <summary>Indexes a caller-owned UTF-8 window without copying it.</summary>
+    /// <param name="utf8Json">Keep this memory alive and unchanged until disposal.</param>
+    /// <param name="maxDepth">Maximum nested containers, or a nonpositive value for no limit.</param>
+    /// <returns>A document owning only its index.</returns>
+    public static LuminJsonDocument ParseBorrowed(ReadOnlyMemory<byte> utf8Json, int maxDepth = 1024) =>
+        new(Index(utf8Json.Span, maxDepth, true), utf8Json, null, Storage.RentedIndex);
+
+    /// <summary>Transfers an initialized byte rental to a document only after successful validation.</summary>
+    /// <param name="bytes">The private lease.</param>
+    /// <param name="length">The initialized byte count.</param>
+    /// <param name="maxDepth">The document depth limit.</param>
+    /// <returns>The owner of both rentals.</returns>
+    private static LuminJsonDocument ParseRental(byte[] bytes, int length, int maxDepth)
+    {
+        LuminJsonDocument? result = null;
+        try
+        {
+            var memory = new ReadOnlyMemory<byte>(bytes, 0, length);
+            result = new LuminJsonDocument(Index(memory.Span, maxDepth, true), memory, null, Storage.RentedInputAndIndex);
+            return result;
+        }
+        finally
+        {
+            if (result is null)
+                ReturnBytes(bytes, length);
+        }
+    }
+
+    /// <summary>Builds an independently retained element from immutable text.</summary>
+    /// <param name="json">A complete JSON value.</param>
+    /// <param name="maxDepth">The document depth limit.</param>
+    /// <returns>The root of a managed, non-pooled document.</returns>
+    internal static LuminJsonElement Own(string json, int maxDepth)
+    {
+        if (json is null)
+            LuminPackExceptionHelper.ThrowArgumentNullException(nameof(json));
+        return new LuminJsonDocument(Index(json.AsSpan(), maxDepth, false), default, json, Storage.Detached).RootElement;
+    }
+
+    /// <summary>Builds an independently retained element from private UTF-8 bytes.</summary>
+    /// <param name="json">An exclusively owned array containing a complete JSON value.</param>
+    /// <param name="maxDepth">The document depth limit.</param>
+    /// <returns>The root of a managed, non-pooled document.</returns>
+    internal static LuminJsonElement Own(byte[] json, int maxDepth) =>
+        new LuminJsonDocument(Index<byte>(json, maxDepth, false), json, null, Storage.Detached).RootElement;
+
+    /// <summary>Copies exactly one subtree and rebases its existing index without parsing again.</summary>
+    /// <param name="index">The selected token row.</param>
+    /// <returns>A detached element independent of the source document.</returns>
+    internal LuminJsonElement Clone(int index)
+    {
+        var rows = Rows;
+        if (_storage == Storage.Detached && index == 0)
+            return RootElement;
+        Row root = At(index);
+        int count = Next(rows, index) - index;
+        ref Row original = ref MemoryMarshal.GetReference(rows.AsSpan(index, count));
+        var copy = new Row[count];
+        ref Row destination = ref LuminPackMarshal.GetNotNullArrayReference(copy);
+        int start = root.Start;
+        for (int i = 0; i < copy.Length; i++)
+        {
+            Row row = Unsafe.Add(ref original, i);
+            if (!row.Container)
+            {
+                Unsafe.Add(ref destination, i) = new Row(row.Offset - start, row.Size);
+                continue;
+            }
+            Unsafe.Add(ref destination, i) = new Row(~(row.Start - start), row.Size);
+            if (++i >= count)
+                LuminPackExceptionHelper.ThrowSpanOutOfRange(i);
+            Row link = Unsafe.Add(ref original, i);
+            Unsafe.Add(ref destination, i) = new Row(link.Offset - index, link.Size);
+        }
+        return _text is null
+            ? new LuminJsonDocument(copy, _utf8.Slice(start, root.Length).ToArray(), null, Storage.Detached).RootElement
+            : new LuminJsonDocument(copy, default, _text.Substring(start, root.Length), Storage.Detached).RootElement;
+    }
+
+    internal Row[] Rows
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get
+        {
+            Row[]? rows = _rows;
+            if (rows is null)
+                LuminPackExceptionHelper.ThrowJsonDocumentDisposed();
+            return rows;
+        }
+    }
+
+    /// <summary>Resolves a token row only within the live metadata allocation.</summary>
+    /// <param name="index">A row obtained from the document or a validated iterator.</param>
+    /// <returns>The selected token.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal ref readonly Row At(int index)
+    {
+        var rows = Rows;
+        if ((uint)index >= (uint)rows.Length)
+            LuminPackExceptionHelper.ThrowSpanOutOfRange(index);
+        return ref Unsafe.Add(ref LuminPackMarshal.GetNotNullArrayReference(rows), index);
+    }
+
+    internal bool Utf8 => _text is null;
+    internal ReadOnlySpan<byte> Bytes => _utf8.Span;
+    internal ReadOnlySpan<char> Text => _text.AsSpan();
+
+    /// <summary>Reuses the immutable source string when a token covers it completely.</summary>
+    /// <param name="row">A token row from the live document.</param>
+    /// <returns>The original spelling of the token.</returns>
+    internal string RawText(Row row) => _text is null
+        ? Core.LuminPackJsonReader.CreateUtf8String(Bytes.Slice(row.Start, row.Length))
+        : _text.Substring(row.Start, row.Length);
+
+    /// <summary>Finds the next sibling in constant time, including across a nested subtree.</summary>
+    /// <param name="rows">The live index.</param>
+    /// <param name="index">The current value row.</param>
+    /// <returns>The first row after this value.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int Next(Row[] rows, int index)
+    {
+        if ((uint)index >= (uint)rows.Length)
+            LuminPackExceptionHelper.ThrowSpanOutOfRange(index);
+        ref Row row = ref Unsafe.Add(ref LuminPackMarshal.GetNotNullArrayReference(rows), index);
+        if (!row.Container)
+            return index + 1;
+        if (index >= rows.Length - 1)
+            LuminPackExceptionHelper.ThrowSpanOutOfRange(index + 1);
+        return Unsafe.Add(ref row, 1).Offset;
+    }
+
+    /// <summary>Releases private storage. All readers must be finished before disposal.</summary>
+    public void Dispose()
+    {
+        Row[]? rows = Interlocked.Exchange(ref _rows, null);
+        if (rows is null)
+            return;
+        if (Pooled)
+            ArrayPool<Row>.Shared.Return(rows);
+        if (_storage == Storage.RentedInputAndIndex && MemoryMarshal.TryGetArray(_utf8, out var segment))
+            ReturnBytes(segment.Array!, _utf8.Length);
+        ReleaseTables();
+        _text = null;
+        _utf8 = default;
+    }
+
+    /// <summary>Clears the initialized payload before returning its lease.</summary>
+    /// <param name="bytes">The private byte array.</param>
+    /// <param name="length">The portion holding caller data.</param>
+    private static void ReturnBytes(byte[] bytes, int length)
+    {
+        bytes.AsSpan(0, length).Clear();
+        ArrayPool<byte>.Shared.Return(bytes);
+    }
+}

@@ -1,0 +1,328 @@
+using System.Buffers;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using LuminPack.Code;
+using LuminPack.Core;
+using LuminPack.Option;
+using LuminPack.Utility;
+
+namespace LuminPack;
+
+public sealed partial class LuminJsonDocument
+{
+    /// <summary>Builds an index and releases its working storage on every unsuccessful exit.</summary>
+    /// <typeparam name="T">Byte for UTF-8, char for UTF-16.</typeparam>
+    /// <param name="input">The complete document.</param>
+    /// <param name="maxDepth">Maximum nesting, with nonpositive values unbounded.</param>
+    /// <param name="pooled">Whether the result may retain its working array.</param>
+    /// <param name="parentDepth">The number of enclosing containers for a selected reader value, or minus one for a document.</param>
+    /// <returns>The completed index.</returns>
+    private static Row[] Index<T>(ReadOnlySpan<T> input, int maxDepth, bool pooled, int parentDepth = -1) where T : unmanaged
+    {
+        // A scalar only needs one row even when the source is a multi-megabyte
+        // string or a selected value followed by a large sibling.
+        int initial = Math.Min(parentDepth < 0 ? 65536 : 256, 4 + input.Length / 4);
+        if (input.Length > 64 && Unit(ref MemoryMarshal.GetReference(input), 0) is > ' ' and not ('{' or '['))
+            initial = 3;
+        Row[] rows = ArrayPool<Row>.Shared.Rent(initial);
+        bool keep = false;
+        try
+        {
+            int count = ParseValue(input, ref rows, maxDepth, Math.Max(0, parentDepth));
+            Row root = LuminPackMarshal.GetNotNullArrayReference(rows);
+            int end = root.Start + root.Length;
+            ref T source = ref MemoryMarshal.GetReference(input);
+            if (parentDepth < 0)
+            {
+                if (end < input.Length && Head(ref source, input.Length, ref end) != -1)
+                    InvalidJson(end, "Unexpected data after the top-level JSON value");
+            }
+            else if (root.Start != 0 || (end < input.Length &&
+                Unit(ref source, end) is not (',' or '}' or ']' or ' ' or '\t' or '\n' or '\r')))
+                InvalidJson(end, "Invalid selected JSON value boundary");
+            if (!pooled)
+                return rows.AsSpan(0, count).ToArray();
+            keep = true;
+            return rows;
+        }
+        finally
+        {
+            if (!keep)
+                ArrayPool<Row>.Shared.Return(rows);
+        }
+    }
+
+    /// <summary>Indexes exactly one JSON value. Unfinished container rows form the parser stack.</summary>
+    /// <typeparam name="T">The physical code unit.</typeparam>
+    /// <param name="input">The bounded source window.</param>
+    /// <param name="rows">The growable metadata lease.</param>
+    /// <param name="maxDepth">The configured nesting limit.</param>
+    /// <param name="depth">The validated depth outside this value.</param>
+    /// <returns>The initialized row count.</returns>
+#if NET8_0_OR_GREATER
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+#endif
+    private static int ParseValue<T>(ReadOnlySpan<T> input, ref Row[] rows, int maxDepth, int depth) where T : unmanaged
+    {
+        ref Row first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
+        ref T source = ref MemoryMarshal.GetReference(input);
+        int position = 0;
+        int used = 0;
+        int parent = -1;
+        int capacity = rows.Length - 3;
+        int children = 0;
+        bool inObject = false;
+        int head = Head(ref source, input.Length, ref position);
+
+        while (true)
+        {
+            // Reserve a possible property row and both rows of a container together.
+            if (used > capacity)
+            {
+                Grow(ref rows, used);
+                capacity = rows.Length - 3;
+                first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
+            }
+            if (inObject)
+            {
+                if (head != '"')
+                    InvalidJson(position, "Expected a quoted property name");
+                Unsafe.Add(ref first, used++) = StringRow(input, ref position);
+                if (Head(ref source, input.Length, ref position) != ':')
+                    InvalidJson(position, "Expected ':' after a property name");
+                position++;
+                head = Head(ref source, input.Length, ref position);
+            }
+
+            int start = position;
+            if (head == '"')
+                Unsafe.Add(ref first, used++) = StringRow(input, ref position);
+            else if ((uint)(head - '0') <= 9 || head == '-')
+            {
+                position = NumberEnd(input, start);
+                Unsafe.Add(ref first, used++) = new Row(start, position - start);
+            }
+            else if (head is '[' or '{')
+            {
+                position++;
+                LuminPackJsonPolicy.CheckDepth(++depth, maxDepth);
+                // Save the enclosing frame in the slots that will hold the extent
+                // and count. A resize can move these rows without fixing pointers.
+                Unsafe.Add(ref first, used) = new Row(~start, parent);
+                Unsafe.Add(ref first, used + 1) = new Row(children, inObject ? 1 : 0);
+                parent = used;
+                used += 2;
+                children = 0;
+                inObject = head == '{';
+                head = Head(ref source, input.Length, ref position);
+                if (head != (inObject ? '}' : ']'))
+                    continue;
+                goto Close;
+            }
+            else
+            {
+                int length = LiteralLength(input, start, head);
+                Unsafe.Add(ref first, used++) = new Row(start, length);
+                position += length;
+            }
+
+        Complete:
+            if (parent < 0)
+                return used;
+            children++;
+            head = Head(ref source, input.Length, ref position);
+            if (head == ',')
+            {
+                position++;
+                head = Head(ref source, input.Length, ref position);
+                continue;
+            }
+            if (head != (inObject ? '}' : ']'))
+                InvalidJson(position, "Expected a comma or matching JSON container end");
+
+        Close:
+            // Only an opening pair reserved above can install a parent. Neither
+            // the input nor any public API supplies metadata offsets.
+            position++;
+            Row open = Unsafe.Add(ref first, parent);
+            Row frame = Unsafe.Add(ref first, parent + 1);
+            Unsafe.Add(ref first, parent) = new Row(open.Offset, inObject ? open.Start - position : position - open.Start);
+            Unsafe.Add(ref first, parent + 1) = new Row(used, children);
+            parent = open.Size;
+            children = frame.Offset;
+            inObject = frame.Size != 0;
+            depth--;
+            goto Complete;
+        }
+    }
+
+    /// <summary>Reads one code unit inside a caller-validated range without narrowing UTF-16 to ASCII.</summary>
+    /// <typeparam name="T">The document code unit.</typeparam>
+    /// <param name="source">The start of the input.</param>
+    /// <param name="index">A position proven less than the input length.</param>
+    /// <returns>The unsigned code unit value.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int Unit<T>(ref T source, int index) where T : unmanaged
+    {
+        ref T unit = ref Unsafe.Add(ref source, index);
+        return typeof(T) == typeof(byte) ? Unsafe.As<T, byte>(ref unit) : Unsafe.As<T, char>(ref unit);
+    }
+
+    /// <summary>Finds the next token head, skipping only JSON whitespace.</summary>
+    /// <typeparam name="T">The document code unit.</typeparam>
+    /// <param name="source">The first code unit.</param>
+    /// <param name="length">The available unit count.</param>
+    /// <param name="position">Receives the first non-whitespace position.</param>
+    /// <returns>The next code unit or minus one at the end.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int Head<T>(ref T source, int length, ref int position) where T : unmanaged
+    {
+        int i = position;
+        if ((uint)i >= (uint)length)
+            return -1;
+        int head = Unit(ref source, i);
+        if (head > ' ')
+            return head;
+        position = SkipSpace(ref source, length, i);
+        return (uint)position < (uint)length ? Unit(ref source, position) : -1;
+    }
+
+    /// <summary>Skips JSON spacing away from the compact token path.</summary>
+    /// <typeparam name="T">The document code unit.</typeparam>
+    /// <param name="source">The first code unit.</param>
+    /// <param name="length">The available unit count.</param>
+    /// <param name="position">First possible whitespace character.</param>
+    /// <returns>The next token position or the end of the input.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int SkipSpace<T>(ref T source, int length, int position) where T : unmanaged
+    {
+        while ((uint)position < (uint)length && Unit(ref source, position) is ' ' or '\n' or '\r' or '\t')
+            position++;
+        return position;
+    }
+
+    /// <summary>Records the complete quoted token, retaining the escape flag without decoding it.</summary>
+    /// <typeparam name="T">The document code unit.</typeparam>
+    /// <param name="input">The full source.</param>
+    /// <param name="position">The opening quote on entry and the next unit on success.</param>
+    /// <returns>The new token row.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Row StringRow<T>(ReadOnlySpan<T> input, ref int position) where T : unmanaged
+    {
+        int start = position;
+        var tail = input.Slice(start + 1);
+        int size = typeof(T) == typeof(byte)
+            ? LuminPackJsonReader.DocumentStringSize(MemoryMarshal.AsBytes(tail))
+            : LuminPackJsonReader.DocumentStringSize(MemoryMarshal.Cast<T, char>(tail));
+        position = start + Math.Abs(size);
+        return new Row(start, size);
+    }
+
+    /// <summary>Validates decimal grammar without converting a number unless its magnitude may overflow.</summary>
+    /// <typeparam name="T">The document code unit.</typeparam>
+    /// <param name="input">The full source.</param>
+    /// <param name="start">The number head.</param>
+    /// <returns>The first position beyond the number.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int NumberEnd<T>(ReadOnlySpan<T> input, int start) where T : unmanaged
+    {
+        ref T source = ref MemoryMarshal.GetReference(input);
+        int i = start;
+        if (Unit(ref source, i) == '-')
+            i++;
+        if (i == input.Length || (uint)(Unit(ref source, i) - '0') > 9)
+            InvalidJson(i, "Expected a digit");
+        if (Unit(ref source, i++) != '0')
+        {
+            while (i < input.Length && (uint)(Unit(ref source, i) - '0') <= 9)
+                i++;
+        }
+        // The enclosing loop checks the delimiter, including after a leading zero.
+        int integerWidth = i - start;
+        if (integerWidth > 308)
+            return start + LuminPackJsonReader.DocumentNumberSize(input.Slice(start));
+        if (i < input.Length && Unit(ref source, i) == '.')
+        {
+            int fraction = ++i;
+            while (i < input.Length && (uint)(Unit(ref source, i) - '0') <= 9)
+                i++;
+            if (i == fraction)
+                InvalidJson(i, "Expected digits after the decimal point");
+        }
+        if (i < input.Length && (Unit(ref source, i) | 32) == 'e')
+        {
+            i++;
+            bool negative = i < input.Length && Unit(ref source, i) == '-';
+            if (negative || (i < input.Length && Unit(ref source, i) == '+'))
+                i++;
+            int firstDigit = i;
+            int exponent = 0;
+            while (i < input.Length)
+            {
+                uint digit = (uint)(Unit(ref source, i) - '0');
+                if (digit > 9)
+                    break;
+                if (exponent < 309)
+                    exponent = exponent * 10 + (int)digit;
+                i++;
+            }
+            if (i == firstDigit)
+                InvalidJson(i, "Expected digits in the exponent");
+            if (!negative && integerWidth + exponent > 308)
+                return start + LuminPackJsonReader.DocumentNumberSize(input.Slice(start));
+        }
+        return i;
+    }
+
+    /// <summary>Accepts only an exact Boolean or null literal. The caller checks the delimiter.</summary>
+    /// <typeparam name="T">The document code unit.</typeparam>
+    /// <param name="input">The complete source.</param>
+    /// <param name="start">The first literal position.</param>
+    /// <param name="head">The first unit or end marker.</param>
+    /// <returns>The number of consumed units.</returns>
+    private static int LiteralLength<T>(ReadOnlySpan<T> input, int start, int head) where T : unmanaged
+    {
+        var tail = input.Slice(start);
+        if (typeof(T) == typeof(byte))
+        {
+            var bytes = MemoryMarshal.AsBytes(tail);
+            if (head == 't' && bytes.StartsWith("true"u8))
+                return 4;
+            if (head == 'f' && bytes.StartsWith("false"u8))
+                return 5;
+            if (head == 'n' && bytes.StartsWith("null"u8))
+                return 4;
+        }
+        else
+        {
+            var chars = MemoryMarshal.Cast<T, char>(tail);
+            if (head == 't' && chars.StartsWith("true".AsSpan()))
+                return 4;
+            if (head == 'f' && chars.StartsWith("false".AsSpan()))
+                return 5;
+            if (head == 'n' && chars.StartsWith("null".AsSpan()))
+                return 4;
+        }
+        InvalidJson(start, "Expected a JSON value");
+        return 0;
+    }
+
+    /// <summary>Replaces a full index lease, preserving only initialized rows.</summary>
+    /// <param name="rows">The current lease.</param>
+    /// <param name="used">The initialized prefix.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Grow(ref Row[] rows, int used)
+    {
+        var replacement = ArrayPool<Row>.Shared.Rent(checked(Math.Max(used + 3, used + used / 2)));
+        rows.AsSpan(0, used).CopyTo(replacement);
+        ArrayPool<Row>.Shared.Return(rows);
+        rows = replacement;
+    }
+
+    /// <summary>Reports an invalid grammar transition at the original code unit offset.</summary>
+    /// <param name="position">The offending unit.</param>
+    /// <param name="message">The expected grammar.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void InvalidJson(int position, string message) =>
+        LuminPackExceptionHelper.ThrowFormatException($"{message} at offset {position}.");
+}

@@ -110,6 +110,12 @@ On Windows x86, use the binary `Deserialize(bytes, ref value)` overload for stan
 
 IDE quick actions are bundled in `LuminPack.Generator`, which comes automatically with `LuminPack`; no additional package is needed. They fix supported generator diagnostics such as missing packable markers, Union partial declarations, invalid attributes and accessibility. Constructor diagnostics offer an explicit choice; other mechanical fixes support Fix All. Review edits that change modifiers. See [IDE code fixes](../../docs/code-fixes.md) for supported IDs and loading requirements.
 
+## Dynamic JSON
+
+With Core and Next from source, use [the JSON DOM](../../docs/json-dom.md) for a variable subtree or an unknown schema. Keep fixed models on the generated typed path. Use `using var doc = LuminJsonDocument.Parse(input)` for reads. For UTF-8 memory that stays alive and unchanged until disposal, `ParseBorrowed` avoids copying. Clone any element that escapes the document lifetime. For edits use `LuminJsonNode.Parse` or `element.ToNode()`.
+
+Use `LuminJsonElement` as a generated JSON field to keep raw values, or `LuminJsonNode` for editable ones. With `using LuminPack;`, `element.Deserialize<T>()` binds the selected subtree through Next. DOM types have no binary format. Keep them out of binary contracts.
+
 ## Rules that matter
 
 - In Next, declare class/interface Union roots with more than 32 generated cases, their cases and their containing types partial (LuminPack035). Smaller Unions use exact type comparisons. On .NET 11, mark a C# union declaration [LuminPackable]. Compiler Union structs keep their ordinal representation.

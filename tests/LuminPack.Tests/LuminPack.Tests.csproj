@@ -61,6 +61,8 @@
   <ItemGroup Condition="'$(LuminPackTestArea)' != 'All'">
     <Compile Remove="**/*.cs" />
     <Compile Include="RuntimeStateCollection.cs" />
+    <Compile Include="JsonDomTest.cs" />
+    <Compile Include="JsonDomFormatterTest.cs" Condition="'$(LuminPackGenerator)' == 'Next' And '$(LuminPackTestArea)' != 'Hooks'" />
   </ItemGroup>
   <ItemGroup Condition="'$(LuminPackTestArea)' == 'Safety' Or '$(LuminPackTestArea)' == 'Simd'">
     <Compile Include="CompiledProfileTestSupport.cs;CompiledProfileTestKernels.cs;ConcreteReads.cs" />

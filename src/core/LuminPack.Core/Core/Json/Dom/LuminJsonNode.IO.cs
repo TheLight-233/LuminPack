@@ -1,0 +1,239 @@
+using System.Buffers;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using LuminPack.Code;
+using LuminPack.Core;
+using LuminPack.Option;
+using LuminPack.Utility;
+
+namespace LuminPack;
+
+public abstract partial class LuminJsonNode
+{
+    /// <summary>Gets the current JSON text, preserving unedited source ranges.</summary>
+    /// <returns>The complete value as UTF-16 text.</returns>
+    public string ToJsonString()
+    {
+        if (!Changed)
+            return Source.GetRawText();
+        var buffer = LuminBufferWriterPool.Rent();
+        try
+        {
+            var writer = new LuminPackJsonWriter(buffer);
+            WriteTo<LuminPackUtf16LengthOptions>(ref writer);
+            return new string(MemoryMarshal.Cast<byte, char>(writer.GetSpan()));
+        }
+        finally
+        {
+            LuminBufferWriterPool.Return(buffer);
+        }
+    }
+
+    /// <summary>Gets the current JSON text.</summary>
+    /// <returns>The complete JSON value.</returns>
+    public override string ToString() => ToJsonString();
+
+    /// <summary>Creates a UTF-8 snapshot of this subtree.</summary>
+    /// <returns>The independently owned UTF-8 array.</returns>
+    public byte[] ToUtf8Bytes()
+    {
+        if (!Changed)
+            return Source.ToUtf8Bytes();
+        var buffer = LuminBufferWriterPool.Rent();
+        try
+        {
+            var writer = new LuminPackJsonWriter(buffer);
+            WriteTo<LuminPackUtf8LengthOptions>(ref writer);
+            return writer.GetSpan().ToArray();
+        }
+        finally
+        {
+            LuminBufferWriterPool.Return(buffer);
+        }
+    }
+
+    /// <summary>Writes the current subtree as UTF-8 to a caller-owned destination.</summary>
+    /// <param name="output">The destination for the complete value.</param>
+    public void WriteTo(IBufferWriter<byte> output)
+    {
+        if (output is null)
+            LuminPackExceptionHelper.ThrowArgumentNullException(nameof(output));
+        if (!Changed)
+        {
+            Source.WriteTo(output);
+            return;
+        }
+        var writer = new LuminPackJsonWriter(output, null!, 256);
+        try
+        {
+            WriteTo<LuminPackUtf8LengthOptions>(ref writer);
+            writer.FlushToBufferWriter();
+        }
+        finally
+        {
+            writer.Dispose();
+        }
+    }
+
+    /// <summary>Appends this value to a writer using the default UTF-16 profile.</summary>
+    /// <param name="writer">The active writer.</param>
+    public void WriteTo(ref LuminPackJsonWriter writer) => WriteTo<LuminPackDefaultOptions>(ref writer);
+
+    /// <summary>Writes a complete value under the enclosing document profile.</summary>
+    /// <typeparam name="TOptions">The active JSON profile.</typeparam>
+    /// <param name="writer">The destination and its current separator state.</param>
+    public void WriteTo<TOptions>(ref LuminPackJsonWriter writer) where TOptions : struct, ILuminPackOptions
+    {
+        if (!Changed)
+            Source.WriteTo<TOptions>(ref writer);
+        else if (this is LuminJsonValue value)
+            value.WriteScalar<TOptions>(ref writer);
+        else
+            WriteTree<TOptions>(ref writer, (LuminJsonContainer)this);
+    }
+
+    /// <summary>Walks only edited containers, with bounded call stack even for deeply nested changes.</summary>
+    /// <typeparam name="TOptions">The document profile.</typeparam>
+    /// <param name="writer">The active writer.</param>
+    /// <param name="root">The first modified container.</param>
+    private static void WriteTree<TOptions>(ref LuminPackJsonWriter writer, LuminJsonContainer root)
+        where TOptions : struct, ILuminPackOptions
+    {
+        Frame[]? stack = null;
+        int depth = 0;
+        var frame = new Frame(root);
+        try
+        {
+            frame.Begin<TOptions>(ref writer);
+            while (true)
+            {
+                var next = frame.WriteNext<TOptions>(ref writer);
+                if (next is null)
+                {
+                    if (depth == 0)
+                        return;
+                    frame = Unsafe.Add(ref LuminPackMarshal.GetNotNullArrayReference(stack!), --depth);
+                    continue;
+                }
+                if (stack is null || depth == stack.Length)
+                {
+                    var larger = ArrayPool<Frame>.Shared.Rent(checked(depth + 1));
+                    if (stack is not null)
+                    {
+                        stack.AsSpan().CopyTo(larger);
+                        ArrayPool<Frame>.Shared.Return(stack, true);
+                    }
+                    stack = larger;
+                }
+                Unsafe.Add(ref LuminPackMarshal.GetNotNullArrayReference(stack), depth++) = frame;
+                frame = new Frame(next);
+                frame.Begin<TOptions>(ref writer);
+            }
+        }
+        finally
+        {
+            if (stack is not null)
+                ArrayPool<Frame>.Shared.Return(stack, true);
+        }
+    }
+
+    /// <summary>Tracks either a sequence of source patches or an edited container's ordered slots.</summary>
+    private struct Frame
+    {
+        private readonly LuminJsonContainer _container;
+        private readonly int _version;
+        private readonly int _count;
+        private int _index;
+        private int _offset;
+
+        /// <summary>Captures the original slot order before any output callbacks.</summary>
+        /// <param name="container">A changed object or array.</param>
+        internal Frame(LuminJsonContainer container)
+        {
+            _container = container;
+            _version = container.Version;
+            _count = container.SlotCount;
+            _index = 0;
+            _offset = 0;
+        }
+
+        /// <summary>Begins an ordinary container or an exact range replacement.</summary>
+        /// <typeparam name="TOptions">The active profile.</typeparam>
+        /// <param name="writer">The destination.</param>
+        internal void Begin<TOptions>(ref LuminPackJsonWriter writer) where TOptions : struct, ILuminPackOptions
+        {
+            if (!_container.Expanded)
+            {
+                var source = _container.Source;
+                _offset = source.Document.At(source.Index).Start;
+                writer.BeginDocumentPatch<TOptions>();
+            }
+            else if (_container is LuminJsonObject)
+                writer.WriteObjectStart<TOptions>();
+            else
+                writer.WriteArrayStart<TOptions>();
+        }
+
+        /// <summary>Writes through the next nested edit or the end of this frame.</summary>
+        /// <typeparam name="TOptions">The active profile.</typeparam>
+        /// <param name="writer">The destination.</param>
+        /// <returns>The edited child to traverse, or null when the frame is complete.</returns>
+        internal LuminJsonContainer? WriteNext<TOptions>(ref LuminPackJsonWriter writer)
+            where TOptions : struct, ILuminPackOptions
+        {
+            var source = _container.Source;
+            while (true)
+            {
+                _container.CheckVersion(_version);
+                if (_container.SlotCount != _count)
+                    LuminPackExceptionHelper.ThrowInvalidOperationException("JSON children changed during writing.");
+                if (_index == _count)
+                    break;
+                var slot = _container.SlotAt(_index++);
+                var node = slot.Node;
+                if (!_container.Expanded)
+                {
+                    if (!node!.Changed && node.Source.Index == slot.Row && node.Source.Document == source.Document)
+                        continue;
+                    var original = source.Document.At(slot.Row);
+                    writer.WriteDocumentSlice<TOptions>(source.Document, _offset, original.Start - _offset);
+                    writer.IsFirstElement = true;
+                    _offset = original.Start + original.Length;
+                }
+                else if (_container is LuminJsonObject)
+                {
+                    if (slot.Key is not null)
+                        writer.WritePropertyName<TOptions>(slot.Key);
+                    else
+                    {
+                        new LuminJsonElement(source.Document, slot.Row - 1).WriteTo<TOptions>(ref writer);
+                        writer.WriteByteRaw<TOptions>((byte)':');
+                        writer.IsFirstElement = true;
+                    }
+                }
+
+                if (node is null)
+                    new LuminJsonElement(source.Document, slot.Row).WriteTo<TOptions>(ref writer);
+                else if (!node.Changed)
+                    node.Source.WriteTo<TOptions>(ref writer);
+                else if (node is LuminJsonValue value)
+                    value.WriteScalar<TOptions>(ref writer);
+                else
+                    return (LuminJsonContainer)node;
+            }
+
+            if (!_container.Expanded)
+            {
+                var row = source.Document.At(source.Index);
+                writer.WriteDocumentSlice<TOptions>(source.Document, _offset, row.Start + row.Length - _offset);
+                writer.Depth--;
+                writer.IsFirstElement = false;
+            }
+            else if (_container is LuminJsonObject)
+                writer.WriteObjectEnd<TOptions>();
+            else
+                writer.WriteArrayEnd<TOptions>();
+            return null;
+        }
+    }
+}
