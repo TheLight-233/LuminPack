@@ -79,7 +79,7 @@ public sealed class JsonFloatingPointArrayReadTest
         fixed (byte* pin = bytes)
         {
             ReadOnlySpan<byte> input = bytes.AsSpan(1, bytes.Length - 2);
-            var reader = new LuminPackJsonReader(ref input, null);
+            var reader = new LuminPackJsonReader(ref input, null!);
             reader.TryConsumeArrayStart<TOptions>();
             Assert.True(reader.Read<TOptions>());
             Assert.True(reader.TryRentFloatingPointArray<TOptions, T>(out var values, out int count));
@@ -138,7 +138,7 @@ public sealed class JsonFloatingPointArrayReadTest
         fixed (byte* pin = bytes)
         {
             ReadOnlySpan<byte> input = bytes.AsSpan(1);
-            var reader = new LuminPackJsonReader(ref input, null);
+            var reader = new LuminPackJsonReader(ref input, null!);
             reader.TryConsumeArrayStart<TOptions>();
             Assert.True(reader.Read<TOptions>());
             Assert.True(reader.TryReadFreshFloatingPointArray<TOptions, T>(out var values));
@@ -185,7 +185,7 @@ public sealed class JsonFloatingPointArrayReadTest
     {
         fixed (byte* pin = input)
         {
-            var reader = new LuminPackJsonReader(ref input, null);
+            var reader = new LuminPackJsonReader(ref input, null!);
             reader.TryConsumeArrayStart<TOptions>();
             int position = reader.Position;
             byte grammar = reader.GrammarState;
@@ -225,7 +225,7 @@ public sealed class JsonFloatingPointArrayReadTest
             fixed (byte* pin = data)
             {
                 ReadOnlySpan<byte> input = data.AsSpan(1);
-                var reader = new LuminPackJsonReader(ref input, null);
+                var reader = new LuminPackJsonReader(ref input, null!);
                 for (int i = 0; i <= depth; i++)
                     Assert.True(reader.Read<StrictUtf8>());
                 double[] sentinel = [99];
