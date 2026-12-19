@@ -17,6 +17,10 @@ public sealed partial class LuminJsonDocument
     // Small objects stay linear. Repeated random accesses can justify an index
     // for a wide container. Sequential enumeration never builds one.
     private const int IndexThreshold = 32;
+    private const uint ProbeCostMask = 31u;
+    private const uint ProbeTagMask = 0xFFE0u;
+    private const int ProbeCostMax = (int)ProbeCostMask;
+    private const int ProbeThreshold = 24;
     private int _recent;
     private int[]? _firstTable;
     private ConcurrentDictionary<int, int[]>? _otherTables;
@@ -79,7 +83,7 @@ public sealed partial class LuminJsonDocument
         int first = parent + 2;
         if (link.Offset - first == count || index == 0)
             return new LuminJsonElement(this, first + index);
-        return ArrayItemSlow(parent, first, count, index);
+        return ArrayItemSlow(parent, first, count, index, link.Offset);
     }
 
     /// <summary>Indexes mixed arrays through a lookup table or skipped subtrees.</summary>
@@ -87,16 +91,36 @@ public sealed partial class LuminJsonDocument
     /// <param name="first">The first item row.</param>
     /// <param name="count">Immediate item count.</param>
     /// <param name="index">The zero-based item index.</param>
+    /// <param name="end">The exclusive subtree end.</param>
     /// <returns>The selected item.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private LuminJsonElement ArrayItemSlow(int parent, int first, int count, int index)
+    private LuminJsonElement ArrayItemSlow(int parent, int first, int count, int index, int end)
     {
         if (count >= IndexThreshold && Table(parent, count, false) is { } table)
             return new LuminJsonElement(this, Unsafe.Add(ref LuminPackMarshal.GetNotNullArrayReference(table), index + 1));
         Row[] rows = Rows;
+        if ((uint)end > (uint)rows.Length)
+            LuminPackExceptionHelper.ThrowSpanOutOfRange(end);
+        ref Row rowRef = ref LuminPackMarshal.GetNotNullArrayReference(rows);
+        int current = first;
         for (int i = 0; i < index; i++)
-            first = Next(rows, first);
-        return new LuminJsonElement(this, first);
+        {
+            // The returned link bounds every item in this validated array.
+            if ((uint)current >= (uint)end)
+                LuminPackExceptionHelper.ThrowSpanOutOfRange(current);
+            ref Row row = ref Unsafe.Add(ref rowRef, current);
+            if (!row.Container)
+                current++;
+            else
+            {
+                if ((uint)(current + 1) >= (uint)end)
+                    LuminPackExceptionHelper.ThrowSpanOutOfRange(current + 2);
+                current = Unsafe.Add(ref row, 1).Offset;
+            }
+        }
+        if ((uint)current >= (uint)end)
+            LuminPackExceptionHelper.ThrowSpanOutOfRange(current);
+        return new LuminJsonElement(this, current);
     }
 
     /// <summary>Returns a view of the last matching property, if present.</summary>
@@ -123,12 +147,40 @@ public sealed partial class LuminJsonDocument
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal int FindIndex<T>(int index, ReadOnlySpan<T> name) where T : unmanaged
     {
-        Row link = Container(index, LuminJsonValueKind.Object);
-        return Utf8 == (typeof(T) == typeof(byte))
-            ? Search(index, link, MemoryMarshal.AsBytes(name), typeof(T) == typeof(byte) ? 0 : 1)
-            : typeof(T) == typeof(char) && name.Length <= 32
-                ? FindShortName(index, link, MemoryMarshal.Cast<T, char>(name))
-                : TranscodeQuery(index, link, name);
+        Row[] rows = Rows;
+        if ((uint)index >= (uint)rows.Length)
+            LuminPackExceptionHelper.ThrowSpanOutOfRange(index);
+        ref Row first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
+        ref Row token = ref Unsafe.Add(ref first, index);
+        if (!token.Container || !token.IsObject)
+            LuminPackExceptionHelper.ThrowInvalidOperationException("Expected a JSON object.");
+        if (index >= rows.Length - 1)
+            LuminPackExceptionHelper.ThrowSpanOutOfRange(index + 1);
+        Row link = Unsafe.Add(ref token, 1);
+        if (Utf8 == (typeof(T) == typeof(byte)))
+        {
+            var bytes = MemoryMarshal.AsBytes(name);
+            if (typeof(T) == typeof(byte) && bytes.Length <= 16)
+            {
+                int count = link.ChildCount;
+                if (count == 0)
+                    return -1;
+                if (count < IndexThreshold)
+                {
+                    var source = Bytes;
+                    ref byte src = ref MemoryMarshal.GetReference(source);
+                    int match = SearchPlainUtf8(index, link, ref first, rows, ref src, bytes);
+                    if (match != NeedPlainFallback)
+                        return match;
+                    return SearchCore(index, link, ref first, rows, source, bytes, bytes.Length, 0, (uint)bytes.Length + 2);
+                }
+                return SearchWideUtf8(index, link, ref first, rows, bytes);
+            }
+            return SearchRow(index, link, ref first, rows, bytes, typeof(T) == typeof(byte) ? 0 : 1);
+        }
+        return typeof(T) == typeof(char) && name.Length <= 32
+            ? FindShortName(index, link, MemoryMarshal.Cast<T, char>(name))
+            : TranscodeQuery(index, link, name);
     }
 
     /// <summary>Compares unquoted string content without constructing a managed string.</summary>
@@ -143,8 +195,10 @@ public sealed partial class LuminJsonDocument
             LuminPackExceptionHelper.ThrowInvalidOperationException("Expected a JSON string.");
         if (Utf8 != (typeof(T) == typeof(byte)))
             return TranscodeQuery(index, default, text) >= 0;
+        if (text.Length > Row.MaxLength - 2)
+            return false;
         return Matches(token, typeof(T) == typeof(byte) ? Bytes : MemoryMarshal.AsBytes(Text),
-            MemoryMarshal.AsBytes(text), text.Length, typeof(T) == typeof(byte) ? 0 : 1);
+            MemoryMarshal.AsBytes(text), text.Length, typeof(T) == typeof(byte) ? 0 : 1, (uint)text.Length + 2);
     }
 
     /// <summary>Packs a short ASCII query once for direct comparison with UTF-8 names.</summary>
@@ -205,9 +259,16 @@ public sealed partial class LuminJsonDocument
                 length = Encoding.UTF8.GetChars(bytes, MemoryMarshal.Cast<byte, char>(buffer)) * 2;
             }
             var encoded = buffer.Slice(0, length);
+            int shift = typeof(T) == typeof(char) ? 0 : 1;
             if (link.Offset == 0)
-                return Matches(At(index), encoded) ? index : -1;
-            return Search(index, link, encoded, typeof(T) == typeof(char) ? 0 : 1);
+            {
+                int units = encoded.Length >> shift;
+                if (units > Row.MaxLength - 2)
+                    return -1;
+                return Matches(At(index), shift == 0 ? Bytes : MemoryMarshal.AsBytes(Text), encoded,
+                    units, shift, (uint)units + 2) ? index : -1;
+            }
+            return Search(index, link, encoded, shift);
         }
         finally
         {
@@ -225,6 +286,9 @@ public sealed partial class LuminJsonDocument
             ? Encoding.UTF8.GetByteCount(MemoryMarshal.Cast<T, char>(query))
             : checked(Encoding.UTF8.GetCharCount(MemoryMarshal.AsBytes(query)) * 2);
 
+    // A fast plain-name scan returns this marker when an escaped name requires the generic pass.
+    private const int NeedPlainFallback = int.MinValue;
+
     /// <summary>Searches the object's property rows in document encoding, skipping complete child values.</summary>
     /// <param name="index">The object row.</param>
     /// <param name="link">The exclusive end and property count.</param>
@@ -235,106 +299,299 @@ public sealed partial class LuminJsonDocument
     private int Search(int index, Row link, ReadOnlySpan<byte> name, int shift)
     {
         Row[] rows = Rows;
-        int count = link.ChildCount;
-        if (count >= IndexThreshold && Table(index, count, true) is { } table)
-            return Lookup(table, count, name);
+        ref Row first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
+        return SearchRow(index, link, ref first, rows, name, shift);
+    }
 
+    /// <summary>Searches a validated object whose row storage is already loaded by the caller.</summary>
+    /// <param name="index">The object row.</param>
+    /// <param name="link">The exclusive end and property count.</param>
+    /// <param name="first">The first row of the live index.</param>
+    /// <param name="rows">The live index.</param>
+    /// <param name="name">Decoded query in the document's encoding.</param>
+    /// <param name="shift">Zero for bytes, one for UTF-16 code units.</param>
+    /// <returns>The last matching value row or minus one.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private int SearchRow(int index, Row link, ref Row first, Row[] rows, ReadOnlySpan<byte> name, int shift)
+    {
+        int count = link.ChildCount;
+        if (count == 0)
+            return -1;
         var source = shift == 0 ? Bytes : MemoryMarshal.AsBytes(Text);
         int units = name.Length >> shift;
-        int result = -1;
-        ref Row first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
+        // No validated token can decode to more units than the row length field holds.
+        if (units > Row.MaxLength - 2)
+            return -1;
+        uint expected = (uint)units + 2;
+        if (count >= IndexThreshold)
+        {
+            if (Table(index, count, true) is { } table)
+                return Lookup(table, count, name, source, units, shift, expected, ref first, rows.Length);
+            int match = shift == 0
+                ? SearchPlainUtf8(index, link, ref first, rows, ref MemoryMarshal.GetReference(source), name)
+                : NeedPlainFallback;
+            if (match == NeedPlainFallback)
+                match = SearchCore(index, link, ref first, rows, source, name, units, shift, expected);
+            RecordProbe(index, link, count, match);
+            return match;
+        }
+        if (shift == 0)
+        {
+            int match = SearchPlainUtf8(index, link, ref first, rows, ref MemoryMarshal.GetReference(source), name);
+            if (match != NeedPlainFallback)
+                return match;
+        }
+        return SearchCore(index, link, ref first, rows, source, name, units, shift, expected);
+    }
+
+    /// <summary>Searches a wide UTF-8 object after the lookup fingerprint and index decision.</summary>
+    /// <param name="index">The object row.</param>
+    /// <param name="link">The exclusive end and property count.</param>
+    /// <param name="first">The first row of the live index.</param>
+    /// <param name="rows">The live index.</param>
+    /// <param name="name">Decoded UTF-8 query of at most sixteen bytes.</param>
+    /// <returns>The last matching value row or minus one.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int SearchWideUtf8(int index, Row link, ref Row first, Row[] rows, ReadOnlySpan<byte> name)
+    {
+        int count = link.ChildCount;
+        var source = Bytes;
+        uint expected = (uint)name.Length + 2;
+        if (Table(index, count, true) is { } table)
+            return Lookup(table, count, name, source, name.Length, 0, expected, ref first, rows.Length);
+        int match = SearchPlainUtf8(index, link, ref first, rows, ref MemoryMarshal.GetReference(source), name);
+        if (match == NeedPlainFallback)
+            match = SearchCore(index, link, ref first, rows, source, name, name.Length, 0, expected);
+        RecordProbe(index, link, count, match);
+        return match;
+    }
+
+    /// <summary>Scans a UTF-8 object's plain property names without calls to cold comparison paths.</summary>
+    /// <param name="index">The object row.</param>
+    /// <param name="link">The exclusive end and property count.</param>
+    /// <param name="first">The first row of the live index.</param>
+    /// <param name="rows">The live index.</param>
+    /// <param name="src">The first UTF-8 document byte.</param>
+    /// <param name="name">Decoded UTF-8 query in document encoding.</param>
+    /// <returns>The last matching value row, minus one, or <see cref="NeedPlainFallback"/>.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private int SearchPlainUtf8(int index, Row link, ref Row first, Row[] rows, ref byte src, ReadOnlySpan<byte> name)
+    {
+        int count = link.ChildCount;
         int end = link.Offset;
         if ((uint)end > (uint)rows.Length)
             LuminPackExceptionHelper.ThrowSpanOutOfRange(end);
+        uint expected = (uint)name.Length + 2;
         // A flat object uses exactly two rows per property. Scan it backward
         // so a hit already selects the last occurrence of a repeated name.
         if (end - index - 2 == 2 * count)
         {
-            for (int i = end - 2; i > index; i -= 2)
-                if (Matches(Unsafe.Add(ref first, i), source, name, units, shift))
-                    return i + 1;
+            int i = end - 2;
+            ref Row row = ref Unsafe.Add(ref first, i);
+            while (i > index)
+            {
+                uint meta = row.Meta;
+                if (meta == expected)
+                {
+                    if (PlainEquals(ref src, row.Offset + 1, name))
+                        return i + 1;
+                }
+                else if ((meta & (1u << 29)) != 0)
+                    return NeedPlainFallback;
+                i -= 2;
+                row = ref Unsafe.Add(ref row, -2);
+            }
             return -1;
         }
-        for (int i = index + 2; (uint)i < (uint)(end - 1);)
+        int result = -1;
+        int next = index + 2;
+        int limit = end - 1;
+        ref Row current = ref Unsafe.Add(ref first, next);
+        while ((uint)next < (uint)limit)
         {
             // The checked extent contains a name and at least one value row.
-            if (Matches(Unsafe.Add(ref first, i), source, name, units, shift))
-                result = i + 1;
-            if (Unsafe.Add(ref first, i + 1).Container)
+            uint meta = current.Meta;
+            if (meta == expected)
             {
-                if (i > end - 3)
-                    LuminPackExceptionHelper.ThrowSpanOutOfRange(i + 2);
-                i = Unsafe.Add(ref first, i + 2).Offset;
+                if (PlainEquals(ref src, current.Offset + 1, name))
+                    result = next + 1;
+            }
+            else if ((meta & (1u << 29)) != 0)
+                return NeedPlainFallback;
+            ref Row value = ref Unsafe.Add(ref current, 1);
+            if (value.Container)
+            {
+                if (next > end - 3)
+                    LuminPackExceptionHelper.ThrowSpanOutOfRange(next + 2);
+                next = Unsafe.Add(ref value, 1).Offset;
+                current = ref Unsafe.Add(ref first, next);
             }
             else
-                i += 2;
+            {
+                next += 2;
+                current = ref Unsafe.Add(ref current, 2);
+            }
         }
         return result;
     }
 
-    /// <summary>Compares a name against one checked source window shared by the entire search.</summary>
+    /// <summary>Scans an object in either document encoding, including escaped names and long queries.</summary>
+    /// <param name="index">The object row.</param>
+    /// <param name="link">The exclusive end and property count.</param>
+    /// <param name="first">The first row of the live index.</param>
+    /// <param name="rows">The live index.</param>
+    /// <param name="source">The document source as bytes.</param>
+    /// <param name="name">Decoded query in the document's encoding.</param>
+    /// <param name="units">The number of query code units.</param>
+    /// <param name="shift">Zero for bytes, one for UTF-16 code units.</param>
+    /// <param name="expected">The plain-string row header for the query length.</param>
+    /// <returns>The last matching value row or minus one.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private int SearchCore(int index, Row link, ref Row first, Row[] rows, ReadOnlySpan<byte> source,
+        ReadOnlySpan<byte> name, int units, int shift, uint expected)
+    {
+        int count = link.ChildCount;
+        int result = -1;
+        int end = link.Offset;
+        if ((uint)end > (uint)rows.Length)
+            LuminPackExceptionHelper.ThrowSpanOutOfRange(end);
+        if (end - index - 2 == 2 * count)
+        {
+            int i = end - 2;
+            ref Row row = ref Unsafe.Add(ref first, i);
+            while (i > index)
+            {
+                if (Matches(in row, source, name, units, shift, expected))
+                    return i + 1;
+                i -= 2;
+                row = ref Unsafe.Add(ref row, -2);
+            }
+            return -1;
+        }
+        int next = index + 2;
+        int limit = end - 1;
+        ref Row current = ref Unsafe.Add(ref first, next);
+        while ((uint)next < (uint)limit)
+        {
+            // The checked extent contains a name and at least one value row.
+            if (Matches(in current, source, name, units, shift, expected))
+                result = next + 1;
+            ref Row value = ref Unsafe.Add(ref current, 1);
+            if (value.Container)
+            {
+                if (next > end - 3)
+                    LuminPackExceptionHelper.ThrowSpanOutOfRange(next + 2);
+                next = Unsafe.Add(ref value, 1).Offset;
+                current = ref Unsafe.Add(ref first, next);
+            }
+            else
+            {
+                next += 2;
+                current = ref Unsafe.Add(ref current, 2);
+            }
+        }
+        return result;
+    }
+
+    /// <summary>Compares a name against one shared source window with a prepared plain-name header.</summary>
     /// <param name="row">The validated name token.</param>
     /// <param name="source">The original document as bytes.</param>
     /// <param name="name">The query in document encoding.</param>
     /// <param name="units">The number of query code units.</param>
     /// <param name="shift">Zero for bytes, one for UTF-16 code units.</param>
+    /// <param name="expected">The plain-string row header for the query length.</param>
     /// <returns>Whether the complete ordinal name matches.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool Matches(in Row row, ReadOnlySpan<byte> source, ReadOnlySpan<byte> name, int units, int shift)
+    private static bool Matches(in Row row, ReadOnlySpan<byte> source, ReadOnlySpan<byte> name, int units, int shift, uint expected)
     {
         // Plain strings have no kind bits set. Every escape contracts in its
-        // original encoding, including surrogate pairs.
-        if (row.Meta != (uint)units + 2 || units > Row.MaxLength - 2)
-            return row.IsEscapedString && units != 0 && row.Length - 2 > units &&
-                MatchesEscaped(row, source, name, shift);
-        var body = source.Slice((row.Offset + 1) << shift, name.Length);
-        if ((uint)(name.Length - 4) <= 4)
+        // original encoding, including surrogate pairs. Property name rows are
+        // always plain or escaped strings, so bit 29 alone identifies escapes.
+        if (row.Meta == expected)
+            return PlainEquals(ref MemoryMarshal.GetReference(source), (row.Offset + 1) << shift, name);
+        return (row.Meta & (1u << 29)) != 0 && units != 0 && row.Length - 2 > units &&
+            MatchesEscaped(row, source, name, shift);
+    }
+
+    /// <summary>Compares unescaped body bytes, using bounded overlapping word loads for short queries.</summary>
+    /// <param name="source">The original document as bytes.</param>
+    /// <param name="offset">The first body byte in the source.</param>
+    /// <param name="name">The query bytes in document encoding.</param>
+    /// <returns>Whether every query byte equals the body.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool PlainEquals(ref byte source, int offset, ReadOnlySpan<byte> name)
+    {
+        int length = name.Length;
+        if (length == 0)
+            return true;
+        ref byte body = ref Unsafe.Add(ref source, offset);
+        ref byte query = ref MemoryMarshal.GetReference(name);
+        // Each branch reads only inside both spans.
+        if ((uint)(length - 1) <= 2)
         {
-            // Two bounded words cover the entire name, overlapping for shorter lengths.
-            ref byte a = ref MemoryMarshal.GetReference(body);
-            ref byte b = ref MemoryMarshal.GetReference(name);
-            int last = name.Length - 4;
-            return (Unsafe.ReadUnaligned<uint>(ref a) == Unsafe.ReadUnaligned<uint>(ref b)) &
-                (Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref a, last)) == Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref b, last)));
+            if (length == 1)
+                return body == query;
+            if (Unsafe.ReadUnaligned<ushort>(ref body) != Unsafe.ReadUnaligned<ushort>(ref query))
+                return false;
+            return length == 2 || Unsafe.Add(ref body, 2) == Unsafe.Add(ref query, 2);
         }
-        if (name.Length == 2)
-            return Unsafe.ReadUnaligned<ushort>(ref MemoryMarshal.GetReference(body)) ==
-                Unsafe.ReadUnaligned<ushort>(ref MemoryMarshal.GetReference(name));
-        return body.SequenceEqual(name);
+        if ((uint)(length - 4) <= 4)
+        {
+            if (length == 8)
+                return Unsafe.ReadUnaligned<ulong>(ref body) == Unsafe.ReadUnaligned<ulong>(ref query);
+            int last = length - 4;
+            return (Unsafe.ReadUnaligned<uint>(ref body) == Unsafe.ReadUnaligned<uint>(ref query)) &
+                (Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref body, last)) == Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref query, last)));
+        }
+        if ((uint)(length - 9) <= 7)
+        {
+            int last = length - 8;
+            return (Unsafe.ReadUnaligned<ulong>(ref body) == Unsafe.ReadUnaligned<ulong>(ref query)) &
+                (Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref body, last)) == Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref query, last)));
+        }
+        return MemoryMarshal.CreateReadOnlySpan(ref body, length).SequenceEqual(name);
     }
 
     /// <summary>Probes an immutable bucket chain, verifying every name before returning its value.</summary>
     /// <param name="table">The table built for this object.</param>
     /// <param name="count">The object's validated property count.</param>
     /// <param name="name">The query in document encoding.</param>
+    /// <param name="source">The document source as bytes.</param>
+    /// <param name="units">The number of query code units.</param>
+    /// <param name="shift">Zero for bytes, one for UTF-16 code units.</param>
+    /// <param name="expected">The plain-string row header for the query length.</param>
+    /// <param name="first">The first row of the live index.</param>
+    /// <param name="rowCount">The row count of the live index.</param>
     /// <returns>The last matching value, or minus one.</returns>
-    private int Lookup(int[] table, int count, ReadOnlySpan<byte> name)
+    private int Lookup(int[] table, int count, ReadOnlySpan<byte> name, ReadOnlySpan<byte> source,
+        int units, int shift, uint expected, ref Row first, int rowCount)
     {
-        int bucket = Bucket(name, count);
         ref int slots = ref LuminPackMarshal.GetNotNullArrayReference(table);
         // Each bucket links to a pair in the initialized suffix or the zero sentinel.
-        int entry = Unsafe.Add(ref slots, bucket);
+        int entry = Unsafe.Add(ref slots, Bucket(ref MemoryMarshal.GetReference(name), name.Length, count));
+        if (entry == 0)
+            return -1;
+        int limit = table.Length - 1;
+        ref byte sourceRef = ref MemoryMarshal.GetReference(source);
         while (entry != 0)
         {
-            if ((uint)entry >= (uint)(table.Length - 1))
+            if ((uint)entry >= (uint)limit)
                 LuminPackExceptionHelper.ThrowSpanOutOfRange(entry);
             int key = Unsafe.Add(ref slots, entry);
-            if (Matches(At(key), name))
+            if ((uint)key >= (uint)rowCount)
+                LuminPackExceptionHelper.ThrowSpanOutOfRange(key);
+            ref readonly Row row = ref Unsafe.Add(ref first, key);
+            if (row.Meta == expected)
+            {
+                if (PlainEquals(ref sourceRef, (row.Offset + 1) << shift, name))
+                    return key + 1;
+            }
+            else if ((row.Meta & (1u << 29)) != 0 && units != 0 && row.Length - 2 > units &&
+                MatchesEscaped(row, source, name, shift))
                 return key + 1;
             entry = Unsafe.Add(ref slots, entry + 1);
         }
         return -1;
-    }
-
-    /// <summary>Compares complete decoded content, including after a hash hit.</summary>
-    /// <param name="row">The quoted token.</param>
-    /// <param name="name">The decoded comparison bytes.</param>
-    /// <returns>Whether both sequences are equal.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool Matches(in Row row, ReadOnlySpan<byte> name)
-    {
-        int shift = Utf8 ? 0 : 1;
-        return Matches(row, Utf8 ? Bytes : MemoryMarshal.AsBytes(Text), name, name.Length >> shift, shift);
     }
 
     /// <summary>Compares an escaped token against a nonempty query in the same encoding.</summary>
@@ -474,23 +731,76 @@ public sealed partial class LuminJsonDocument
         // Two recent fingerprints let a repeated array/object path qualify both
         // levels. A collision can only build a table early. Published tables
         // always use the complete row index and compare the complete name.
-        // Store a small probe count in each fingerprint. Name hashing and
-        // decoding cost more to build than the ordinal offsets of an array.
-        const int probeMask = 7;
-        const int tagMask = 0xffff & ~probeMask;
-        int tag = (int)(unchecked((uint)index * 2654435769u) >> 16) & tagMask;
+        // Objects record the cumulative keys scanned by linear probes, so early
+        // hits keep linear search while misses or late hits justify an index.
+        // Arrays store a small access count because their table build is linear.
+        uint tag = ProbeTag(index);
         int recent = Volatile.Read(ref _recent);
-        int older = (int)((uint)recent >> 16);
-        bool newest = (recent & tagMask) == tag;
-        int hits = newest ? recent & probeMask : (older & tagMask) == tag ? older & probeMask : 0;
-        if (hits < (isObject ? 4 : 1))
+        uint newest = (uint)recent & 0xFFFFu;
+        uint older = (uint)recent >> 16;
+        int cost = (newest & ProbeTagMask) == tag ? (int)(newest & ProbeCostMask) :
+            (older & ProbeTagMask) == tag ? (int)(older & ProbeCostMask) : 0;
+        if (isObject)
         {
-            int previous = newest ? recent & ~0xffff : recent << 16;
-            Volatile.Write(ref _recent, previous | tag | (hits + 1));
+            if (cost < ProbeThreshold)
+                return null;
+        }
+        else if (cost < 1)
+        {
+            AddProbe(index, 1);
             return null;
         }
-
         return PublishTable(index, count, isObject);
+    }
+
+    /// <summary>Maps a container row to a compact fingerprint tag.</summary>
+    /// <param name="index">The container row.</param>
+    /// <returns>An eleven-bit tag aligned to the slot cost bits.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static uint ProbeTag(int index) => (uint)unchecked((uint)index * 2654435769u) >> 16 & ProbeTagMask;
+
+    /// <summary>Records cumulative linear-scan work for one object fingerprint.</summary>
+    /// <param name="index">The container row.</param>
+    /// <param name="link">The exclusive end and property count.</param>
+    /// <param name="count">The object's validated property count.</param>
+    /// <param name="result">The matching value row, or minus one.</param>
+    private void RecordProbe(int index, Row link, int count, int result)
+    {
+        int scanned = count;
+        int end = link.Offset;
+        // A flat object scans backward and stops at the matching value.
+        if (result >= 0 && end - index - 2 == 2 * count)
+            scanned = ((end - result - 1) >> 1) + 1;
+        // Eighths of the property count approximate the share of a full scan.
+        int delta = (int)(((long)scanned * 8 + (count >> 1)) / count);
+        if (delta != 0)
+            AddProbe(index, delta);
+    }
+
+    /// <summary>Adds saturated probe work to the newest matching fingerprint slot.</summary>
+    /// <param name="index">The container row.</param>
+    /// <param name="delta">The added work in eighths of a full scan or accesses.</param>
+    private void AddProbe(int index, int delta)
+    {
+        uint tag = ProbeTag(index);
+        int recent = Volatile.Read(ref _recent);
+        uint newest = (uint)recent & 0xFFFFu;
+        uint older = (uint)recent >> 16;
+        uint updated;
+        uint previous;
+        if ((newest & ProbeTagMask) == tag)
+        {
+            int cost = (int)(newest & ProbeCostMask) + delta;
+            updated = tag | (uint)(cost > ProbeCostMax ? ProbeCostMax : cost);
+            previous = older;
+        }
+        else
+        {
+            int cost = ((older & ProbeTagMask) == tag ? (int)(older & ProbeCostMask) : 0) + delta;
+            updated = tag | (uint)(cost > ProbeCostMax ? ProbeCostMax : cost);
+            previous = newest;
+        }
+        Volatile.Write(ref _recent, (int)((previous << 16) | updated));
     }
 
     /// <summary>Returns private storage on a failed build or a lost race with another reader.</summary>
@@ -542,11 +852,19 @@ public sealed partial class LuminJsonDocument
     private void BuildTable(int index, int count, bool isObject, int[] table, int length)
     {
         Row[] rows = Rows;
+        ref Row rowRef = ref LuminPackMarshal.GetNotNullArrayReference(rows);
         ref int first = ref LuminPackMarshal.GetNotNullArrayReference(table);
         first = index;
-        int row = index + 2;
+        bool flat = Unsafe.Add(ref rowRef, index + 1).Offset - index - 2 == (isObject ? 2 : 1) * count;
         if (!isObject)
         {
+            if (flat)
+            {
+                for (int i = 1; i <= count; i++)
+                    Unsafe.Add(ref first, i) = index + 1 + i;
+                return;
+            }
+            int row = index + 2;
             for (int i = 1; i <= count; i++)
             {
                 Unsafe.Add(ref first, i) = row;
@@ -556,17 +874,38 @@ public sealed partial class LuminJsonDocument
         }
         table.AsSpan(1, count).Clear();
         int shift = Utf8 ? 0 : 1;
-        var source = Utf8 ? Bytes : MemoryMarshal.AsBytes(Text);
+        var sourceSpan = Utf8 ? Bytes : MemoryMarshal.AsBytes(Text);
+        ref byte source = ref MemoryMarshal.GetReference(sourceSpan);
+        if (flat)
+        {
+            int row = index + 2;
+            for (int entry = count + 1; entry < length; entry += 2, row += 2)
+            {
+                ref readonly Row token = ref Unsafe.Add(ref rowRef, row);
+                uint meta = token.Meta;
+                int bucket = (meta & (1u << 29)) != 0 ? EscapedBucket(token, count) :
+                    Bucket(ref Unsafe.Add(ref source, (token.Offset + 1) << shift),
+                        (int)((meta & 0x1FFFFFFFu) - 2) << shift, count);
+                ref int head = ref Unsafe.Add(ref first, bucket);
+                Unsafe.Add(ref first, entry) = row;
+                Unsafe.Add(ref first, entry + 1) = head;
+                head = entry;
+            }
+            return;
+        }
+        int current = index + 2;
         for (int entry = count + 1; entry < length; entry += 2)
         {
-            ref readonly Row token = ref At(row);
-            int bucket = token.IsEscapedString ? EscapedBucket(token, count) :
-                Bucket(source.Slice((token.Offset + 1) << shift, (token.Length - 2) << shift), count);
+            ref readonly Row token = ref Unsafe.Add(ref rowRef, current);
+            uint meta = token.Meta;
+            int bucket = (meta & (1u << 29)) != 0 ? EscapedBucket(token, count) :
+                Bucket(ref Unsafe.Add(ref source, (token.Offset + 1) << shift),
+                    (int)((meta & 0x1FFFFFFFu) - 2) << shift, count);
             ref int head = ref Unsafe.Add(ref first, bucket);
-            Unsafe.Add(ref first, entry) = row;
+            Unsafe.Add(ref first, entry) = current;
             Unsafe.Add(ref first, entry + 1) = head;
             head = entry;
-            row = Next(rows, row + 1);
+            current = Next(rows, current + 1);
         }
     }
 
@@ -577,16 +916,59 @@ public sealed partial class LuminJsonDocument
     private int EscapedBucket(Row row, int count)
     {
         using var decoded = new DecodedText(this, row);
-        return Bucket(decoded.Bytes, count);
+        return Bucket(ref MemoryMarshal.GetReference(decoded.Bytes), decoded.Bytes.Length, count);
     }
 
     /// <summary>Maps native name bytes to one of the occupied hash table buckets.</summary>
-    /// <param name="bytes">The decoded name in its document encoding.</param>
+    /// <param name="bytes">The first decoded name byte.</param>
+    /// <param name="length">The decoded name byte count.</param>
     /// <param name="count">The bucket count.</param>
     /// <returns>A one-based bucket number.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int Bucket(ReadOnlySpan<byte> bytes, int count) =>
-        1 + (int)(((ulong)(uint)XxHash3.Hash64Utf8(bytes) * (uint)count) >> 32);
+    private static int Bucket(ref byte bytes, int length, int count)
+    {
+        ulong hash;
+        if (length >= 8)
+        {
+            if (length <= 16)
+            {
+                ulong tail = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref bytes, length - 8));
+                hash = Unsafe.ReadUnaligned<ulong>(ref bytes) ^ ((tail << 23) | (tail >> 41)) ^ (ulong)length;
+            }
+            else
+            {
+                ulong mixed = 0x9E3779B97F4A7C15UL ^ (ulong)length;
+                int index = 0;
+                for (; index + 8 <= length; index += 8)
+                {
+                    mixed ^= Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref bytes, index));
+                    mixed *= 0xBF58476D1CE4E5B9UL;
+                    mixed = (mixed << 31) | (mixed >> 33);
+                }
+                ulong tail = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref bytes, length - 8));
+                hash = mixed ^ ((tail << 17) | (tail >> 47));
+            }
+        }
+        else if (length >= 4)
+        {
+            uint head = Unsafe.ReadUnaligned<uint>(ref bytes);
+            uint tail = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref bytes, length - 4));
+            hash = (((ulong)tail << 32) | head) ^ (ulong)length;
+        }
+        else if (length != 0)
+        {
+            byte first = bytes;
+            byte middle = Unsafe.Add(ref bytes, length >> 1);
+            byte last = Unsafe.Add(ref bytes, length - 1);
+            hash = ((ulong)first << 16) | ((ulong)middle << 8) | last | ((ulong)length << 24);
+        }
+        else
+            hash = 0x9E3779B97F4A7C15UL;
+        // Fold the high word into the low word, then propagate every bit before the bucket map.
+        hash ^= hash >> 32;
+        hash *= 0x9E3779B97F4A7C15UL;
+        return 1 + (int)(((ulong)(uint)hash * (uint)count) >> 32);
+    }
 
     /// <summary>Releases lookup leases when all readers are finished.</summary>
     private void ReleaseTables()
