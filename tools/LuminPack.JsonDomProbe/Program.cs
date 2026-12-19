@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using LuminPack;
+using LuminPackBenchmark;
 
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 int samples = 15;
@@ -27,19 +28,17 @@ for (int i = 0; i < args.Length; i += 2)
 if (milliseconds is < 1 or > 60_000 || samples is < 3 or > 1001 || samples % 2 == 0)
     throw new ArgumentException("Use an odd sample count from 3 through 1001 and a sample duration from 1 through 60000 ms.");
 
-const int depth = 1024;
+const int depth = JsonDomFixtures.Depth;
 var options = new JsonDocumentOptions { MaxDepth = depth };
-const string small = """{"id":1,"age":41,"name":"Lumin","items":[{"id":3,"tag":"one"},{"id":4,"tag":"two"}],"active":true,"foo":null,"price":1.25}""";
-const string escaped = """{"title":"\u65e5\u672c\u8a9e\ud83d\ude00","quoted":"\u0041\uD83D\uDE42\n\"\\\b","escaped\u0020name":"\t"}""";
 Console.WriteLine($"{RuntimeInformation.FrameworkDescription} {RuntimeInformation.ProcessArchitecture}, max depth {depth}, {samples} pairs of {milliseconds} ms per operation");
 Console.WriteLine($"TieredCompilation={Setting("TieredCompilation")}, ReadyToRun={Setting("ReadyToRun")}, EnableHWIntrinsic={Setting("EnableHWIntrinsic")}");
 Console.WriteLine("Case       Operation            LP ns         STJ ns     LP/STJ median [p25,p75]      LP B/op    STJ B/op");
-Run("small", small);
-Run("rows", "[" + string.Join(',', Enumerable.Repeat(small, 512)) + "]");
-Run("ints", "[" + string.Join(',', Enumerable.Range(0, 10000)) + "]");
-Run("decimals", "[" + string.Join(',', Enumerable.Range(0, 10000).Select(i => $"{i}.1534e-2")) + "]");
-Run("wide", "{" + string.Join(',', Enumerable.Range(0, 512).Select(i => $"\"value{i}\":{i}")) + "}");
-Run("escaped", "[" + string.Join(',', Enumerable.Repeat(escaped.Replace(@"\u65e5\u672c\u8a9e", "\u65e5\u672c\u8a9e"), 512)) + "]");
+Run("small", JsonDomFixtures.Small);
+Run("rows", JsonDomFixtures.Rows);
+Run("ints", JsonDomFixtures.Integers);
+Run("decimals", JsonDomFixtures.Decimals);
+Run("wide", JsonDomFixtures.Wide);
+Run("escaped", JsonDomFixtures.Escaped);
 if (selected is { Count: > 0 })
     throw new ArgumentException($"Unknown cases {string.Join(", ", selected)}");
 

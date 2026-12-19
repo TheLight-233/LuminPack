@@ -17,7 +17,7 @@ All changes are subject to the [mechanism contract](mechanism-contract.md).
 | `src/adapters/LuminPack.Platforms` and adapters | Shared adapter plus ASP.NET Core, Avalonia, Drawing, MAUI, MonoGame, SkiaSharp and WPF codecs. |
 | `tests/` | See [Tests](#tests). |
 | `docs/` | English feature guides and all Chinese editions. Root-page translations live directly here; module README translations live in `docs/modules/<module>.cn.md`. English root pages and module READMEs keep their existing locations. |
-| `benchmarks/LuminPack.Benchmark` | BenchmarkDotNet comparisons: `SimpleBenchmark`, `SerializeBenchmark`, `JsonBenchmark`, `PolymorphismBenchmark`. |
+| `benchmarks/LuminPack.Benchmark` | BenchmarkDotNet comparisons: `SimpleBenchmark`, `SerializeBenchmark`, `JsonBenchmark`, `JsonDomBenchmark`, `PolymorphismBenchmark`. |
 | `tools/` | `LuminPack.RepositoryChecks` (source standards), performance probes, xjb table generation. |
 | `skills/luminpack` | Usage skill for AI assistants. |
 | `experiments/` | Local experiments; not part of the product. |

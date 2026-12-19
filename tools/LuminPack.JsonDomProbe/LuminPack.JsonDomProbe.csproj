@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../benchmarks/LuminPack.Benchmark/JsonDomFixtures.cs" Link="JsonDomFixtures.cs" />
     <ProjectReference Include="..\..\src\core\LuminPack.Core\LuminPack.Core.csproj" />
   </ItemGroup>
 </Project>

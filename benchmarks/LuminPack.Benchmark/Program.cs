@@ -134,7 +134,8 @@ internal static class Program
     private static int VerifyFixtures()
     {
         Type[] types = [typeof(LuminPackBenchmark.SimpleBenchmark), typeof(LuminPackBenchmark.SerializeBenchmark),
-            typeof(LuminPackBenchmark.JsonBenchmark), typeof(LuminPackBenchmark.PolymorphismBenchmark)];
+            typeof(LuminPackBenchmark.JsonBenchmark), typeof(LuminPackBenchmark.JsonDomBenchmark),
+            typeof(LuminPackBenchmark.PolymorphismBenchmark)];
         foreach (Type type in types)
         {
             var expected = new Dictionary<string, byte[]>();
