@@ -60,7 +60,12 @@ internal static class ObservableCollectionOwnerFile
         w.Blank();
         w.Line("var view = global::LuminPack.Code.LuminPackMarshal.As<" + c.Sequence + ", global::LuminPack.Code.ObservableCollectionView<" + t + ">>(ref value);");
         w.Line("var span = global::LuminPack.Code.LuminPackMarshal.GetListSpan(view.items!, length);");
+        // Both the observed path and the direct span can declare packed or tagged transfer locals.
+        if (c.ContiguousLayout)
+            w.Open();
         WrapperTraversal.ReadSpan(c, "span");
+        if (c.ContiguousLayout)
+            w.Close();
     }
 
     /// <summary>Reads into an observed or derived destination using the framework's notification and reentrancy rules.</summary>
