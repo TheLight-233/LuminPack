@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       run_benchmarks:
-        description: Time the BenchmarkDotNet suites, Nino workloads and serialization matrix
+        description: Time the BenchmarkDotNet suites including JSON DOM, Nino workloads and serialization matrix
         type: boolean
         default: false
       run_portable_benchmarks:
@@ -26,7 +26,8 @@ on:
         default: only
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  # Preserve long benchmark runs when a different revision is dispatched on the same branch.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}${{ github.event_name == 'workflow_dispatch' && github.sha || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -104,6 +105,9 @@ jobs:
 
       - name: Build complete solution (Release)
         run: dotnet build LuminPack.sln -c Release
+
+      - name: Verify benchmark fixtures and JSON DOM results
+        run: dotnet run --project benchmarks/LuminPack.Benchmark -c Release -f net10.0 --no-build -- --verify-fixtures
 
       - name: Verify Nino benchmark fixtures
         run: dotnet run --project benchmarks/LuminPack.NinoBenchmark -c Release --no-build -- --verify
@@ -217,7 +221,7 @@ jobs:
           path: .tmp/nino-benchmark
 
   benchmark:
-    name: Benchmark (${{ matrix.host }})
+    name: Benchmark (${{ matrix.host }}, ${{ matrix.suite }})
     if: github.event_name == 'workflow_dispatch' && inputs.run_benchmarks
     runs-on: ${{ matrix.runner }}
     # Four JIT/runtime combinations share one host for comparable measurements.
@@ -225,6 +229,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        host: [linux-x64, intel-x64, linux-arm64]
+        suite: [main, dom]
         include:
           - host: linux-x64
             runner: ubuntu-latest
@@ -273,13 +279,23 @@ jobs:
           dotnet "$benchmark" --verify-fixtures > .tmp/benchmark-artifacts/fixtures-second.txt
           diff -u .tmp/benchmark-artifacts/fixtures-first.txt .tmp/benchmark-artifacts/fixtures-second.txt
 
-      # Keep the selection explicit and restricted to the four maintained classes.
+      # Run DOM separately so it has its own time budget on each host.
       - name: Run benchmarks
         shell: bash
         env:
           LUMINPACK_BENCHMARK_JIT: ${{ inputs.benchmark_jit }}
           LUMINPACK_BENCHMARK_SATORI: ${{ inputs.benchmark_satori || 'only' }}
-        run: dotnet run --project benchmarks/LuminPack.Benchmark/LuminPack.Benchmark.csproj -c Release -f net10.0 --no-build -- --filter 'LuminPackBenchmark.SimpleBenchmark.*' 'LuminPackBenchmark.SerializeBenchmark.*' 'LuminPackBenchmark.JsonBenchmark.*' 'LuminPackBenchmark.PolymorphismBenchmark.*' --artifacts "$GITHUB_WORKSPACE/.tmp/benchmark-artifacts" --buildTimeout 600
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          if [[ "$SUITE" == dom ]]; then
+            filters=('LuminPackBenchmark.JsonDomBenchmark.*')
+          else
+            filters=('LuminPackBenchmark.SimpleBenchmark.*' 'LuminPackBenchmark.SerializeBenchmark.*'
+                     'LuminPackBenchmark.JsonBenchmark.*' 'LuminPackBenchmark.PolymorphismBenchmark.*')
+          fi
+          dotnet run --project benchmarks/LuminPack.Benchmark -c Release -f net10.0 --no-build -- \
+            --filter "${filters[@]}" --artifacts "$GITHUB_WORKSPACE/.tmp/benchmark-artifacts" --buildTimeout 600
 
       - name: Report process dispersion and reference ratios
         if: ${{ !cancelled() }}
@@ -288,7 +304,7 @@ jobs:
 
       # Capture separately from timing so JIT logging cannot affect the benchmark results.
       - name: Capture polymorphism JIT assembly
-        if: matrix.host != 'intel-x64'
+        if: matrix.suite == 'main' && matrix.host != 'intel-x64'
         shell: bash
         run: |
           set -euo pipefail
@@ -341,6 +357,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: benchmark-artifacts-${{ matrix.host }}
+          name: benchmark-artifacts-${{ matrix.host }}${{ matrix.suite == 'dom' && '-dom' || '' }}
           path: .tmp/benchmark-artifacts
           if-no-files-found: warn

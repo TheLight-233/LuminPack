@@ -25,6 +25,19 @@ class BenchmarkAnalysisTests(unittest.TestCase):
         self.assertIn("| 0.7500 | 0.5000 - 1.0000 |", report)
         self.assertIn("| 2.0000 | 2.0000 - 2.0000 |", report)
 
+    def test_dom_pairs_only_matching_operations(self):
+        """Keep parsing out of the repeated lookup comparison."""
+        cases = {
+            ("JsonDomBenchmark", "FullOpts", "", name): {"launches": {1: [ns], 2: [ns]}, "allocated": "0"}
+            for name, ns in (("LuminPackLookup", 2), ("SystemTextJsonLookup", 4),
+                             ("LuminPackParseLookup", 60), ("SystemTextJsonParseLookup", 30))
+        }
+        report, warnings = summarize(cases, 1.1)
+        self.assertEqual(warnings, [])
+        self.assertIn("| Lookup | SystemTextJsonLookup | 0.5000 |", report)
+        self.assertIn("| ParseLookup | SystemTextJsonParseLookup | 2.0000 |", report)
+        self.assertNotIn("| Lookup | SystemTextJsonParseLookup |", report)
+
     def test_single_process_is_inconclusive(self):
         """Repeated samples in one process do not establish cross-process stability."""
         cases = {("Fixture", "Job", "", "LuminPackDeserialize"): {"launches": {1: [1, 1, 1]}, "allocated": "32"}}

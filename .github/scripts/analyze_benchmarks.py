@@ -42,6 +42,23 @@ def read_measurements(paths):
     return cases
 
 
+def reference_pairs(fixture, methods):
+    """Match each DOM operation exactly and retain the serialization suites' naming conventions."""
+    if fixture.split(".")[-1] == "JsonDomBenchmark":
+        # ParseLookup includes parsing, while Lookup uses a retained document.
+        operations = {name.removeprefix("LuminPack").removeprefix("SystemTextJson") for name in methods}
+        for operation in sorted(operations):
+            yield operation, "LuminPack" + operation, "SystemTextJson" + operation
+        return
+
+    for operation in ("Serialize", "Deserialize"):
+        lumin = next((name for name in methods if name.startswith("LuminPack") and operation in name), None)
+        if lumin is not None:
+            for name in sorted(methods):
+                if not name.startswith("LuminPack") and operation in name:
+                    yield operation, lumin, name
+
+
 def summarize(cases, max_spread):
     """Use process means without pairing independently launched library processes."""
     lines = ["# Benchmark process stability", "",
@@ -71,15 +88,10 @@ def summarize(cases, max_spread):
               "| Fixture / job / parameters | Operation | Reference | Ratio | Process envelope |",
               "| --- | --- | --- | ---: | --- |"]
     for (fixture, job, parameters), methods in sorted(groups.items()):
-        for operation in ("Serialize", "Deserialize"):
-            lumin_name = next((name for name in methods if name.startswith("LuminPack") and operation in name), None)
-            if lumin_name is None:
-                continue
+        for operation, lumin_name, name in reference_pairs(fixture, methods):
             lumin = methods[lumin_name]
-            for name, reference in sorted(methods.items()):
-                if name.startswith("LuminPack") or operation not in name:
-                    continue
-                lines.append(f"| {fixture} / {job} / {parameters or '-'} | {operation} | {name} | {lumin[0] / reference[0]:.4f} | {lumin[1] / reference[2]:.4f} - {lumin[2] / reference[1]:.4f} |")
+            reference = methods[name]
+            lines.append(f"| {fixture} / {job} / {parameters or '-'} | {operation} | {name} | {lumin[0] / reference[0]:.4f} | {lumin[1] / reference[2]:.4f} - {lumin[2] / reference[1]:.4f} |")
     return "\n".join(lines) + "\n", warnings
 
 

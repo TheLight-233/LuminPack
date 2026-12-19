@@ -2,7 +2,7 @@
 
 [Chinese](ci.cn.md) · [Contributing](../CONTRIBUTING.md)
 
-Pushes to `main` and `refactor`, and pull requests, trigger the hosted checks. The helper scripts in `.github/scripts` are part of the workflows. CI concurrency is scoped by event, so a push does not cancel a manually started benchmark run.
+Pushes to `main` and `refactor`, and pull requests, trigger the hosted checks. The helper scripts in `.github/scripts` are part of the workflows. CI groups runs by event and separates manual runs by commit so that a new revision can start while the previous benchmarks finish.
 
 | Workflow | Runs |
 | --- | --- |
@@ -66,8 +66,9 @@ For local fixture preparation and standalone runs, see the [shared language guid
 
 ### BenchmarkDotNet
 
-- Setting both `benchmark_jit` and `benchmark_satori` to `both` runs all four combinations on each host with a 330-minute limit per host. Other selections have a 180-minute limit.
-- The job selects `SimpleBenchmark`, `SerializeBenchmark`, `JsonBenchmark` and `PolymorphismBenchmark` on Linux x64, macOS Intel x64 and Linux ARM64 hosts. It checks the process and OS architecture and the Intel CPUID vendor before timing. Each host uploads its own `benchmark-artifacts-*` results and metadata; compare library ratios within a host.
+- Setting both `benchmark_jit` and `benchmark_satori` to `both` runs all four combinations on each host with a 330-minute limit per job. Other selections have a 180-minute limit per job.
+- The main job selects `SimpleBenchmark`, `SerializeBenchmark`, `JsonBenchmark` and `PolymorphismBenchmark` on Linux x64, macOS Intel x64 and Linux ARM64 hosts. It checks the process and OS architecture and the Intel CPUID vendor before timing. Each host uploads its own `benchmark-artifacts-*` results and metadata; compare library ratios within a host.
+- A separate `JsonDomBenchmark` job on each host uses the same JIT, GC and sampling settings. Regular builds validate the six inputs and nine operation pairs against `System.Text.Json` on Linux, Windows and macOS. Manual timings appear in `benchmark-artifacts-<host>-dom`. The report separates first lookup including parsing from repeated lookup on a retained document.
 - Each job uses three processes, 8–30 adaptive warmup iterations and 15 measurements targeting one second each, keeping outliers. Fixed seeds and timestamps keep input bytes identical across processes; `--verify-fixtures` checks fresh instances and repeated setup before timing.
 - Full JSON and measurement CSV artifacts keep every process. `process-stability.md` and the job summary report process means, CV, max/min, allocations and LuminPack/reference ratios within the same operation and JIT job. A process spread above 10% produces a warning; inspect the distribution and native code before claiming a win. Independently launched libraries are not paired by process index.
 - BenchmarkDotNet polymorphism disassembly runs on Windows and Linux; the installed version does not support CoreCLR disassembly on macOS. Separate, untimed JIT probes capture optimized LuminPack and Nino polymorphism read/write assembly and generated-root metadata on the Linux hosts. Validation, execution or required probe failures fail the job.

@@ -2,7 +2,7 @@
 
 [English](ci.md) · [贡献指南](CONTRIBUTING.cn.md)
 
-推送到 `main`、`refactor` 或创建拉取请求都会触发托管检查。`.github/scripts` 下的辅助脚本是工作流的一部分。CI 按事件区分并发组，推送不会取消手动启动的基准测试。
+推送到 `main`、`refactor` 或创建拉取请求都会触发托管检查。`.github/scripts` 下的辅助脚本是工作流的一部分。CI 按事件区分并发组，手动运行还按提交区分，新提交可以在上一轮基准测试结束前启动。
 
 | 工作流 | 内容 |
 | --- | --- |
@@ -66,8 +66,9 @@ python3 benchmarks/LuminPack.Benchmark.Portable/publish.py .tmp/portable-benchma
 
 ### BenchmarkDotNet
 
-- 当 `benchmark_jit` 和 `benchmark_satori` 都设为 `both` 时，每台主机运行全部四种组合，限时 330 分钟。其他配置每台主机限时 180 分钟。
-- 任务在 Linux x64、macOS Intel x64 和 Linux ARM64 主机上运行 `SimpleBenchmark`、`SerializeBenchmark`、`JsonBenchmark` 和 `PolymorphismBenchmark`。计时前校验进程与系统架构，以及 Intel 主机的 CPUID 厂商。每台主机分别上传 `benchmark-artifacts-*` 结果和环境信息；各库的比值只在同一主机内比较。
+- 当 `benchmark_jit` 和 `benchmark_satori` 都设为 `both` 时，每个任务运行全部四种组合，限时 330 分钟。其他配置每个任务限时 180 分钟。
+- 主任务在 Linux x64、macOS Intel x64 和 Linux ARM64 主机上运行 `SimpleBenchmark`、`SerializeBenchmark`、`JsonBenchmark` 和 `PolymorphismBenchmark`。计时前校验进程与系统架构，以及 Intel 主机的 CPUID 厂商。每台主机分别上传 `benchmark-artifacts-*` 结果和环境信息；各库的比值只在同一主机内比较。
+- 每种主机单独运行 `JsonDomBenchmark`，沿用相同的 JIT、GC 和采样配置。常规构建在 Linux、Windows 和 macOS 上用 `System.Text.Json` 校验六份输入和九组操作。手动计时结果保存在 `benchmark-artifacts-<host>-dom`，报告分开显示包含解析的首次查找和复用文档的重复查找。
 - 每个任务使用三个进程、8–30 次自适应预热和 15 次以一秒为目标的正式测量，保留离群值。固定随机种子和时间戳让各进程的输入字节一致；计时前用 `--verify-fixtures` 检查新实例和重复初始化。
 - 完整的 JSON 和测量 CSV 产物保留每个进程的数据。`process-stability.md` 和任务摘要列出进程均值、变异系数、最大值/最小值、分配量，以及同一操作、同一 JIT 任务内的 LuminPack/对照库比值。进程间差异超过 10% 会产生警告；在宣称更快之前先检查分布和原生代码。各库独立启动的进程不按进程编号配对。
 - BenchmarkDotNet 的多态反汇编在 Windows 和 Linux 上运行；当前版本不支持 macOS 上的 CoreCLR 反汇编。Linux 主机上另有不计时的 JIT 探针，采集 LuminPack 和 Nino 多态读写的优化后汇编以及生成根方法的信息。校验、执行或必需探针失败都会让任务失败。
