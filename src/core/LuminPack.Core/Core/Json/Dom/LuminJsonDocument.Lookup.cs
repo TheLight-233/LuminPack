@@ -64,6 +64,7 @@ public sealed partial class LuminJsonDocument
     /// <param name="parent">The array row.</param>
     /// <param name="index">The zero-based item index.</param>
     /// <returns>The selected item.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal LuminJsonElement ArrayItem(int parent, int index)
     {
         Row link = Container(parent, LuminJsonValueKind.Array);
@@ -73,6 +74,18 @@ public sealed partial class LuminJsonDocument
         int first = parent + 2;
         if (link.Offset - first == count || index == 0)
             return new LuminJsonElement(this, first + index);
+        return ArrayItemSlow(parent, first, count, index);
+    }
+
+    /// <summary>Indexes mixed arrays through a lookup table or skipped subtrees.</summary>
+    /// <param name="parent">The array row.</param>
+    /// <param name="first">The first item row.</param>
+    /// <param name="count">Immediate item count.</param>
+    /// <param name="index">The zero-based item index.</param>
+    /// <returns>The selected item.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private LuminJsonElement ArrayItemSlow(int parent, int first, int count, int index)
+    {
         if (count >= IndexThreshold && Table(parent, count, false) is { } table)
             return new LuminJsonElement(this, Unsafe.Add(ref LuminPackMarshal.GetNotNullArrayReference(table), index + 1));
         Row[] rows = Rows;

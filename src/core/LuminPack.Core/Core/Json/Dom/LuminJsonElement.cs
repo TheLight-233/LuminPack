@@ -47,8 +47,12 @@ public readonly partial struct LuminJsonElement
 
     internal bool IsDefined => _document is not null;
 
-    internal LuminJsonDocument Document => _document ??
-        LuminPackExceptionHelper.ThrowInvalidOperationException<LuminJsonDocument>("The JSON element is undefined.");
+    internal LuminJsonDocument Document
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _document ??
+            LuminPackExceptionHelper.ThrowInvalidOperationException<LuminJsonDocument>("The JSON element is undefined.");
+    }
 
     /// <summary>Parses a string as an independently retained JSON value, without a disposal obligation.</summary>
     /// <param name="json">The complete JSON value.</param>

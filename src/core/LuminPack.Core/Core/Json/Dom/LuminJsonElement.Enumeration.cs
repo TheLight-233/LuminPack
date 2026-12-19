@@ -66,6 +66,7 @@ public readonly partial struct LuminJsonElement
         /// <summary>Gets the current item.</summary>
         public readonly LuminJsonElement Current
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
                 if (_document is null || _current < 0)
@@ -121,6 +122,7 @@ public readonly partial struct LuminJsonElement
         /// <summary>Gets the current property.</summary>
         public readonly LuminJsonProperty Current
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
                 if (_document is null || _current < 0)
