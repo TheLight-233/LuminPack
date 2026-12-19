@@ -94,7 +94,7 @@ public abstract class LuminJsonContainer : LuminJsonNode
     }
 
     /// <summary>Gets the number of direct children, retaining duplicate property names.</summary>
-    public int Count => Expanded ? SlotCount : Source.Document.At(Source.Index + 1).Size;
+    public int Count => Expanded ? SlotCount : Source.Document.At(Source.Index + 1).ChildCount;
 
     /// <summary>Removes all children and detaches any materialized nodes.</summary>
     public void Clear()

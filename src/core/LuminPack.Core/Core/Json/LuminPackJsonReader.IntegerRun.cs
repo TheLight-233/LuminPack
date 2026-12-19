@@ -415,7 +415,7 @@ public ref partial struct LuminPackJsonReader
     /// <param name="value">The four decimal digits on success.</param>
     /// <returns>Whether each lane was an ASCII digit.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool TryReadDigitQuad(ref byte source, int step, out uint value)
+    internal static bool TryReadDigitQuad(ref byte source, int step, out uint value)
     {
         value = 0;
         if (step == 1)

@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPack.Core;
+using Row = LuminPack.LuminJsonDocument.Row;
 
 namespace LuminPack;
 
@@ -29,11 +30,10 @@ public readonly partial struct LuminJsonElement
             var doc = _document;
             if (doc is null)
                 return LuminJsonNumberKind.Undefined;
-            ref readonly var row = ref doc.At(Index);
-            if (row.Container || row.Size <= 0)
+            ref readonly Row row = ref doc.At(Index);
+            if (!row.IsNumber)
                 return LuminJsonNumberKind.Undefined;
-            return doc.Utf8 ? Classify(doc.Bytes.Slice(row.Offset, row.Size))
-                : Classify(doc.Text.Slice(row.Offset, row.Size));
+            return row.IsFloating ? LuminJsonNumberKind.Floating : LuminJsonNumberKind.Integer;
         }
     }
 
@@ -135,25 +135,58 @@ public readonly partial struct LuminJsonElement
         return value is not null;
     }
 
-    /// <summary>Projects a nonempty token directly into the requested numeric type.</summary>
+    /// <summary>Projects the decoded node value into the requested numeric type.</summary>
     /// <typeparam name="T">The numeric result type.</typeparam>
     /// <param name="value">The result, or zero on failure.</param>
-    /// <returns>Whether the token is a number accepted by the target type.</returns>
+    /// <returns>Whether the stored value is accepted by the target type.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryGetNumber<T>(out T value) where T : struct
     {
-        var doc = _document;
-        if (doc is not null)
-        {
-            if ((typeof(T) == typeof(double) || typeof(T) == typeof(int)) && doc.TryIndexedNumber(Index, out value))
-                return true;
-            return TryReadNumber(doc, Index, out value);
-        }
         value = default;
+        var doc = _document;
+        if (doc is null)
+            return false;
+        ref readonly Row row = ref doc.At(Index);
+        if (!row.IsNumber)
+            return false;
+        if (row.IsFloating)
+        {
+            if (typeof(T) == typeof(double))
+            {
+                Unsafe.As<T, double>(ref value) = BitConverter.Int64BitsToDouble(unchecked((long)row.Number));
+                return true;
+            }
+            if (typeof(T) == typeof(float) || typeof(T) == typeof(decimal))
+                return TryReadNumber(doc, Index, out value);
+            return false;
+        }
+        bool negative = row.IsNegative;
+        ulong magnitude = row.Number;
+        if (typeof(T) == typeof(int) || typeof(T) == typeof(uint) ||
+            typeof(T) == typeof(long) || typeof(T) == typeof(ulong))
+            return LuminPackJsonReader.TryDocumentInteger(negative, magnitude, out value);
+        if (typeof(T) == typeof(double))
+        {
+            double number = magnitude;
+            Unsafe.As<T, double>(ref value) = negative ? -number : number;
+            return true;
+        }
+        if (typeof(T) == typeof(float))
+        {
+            float number = magnitude;
+            Unsafe.As<T, float>(ref value) = negative ? -number : number;
+            return true;
+        }
+        if (typeof(T) == typeof(decimal))
+        {
+            decimal number = magnitude;
+            Unsafe.As<T, decimal>(ref value) = negative ? -number : number;
+            return true;
+        }
         return false;
     }
 
-    /// <summary>Reads an uncached number from its validated source window.</summary>
+    /// <summary>Reads a number from its validated source window when a binary type requires extra precision.</summary>
     /// <typeparam name="T">The numeric result type.</typeparam>
     /// <param name="doc">The document that owns the token.</param>
     /// <param name="index">The validated row of the token.</param>
@@ -163,10 +196,10 @@ public readonly partial struct LuminJsonElement
     internal static bool TryReadNumber<T>(LuminJsonDocument doc, int index, out T value) where T : struct
     {
         var row = doc.At(index);
-        if (!row.Container && row.Size > 0)
+        if (row.IsNumber)
             return doc.Utf8
-                ? LuminPackJsonReader.TryDocumentNumber(doc.Bytes.Slice(row.Offset, row.Size), out value)
-                : LuminPackJsonReader.TryDocumentNumber(doc.Text.Slice(row.Offset, row.Size), out value);
+                ? LuminPackJsonReader.TryDocumentNumber(doc.Bytes.Slice(row.Start, row.Length), out value)
+                : LuminPackJsonReader.TryDocumentNumber(doc.Text.Slice(row.Start, row.Length), out value);
         value = default;
         return false;
     }

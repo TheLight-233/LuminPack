@@ -5,6 +5,7 @@ using LuminPack.Code;
 using LuminPack.Core;
 using LuminPack.Option;
 using Row = LuminPack.LuminJsonDocument.Row;
+using RowKind = LuminPack.LuminJsonDocument.RowKind;
 
 namespace LuminPack;
 
@@ -88,11 +89,11 @@ public readonly partial struct LuminJsonElement
 
     /// <summary>Gets the number of immediate array items without traversing them.</summary>
     /// <returns>The number of items.</returns>
-    public int GetArrayLength() => Document.Container(Index, LuminJsonValueKind.Array).Size;
+    public int GetArrayLength() => Document.Container(Index, LuminJsonValueKind.Array).ChildCount;
 
     /// <summary>Gets the number of immediate properties, including duplicate names.</summary>
     /// <returns>The number of properties.</returns>
-    public int GetPropertyCount() => Document.Container(Index, LuminJsonValueKind.Object).Size;
+    public int GetPropertyCount() => Document.Container(Index, LuminJsonValueKind.Object).ChildCount;
 
     /// <summary>Gets a property by its decoded ordinal name.</summary>
     /// <param name="name">The property name.</param>
@@ -202,12 +203,12 @@ public readonly partial struct LuminJsonElement
             return false;
         var doc = Document;
         Row row = doc.At(Index);
-        if (!doc.Utf8 || row.Container || row.Size < 2)
+        if (!doc.Utf8 || row.Kind != RowKind.PlainString || row.Length < 2)
             return false;
-        var raw = doc.Bytes.Slice(row.Offset, row.Size);
+        var raw = doc.Bytes.Slice(row.Offset, row.Length);
         if (MemoryMarshal.GetReference(raw) != '"')
             return false;
-        value = raw.Slice(1, row.Size - 2);
+        value = raw.Slice(1, row.Length - 2);
         return true;
     }
 
@@ -221,12 +222,12 @@ public readonly partial struct LuminJsonElement
             return false;
         var doc = Document;
         Row row = doc.At(Index);
-        if (doc.Utf8 || row.Container || row.Size < 2)
+        if (doc.Utf8 || row.Kind != RowKind.PlainString || row.Length < 2)
             return false;
-        var raw = doc.Text.Slice(row.Offset, row.Size);
+        var raw = doc.Text.Slice(row.Offset, row.Length);
         if (MemoryMarshal.GetReference(raw) != '"')
             return false;
-        value = raw.Slice(1, row.Size - 2);
+        value = raw.Slice(1, row.Length - 2);
         return true;
     }
 
@@ -266,16 +267,18 @@ public readonly partial struct LuminJsonElement
     public int GetInt32()
     {
         var doc = Document;
-        if (doc.TryIndexedNumber(Index, out int cached))
-            return cached;
-        Row row = doc.At(Index);
-        if ((uint)(row.Size - 1) < 10 && !row.Container)
+        ref readonly Row row = ref doc.At(Index);
+        if (row.Kind == RowKind.IntegerPositive)
         {
-            int value = doc.Utf8
-                ? LuminPackJsonReader.DocumentSmallInteger(doc.Bytes.Slice(row.Offset, row.Size))
-                : LuminPackJsonReader.DocumentSmallInteger(doc.Text.Slice(row.Offset, row.Size));
-            if (value != int.MinValue)
-                return value;
+            if (row.Number <= int.MaxValue)
+                return (int)row.Number;
+        }
+        else if (row.Kind == RowKind.IntegerNegative)
+        {
+            if (row.Number < 2147483648UL)
+                return -(int)row.Number;
+            if (row.Number == 2147483648UL)
+                return int.MinValue;
         }
         return Number<int>();
     }
@@ -302,19 +305,14 @@ public readonly partial struct LuminJsonElement
     public double GetDouble()
     {
         var doc = Document;
-        if (doc.TryIndexedNumber(Index, out double cached))
-            return cached;
-        return ReadDouble(doc, Index);
-    }
-
-    /// <summary>Converts a non-indexed token and preserves the scalar reader's error behavior.</summary>
-    /// <param name="doc">The owning document.</param>
-    /// <param name="index">The token row.</param>
-    /// <returns>The finite double.</returns>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static double ReadDouble(LuminJsonDocument doc, int index)
-    {
-        return TryReadNumber(doc, index, out double value) ? value : new LuminJsonElement(doc, index).Number<double>();
+        ref readonly Row row = ref doc.At(Index);
+        if (row.Kind == RowKind.Floating)
+            return BitConverter.Int64BitsToDouble(unchecked((long)row.Number));
+        if (row.Kind == RowKind.IntegerPositive)
+            return row.Number;
+        if (row.Kind == RowKind.IntegerNegative)
+            return -(double)row.Number;
+        return Number<double>();
     }
 
     /// <summary>Reads the original decimal token without passing through double precision.</summary>

@@ -12,26 +12,76 @@ namespace LuminPack;
 /// document lifetime. Use <see cref="LuminJsonElement.Clone"/> to retain a subtree independently.</remarks>
 public sealed partial class LuminJsonDocument : IDisposable
 {
-    // A scalar or property name occupies one eight-byte row. A container adds one
-    // continuation row with the exclusive subtree end and immediate child count.
-    // Offsets and lengths always use the original encoding's code units.
+    /// <summary>Identifies the token representation stored in a row header.</summary>
+    internal enum RowKind : byte
+    {
+        PlainString = 0,
+        EscapedString = 1,
+        Literal = 2,
+        IntegerPositive = 3,
+        IntegerNegative = 4,
+        Floating = 5,
+        Array = 6,
+        Object = 7
+    }
+
+    // A scalar or property name occupies one sixteen-byte row: a packed offset,
+    // a three-bit kind plus length header, and one decoded numeric payload. A
+    // container adds one continuation row with the exclusive subtree end and
+    // immediate child count. Offsets and lengths use the original encoding units.
     internal readonly struct Row
     {
-        internal readonly int Offset;
-        internal readonly int Size;
+        private const uint LengthMask = (1u << 29) - 1;
+        internal const int MaxLength = (1 << 29) - 1;
 
-        /// <summary>Creates a token or continuation row.</summary>
+        internal readonly int Offset;
+        internal readonly uint Meta;
+        internal readonly ulong Number;
+
+        /// <summary>Creates a row from packed metadata and its numeric payload.</summary>
         /// <param name="offset">Offset, complemented for containers, or the next sibling index.</param>
-        /// <param name="size">Length, negated for escaped strings and objects, or the child count.</param>
-        internal Row(int offset, int size)
+        /// <param name="meta">Packed kind and length, or the continuation child count.</param>
+        /// <param name="number">Decoded magnitude for integers or IEEE bits for doubles.</param>
+        internal Row(int offset, uint meta, ulong number = 0)
         {
             Offset = offset;
-            Size = size;
+            Meta = meta;
+            Number = number;
         }
 
         internal bool Container => Offset < 0;
         internal int Start => Offset < 0 ? ~Offset : Offset;
-        internal int Length => Math.Abs(Size);
+        internal RowKind Kind => (RowKind)(Meta >> 29);
+        internal int Length => (int)(Meta & LengthMask);
+        internal bool IsObject => Kind == RowKind.Object;
+        internal bool IsEscapedString => Kind == RowKind.EscapedString;
+        internal bool IsNumber => (uint)(Kind - RowKind.IntegerPositive) <= (uint)(RowKind.Floating - RowKind.IntegerPositive);
+        internal bool IsFloating => Kind == RowKind.Floating;
+        internal bool IsNegative => Kind == RowKind.IntegerNegative;
+        internal int ChildCount => (int)(Meta & 0x7FFFFFFFu);
+
+        /// <summary>Creates a scalar token row with its kind and decoded payload.</summary>
+        /// <param name="start">First source code unit of the token.</param>
+        /// <param name="length">Complete token length including quotes and escapes.</param>
+        /// <param name="kind">Scalar representation kind.</param>
+        /// <param name="number">Decoded integer magnitude or floating-point bits.</param>
+        /// <returns>The initialized token row.</returns>
+        internal static Row Token(int start, int length, RowKind kind, ulong number = 0) =>
+            new(start, ((uint)kind << 29) | (uint)length, number);
+
+        /// <summary>Creates an object or array row.</summary>
+        /// <param name="start">First source code unit of the container.</param>
+        /// <param name="length">Complete container span including brackets or braces.</param>
+        /// <param name="isObject">Whether the container is an object rather than an array.</param>
+        /// <returns>The initialized container row.</returns>
+        internal static Row ContainerRow(int start, int length, bool isObject) =>
+            new(~start, ((uint)(isObject ? RowKind.Object : RowKind.Array) << 29) | (uint)length);
+
+        /// <summary>Creates the continuation row holding the subtree end and child count.</summary>
+        /// <param name="next">First row index after the container subtree.</param>
+        /// <param name="count">Number of immediate children.</param>
+        /// <returns>The initialized continuation row.</returns>
+        internal static Row Link(int next, int count) => new(next, (uint)count);
     }
 
     private Row[]? _rows;
@@ -185,14 +235,14 @@ public sealed partial class LuminJsonDocument : IDisposable
             Row row = Unsafe.Add(ref original, i);
             if (!row.Container)
             {
-                Unsafe.Add(ref destination, i) = new Row(row.Offset - start, row.Size);
+                Unsafe.Add(ref destination, i) = new Row(row.Start - start, row.Meta, row.Number);
                 continue;
             }
-            Unsafe.Add(ref destination, i) = new Row(~(row.Start - start), row.Size);
+            Unsafe.Add(ref destination, i) = new Row(~(row.Start - start), row.Meta);
             if (++i >= count)
                 LuminPackExceptionHelper.ThrowSpanOutOfRange(i);
             Row link = Unsafe.Add(ref original, i);
-            Unsafe.Add(ref destination, i) = new Row(link.Offset - index, link.Size);
+            Unsafe.Add(ref destination, i) = Row.Link(link.Offset - index, link.ChildCount);
         }
         return _text is null
             ? new LuminJsonDocument(copy, _utf8.Slice(start, root.Length).ToArray(), null, Storage.Detached).RootElement

@@ -29,12 +29,16 @@ public sealed partial class LuminJsonDocument
     {
         Row token = At(index);
         if (token.Container)
-            return token.Size < 0 ? LuminJsonValueKind.Object : LuminJsonValueKind.Array;
+            return token.IsObject ? LuminJsonValueKind.Object : LuminJsonValueKind.Array;
+        RowKind kind = token.Kind;
+        if (kind is RowKind.IntegerPositive or RowKind.IntegerNegative or RowKind.Floating)
+            return LuminJsonValueKind.Number;
+        if (kind is RowKind.PlainString or RowKind.EscapedString)
+            return LuminJsonValueKind.String;
         int head = Utf8 ? MemoryMarshal.GetReference(Bytes.Slice(token.Offset, 1)) :
             MemoryMarshal.GetReference(Text.Slice(token.Offset, 1));
         return head switch
         {
-            '"' => LuminJsonValueKind.String,
             't' => LuminJsonValueKind.True,
             'f' => LuminJsonValueKind.False,
             'n' => LuminJsonValueKind.Null,
@@ -50,7 +54,7 @@ public sealed partial class LuminJsonDocument
     internal Row Container(int index, LuminJsonValueKind expected)
     {
         Row token = At(index);
-        if (!token.Container || (token.Size < 0) != (expected == LuminJsonValueKind.Object))
+        if (!token.Container || token.IsObject != (expected == LuminJsonValueKind.Object))
             LuminPackExceptionHelper.ThrowInvalidOperationException(expected == LuminJsonValueKind.Array
                 ? "Expected a JSON array." : "Expected a JSON object.");
         return At(index + 1);
@@ -63,12 +67,13 @@ public sealed partial class LuminJsonDocument
     internal LuminJsonElement ArrayItem(int parent, int index)
     {
         Row link = Container(parent, LuminJsonValueKind.Array);
-        if ((uint)index >= (uint)link.Size)
+        int count = link.ChildCount;
+        if ((uint)index >= (uint)count)
             LuminPackExceptionHelper.ThrowArgumentOutOfRangeException(nameof(index));
         int first = parent + 2;
-        if (link.Offset - first == link.Size || index == 0)
+        if (link.Offset - first == count || index == 0)
             return new LuminJsonElement(this, first + index);
-        if (link.Size >= IndexThreshold && Table(parent, link.Size, false) is { } table)
+        if (count >= IndexThreshold && Table(parent, count, false) is { } table)
             return new LuminJsonElement(this, Unsafe.Add(ref LuminPackMarshal.GetNotNullArrayReference(table), index + 1));
         Row[] rows = Rows;
         for (int i = 0; i < index; i++)
@@ -104,21 +109,17 @@ public sealed partial class LuminJsonDocument
     internal bool StringEquals<T>(int index, ReadOnlySpan<T> text) where T : unmanaged
     {
         ref readonly Row token = ref At(index);
-        if (typeof(T) == typeof(byte) && Utf8 && !token.Container)
+        if (token.Kind is not (RowKind.PlainString or RowKind.EscapedString))
+            LuminPackExceptionHelper.ThrowInvalidOperationException("Expected a JSON string.");
+        if (typeof(T) == typeof(byte) && Utf8)
         {
             var query = MemoryMarshal.AsBytes(text);
-            if (token.Size < 0)
-                return text.Length != 0 && -token.Size - 2 > text.Length &&
-                    LuminPackJsonReader.DocumentTextEquals(Bytes.Slice(token.Offset + 1, -token.Size - 2), query);
-            var raw = Bytes.Slice(token.Offset, token.Size);
-            if (MemoryMarshal.GetReference(raw) != '"')
-                LuminPackExceptionHelper.ThrowInvalidOperationException("Expected a JSON string.");
-            return raw.Length - 2 == text.Length && raw.Slice(1, text.Length).SequenceEqual(query);
+            if (token.IsEscapedString)
+                return text.Length != 0 && token.Length - 2 > text.Length &&
+                    LuminPackJsonReader.DocumentTextEquals(Bytes.Slice(token.Offset + 1, token.Length - 2), query);
+            return token.Length - 2 == text.Length &&
+                Bytes.Slice(token.Offset + 1, text.Length).SequenceEqual(query);
         }
-        // A non-container with a negative size is always an escaped string.
-        if (token.Container || (token.Size >= 0 && (Utf8 ? MemoryMarshal.GetReference(Bytes.Slice(token.Offset, 1))
-                : MemoryMarshal.GetReference(Text.Slice(token.Offset, 1))) != '"'))
-            LuminPackExceptionHelper.ThrowInvalidOperationException("Expected a JSON string.");
         return Utf8 == (typeof(T) == typeof(byte))
             ? Matches(in token, MemoryMarshal.AsBytes(text), text.Length)
             : TranscodeQuery(index, default, text) >= 0;
@@ -210,8 +211,9 @@ public sealed partial class LuminJsonDocument
     private int Search(int index, Row link, ReadOnlySpan<byte> name)
     {
         Row[] rows = Rows;
-        if (link.Size >= IndexThreshold && Table(index, link.Size, true) is { } table)
-            return Lookup(table, link.Size, name);
+        int count = link.ChildCount;
+        if (count >= IndexThreshold && Table(index, count, true) is { } table)
+            return Lookup(table, count, name);
 
         int units = Utf8 ? name.Length : name.Length / 2;
         int result = -1;
@@ -221,7 +223,7 @@ public sealed partial class LuminJsonDocument
             LuminPackExceptionHelper.ThrowSpanOutOfRange(end);
         // A flat object uses exactly two rows per property. Scan it backward
         // so a hit already selects the last occurrence of a repeated name.
-        if (end - index - 2 == 2 * link.Size)
+        if (end - index - 2 == 2 * count)
         {
             for (int i = end - 2; i > index; i -= 2)
                 if (Matches(Unsafe.Add(ref first, i), name, units))
@@ -285,9 +287,9 @@ public sealed partial class LuminJsonDocument
     private bool Matches(in Row row, ReadOnlySpan<byte> name, int units)
     {
         // Every escape contracts in its own encoding, including surrogate pairs.
-        if (row.Size < 0)
-            return units != 0 && -row.Size - 2 > units && MatchesEscaped(row, name);
-        if (row.Size - 2 != units)
+        if (row.IsEscapedString)
+            return units != 0 && row.Length - 2 > units && MatchesEscaped(row, name);
+        if (row.Length - 2 != units)
             return false;
         return Utf8 ? Bytes.Slice(row.Offset + 1, units).SequenceEqual(name)
             : MemoryMarshal.AsBytes(Text.Slice(row.Offset + 1, units)).SequenceEqual(name);
@@ -357,7 +359,7 @@ public sealed partial class LuminJsonDocument
             if (document.Utf8)
             {
                 var source = document.Bytes.Slice(start, length);
-                if (row.Size >= 0)
+                if (!row.IsEscapedString)
                     Bytes = source;
                 else
                 {
@@ -377,7 +379,7 @@ public sealed partial class LuminJsonDocument
             else
             {
                 var source = document.Text.Slice(start, length);
-                if (row.Size >= 0)
+                if (!row.IsEscapedString)
                     Bytes = MemoryMarshal.AsBytes(source);
                 else
                 {

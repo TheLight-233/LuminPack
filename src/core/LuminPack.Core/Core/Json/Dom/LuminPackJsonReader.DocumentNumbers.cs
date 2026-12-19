@@ -144,6 +144,38 @@ public ref partial struct LuminPackJsonReader
         return true;
     }
 
+    /// <summary>Composes a short decoded mantissa and power using the scalar reader's rounding path.</summary>
+    /// <param name="mantissa">All significant and fractional digits as one unsigned value.</param>
+    /// <param name="power">Decimal exponent applied to the mantissa.</param>
+    /// <param name="negative">Whether the original token starts with a minus sign.</param>
+    /// <param name="value">The rounded finite double on success.</param>
+    /// <returns>Whether the composition succeeded without the long-token fallback.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool TryComposeDouble(ulong mantissa, int power, bool negative, out double value)
+    {
+        double number;
+        if (power == 0 && mantissa <= long.MaxValue)
+            number = (long)mantissa;
+        else if (mantissa <= 1UL << 53 && (uint)(power + 22) <= 44)
+        {
+            ref double scale = ref LuminPackMarshal.GetNotNullArrayReference(s_pow10Double);
+            number = power < 0 ? (double)(long)mantissa / Unsafe.Add(ref scale, -power)
+                : (double)(long)mantissa * Unsafe.Add(ref scale, power);
+        }
+#if NET8_0_OR_GREATER
+        else if (IntPtr.Size == 8 && TryRoundScaled<double>(mantissa, power, true, out ulong rounded) &&
+            rounded < 0x7ff0000000000000UL)
+            number = BitConverter.UInt64BitsToDouble(rounded);
+#endif
+        else
+        {
+            value = default;
+            return false;
+        }
+        value = negative ? -number : number;
+        return true;
+    }
+
     /// <summary>Converts a validated decimal using the same long-token and rounding rules as the scalar reader.</summary>
     /// <typeparam name="TUnit">Byte or char.</typeparam>
     /// <param name="token">A validated number.</param>

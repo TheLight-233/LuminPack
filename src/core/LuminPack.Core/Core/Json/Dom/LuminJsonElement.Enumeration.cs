@@ -58,9 +58,8 @@ public readonly partial struct LuminJsonElement
             _document = document;
             _end = link.Offset;
             _next = index + 2;
-            // Zero means nested rows, one means a short flat array.
-            _flatStart = _end - _next != link.Size ? 0 :
-                link.Size < LuminJsonDocument.NumericIndexThreshold ? 1 : _next;
+            // Zero means nested rows, one means a flat array.
+            _flatStart = _end - _next == link.ChildCount ? 1 : 0;
             _current = -1;
         }
 
@@ -90,8 +89,6 @@ public readonly partial struct LuminJsonElement
             var rows = _document.Rows;
             if (_next >= _end)
             {
-                if (_flatStart > 1 && _current >= 0)
-                    _document.ObserveArray(_flatStart);
                 _current = -1;
                 return false;
             }

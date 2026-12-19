@@ -686,7 +686,7 @@ public sealed class JsonDomTest
         }
     }
 
-    /// <summary>Exercises the numeric index without losing raw spellings or cross-type conversions.</summary>
+    /// <summary>Exercises decoded numeric payloads without losing raw spellings or cross-type conversions.</summary>
     /// <param name="utf8">Selects the document encoding.</param>
     [Theory]
     [InlineData(true)]
@@ -706,7 +706,6 @@ public sealed class JsonDomTest
             Assert.True(partial.MoveNext());
             Assert.Equal(long.MinValue, BitConverter.DoubleToInt64Bits(partial.Current.GetDouble()));
         }
-        Assert.False(doc.TryIndexedNumber<double>(second.Index, out _));
         for (int pass = 0; pass < 2; pass++)
         {
             int count = 0;
@@ -717,10 +716,8 @@ public sealed class JsonDomTest
             }
             Assert.Equal(384, count);
         }
-        Assert.False(doc.TryIndexedNumber<double>(second.Index, out _));
         Assert.True(first.TryGetDouble(out double zero));
         Assert.Equal(long.MinValue, BitConverter.DoubleToInt64Bits(zero));
-        Assert.Equal(IntPtr.Size == 8, doc.TryIndexedNumber<double>(second.Index, out _));
         for (int pass = 0; pass < 4; pass++)
         {
             int i = 0;
@@ -752,12 +749,12 @@ public sealed class JsonDomTest
         Assert.Equal(1.25, clone[1].GetDouble());
     }
 
-    /// <summary>Rejects mixed projections and checks that an int index coexists with name lookup tables.</summary>
+    /// <summary>Reads mixed arrays concurrently and checks lookup tables next to eager numeric rows.</summary>
     /// <param name="utf8">Selects the document encoding.</param>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void NumericIndexPublication(bool utf8)
+    public void ConcurrentMixedReads(bool utf8)
     {
         string keys = string.Join(",", Enumerable.Range(0, 80).Select(i => $"\"k{i}\":{i}"));
         string numbers = string.Join(",", Enumerable.Repeat("0,-0,-2147483648,2147483647", 64));
@@ -767,7 +764,6 @@ public sealed class JsonDomTest
         for (int pass = 0; pass < 2; pass++)
             foreach (var value in array.EnumerateArray())
                 Assert.True(value.TryGetInt32(out _));
-        Assert.False(doc.TryIndexedNumber<int>(array[1].Index, out _));
         Parallel.For(0, 32, _ =>
         {
             int i = 0;
@@ -778,7 +774,7 @@ public sealed class JsonDomTest
             }
             Assert.Equal(256, i);
         });
-        Assert.True(doc.TryIndexedNumber<int>(array[2].Index, out int minimum));
+        Assert.True(array[2].TryGetInt32(out int minimum));
         Assert.Equal(int.MinValue, minimum);
         Assert.Equal(long.MinValue, BitConverter.DoubleToInt64Bits(array[1].GetDouble()));
         Parallel.For(0, 32, i =>
@@ -804,15 +800,15 @@ public sealed class JsonDomTest
                         accepted++;
                 Assert.Equal(257, accepted);
             }
-            Assert.False(mixed.TryIndexedNumber<int>(root[1].Index, out _));
+            Assert.False(root[256].TryGetInt32(out _));
             Assert.Equal(invalid, root[256].GetRawText());
             Assert.Equal(4, root[257].GetInt32());
         }
     }
 
-    /// <summary>Checks both size limits and the last slot of an independently owned numeric index.</summary>
+    /// <summary>Checks large flat arrays and the last eagerly decoded value.</summary>
     [Fact]
-    public void NumericIndexBounds()
+    public void LargeNumberArrays()
     {
         foreach (int count in new[] { 127, 128, 65536, 65537 })
         {
@@ -824,10 +820,65 @@ public sealed class JsonDomTest
                 foreach (var number in array.EnumerateArray())
                     sum += number.GetInt32();
                 Assert.Equal(count - 8, sum);
-                bool indexed = array.Document.TryIndexedNumber<int>(array[count - 1].Index, out int last);
-                Assert.Equal(pass >= 2 && count >= 128 && count <= 65536, indexed);
-                Assert.Equal(indexed ? -7 : 0, last);
+                Assert.True(array[count - 1].TryGetInt32(out int last));
+                Assert.Equal(-7, last);
             }
+        }
+    }
+
+    /// <summary>Compares eagerly decoded numbers with the framework parsers across deterministic samples.</summary>
+    /// <param name="utf8">Selects the document encoding.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DecodedNumbersMatchFramework(bool utf8)
+    {
+        var random = new Random(7411);
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        for (int sample = 0; sample < 2048; sample++)
+        {
+            string text;
+            switch (sample & 3)
+            {
+                case 0:
+                    text = random.NextInt64(0, long.MaxValue).ToString(culture);
+                    break;
+                case 1:
+                    ulong high = (ulong)(uint)random.Next() << 32 | (uint)random.Next();
+                    text = (sample & 8) == 0 ? high.ToString(culture) : "-" + (high % 9000000000000000000UL).ToString(culture);
+                    break;
+                case 2:
+                    text = (random.NextDouble() * Math.Pow(10, random.Next(-30, 30))).ToString("R", culture);
+                    break;
+                default:
+                    text = random.Next(0, 1_000_000).ToString(culture) + "." +
+                        random.Next(0, 1_000_000).ToString("D6", culture) + "e" + random.Next(-20, 20).ToString(culture);
+                    break;
+            }
+            using var doc = Parse(text, utf8);
+            var item = doc.RootElement;
+            var node = item.ToNode();
+            bool signed = long.TryParse(text, System.Globalization.NumberStyles.Integer, culture, out long i64);
+            bool unsigned = ulong.TryParse(text, System.Globalization.NumberStyles.Integer, culture, out ulong u64);
+            Assert.Equal(signed || unsigned ? LuminJsonNumberKind.Integer : LuminJsonNumberKind.Floating, item.NumberKind);
+            Assert.Equal(signed, item.TryGetInt64(out long actualInt));
+            Assert.Equal(i64, actualInt);
+            Assert.Equal(signed, node.TryGetInt64(out actualInt));
+            Assert.Equal(i64, actualInt);
+            Assert.Equal(unsigned, item.TryGetUInt64(out ulong actualUnsigned));
+            Assert.Equal(u64, actualUnsigned);
+            Assert.True(item.TryGetDouble(out double actualDouble));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(double.Parse(text, culture)), BitConverter.DoubleToInt64Bits(actualDouble));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(actualDouble), BitConverter.DoubleToInt64Bits(item.GetDouble()));
+            bool singleParsed = float.TryParse(text, System.Globalization.NumberStyles.Float, culture, out float expectedSingle);
+            bool singleOk = item.TryGetSingle(out float actualSingle);
+            Assert.Equal(singleParsed && float.IsFinite(expectedSingle), singleOk);
+            if (singleOk)
+                Assert.Equal(BitConverter.SingleToInt32Bits(expectedSingle), BitConverter.SingleToInt32Bits(actualSingle));
+            bool decimalParsed = decimal.TryParse(text, System.Globalization.NumberStyles.Float, culture, out decimal expectedDecimal);
+            Assert.Equal(decimalParsed, item.TryGetDecimal(out decimal actualDecimal));
+            if (decimalParsed)
+                Assert.Equal(decimal.GetBits(expectedDecimal), decimal.GetBits(actualDecimal));
         }
     }
 
