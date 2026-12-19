@@ -35,7 +35,10 @@ public sealed partial class LuminJsonDocument
         }
         // A scalar only needs one row even when the source is a multi-megabyte
         // string or a selected value followed by a large sibling.
-        int initial = Math.Min(parentDepth < 0 ? 65536 : 256, 4 + input.Length / 4);
+        int cap = parentDepth < 0 ? 65536 : 256;
+        int initial = input.Length <= 16384
+            ? Math.Min(cap, Math.Max(4, 1 + input.Length / 4))
+            : EstimateRowCapacity(input, cap);
         if (input.Length > 64 && Unit(ref MemoryMarshal.GetReference(input), 0) is > ' ' and not ('{' or '['))
             initial = 3;
         Row[] rows = ArrayPool<Row>.Shared.Rent(initial);
@@ -71,6 +74,41 @@ public sealed partial class LuminJsonDocument
             if (!keep)
                 ArrayPool<Row>.Shared.Return(rows);
         }
+    }
+
+    /// <summary>Estimates an initial row lease capacity from structural density.</summary>
+    /// <typeparam name="T">Byte for UTF-8, char for UTF-16.</typeparam>
+    /// <param name="input">The bounded source window longer than the short-document threshold.</param>
+    /// <param name="cap">The maximum lease size for this kind of capture.</param>
+    /// <returns>A capacity covering the expected row count without leasing an oversized bucket.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int EstimateRowCapacity<T>(ReadOnlySpan<T> input, int cap) where T : unmanaged
+    {
+        int length = input.Length;
+        // Structural separators and openings approximate the row count in a few
+        // short windows across the input. The old byte-per-row ceiling stays in
+        // force so strings containing separators cannot inflate the first lease.
+        const int WindowLength = 64;
+        const int WindowCount = 4;
+        ref T source = ref MemoryMarshal.GetReference(input);
+        long proxies = 0;
+        int span = length - WindowLength;
+        for (int window = 0; window < WindowCount; window++)
+        {
+            int start = (int)((long)span * (2 * window + 1) / (2 * WindowCount));
+            int end = start + WindowLength;
+            for (int i = start; i < end; i++)
+            {
+                int unit = Unit(ref source, i);
+                if (unit is ',' or ':')
+                    proxies++;
+                else if (unit is '{' or '[')
+                    proxies += 2;
+            }
+        }
+        long estimate = proxies * length / (WindowLength * WindowCount) + 1;
+        int maximum = Math.Min(cap, 4 + length / 4);
+        return (int)Math.Min(maximum, estimate < 4 ? 4 : estimate);
     }
 
     /// <summary>Indexes exactly one JSON value. Unfinished container rows form the parser stack.</summary>
