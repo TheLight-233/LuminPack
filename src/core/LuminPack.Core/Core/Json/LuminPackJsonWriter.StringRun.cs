@@ -3,6 +3,7 @@ using System;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics.Arm;
 using LuminPack.Internal;
 using LuminPack.Option;
 
@@ -20,39 +21,63 @@ public ref partial struct LuminPackJsonWriter
         bool compact = IntPtr.Size == 8 && BitConverter.IsLittleEndian && ShortAsciiTranscoder.IsSupported &&
             (HasConstantGeneratedPropertyEncoding<TOptions>() || LuminPackJsonReader.IsBuiltInStrictJson<TOptions>()) &&
             default(TOptions).JsonByteCount(1) == 1 && Owner != null;
+        if (!compact)
+        {
+            // Capture each item before a separator can trigger growth or an external callback.
+            for (int i = 0; i < items.Length; i++)
+            {
+                string? item = items[i];
+                if (i != 0)
+                    WriteByteRaw<TOptions>(Comma);
+                IsFirstElement = true;
+                Write<TOptions>(item);
+            }
+            return;
+        }
+
         int index = 0;
+        if (!items.IsEmpty)
+            Write<TOptions>(items[index++]);
         while (index < items.Length)
         {
-            // Capture the item before its separator can trigger growth or an external callback.
-            string? item = items[index];
-            if (index != 0)
-                WriteByteRaw<TOptions>(Comma);
-            IsFirstElement = true;
-            Write<TOptions>(item);
-            index++;
-            if (!compact || index == items.Length)
-                continue;
-
             ref byte output = ref Current;
             long room = Unsafe.ByteOffset(ref output, ref _end);
             if ((ulong)room > (uint)Buffer.Length)
+            {
+                Write<TOptions>(items[index++]);
                 continue;
+            }
             int written = 0;
             do
             {
                 string? text = items[index];
-                if (text == null || (uint)(text.Length - 4) > 28 || text.Length + 3 > room - written)
+                if (text == null || text.Length < 4 || text.Length > room - written - 3)
                     break;
                 ref byte next = ref Unsafe.Add(ref output, written);
-                var target = MemoryMarshal.CreateSpan(ref Unsafe.Add(ref next, 2), text.Length);
-                if (!ShortAsciiTranscoder.TryEncode(text.AsSpan(), target, escapeJson: true))
-                    break;
+                ref byte content = ref Unsafe.Add(ref next, 2);
+                if (text.Length <= 32)
+                {
+                    if (!ShortAsciiTranscoder.TryEncode(text.AsSpan(), MemoryMarshal.CreateSpan(ref content, text.Length), escapeJson: true))
+                        break;
+                }
+                else if (!AdvSimd.Arm64.IsSupported || text[0] > 127 || !HasUtf8Window(text, text.Length) ||
+                    EncodeAsciiPrefixArm64(text, ref content) != text.Length)
+                {
+                    // Do not keep retrying the ASCII kernel on long non-ASCII or escaped arrays.
+                    Advance(written);
+                    while (index < items.Length)
+                        Write<TOptions>(items[index++]);
+                    return;
+                }
                 Unsafe.WriteUnaligned(ref next, (ushort)0x222c); // comma and opening quote
                 Unsafe.Add(ref next, text.Length + 2) = Quote;
                 written += text.Length + 3;
                 index++;
             } while (index < items.Length);
-            Advance(written);
+            if (written != 0)
+                Advance(written);
+            if (index < items.Length)
+                Write<TOptions>(items[index++]);
         }
     }
 }

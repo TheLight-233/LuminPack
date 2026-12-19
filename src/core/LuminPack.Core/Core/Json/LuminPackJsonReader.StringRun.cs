@@ -12,7 +12,7 @@ namespace LuminPack.Core;
 
 public ref partial struct LuminPackJsonReader
 {
-    /// <summary>Reads consecutive short ASCII strings into uninitialized array staging slots.</summary>
+    /// <summary>Reads consecutive UTF-8 strings into uninitialized array staging slots.</summary>
     /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
     /// <param name="items">Unused slots in the current lease.</param>
     /// <returns>The completed prefix length, or zero with the selected token unchanged.</returns>
@@ -21,7 +21,7 @@ public ref partial struct LuminPackJsonReader
     public int ReadFreshStringRun<TOptions>(scoped Span<string> items) where TOptions : struct, ILuminPackOptions =>
         ReadFreshStringRunCore<TOptions>(items, null);
 
-    /// <summary>Appends consecutive short ASCII strings after all reusable list slots.</summary>
+    /// <summary>Appends consecutive UTF-8 strings after all reusable list slots.</summary>
     /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
     /// <param name="items">The active list destination.</param>
     /// <returns>The number appended, or zero with the selected token unchanged.</returns>
@@ -53,32 +53,65 @@ public ref partial struct LuminPackJsonReader
         int count = 0;
         do
         {
-            // One vector proves the complete literal up to the first sentinel. The next
-            // separator stays unconsumed until the following string also succeeds.
+            // Stay in the literal scan across vector boundaries. A high byte or
+            // escape selects the full strict decoder at the verified opening quote.
             ref byte content = ref Unsafe.Add(ref input, offset);
-            var stop = Utf8AsciiStops(Vector128.LoadUnsafe(ref content));
-            int length = AdvSimd.Arm64.IsSupported
-                ? BitOperations.TrailingZeroCount(AdvSimd.ShiftRightLogicalNarrowingLower(stop.AsUInt16(), 4).AsUInt64().ToScalar()) >> 2
-                : BitOperations.TrailingZeroCount(stop.ExtractMostSignificantBits());
-            if ((uint)(length - 4) > 11 || Unsafe.Add(ref content, length) != '"')
-                break;
-            string value = WidenAscii(ref content, length);
+            int length = 0;
+            while (true)
+            {
+                var stop = Utf8AsciiStops(Vector128.LoadUnsafe(ref content, (nuint)length));
+                if (AdvSimd.Arm64.IsSupported)
+                {
+                    ulong flags = AdvSimd.ShiftRightLogicalNarrowingLower(stop.AsUInt16(), 4).AsUInt64().ToScalar();
+                    if (flags != 0)
+                    {
+                        length += BitOperations.TrailingZeroCount(flags) >> 2;
+                        break;
+                    }
+                }
+                else
+                {
+                    uint flags = stop.ExtractMostSignificantBits();
+                    if (flags != 0)
+                    {
+                        length += BitOperations.TrailingZeroCount(flags);
+                        break;
+                    }
+                }
+                length += 16;
+                if (remaining - offset - length < 16)
+                {
+                    length = 0;
+                    break;
+                }
+            }
+            string value;
+            if (length >= 4 && Unsafe.Add(ref content, length) == '"')
+            {
+                value = WidenAscii(ref content, length);
+                consumed = offset + length + 1;
+            }
+            else
+            {
+                Advance(offset - 1);
+                value = ReadFreshUtf8<TOptions>();
+                input = ref Current;
+                remaining = Remaining;
+                consumed = 0;
+            }
             if (append == null)
                 items[count] = value;
             else
                 append.Add(value);
             count++;
-            consumed = offset + length + 1;
             if ((append == null && count == items.Length) || remaining - consumed < 18 ||
                 Unsafe.ReadUnaligned<ushort>(ref Unsafe.Add(ref input, consumed)) != 0x222c)
                 break;
             offset = consumed + 2;
         } while (true);
-        if (count != 0)
-        {
+        if (consumed != 0)
             Advance(consumed);
-            CompleteValue();
-        }
+        CompleteValue();
         return count;
     }
 }

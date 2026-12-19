@@ -44,7 +44,8 @@ public sealed class JsonStringRunTest
         string seed = new('q', 9);
         string[] prefix = [seed, .. Enumerable.Range(1, 129).Select(i => "key-" + i)];
         string head = "[\"" + string.Join("\",\"", prefix) + "\"";
-        foreach (string suffix in new[] { "", "}", ",]", ",\"bad\\qstring\"]", ",\"bad\u001f\"]", ",\"\\uD800\"]", "\"missing comma\"]" })
+        foreach (string suffix in new[] { "", "}", ",]", ",\"bad\\qstring\"]", ",\"bad\u001f\"]", ",\"\\uD800\"]", "\"missing comma\"]",
+            ",\"bad\\qstring with more than sixteen characters\"]", ",\"" + new string('x', 64) })
         {
             var bytes = Encoding.UTF8.GetBytes(head + suffix);
             string[] array = null!;
@@ -74,6 +75,20 @@ public sealed class JsonStringRunTest
                 bytes[i] = saved;
             }
         }
+    }
+
+    /// <summary>Exercise the transition between full ASCII vectors, escaped strings and multi-byte scalars.</summary>
+    [Fact]
+    public void LongLiteralsResumeAtTheFirstEscapedString()
+    {
+        string[] values = ["seed", .. Enumerable.Range(15, 100).Select(length => new string('z', length)),
+            new string('x', 64) + "\n", "after\\escape", new string('\u96ea', 40), "done", null!, "a-long-final-string"];
+        using var output = new LuminBufferWriter(true);
+        LuminPackSerializer.SerializeJson<string[], TestStrictUtf8Length>(values, output);
+        byte[] bytes = output.GetSpan().ToArray();
+        Assert.Equal(values, System.Text.Json.JsonSerializer.Deserialize<string[]>(bytes));
+        Assert.Equal(values, LuminPackSerializer.DeserializeJson<string[], TestStrictUtf8Length>(bytes));
+        Assert.Equal(values, LuminPackSerializer.DeserializeJson<List<string>, TestStrictUtf8Token>(bytes));
     }
 
     /// <summary>Compare owner growth, unaligned fixed windows and the generated array against scalar writes.</summary>
