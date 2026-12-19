@@ -30,27 +30,34 @@ mod simple {
 mod serialize {
     include!(concat!(env!("OUT_DIR"), "/serialize.rs"));
 }
-fn canon(v: &mut serde_json::Value) {
-    match v {
-        serde_json::Value::Array(a) => {
-            for i in a.iter_mut() {
-                canon(i)
-            }
-            if a.iter().all(|i| {
-                i.as_array()
-                    .is_some_and(|v| v.len() == 2 && v[0].as_i64().is_some())
-            }) {
-                a.sort_by_key(|i| i[0].as_i64())
-            }
+// Keep the direct codec's pair vector while exposing a map to the reference serializers.
+mod integer_map {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::HashMap;
+
+    struct Entries<'a, V>(&'a [(i32, V)]);
+
+    impl<V: Serialize> Serialize for Entries<'_, V> {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            serializer.collect_map(self.0.iter().map(|(key, value)| (key, value)))
         }
-        serde_json::Value::Object(o) => {
-            for i in o.values_mut() {
-                canon(i)
-            }
-        }
-        _ => {}
+    }
+
+    pub fn serialize<S: Serializer, V: Serialize>(
+        value: &Option<Vec<(i32, V)>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        value.as_deref().map(Entries).serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>, V: Deserialize<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Vec<(i32, V)>>, D::Error> {
+        let value = Option::<HashMap<i32, V>>::deserialize(deserializer)?;
+        Ok(value.map(|map| map.into_iter().collect()))
     }
 }
+
 fn run<T: Serialize + DeserializeOwned>(
     m: &str,
     encode: fn(&Option<T>) -> luminpack::direct::Result<Vec<u8>>,
@@ -73,11 +80,9 @@ fn run<T: Serialize + DeserializeOwned>(
     let bin = std::fs::read(dir.join(format!("{m}.bin"))).unwrap();
     let opt = Some(serde_json::from_slice::<T>(&json).unwrap());
     let v = opt.as_ref().unwrap();
-    let mut expected = serde_json::to_value(&v).unwrap();
-    canon(&mut expected);
+    let expected = serde_json::to_value(&v).unwrap();
     let check = |x: T| {
-        let mut actual = serde_json::to_value(x).unwrap();
-        canon(&mut actual);
+        let actual = serde_json::to_value(x).unwrap();
         assert_eq!(actual, expected);
     };
     check(decode(&bin).unwrap().unwrap());

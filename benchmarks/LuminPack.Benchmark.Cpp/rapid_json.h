@@ -3,6 +3,7 @@
 #include "allocations.h"
 
 #include <luminpack/luminpack.h>
+#include <charconv>
 #include <rapidjson/document.h>
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
@@ -193,22 +194,19 @@ struct binding<luminpack::json_dictionary_codec<Key, Item, Hash, Equal>>
         if (input.IsNull())
             return std::nullopt;
         dictionary result(std::in_place);
-        if constexpr (codec::string_keys)
+        static_assert(codec::properties);
+        require(input.IsObject());
+        result->reserve(input.MemberCount());
+        for (const auto& entry : input.GetObject())
         {
-            require(input.IsObject());
-            result->reserve(input.MemberCount());
-            for (const auto& entry : input.GetObject())
-                result->insert_or_assign(binding<Key>::read(entry.name), binding<Item>::read(entry.value));
-        }
-        else
-        {
-            require(input.IsArray());
-            result->reserve(input.Size());
-            for (const auto& pair : input.GetArray())
+            if constexpr (codec::integer_keys)
             {
-                require(pair.IsArray() && pair.Size() == 2);
-                result->insert_or_assign(binding<Key>::read(pair[0u]), binding<Item>::read(pair[1u]));
+                std::u16string_view text(entry.name.GetString(), entry.name.GetStringLength());
+                auto key = luminpack::detail::read_integer_key<typename codec::key_type>(text);
+                result->insert_or_assign(key, binding<Item>::read(entry.value));
             }
+            else
+                result->insert_or_assign(binding<Key>::read(entry.name), binding<Item>::read(entry.value));
         }
         return result;
     }
@@ -220,13 +218,19 @@ struct binding<luminpack::json_dictionary_codec<Key, Item, Hash, Equal>>
             output.Null();
             return;
         }
-        if constexpr (codec::string_keys)
-            output.StartObject();
-        else
-            output.StartArray();
+        output.StartObject();
         for (const auto& [key, item] : *data)
         {
-            if constexpr (codec::string_keys)
+            if constexpr (codec::integer_keys)
+            {
+                char digits[20];
+                auto [end, error] = std::to_chars(digits, digits + sizeof digits, key);
+                require(error == std::errc{});
+                char16_t text[20];
+                std::copy(digits, end, text);
+                require(output.Key(text, static_cast<rapidjson::SizeType>(end - digits)));
+            }
+            else
             {
                 const auto text = [&]() -> std::u16string_view
                 {
@@ -239,20 +243,10 @@ struct binding<luminpack::json_dictionary_codec<Key, Item, Hash, Equal>>
                     }
                 }();
                 require(output.Key(text.data(), static_cast<rapidjson::SizeType>(text.size())));
-                binding<Item>::write(output, item);
             }
-            else
-            {
-                output.StartArray();
-                binding<Key>::write(output, key);
-                binding<Item>::write(output, item);
-                output.EndArray();
-            }
+            binding<Item>::write(output, item);
         }
-        if constexpr (codec::string_keys)
-            output.EndObject();
-        else
-            output.EndArray();
+        output.EndObject();
     }
 };
 

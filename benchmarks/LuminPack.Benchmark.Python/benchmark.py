@@ -6,22 +6,18 @@ import msgspec, msgpack, orjson, luminpack as lp
 
 models = Path(os.environ["LP_MODELS"])
 sys.path.insert(0, str(models))
+integer_fields = {"simple": "Map1", "serialize": "SkillLevels"}
 
 
-def normalized(v):
-    if isinstance(v, dict):
-        return {k: normalized(x) for k, x in v.items()}
-    if isinstance(v, list):
-        a = [normalized(x) for x in v]
-        return (
-            sorted(a, key=lambda x: x[0])
-            if a
-            and all(
-                isinstance(x, list) and len(x) == 2 and isinstance(x[0], int) for x in a
-            )
-            else a
-        )
-    return v
+def direct_model(model, document):
+    # The generated binary codec represents integer dictionaries as ordered pairs.
+    field = integer_fields[model]
+    return {**document, field: [[int(k), v] for k, v in document[field].items()]}
+
+
+def generic_model(model, value):
+    field = integer_fields[model]
+    return {**value, field: {str(k): v for k, v in value[field]}}
 
 
 def run(m):
@@ -29,12 +25,10 @@ def run(m):
     blob = (path / (m + ".bin")).read_bytes()
     js = (path / (m + ".utf8.json")).read_bytes()
     direct = importlib.import_module(m)
-    assert direct.encode_binary(json.loads(js)) == blob
+    generic = json.loads(js)
+    assert direct.encode_binary(direct_model(m, generic)) == blob
     value = direct.decode_binary(blob)
-    expected = normalized(value)
-    js = json.dumps(
-        value, separators=(",", ":"), ensure_ascii=False, allow_nan=False
-    ).encode()
+    expected = generic_model(m, value)
     suffix = (
         ".dll" if os.name == "nt" else ".dylib" if sys.platform == "darwin" else ".so"
     )
@@ -56,19 +50,19 @@ def run(m):
         ("json", "orjson", orjson.dumps, orjson.loads),
         ("json", "msgspec", msgspec.json.encode, msgspec.json.decode),
     ]:
-        encoded = e(value)
-        assert normalized(d(encoded)) == expected
+        encoded = e(generic)
+        assert d(encoded) == generic
         b = js if fmt == "json" else encoded
-        assert normalized(d(b)) == expected
+        assert d(b) == generic
         tasks.extend(
             [
-                (fmt, l, "encode", len(encoded), lambda e=e: e(value)),
+                (fmt, l, "encode", len(encoded), lambda e=e: e(generic)),
                 (fmt, l, "decode", len(b), lambda d=d, b=b: d(b)),
             ]
         )
     encoded = direct.encode_binary(value)
     assert encoded == blob, m
-    assert normalized(direct.decode_binary(blob)) == expected
+    assert generic_model(m, direct.decode_binary(blob)) == expected
     tasks.extend(
         [
             (
@@ -87,12 +81,12 @@ def run(m):
             ),
         ]
     )
-    assert normalized(direct.decode_json(codec, js, out)) == expected
+    assert generic_model(m, direct.decode_json(codec, js, out)) == expected
 
     def jenc():
         return bytes(memoryview(out)[: direct.encode_json_into(codec, value, out)])
 
-    assert normalized(direct.decode_json(codec, jenc(), out)) == expected
+    assert generic_model(m, direct.decode_json(codec, jenc(), out)) == expected
     tasks.extend(
         [
             ("json", "LuminPack", "encode", len(jenc()), jenc),

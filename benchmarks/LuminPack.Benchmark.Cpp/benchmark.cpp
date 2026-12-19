@@ -82,18 +82,6 @@ T unpack(std::span<const char> input)
     return result;
 }
 
-void order_dictionary(rapid_reference::document& model, const char16_t* field)
-{
-    auto it = model.FindMember(field);
-    if (it == model.MemberEnd() || !it->value.IsArray())
-        throw std::runtime_error("Missing integer-key dictionary in benchmark fixture.");
-    auto entries = it->value.GetArray();
-    std::sort(entries.Begin(), entries.End(), [](const auto& left, const auto& right)
-    {
-        return left[0u].GetInt() < right[0u].GetInt();
-    });
-}
-
 double time_sample(const operation& run)
 {
     constexpr int batch_size = 16;
@@ -179,7 +167,7 @@ void report(const char* model, const std::vector<job>& jobs)
 }
 
 template<class Binary, class Json>
-void benchmark_model(const path& directory, const char* name, const char* fixture, const char16_t* dictionary)
+void benchmark_model(const path& directory, const char* name, const char* fixture)
 {
     using model_type = typename Binary::value_type;
     const auto binary = load<char>(directory / (std::string(fixture) + ".bin"));
@@ -204,12 +192,11 @@ void benchmark_model(const path& directory, const char* name, const char* fixtur
     };
     const auto lumin_json_size = render_check_value(model);
     auto reference_output = rapid_reference::parse(json_output.data());
-    order_dictionary(reference_output, dictionary);
+    // RapidJSON compares object members by name regardless of dictionary iteration order.
     auto verify = [&](const model_type& data, const char* reader)
     {
         render_check_value(data);
         auto parsed = rapid_reference::parse(json_output.data());
-        order_dictionary(parsed, dictionary);
         if (!(parsed == reference_output))
             throw std::runtime_error(std::string(reader) + " did not recover the original " + name + " model.");
     };
@@ -342,8 +329,8 @@ int main(int argc, char** argv)
         const path directory(argv[1]);
         std::cout << std::fixed << std::setprecision(3)
             << "model,format,direction,library,wire_bytes,median_ns,cv_percent,ratio_to_reference,allocations,allocated_bytes\n";
-        benchmark_model<simple::root_binary, simple::root_json>(directory, "SimpleClass", "simple", u"Map1");
-        benchmark_model<save::root_binary, save::root_json>(directory, "CharacterSaveData", "serialize", u"SkillLevels");
+        benchmark_model<simple::root_binary, simple::root_json>(directory, "SimpleClass", "simple");
+        benchmark_model<save::root_binary, save::root_json>(directory, "CharacterSaveData", "serialize");
         return 0;
     }
     catch (const std::exception& error)

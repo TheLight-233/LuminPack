@@ -167,24 +167,21 @@ struct decode<luminpack::json_dictionary_codec<Key, Item, Hash, Equal>>
         if (Dom::is_null(input))
             return std::nullopt;
         typename codec::value_type result(std::in_place);
-        if constexpr (codec::string_keys)
+        static_assert(codec::properties);
+        result->reserve(Dom::object_size(input));
+        Dom::members(input, [&](std::string_view key, typename Dom::node value)
         {
-            result->reserve(Dom::object_size(input));
-            Dom::members(input, [&](std::string_view key, typename Dom::node value)
+            if constexpr (codec::integer_keys)
             {
+                typename codec::key_type number{};
+                auto end = key.data() + key.size();
+                auto parsed = std::from_chars(key.data(), end, number);
+                rapid_reference::require(parsed.ec == std::errc{} && parsed.ptr == end);
+                result->insert_or_assign(number, decode<Item>::template read<Dom>(value));
+            }
+            else
                 result->insert_or_assign(to_utf16(key), decode<Item>::template read<Dom>(value));
-            });
-        }
-        else
-        {
-            result->reserve(Dom::array_size(input));
-            Dom::items(input, [&](typename Dom::node pair)
-            {
-                rapid_reference::require(Dom::array_size(pair) == 2);
-                const auto key = decode<Key>::template read<Dom>(Dom::at(pair, 0));
-                result->insert_or_assign(key, decode<Item>::template read<Dom>(Dom::at(pair, 1)));
-            });
-        }
+        });
         return result;
     }
 };

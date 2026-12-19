@@ -67,7 +67,8 @@ function buildJsonSchema(manifest) {
             case "string": return { type: "string", nullable: true };
             case "contract": return contractRef(wire.type);
             case "sequence": return { type: "array", nullable: true, items: schema(wire.element) };
-            case "dictionary": return wire.key.kind === "string"
+            case "dictionary": return wire.key.kind === "string" ||
+                (wire.key.kind === "scalar" && !wire.key.enumType && /^(?:s?byte|u?short|u?int|u?long)$/.test(wire.key.type))
                 ? { type: "object", nullable: true, additionalProperties: schema(wire.value) }
                 : { type: "array", nullable: true, items: {
                     type: "array", items: [schema(wire.key), schema(wire.value)], additionalItems: false,
