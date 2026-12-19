@@ -235,6 +235,27 @@ namespace LuminPack.Core
             return WriteUInt32PairLinear(dest, value);
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>Formats an integer into a checked generated property window.</summary>
+        /// <param name="dest">The validated eleven-byte destination.</param>
+        /// <param name="value">The signed integer to format.</param>
+        /// <returns>The number of significant bytes.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int WriteGeneratedInt32(Span<byte> dest, int value)
+        {
+            if ((uint)value < 10_000u)
+                return WritePacked4(dest, s_lut10K, value);
+            return WriteGeneralInt32(dest, value);
+        }
+
+        /// <summary>Keeps the signed and wide branches out of each unrolled field in the caller.</summary>
+        /// <param name="dest">The validated eleven-byte destination.</param>
+        /// <param name="value">The signed integer to format.</param>
+        /// <returns>The number of significant bytes.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int WriteGeneralInt32(Span<byte> dest, int value) => WriteInt32(dest, value);
+#endif
+
         /// <summary>Writes int32 to the current output.</summary>
         /// <param name="dest">The destination receiving the result.</param>
         /// <param name="value">The value consumed or produced by this operation.</param>

@@ -52,6 +52,116 @@ public class GeneratedJsonIntegerPropertyTest
         }
     }
 
+    /// <summary>Checks both sides of the sixteen-field split and every possible short output window.</summary>
+    /// <param name="extreme">Whether each value needs all eleven bytes.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GroupedWritesMatchIndividualFieldsAtEveryCapacity(bool extreme)
+    {
+        int[] values = [0, -1, 9, 10, 99, 100, 999, 1000, 9999, 10000, -9999, -10000, int.MinValue,
+            int.MaxValue, 123456789, 987654321, 7, -11, 99, int.MinValue];
+        if (extreme)
+            Array.Fill(values, int.MinValue);
+        var value = new GeneratedJsonInt32WindowRecord
+        {
+            A = values[0], B = values[1], C = values[2], D = values[3], E = values[4],
+            F = values[5], G = values[6], H = values[7], I = values[8], J = values[9],
+            K = values[10], L = values[11], M = values[12], N = values[13], O = values[14],
+            P = values[15], Q = values[16], R = values[17], S = values[18], T = values[19]
+        };
+        byte[][] heads = Enumerable.Range(0, values.Length).Select(i =>
+            Encoding.UTF8.GetBytes((i == 0 ? "{" : ",") + "\"" + (char)('A' + i) + "\":")).ToArray();
+        string json = string.Concat(values.Select((v, i) => Encoding.UTF8.GetString(heads[i]) +
+            v.ToString(CultureInfo.InvariantCulture))) + "}";
+        Assert.Equal(json, LuminPackSerializer.SerializeJson<GeneratedJsonInt32WindowRecord, TestStrictUtf16Length>(value));
+        foreach (bool first in new[] { false, true })
+        for (int capacity = 0; capacity <= 324; capacity++)
+        {
+            var expected = Run(false);
+            var actual = Run(true);
+            Assert.Equal(expected.Error, actual.Error);
+            Assert.Equal(expected.Position, actual.Position);
+            Assert.Equal(expected.First, actual.First);
+            Assert.Equal(expected.Output, actual.Output);
+            if (capacity == 324)
+            {
+                Assert.Null(actual.Error);
+                Assert.Equal((first ? "" : ",") + json, Encoding.UTF8.GetString(actual.Output, 3, actual.Position));
+            }
+
+            (Type? Error, int Position, bool First, byte[] Output) Run(bool grouped)
+            {
+                byte[] bytes = Enumerable.Repeat((byte)0xCC, capacity + 8).ToArray();
+                Span<byte> window = bytes.AsSpan(3, capacity);
+                var writer = new LuminPackJsonWriter(ref window, default!) { IsFirstElement = first };
+                Type? error = null;
+                try
+                {
+                    if (grouped)
+                        LuminPackSerializer.SerializeJson<GeneratedJsonInt32WindowRecord, TestStrictUtf8Length>(ref writer, value);
+                    else
+                    {
+                        if (!first)
+                            writer.WriteByteRaw<TestStrictUtf8Length>((byte)',');
+                        for (int i = 0; i < values.Length; i++)
+                        {
+                            writer.WriteRaw(heads[i]);
+                            writer.SetFirstElement(true);
+                            writer.Write<TestStrictUtf8Length>(values[i]);
+                        }
+                        writer.WriteObjectEnd<TestStrictUtf8Length>();
+                    }
+                }
+                catch (Exception failure) { error = failure.GetType(); }
+                return (error, writer.Position, writer.IsFirstElement, bytes);
+            }
+        }
+
+        foreach (int capacity in new[] { 1, 255, 256, 257, 319, 320, 321 })
+        {
+            var output = new ExactOutput();
+            var writer = new LuminPackJsonWriter(output, new LuminPackWriterOptionalState(), capacity);
+            LuminPackSerializer.SerializeJson<GeneratedJsonInt32WindowRecord, TestStrictUtf8Token>(ref writer, value);
+            writer.FlushToBufferWriter();
+            Assert.Equal(Encoding.UTF8.GetBytes(json), output.Bytes.ToArray());
+            Assert.Equal(json.Length, writer.BytesWritten);
+        }
+    }
+
+#if NET8_0_OR_GREATER
+    /// <summary>Rejects invalid windows and short stores before any byte or cursor is changed.</summary>
+    [Fact]
+    public void GeneratedWindowsCheckTheWholeDestination()
+    {
+        byte[] bytes = Enumerable.Repeat((byte)0xCC, 20).ToArray();
+        Span<byte> span = bytes.AsSpan(1, 18);
+        var writer = new LuminPackJsonWriter(ref span, default!);
+        writer.Advance(2);
+        foreach (int capacity in new[] { -1, 0, 10, 17, int.MaxValue })
+            Assert.False(writer.TryGetGeneratedInt32Window<TestStrictUtf8Length>(capacity, out _));
+        Assert.False(writer.TryGetGeneratedInt32Window<TestStrictUtf16Length>(16, out _));
+        Assert.Equal(2, writer.Position);
+        Assert.ThrowsAny<Exception>(() =>
+            LuminPackJsonWriter.WriteGeneratedInt32(bytes.AsSpan(3, 15), ",\"X\":"u8, int.MinValue));
+        Assert.All(bytes, b => Assert.Equal((byte)0xCC, b));
+        if (IntPtr.Size == 8 && BitConverter.IsLittleEndian)
+        {
+            Assert.True(writer.TryGetGeneratedInt32Window<TestStrictUtf8Length>(16, out var window));
+            Assert.Equal(16, window.Length);
+            Assert.Equal(16, LuminPackJsonWriter.WriteGeneratedInt32(window, ",\"X\":"u8, int.MinValue));
+            Assert.Equal(",\"X\":-2147483648", Encoding.UTF8.GetString(window));
+            Assert.Equal(2, writer.Position);
+            Assert.All(bytes.Take(3).Concat(bytes.Skip(19)), b => Assert.Equal((byte)0xCC, b));
+        }
+        foreach (int position in new[] { -1, 19, int.MaxValue })
+        {
+            writer.Position = position;
+            Assert.False(writer.TryGetGeneratedInt32Window<TestStrictUtf8Length>(11, out _));
+        }
+    }
+#endif
+
     /// <summary>Verifies combined writes preserve cursor sentinels and following commas.</summary>
     [Fact]
     public void CombinedWritesPreserveCursorSentinelsAndFollowingCommas()
@@ -182,4 +292,14 @@ public sealed partial class GeneratedIntegerPropertyModel
     public int ThisFieldNameIsLonger;
     /// <summary>Stores the optional.</summary>
     public int? Optional;
+}
+
+/// <summary>Exercises two generated groups with five-byte property heads.</summary>
+[LuminPackable]
+public sealed partial class GeneratedJsonInt32WindowRecord
+{
+    /// <summary>First sixteen fields, requiring at most 256 bytes.</summary>
+    public int A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P;
+    /// <summary>Second group, requiring at most 64 bytes.</summary>
+    public int Q, R, S, T;
 }

@@ -115,6 +115,7 @@ internal static class RenderModelFactory
             constantSpans: options.Net8 && options.CSharpVersion >= 1200, mirrors: record?.Mirrors!, rejection: record?.Rejection ?? structure?.Rejection,
             limits: model.Policy.Input == InputPolicy.Untrusted ? model.Policy.Limits : null, recursive: record?.Recursive ?? false,
             generatedInt32Runs: json && options.GeneratedJsonInt32Reader && options.CSharpVersion >= 1100,
+            generatedInt32Writes: json && options.GeneratedJsonInt32Writer && !model.Policy.TrackReferences,
             followingJsonProperty: json && options.FollowingJsonProperty && !isStruct && !hasCallbacks && !model.Policy.TrackReferences,
             trackReferences: model.Policy.TrackReferences, referenceConstruction: record?.ReferenceConstruction!,
             generatedPropertyHeads: model.Policy.TrackReferences && options.GeneratedJsonPropertyWriter && options.CSharpVersion >= 1100,

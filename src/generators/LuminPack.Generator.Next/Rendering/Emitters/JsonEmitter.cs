@@ -16,6 +16,7 @@ internal static class JsonEmitter
 {
     private const string Profile = "TLuminProfile";
     private const int MaximumLiteralBytes = 16;
+    private const int MaximumInt32WriteFields = 16;
     /// <summary>The local function for reading ordinary string members.</summary>
     internal const string ReadTextSlot = "luminReadJsonText";
 
@@ -245,6 +246,42 @@ internal static class JsonEmitter
         }
     }
 
+    /// <summary>Opens the checked group and its ordinary field-by-field fallback.</summary>
+    /// <param name="body">The emitted writer statements.</param>
+    /// <param name="model">The containing record.</param>
+    /// <param name="writer">The JSON writer type name.</param>
+    /// <param name="names">The enclosing method's local names.</param>
+    /// <param name="helper">The generated property head table.</param>
+    /// <param name="value">The current record variable.</param>
+    /// <param name="isUtf8">The document encoding flag.</param>
+    /// <param name="first">The first field in this group.</param>
+    /// <param name="end">The exclusive upper bound of this group.</param>
+    private static void BeginInt32WriteGroup(List<string> body, PayloadRenderModel model, string writer, JsonTable names,
+        string helper, string value, string isUtf8, int first, int end)
+    {
+        int capacity = (end - first) * 11;
+        for (int field = first; field < end; field++)
+            capacity += Encoding.UTF8.GetByteCount(Head(model, field));
+        string window = names.Next("luminJsonWindow");
+        string used = names.Next("luminJsonSize");
+        body.Add("if (" + isUtf8 + " && writer.TryGetGeneratedInt32Window<" + Profile + ">(" +
+            capacity.ToString(CultureInfo.InvariantCulture) + ", out var " + window + "))");
+        body.Add("{");
+        body.Add("int " + used + " = 0;");
+        for (int field = first; field < end; field++)
+        {
+            var item = model.Members[field];
+            string head = helper + ".Utf8Head." + Member(item);
+            body.Add(used + " += " + writer + ".WriteGeneratedInt32(" + window + ".Slice(" + used + "), " +
+                head + ", " + value + "." + item.Name + ");");
+        }
+        body.Add("writer.Advance(" + used + ");");
+        body.Add("writer.SetFirstElement(false);");
+        body.Add("}");
+        body.Add("else");
+        body.Add("{");
+    }
+
     /// <summary>Builds the JSON write body.</summary>
     /// <param name="model">The record whose members are written.</param>
     /// <param name="w">The file writer.</param>
@@ -296,8 +333,23 @@ internal static class JsonEmitter
                 " ? default : global::System.MemoryExtensions.AsSpan(" + SymbolDisplay.FormatLiteral(mergedHeads, true) + ");");
         }
         byte[] literalBytes = null;
+        // Use the same direct, nonvolatile fields as the checked reader.
+        // Leave the ordinary statements in place so short windows can grow
+        // or switch output segments at exactly the same field as before.
+        var runs = model.GeneratedInt32Writes && model.Utf8Literals ? FindGeneratedInt32Runs(model) : null;
+        int runEnd = 0, fallbackEnd = -1;
         for (int index = 0; index < model.Members.Length; index++)
         {
+            if (index == fallbackEnd)
+                body.Add("}");
+            if (runs != null && runs[index] > 0)
+                runEnd = index + runs[index];
+            if (index >= fallbackEnd && index < runEnd)
+            {
+                fallbackEnd = Math.Min(index + MaximumInt32WriteFields, runEnd);
+                BeginInt32WriteGroup(body, model, w.A("LuminPackJsonWriter"), names, helper, value, isUtf8, index, fallbackEnd);
+            }
+
             var member = model.Members[index];
             // The braces or comma, quotes and colon add four ASCII code units to the name.
             string head = model.Net8 && member.Name.Length <= MaximumLiteralBytes - 4 ? Head(model, index) : null;
@@ -389,6 +441,8 @@ internal static class JsonEmitter
             body.Add("}");
             body.Add("");
         }
+        if (fallbackEnd == model.Members.Length)
+            body.Add("}");
         if (model.CollectionBase != null)
         {
             if (model.Members.Length == 0)

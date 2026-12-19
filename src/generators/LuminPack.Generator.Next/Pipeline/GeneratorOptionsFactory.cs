@@ -94,6 +94,7 @@ internal static class GeneratorOptionsFactory
             generatedJsonPropertyWriter: net8 && !unity && GeneratedJsonProperty.Available(compilation),
             followingJsonProperty: net8 && !unity && language >= 1100 && FormatterRuntimeTraits.HasFollowingJsonProperty(compilation),
             generatedJsonInt32Reader: net8 && !unity && GeneratedJsonInt32Runs.Available(compilation),
+            generatedJsonInt32Writer: net8 && !unity && language >= 1100 && HasGeneratedInt32Writer(compilation),
             hashSetRefill: FormatterConcurrentTraits.HasHashSetRefill(compilation),
             linkedListAppender: FormatterConcurrentTraits.HasLinkedListAppender(compilation),
             concurrentDictionaryBuilder: FormatterConcurrentTraits.HasConcurrentDictionaryBuilder(compilation),
@@ -113,6 +114,26 @@ internal static class GeneratorOptionsFactory
             sequenceStagingCapacity: HasSequenceStagingCapacity(compilation),
             denseDictionaryView: compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") is { } dictionary &&
                 FormatterConcurrentTraits.HasDictionaryView(compilation, dictionary, "TryGetDenseDictionaryView"));
+    }
+
+    /// <summary>Checks both halves of the generated integer writer contract in the runtime reference.</summary>
+    /// <param name="compilation">The consumer compilation.</param>
+    /// <returns>Whether both the checked window and bounded field writer are available.</returns>
+    private static bool HasGeneratedInt32Writer(Compilation compilation)
+    {
+        var writer = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonWriter");
+        return writer != null && writer.GetMembers("TryGetGeneratedInt32Window").OfType<IMethodSymbol>().Any(static method =>
+            !method.IsStatic && method.Arity == 1 && method.DeclaredAccessibility == Accessibility.Public &&
+            method.ReturnType.SpecialType == SpecialType.System_Boolean && method.Parameters.Length == 2 &&
+            method.Parameters[0].RefKind == RefKind.None && method.Parameters[0].Type.SpecialType == SpecialType.System_Int32 &&
+            method.Parameters[1].RefKind == RefKind.Out && method.Parameters[1].Type.ToDisplayString() == "System.Span<byte>") &&
+            writer.GetMembers("WriteGeneratedInt32").OfType<IMethodSymbol>().Any(static method =>
+                method.IsStatic && method.Arity == 0 && method.DeclaredAccessibility == Accessibility.Public &&
+                method.ReturnType.SpecialType == SpecialType.System_Int32 && method.Parameters.Length == 3 &&
+                method.Parameters.All(static p => p.RefKind == RefKind.None) &&
+                method.Parameters[0].Type.ToDisplayString() == "System.Span<byte>" &&
+                method.Parameters[1].Type.ToDisplayString() == "System.ReadOnlySpan<byte>" &&
+                method.Parameters[2].Type.SpecialType == SpecialType.System_Int32);
     }
 
     /// <summary>Checks the exact public API used by the generated binary sequence reader.</summary>

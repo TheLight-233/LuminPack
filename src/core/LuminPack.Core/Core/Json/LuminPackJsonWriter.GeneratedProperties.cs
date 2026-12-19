@@ -8,6 +8,48 @@ namespace LuminPack.Core
 {
     public ref partial struct LuminPackJsonWriter
     {
+#if NET8_0_OR_GREATER
+        /// <summary>Checks the complete UTF-8 output bound for a generated group without growing or publishing it.</summary>
+        /// <typeparam name="TOptions">The compiled document profile.</typeparam>
+        /// <param name="capacity">Combined head widths and maximum signed integer widths in bytes.</param>
+        /// <param name="destination">The current output window, valid until the next operation on this writer.</param>
+        /// <returns>True when all group stores can be made without a segment change.</returns>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool TryGetGeneratedInt32Window<TOptions>(int capacity, out Span<byte> destination)
+            where TOptions : struct, ILuminPackOptions
+        {
+            destination = default;
+            if (IntPtr.Size != 8 || !BitConverter.IsLittleEndian ||
+                !(HasConstantGeneratedPropertyEncoding<TOptions>() || LuminPackJsonReader.IsBuiltInStrictJson<TOptions>()) ||
+                default(TOptions).JsonByteCount(1) != 1)
+                return false;
+            Span<byte> buffer = Buffer;
+            nuint position = (nuint)Unsafe.ByteOffset(ref MemoryMarshal.GetReference(buffer), ref Current);
+            if (capacity < 11 || capacity > buffer.Length || position > (uint)(buffer.Length - capacity))
+                return false;
+            destination = MemoryMarshal.CreateSpan(ref Current, capacity);
+            return true;
+        }
+
+        /// <summary>Writes a complete UTF-8 property head and an Int32 into the remaining group window.</summary>
+        /// <param name="dest">The remaining output window, disjoint from the static head and including eleven bytes for the integer.</param>
+        /// <param name="head">The static property fragment, including its separator and colon.</param>
+        /// <param name="value">The field value.</param>
+        /// <returns>The number of bytes to publish or skip for the next field.</returns>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int WriteGeneratedInt32(Span<byte> dest, ReadOnlySpan<byte> head, int value)
+        {
+            if (!BitConverter.IsLittleEndian || dest.Length - head.Length < 11)
+                LuminPackExceptionHelper.ThrowSpanOutOfRange(dest.Length);
+            ref byte dst = ref MemoryMarshal.GetReference(dest);
+            LuminPackMarshal.CopyBlockUnaligned(ref dst, ref MemoryMarshal.GetReference(head), (uint)head.Length);
+            var digits = MemoryMarshal.CreateSpan(ref Unsafe.Add(ref dst, (nint)(uint)head.Length), 11);
+            return head.Length + LuminPackJsonNumberFormatter.WriteGeneratedInt32(digits, value);
+        }
+#endif
+
         /// <summary>Attempts a generated property-name write with the default JSON profile.</summary>
         /// <param name="utf8">The complete UTF-8 property head, starting with a comma.</param>
         /// <param name="utf16">The complete UTF-16 property head, starting with a comma.</param>
