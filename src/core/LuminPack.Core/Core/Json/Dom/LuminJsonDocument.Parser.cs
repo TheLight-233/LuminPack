@@ -22,8 +22,17 @@ public sealed partial class LuminJsonDocument
     /// <returns>The completed index.</returns>
     private static Row[] Index<T>(ReadOnlySpan<T> input, int maxDepth, bool pooled, int parentDepth = -1) where T : unmanaged
     {
+        ReadOnlySpan<T> full = input;
         if ((uint)input.Length > Row.MaxLength)
-            LuminPackExceptionHelper.ThrowFormatException("JSON document exceeds the supported input length.");
+        {
+            if (parentDepth < 0)
+                LuminPackExceptionHelper.ThrowFormatException("JSON document exceeds the supported input length.");
+            // A selected value may be followed by a remaining buffer window
+            // beyond the row length limit. Only its own subtree must fit;
+            // parsing stops at the selected value and the boundary below
+            // still checks the first unit after it in the full window.
+            input = input.Slice(0, Row.MaxLength);
+        }
         // A scalar only needs one row even when the source is a multi-megabyte
         // string or a selected value followed by a large sibling.
         int initial = Math.Min(parentDepth < 0 ? 65536 : 256, 4 + input.Length / 4);
@@ -39,13 +48,13 @@ public sealed partial class LuminJsonDocument
                 : ParseValue(input, ref rows, maxDepth, startDepth);
             Row root = LuminPackMarshal.GetNotNullArrayReference(rows);
             int end = root.Start + root.Length;
-            ref T source = ref MemoryMarshal.GetReference(input);
+            ref T source = ref MemoryMarshal.GetReference(full);
             if (parentDepth < 0)
             {
-                if (end < input.Length && Head(ref source, input.Length, ref end) != -1)
+                if (end < full.Length && Head(ref source, full.Length, ref end) != -1)
                     InvalidJson(end, "Unexpected data after the top-level JSON value");
             }
-            else if (root.Start != 0 || (end < input.Length &&
+            else if (root.Start != 0 || (end < full.Length &&
                 Unit(ref source, end) is not (',' or '}' or ']' or ' ' or '\t' or '\n' or '\r')))
                 InvalidJson(end, "Invalid selected JSON value boundary");
             if (!pooled)
