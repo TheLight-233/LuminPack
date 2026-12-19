@@ -100,6 +100,7 @@ public sealed partial class LuminJsonDocument : IDisposable
     /// <param name="utf8">The UTF-8 window, empty for character input.</param>
     /// <param name="text">The source string for UTF-16 input.</param>
     /// <param name="storage">The ownership and lifetime of the source and metadata.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private LuminJsonDocument(Row[] rows, ReadOnlyMemory<byte> utf8, string? text, Storage storage)
     {
         _rows = rows;
@@ -111,6 +112,7 @@ public sealed partial class LuminJsonDocument : IDisposable
     /// <summary>Gets the single top-level JSON value.</summary>
     public LuminJsonElement RootElement
     {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get
         {
             _ = Rows;
@@ -175,6 +177,7 @@ public sealed partial class LuminJsonDocument : IDisposable
     /// <param name="utf8Json">Keep this memory alive and unchanged until disposal.</param>
     /// <param name="maxDepth">Maximum nested containers, or a nonpositive value for no limit.</param>
     /// <returns>A document owning only its index.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static LuminJsonDocument ParseBorrowed(ReadOnlyMemory<byte> utf8Json, int maxDepth = 1024) =>
         new(Index(utf8Json.Span, maxDepth, true), utf8Json, null, Storage.RentedIndex);
 
