@@ -629,6 +629,8 @@ internal static class ContiguousOwnerFile
                     JsonElements("memory.Span");
                 w.Close();
             }
+            else if (shape == ContiguousShape.Array && element.Type == "string" && model.Supports("WriteJsonStringRun"))
+                w.Line("writer.WriteStringRun<TLuminProfile>(" + span + ");");
             else if (!JsonNumberRunWriter.TryEmit(w, set, model.Type, element.Type, span, readBeforeSeparator))
             {
                 w.Line("bool first = true;");
@@ -781,9 +783,19 @@ internal static class ContiguousOwnerFile
             w.Line("capacity = larger.Length;");
             w.Line("first = ref " + Marshal + ".GetNotNullArrayReference(larger);");
             w.Close();
+            bool stringRun = shape == ContiguousShape.Array && element.Type == "string" && model.Supports("ReadJsonStringRun");
+            if (stringRun)
+            {
+                w.Line("int taken = reader.ReadFreshStringRun<TLuminProfile>(new global::System.Span<string>(buffer, count, capacity - count));");
+                w.Line("if (taken != 0) count += taken;");
+                w.Line("else");
+                w.Open();
+            }
             w.Line(element.Type + " item = default!;");
             w.Line(FormatterElementEmitter.Owner(set, element) + ".Read<TLuminProfile>(ref reader, ref item);");
             w.Line(Unsafe + ".Add(ref first, (nint)(uint)count++) = item;");
+            if (stringRun)
+                w.Close();
             w.Line("if (!reader.Read<TLuminProfile>()) " + unterminated);
             w.Close();
             w.Line("while (reader.CurrentTokenType != " + arrayEnd + ");");

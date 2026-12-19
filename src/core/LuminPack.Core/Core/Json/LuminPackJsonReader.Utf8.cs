@@ -21,6 +21,14 @@ public ref partial struct LuminPackJsonReader
     private static bool UseUtf8StringScan => IntPtr.Size == 8 &&
         (Sse2.IsSupported || (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian));
 
+    /// <summary>Flags high bytes, controls, escapes and quotes in one bounded literal block.</summary>
+    /// <param name="block">Sixteen bytes within the current input window.</param>
+    /// <returns>All bits set for each byte that terminates plain ASCII.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<byte> Utf8AsciiStops(Vector128<byte> block) =>
+        Vector128.LessThan(block.AsSByte(), Vector128.Create((sbyte)32)).AsByte() |
+        Vector128.Equals(block, Vector128.Create((byte)'"')) | Vector128.Equals(block, Vector128.Create((byte)'\\'));
+
     /// <summary>Finds the first special byte while proving a literal ASCII prefix in sixteen-byte groups.</summary>
     /// <param name="source">The remaining window starting just after the opening quote.</param>
     /// <param name="ascii">Whether the complete literal prefix is ASCII.</param>
@@ -35,8 +43,7 @@ public ref partial struct LuminPackJsonReader
             // Signed comparison includes all high bytes. SHRN packs two comparison
             // results into one byte, giving each input lane four adjacent bits.
             var block = Vector128.LoadUnsafe(ref src, (nuint)index);
-            var stop = Vector128.LessThan(block.AsSByte(), Vector128.Create((sbyte)32)).AsByte() |
-                Vector128.Equals(block, Vector128.Create((byte)'"')) | Vector128.Equals(block, Vector128.Create((byte)'\\'));
+            var stop = Utf8AsciiStops(block);
             ulong flags = AdvSimd.ShiftRightLogicalNarrowingLower(stop.AsUInt16(), 4).AsUInt64().ToScalar();
             if (flags != 0)
             {
@@ -61,15 +68,23 @@ public ref partial struct LuminPackJsonReader
     }
 
     /// <summary>Widens a proven ASCII run into the final, unpublished string.</summary>
-    /// <param name="bytes">At least eight validated ASCII bytes.</param>
+    /// <param name="first">The beginning of the validated ASCII run.</param>
+    /// <param name="length">At least four validated bytes.</param>
     /// <returns>A new string containing the complete run.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static string WidenAscii(ReadOnlySpan<byte> bytes)
+    private static string WidenAscii(ref byte first, int length)
     {
-        int length = bytes.Length;
-        ref byte first = ref MemoryMarshal.GetReference(bytes);
         string text = FastString.Allocate(length);
         ref ushort output = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in text.GetPinnableReference()));
+        if (length < 8)
+        {
+            var pair = Vector128.Create(Unsafe.ReadUnaligned<uint>(ref first),
+                Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref first, length - 4)), 0u, 0u);
+            var chars = Vector128.WidenLower(pair.AsByte());
+            chars.GetLower().StoreUnsafe(ref output);
+            chars.GetUpper().StoreUnsafe(ref output, (nuint)(length - 4));
+            return text;
+        }
         int index = 0;
         while (index < length - 16)
         {
@@ -121,7 +136,7 @@ public ref partial struct LuminPackJsonReader
             (!ascii && !System.Text.Ascii.IsValid(source.Slice(0, size))))
             return false;
         key = (uint)(size - 4) <= 12
-            ? StringSerializer.ReadShortAsciiString(ref MemoryMarshal.GetReference(source), size)!
+            ? WidenAscii(ref MemoryMarshal.GetReference(source), size)
             : CreateUtf8String(source.Slice(0, size));
         int end = index + size + 3;
         if (Buffer[end] == ' ')
@@ -148,8 +163,8 @@ public ref partial struct LuminPackJsonReader
             var bytes = source.Slice(0, special);
             string item;
             // The sentinel scan proves every byte is ASCII before this widening operation.
-            if (ascii && special >= 8)
-                item = WidenAscii(bytes);
+            if (ascii && special >= 4)
+                item = WidenAscii(ref MemoryMarshal.GetReference(bytes), special);
             else if (!ascii && (special <= Utf8LocalChars || (special <= 3 * Utf8LocalChars && (bytes[0] & 0xf0) == 0xe0)))
                 item = DecodeStrictUtf8(bytes);
             else

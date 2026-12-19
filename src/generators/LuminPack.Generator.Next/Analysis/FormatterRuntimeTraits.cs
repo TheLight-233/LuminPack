@@ -536,6 +536,22 @@ internal static class FormatterRuntimeTraits
             SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options)) == true;
     }
 
+    /// <summary>Checks one exact string run overload on the referenced JSON reader.</summary>
+    /// <param name="compilation">The consuming compilation.</param>
+    /// <param name="destination">The closed staging span or list type.</param>
+    /// <returns>Whether the reader accepts that destination and returns the completed count.</returns>
+    internal static bool HasJsonStringRunReader(Compilation compilation, INamedTypeSymbol? destination)
+    {
+        var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
+        return options != null && destination != null && reader?.GetMembers("ReadFreshStringRun").OfType<IMethodSymbol>().Any(method =>
+            method is { IsStatic: false, Arity: 1, DeclaredAccessibility: Accessibility.Public, RefKind: RefKind.None,
+                ReturnType.SpecialType: SpecialType.System_Int32, Parameters.Length: 1 } &&
+            method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
+            SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&
+            method.Parameters[0].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, destination)) == true;
+    }
+
     /// <summary>Checks the full reader contract for a leased or owned primitive array.</summary>
     /// <param name="compilation">The consumer metadata.</param>
     /// <param name="operation">The exact name of the requested reader.</param>

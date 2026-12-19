@@ -56,6 +56,21 @@ internal static class ShortAsciiTranscoder
 
         var first = Vector128.LoadUnsafe(ref input);
         var last = Vector128.LoadUnsafe(ref input, (nuint)(length - 8));
+        if (escapeJson && AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+        {
+            // As in the larger blocks, signed saturation folds non-ASCII and control
+            // detection into one comparison. Check the entire value before either store.
+            var packed = AdvSimd.ExtractNarrowingSaturateUnsignedUpper(
+                AdvSimd.ExtractNarrowingSaturateUnsignedLower(first.AsInt16()), last.AsInt16());
+            var stop = Vector128.LessThan(packed.AsSByte(), Vector128.Create((sbyte)32)).AsByte() |
+                Vector128.Equals(packed, Vector128.Create((byte)'"')) | Vector128.Equals(packed, Vector128.Create((byte)'\\'));
+            if (stop != Vector128<byte>.Zero)
+                return false;
+            ref byte target = ref MemoryMarshal.GetReference(destination);
+            packed.GetLower().StoreUnsafe(ref target);
+            packed.GetUpper().StoreUnsafe(ref target, (nuint)(length - 8));
+            return true;
+        }
         if (((first | last) & Vector128.Create((ushort)0xFF80)) != Vector128<ushort>.Zero)
             return false;
 

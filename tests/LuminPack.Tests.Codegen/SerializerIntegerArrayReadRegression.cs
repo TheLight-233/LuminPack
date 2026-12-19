@@ -24,6 +24,8 @@ internal static class SerializerIntegerArrayReadRegression
         var noFloating = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentFloatingPointArray"));
         var noStrict = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.IsBuiltInStrictJson"));
         var noFollowing = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadFollowingProperty"));
+        var noStringReader = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.ReadFreshStringRun"));
+        var noStringWriter = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonWriter.WriteStringRun"));
         var noAppend = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackCollectionAccess.AppendConcurrentQueueValues"));
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -31,7 +33,8 @@ internal static class SerializerIntegerArrayReadRegression
                 [CSharpSyntaxTree.ParseText(Source.Replace("MODE", mode, StringComparison.Ordinal), parse, "IntegerArrays.cs")],
                 references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
             GeneratorDriver driver = Create();
-            foreach (var metadata in new[] { original, reduced, noPrimitive, noFloating, noFreshNumbers, noFloatingWriter, noStrict, noFollowing, noAppend, original })
+            foreach (var metadata in new[] { original, reduced, noPrimitive, noFloating, noFreshNumbers, noFloatingWriter, noStrict, noFollowing,
+                noStringReader, noStringWriter, noAppend, original })
             {
                 bool intact = metadata != reduced;
                 var input = metadata == original ? current : current.ReplaceReference(original, metadata);
@@ -68,11 +71,15 @@ internal static class SerializerIntegerArrayReadRegression
                 if (metadata == noFloatingWriter ? floatWrites != 0 : floatWrites < 7)
                     throw new InvalidOperationException("Incorrect floating-point writer in " + mode + " with " + floatWrites + " calls.");
                 int fresh = all.Split(".IsBuiltInStrictJson<", StringSplitOptions.None).Length - 1;
-                if (fresh != (metadata == noStrict ? 0 : 1))
+                if (fresh != (metadata == noStrict ? 0 : 2))
                     throw new InvalidOperationException("Incorrect strict array eligibility in " + mode + " with " + fresh + " calls.");
                 if (all.Contains(".TryReadFollowingProperty<", StringComparison.Ordinal) != (metadata != noFollowing) ||
                     !all.Contains(".TryReadOrderedJsonProperty<", StringComparison.Ordinal))
                     throw new InvalidOperationException("Incorrect adjacent property selection or fallback in " + mode);
+                int strings = all.Split(".ReadFreshStringRun<", StringSplitOptions.None).Length - 1;
+                if (strings != (metadata == noStringReader ? 0 : 2) ||
+                    all.Contains(".WriteStringRun<", StringComparison.Ordinal) != (metadata != noStringWriter))
+                    throw new InvalidOperationException("Incorrect string array or list run in " + mode + " with " + strings + " readers.");
                 int minimum = metadata == noAppend ? 27 : 28;
                 int matches = driver.GetRunResult().GeneratedTrees
                     .SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
@@ -138,6 +145,13 @@ internal static class SerializerIntegerArrayReadRegression
         [LuminPackable] public sealed partial class NestedObserver { public ObservedItem[] Children; }
         public static class IntegerEntry
         {
+            public static void Strings(string json, ref string[] items, ref List<string> list)
+            {
+                _ = LuminPackSerializer.SerializeJson(items);
+                LuminPackSerializer.DeserializeJson(json, ref items);
+                LuminPackSerializer.DeserializeJson(json, ref list);
+            }
+
             public static void ReadRecords(string json, ref PlainItem[] plain, ref InitializedItem[] initialized,
                 ref ObservedItem[] observed, ref NestedObserver[] nested, ref StaticHookItem[] hooks,
                 ref RentedItem[] rented, ref PolicyItem[] policies)

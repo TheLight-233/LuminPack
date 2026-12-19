@@ -166,6 +166,14 @@ internal static class ListForwardingOwnerFile
                     w.Line("    break;");
                     w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ObjectEnd)");
                     w.Line("    continue;");
+                    if (stringElement && set.FindFormatter(collection)?.Supports("ReadJsonStringRun") == true)
+                    {
+                        w.Line("if (count == value.Count)");
+                        w.Open();
+                        w.Line("int taken = reader.ReadFreshStringRun<TOptions>(value);");
+                        w.Line("if (taken != 0) { count += taken; continue; }");
+                        w.Close();
+                    }
                     w.Line("var item = count < value.Count ? value[count] : default;");
                     w.Line(element + ".Read<TOptions>(ref reader, ref item);");
                     w.Line("if (count < value.Count)");

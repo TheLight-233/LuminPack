@@ -20,6 +20,14 @@ internal static class FormatterCapabilities
         if (type is IArrayTypeSymbol array)
         {
             ContiguousCapabilities(compilation, array.ElementType, result);
+            if (modern && !unity && array.IsSZArray && array.ElementType.SpecialType == SpecialType.System_String)
+            {
+                var span = compilation.GetTypeByMetadataName("System.Span`1")?.Construct(array.ElementType);
+                if (FormatterRuntimeTraits.HasJsonStringRunReader(compilation, span))
+                    result.Add("ReadJsonStringRun");
+                if (FormatterRuntimeTraits.HasReadOnlySpanWriter(compilation, "LuminPackJsonWriter", "WriteStringRun", array.ElementType))
+                    result.Add("WriteJsonStringRun");
+            }
             if (modern && !unity && array.IsSZArray && array.ElementType.IsReferenceType &&
                 FormatterRuntimeTraits.HasStrictJsonProfile(compilation) &&
                 PlainJsonElement(array.ElementType, new Dictionary<ITypeSymbol, bool>(SymbolEqualityComparer.Default)))
@@ -43,6 +51,9 @@ internal static class FormatterCapabilities
         if (type is not INamedTypeSymbol { IsGenericType: true } named)
             return result.ToArray();
         string definition = named.OriginalDefinition.ContainingNamespace.ToDisplayString() + "." + named.Name;
+        if (modern && !unity && definition == "System.Collections.Generic.List" &&
+            named.TypeArguments[0].SpecialType == SpecialType.System_String && FormatterRuntimeTraits.HasJsonStringRunReader(compilation, named))
+            result.Add("ReadJsonStringRun");
         if (modern && !unity && named.TypeArguments.Length == 1 && named.TypeArguments[0].IsReferenceType &&
             named.TypeArguments[0].SpecialType != SpecialType.System_String && ObjectWindowSequence(definition) &&
             FormatterConcurrentTraits.HasObjectWindow(compilation, definition is "System.Collections.Generic.ISet" or "System.Collections.Generic.IReadOnlySet"))
