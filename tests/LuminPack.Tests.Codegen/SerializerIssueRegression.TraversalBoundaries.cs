@@ -3,7 +3,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 internal static partial class SerializerIssueRegression
 {
-    /// <summary>Checks that compound collection loops forward the original state and only compound nested members are outlined.</summary>
+    /// <summary>Checks collection state forwarding and the inlining boundaries of nested records and list operations.</summary>
     /// <param name="references">Platform and runtime references.</param>
     internal static void RunTraversalBoundaries(MetadataReference[] references)
     {
@@ -17,7 +17,9 @@ internal static partial class SerializerIssueRegression
             using LuminPack.Option;
             using LuminPack.Utility;
             [LuminPackable] public sealed class FlatTraversalChild { public int Number; public string Text; }
-            [LuminPackable] public sealed class CompoundTraversalChild { public List<string> Items; }
+            // The fixed run and text exceed both inline budgets. The list delegates to a separate formatter.
+            [LuminPackable] public sealed class CompoundTraversalChild { public int A, B, C; public string Text; }
+            [LuminPackable] public sealed class ListTraversalChild { public List<string> Items; }
             [LuminPackable] public sealed class DenseTraversalBody
             {
                 public int Number;
@@ -177,6 +179,7 @@ internal static partial class SerializerIssueRegression
             {
                 public FlatTraversalChild Flat;
                 public CompoundTraversalChild Compound;
+                public ListTraversalChild ListChild;
             }
             public static class Entry
             {
@@ -184,8 +187,13 @@ internal static partial class SerializerIssueRegression
                 {
                     List<TraversalParent> source = new()
                     {
-                        new() { Flat = new() { Number = 17, Text = "text" }, Compound = new() { Items = new() { "two", "five" } } },
-                        new() { Flat = null, Compound = null },
+                        new()
+                        {
+                            Flat = new() { Number = 17, Text = "text" },
+                            Compound = new() { A = 1, B = 2, C = 3, Text = "wide" },
+                            ListChild = new() { Items = new() { "two", "five" } }
+                        },
+                        new() { Flat = null, Compound = null, ListChild = null },
                     };
                     byte[] bytes = LuminPackSerializer.Serialize(source);
                     var scalar = new ScalarPrefix { Id = 0x1234, Items = source };
@@ -200,7 +208,8 @@ internal static partial class SerializerIssueRegression
                     for (int i = 0; i < 2; ++i)
                     {
                         if (LuminPackSerializer.Deserialize(bytes, ref copy) != bytes.Length ||
-                            copy is not [{ Flat: { Number: 17, Text: "text" }, Compound.Items: ["two", "five"] }, { Flat: null, Compound: null }])
+                            copy is not [{ Flat: { Number: 17, Text: "text" }, Compound: { A: 1, B: 2, C: 3, Text: "wide" },
+                                ListChild.Items: ["two", "five"] }, { Flat: null, Compound: null, ListChild: null }])
                             throw new Exception("Compound collection traversal lost framing or reused member storage.");
                     }
                     var set = new HashSet<int> { 3, 9 };
@@ -338,25 +347,32 @@ internal static partial class SerializerIssueRegression
         static void Inspect(GeneratorDriverRunResult result)
         {
             var owners = result.GeneratedTrees.SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<StructDeclarationSyntax>()).ToArray();
+            MethodDeclarationSyntax Operation(string formatter, string direction) =>
+                owners.Where(owner => owner.Identifier.ValueText == formatter).SelectMany(owner => owner.Members)
+                    .OfType<MethodDeclarationSyntax>().Single(method => method.Identifier.ValueText == direction && method.Body != null);
+
             foreach (var expected in new[] { ("ScalarPrefixFormatter", true), ("FieldRunPrefixFormatter", false) })
             {
-                var body = owners.Where(owner => owner.Identifier.ValueText == expected.Item1).SelectMany(owner => owner.Members)
-                    .OfType<MethodDeclarationSyntax>().Single(method => method.Identifier.ValueText == "Write" && method.Body != null);
+                var body = Operation(expected.Item1, "Write");
                 if (body.ToString().Contains("writer.WriteObjectHeader(", StringComparison.Ordinal) != expected.Item2)
                     throw new InvalidOperationException("Unexpected scalar header write for " + expected.Item1 + Environment.NewLine + body);
             }
-            var parent = owners.Single(owner => owner.Identifier.ValueText == "TraversalParentFormatter" &&
-                owner.Members.OfType<MethodDeclarationSyntax>().Any(method => method.Identifier.ValueText == "Write" && method.Body != null));
             foreach (string direction in new[] { "Write", "Read" })
             {
-                var operation = parent.Members.OfType<MethodDeclarationSyntax>()
-                    .Single(method => method.Identifier.ValueText == direction && method.Body != null);
+                var operation = Operation("TraversalParentFormatter", direction);
                 var helpers = operation.DescendantNodes().OfType<LocalFunctionStatementSyntax>()
                     .Where(method => method.Identifier.ValueText.StartsWith(direction + "Nested", StringComparison.Ordinal)).ToArray();
                 if (helpers.Length != 1 || !helpers[0].ToString().Contains("global::CompoundTraversalChild", StringComparison.Ordinal) ||
                     !helpers[0].AttributeLists.ToString().Contains("NoInlining", StringComparison.Ordinal))
                     throw new InvalidOperationException(direction + " outlined the wrong nested member: " +
                         string.Join(", ", helpers.Select(helper => helper.Identifier.ValueText + helper.ParameterList)) + Environment.NewLine + operation);
+
+                var child = Operation("ListTraversalChildFormatter", direction);
+                var list = Operation("ListOfStringFormatter", direction);
+                string call = direction == "Write" ? "ListOfStringWriter.Write" : "ListOfStringReader.Read";
+                if (!child.ToString().Contains(call + "<TLuminProfile>", StringComparison.Ordinal) ||
+                    !list.AttributeLists.ToString().Contains("NoInlining", StringComparison.Ordinal))
+                    throw new InvalidOperationException(direction + " lost the profiled list formatter boundary.");
             }
 
             var collection = owners.Single(owner =>
