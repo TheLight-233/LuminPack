@@ -47,6 +47,33 @@ LuminJsonElement saved = document.RootElement.GetPointer("/items/1").Clone();
 
 解析会校验单个完整的 JSON 值，包括分隔符、转义、UTF-8、UTF-16 代理对和数字的有限范围。默认最大嵌套深度为 1024，可以通过 `maxDepth` 指定。非正数关闭深度限制。处理外部数据时还应在解析前限制输入大小，详见[输入安全](security.cn.md)。
 
+## 读取类型不确定的标量
+
+`LuminJsonElement` 和 `LuminJsonNode` 都提供 `TryGetInt32`、`TryGetUInt32`、`TryGetInt64`、`TryGetUInt64`、`TryGetSingle`、`TryGetDouble`、`TryGetDecimal`、`TryGetBoolean` 和 `TryGetString`。每个方法都用对应类型的 `out` 参数返回结果。元素缺失、显式 `null`、类型不符或数值越界时，方法返回 `false`，结果为默认值。文档释放后再读取仍抛出 `ObjectDisposedException`。
+
+```csharp
+using LuminPack;
+
+using var doc = LuminJsonDocument.Parse("""{"id":18446744073709551615,"enabled":false}"""u8);
+var root = doc.RootElement;
+if (root.TryGetProperty("id"u8, out var id) && id.TryGetUInt64(out ulong key))
+    Console.WriteLine(key);
+if (root["enabled"].TryGetBoolean(out bool enabled))
+    Console.WriteLine(enabled);
+```
+
+JSON 的 `false` 和空字符串都能成功读取。`TryGetString(out string? value)` 会解码转义，遇到 JSON null 时返回 `false`，输出 `null`。此时 `GetString()` 仍返回 `null`。数值读取沿用对应 `Get` 方法的舍入和下溢规则。例如 `5e-324` 读成双精度是 `double.Epsilon`，读成单精度是零。
+
+需要区分整数和浮点的写法时使用 `NumberKind`。只关心能否读成目标类型时，直接调用对应的 `TryGet` 方法即可。
+
+| `LuminJsonNumberKind` | 解析后的值 |
+| --- | --- |
+| `Undefined` | 元素缺失或值不是数字 |
+| `Integer` | 整数写法，范围从 `-9223372036854775808` 到 `18446744073709551615`，包括 `-0`。`TryGetInt64` 和 `TryGetUInt64` 至少有一个成功。 |
+| `Floating` | 其他数字，包括 `1.0`、`1e2`、`-0.0` 和 `18446744073709551616`。两种整数读取均失败。 |
+
+`TryGetDouble` 接受两类数字，大整数可能会舍入。新建或替换的整数节点归为 `Integer`。`decimal` 按写出的 JSON 和相同的数值范围判断，所以 `1m` 属于 `Integer`，`1.00m` 属于 `Floating`。新建的 `float` 和 `double` 节点保留 `Floating` 分类，即使写出的是整数。例如 `LuminJsonValue.Create(1.0d)` 写出 `1`，允许 `TryGetInt64` 成功读取。它的 `ToElement()` 快照和 `DeepClone()` 副本按生成的文本归为 `Integer`。
+
 ## 避免临时字符串
 
 - UTF-8 输入优先用 `GetProperty("id"u8)`，UTF-16 输入优先用 `GetProperty("id")`。两者都接受 Span。`NameEquals` 和 `ValueEquals` 比较解码后的文本。
@@ -69,6 +96,8 @@ tree.AsObject().Remove("note");
 string json = tree.ToJsonString();
 LuminJsonElement snapshot = tree.ToElement();
 ```
+
+需要元素原文时用 `element.GetRawText()`，字符串会保留引号和转义。需要可变树当前的 JSON 文本时用 `node.ToJsonString()`。两者都可以用 `WriteTo(IBufferWriter<byte>)` 直接写入 UTF-8 目标。输出前要先检查元素是否存在，`Undefined` 没有对应的 JSON 文本。
 
 解析后的树只在访问时创建子节点。替换已有值时可以直接复制未修改的片段，保留数字原文、转义和空白。插入和删除会重新生成受影响容器的标点，未修改的子树仍然保留原文。
 

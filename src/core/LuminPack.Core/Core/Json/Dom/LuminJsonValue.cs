@@ -189,6 +189,77 @@ public sealed class LuminJsonValue : LuminJsonNode
         _ => ReadCanonical<decimal>()
     };
 
+    /// <summary>Preserves a constructed binary floating-point type and the exact spelling of original values.</summary>
+    internal LuminJsonNumberKind NumericKind => _format switch
+    {
+        Representation.Original => Source.NumberKind,
+        Representation.Signed or Representation.Unsigned => LuminJsonNumberKind.Integer,
+        Representation.Single or Representation.Double => LuminJsonNumberKind.Floating,
+        Representation.Decimal => DecimalKind(),
+        _ => LuminJsonNumberKind.Undefined
+    };
+
+    /// <summary>Classifies a decimal with the same scale and sign as the JSON writer.</summary>
+    /// <returns>The numeric category of its canonical spelling.</returns>
+    private LuminJsonNumberKind DecimalKind()
+    {
+        Span<byte> buffer = stackalloc byte[128];
+        var writer = new LuminPackJsonWriter(ref buffer, null!);
+        writer.Write<LuminPackUtf8LengthOptions>(_decimal);
+        return LuminJsonElement.Classify<byte>(writer.GetSpan());
+    }
+
+    /// <summary>Reads the current scalar without boxing, including the original source of a lazy node.</summary>
+    /// <typeparam name="T">The requested numeric type.</typeparam>
+    /// <param name="value">The converted result, or zero on failure.</param>
+    /// <returns>Whether the corresponding numeric getter accepts this scalar.</returns>
+    internal bool TryReadNumber<T>(out T value) where T : struct
+    {
+        if (_format == Representation.Original)
+            return Source.TryGetNumber(out value);
+        value = default;
+        if (_format is Representation.Signed or Representation.Unsigned)
+        {
+            if (typeof(T) == typeof(double))
+                Unsafe.As<T, double>(ref value) = ReadDouble();
+            else if (typeof(T) == typeof(float))
+                Unsafe.As<T, float>(ref value) = ReadSingle();
+            else if (typeof(T) == typeof(decimal))
+                Unsafe.As<T, decimal>(ref value) = ReadDecimal();
+            else
+            {
+                bool negative = _format == Representation.Signed && _bits < 0;
+                ulong magnitude = unchecked((ulong)(negative ? -_bits : _bits));
+                return LuminPackJsonReader.TryDocumentInteger(negative, magnitude, out value);
+            }
+        }
+        else if (_format == Representation.Single && typeof(T) == typeof(float))
+            Unsafe.As<T, float>(ref value) = BitConverter.Int32BitsToSingle((int)_bits);
+        else if (_format == Representation.Double && typeof(T) == typeof(double))
+            Unsafe.As<T, double>(ref value) = BitConverter.Int64BitsToDouble(_bits);
+        else if (_format == Representation.Decimal && typeof(T) == typeof(decimal))
+            Unsafe.As<T, decimal>(ref value) = _decimal;
+        else if (ValueKind == LuminJsonValueKind.Number)
+            return TryReadCanonical(out value);
+        else
+            return false;
+        return true;
+    }
+
+    /// <summary>Projects another numeric representation through the writer's canonical token.</summary>
+    /// <typeparam name="T">The target numeric type.</typeparam>
+    /// <param name="value">The result, or zero on failure.</param>
+    /// <returns>Whether the canonical token is accepted.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryReadCanonical<T>(out T value) where T : struct
+    {
+        Span<byte> buffer = stackalloc byte[128];
+        var writer = new LuminPackJsonWriter(ref buffer, null!);
+        WriteScalar<LuminPackUtf8LengthOptions>(ref writer);
+        ReadOnlySpan<byte> token = writer.GetSpan();
+        return LuminPackJsonReader.TryDocumentNumber(token, out value);
+    }
+
     /// <summary>Converts an edited number through its exact JSON spelling without allocating a snapshot.</summary>
     /// <typeparam name="T">The requested scalar type.</typeparam>
     /// <returns>The value produced by the regular typed reader.</returns>

@@ -50,6 +50,10 @@ Use `LuminJsonDocument.Parse` for a disposable, read-only document over a string
 
 Use `element.GetProperty("name"u8)`, `TryGetProperty`, array indexers, `EnumerateObject`, `EnumerateArray` or `GetPointer("/rows/0")`. Lookup selects the last duplicate. Inspect `ValueKind` to distinguish a missing property from JSON null. Compare strings with `ValueEquals`. Borrow plain strings with `TryGetStringUtf8` or `TryGetStringUtf16`, decode into caller storage with `CopyString`, and get original spelling with `GetRawUtf8` or `GetRawUtf16` in the input encoding.
 
+Elements and nodes expose `TryGetInt32`, `TryGetUInt32`, `TryGetInt64`, `TryGetUInt64`, `TryGetSingle`, `TryGetDouble`, `TryGetDecimal`, `TryGetBoolean` and `TryGetString` with a typed `out` result. Mismatches, overflow, missing elements and JSON null return false and the default result. Disposal still throws. A decoded empty string succeeds. Use `GetRawText()` for the element's original JSON and `ToJsonString()` for a node's current JSON.
+
+`NumberKind` is `LuminJsonNumberKind.Undefined` for nonnumbers. Parsed integers in the combined Int64/UInt64 range are `Integer`, including `-0`. Fractions, exponents and larger integers are `Floating`. Use the signed or unsigned Try method to check a specific range. Decimal nodes follow their serialized spelling. Newly assigned Single and Double nodes remain `Floating` even when an integer read succeeds. Snapshots follow the emitted JSON.
+
 `LuminJsonNode.Parse` and `element.ToNode()` create editable trees. Use `AsObject()` or `AsArray()` for structural edits. A null assignment stores JSON null. Use `Remove` or `RemoveAt` to delete. Each node can have one parent. Use `DeepClone()` for a separate tree and `ToElement()` for a read-only snapshot. Either representation supports `WriteTo(IBufferWriter<byte>)` for UTF-8 and `WriteTo<TOptions>(ref writer)` inside a document.
 
 Next generates `element.Deserialize<T>()` and `element.Deserialize<T, TOptions>()` for subtree reads. A DOM field emits an embedded JSON value. Binary calls that reach a DOM formatter throw `NotSupportedException`. See [JSON DOM](../../../docs/json-dom.md).

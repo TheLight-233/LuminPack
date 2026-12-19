@@ -268,66 +268,42 @@ public readonly partial struct LuminJsonElement
         if ((uint)(row.Size - 1) < 10 && !row.Container)
         {
             int value = doc.Utf8
-                ? SmallInteger(doc.Bytes.Slice(row.Offset, row.Size))
-                : SmallInteger(doc.Text.Slice(row.Offset, row.Size));
+                ? LuminPackJsonReader.DocumentSmallInteger(doc.Bytes.Slice(row.Offset, row.Size))
+                : LuminPackJsonReader.DocumentSmallInteger(doc.Text.Slice(row.Offset, row.Size));
             if (value != int.MinValue)
                 return value;
         }
         return Number<int>();
     }
 
-    /// <summary>Accumulates at most nine decimal digits, reserving the minimum integer as a fallback signal.</summary>
-    /// <typeparam name="T">The document code unit.</typeparam>
-    /// <param name="token">A complete, nonempty token of at most ten units.</param>
-    /// <returns>The signed integer or a request for the full numeric reader.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int SmallInteger<T>(ReadOnlySpan<T> token) where T : unmanaged
-    {
-        ref T source = ref MemoryMarshal.GetReference(token);
-        int head = LuminJsonDocument.Unit(ref source, 0);
-        bool negative = head == '-';
-        int i = negative ? 1 : 0;
-        if ((uint)(token.Length - i - 1) >= 9)
-            return int.MinValue;
-        int result = 0;
-        for (; i < token.Length; i++)
-        {
-            uint digit = (uint)(LuminJsonDocument.Unit(ref source, i) - '0');
-            if (digit > 9)
-                return int.MinValue;
-            result = result * 10 + (int)digit;
-        }
-        return negative ? -result : result;
-    }
-
     /// <summary>Reads an exact unsigned 32-bit integer.</summary>
     /// <returns>The integer value.</returns>
-    public uint GetUInt32() => Number<uint>();
+    public uint GetUInt32() => TryGetUInt32(out var value) ? value : Number<uint>();
 
     /// <summary>Reads an exact signed 64-bit integer.</summary>
     /// <returns>The integer value.</returns>
-    public long GetInt64() => Number<long>();
+    public long GetInt64() => TryGetInt64(out var value) ? value : Number<long>();
 
     /// <summary>Reads an exact unsigned 64-bit integer.</summary>
     /// <returns>The integer value.</returns>
-    public ulong GetUInt64() => Number<ulong>();
+    public ulong GetUInt64() => TryGetUInt64(out var value) ? value : Number<ulong>();
 
     /// <summary>Reads a finite single-precision number.</summary>
     /// <returns>The rounded number.</returns>
-    public float GetSingle() => Number<float>();
+    public float GetSingle() => TryGetSingle(out var value) ? value : Number<float>();
 
     /// <summary>Reads a finite double-precision number.</summary>
     /// <returns>The rounded number.</returns>
-    public double GetDouble() => Number<double>();
+    public double GetDouble() => TryGetDouble(out var value) ? value : Number<double>();
 
     /// <summary>Reads the original decimal token without passing through double precision.</summary>
     /// <returns>The decimal value.</returns>
-    public decimal GetDecimal() => Number<decimal>();
+    public decimal GetDecimal() => TryGetDecimal(out var value) ? value : Number<decimal>();
 
     /// <summary>Decodes a number through the same bounded scalar kernel as a generated model.</summary>
     /// <typeparam name="T">The target numeric type.</typeparam>
     /// <returns>The decoded value.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private T Number<T>() where T : struct
     {
         var doc = Document;

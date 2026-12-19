@@ -47,6 +47,33 @@ A read-only document supports simultaneous readers. Finish all reads before call
 
 Parsing validates a single complete value, including separators, escapes, UTF-8, UTF-16 surrogate pairs and finite number range. The default maximum nesting depth is 1024. Pass `maxDepth` to choose a bound. A nonpositive value disables the depth bound. Enforce a suitable input size limit before parsing external data. See [input safety](security.md).
 
+## Read scalars with uncertain types
+
+Both `LuminJsonElement` and `LuminJsonNode` provide `TryGetInt32`, `TryGetUInt32`, `TryGetInt64`, `TryGetUInt64`, `TryGetSingle`, `TryGetDouble`, `TryGetDecimal`, `TryGetBoolean` and `TryGetString`. Each takes an `out` parameter of the corresponding type. A missing element, JSON null, a different kind or an out-of-range number returns `false` and the default value. Access after document disposal still throws `ObjectDisposedException`.
+
+```csharp
+using LuminPack;
+
+using var doc = LuminJsonDocument.Parse("""{"id":18446744073709551615,"enabled":false}"""u8);
+var root = doc.RootElement;
+if (root.TryGetProperty("id"u8, out var id) && id.TryGetUInt64(out ulong key))
+    Console.WriteLine(key);
+if (root["enabled"].TryGetBoolean(out bool enabled))
+    Console.WriteLine(enabled);
+```
+
+A JSON `false` or an empty string is a successful read. `TryGetString(out string? value)` decodes escapes and returns `false` with `null` for JSON null. `GetString()` still returns `null` in that case. Numeric reads follow the corresponding `Get` method, including rounding and underflow. For example, `5e-324` reads as `double.Epsilon` or as zero in single precision.
+
+Use `NumberKind` when the distinction between integer and floating syntax matters. When only the target range matters, call the desired `TryGet` method directly.
+
+| `LuminJsonNumberKind` | Parsed value |
+| --- | --- |
+| `Undefined` | Missing or nonnumeric |
+| `Integer` | Integer syntax from `-9223372036854775808` through `18446744073709551615`, including `-0`. At least one of `TryGetInt64` and `TryGetUInt64` succeeds. |
+| `Floating` | Other numbers, including `1.0`, `1e2`, `-0.0` and `18446744073709551616`. Neither integer read succeeds. |
+
+`TryGetDouble` accepts both numeric categories and can round large integers. New or replaced integer nodes are `Integer`. A `decimal` follows its JSON spelling and the same range limits, so `1m` is `Integer` and `1.00m` is `Floating`. New `float` and `double` nodes retain `Floating` even when they write an integer token. For example, `LuminJsonValue.Create(1.0d)` writes `1` and permits `TryGetInt64`. Its `ToElement()` snapshot and `DeepClone()` classify the resulting token as `Integer`.
+
 ## Avoid intermediate strings
 
 - Prefer `GetProperty("id"u8)` on UTF-8 input and `GetProperty("id")` on UTF-16 input. Both accept spans. `NameEquals` and `ValueEquals` compare decoded content.
@@ -69,6 +96,8 @@ tree.AsObject().Remove("note");
 string json = tree.ToJsonString();
 LuminJsonElement snapshot = tree.ToElement();
 ```
+
+Use `element.GetRawText()` for the original JSON spelling of a defined element, including a string's quotes and escapes. Use `node.ToJsonString()` for the tree's current JSON. To send either form directly to a UTF-8 destination, use `WriteTo(IBufferWriter<byte>)`. Check for a missing element first. An undefined element has no JSON spelling.
 
 Parsed trees create child nodes on demand. Replacements can copy unchanged ranges directly, preserving the original number spelling, escapes and spacing. Insertions and removals rebuild the affected container's punctuation. Untouched subtrees retain their original text.
 

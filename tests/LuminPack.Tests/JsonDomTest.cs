@@ -409,6 +409,248 @@ public sealed class JsonDomTest
         Assert.Equal(0, allocated);
     }
 
+    /// <summary>Checks both source encodings at each signed, unsigned and floating-point boundary.</summary>
+    /// <param name="utf8">Selects byte input when true.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TryReadNumbers(bool utf8)
+    {
+        foreach (string text in new[]
+        {
+            "1", "-0", "9999", "-1234", "123456789", "12.0", "1e+2",
+            "-2147483648", "2147483647", "2147483648", "4294967295", "4294967296",
+            "-9223372036854775808", "9223372036854775807", "9223372036854775808", "18446744073709551615",
+            "9007199254740993", "-9223372036854775809", "18446744073709551616", "123456789012345678901",
+            "1.0", "1e2", "-0.0", "0.1", "1.25", "-65.613616999999977", "1.2345678901234567890123456789",
+            "79228162514264337593543950335", "79228162514264337593543950336", "1e-400", "5e-324",
+            "3.4028235e38", "1e39", "1.7976931348623157e308"
+        })
+        {
+            using var doc = Parse(text, utf8);
+            var item = doc.RootElement;
+            var node = item.ToNode();
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            bool signed = long.TryParse(text, System.Globalization.NumberStyles.Integer, culture, out long i64);
+            bool unsigned = ulong.TryParse(text, System.Globalization.NumberStyles.Integer, culture, out ulong u64);
+            var kind = signed || unsigned ? LuminJsonNumberKind.Integer : LuminJsonNumberKind.Floating;
+            Assert.Equal(kind, item.NumberKind);
+            Assert.Equal(kind, node.NumberKind);
+            Assert.Equal(int.TryParse(text, System.Globalization.NumberStyles.Integer, culture, out int i32), item.TryGetInt32(out int a));
+            Assert.Equal(i32, a);
+            Assert.Equal(uint.TryParse(text, System.Globalization.NumberStyles.Integer, culture, out uint u32), item.TryGetUInt32(out uint b));
+            Assert.Equal(u32, b);
+            Assert.Equal(signed, item.TryGetInt64(out long c));
+            Assert.Equal(i64, c);
+            Assert.Equal(unsigned, item.TryGetUInt64(out ulong d));
+            Assert.Equal(u64, d);
+            Assert.Equal(signed, node.TryGetInt64(out c));
+            Assert.Equal(i64, c);
+            Assert.Equal(unsigned, node.TryGetUInt64(out d));
+            Assert.Equal(u64, d);
+            Assert.True(item.TryGetDouble(out double wide));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(double.Parse(text, culture)), BitConverter.DoubleToInt64Bits(wide));
+            Assert.Equal(wide, item.GetDouble());
+            Assert.True(node.TryGetDouble(out var nodeDouble));
+            Assert.Equal(wide, nodeDouble);
+            float expected = float.Parse(text, culture);
+            Assert.Equal(float.IsFinite(expected), item.TryGetSingle(out float narrow));
+            Assert.Equal(BitConverter.SingleToInt32Bits(float.IsFinite(expected) ? expected : 0), BitConverter.SingleToInt32Bits(narrow));
+            if (float.IsFinite(expected))
+                Assert.Equal(narrow, item.GetSingle());
+            Assert.Equal(decimal.TryParse(text, System.Globalization.NumberStyles.Float, culture, out decimal number),
+                item.TryGetDecimal(out decimal exact));
+            Assert.Equal(decimal.GetBits(number), decimal.GetBits(exact));
+            if (exact != 0)
+                Assert.Equal(exact, item.GetDecimal());
+            Assert.False(item.TryGetString(out var str));
+            Assert.Null(str);
+            Assert.False(item.TryGetBoolean(out bool flag));
+            Assert.False(flag);
+        }
+
+        foreach (int width in new[] { 511, 512, 513, 4096 })
+        {
+            using var doc = Parse("0.1" + new string('0', width - 4) + "1", utf8);
+            var item = doc.RootElement;
+            Assert.Equal(LuminJsonNumberKind.Floating, item.NumberKind);
+            Assert.True(item.TryGetDouble(out double wide));
+            Assert.Equal(0.1, wide);
+            Assert.True(item.TryGetSingle(out float narrow));
+            Assert.Equal(0.1f, narrow);
+            Assert.True(item.TryGetDecimal(out decimal exact));
+            Assert.Equal(0.1m, exact);
+            Assert.False(item.TryGetInt64(out long integer));
+            Assert.Equal(0, integer);
+        }
+        foreach (string text in new[] { "+", "+1", "NaN", "Infinity", "-Infinity", "1e309" })
+            Assert.Throws<FormatException>(() => Parse(text, utf8));
+    }
+
+    /// <summary>Distinguishes a missing value, explicit null and successful default-valued reads.</summary>
+    /// <param name="utf8">Selects byte input when true.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TryReadNonNumbers(bool utf8)
+    {
+        using var doc = Parse("""[null,{},[],"","a\u00e9\u4E2D\ud83d\ude00\t",false,true,"42","NaN"]""", utf8);
+        var root = doc.RootElement;
+        for (int i = -1; i < root.GetArrayLength(); i++)
+        {
+            var item = i < 0 ? default : root[i];
+            Assert.Equal(LuminJsonNumberKind.Undefined, item.NumberKind);
+            Assert.False(item.TryGetInt32(out int a));
+            Assert.False(item.TryGetUInt32(out uint b));
+            Assert.False(item.TryGetInt64(out long c));
+            Assert.False(item.TryGetUInt64(out ulong d));
+            Assert.False(item.TryGetSingle(out float e));
+            Assert.False(item.TryGetDouble(out double f));
+            Assert.False(item.TryGetDecimal(out decimal g));
+            Assert.Equal((0, 0U, 0L, 0UL, 0f, 0d, 0m), (a, b, c, d, e, f, g));
+            bool str = item.ValueKind == LuminJsonValueKind.String;
+            Assert.Equal(str, item.TryGetString(out var text));
+            Assert.Equal(str ? item.GetString() : null, text);
+            Assert.Equal(i is 5 or 6, item.TryGetBoolean(out bool flag));
+            Assert.Equal(i == 6, flag);
+            if (i < 0)
+                continue;
+            var node = item.ToNode();
+            Assert.Equal(item.NumberKind, node.NumberKind);
+            Assert.False(node.TryGetDouble(out f));
+            Assert.Equal(0, f);
+            Assert.Equal(str, node.TryGetString(out var decoded));
+            Assert.Equal(text, decoded);
+            Assert.Equal(i is 5 or 6, node.TryGetBoolean(out bool boolean));
+            Assert.Equal(flag, boolean);
+        }
+        Assert.Null(root[0].GetString());
+        Assert.True(root[4].ValueEquals("a\u00e9\u4e2d\U0001f600\t"));
+        Assert.True(root[4].ValueEquals("a\u00e9\u4e2d\U0001f600\t"u8));
+        Assert.False(root[4].ValueEquals("a\u00e9\u4e2d"));
+        Assert.False(root[4].ValueEquals("a\u00e9\u4e2d\U0001f601\t"u8));
+        Assert.False(root[4].ValueEquals("a\u00e9\u4e2d\U0001f600\t!"));
+    }
+
+    /// <summary>Ensures Try reads report invalid ownership even when the requested kind differs.</summary>
+    [Fact]
+    public void TryReadsRequireLiveStorage()
+    {
+        var doc = LuminJsonDocument.Parse("42"u8);
+        var item = doc.RootElement;
+        doc.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => item.NumberKind);
+        Assert.Throws<ObjectDisposedException>(() => item.TryGetInt32(out _));
+        Assert.Throws<ObjectDisposedException>(() => item.TryGetUInt32(out _));
+        Assert.Throws<ObjectDisposedException>(() => item.TryGetInt64(out _));
+        Assert.Throws<ObjectDisposedException>(() => item.TryGetUInt64(out _));
+        Assert.Throws<ObjectDisposedException>(() => item.TryGetSingle(out _));
+        Assert.Throws<ObjectDisposedException>(() => item.TryGetDouble(out _));
+        Assert.Throws<ObjectDisposedException>(() => item.TryGetDecimal(out _));
+        Assert.Throws<ObjectDisposedException>(() => item.TryGetString(out _));
+        Assert.Throws<ObjectDisposedException>(() => item.TryGetBoolean(out _));
+    }
+
+    /// <summary>Checks the source token, explicit numeric representations and snapshots after edits.</summary>
+    [Fact]
+    public void TryReadEditedNodes()
+    {
+        var tree = LuminJsonNode.Parse("""{"items":[1e2,42],"duplicate":1,"duplicate":null}""").AsObject();
+        Assert.False(tree["duplicate"].TryGetString(out var absent));
+        Assert.Null(absent);
+        Assert.True(tree.Remove("duplicate"));
+        Assert.True(tree["duplicate"].TryGetInt32(out int one));
+        Assert.Equal(1, one);
+        var items = tree["items"].AsArray();
+        Assert.Equal(LuminJsonNumberKind.Floating, items[0].NumberKind);
+        Assert.False(items[0].TryGetInt64(out _));
+        Assert.True(items[1].TryGetUInt32(out uint u32));
+        Assert.Equal(42U, u32);
+        items[0] = LuminJsonValue.Create(ulong.MaxValue);
+        Assert.Equal(LuminJsonNumberKind.Integer, items[0].NumberKind);
+        Assert.False(items[0].TryGetInt64(out long signed));
+        Assert.Equal(0, signed);
+        Assert.True(items[0].TryGetUInt64(out ulong unsigned));
+        Assert.Equal(ulong.MaxValue, unsigned);
+        items.RemoveAt(0);
+        Assert.True(items[0].TryGetInt32(out int current));
+        Assert.Equal(42, current);
+        var child = new LuminJsonObject { ["values"] = new LuminJsonArray() };
+        var values = child["values"].AsArray();
+        values.Add(LuminJsonValue.Create(false));
+        values.Add(LuminJsonValue.Create(""));
+        Assert.True(values[0].TryGetBoolean(out bool flag));
+        Assert.False(flag);
+        Assert.True(values[1].TryGetString(out var empty));
+        Assert.Equal("", empty);
+        Assert.False(child.TryGetBoolean(out _));
+        Assert.False(values.TryGetInt32(out _));
+        foreach (var integer in new[] { LuminJsonValue.Create(int.MinValue), LuminJsonValue.Create(long.MinValue),
+            LuminJsonValue.Create(uint.MaxValue), LuminJsonValue.Create(ulong.MaxValue), LuminJsonValue.Create(1m) })
+        {
+            Assert.Equal(LuminJsonNumberKind.Integer, integer.NumberKind);
+            Assert.True(integer.TryGetInt64(out _) || integer.TryGetUInt64(out _));
+            Assert.True(integer.TryGetDouble(out double number));
+            Assert.Equal(integer.GetDouble(), number);
+        }
+        foreach (var real in new[] { LuminJsonValue.Create(1.0f), LuminJsonValue.Create(1.0d), LuminJsonValue.Create(-0.0d) })
+        {
+            items[0] = real;
+            Assert.Equal(LuminJsonNumberKind.Floating, items[0].NumberKind);
+            Assert.True(real.TryGetInt64(out signed));
+            Assert.Equal(real.GetInt64(), signed);
+            Assert.True(real.TryGetSingle(out float single));
+            Assert.Equal(real.GetSingle(), single);
+            Assert.Equal(LuminJsonNumberKind.Integer, real.ToElement().NumberKind);
+            Assert.Equal(LuminJsonNumberKind.Integer, real.DeepClone().NumberKind);
+        }
+        foreach (decimal number in new[] { 1.0m, 1.00m, 18446744073709551616m, decimal.MinValue })
+        {
+            var real = LuminJsonValue.Create(number);
+            Assert.Equal(LuminJsonNumberKind.Floating, real.NumberKind);
+            Assert.Equal(real.NumberKind, real.ToElement().NumberKind);
+            Assert.False(real.TryGetInt64(out _));
+            Assert.False(real.TryGetUInt64(out _));
+            Assert.True(real.TryGetDecimal(out decimal result));
+            Assert.Equal(decimal.GetBits(number), decimal.GetBits(result));
+        }
+        var fraction = LuminJsonValue.Create(0.1f);
+        Assert.True(fraction.TryGetDouble(out double wide));
+        Assert.Equal(fraction.GetDouble(), wide);
+        Assert.True(fraction.TryGetDecimal(out decimal exact));
+        Assert.Equal(fraction.GetDecimal(), exact);
+    }
+
+    /// <summary>Measures mismatched types, numeric overflows and canonical edited values after warmup.</summary>
+    /// <param name="utf8">Selects byte input when true.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FailedTryReadsDoNotAllocate(bool utf8)
+    {
+        using var doc = Parse("""[null,1.0,-1,18446744073709551616,1e39,"123"]""", utf8);
+        var root = doc.RootElement;
+        var missing = default(LuminJsonElement);
+        var edited = LuminJsonValue.Create(double.MaxValue);
+        var original = root[4].ToNode();
+        var scaled = LuminJsonValue.Create(1.00m);
+        bool Check() => !missing.TryGetString(out _) && !root[0].TryGetDecimal(out _) &&
+            !root[1].TryGetInt32(out _) && !root[2].TryGetUInt32(out _) && !root[3].TryGetUInt64(out _) &&
+            !root[4].TryGetSingle(out _) && !root[5].TryGetDouble(out _) && !root[5].TryGetBoolean(out _) &&
+            !original.TryGetDecimal(out _) && !edited.TryGetSingle(out _) && !edited.TryGetDecimal(out _) &&
+            !scaled.TryGetInt64(out _) && scaled.NumberKind == LuminJsonNumberKind.Floating &&
+            root[3].NumberKind == LuminJsonNumberKind.Floating;
+        bool result = true;
+        for (int i = 0; i < 128; i++)
+            result &= Check();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 512; i++)
+            result &= Check();
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(result);
+        Assert.Equal(0, allocated);
+    }
+
     private sealed class Segment : ReadOnlySequenceSegment<byte>
     {
         /// <summary>Appends a possibly empty segment.</summary>
