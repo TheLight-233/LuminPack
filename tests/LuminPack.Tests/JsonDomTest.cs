@@ -695,6 +695,114 @@ public sealed class JsonDomTest
         Assert.Throws<ObjectDisposedException>(() => next.MoveNext());
     }
 
+    /// <summary>Verifies all scalar kinds and the context around each slot on a reused short layout.</summary>
+    [Fact]
+    public void SequentialLayoutsValidateValuesBoundariesAndDepth()
+    {
+        using var parser = new LuminJsonParser();
+        byte[] Message(string number, string text, string value) =>
+            Encoding.UTF8.GetBytes("{\"id\":" + number + ",\"nested\":[{\"text\":" + text + "}],\"last\":" + value + "}");
+        byte[] first = Message("1234", "\"\\u0041\"", "true");
+        var result = parser.ParseBorrowed(first, 3);
+        Assert.Equal(1234, result.GetProperty("id"u8).GetInt32());
+        Array.Fill(first, (byte)0xff);
+        var next = parser.ParseBorrowed(Message("-1.5", "\"\\u2603\"", "null"), 3);
+        Assert.Equal(-1.5, next.GetProperty("id"u8).GetDouble());
+        Assert.True(next["nested"][0]["text"].ValueEquals("☃"u8));
+        Assert.Equal(LuminJsonValueKind.Null, next["last"].ValueKind);
+        var changed = parser.ParseBorrowed(Message("true", "\"123456\"", "1e-2"), 3);
+        Assert.True(changed["id"].GetBoolean());
+        Assert.Equal("123456", changed["nested"][0]["text"].GetString());
+        Assert.Equal(0.01, changed["last"].GetDouble());
+        Assert.Throws<FormatException>(() => parser.ParseBorrowed(Message("true", "\"123456\"", "1e-2"), 2));
+        foreach (byte[] invalid in new[]
+        {
+            Message("0123", "\"\\u0041\"", "null"), Message("1.2e", "\"\\u0041\"", "true"),
+            Message("1234", "\"\\uDFFF\"", "true"), Message("1234", "\"\\u001X\"", "true"),
+            Message("1234", "\"\\u0041\"", "true").Select(b => b == ':' ? (byte)';' : b).ToArray(),
+            Message("1234", "\"\\u0041\"", "nulL")
+        })
+        {
+            var valid = parser.ParseBorrowed(Message("1234", "\"\\u0041\"", "true"));
+            Assert.Throws<FormatException>(() => parser.ParseBorrowed(invalid));
+            Assert.Throws<ObjectDisposedException>(() => valid.GetPropertyCount());
+        }
+        var shifted = parser.ParseBorrowed(Message("1", "\"long text\"", "false"));
+        Assert.Equal("long text", shifted["nested"][0]["text"].GetString());
+        Assert.False(shifted["last"].GetBoolean());
+    }
+
+    /// <summary>Exercises variable names, escaped keys and duplicate lookup across parser generations.</summary>
+    [Fact]
+    public void SequentialLayoutsRecheckNamesAndLastOccurrences()
+    {
+        using var parser = new LuminJsonParser();
+        for (int i = 0; i < 32; i++)
+        {
+            string second = i % 2 == 0 ? "other" : "value";
+            byte[] input = Encoding.UTF8.GetBytes("{\"value\":100,\"" + second + "\":200}");
+            var root = parser.ParseBorrowed(input);
+            Assert.Equal(i % 2 == 0 ? 100 : 200, root.GetProperty("value"u8).GetInt32());
+            Assert.Equal(i % 2 == 0, root.TryGetProperty("other"u8, out _));
+        }
+        Assert.Throws<FormatException>(() => parser.ParseBorrowed("""{"value":100,1234567:200}"""u8.ToArray()));
+        for (int i = 0; i < 8; i++)
+        {
+            var key = i % 2 == 0 ? "\\u0061" : "\\u0062";
+            var root = parser.ParseBorrowed(Encoding.UTF8.GetBytes("{\"a\":1,\"" + key + "\" : 2}"));
+            Assert.Equal(i % 2 == 0 ? 2 : 1, root.GetProperty("a"u8).GetInt32());
+        }
+        for (int size = 3; size <= 258; size++)
+        {
+            var json = Encoding.UTF8.GetBytes("{\"tail\":" + new string(' ', Math.Max(0, size - 10)) + "1}");
+            parser.ParseBorrowed(json);
+            byte[] valid = json.ToArray();
+            valid[valid.Length - 2] = (byte)'2';
+            Assert.Equal(2, parser.ParseBorrowed(valid)["tail"].GetInt32());
+            json[json.Length - 1] = (byte)']';
+            Assert.Throws<FormatException>(() => parser.ParseBorrowed(json));
+        }
+    }
+
+    /// <summary>Prevents a custom byte source from returning or reusing an active parser's storage.</summary>
+    [Fact]
+    public void SequentialParserGuardsAgainstReentrantInput()
+    {
+        using var parser = new LuminJsonParser();
+        using var manager = new CallbackMemory("[]"u8.ToArray());
+        var old = parser.ParseBorrowed("[1]"u8.ToArray());
+        manager.OnAccess = parser.Dispose;
+        Assert.Throws<InvalidOperationException>(() => parser.ParseBorrowed(manager.Window));
+        Assert.Throws<ObjectDisposedException>(() => old.GetArrayLength());
+        manager.OnAccess = () => parser.ParseBorrowed("[2]"u8.ToArray());
+        Assert.Throws<InvalidOperationException>(() => parser.ParseBorrowed(manager.Window));
+        manager.OnAccess = null;
+        Assert.Equal(0, parser.ParseBorrowed(manager.Window).GetArrayLength());
+        Assert.Equal(3, parser.ParseBorrowed("[3]"u8.ToArray())[0].GetInt32());
+    }
+
+    private sealed class CallbackMemory(byte[] bytes) : MemoryManager<byte>
+    {
+        public Action? OnAccess { get; set; }
+        public ReadOnlyMemory<byte> Window => CreateMemory(bytes.Length);
+
+        /// <inheritdoc />
+        public override Span<byte> GetSpan()
+        {
+            OnAccess?.Invoke();
+            return bytes;
+        }
+
+        /// <inheritdoc />
+        public override MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
+
+        /// <inheritdoc />
+        public override void Unpin() { }
+
+        /// <inheritdoc />
+        protected override void Dispose(bool disposing) { }
+    }
+
     /// <summary>Ensures no view can dereference a later generation of a sequential parser.</summary>
     [Fact]
     public void ReusableParserInvalidatesViewsOnSuccessFailureAndDisposal()

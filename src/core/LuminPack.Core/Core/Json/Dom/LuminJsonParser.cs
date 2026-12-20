@@ -13,6 +13,7 @@ namespace LuminPack;
 public sealed class LuminJsonParser : IDisposable
 {
     private LuminJsonDocument? _document = LuminJsonDocument.CreateReusable();
+    private LuminJsonDocument.MessageLayout _layout;
 
     /// <summary>Indexes a caller-owned UTF-8 window, replacing the previous result.</summary>
     /// <param name="utf8Json">One complete document. Keep it alive and unchanged until the next call or disposal.</param>
@@ -24,18 +25,25 @@ public sealed class LuminJsonParser : IDisposable
         var document = _document;
         if (document is null)
             LuminPackExceptionHelper.ThrowJsonDocumentDisposed();
+        // A custom MemoryManager can call back during GetSpan.
+        if (_layout.Reading)
+            LuminPackExceptionHelper.ThrowInvalidOperationException("A JSON parse is already in progress.");
         // Rotate the owner before its generation can collide with an old view.
         if (document.Version == uint.MaxValue)
         {
+            _layout.Reset(true);
             document.Dispose();
             _document = document = LuminJsonDocument.CreateReusable();
         }
-        return document.Reload(utf8Json, maxDepth);
+        return document.Reload(utf8Json, maxDepth, ref _layout);
     }
 
     /// <summary>Invalidates the current result and returns all leases.</summary>
     public void Dispose()
     {
+        if (_layout.Reading)
+            LuminPackExceptionHelper.ThrowInvalidOperationException("A JSON parse is already in progress.");
+        _layout.Reset(true);
         _document?.Dispose();
         _document = null;
     }
@@ -64,14 +72,14 @@ public sealed partial class LuminJsonDocument
     /// <summary>Reuses this parser's row array and decoded byte storage for one complete input.</summary>
     /// <param name="input">The stable, borrowed UTF-8 window.</param>
     /// <param name="maxDepth">The current depth limit.</param>
+    /// <param name="layout">Structural information for the current stream.</param>
     /// <returns>The first validated row in the new generation.</returns>
-    internal LuminJsonElement Reload(ReadOnlyMemory<byte> input, int maxDepth)
+    internal LuminJsonElement Reload(ReadOnlyMemory<byte> input, int maxDepth, ref MessageLayout layout)
     {
         Version++;
         if (_firstTable is not null)
             ReleaseTables();
         _recent = 0;
-        _rootKey0 = _rootKey1 = _rootKey2 = 0;
         var decoded = new DecodedBuffer { Buffer = DecodedBytes };
         if (_decodedLength != 0)
             decoded.Buffer.AsSpan(0, _decodedLength).Clear();
@@ -81,22 +89,37 @@ public sealed partial class LuminJsonDocument
         {
             if ((uint)input.Length > Row.MaxLength)
                 LuminPackExceptionHelper.ThrowFormatException("JSON document exceeds the supported input length.");
+            layout.Reading = true;
             var span = input.Span;
-            ParseValueUtf8(span, ref rows, maxDepth, 0, ref decoded);
-            ref Row root = ref LuminPackMarshal.GetNotNullArrayReference(rows);
-            int end = root.Start + root.Length;
-            if (end < span.Length && HeadUtf8(ref MemoryMarshal.GetReference(span), span.Length, ref end) != -1)
-                InvalidJson(end, "Unexpected data after the top-level JSON value");
+            if (!layout.Read(span, rows, maxDepth, ref decoded))
+            {
+                _rootKey0 = _rootKey1 = _rootKey2 = 0;
+                if (decoded.Used != 0)
+                {
+                    decoded.Buffer.AsSpan(0, decoded.Used).Clear();
+                    decoded.Used = 0;
+                }
+                ParseValueUtf8(span, ref rows, maxDepth, 0, ref decoded);
+                ref Row root = ref LuminPackMarshal.GetNotNullArrayReference(rows);
+                int end = root.Start + root.Length;
+                if (end < span.Length && HeadUtf8(ref MemoryMarshal.GetReference(span), span.Length, ref end) != -1)
+                    InvalidJson(end, "Unexpected data after the top-level JSON value");
+                layout.Capture(span, rows, maxDepth);
+            }
+            else if (layout.VariableNames)
+                _rootKey0 = _rootKey1 = _rootKey2 = 0;
             _utf8 = input;
             complete = true;
             return new LuminJsonElement(this, 0);
         }
         finally
         {
+            layout.Reading = false;
             // Growth can replace the lease even if the new document is invalid.
             _rows = rows;
             if (!complete)
             {
+                layout.Reset(false);
                 _utf8 = default;
                 if (decoded.Buffer is not null)
                     decoded.Release(failed: true);
