@@ -98,6 +98,15 @@ internal static class CoreProjection
         AppendVerbatim(output, coreRoot, "Utility/Memory/LuminPackMarshal.HashSet.cs",
             "WriteDenseHashSetInt32", "ReadFourDenseHashSetInt32");
         output.AppendLine("}");
+        output.AppendLine("internal static unsafe class CoreTreePairs\n{");
+        AppendVerbatim(output, coreRoot, "Utility/Collections/Trees/LuminTreeStorage.PairKernels.cs",
+            "ValidPairFields", "TransferPaddedPairs", "TransferPairWords", "Pack", "Unpack", "CreateMask", "StoreLanes", "LoadLanes", "Shuffle");
+        output.AppendLine("}");
+        output.AppendLine("internal static unsafe class CoreInterleavedPairs\n{");
+        AppendVerbatim(output, coreRoot, "Utility/Collections/LuminFrozenConstruction.PairKernels.cs",
+            "TransferInterleaved", "TransferInterleavedWords", "SpreadPairFields", "GatherPairFields",
+            "ReadInterleavedPrefix", "WriteInterleavedAs", "WriteInterleaved");
+        output.AppendLine("}");
         if (!KernelProjection.Append(output, coreRoot))
             return false;
         AppendCrypto(output, coreRoot);

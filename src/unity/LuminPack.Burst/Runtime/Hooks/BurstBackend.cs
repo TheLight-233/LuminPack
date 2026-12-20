@@ -76,6 +76,10 @@ namespace LuminPack.Burst
 
         private static readonly BooleanFunction BooleanRoot = BurstKernels.CopyBooleans;
 
+        private static readonly InterleavedPairsFunction InterleavedPairsRoot = BurstKernels.InterleavedPairs;
+
+        private static readonly PaddedPairsFunction PaddedPairsRoot = BurstKernels.PaddedPairs;
+
         private static readonly CollectionFunction CollectionRoot = BurstKernels.TransferCollection;
 
         private static readonly LayoutFunction LayoutRoot = BurstKernels.Layout;
@@ -332,6 +336,25 @@ namespace LuminPack.Burst
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate int CollectionFunction(byte* source, byte* destination, int count, int operation);
 
+        /// <summary>Transfers a bounded equal-width key and value prefix in wire order.</summary>
+        /// <param name="payload">Wire bytes.</param><param name="keys">Key storage.</param>
+        /// <param name="values">Value storage.</param><param name="count">Pairs.</param>
+        /// <param name="width">Bytes per field.</param><param name="split">One reads the payload, zero writes it.</param>
+        /// <returns>Completed pairs or zero on decline.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int InterleavedPairsFunction(byte* payload, byte* keys, byte* values, int count, int width, int split);
+
+        /// <summary>Transfers verified padded tree pairs and their packed wire representation.</summary>
+        /// <param name="input">First source byte.</param><param name="output">First destination byte.</param>
+        /// <param name="count">Pairs.</param><param name="stride">Bytes per storage record.</param>
+        /// <param name="keyOffset">First key byte.</param><param name="keyWidth">Key bytes.</param>
+        /// <param name="valueOffset">First value byte.</param><param name="valueWidth">Value bytes.</param>
+        /// <param name="expand">One unpacks, zero packs.</param>
+        /// <returns>One for completion, zero without writes on decline.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int PaddedPairsFunction(byte* input, byte* output, int count, int stride,
+            int keyOffset, int keyWidth, int valueOffset, int valueWidth, int expand);
+
         /// <summary>Converts an eligible complete layout prefix.</summary>
         /// <param name="input">Source elements.</param>
         /// <param name="output">Destination elements.</param>
@@ -409,6 +432,12 @@ namespace LuminPack.Burst
                     var collection = BurstCompiler.CompileFunctionPointer<CollectionFunction>(CollectionRoot);
                     table.TransferCollection = (delegate* unmanaged[Cdecl]<byte*, byte*, int, int, int>)(void*)collection.Value;
                     any |= collection.IsCreated;
+                    var padded = BurstCompiler.CompileFunctionPointer<PaddedPairsFunction>(PaddedPairsRoot);
+                    table.PaddedPairs = (delegate* unmanaged[Cdecl]<byte*, byte*, int, int, int, int, int, int, int, int>)(void*)padded.Value;
+                    any |= padded.IsCreated;
+                    var interleaved = BurstCompiler.CompileFunctionPointer<InterleavedPairsFunction>(InterleavedPairsRoot);
+                    table.InterleavedPairs = (delegate* unmanaged[Cdecl]<byte*, byte*, byte*, int, int, int, int>)(void*)interleaved.Value;
+                    any |= interleaved.IsCreated;
                     if (!any)
                         return false;
                     _table = table;

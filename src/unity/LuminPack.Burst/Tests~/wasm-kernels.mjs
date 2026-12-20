@@ -125,4 +125,43 @@ for (let offset = 1; offset <= 8; offset++) {
     check(bytes[target - 1], 0xcc);
     check(bytes[target + 8], 0xcc);
 }
+// Put the last complete padded record or field at the end of the Wasm memory.
+const padded = kernel("PaddedPairs"), interleave = kernel("InterleavedPairs");
+for (const stride of [4, 8, 16]) {
+    const key = stride / 2, value = key - 1, width = key + value;
+    for (let count = 1; count <= 129; count++) {
+        const storage = end - stride * count, wire = storage - width * count - 3;
+        const restored = wire - stride * count - 3;
+        for (let i = storage; i < end; i++) bytes[i] = (i * 17 + 59) & 255;
+        bytes.fill(0xcc, restored - 1, storage);
+        check(padded(storage, wire, count, stride, 0, key, key + 1, value, 0), 1);
+        check(padded(wire, restored, count, stride, 0, key, key + 1, value, 1), 1);
+        for (let i = 0; i < count * width; i++) {
+            const field = i + Math.floor(i / width) + (i % width >= key ? 1 : 0);
+            check(bytes[wire + i], bytes[storage + field]);
+            check(bytes[restored + field], bytes[storage + field]);
+        }
+        for (const guard of [restored - 1, restored + stride * count, wire - 1, wire + width * count])
+            check(bytes[guard], 0xcc);
+    }
+}
+for (const width of [1, 2, 4, 8]) {
+    for (let count = 1; count <= 129; count++) {
+        const n = width * count, wire = end - n * 2, keys = wire - n - 1, values = keys - n - 1;
+        for (let i = wire; i < end; i++) bytes[i] = (i * 117 + 59) & 255;
+        const reference = bytes.slice(wire);
+        bytes.fill(0xcc, values - 1, wire);
+        const done = interleave(wire, keys, values, count, width, 1);
+        check(done, Math.floor(n / 4) * 4 / width);
+        for (let i = 0; i < n; i++) {
+            const p = i + Math.floor(i / width) * width;
+            check(bytes[keys + i], i < done * width ? reference[p] : 0xcc);
+            check(bytes[values + i], i < done * width ? reference[p + width] : 0xcc);
+        }
+        for (const guard of [values - 1, keys - 1, wire - 1]) check(bytes[guard], 0xcc);
+        bytes.fill(0xcc, wire);
+        check(interleave(wire, keys, values, count, width, 0), done);
+        for (let i = 0; i < 2 * n; i++) check(bytes[wire + i], i < 2 * done * width ? reference[i] : 0xcc);
+    }
+}
 console.log("Passed", checks, "native Burst Wasm32 checks with capability mask", capabilities);

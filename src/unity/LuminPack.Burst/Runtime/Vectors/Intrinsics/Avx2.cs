@@ -9,6 +9,47 @@ namespace LuminPack.Burst
     {
         internal static bool IsSupported => X86.Avx2.IsAvx2Supported;
 
+        /// <summary>Interleaves the low half of each 128-bit group.</summary>
+        /// <typeparam name="T">Integer lane type.</typeparam>
+        /// <param name="a">Even lanes.</param><param name="b">Odd lanes.</param>
+        /// <returns>Interleaved lanes in their original groups.</returns>
+        internal static Vector256<T> UnpackLow<T>(Vector256<T> a, Vector256<T> b) where T : unmanaged
+        {
+            if (!X86.Avx2.IsAvx2Supported)
+                return Vector256.Create(Sse2.UnpackLow(a.GetLower(), b.GetLower()), Sse2.UnpackLow(a.GetUpper(), b.GetUpper()));
+            return new Vector256<T>
+            {
+                Value = sizeof(T) switch
+                {
+                    1 => X86.Avx2.mm256_unpacklo_epi8(a.Value, b.Value),
+                    2 => X86.Avx2.mm256_unpacklo_epi16(a.Value, b.Value),
+                    4 => X86.Avx2.mm256_unpacklo_epi32(a.Value, b.Value),
+                    _ => X86.Avx2.mm256_unpacklo_epi64(a.Value, b.Value)
+                }
+            };
+        }
+
+        /// <summary>Interleaves the high half of each 128-bit group.</summary>
+        /// <typeparam name="T">Integer lane type.</typeparam>
+        /// <param name="a">Even lanes.</param><param name="b">Odd lanes.</param>
+        /// <returns>Interleaved lanes in their original groups.</returns>
+        internal static Vector256<T> UnpackHigh<T>(Vector256<T> a, Vector256<T> b) where T : unmanaged
+        {
+            if (!X86.Avx2.IsAvx2Supported)
+                return Vector256.Create(Sse2.UnpackHigh(a.GetLower(), b.GetLower()), Sse2.UnpackHigh(a.GetUpper(), b.GetUpper()));
+            return new Vector256<T>
+            {
+                Value = sizeof(T) switch
+                {
+                    1 => X86.Avx2.mm256_unpackhi_epi8(a.Value, b.Value),
+                    2 => X86.Avx2.mm256_unpackhi_epi16(a.Value, b.Value),
+                    4 => X86.Avx2.mm256_unpackhi_epi32(a.Value, b.Value),
+                    _ => X86.Avx2.mm256_unpackhi_epi64(a.Value, b.Value)
+                }
+            };
+        }
+
+
         /// <summary>Adds wrapping unsigned words.</summary>
         /// <param name="a">First.</param>
         /// <param name="b">Second.</param>

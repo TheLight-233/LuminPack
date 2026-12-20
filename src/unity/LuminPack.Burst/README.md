@@ -4,7 +4,7 @@
 
 **Burst-compiled SIMD kernels for LuminPack in Unity**
 
-![Optional](https://img.shields.io/badge/module-optional-8B5CF6?style=flat-square) ![Burst 1.8](https://img.shields.io/badge/Burst-1.8-000000?style=flat-square&logo=unity&logoColor=white) ![ABI v9](https://img.shields.io/badge/kernel%20ABI-v9-F97316?style=flat-square) ![32-bit | 64-bit](https://img.shields.io/badge/arch-32%20%7C%2064%20bit-2EA043?style=flat-square) ![Source only](https://img.shields.io/badge/NuGet-source%20only-lightgrey?style=flat-square)
+![Optional](https://img.shields.io/badge/module-optional-8B5CF6?style=flat-square) ![Burst 1.8](https://img.shields.io/badge/Burst-1.8-000000?style=flat-square&logo=unity&logoColor=white) ![ABI v10](https://img.shields.io/badge/kernel%20ABI-v10-F97316?style=flat-square) ![32-bit | 64-bit](https://img.shields.io/badge/arch-32%20%7C%2064%20bit-2EA043?style=flat-square) ![Source only](https://img.shields.io/badge/NuGet-source%20only-lightgrey?style=flat-square)
 
 **English** · [简体中文](../../../docs/modules/LuminPack.Burst.cn.md)
 
@@ -16,7 +16,7 @@ Part of [LuminPack](../../../README.md) · [Unity guide](../../../docs/unity.md)
 
 ---
 
-Optional Burst 1.8 backend for version 9 of the netstandard2.1 `LuminPack.Core.LuminPackBurst` ABI. It references Core, `Unity.Burst` and `UnityEngine.CoreModule`; Core and LuminPack.Unity do not reference it. Modern .NET builds keep using their own native SIMD.
+Optional Burst 1.8 backend for version 10 of the netstandard2.1 `LuminPack.Core.LuminPackBurst` ABI. It references Core, `Unity.Burst` and `UnityEngine.CoreModule`; Core and LuminPack.Unity do not reference it. Modern .NET builds keep using their own native SIMD.
 
 ## 🚀 Quick start
 
@@ -47,7 +47,7 @@ The backend publishes the ABI slots available on the current platform.
 | Booleans | Fused Boolean byte copy and validation, read-only validation |
 | Integers | BigInteger magnitude zero checks and bitwise complement |
 | Name hashing | XXH3 accumulation for long inputs |
-| Collections | Dense dictionary packing and expansion, hash-set value extraction, and reversed bag segments |
+| Collections | Dense dictionary packing and expansion, hash-set value extraction, reversed bag segments, padded tree pairs and equal-width key/value interleaving |
 
 ### Runtime source layout
 
@@ -95,6 +95,8 @@ dotnet run --project src/unity/LuminPack.Burst/CodeGen~/LuminPack.Burst.CodeGen.
 The `Capabilities` bits 1, 2, 4 and 8 denote SSE2, AVX2, Neon and byte shuffle. Value 16 denotes native compilation without mapped SIMD instructions. A managed probe returns zero. WebGL still requires a Unity toolchain capable of producing native Burst function pointers.
 
 Core owns traversal, width selection, SWAR and tails. Burst 1.8 represents 512-bit operations as two 256-bit halves and reports native 512-bit acceleration as unavailable. Keep version-specific instruction API differences in the mapping layer.
+
+Generated `Unsafe` calls map to `KernelMemory`. Unity’s `UnsafeUtility.As` and `AsRef` convert references. Unaligned copies use `UnsafeUtility.MemCpy` under Burst and Core’s `LuminPackMarshal.CopyBlockUnaligned` on the managed path. On 32-bit targets the adapters avoid wide scalar dereferences at raw byte addresses.
 
 ## 🔄 Lifetime
 

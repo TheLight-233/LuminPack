@@ -44,6 +44,10 @@ public unsafe class BurstNativeTests
                 BurstCompiler.CompileFunctionPointer<BurstBackend.JsonLiteral8Function>(BurstKernels.JsonLiteralUtf8).Invoke,
                 BurstCompiler.CompileFunctionPointer<BurstBackend.JsonLiteral16Function>(BurstKernels.JsonLiteralUtf16).Invoke);
             LuminPack.Burst.Tests.SimdKernelContract.VerifyHash();
+            LuminPack.Burst.Tests.InterleavedPairKernelContract.Verify(
+                BurstCompiler.CompileFunctionPointer<BurstBackend.InterleavedPairsFunction>(BurstKernels.InterleavedPairs).Invoke);
+            LuminPack.Burst.Tests.PaddedPairKernelContract.Verify(
+                BurstCompiler.CompileFunctionPointer<BurstBackend.PaddedPairsFunction>(BurstKernels.PaddedPairs).Invoke);
             LuminPack.Burst.Tests.UnalignedKernelContract.Verify(
                 BurstCompiler.CompileFunctionPointer<BurstBackend.XxHash3Function>(BurstKernels.XxHash3Accumulate).Invoke,
                 BurstCompiler.CompileFunctionPointer<BurstBackend.LayoutPlannedFunction>(BurstKernels.LayoutPlanned).Invoke);

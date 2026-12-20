@@ -4,7 +4,7 @@
 
 `LuminPack.Core.LuminPackBurst` 只在 `NETSTANDARD2_1` 下编译。新版 .NET 资产既没有这张表，也没有对应的调用点检查，保留原生 SIMD 派发。Core 不依赖 Unity/Burst，也不会自动安装任何后端。可选的 `LuminPack.Burst` 扩展导入 Unity 后，会在场景加载前注册其可用的后端。
 
-设置 `KernelTable.Version = LuminPackBurst.AbiVersion`，填入支持的 Cdecl 指针，其余槽位保持 null，然后调用 `Register`。ABI 版本 9 增加已验证的集合存储传输和十进制数字归约。版本 8 包含 DOM 扫描和字面量比较。版本 7 包含 Unicode 转义组、带连字符的 GUID、只读 Boolean 校验、整数绝对值处理和长输入 XXH3 累加。版本 6 新增两个只读 JSON 字符串扫描槽位。版本 5 新增融合 Boolean 字节复制校验槽位。版本 4 保留 UTF-8/UTF-16 JSON 结构容量扫描槽位。版本 3 注册保留紧凑 Latin-1 和预规划布局槽位；版本 2 保留原有槽位。旧版本注册会禁用其版本之后新增的槽位。不要把这个托管结构当作无版本的原生内存块传递。没有兼容后端的平台不注册这张表。缺失的槽位保留原有的标量/平台路径。布局转换返回 0 时，剩余工作交给原有的逐字段代码。
+设置 `KernelTable.Version = LuminPackBurst.AbiVersion`，填入支持的 Cdecl 指针，其余槽位保持 null，然后调用 `Register`。ABI 版本 10 支持带填充键值对的打包与解包，以及等宽键值数组的交织与拆分。版本 9 增加已验证的集合存储传输和十进制数字归约。版本 8 包含 DOM 扫描和字面量比较。版本 7 包含 Unicode 转义组、带连字符的 GUID、只读 Boolean 校验、整数绝对值处理和长输入 XXH3 累加。版本 6 新增两个只读 JSON 字符串扫描槽位。版本 5 新增融合 Boolean 字节复制校验槽位。版本 4 保留 UTF-8/UTF-16 JSON 结构容量扫描槽位。版本 3 注册保留紧凑 Latin-1 和预规划布局槽位；版本 2 保留原有槽位。旧版本注册会禁用其版本之后新增的槽位。不要把这个托管结构当作无版本的原生内存块传递。没有兼容后端的平台不注册这张表。缺失的槽位保留原有的标量/平台路径。布局转换返回 0 时，剩余工作交给原有的逐字段代码。
 
 注册会复制并原子地发布一个不可变的表快照。之后修改调用方的表不会产生影响。每次调用都会捕获自己的快照。`Clear()` 停止后续发布；它不会等待正在进行的调用结束，也不会卸载原生代码。在捕获的调用结束之前，原生代码以及任何委托/编译器所有者都必须保持存活。卸载或替换请使用应用控制的静止点。内核不得保留指针、调用托管回调、跨 ABI 抛出异常，或递归调用自己的派发器。
 
@@ -45,6 +45,8 @@
 | `XxHash3Accumulate` | `byte* input, uint length, byte* secret, ulong* lanes -> int`。仅用于超过 240 字节的输入。读取标准的 192 字节常量表，更新 8 个已初始化的累加器。成功返回 1，拒绝时保留初始值并返回 0。Core 执行最终合并。 |
 | `TransferCollection` | `byte* source, byte* destination, int count, int operation -> int`。两个范围必须完整且互不重叠。操作 0 将 16 字节条目的高 8 字节打包，1 反向展开并清零元数据，2 从首个键开始将步长 24 的条目压为 12 字节（末对由 Core 写入），3 从步长 12 的条目偏移 8 处取 4 字节。负值 −1、−2、−4、−8、−16 按对应宽度反转元素。成功返回 1，拒绝返回 0 且不写入。 |
 | `JsonDigits` | `byte* input, int length, int point, ulong* result -> int`。整数的 point 为 −1，长度为 16 个 UTF-8 字节或 32 个 UTF-16 字节。带小数点的窗口为 17 个 UTF-8 字节，point 取 0 至 15。小端序下，所有 16 个数字均通过校验后写入无符号值并返回 1。其余情况不写入并返回 0。 |
+| `PaddedPairs` | `byte* input, byte* output, int count, int stride, int keyOffset, int keyWidth, int valueOffset, int valueWidth, int expand -> int`。Core 核实真实字段偏移、宽度与范围。存储步长为 4、8 或 16 字节。两个字段互不重叠且有填充。输入与输出必须分离。expand 为 0 时按键、值顺序打包，1 时反向展开。线格式每对占 keyWidth + valueWidth 字节。成功返回 1，拒绝时返回 0 且不写入。 |
+| `InterleavedPairs` | `byte* payload, byte* keys, byte* values, int count, int width, int split -> int`。每个字段宽 1、2、4 或 8 字节。payload 长度为 count × 2 × width 字节，与两个数组分离。split 为 0 时将键值交织写入 payload，1 时拆分到互不重叠的数组。返回已完成的键值对数量，拒绝时返回 0 且不写入。Core 处理尾部并更新游标。 |
 
 两个扫描器都只读取提供的窗口。Core 至少有 128 字节或 64 个 UTF-16 码元时才分派。读取器先扫描 16 个普通单元，避免短字符串因后续文档较长而进入原生调用。写入器可以直接传入完整内容。后端必须报告最早的匹配项。Core 会在返回值越界、指向普通单元或后端拒绝时回退，继续负责 UTF-8 校验、转义处理、结束引号检查及游标推进。
 

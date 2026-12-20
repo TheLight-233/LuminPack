@@ -321,7 +321,7 @@ namespace LuminPack.Burst
                 VectorTableLookup(tables.Item1, indices) | VectorTableLookup(tables.Item2, indices - Vector128.Create((byte)16));
 
             /// <summary>Interleaves the selected halves.</summary>
-            /// <typeparam name="T">Byte or word.</typeparam>
+            /// <typeparam name="T">Integer lane type.</typeparam>
             /// <param name="a">Even lanes.</param>
             /// <param name="b">Odd lanes.</param>
             /// <param name="high">Use upper halves.</param>
@@ -342,6 +342,11 @@ namespace LuminPack.Burst
                         {
                             Value = high ? Arm.Neon.vzip2q_u16(a.Value, b.Value) : Arm.Neon.vzip1q_u16(a.Value, b.Value)
                         };
+                    if (sizeof(T) == 4)
+                        return new Vector128<T>
+                        {
+                            Value = high ? Arm.Neon.vzip2q_u32(a.Value, b.Value) : Arm.Neon.vzip1q_u32(a.Value, b.Value)
+                        };
                 }
 
                 v128 result = default;
@@ -359,7 +364,7 @@ namespace LuminPack.Burst
             }
 
             /// <summary>Interleaves the high lanes.</summary>
-            /// <typeparam name="T">Byte or word.</typeparam>
+            /// <typeparam name="T">Integer lane type.</typeparam>
             /// <param name="a">Even lanes.</param>
             /// <param name="b">Odd lanes.</param>
             /// <returns>Interleaved lanes.</returns>
@@ -380,7 +385,7 @@ namespace LuminPack.Burst
             : Vector128.Create(a.GetElement(1), b.GetElement(1));
 
             /// <summary>Interleaves the low lanes.</summary>
-            /// <typeparam name="T">Byte or word.</typeparam>
+            /// <typeparam name="T">Integer lane type.</typeparam>
             /// <param name="a">Even lanes.</param>
             /// <param name="b">Odd lanes.</param>
             /// <returns>Interleaved lanes.</returns>

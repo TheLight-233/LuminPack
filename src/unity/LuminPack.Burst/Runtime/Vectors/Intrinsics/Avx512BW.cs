@@ -6,6 +6,21 @@ namespace LuminPack.Burst
     {
         internal static bool IsSupported => false;
 
+        /// <summary>Interleaves the low half of each 128-bit group.</summary>
+        /// <typeparam name="T">Integer lane type.</typeparam>
+        /// <param name="a">Even lanes.</param><param name="b">Odd lanes.</param>
+        /// <returns>Interleaved lanes in their original groups.</returns>
+        internal static Vector512<T> UnpackLow<T>(Vector512<T> a, Vector512<T> b) where T : unmanaged =>
+            Vector512.Create(Avx2.UnpackLow(a.Low, b.Low), Avx2.UnpackLow(a.High, b.High));
+
+        /// <summary>Interleaves the high half of each 128-bit group.</summary>
+        /// <typeparam name="T">Integer lane type.</typeparam>
+        /// <param name="a">Even lanes.</param><param name="b">Odd lanes.</param>
+        /// <returns>Interleaved lanes in their original groups.</returns>
+        internal static Vector512<T> UnpackHigh<T>(Vector512<T> a, Vector512<T> b) where T : unmanaged =>
+            Vector512.Create(Avx2.UnpackHigh(a.Low, b.Low), Avx2.UnpackHigh(a.High, b.High));
+
+
         /// <summary>Packs signed words with unsigned saturation per quarter.</summary>
         /// <param name="a">First input.</param>
         /// <param name="b">Second input.</param>

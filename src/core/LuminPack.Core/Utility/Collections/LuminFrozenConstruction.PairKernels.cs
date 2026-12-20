@@ -1,25 +1,26 @@
-#if NET8_0_OR_GREATER
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+#if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
+#endif
+using LuminPack.Code;
 using LuminPack.Core;
 
 namespace LuminPack.Utility;
 
 public static partial class LuminFrozenConstruction
 {
-    /// <summary>Tests the architecture, lane widths and count required by the shared interleave.</summary>
+    /// <summary>Tests the matching lane widths and count required by the shared interleave.</summary>
     /// <typeparam name="TKey">The raw key type.</typeparam>
     /// <typeparam name="TValue">The raw value type.</typeparam>
     /// <param name="count">The number of pairs in the input.</param>
-    /// <returns>Whether a vector prefix is worthwhile.</returns>
+    /// <returns>Whether a complete word or vector prefix fits.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool CanInterleave<TKey, TValue>(int count) where TKey : unmanaged where TValue : unmanaged
-        => IntPtr.Size == 8 && (Sse2.IsSupported || AdvSimd.Arm64.IsSupported) &&
-            Unsafe.SizeOf<TKey>() == Unsafe.SizeOf<TValue>() && (Unsafe.SizeOf<TKey>() switch
+        => Unsafe.SizeOf<TKey>() == Unsafe.SizeOf<TValue>() && (Unsafe.SizeOf<TKey>() switch
         {
             1 => count >= 64,
             2 or 8 => count >= 32,
@@ -47,8 +48,8 @@ public static partial class LuminFrozenConstruction
         if (index == 0)
             return false;
         ref byte destination = ref Unsafe.Add(ref MemoryMarshal.GetReference(payload), (nint)index * (2 * width));
-        ref TKey firstKey = ref MemoryMarshal.GetArrayDataReference(keys);
-        ref TValue firstValue = ref MemoryMarshal.GetArrayDataReference(values);
+        ref TKey firstKey = ref MemoryMarshal.GetReference(keys.AsSpan());
+        ref TValue firstValue = ref MemoryMarshal.GetReference(values.AsSpan());
         for (; index < count; index++)
         {
             WriteScalar(ref destination, ref Unsafe.Add(ref firstKey, (nint)(uint)index));
@@ -84,18 +85,148 @@ public static partial class LuminFrozenConstruction
         reader.Advance((int)bytes);
         ref byte firstKey = ref MemoryMarshal.GetReference(keyBytes);
         ref byte firstValue = ref MemoryMarshal.GetReference(valueBytes);
-        int index = ReadInterleavedPrefix(ref source, ref firstKey, ref firstValue, count, width);
+        int index = TransferInterleaved(ref source, ref firstKey, ref firstValue, count, width, true);
         for (; index < count; index++)
         {
             nint offset = (nint)index * width;
             LuminPackReader.Read(ref Unsafe.Add(ref source, offset * 2), out TKey key);
             LuminPackReader.Read(ref Unsafe.Add(ref source, offset * 2 + width), out TValue value);
-            Unsafe.WriteUnaligned(ref Unsafe.Add(ref firstKey, offset), key);
-            Unsafe.WriteUnaligned(ref Unsafe.Add(ref firstValue, offset), value);
+            WriteScalar(ref Unsafe.Add(ref firstKey, offset), ref key);
+            WriteScalar(ref Unsafe.Add(ref firstValue, offset), ref value);
         }
         return true;
     }
 
+    /// <summary>Writes full vector groups from disjoint spans into an already reserved output window.</summary>
+    /// <typeparam name="TKey">The raw key type.</typeparam>
+    /// <typeparam name="TValue">The raw value type.</typeparam>
+    /// <param name="payload">The output window.</param>
+    /// <param name="keys">The key span.</param>
+    /// <param name="values">The value span.</param>
+    /// <returns>The number of pairs written, or zero if the input aliases the output.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int WriteInterleavedPrefix<TKey, TValue>(Span<byte> payload, ReadOnlySpan<TKey> keys, ReadOnlySpan<TValue> values)
+        where TKey : unmanaged where TValue : unmanaged
+    {
+        if (MemoryMarshal.AsBytes(keys).Overlaps(payload) || MemoryMarshal.AsBytes(values).Overlaps(payload))
+            return 0;
+        ref byte destination = ref MemoryMarshal.GetReference(payload);
+        ref byte firstKey = ref Unsafe.As<TKey, byte>(ref MemoryMarshal.GetReference(keys));
+        ref byte firstValue = ref Unsafe.As<TValue, byte>(ref MemoryMarshal.GetReference(values));
+        return TransferInterleaved(ref destination, ref firstKey, ref firstValue, keys.Length, Unsafe.SizeOf<TKey>(), false);
+    }
+
+    /// <summary>Dispatches a checked pair window and returns the prefix completed in both arrays.</summary>
+    /// <param name="payload">Interleaved wire bytes.</param><param name="keys">Key array.</param>
+    /// <param name="values">Value array.</param><param name="count">Complete pairs.</param>
+    /// <param name="width">Bytes per field.</param><param name="split">True to decode into arrays.</param>
+    /// <returns>Pairs completed before the scalar tail.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int TransferInterleaved(ref byte payload, ref byte keys, ref byte values, int count, int width, bool split)
+    {
+#if NETSTANDARD2_1
+        int completed = LuminPackBurst.InterleavedPrefix(ref payload, ref keys, ref values, count, width, split);
+        if (completed > 0)
+            return completed;
+#else
+        if (split && (Ssse3.IsSupported || AdvSimd.Arm64.IsSupported))
+            return ReadInterleavedPrefix(ref payload, ref keys, ref values, count, width);
+        if (!split && (Sse2.IsSupported || AdvSimd.Arm64.IsSupported))
+        {
+            return width switch
+            {
+                1 => WriteInterleavedAs<byte>(ref payload, ref keys, ref values, count),
+                2 => WriteInterleavedAs<ushort>(ref payload, ref keys, ref values, count),
+                4 => WriteInterleavedAs<uint>(ref payload, ref keys, ref values, count),
+                _ => WriteInterleavedAs<ulong>(ref payload, ref keys, ref values, count)
+            };
+        }
+#endif
+        return TransferInterleavedWords(ref payload, ref keys, ref values, count, width, split);
+    }
+
+    /// <summary>Combines or separates two four-byte groups without reading past the final complete word.</summary>
+    /// <param name="payload">Interleaved wire bytes.</param><param name="keys">Key array.</param>
+    /// <param name="values">Value array.</param><param name="count">Complete pairs.</param>
+    /// <param name="width">Bytes per field.</param><param name="split">True to decode into arrays.</param>
+    /// <returns>The complete word prefix in pairs.</returns>
+    private static int TransferInterleavedWords(ref byte payload, ref byte keys, ref byte values, int count, int width, bool split)
+    {
+        if (!BitConverter.IsLittleEndian)
+            return 0;
+        int group = width == 8 ? 1 : 4 / width;
+        int shift = width * 8;
+        int index = 0;
+        for (; index <= count - group; index += group)
+        {
+            int offset = index * width;
+            ref byte key = ref Unsafe.Add(ref keys, offset);
+            ref byte value = ref Unsafe.Add(ref values, offset);
+            ref byte pair = ref Unsafe.Add(ref payload, offset * 2);
+            if (width == 8)
+            {
+                if (split)
+                {
+                    LuminPackMarshal.CopyBlockUnaligned(ref key, ref pair, 8);
+                    LuminPackMarshal.CopyBlockUnaligned(ref value, ref Unsafe.Add(ref pair, 8), 8);
+                }
+                else
+                {
+                    LuminPackMarshal.CopyBlockUnaligned(ref pair, ref key, 8);
+                    LuminPackMarshal.CopyBlockUnaligned(ref Unsafe.Add(ref pair, 8), ref value, 8);
+                }
+            }
+            else if (split)
+            {
+                ulong word = 0;
+                LuminPackMarshal.CopyBlockUnaligned(ref Unsafe.As<ulong, byte>(ref word), ref pair, 8);
+                Unsafe.WriteUnaligned(ref key, GatherPairFields(word, width));
+                Unsafe.WriteUnaligned(ref value, GatherPairFields(word >> shift, width));
+            }
+            else
+            {
+                ulong word = SpreadPairFields(Unsafe.ReadUnaligned<uint>(ref key), width) |
+                    (SpreadPairFields(Unsafe.ReadUnaligned<uint>(ref value), width) << shift);
+                LuminPackMarshal.CopyBlockUnaligned(ref pair, ref Unsafe.As<ulong, byte>(ref word), 8);
+            }
+        }
+        return index;
+    }
+
+    /// <summary>Leaves one field-sized gap between adjacent input fields.</summary>
+    /// <param name="bits">Four input bytes.</param><param name="width">One, two or four bytes.</param>
+    /// <returns>Fields in even lanes.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong SpreadPairFields(uint bits, int width)
+    {
+        ulong word = bits;
+        if (width <= 2)
+            word = (word | (word << 16)) & 0x0000FFFF0000FFFFUL;
+        if (width == 1)
+            word = (word | (word << 8)) & 0x00FF00FF00FF00FFUL;
+        return word;
+    }
+
+    /// <summary>Removes odd fields and joins the even fields in their original order.</summary>
+    /// <param name="word">Interleaved lanes.</param><param name="width">One, two or four bytes.</param>
+    /// <returns>Four packed bytes.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static uint GatherPairFields(ulong word, int width)
+    {
+        if (width == 1)
+        {
+            word &= 0x00FF00FF00FF00FFUL;
+            word |= word >> 8;
+        }
+        if (width <= 2)
+        {
+            word &= 0x0000FFFF0000FFFFUL;
+            word |= word >> 16;
+        }
+        return unchecked((uint)word);
+    }
+
+#if NET8_0_OR_GREATER
     /// <summary>Separates complete vector groups using byte shuffles and joins the selected lanes in wire order.</summary>
     /// <param name="source">The validated interleaved payload.</param>
     /// <param name="keys">The first byte of the validated key destination.</param>
@@ -116,7 +247,7 @@ public static partial class LuminFrozenConstruction
         };
         var keyMask = Vector128.Create(keyIndices, 0x8080808080808080UL).AsByte();
         var valueOffset = Vector128.Create((byte)width);
-        var valueMask = Sse2.IsSupported ? Sse2.Add(keyMask, valueOffset) : AdvSimd.Add(keyMask, valueOffset);
+        var valueMask = keyMask + valueOffset;
         int index = 0;
         if (Avx512BW.IsSupported)
         {
@@ -175,31 +306,6 @@ public static partial class LuminFrozenConstruction
                 ? Sse2.UnpackLow(Ssse3.Shuffle(low, mask).AsUInt64(), Ssse3.Shuffle(high, mask).AsUInt64()).AsByte()
                 : AdvSimd.Arm64.ZipLow(AdvSimd.Arm64.VectorTableLookup(low, mask).AsUInt64(),
                     AdvSimd.Arm64.VectorTableLookup(high, mask).AsUInt64()).AsByte();
-    }
-
-    /// <summary>Writes full vector groups from disjoint spans into an already reserved output window.</summary>
-    /// <typeparam name="TKey">The raw key type.</typeparam>
-    /// <typeparam name="TValue">The raw value type.</typeparam>
-    /// <param name="payload">The output window.</param>
-    /// <param name="keys">The key span.</param>
-    /// <param name="values">The value span.</param>
-    /// <returns>The number of pairs written, or zero if the input aliases the output.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int WriteInterleavedPrefix<TKey, TValue>(Span<byte> payload, ReadOnlySpan<TKey> keys, ReadOnlySpan<TValue> values)
-        where TKey : unmanaged where TValue : unmanaged
-    {
-        if (MemoryMarshal.AsBytes(keys).Overlaps(payload) || MemoryMarshal.AsBytes(values).Overlaps(payload))
-            return 0;
-        ref byte destination = ref MemoryMarshal.GetReference(payload);
-        ref byte firstKey = ref Unsafe.As<TKey, byte>(ref MemoryMarshal.GetReference(keys));
-        ref byte firstValue = ref Unsafe.As<TValue, byte>(ref MemoryMarshal.GetReference(values));
-        return Unsafe.SizeOf<TKey>() switch
-        {
-            1 => WriteInterleavedAs<byte>(ref destination, ref firstKey, ref firstValue, keys.Length),
-            2 => WriteInterleavedAs<ushort>(ref destination, ref firstKey, ref firstValue, keys.Length),
-            4 => WriteInterleavedAs<uint>(ref destination, ref firstKey, ref firstValue, keys.Length),
-            _ => WriteInterleavedAs<ulong>(ref destination, ref firstKey, ref firstValue, keys.Length)
-        };
     }
 
     /// <summary>Reinterprets disjoint byte ranges as vectors of the chosen scalar lane width.</summary>
@@ -305,5 +411,5 @@ public static partial class LuminFrozenConstruction
         }
         return index;
     }
-}
 #endif
+}

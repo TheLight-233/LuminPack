@@ -296,11 +296,10 @@ public sealed class RawScalarSpanSafetyTest
     [Fact]
     public void PaddedTreePairsTransferOnlyWireFields()
     {
-        bool lanes = IntPtr.Size == 8 && (Ssse3.IsSupported || AdvSimd.Arm64.IsSupported);
-        bool wide = lanes && (Avx2.IsSupported || Avx512BW.IsSupported);
+        bool wide = Avx2.IsSupported || Avx512BW.IsSupported;
         foreach (int count in new[] { 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 255, 256, 257, 513 })
         {
-            Check(Enumerable.Range(0, count).Select(index => KeyValuePair.Create((ushort)(index * 127), (byte)(index * 7))).ToArray(), lanes);
+            Check(Enumerable.Range(0, count).Select(index => KeyValuePair.Create((ushort)(index * 127), (byte)(index * 7))).ToArray(), true);
             Check(Enumerable.Range(0, count).Select(index => KeyValuePair.Create((ulong)index * 0xAABBCCDD, unchecked((uint)(index * -62101)))).ToArray(),
                 wide && count >= 256);
         }

@@ -172,6 +172,53 @@ namespace LuminPack.Burst
             return 1;
         }
 
+        /// <summary>Transfers a bounded equal-width key and value prefix in wire order.</summary>
+        /// <param name="payload">Wire bytes.</param><param name="keys">Key storage.</param>
+        /// <param name="values">Value storage.</param><param name="count">Pairs.</param>
+        /// <param name="width">Bytes per field.</param><param name="split">One reads the payload, zero writes it.</param>
+        /// <returns>Completed pairs or zero on decline.</returns>
+        [BurstCompile(CompileSynchronously = true)]
+        [MonoPInvokeCallback(typeof(BurstBackend.InterleavedPairsFunction))]
+        public static int InterleavedPairs(byte* payload, byte* keys, byte* values, int count, int width, int split)
+        {
+            if (payload == null || keys == null || values == null || count <= 0 || (uint)split > 1 ||
+                (width != 1 && width != 2 && width != 4 && width != 8) || count > int.MaxValue / (2 * width))
+                return 0;
+            int length = count * width;
+            if (KernelMemory.Overlaps(payload, 2 * length, keys, length) ||
+                KernelMemory.Overlaps(payload, 2 * length, values, length) ||
+                (split != 0 && KernelMemory.Overlaps(keys, length, values, length)))
+                return 0;
+            return CoreInterleavedPairs.TransferInterleaved(ref *payload, ref *keys, ref *values, count, width, split != 0);
+        }
+
+        /// <summary>Transfers verified padded tree pairs and their packed wire representation.</summary>
+        /// <param name="input">First source byte.</param><param name="output">First destination byte.</param>
+        /// <param name="count">Pairs.</param><param name="stride">Bytes per storage record.</param>
+        /// <param name="keyOffset">First key byte.</param><param name="keyWidth">Key bytes.</param>
+        /// <param name="valueOffset">First value byte.</param><param name="valueWidth">Value bytes.</param>
+        /// <param name="expand">One unpacks, zero packs.</param>
+        /// <returns>One for completion, zero without writes on decline.</returns>
+        [BurstCompile(CompileSynchronously = true)]
+        [MonoPInvokeCallback(typeof(BurstBackend.PaddedPairsFunction))]
+        public static int PaddedPairs(byte* input, byte* output, int count, int stride,
+            int keyOffset, int keyWidth, int valueOffset, int valueWidth, int expand)
+        {
+            if (input == null || output == null || count <= 0 || (uint)expand > 1 ||
+                !CoreTreePairs.ValidPairFields(stride, keyOffset, keyWidth, valueOffset, valueWidth) ||
+                count > int.MaxValue / stride)
+                return 0;
+            int width = keyWidth + valueWidth;
+            int sourceBytes = count * (expand != 0 ? width : stride);
+            int destinationBytes = count * (expand != 0 ? stride : width);
+            if (KernelMemory.Overlaps(input, sourceBytes, output, destinationBytes))
+                return 0;
+            var mask = CoreTreePairs.CreateMask(stride, width, keyWidth, keyOffset, valueOffset, expand != 0);
+            CoreTreePairs.TransferPaddedPairs(new ReadOnlySpan<byte>(input, sourceBytes), new Span<byte>(output, destinationBytes),
+                count, stride, keyOffset, keyWidth, valueOffset, valueWidth, expand != 0, mask);
+            return 1;
+        }
+
         /// <summary>Builds Core's same shuffle plan and returns only its complete vector prefix for the existing Core byte-run tail.</summary>
         /// <param name="input">Input.</param>
         /// <param name="output">Output.</param>

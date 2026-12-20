@@ -589,6 +589,12 @@ namespace LuminPack.Burst
 
         #region Loads and stores
 
+        /// <summary>Stores a complete vector at an offset measured in elements.</summary>
+        /// <typeparam name="T">Lane type.</typeparam><param name="value">Input register.</param>
+        /// <param name="destination">Output base.</param><param name="offset">Element offset.</param>
+        internal static void StoreUnsafe<T>(Vector256<T> value, ref T destination, nuint offset)
+            where T : unmanaged => value.StoreUnsafe(ref destination, offset);
+
         /// <summary>Loads a complete unaligned 256-bit vector.</summary>
         /// <typeparam name="T">Lane type.</typeparam>
         /// <param name="source">Input.</param>
@@ -906,6 +912,13 @@ namespace LuminPack.Burst
         #endregion
 
         #region Conversion and shuffling
+
+        /// <summary>Reinterprets a complete register without accessing caller storage.</summary>
+        /// <typeparam name="TFrom">Input lane type.</typeparam><typeparam name="TTo">Result lane type.</typeparam>
+        /// <param name="value">Input register.</param><returns>The same bits with new lane boundaries.</returns>
+        internal static Vector256<TTo> As<TFrom, TTo>(this Vector256<TFrom> value)
+            where TFrom : unmanaged where TTo : unmanaged =>
+            new Vector256<TTo> { Value = value.Value };
 
         /// <summary>Narrows unsigned words with the Core primitive's truncating semantics.</summary>
         /// <param name="low">Low words.</param>

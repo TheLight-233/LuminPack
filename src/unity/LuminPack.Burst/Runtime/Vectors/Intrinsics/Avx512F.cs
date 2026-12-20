@@ -6,6 +6,21 @@ namespace LuminPack.Burst
     {
         internal static bool IsSupported => false;
 
+        /// <summary>Interleaves the low half of each 128-bit group.</summary>
+        /// <typeparam name="T">Integer lane type.</typeparam>
+        /// <param name="a">Even lanes.</param><param name="b">Odd lanes.</param>
+        /// <returns>Interleaved lanes in their original groups.</returns>
+        internal static Vector512<T> UnpackLow<T>(Vector512<T> a, Vector512<T> b) where T : unmanaged =>
+            Vector512.Create(Avx2.UnpackLow(a.Low, b.Low), Avx2.UnpackLow(a.High, b.High));
+
+        /// <summary>Interleaves the high half of each 128-bit group.</summary>
+        /// <typeparam name="T">Integer lane type.</typeparam>
+        /// <param name="a">Even lanes.</param><param name="b">Odd lanes.</param>
+        /// <returns>Interleaved lanes in their original groups.</returns>
+        internal static Vector512<T> UnpackHigh<T>(Vector512<T> a, Vector512<T> b) where T : unmanaged =>
+            Vector512.Create(Avx2.UnpackHigh(a.Low, b.Low), Avx2.UnpackHigh(a.High, b.High));
+
+
         /// <summary>Adds corresponding lanes.</summary>
         /// <param name="a">First input.</param>
         /// <param name="b">Second input.</param>
@@ -39,15 +54,22 @@ namespace LuminPack.Burst
         internal static Vector512<ulong> PermuteVar8x64x2(Vector512<ulong> a, Vector512<ulong> indices, Vector512<ulong> b)
         {
             Vector512<ulong> result = default;
-            ref ulong output = ref KernelMemory.As<Vector512<ulong>, ulong>(ref result);
+            ref byte output = ref KernelMemory.As<Vector512<ulong>, byte>(ref result);
             for (int i = 0; i < 8; i++)
             {
                 int index = (int)(indices.GetElement(i) & 15);
-                KernelMemory.Add(ref output, i) = index < 8 ? a.GetElement(index) : b.GetElement(index - 8);
+                KernelMemory.WriteUnaligned(ref KernelMemory.Add(ref output, i * sizeof(ulong)),
+                    index < 8 ? a.GetElement(index) : b.GetElement(index - 8));
             }
 
             return result;
         }
+
+        /// <summary>Permutes eight 64-bit lanes by the low three bits of each index.</summary>
+        /// <param name="value">Source lanes.</param><param name="indices">Lane indices.</param>
+        /// <returns>Selected lanes.</returns>
+        internal static Vector512<ulong> PermuteVar8x64(Vector512<ulong> value, Vector512<ulong> indices) =>
+            PermuteVar8x64x2(value, indices, value);
 
         /// <summary>Rotates each lane.</summary>
         /// <param name="a">Input.</param>

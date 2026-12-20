@@ -6,10 +6,6 @@ using System.Collections.Frozen;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-#if NET8_0_OR_GREATER
-using System.Runtime.Intrinsics.Arm;
-using System.Runtime.Intrinsics.X86;
-#endif
 using LuminPack.Code;
 using LuminPack.Core;
 
@@ -259,13 +255,11 @@ public static partial class LuminFrozenConstruction
             ref TKey firstKey = ref MemoryMarshal.GetReference(keys);
             ref TValue firstValue = ref MemoryMarshal.GetReference(values);
             int index = 0;
-#if NET8_0_OR_GREATER
             if (CanInterleave<TKey, TValue>(keys.Length))
             {
                 index = WriteInterleavedPrefix(payload, keys, values);
                 destination = ref Unsafe.Add(ref destination, (nint)index * (keyWidth + valueWidth));
             }
-#endif
             for (; index < keys.Length; index++)
             {
                 WriteScalar(ref destination, ref Unsafe.Add(ref firstKey, (nint)(uint)index));
@@ -289,10 +283,8 @@ public static partial class LuminFrozenConstruction
     public static bool TryWriteInterleavedPairs<TKey, TValue>(ref LuminPackWriter writer, TKey[] keys, TValue[] values, int count)
         where TKey : unmanaged where TValue : unmanaged
     {
-#if NET8_0_OR_GREATER
         if (CanInterleave<TKey, TValue>(count))
             return TryWriteInterleavedPayload(ref writer, keys, values, count);
-#endif
         return false;
     }
 
@@ -308,10 +300,8 @@ public static partial class LuminFrozenConstruction
     public static bool TryReadInterleavedPairs<TKey, TValue>(ref LuminPackReader reader, TKey[] keys, TValue[] values, int count)
         where TKey : unmanaged where TValue : unmanaged
     {
-#if NET8_0_OR_GREATER
-        if ((Ssse3.IsSupported || AdvSimd.Arm64.IsSupported) && CanInterleave<TKey, TValue>(count))
+        if (CanInterleave<TKey, TValue>(count))
             return TryReadInterleavedPayload(ref reader, keys, values, count);
-#endif
         return false;
     }
 

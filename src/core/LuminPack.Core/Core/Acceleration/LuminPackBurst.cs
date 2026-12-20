@@ -15,7 +15,7 @@ namespace LuminPack.Core;
 public static unsafe partial class LuminPackBurst
 {
     /// <summary>The supported native kernel table ABI.</summary>
-    public const uint AbiVersion = 9;
+    public const uint AbiVersion = 10;
 
     /// <summary>A copied table of optional Cdecl kernels; a null field leaves that operation on its existing path.</summary>
     /// <remarks>Pointers receive pinned, complete caller-owned ranges and must never retain them or throw across the ABI.</remarks>
@@ -105,6 +105,10 @@ public static unsafe partial class LuminPackBurst
         public delegate* unmanaged[Cdecl]<byte*, byte*, int, int, int> TransferCollection;
         /// <summary>Reduces sixteen UTF-8 or UTF-16 digits, optionally skipping a known UTF-8 decimal point.</summary>
         public delegate* unmanaged[Cdecl]<byte*, int, int, ulong*, int> JsonDigits;
+        /// <summary>Transfers padded pairs using two proven field ranges and a complete disjoint wire window.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, byte*, int, int, int, int, int, int, int, int> PaddedPairs;
+        /// <summary>Interleaves equal-width fields or splits a wire prefix into exclusive key and value arrays.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, byte*, byte*, int, int, int, int> InterleavedPairs;
 
     }
 
@@ -168,7 +172,59 @@ public static unsafe partial class LuminPackBurst
             kernels.TransferCollection = null;
             kernels.JsonDigits = null;
         }
+        if (kernels.Version < 10)
+        {
+            kernels.PaddedPairs = null;
+            kernels.InterleavedPairs = null;
+        }
         Volatile.Write(ref _registration, new Registration(kernels));
+    }
+
+    /// <summary>Transfers a verified prefix while the wire buffer and both arrays are pinned.</summary>
+    /// <param name="payload">Interleaved bytes.</param><param name="keys">Key bytes.</param>
+    /// <param name="values">Value bytes.</param><param name="count">Complete pairs.</param>
+    /// <param name="width">Bytes per field.</param><param name="split">True to read the wire payload.</param>
+    /// <returns>The completed pair count, or zero on decline.</returns>
+    internal static int InterleavedPrefix(ref byte payload, ref byte keys, ref byte values, int count, int width, bool split)
+    {
+        var registration = Volatile.Read(ref _registration);
+        if (registration is null || registration.Table.InterleavedPairs == null)
+            return 0;
+        fixed (byte* wire = &payload)
+        fixed (byte* firstKey = &keys)
+        fixed (byte* firstValue = &values)
+        {
+            int done = registration.Table.InterleavedPairs(wire, firstKey, firstValue, count, width, split ? 1 : 0);
+            return (uint)done <= (uint)count ? done : 0;
+        }
+    }
+
+    /// <summary>Whether a backend can attempt verified tree pair layouts.</summary>
+    internal static bool HasPaddedPairs
+    {
+        get
+        {
+            var registration = Volatile.Read(ref _registration);
+            return registration is not null && registration.Table.PaddedPairs != null;
+        }
+    }
+
+    /// <summary>Pins a validated tree snapshot and its disjoint wire payload for one call.</summary>
+    /// <param name="input">Source bytes.</param><param name="output">Destination bytes.</param>
+    /// <param name="count">Pairs.</param><param name="stride">Bytes per storage record.</param>
+    /// <param name="keyOffset">First key byte.</param><param name="keyWidth">Key bytes.</param>
+    /// <param name="valueOffset">First value byte.</param><param name="valueWidth">Value bytes.</param>
+    /// <param name="expand">One unpacks, zero packs.</param><returns>Whether the transfer completed.</returns>
+    internal static bool TryPaddedPairs(ReadOnlySpan<byte> input, Span<byte> output, int count, int stride,
+        int keyOffset, int keyWidth, int valueOffset, int valueWidth, int expand)
+    {
+        var registration = Volatile.Read(ref _registration);
+        if (registration is null || registration.Table.PaddedPairs == null)
+            return false;
+        fixed (byte* source = input)
+        fixed (byte* destination = output)
+            return registration.Table.PaddedPairs(source, destination, count, stride, keyOffset, keyWidth,
+                valueOffset, valueWidth, expand) == 1;
     }
 
     /// <summary>Pins two disjoint collection ranges for one synchronous call after the caller proves the entry layout.</summary>

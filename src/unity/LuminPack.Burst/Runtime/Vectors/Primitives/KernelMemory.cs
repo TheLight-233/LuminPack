@@ -74,6 +74,14 @@ namespace LuminPack.Burst
                 return (nint)(b - a);
         }
 
+        /// <summary>Checks nonempty ranges without forming either potentially overflowing end address.</summary>
+        /// <param name="left">First range.</param><param name="leftBytes">First range size.</param>
+        /// <param name="right">Second range.</param><param name="rightBytes">Second range size.</param>
+        /// <returns>Whether any byte is shared.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool Overlaps(byte* left, int leftBytes, byte* right, int rightBytes) =>
+            left <= right ? (nuint)right - (nuint)left < (nuint)leftBytes : (nuint)left - (nuint)right < (nuint)rightBytes;
+
         /// <summary>Maps the raw-copy leaf to native memcpy in Burst, or Core's sole cpblk owner in managed validation.</summary>
         /// <param name="destination">Output.</param>
         /// <param name="source">Input.</param>

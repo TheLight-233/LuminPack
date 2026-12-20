@@ -35,20 +35,18 @@ public static partial class LuminTreeStorage
     public static bool TryWritePackedPairs<TKey, TValue>(ref LuminPackWriter writer, KeyValuePair<TKey, TValue>[] pairs, int count)
         where TKey : unmanaged where TValue : unmanaged
     {
-        if (IntPtr.Size != 8 || count < 64 || count > pairs.Length)
+        if (count < 64 || count > pairs.Length)
             return false;
         long bytes = (long)count * (Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>());
         if (bytes > writer.RecordRoom())
             return false;
         if (!PackedPairLayout<TKey, TValue>.CanCopy)
         {
-#if NET8_0_OR_GREATER
             return PaddedPairLayout<TKey, TValue>.CanTransfer(count) &&
                 PaddedPairLayout<TKey, TValue>.TryPack(ref writer, pairs, count, (int)bytes);
-#else
-            return false;
-#endif
         }
+        if (IntPtr.Size != 8)
+            return false;
         var source = MemoryMarshal.AsBytes(pairs.AsSpan(0, count));
         var payload = writer.Buffer.Slice(writer.Position, (int)bytes);
         if (source.Overlaps(payload))
@@ -69,7 +67,7 @@ public static partial class LuminTreeStorage
     public static bool TryReadPackedPairs<TKey, TValue>(ref LuminPackReader reader, KeyValuePair<TKey, TValue>[] pairs, int count)
         where TKey : unmanaged where TValue : unmanaged
     {
-        if (IntPtr.Size != 8 || count < 64 || count > pairs.Length)
+        if (count < 64 || count > pairs.Length)
             return false;
         long bytes = (long)count * (Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>());
         var input = reader.Buffer;
@@ -78,13 +76,11 @@ public static partial class LuminTreeStorage
             return false;
         if (!PackedPairLayout<TKey, TValue>.CanCopy)
         {
-#if NET8_0_OR_GREATER
             return PaddedPairLayout<TKey, TValue>.CanTransfer(count) &&
                 PaddedPairLayout<TKey, TValue>.TryUnpack(ref reader, pairs, count, (int)bytes);
-#else
-            return false;
-#endif
         }
+        if (IntPtr.Size != 8)
+            return false;
         var destination = pairs.AsSpan(0, count);
         if (MemoryMarshal.AsBytes(destination).Overlaps(input))
             return false;

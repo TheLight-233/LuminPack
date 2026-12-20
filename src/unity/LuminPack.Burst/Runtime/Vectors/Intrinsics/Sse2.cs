@@ -9,6 +9,47 @@ namespace LuminPack.Burst
     {
         internal static bool IsSupported => X86.Sse2.IsSse2Supported;
 
+        /// <summary>Interleaves the low half of each 128-bit group.</summary>
+        /// <typeparam name="T">Integer lane type.</typeparam>
+        /// <param name="a">Even lanes.</param><param name="b">Odd lanes.</param>
+        /// <returns>Interleaved lanes in their original groups.</returns>
+        internal static Vector128<T> UnpackLow<T>(Vector128<T> a, Vector128<T> b) where T : unmanaged
+        {
+            if (!X86.Sse2.IsSse2Supported)
+                return AdvSimd.Arm64.ZipLow(a, b);
+            return new Vector128<T>
+            {
+                Value = sizeof(T) switch
+                {
+                    1 => X86.Sse2.unpacklo_epi8(a.Value, b.Value),
+                    2 => X86.Sse2.unpacklo_epi16(a.Value, b.Value),
+                    4 => X86.Sse2.unpacklo_epi32(a.Value, b.Value),
+                    _ => X86.Sse2.unpacklo_epi64(a.Value, b.Value)
+                }
+            };
+        }
+
+        /// <summary>Interleaves the high half of each 128-bit group.</summary>
+        /// <typeparam name="T">Integer lane type.</typeparam>
+        /// <param name="a">Even lanes.</param><param name="b">Odd lanes.</param>
+        /// <returns>Interleaved lanes in their original groups.</returns>
+        internal static Vector128<T> UnpackHigh<T>(Vector128<T> a, Vector128<T> b) where T : unmanaged
+        {
+            if (!X86.Sse2.IsSse2Supported)
+                return AdvSimd.Arm64.ZipHigh(a, b);
+            return new Vector128<T>
+            {
+                Value = sizeof(T) switch
+                {
+                    1 => X86.Sse2.unpackhi_epi8(a.Value, b.Value),
+                    2 => X86.Sse2.unpackhi_epi16(a.Value, b.Value),
+                    4 => X86.Sse2.unpackhi_epi32(a.Value, b.Value),
+                    _ => X86.Sse2.unpackhi_epi64(a.Value, b.Value)
+                }
+            };
+        }
+
+
         /// <summary>Loads a complete unaligned vector.</summary>
         /// <param name="source">Input.</param>
         /// <returns>The loaded vector.</returns>

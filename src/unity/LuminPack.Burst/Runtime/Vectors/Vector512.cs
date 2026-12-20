@@ -49,6 +49,10 @@ namespace LuminPack.Burst
         /// <returns>Unchanged bits.</returns>
         internal Vector512<short> AsInt16() => Vector512.Create(Low.AsInt16(), High.AsInt16());
 
+        /// <summary>Reinterprets all lanes as unsigned 16-bit values.</summary>
+        /// <returns>Unchanged bits.</returns>
+        internal Vector512<ushort> AsUInt16() => Vector512.Create(Low.AsUInt16(), High.AsUInt16());
+
         /// <summary>Reinterprets all lanes as unsigned words.</summary>
         /// <returns>Unchanged bits.</returns>
         internal Vector512<uint> AsUInt32() => Vector512.Create(Low.AsUInt32(), High.AsUInt32());
@@ -259,6 +263,13 @@ namespace LuminPack.Burst
 
         #region Conversion and shuffling
 
+        /// <summary>Reinterprets a complete register without accessing caller storage.</summary>
+        /// <typeparam name="TFrom">Input lane type.</typeparam><typeparam name="TTo">Result lane type.</typeparam>
+        /// <param name="value">Input register.</param><returns>The same bits with new lane boundaries.</returns>
+        internal static Vector512<TTo> As<TFrom, TTo>(this Vector512<TFrom> value)
+            where TFrom : unmanaged where TTo : unmanaged =>
+            Create(value.Low.As<TFrom, TTo>(), value.High.As<TFrom, TTo>());
+
         /// <summary>Permutes both halves using full-vector selectors.</summary>
         /// <typeparam name="T">Unsigned integer lane type.</typeparam>
         /// <param name="value">Input.</param>
@@ -268,7 +279,7 @@ namespace LuminPack.Burst
             where T : unmanaged
         {
             Vector512<T> result = default;
-            ref T output = ref KernelMemory.As<Vector512<T>, T>(ref result);
+            ref byte output = ref KernelMemory.As<Vector512<T>, byte>(ref result);
             for (int i = 0; i < Vector512<T>.Count; i++)
             {
                 T lane = indices.GetElement(i);
@@ -280,7 +291,7 @@ namespace LuminPack.Burst
                         ? KernelMemory.As<T, uint>(ref lane)
                         : KernelMemory.As<T, ulong>(ref lane);
                 if (index < (ulong)Vector512<T>.Count)
-                    KernelMemory.Add(ref output, i) = value.GetElement((int)index);
+                    KernelMemory.WriteUnaligned(ref KernelMemory.Add(ref output, i * sizeof(T)), value.GetElement((int)index));
             }
 
             return result;
