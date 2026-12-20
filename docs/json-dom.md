@@ -55,7 +55,7 @@ Parsing validates a single complete value, including separators, escapes, UTF-8,
 
 Use `LuminJsonParser` in a sequential consumer to reuse the index and decoded text storage. Every call to `ParseBorrowed` invalidates earlier elements, properties, enumerators and borrowed spans, even when the new parse fails. Keep the input alive and unchanged until the next call or disposal. Finish reading first, and call `Clone()` on any subtree that must survive. Give each concurrent consumer its own parser.
 
-For short messages the parser can retain bounded structural information, including property names. It verifies the structure and reparses every scalar, falling back to the full parser when needed. It never reads the previous input buffer on a new call. Disposal clears retained names. Avoid reentering or disposing the parser from an input callback.
+For messages up to 256 bytes, the parser can retain structural information for up to four layouts, including property names. It verifies the structure and reparses every scalar, falling back to the full parser when needed. It never reads the previous input buffer on a new call. Disposal clears retained names. Avoid reentering or disposing the parser from an input callback.
 
 ```csharp
 using var parser = new LuminJsonParser();

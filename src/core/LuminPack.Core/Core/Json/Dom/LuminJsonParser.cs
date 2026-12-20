@@ -13,7 +13,7 @@ namespace LuminPack;
 public sealed class LuminJsonParser : IDisposable
 {
     private LuminJsonDocument? _document = LuminJsonDocument.CreateReusable();
-    private LuminJsonDocument.MessageLayout _layout;
+    private LuminJsonDocument.MessageLayouts _layout;
 
     /// <summary>Indexes a caller-owned UTF-8 window, replacing the previous result.</summary>
     /// <param name="utf8Json">One complete document. Keep it alive and unchanged until the next call or disposal.</param>
@@ -74,7 +74,14 @@ public sealed partial class LuminJsonDocument
     /// <param name="maxDepth">The current depth limit.</param>
     /// <param name="layout">Structural information for the current stream.</param>
     /// <returns>The first validated row in the new generation.</returns>
-    internal LuminJsonElement Reload(ReadOnlyMemory<byte> input, int maxDepth, ref MessageLayout layout)
+    // Keep the structural verifier out of caller loops so that number,
+    // string and property access can be inlined at their actual use sites.
+#if NET8_0_OR_GREATER
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+#else
+    [MethodImpl(MethodImplOptions.NoInlining)]
+#endif
+    internal LuminJsonElement Reload(ReadOnlyMemory<byte> input, int maxDepth, ref MessageLayouts layout)
     {
         Version++;
         if (_firstTable is not null)
@@ -91,7 +98,7 @@ public sealed partial class LuminJsonDocument
                 LuminPackExceptionHelper.ThrowFormatException("JSON document exceeds the supported input length.");
             layout.Reading = true;
             var span = input.Span;
-            if (!layout.Read(span, rows, maxDepth, ref decoded))
+            if (!layout.Read(span, rows, maxDepth, ref decoded, out bool clearHints))
             {
                 _rootKey0 = _rootKey1 = _rootKey2 = 0;
                 if (decoded.Used != 0)
@@ -106,7 +113,7 @@ public sealed partial class LuminJsonDocument
                     InvalidJson(end, "Unexpected data after the top-level JSON value");
                 layout.Capture(span, rows, maxDepth);
             }
-            else if (layout.VariableNames)
+            else if (clearHints)
                 _rootKey0 = _rootKey1 = _rootKey2 = 0;
             _utf8 = input;
             complete = true;

@@ -764,6 +764,46 @@ public sealed class JsonDomTest
         }
     }
 
+    /// <summary>Alternates several layouts and checks names, independent storage and recovery.</summary>
+    [Fact]
+    public void SequentialLayoutsSwitchBetweenMessageWidths()
+    {
+        using var parser = new LuminJsonParser();
+        LuminJsonElement saved = default;
+        for (int i = 0; i < 100; i++)
+        {
+            string value = (100 + i).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string json = (i % 4) switch
+            {
+                0 => "{\"name\":\"one\",\"id\":" + value + "}",
+                1 => "{\"id\":0,\"name\":\"\\u2603\",\"id\":" + value + "}",
+                2 => "{\"tag\":true,\"child\":[{},1],\"id\":" + value + "}",
+                _ => "{\"id\":" + value + ",\"items\":[\"\\u0041\",[2,3]],\"active\":false}"
+            };
+            byte[] input = Encoding.UTF8.GetBytes(json);
+            var root = parser.ParseBorrowed(input, 3);
+            Assert.Equal(100 + i, root.GetProperty("id"u8).GetInt32());
+            Assert.Equal(json, root.GetRawText());
+            if (i % 4 == 1)
+                Assert.True(root.GetProperty("name"u8).ValueEquals("☃"u8));
+            if (i % 4 == 3)
+            {
+                Assert.Equal("A", root["items"][0].GetString());
+                Assert.Equal(3, root["items"][1][1].GetInt32());
+            }
+            if (i == 1)
+                saved = root.Clone();
+            Array.Fill(input, (byte)0xcc);
+        }
+        Assert.Equal(101, saved.GetProperty("id"u8).GetInt32());
+        Assert.True(saved["name"].ValueEquals("☃"u8));
+        Assert.Throws<FormatException>(() => parser.ParseBorrowed("""{"name":"one","id":010}"""u8.ToArray(), 3));
+        Assert.Throws<FormatException>(() => parser.ParseBorrowed(
+            """{"id":123,"items":["\u0041",[2,3]],"active":false}"""u8.ToArray(), 2));
+        var ok = parser.ParseBorrowed("""{"name":"one","id":429}"""u8.ToArray(), 3);
+        Assert.Equal(429, ok.GetProperty("id"u8).GetInt32());
+    }
+
     /// <summary>Prevents a custom byte source from returning or reusing an active parser's storage.</summary>
     [Fact]
     public void SequentialParserGuardsAgainstReentrantInput()
