@@ -26,16 +26,20 @@ public sealed partial class LuminJsonDocument
 
     /// <summary>Indexes a bounded prefix for a previously completed subtree candidate.</summary>
     /// <param name="start">The beginning of at least 64 readable bytes on a 64-bit host.</param>
+    /// <param name="wide">Whether the entire 128-byte sample window is readable.</param>
     /// <returns>A table index. Slot zero is reserved for skipped candidates.</returns>
     /// <remarks>The prefix only selects a candidate. Reuse requires matching the
     /// complete input range and the exact same enclosing depth.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static uint SubtreeSlot(ref byte start)
+    private static uint SubtreeSlot(ref byte start, bool wide)
     {
+        // Compact keys and punctuation share the beginning of many records.
+        // Spread the probes further apart when there is no indentation.
+        bool compact = wide && Unsafe.Add(ref start, 1) > ' ';
         ulong a = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref start, 8));
-        ulong b = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref start, 20));
-        ulong c = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref start, 36));
-        ulong d = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref start, 48));
+        ulong b = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref start, compact ? 24 : 20));
+        ulong c = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref start, compact ? 56 : 36));
+        ulong d = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref start, compact ? 120 : 48));
         return (uint)(unchecked(((a ^ b) + (c ^ d)) * 11400714819323198485UL) >> 56);
     }
 

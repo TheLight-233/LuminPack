@@ -610,8 +610,8 @@ public sealed class JsonDomTest
     [Fact]
     public void LargeDocumentsValidateNonAdjacentSubtrees()
     {
-        const string row = """{"title":"Repeated record with a stable prefix longer than sixty-four bytes","data":["\ud83d\ude42",1]}""";
-        const string suffix = """{"title":"Repeated record with a stable prefix longer than sixty-four bytes","data":["\u0041",42]}""";
+        const string row = """{"title":"Repeated record with a shared prefix long enough to include all sampled bytes, with distinct escaped and numeric fields after the prefix","data":["\ud83d\ude42",1]}""";
+        const string suffix = """{"title":"Repeated record with a shared prefix long enough to include all sampled bytes, with distinct escaped and numeric fields after the prefix","data":["\u0041",42]}""";
         var parts = Enumerable.Range(0, 400).Select(i => i % 2 == 0 ? row : "null").ToArray();
         parts[46] = suffix;
         string Json(string tail) => "{\"items\":[" + string.Join(",\n ", parts) + "," + tail + "]}";

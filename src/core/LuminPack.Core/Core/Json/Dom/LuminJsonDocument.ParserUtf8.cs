@@ -51,7 +51,9 @@ public sealed partial class LuminJsonDocument
         // A key or value always consumes at least one distinct source byte,
         // even for a malformed chain of opening delimiters. Reserved storage
         // covers that upper bound without any assumptions about valid input.
-        Span<ulong> history = typeof(TStorage) == typeof(Repeated) ? stackalloc ulong[256] : default;
+        // Two candidates per prefix handle interleaved variants without
+        // unbounded collision chains. Only completed subtrees enter the table.
+        Span<ulong> history = typeof(TStorage) == typeof(Repeated) ? stackalloc ulong[512] : default;
         history.Clear();
         ref Row first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
         ref byte source = ref MemoryMarshal.GetReference(input);
@@ -220,20 +222,25 @@ public sealed partial class LuminJsonDocument
             if (typeof(TStorage) == typeof(Repeated) && IntPtr.Size == 8 && start <= length - 64 &&
                 (head == '{' || Unsafe.Add(ref source, start + 1) is (byte)'{' or (byte)'\n'))
             {
-                slot = SubtreeSlot(ref Unsafe.Add(ref source, start));
-                ulong candidate = history[(int)slot];
-                if (candidate != 0 && (uint)(candidate >> 32) == (uint)depthLimit)
+                slot = SubtreeSlot(ref Unsafe.Add(ref source, start), start <= length - 128);
+                for (int probe = (int)slot; probe < 512; probe += 256)
                 {
-                    int previous = (int)(uint)candidate;
-                    Row record = rows[previous];
-                    int bytes = record.Length;
-                    if (bytes <= length - start && record.Width <= rows.Length - used &&
-                        input.Slice(start, bytes).SequenceEqual(input.Slice(record.Start, bytes)))
+                    ulong candidate = history[probe];
+                    if (candidate == 0)
+                        break;
+                    if ((uint)(candidate >> 32) == (uint)depthLimit)
                     {
-                        CopyRecord(rows, previous, used, record.Width, start - record.Start);
-                        used += record.Width;
-                        position += bytes;
-                        goto Complete;
+                        int previous = (int)(uint)candidate;
+                        Row record = rows[previous];
+                        int bytes = record.Length;
+                        if (bytes <= length - start && record.Width <= rows.Length - used &&
+                            input.Slice(start, bytes).SequenceEqual(input.Slice(record.Start, bytes)))
+                        {
+                            CopyRecord(rows, previous, used, record.Width, start - record.Start);
+                            used += record.Width;
+                            position += bytes;
+                            goto Complete;
+                        }
                     }
                 }
             }
@@ -333,7 +340,10 @@ public sealed partial class LuminJsonDocument
         {
             uint slot = (uint)(open.Number >> 32);
             if (slot != 0)
+            {
+                history[(int)slot + 256] = history[(int)slot];
                 history[(int)slot] = ((ulong)((uint)depthLimit - 1) << 32) | (uint)parent;
+            }
         }
         // Only try the first record of an array. A mismatch in a heterogeneous
         // sequence therefore cannot restart a speculative scan for each sibling.
