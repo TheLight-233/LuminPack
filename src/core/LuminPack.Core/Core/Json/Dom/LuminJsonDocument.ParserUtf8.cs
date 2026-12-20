@@ -1,5 +1,8 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+#if NET8_0_OR_GREATER
+using System.Runtime.Intrinsics.Arm;
+#endif
 using LuminPack.Code;
 using LuminPack.Core;
 using LuminPack.Option;
@@ -79,199 +82,102 @@ public sealed partial class LuminJsonDocument
         }
         else if ((uint)(head - '0') <= 9 || head == '-')
         {
+            // Keep isolated numbers and short arrays in the main loop. Once a run
+            // continues, a dedicated scanner can reuse the reserved row window.
             int inlineCount = 0;
             while (true)
             {
-            {
-                int p = start;
                 bool negative = head == '-';
-                int firstDigit = head;
-                if (negative)
-                {
-                    p++;
-                    if (p >= length)
-                        goto NumberFallback;
-                    firstDigit = Unsafe.Add(ref source, p);
-                }
-                if ((uint)(firstDigit - '0') > 9)
+                int digitStart = negative ? start + 1 : start;
+                if (digitStart >= length)
                     goto NumberFallback;
-                ulong sig;
-                int digits;
-                int nextUnit = -1;
-                if (firstDigit != '0')
+                ref byte inputDigit = ref Unsafe.Add(ref source, digitStart);
+                uint firstDigit = (uint)(inputDigit - '0');
+                if (firstDigit > 9)
+                    goto NumberFallback;
+                ulong sig = firstDigit;
+                int digits = 1;
+                if (firstDigit != 0)
                 {
-                    sig = (uint)(firstDigit - '0');
-                    digits = 1;
-                    p++;
-                    while (p < length)
+                    if (digitStart <= length - 4)
                     {
-                        int unit = Unsafe.Add(ref source, p);
-                        uint d = (uint)(unit - '0');
-                        if (d > 9)
-                        {
-                            nextUnit = unit;
+                        if (!AppendDigitUtf8(ref inputDigit, 1, ref sig))
+                            goto Separator;
+                        digits = 2;
+                        if (!AppendDigitUtf8(ref inputDigit, 2, ref sig))
+                            goto Separator;
+                        digits = 3;
+                    }
+                    while (digitStart + digits < length)
+                    {
+                        uint digit = (uint)(Unsafe.Add(ref inputDigit, digits) - '0');
+                        if (digit > 9)
                             break;
-                        }
-                        if (digits >= 18)
+                        if (digits == 18)
                             goto NumberFallback;
-                        sig = sig * 10 + d;
+                        sig = sig * 10 + digit;
                         digits++;
-                        p++;
                     }
                 }
-                else
-                {
-                    sig = 0;
-                    digits = 1;
-                    p++;
-                    nextUnit = p < length ? Unsafe.Add(ref source, p) : -1;
-                }
+            Separator:
+                int p = digitStart + digits;
+                int nextUnit = p < length ? Unsafe.Add(ref source, p) : -1;
                 if (nextUnit == '.')
                 {
-                            p++;
-                            if (p >= length)
-                                goto NumberFallback;
-                            int fractionUnit = Unsafe.Add(ref source, p);
-                            if ((uint)(fractionUnit - '0') > 9 || digits > 14)
-                                goto NumberFallback;
-                            int fractionDigits = 0;
-                            bool fractionQuad = false;
-#if NET8_0_OR_GREATER
-                            if (BitConverter.IsLittleEndian && p <= length - 4 &&
-                                TryReadDigitQuadUtf8(ref Unsafe.Add(ref source, p), out uint fraction))
-                            {
-                                sig = sig * 10000 + fraction;
-                                digits += 4;
-                                fractionDigits = 4;
-                                p += 4;
-                                fractionQuad = true;
-                                if (p < length && (uint)(Unsafe.Add(ref source, p) - '0') <= 9)
-                                {
-                                    if (IntPtr.Size == 8)
-                                    {
-                                        while (digits <= 10 && p <= length - 8 &&
-                                            TryReadDigitOctUtf8(ref Unsafe.Add(ref source, p), out ulong oct))
-                                        {
-                                            sig = sig * 100000000UL + oct;
-                                            digits += 8;
-                                            fractionDigits += 8;
-                                            p += 8;
-                                        }
-                                    }
-                                    while (digits <= 14 && p <= length - 4 &&
-                                        (uint)(Unsafe.Add(ref source, p) - '0') <= 9 &&
-                                        TryReadDigitQuadUtf8(ref Unsafe.Add(ref source, p), out uint more))
-                                    {
-                                        sig = sig * 10000 + more;
-                                        digits += 4;
-                                        fractionDigits += 4;
-                                        p += 4;
-                                    }
-                                }
-                            }
-#endif
-                            if (!fractionQuad)
-                            {
-                                sig = sig * 10 + (uint)(fractionUnit - '0');
-                                digits++;
-                                fractionDigits = 1;
-                                p++;
-                            }
-                            while (p < length)
-                            {
-                                uint d = (uint)(Unsafe.Add(ref source, p) - '0');
-                                if (d > 9)
-                                    break;
-                                if (digits >= 18)
-                                    goto NumberFallback;
-                                sig = sig * 10 + d;
-                                digits++;
-                                fractionDigits++;
-                                p++;
-                            }
-                            bool exponentNegative = false;
-                            int exponent = 0;
-                            if (p < length && (Unsafe.Add(ref source, p) | 32) == 'e')
-                            {
-                                p++;
-                                if (p < length && Unsafe.Add(ref source, p) == '-')
-                                {
-                                    exponentNegative = true;
-                                    p++;
-                                }
-                                else if (p < length && Unsafe.Add(ref source, p) == '+')
-                                    p++;
-                                int exponentStart = p;
-                                int exponentDigits = 0;
-                                while (p < length)
-                                {
-                                    uint d = (uint)(Unsafe.Add(ref source, p) - '0');
-                                    if (d > 9)
-                                        break;
-                                    if (exponentDigits >= 3)
-                                        goto NumberFallback;
-                                    exponent = exponent * 10 + (int)d;
-                                    exponentDigits++;
-                                    p++;
-                                }
-                                if (p == exponentStart)
-                                    goto NumberFallback;
-                                if (!exponentNegative && (long)digits + exponent > 308)
-                                    goto NumberFallback;
-                            }
-                            if (LuminPackJsonReader.TryComposeDouble(sig,
-                                (exponentNegative ? -exponent : exponent) - fractionDigits, negative, out double real))
-                            {
-                                position = p;
-                                Unsafe.Add(ref first, used++) = Row.Token(start, p - start, RowKind.Floating,
-                                    unchecked((ulong)BitConverter.DoubleToInt64Bits(real)));
-                                goto NumberInlineDone;
-                            }
+                    int fractionStart = p + 1;
+                    p = ReadFractionUtf8(ref source, length, fractionStart, digits, ref sig);
+                    if (p < 0)
+                        goto NumberFallback;
+                    int fractionDigits = p - fractionStart;
+                    digits += fractionDigits;
+                    int exponent = 0;
+                    if (p < length && (Unsafe.Add(ref source, p) | 32) == 'e')
+                    {
+                        p = ReadExponentUtf8(ref source, length, p, digits, out exponent);
+                        if (p < 0)
                             goto NumberFallback;
+                    }
+                    if (LuminPackJsonReader.TryComposeDouble(sig,
+                        exponent - fractionDigits, negative, out double real))
+                    {
+                        position = p;
+                        Unsafe.Add(ref first, used++) = Row.Token(start, p - start, RowKind.Floating,
+                            unchecked((ulong)BitConverter.DoubleToInt64Bits(real)));
+                        goto NumberInlineDone;
+                    }
+                    goto NumberFallback;
                 }
                 if ((nextUnit | 32) == 'e')
                     goto NumberFallback;
                 position = p;
                 Unsafe.Add(ref first, used++) = Row.Token(start, p - start,
                     negative ? RowKind.IntegerNegative : RowKind.IntegerPositive, sig);
-                goto NumberInlineDone;
-            }
-        NumberFallback:
-            if ((container & 1) == 0 && parent >= 0)
-            {
-                int baseChildren = container >> 1;
-                ulong run = ParseNumberRunUtf8(ref rows, ref source, length, start, head, used, baseChildren);
-                position = (int)(run >> 32);
-                int children = (int)(uint)run;
-                used += children - baseChildren + 1;
-                container = children << 1;
-                first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
-            }
-            else
-            {
-                position = ParseNumberRowUtf8(ref Unsafe.Add(ref first, used++), ref source, length, start, head);
-            }
-            break;
-        NumberInlineDone:
-            if ((container & 1) != 0 || parent < 0 || used + 3 > rows.Length ||
-                position > length - 2 || Unsafe.Add(ref source, position) != ',')
+
+            NumberInlineDone:
+                if ((container & 1) != 0 || parent < 0 || used + 3 > rows.Length ||
+                    position > length - 2 || Unsafe.Add(ref source, position) != ',')
+                    break;
+                head = Unsafe.Add(ref source, position + 1);
+                if ((uint)(head - '0') > 9 && head != '-')
+                    break;
+                container += 2;
+                start = position + 1;
+                if (++inlineCount < 2)
+                    continue;
+
+            NumberFallback:
+                if ((container & 1) == 0 && parent >= 0)
+                {
+                    ulong run = ParseNumberRunUtf8(rows, ref source, length, start, head, used);
+                    position = (int)(run >> 32);
+                    int end = (int)(uint)run;
+                    // Complete accounts for the final child, including single-token runs.
+                    container += (end - used - 1) << 1;
+                    used = end;
+                }
+                else
+                    position = ParseNumberRowUtf8(ref Unsafe.Add(ref first, used++), ref source, length, start, head);
                 break;
-            head = Unsafe.Add(ref source, position + 1);
-            if ((uint)(head - '0') > 9 && head != '-')
-                break;
-            container += 2;
-            start = position + 1;
-            if (++inlineCount >= 2)
-            {
-                int baseChildren = container >> 1;
-                ulong run = ParseNumberRunUtf8(ref rows, ref source, length, start, head, used, baseChildren);
-                position = (int)(run >> 32);
-                int children = (int)(uint)run;
-                used += children - baseChildren + 1;
-                container = children << 1;
-                first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
-                break;
-            }
             }
         }
         else if (head is '[' or '{')
@@ -358,54 +264,45 @@ public sealed partial class LuminJsonDocument
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static int ParseNumberRowUtf8(ref Row destination, ref byte source, int length, int start, int head)
     {
-        int end = NumberEndUtf8(ref source, length, start, head, out bool floating, out ulong number);
+        int end = NumberEndSlowUtf8(ref source, length, start, head, out bool floating, out ulong number);
         RowKind kind = floating ? RowKind.Floating :
             head == '-' ? RowKind.IntegerNegative : RowKind.IntegerPositive;
         destination = Row.Token(start, end - start, kind, number);
         return end;
     }
 
-    /// <summary>Parses a compact UTF-8 array number run directly into rows.</summary>
-    /// <param name="rows">The growable metadata lease.</param>
+    /// <summary>Parses a compact UTF-8 array number run directly into reserved rows.</summary>
+    /// <param name="rows">The current metadata lease with space for the first value.</param>
     /// <param name="source">The start of the bounded source window.</param>
     /// <param name="length">The bounded source length.</param>
     /// <param name="start">First code unit of the first number.</param>
     /// <param name="head">First digit or minus sign of the first number.</param>
     /// <param name="used">Next free row index.</param>
-    /// <param name="children">Child count already committed before this run.</param>
-    /// <returns>The final position in the high word and the child count in the low word.</returns>
+    /// <returns>The final position in the high word and the next free row index in the low word.</returns>
+#if NET8_0_OR_GREATER
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+#else
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static ulong ParseNumberRunUtf8(ref Row[] rows, ref byte source, int length,
-        int start, int head, int used, int children)
+#endif
+    private static ulong ParseNumberRunUtf8(Row[] rows, ref byte source, int length, int start, int head, int used)
     {
-        Row[] localRows = rows;
-        ref Row first = ref LuminPackMarshal.GetNotNullArrayReference(localRows);
-        int localUsed = used;
-        int localPosition;
-        int localChildren = children;
+        ref Row first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
+        int position;
         while (true)
         {
-            localPosition = NumberEndUtf8(ref source, length, start, head, out bool floating, out ulong number);
-            if (localUsed + 3 > localRows.Length)
-            {
-                Grow(ref localRows, localUsed, length, localPosition);
-                first = ref LuminPackMarshal.GetNotNullArrayReference(localRows);
-            }
+            position = NumberEndUtf8(ref source, length, start, head, out bool floating, out ulong number);
             RowKind kind = floating ? RowKind.Floating :
                 head == '-' ? RowKind.IntegerNegative : RowKind.IntegerPositive;
-            Unsafe.Add(ref first, localUsed++) = Row.Token(start, localPosition - start, kind, number);
-            // Continue a compact run only if another row and the next head are both available.
-            if (localUsed + 3 > localRows.Length || localPosition > length - 2 ||
-                Unsafe.Add(ref source, localPosition) != ',')
+            Unsafe.Add(ref first, used++) = Row.Token(start, position - start, kind, number);
+            // Return to the main array loop for growth before the next value.
+            if (used + 3 > rows.Length || position > length - 2 || Unsafe.Add(ref source, position) != ',')
                 break;
-            head = Unsafe.Add(ref source, localPosition + 1);
+            head = Unsafe.Add(ref source, position + 1);
             if ((uint)(head - '0') > 9 && head != '-')
                 break;
-            localChildren++;
-            start = localPosition + 1;
+            start = position + 1;
         }
-        rows = localRows;
-        return ((ulong)(uint)localPosition << 32) | (uint)localChildren;
+        return ((ulong)(uint)position << 32) | (uint)used;
     }
 
     /// <summary>Finds the next UTF-8 token head, skipping only JSON whitespace.</summary>
@@ -489,6 +386,111 @@ public sealed partial class LuminJsonDocument
         return Row.Token(start, fullLength, size < 0 ? RowKind.EscapedString : RowKind.PlainString);
     }
 
+    /// <summary>Reads a short signed decimal exponent following its exponent marker.</summary>
+    /// <param name="source">The start of the bounded source window.</param>
+    /// <param name="length">The bounded source length.</param>
+    /// <param name="cur">Position of the exponent marker.</param>
+    /// <param name="digits">The number of digits already decoded.</param>
+    /// <param name="exponent">The signed exponent on success.</param>
+    /// <returns>The position after the digits, or minus one to use the full scanner.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int ReadExponentUtf8(ref byte source, int length, int cur, int digits, out int exponent)
+    {
+        exponent = 0;
+        if (++cur >= length)
+            return -1;
+        int unit = Unsafe.Add(ref source, cur);
+        bool negative = unit == '-';
+        if (negative || unit == '+')
+        {
+            if (++cur >= length)
+                return -1;
+            unit = Unsafe.Add(ref source, cur);
+        }
+        int value = unit - '0';
+        if ((uint)value > 9)
+            return -1;
+        int first = cur++;
+        while (cur < length)
+        {
+            uint next = (uint)(Unsafe.Add(ref source, cur) - '0');
+            if (next > 9)
+                break;
+            if (cur - first >= 3)
+                return -1;
+            value = value * 10 + (int)next;
+            cur++;
+        }
+        exponent = negative ? -value : value;
+        return digits + exponent > 308 ? -1 : cur;
+    }
+
+    /// <summary>Extends a bounded significand with decimal digits after the point.</summary>
+    /// <param name="source">The start of the bounded source window.</param>
+    /// <param name="length">The bounded source length.</param>
+    /// <param name="cur">First byte after the decimal point.</param>
+    /// <param name="digits">Number of validated integer digits.</param>
+    /// <param name="sig">The integral magnitude, extended on success.</param>
+    /// <returns>The position after the digits, or minus one to use the full scanner.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int ReadFractionUtf8(ref byte source, int length, int cur, int digits, ref ulong sig)
+    {
+        if (cur >= length || digits > 14)
+            return -1;
+        int digitStart = cur - digits - 1;
+#if NET8_0_OR_GREATER
+        // The block starts before the point and spans seventeen input bytes.
+        // Skip the vector probe when a fifth fractional digit is already ruled out.
+        if (AdvSimd.Arm64.IsSupported && Dp.IsSupported && BitConverter.IsLittleEndian &&
+            cur <= length - 16 && (uint)(Unsafe.Add(ref source, cur + 4) - '0') <= 9 &&
+            LuminPackJsonReader.TryReadDecimalBlock(ref Unsafe.Add(ref source, digitStart), digits, out ulong block))
+        {
+            sig = block;
+            cur = digitStart + 17;
+        }
+        else if (BitConverter.IsLittleEndian && cur <= length - 4 &&
+            TryReadDigitQuadUtf8(ref Unsafe.Add(ref source, cur), out uint quad))
+        {
+            sig = sig * 10000 + quad;
+            cur += 4;
+            if (cur < length && (uint)(Unsafe.Add(ref source, cur) - '0') <= 9)
+            {
+                if (IntPtr.Size == 8 && digits <= 6 && cur <= length - 8 &&
+                    TryReadDigitOctUtf8(ref Unsafe.Add(ref source, cur), out ulong oct))
+                {
+                    sig = sig * 100000000UL + oct;
+                    cur += 8;
+                }
+                while (cur - digitStart <= 15 && cur <= length - 4 &&
+                    TryReadDigitQuadUtf8(ref Unsafe.Add(ref source, cur), out uint more))
+                {
+                    sig = sig * 10000 + more;
+                    cur += 4;
+                }
+            }
+        }
+        else
+#endif
+        {
+            uint digit = (uint)(Unsafe.Add(ref source, cur) - '0');
+            if (digit > 9)
+                return -1;
+            sig = sig * 10 + digit;
+            cur++;
+        }
+        while (cur < length)
+        {
+            uint digit = (uint)(Unsafe.Add(ref source, cur) - '0');
+            if (digit > 9)
+                break;
+            if (cur - digitStart >= 19)
+                return -1;
+            sig = sig * 10 + digit;
+            cur++;
+        }
+        return cur;
+    }
+
     /// <summary>Checks four bounded UTF-8 digit bytes and combines the two decimal pairs.</summary>
     /// <param name="source">The first byte of the checked four-byte window.</param>
     /// <param name="value">The four decimal digits on success.</param>
@@ -536,211 +538,270 @@ public sealed partial class LuminJsonDocument
     private static int NumberEndUtf8(ref byte source, int length, int start, int firstDigitValue,
         out bool floating, out ulong number)
     {
+        // Port of yyjson 0.13.0 read_num (Copyright (c) 2020 YaoYuan, MIT).
+        // Its integral and fractional ladders share a digit budget. A bounded
+        // window covers 19 digits, a point and a separator without input padding.
+        // Unroll through the common 32-bit widths and loop for the remaining digits.
         bool negative = firstDigitValue == '-';
         int digitStart = negative ? start + 1 : start;
-        int first;
-        if ((uint)digitStart >= (uint)length)
-        {
-            if (negative)
-                InvalidJson(digitStart, "Expected a digit");
-            return NumberEndSlowUtf8(ref source, length, start, firstDigitValue, out floating, out number);
-        }
-        first = Unsafe.Add(ref source, digitStart);
-        if ((uint)(first - '0') > 9)
-        {
-            if (negative)
-                InvalidJson(digitStart, "Expected a digit");
-            return NumberEndSlowUtf8(ref source, length, start, firstDigitValue, out floating, out number);
-        }
-        ulong sig;
-        int digits;
-        int cur;
-        int next;
-        if (first == '0')
-        {
-            sig = 0;
-            digits = 1;
-            cur = digitStart + 1;
-            next = cur < length ? Unsafe.Add(ref source, cur) : -1;
-        }
-        else
-        {
-            sig = (uint)(first - '0');
-            digits = 1;
-            cur = digitStart + 1;
-            bool wide = false;
+        if (digitStart > length - 21)
+            goto Slow;
+        ref byte input = ref Unsafe.Add(ref source, digitStart);
+        uint first = (uint)(input - '0');
+        if (first > 9)
+            goto Slow;
+        ulong sig = first;
+        int point, end;
+        if (first == 0)
+            goto Separator1;
+        if (!AppendDigitUtf8(ref input, 1, ref sig))
+            goto Separator1;
+        if (!AppendDigitUtf8(ref input, 2, ref sig))
+            goto Separator2;
+        if (!AppendDigitUtf8(ref input, 3, ref sig))
+            goto Separator3;
+        if (!AppendDigitUtf8(ref input, 4, ref sig))
+            goto Separator4;
+        if (!AppendDigitUtf8(ref input, 5, ref sig))
+            goto Separator5;
+        if (!AppendDigitUtf8(ref input, 6, ref sig))
+            goto Separator6;
+        if (!AppendDigitUtf8(ref input, 7, ref sig))
+            goto Separator7;
 #if NET8_0_OR_GREATER
-            if (BitConverter.IsLittleEndian && digitStart <= length - 4 &&
-                TryReadDigitQuadUtf8(ref Unsafe.Add(ref source, digitStart), out uint initial))
-            {
-                sig = initial;
-                digits = 4;
-                cur = digitStart + 4;
-                wide = true;
-            }
+        if (BitConverter.IsLittleEndian && IntPtr.Size == 8 && (uint)(Unsafe.Add(ref input, 8) - '0') <= 9 &&
+            TryReadDigitOctUtf8(ref Unsafe.Add(ref input, 8), out ulong more))
+        {
+            sig = sig * 100000000UL + more;
+            end = 16;
+            goto IntegerTail;
+        }
 #endif
-            while (true)
-            {
-                if (cur >= length)
-                {
-                    next = -1;
-                    break;
-                }
-                int unit = Unsafe.Add(ref source, cur);
-                uint d = (uint)(unit - '0');
-                if (d > 9)
-                {
-                    next = unit;
-                    break;
-                }
-                if (digits >= 18)
-                    return NumberEndSlowUtf8(ref source, length, start, firstDigitValue, out floating, out number);
+        if (!AppendDigitUtf8(ref input, 8, ref sig))
+            goto Separator8;
+        if (!AppendDigitUtf8(ref input, 9, ref sig))
+            goto Separator9;
+        if (!AppendDigitUtf8(ref input, 10, ref sig))
+            goto Separator10;
+        end = 11;
 #if NET8_0_OR_GREATER
-                if (wide)
-                {
-                    if (IntPtr.Size == 8 && digits <= 10 && cur <= length - 8 &&
-                        TryReadDigitOctUtf8(ref Unsafe.Add(ref source, cur), out ulong moreOct))
-                    {
-                        sig = sig * 100000000UL + moreOct;
-                        digits += 8;
-                        cur += 8;
-                        continue;
-                    }
-                    if (digits <= 14 && cur <= length - 4 &&
-                        TryReadDigitQuadUtf8(ref Unsafe.Add(ref source, cur), out uint moreQuad))
-                    {
-                        sig = sig * 10000 + moreQuad;
-                        digits += 4;
-                        cur += 4;
-                        continue;
-                    }
-                }
+    IntegerTail:
 #endif
-                sig = sig * 10 + d;
-                digits++;
-                cur++;
-            }
-        }
-        bool isFloating = false;
-        int fractionDigits = 0;
-        if (next == '.')
+        while (end < 19 && AppendDigitUtf8(ref input, end, ref sig))
+            end++;
+        if (end == 19 && ((uint)(Unsafe.Add(ref input, end) - '0') <= 9 || (negative && sig > 1UL << 63)))
+            goto Slow;
+        if (Unsafe.Add(ref input, end) != '.')
+            goto Integer;
+        point = end++;
+        goto LongFraction;
+
+        // At the first separator, resume the fractional ladder at exactly the
+        // number of digits already accumulated, or finish the integer.
+    Separator1:
+        if (Unsafe.Add(ref input, 1) != '.')
         {
-            isFloating = true;
-            cur++;
-            if (cur >= length || (uint)(Unsafe.Add(ref source, cur) - '0') > 9)
-                InvalidJson(cur, "Expected digits after the decimal point");
-            if (digits > 14)
-                return NumberEndSlowUtf8(ref source, length, start, firstDigitValue, out floating, out number);
-            bool fractionQuad = false;
+            end = 1;
+            goto Integer;
+        }
+        point = 1;
+        goto Fraction1;
+    Separator2:
+        if (Unsafe.Add(ref input, 2) != '.')
+        {
+            end = 2;
+            goto Integer;
+        }
+        point = 2;
+        goto Fraction2;
+    Separator3:
+        if (Unsafe.Add(ref input, 3) != '.')
+        {
+            end = 3;
+            goto Integer;
+        }
+        point = 3;
+        goto Fraction3;
+    Separator4:
+        if (Unsafe.Add(ref input, 4) != '.')
+        {
+            end = 4;
+            goto Integer;
+        }
+        point = 4;
+        goto Fraction4;
+    Separator5:
+        if (Unsafe.Add(ref input, 5) != '.')
+        {
+            end = 5;
+            goto Integer;
+        }
+        point = 5;
+        goto Fraction5;
+    Separator6:
+        if (Unsafe.Add(ref input, 6) != '.')
+        {
+            end = 6;
+            goto Integer;
+        }
+        point = 6;
+        goto Fraction6;
+    Separator7:
+        if (Unsafe.Add(ref input, 7) != '.')
+        {
+            end = 7;
+            goto Integer;
+        }
+        point = 7;
+        goto Fraction7;
+    Separator8:
+        if (Unsafe.Add(ref input, 8) != '.')
+        {
+            end = 8;
+            goto Integer;
+        }
+        point = 8;
+        goto Fraction8;
+    Separator9:
+        if (Unsafe.Add(ref input, 9) != '.')
+        {
+            end = 9;
+            goto Integer;
+        }
+        point = 9;
+        goto Fraction9;
+    Separator10:
+        if (Unsafe.Add(ref input, 10) != '.')
+        {
+            end = 10;
+            goto Integer;
+        }
+        point = 10;
+        goto Fraction10;
+    Integer:
+        if ((Unsafe.Add(ref input, end) | 32) == 'e')
+        {
+            // With no point, the initial adjustment to the exponent is zero.
+            point = end - 1;
+            goto Exponent;
+        }
+        number = sig;
+        floating = false;
+        return digitStart + end;
+
+    Fraction1:
+        if (!AppendDigitUtf8(ref input, 2, ref sig))
+        {
+            end = 2;
+            goto Finish;
+        }
+    Fraction2:
+        if (!AppendDigitUtf8(ref input, 3, ref sig))
+        {
+            end = 3;
+            goto Finish;
+        }
+    Fraction3:
+        if (!AppendDigitUtf8(ref input, 4, ref sig))
+        {
+            end = 4;
+            goto Finish;
+        }
+    Fraction4:
+        if (!AppendDigitUtf8(ref input, 5, ref sig))
+        {
+            end = 5;
+            goto Finish;
+        }
+    Fraction5:
 #if NET8_0_OR_GREATER
-            if (BitConverter.IsLittleEndian && cur <= length - 4 &&
-                TryReadDigitQuadUtf8(ref Unsafe.Add(ref source, cur), out uint fraction))
-            {
-                sig = sig * 10000 + fraction;
-                digits += 4;
-                fractionDigits = 4;
-                cur += 4;
-                fractionQuad = true;
-                if (cur < length && (uint)(Unsafe.Add(ref source, cur) - '0') <= 9)
-                {
-                    if (IntPtr.Size == 8)
-                    {
-                        while (digits <= 10 && cur <= length - 8 &&
-                            TryReadDigitOctUtf8(ref Unsafe.Add(ref source, cur), out ulong more))
-                        {
-                            sig = sig * 100000000UL + more;
-                            digits += 8;
-                            fractionDigits += 8;
-                            cur += 8;
-                        }
-                    }
-                    while (digits <= 14 && cur <= length - 4 &&
-                        (uint)(Unsafe.Add(ref source, cur) - '0') <= 9 &&
-                        TryReadDigitQuadUtf8(ref Unsafe.Add(ref source, cur), out uint more))
-                    {
-                        sig = sig * 10000 + more;
-                        digits += 4;
-                        fractionDigits += 4;
-                        cur += 4;
-                    }
-                }
-            }
+        // At most five integer digits reached this point. Both vector loads
+        // fit in the checked window. A failed probe leaves sig unchanged.
+        if (BitConverter.IsLittleEndian && AdvSimd.Arm64.IsSupported && Dp.IsSupported &&
+            LuminPackJsonReader.TryReadDecimalBlock(ref input, point, out ulong wide))
+        {
+            sig = wide;
+            end = 17;
+            goto LongFraction;
+        }
 #endif
-            if (!fractionQuad)
-            {
-                uint d = (uint)(Unsafe.Add(ref source, cur) - '0');
-                sig = sig * 10 + d;
-                digits++;
-                fractionDigits++;
-                cur++;
-            }
-            while (true)
-            {
-                if (cur >= length)
-                {
-                    next = -1;
-                    break;
-                }
-                int unit = Unsafe.Add(ref source, cur);
-                uint d = (uint)(unit - '0');
-                if (d > 9)
-                {
-                    next = unit;
-                    break;
-                }
-                if (digits >= 18)
-                    return NumberEndSlowUtf8(ref source, length, start, firstDigitValue, out floating, out number);
-                sig = sig * 10 + d;
-                digits++;
-                fractionDigits++;
-                cur++;
-            }
-        }
-        bool exponentNegative = false;
-        int exponent = 0;
-        if (next is 'e' or 'E')
+        if (!AppendDigitUtf8(ref input, 6, ref sig))
         {
-            isFloating = true;
-            cur++;
-            if (cur < length && Unsafe.Add(ref source, cur) == '-')
-            {
-                exponentNegative = true;
-                cur++;
-            }
-            else if (cur < length && Unsafe.Add(ref source, cur) == '+')
-                cur++;
-            int firstExponentDigit = cur;
-            int exponentDigits = 0;
-            while (cur < length)
-            {
-                uint d = (uint)(Unsafe.Add(ref source, cur) - '0');
-                if (d > 9)
-                    break;
-                if (exponentDigits >= 3)
-                    return NumberEndSlowUtf8(ref source, length, start, firstDigitValue, out floating, out number);
-                exponent = exponent * 10 + (int)d;
-                exponentDigits++;
-                cur++;
-            }
-            if (cur == firstExponentDigit)
-                InvalidJson(cur, "Expected digits in the exponent");
-            if (!exponentNegative && (long)digits + exponent > 308)
-                return NumberEndSlowUtf8(ref source, length, start, firstDigitValue, out floating, out number);
+            end = 6;
+            goto Finish;
         }
-        if (!isFloating)
+    Fraction6:
+        if (!AppendDigitUtf8(ref input, 7, ref sig))
         {
-            floating = false;
-            number = sig;
-            return cur;
+            end = 7;
+            goto Finish;
         }
-        if (LuminPackJsonReader.TryComposeDouble(sig,
-            (exponentNegative ? -exponent : exponent) - fractionDigits, negative, out double real))
+    Fraction7:
+        if (!AppendDigitUtf8(ref input, 8, ref sig))
+        {
+            end = 8;
+            goto Finish;
+        }
+    Fraction8:
+        if (!AppendDigitUtf8(ref input, 9, ref sig))
+        {
+            end = 9;
+            goto Finish;
+        }
+    Fraction9:
+        if (!AppendDigitUtf8(ref input, 10, ref sig))
+        {
+            end = 10;
+            goto Finish;
+        }
+    Fraction10:
+        if (!AppendDigitUtf8(ref input, 11, ref sig))
+        {
+            end = 11;
+            goto Finish;
+        }
+        end = 12;
+    LongFraction:
+        while (end < 20 && AppendDigitUtf8(ref input, end, ref sig))
+            end++;
+        if (end == 20 && (uint)(Unsafe.Add(ref input, end) - '0') <= 9)
+            goto Slow;
+    Finish:
+        if (end == point + 1)
+            goto Slow;
+    Exponent:
+        int cur = digitStart + end;
+        int power = point + 1 - end;
+        if ((Unsafe.Add(ref input, end) | 32) == 'e')
+        {
+            cur = ReadExponentUtf8(ref source, length, cur, end, out int exponent);
+            if (cur < 0)
+                goto Slow;
+            power += exponent;
+        }
+        if (LuminPackJsonReader.TryComposeDouble(sig, power, negative, out double real))
         {
             floating = true;
             number = unchecked((ulong)BitConverter.DoubleToInt64Bits(real));
             return cur;
         }
-        return DecodeFloatingUtf8(ref source, length, start, cur, out floating, out number);
+    Slow:
+        return NumberEndSlowUtf8(ref source, length, start, firstDigitValue, out floating, out number);
+    }
+
+    /// <summary>Appends one more digit in the caller's bounded significand window.</summary>
+    /// <param name="input">The first unsigned digit.</param>
+    /// <param name="position">Offset within the validated input window.</param>
+    /// <param name="magnitude">The running magnitude of at most eighteen preceding digits.</param>
+    /// <returns>False at the first separator, leaving the magnitude unchanged.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool AppendDigitUtf8(ref byte input, int position, ref ulong magnitude)
+    {
+        uint digit = (uint)(Unsafe.Add(ref input, position) - '0');
+        if (digit > 9)
+            return false;
+        magnitude = magnitude * 10 + digit;
+        return true;
     }
 
     /// <summary>Validates long, leading-zero, and range-limited UTF-8 decimal tokens that bypass the fast reader.</summary>

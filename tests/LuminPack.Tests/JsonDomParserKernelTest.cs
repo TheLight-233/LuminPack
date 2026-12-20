@@ -203,6 +203,69 @@ public sealed class JsonDomParserKernelTest
         }
     }
 
+    /// <summary>Exercises the unrolled digit positions and the transition to a bounded decimal block.</summary>
+    [Fact]
+    public void CompactNumberWindowsPreserveDigitsAndRounding()
+    {
+        const string digits = "98765432101234567890";
+        var values = new List<string> { "0", "1", "-0.0000000000000000", "0.0000000000000001e-289" };
+        for (int width = 1; width <= digits.Length; width++)
+        {
+            string whole = digits.Substring(0, width);
+            values.Add(whole);
+            values.Add("-" + whole);
+            values.Add(whole + "E-007");
+            foreach (int total in new[] { 15, 16, 17, 18, 19, 20, 21 })
+            {
+                if (total <= width)
+                    continue;
+                string fraction = digits.Substring(0, total - width);
+                values.Add(whole + "." + fraction);
+                values.Add("-" + whole + "." + fraction + "e+2");
+            }
+        }
+        string json = "[" + string.Join(',', values) + "]";
+        byte[] input = Encoding.ASCII.GetBytes("prefix" + json + "999999999999999999999");
+        using var document = LuminJsonDocument.ParseBorrowed(input.AsMemory(6, json.Length));
+        var root = document.RootElement;
+        Assert.Equal(values.Count, root.GetArrayLength());
+        int index = 0;
+        foreach (var item in root.EnumerateArray())
+        {
+            string token = values[index++];
+            Assert.Equal(token, item.GetRawText());
+            double expected = double.Parse(token, NumberStyles.Float, NumberFormatInfo.InvariantInfo);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(expected), BitConverter.DoubleToInt64Bits(item.GetDouble()));
+        }
+        Assert.Equal(values.Count, index);
+    }
+
+    /// <summary>Rejects invalid digits inside runs and incomplete suffixes next to readable storage.</summary>
+    [Fact]
+    public void CompactNumberWindowsDoNotConsumePadding()
+    {
+        const string prefix = "[1,2,123.45678901234567,";
+        const string suffix = ",12345678901234567890,0]";
+        foreach (string invalid in new[] { "-", "01", "-01.5", "0.", "1.e4", "1E", "2e-", "-3E+", "1.2.3",
+                     "1.234567890123456e+", "1234567890123456789.", "1.7976931348623159e308" })
+        {
+            byte[] input = Encoding.ASCII.GetBytes(prefix + invalid + suffix);
+            Assert.Throws<FormatException>(() => LuminJsonDocument.ParseBorrowed(input));
+        }
+        const string number = "-123.4567890123456789e-23";
+        for (int i = 1; i < number.Length; i++)
+        {
+            byte[] input = Encoding.ASCII.GetBytes(prefix + number + suffix);
+            input[prefix.Length + i] = 0xff;
+            Assert.Throws<FormatException>(() => LuminJsonDocument.ParseBorrowed(input));
+        }
+        foreach (string incomplete in new[] { "-", "0.", "1e", "1e+", "0.1234567890123456E-" })
+        {
+            byte[] input = Encoding.ASCII.GetBytes(incomplete + "12345678901234567890");
+            Assert.Throws<FormatException>(() => LuminJsonDocument.ParseBorrowed(input.AsMemory(0, incomplete.Length)));
+        }
+    }
+
     /// <summary>Checks exact binary32 rounding for the same composition paths.</summary>
     /// <param name="utf8">Selects the document encoding.</param>
     [Theory]

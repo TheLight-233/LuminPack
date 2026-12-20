@@ -176,6 +176,30 @@ public ref partial struct LuminPackJsonReader
         return true;
     }
 
+#if NET8_0_OR_GREATER
+    /// <summary>Removes a known decimal point from a bounded seventeen-byte window and reduces sixteen digits.</summary>
+    /// <remarks>Requires little-endian ARM64 with AdvSimd and dot-product support.
+    /// Sixteen digits fit the significand. Wider vectors would exceed the nineteen-digit budget.</remarks>
+    /// <param name="input">First digit of the window.</param>
+    /// <param name="point">Zero-based position of the decimal point inside the first sixteen bytes.</param>
+    /// <param name="value">The sixteen decimal digits on success.</param>
+    /// <returns>Whether all sixteen remaining bytes were ASCII digits.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool TryReadDecimalBlock(ref byte input, int point, out ulong value)
+    {
+        var lanes = Vector128.Create((byte)0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+        var digits = Vector128.ConditionalSelect(Vector128.LessThan(lanes, Vector128.Create((byte)point)),
+            Vector128.LoadUnsafe(ref input), Vector128.LoadUnsafe(ref input, 1)) - Vector128.Create((byte)'0');
+        if (Vector128.GreaterThanAny(digits, Vector128.Create((byte)9)))
+        {
+            value = 0;
+            return false;
+        }
+        value = ReduceSixteenDigitsArm64(digits);
+        return true;
+    }
+#endif
+
     /// <summary>Converts a validated decimal using the same long-token and rounding rules as the scalar reader.</summary>
     /// <typeparam name="TUnit">Byte or char.</typeparam>
     /// <param name="token">A validated number.</param>
@@ -226,18 +250,11 @@ public ref partial struct LuminPackJsonReader
             var dots = Vector128.Equals(head, Vector128.Create((byte)'.'));
             ulong mask = AdvSimd.ShiftRightLogicalNarrowingLower(dots.AsUInt16(), 4).AsUInt64().ToScalar();
             int point = BitOperations.TrailingZeroCount(mask) >> 2;
-            if (point < 16)
+            if (point < 16 && TryReadDecimalBlock(ref input, point, out mantissa))
             {
-                var lanes = Vector128.Create((byte)0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
-                var digits = Vector128.ConditionalSelect(Vector128.LessThan(lanes, Vector128.Create((byte)point)),
-                    head, Vector128.LoadUnsafe(ref input, 1)) - Vector128.Create((byte)'0');
-                if (!Vector128.GreaterThanAny(digits, Vector128.Create((byte)9)))
-                {
-                    mantissa = ReduceSixteenDigitsArm64(digits);
-                    i += 17;
-                    fraction = start + point + 1;
-                    goto Fraction;
-                }
+                i += 17;
+                fraction = start + point + 1;
+                goto Fraction;
             }
         }
         if (typeof(TUnit) == typeof(byte) && BitConverter.IsLittleEndian && token.Length - i >= 4 &&
