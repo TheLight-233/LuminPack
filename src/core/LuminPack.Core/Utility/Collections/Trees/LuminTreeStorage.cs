@@ -1373,6 +1373,12 @@ public static partial class LuminTreeStorage
         return WalkAvl(node, in offsets, MemoryMarshal.CreateSpan(ref destination, length), index);
     }
 
+    /// <summary>Skips boxing non-nullable value keys on runtimes that do not fold generic null tests.</summary>
+    private static class KeyNullability<TKey>
+    {
+        internal static readonly bool CanBeNull = default(TKey) is null;
+    }
+
     /// <summary>Checks that keys ascend strictly under the default comparer, the order of a sorted dictionary's own writes.</summary>
     /// <typeparam name="TKey">The key type.</typeparam>
     /// <typeparam name="TValue">The value type.</typeparam>
@@ -1381,7 +1387,7 @@ public static partial class LuminTreeStorage
     /// <returns>Whether the condition holds.</returns>
     private static bool IsStrictlyAscending<TKey, TValue>(KeyValuePair<TKey, TValue>[] pairs, int count)
     {
-        if (pairs[0].Key is null)
+        if (KeyNullability<TKey>.CanBeNull && pairs[0].Key is null)
             return false;
         if (typeof(TKey) == typeof(string))
         {
@@ -1403,7 +1409,7 @@ public static partial class LuminTreeStorage
         }
         var comparer = Comparer<TKey>.Default;
         for (int i = 1; i < count; i++)
-            if (pairs[i].Key is null || comparer.Compare(pairs[i - 1].Key, pairs[i].Key) >= 0)
+            if ((KeyNullability<TKey>.CanBeNull && pairs[i].Key is null) || comparer.Compare(pairs[i - 1].Key, pairs[i].Key) >= 0)
                 return false;
         return true;
     }
@@ -1712,9 +1718,9 @@ public static partial class LuminTreeStorage
             do
             {
                 var key = pairs[i].Key;
-                if (key is null)
+                if (KeyNullability<TKey>.CanBeNull && key is null)
                     return false;
-                long current = (long)comparer.GetHashCode(key) << 32;
+                long current = (long)comparer.GetHashCode(key!) << 32;
                 ordered &= previous < current;
                 keys[i] = current | (uint)i;
                 previous = current;

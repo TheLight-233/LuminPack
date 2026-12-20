@@ -235,7 +235,7 @@ namespace LuminPack.Core
             {
                 ReadOnlySpan<byte> payload = MemoryMarshal.CreateReadOnlySpan(ref spanRef, length);
                 ReadOnlySpan<char> chars = MemoryMarshal.Cast<byte, char>(payload);
-                if (!chars.ContainsAnyInRange('\uD800', '\uDFFF'))
+                if (!chars.ContainsAny(TokenSurrogates.Values))
                     return StringSerializer.DeserializeUtf16(payload);
             }
 #else
@@ -425,7 +425,7 @@ namespace LuminPack.Core
                 if (!char.IsSurrogate(current[i]))
                 {
 #if NET8_0_OR_GREATER
-                    int next = current.AsSpan(i).IndexOfAnyInRange('\uD800', '\uDFFF');
+                    int next = current.AsSpan(i).IndexOfAny(TokenSurrogates.Values);
                     if (next < 0)
                         return true;
                     i += next;
@@ -441,7 +441,7 @@ namespace LuminPack.Core
                 {
                     // One pair followed by plain text can finish with the existing bounded range search.
                     ReadOnlySpan<char> tail = current.AsSpan(i + 1);
-                    if (!char.IsSurrogate(tail[0]) && tail.IndexOfAnyInRange('\uD800', '\uDFFF') < 0)
+                    if (!char.IsSurrogate(tail[0]) && tail.IndexOfAny(TokenSurrogates.Values) < 0)
                         return true;
                     return ValidateTokenSurrogatesAvx2(current.AsSpan(i - 1));
                 }
@@ -451,6 +451,22 @@ namespace LuminPack.Core
         }
 
 #if NET8_0_OR_GREATER
+        /// <summary>Shares a contiguous range search without boxing the two character bounds on unoptimized runtimes.</summary>
+        private static class TokenSurrogates
+        {
+            internal static readonly SearchValues<char> Values = Create();
+
+            /// <summary>Builds the high and low surrogate range once for token readers.</summary>
+            /// <returns>All UTF-16 surrogate code units.</returns>
+            private static SearchValues<char> Create()
+            {
+                var range = new char[0x800];
+                for (int i = 0; i < range.Length; i++)
+                    range[i] = (char)(0xD800 + i);
+                return SearchValues.Create(range);
+            }
+        }
+
         /// <summary>Checks a UTF-16 suffix for matched adjacent surrogate halves.</summary>
         /// <param name="suffix">The validated token units beginning with its first surrogate.</param>
         /// <returns>Whether all surrogate halves form complete pairs.</returns>
