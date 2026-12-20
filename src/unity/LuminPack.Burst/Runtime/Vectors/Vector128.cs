@@ -357,16 +357,19 @@ namespace LuminPack.Burst
                 if (sizeof(T) == 4)
                     return new Vector128<T> { Value = Arm.Neon.vmulq_u32(a.Value, b.Value) };
             }
-            if (sizeof(T) == 8 && X86.Sse2.IsSse2Supported)
+            if (X86.Sse2.IsSse2Supported)
             {
-                var low = X86.Sse2.mul_epu32(a.Value, b.Value);
-                var ab = X86.Sse2.mul_epu32(X86.Sse2.srli_epi64(a.Value, 32), b.Value);
-                var ba = X86.Sse2.mul_epu32(X86.Sse2.srli_epi64(b.Value, 32), a.Value);
-                var high = X86.Sse2.slli_epi64(X86.Sse2.add_epi64(ab, ba), 32);
-                return new Vector128<T>
+                if (sizeof(T) == 8)
                 {
-                    Value = X86.Sse2.add_epi64(low, high)
-                };
+                    var low = X86.Sse2.mul_epu32(a.Value, b.Value);
+                    var ab = X86.Sse2.mul_epu32(X86.Sse2.srli_epi64(a.Value, 32), b.Value);
+                    var ba = X86.Sse2.mul_epu32(X86.Sse2.srli_epi64(b.Value, 32), a.Value);
+                    var high = X86.Sse2.slli_epi64(X86.Sse2.add_epi64(ab, ba), 32);
+                    return new Vector128<T>
+                    {
+                        Value = X86.Sse2.add_epi64(low, high)
+                    };
+                }
             }
 
             v128 result = default;
@@ -1246,11 +1249,15 @@ namespace LuminPack.Burst
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static Vector128<ushort> Narrow(Vector128<uint> low, Vector128<uint> high)
         {
-            if (Arm.Neon.IsNeonSupported && KernelMemory.Is64Bit)
-                return new Vector128<ushort>
-                {
-                    Value = Arm.Neon.vuzp1q_u16(low.Value, high.Value)
-                };
+            // Burst needs a separate feature branch to recognize Neon in unoptimized Editor IL.
+            if (Arm.Neon.IsNeonSupported)
+            {
+                if (KernelMemory.Is64Bit)
+                    return new Vector128<ushort>
+                    {
+                        Value = Arm.Neon.vuzp1q_u16(low.Value, high.Value)
+                    };
+            }
             if (X86.Sse2.IsSse2Supported)
             {
                 var a = X86.Sse2.srai_epi32(X86.Sse2.slli_epi32(low.Value, 16), 16);
@@ -1272,11 +1279,14 @@ namespace LuminPack.Burst
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static Vector128<uint> Narrow(Vector128<ulong> low, Vector128<ulong> high)
         {
-            if (Arm.Neon.IsNeonSupported && KernelMemory.Is64Bit)
-                return new Vector128<uint>
-                {
-                    Value = Arm.Neon.vuzp1q_u32(low.Value, high.Value)
-                };
+            if (Arm.Neon.IsNeonSupported)
+            {
+                if (KernelMemory.Is64Bit)
+                    return new Vector128<uint>
+                    {
+                        Value = Arm.Neon.vuzp1q_u32(low.Value, high.Value)
+                    };
+            }
             return Create(low.Value.UInt0, low.Value.UInt2, high.Value.UInt0, high.Value.UInt2);
         }
 
@@ -1306,11 +1316,14 @@ namespace LuminPack.Burst
                 return Sse2.Shuffle(source, 0x4e);
             }
 
-            if (X86.Sse2.IsSse2Supported && indices == Create(1u, 0, 3, 0))
-                return new Vector128<uint>
-                {
-                    Value = X86.Sse2.shuffle_epi32(source.Value, 0x31)
-                };
+            if (X86.Sse2.IsSse2Supported)
+            {
+                if (indices == Create(1u, 0, 3, 0))
+                    return new Vector128<uint>
+                    {
+                        Value = X86.Sse2.shuffle_epi32(source.Value, 0x31)
+                    };
+            }
             v128 result = default;
             for (int i = 0; i < 4; i++)
             {

@@ -24,8 +24,11 @@ namespace LuminPack.Burst
         /// <param name="a">Minuend.</param><param name="b">Subtrahend.</param><returns>Differences.</returns>
         public static Vector256<T> operator -(Vector256<T> a, Vector256<T> b)
         {
-            if (X86.Avx2.IsAvx2Supported && sizeof(T) == 2)
-                return new Vector256<T> { Value = X86.Avx2.mm256_sub_epi16(a.Value, b.Value) };
+            if (X86.Avx2.IsAvx2Supported)
+            {
+                if (sizeof(T) == 2)
+                    return new Vector256<T> { Value = X86.Avx2.mm256_sub_epi16(a.Value, b.Value) };
+            }
             return Vector256.Create(a.GetLower() - b.GetLower(), a.GetUpper() - b.GetUpper());
         }
 
@@ -190,11 +193,14 @@ namespace LuminPack.Burst
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static Vector256<T> operator +(Vector256<T> a, Vector256<T> b)
         {
-            if (sizeof(T) == 8 && X86.Avx2.IsAvx2Supported)
-                return new Vector256<T>
-                {
-                    Value = X86.Avx2.mm256_add_epi64(a.Value, b.Value)
-                };
+            if (X86.Avx2.IsAvx2Supported)
+            {
+                if (sizeof(T) == 8)
+                    return new Vector256<T>
+                    {
+                        Value = X86.Avx2.mm256_add_epi64(a.Value, b.Value)
+                    };
+            }
             return Vector256.Create(a.GetLower() + b.GetLower(), a.GetUpper() + b.GetUpper());
         }
 
@@ -205,16 +211,19 @@ namespace LuminPack.Burst
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static Vector256<T> operator *(Vector256<T> a, Vector256<T> b)
         {
-            if (sizeof(T) == 8 && X86.Avx2.IsAvx2Supported)
+            if (X86.Avx2.IsAvx2Supported)
             {
-                var low = X86.Avx2.mm256_mul_epu32(a.Value, b.Value);
-                var ab = X86.Avx2.mm256_mul_epu32(X86.Avx2.mm256_srli_epi64(a.Value, 32), b.Value);
-                var ba = X86.Avx2.mm256_mul_epu32(X86.Avx2.mm256_srli_epi64(b.Value, 32), a.Value);
-                var high = X86.Avx2.mm256_slli_epi64(X86.Avx2.mm256_add_epi64(ab, ba), 32);
-                return new Vector256<T>
+                if (sizeof(T) == 8)
                 {
-                    Value = X86.Avx2.mm256_add_epi64(low, high)
-                };
+                    var low = X86.Avx2.mm256_mul_epu32(a.Value, b.Value);
+                    var ab = X86.Avx2.mm256_mul_epu32(X86.Avx2.mm256_srli_epi64(a.Value, 32), b.Value);
+                    var ba = X86.Avx2.mm256_mul_epu32(X86.Avx2.mm256_srli_epi64(b.Value, 32), a.Value);
+                    var high = X86.Avx2.mm256_slli_epi64(X86.Avx2.mm256_add_epi64(ab, ba), 32);
+                    return new Vector256<T>
+                    {
+                        Value = X86.Avx2.mm256_add_epi64(low, high)
+                    };
+                }
             }
 
             return Vector256.Create(a.GetLower() * b.GetLower(), a.GetUpper() * b.GetUpper());
@@ -1028,15 +1037,17 @@ namespace LuminPack.Burst
         /// <returns>Selected lanes.</returns>
         internal static Vector256<ulong> Shuffle(Vector256<ulong> value, Vector256<ulong> indices)
         {
-            if (X86.Avx2.IsAvx2Supported &&
-                indices.GetElement(0) == 3 &&
-                indices.GetElement(1) == 2 &&
-                indices.GetElement(2) == 1 &&
-                indices.GetElement(3) == 0)
-                return new Vector256<ulong>
-                {
-                    Value = X86.Avx2.mm256_permute4x64_epi64(value.Value, 0x1B)
-                };
+            if (X86.Avx2.IsAvx2Supported)
+            {
+                if (indices.GetElement(0) == 3 &&
+                    indices.GetElement(1) == 2 &&
+                    indices.GetElement(2) == 1 &&
+                    indices.GetElement(3) == 0)
+                    return new Vector256<ulong>
+                    {
+                        Value = X86.Avx2.mm256_permute4x64_epi64(value.Value, 0x1B)
+                    };
+            }
             v256 result = default;
             for (int i = 0; i < 4; i++)
             {

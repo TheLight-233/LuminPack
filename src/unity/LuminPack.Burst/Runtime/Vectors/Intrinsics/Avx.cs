@@ -11,8 +11,11 @@ namespace LuminPack.Burst
         /// <param name="control">Selection immediate.</param><returns>Shuffled lanes.</returns>
         internal static Vector256<float> Shuffle(Vector256<float> a, Vector256<float> b, byte control)
         {
-            if (X86.Avx.IsAvxSupported && control == 0xdd)
-                return new Vector256<float> { Value = X86.Avx.mm256_shuffle_ps(a.Value, b.Value, 0xdd) };
+            if (X86.Avx.IsAvxSupported)
+            {
+                if (control == 0xdd)
+                    return new Vector256<float> { Value = X86.Avx.mm256_shuffle_ps(a.Value, b.Value, 0xdd) };
+            }
             return Vector256.Create(Sse.Shuffle(a.GetLower(), b.GetLower(), control),
                 Sse.Shuffle(a.GetUpper(), b.GetUpper(), control));
         }

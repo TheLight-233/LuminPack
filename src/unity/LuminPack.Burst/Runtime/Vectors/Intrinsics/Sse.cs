@@ -14,11 +14,14 @@ namespace LuminPack.Burst
         /// <returns>Selected lanes.</returns>
         internal static Vector128<float> Shuffle(Vector128<float> a, Vector128<float> b, byte control)
         {
-            if (X86.Sse.IsSseSupported && control == 0xCC)
-                return new Vector128<float>
-                {
-                    Value = X86.Sse.shuffle_ps(a.Value, b.Value, 0xCC)
-                };
+            if (X86.Sse.IsSseSupported)
+            {
+                if (control == 0xCC)
+                    return new Vector128<float>
+                    {
+                        Value = X86.Sse.shuffle_ps(a.Value, b.Value, 0xCC)
+                    };
+            }
             var x = a.AsUInt32();
             var y = b.AsUInt32();
             return Vector128.Create(x.GetElement(control & 3), x.GetElement((control >> 2) & 3),

@@ -169,11 +169,15 @@ namespace LuminPack.Burst
             /// <returns>Low word of the sum.</returns>
             internal static Vector64<ushort> AddAcross(Vector128<ushort> value)
             {
-                if (Arm.Neon.IsNeonSupported && KernelMemory.Is64Bit)
-                    return new Vector64<ushort>
-                    {
-                        Value = Arm.Neon.vaddvq_u16(value.Value)
-                    };
+                // Burst needs a separate feature branch to recognize Neon in unoptimized Editor IL.
+                if (Arm.Neon.IsNeonSupported)
+                {
+                    if (KernelMemory.Is64Bit)
+                        return new Vector64<ushort>
+                        {
+                            Value = Arm.Neon.vaddvq_u16(value.Value)
+                        };
+                }
                 uint sum = 0;
                 for (int i = 0; i < 8; i++)
                     sum += value.GetElement(i);
@@ -188,11 +192,14 @@ namespace LuminPack.Burst
             /// <returns>Low byte of the sum.</returns>
             internal static Vector64<sbyte> AddAcross(Vector64<sbyte> value)
             {
-                if (Arm.Neon.IsNeonSupported && KernelMemory.Is64Bit)
-                    return new Vector64<sbyte>
-                    {
-                        Value = unchecked((byte)Arm.Neon.vaddv_s8(new v64(value.Value)))
-                    };
+                if (Arm.Neon.IsNeonSupported)
+                {
+                    if (KernelMemory.Is64Bit)
+                        return new Vector64<sbyte>
+                        {
+                            Value = unchecked((byte)Arm.Neon.vaddv_s8(new v64(value.Value)))
+                        };
+                }
                 int sum = 0;
                 for (int i = 0; i < 8; i++)
                     sum += (sbyte)(value.Value >> (i * 8));
@@ -207,11 +214,14 @@ namespace LuminPack.Burst
             /// <returns>Low byte of the sum.</returns>
             internal static Vector64<sbyte> AddAcross(Vector128<sbyte> value)
             {
-                if (Arm.Neon.IsNeonSupported && KernelMemory.Is64Bit)
-                    return new Vector64<sbyte>
-                    {
-                        Value = unchecked((byte)Arm.Neon.vaddvq_s8(value.Value))
-                    };
+                if (Arm.Neon.IsNeonSupported)
+                {
+                    if (KernelMemory.Is64Bit)
+                        return new Vector64<sbyte>
+                        {
+                            Value = unchecked((byte)Arm.Neon.vaddvq_s8(value.Value))
+                        };
+                }
                 return new Vector64<sbyte>
                 {
                     Value = unchecked((byte)(AddAcross(value.GetLower()).Value + AddAcross(value.GetUpper()).Value))
@@ -225,11 +235,14 @@ namespace LuminPack.Burst
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static Vector128<byte> AddPairwise(Vector128<byte> a, Vector128<byte> b)
             {
-                if (Arm.Neon.IsNeonSupported && KernelMemory.Is64Bit)
-                    return new Vector128<byte>
-                    {
-                        Value = Arm.Neon.vpaddq_u8(a.Value, b.Value)
-                    };
+                if (Arm.Neon.IsNeonSupported)
+                {
+                    if (KernelMemory.Is64Bit)
+                        return new Vector128<byte>
+                        {
+                            Value = Arm.Neon.vpaddq_u8(a.Value, b.Value)
+                        };
+                }
                 v128 result = default;
                 for (int i = 0; i < 8; i++)
                 {
@@ -250,11 +263,14 @@ namespace LuminPack.Burst
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static Vector128<ushort> AddPairwise(Vector128<ushort> a, Vector128<ushort> b)
             {
-                if (Arm.Neon.IsNeonSupported && KernelMemory.Is64Bit)
-                    return new Vector128<ushort>
-                    {
-                        Value = Arm.Neon.vpaddq_u16(a.Value, b.Value)
-                    };
+                if (Arm.Neon.IsNeonSupported)
+                {
+                    if (KernelMemory.Is64Bit)
+                        return new Vector128<ushort>
+                        {
+                            Value = Arm.Neon.vpaddq_u16(a.Value, b.Value)
+                        };
+                }
                 v128 result = default;
                 for (int i = 0; i < 4; i++)
                 {
@@ -357,23 +373,26 @@ namespace LuminPack.Burst
             private static Vector128<T> Zip<T>(Vector128<T> a, Vector128<T> b, bool high)
                 where T : unmanaged
             {
-                if (Arm.Neon.IsNeonSupported && KernelMemory.Is64Bit)
+                if (Arm.Neon.IsNeonSupported)
                 {
-                    if (sizeof(T) == 1)
-                        return new Vector128<T>
-                        {
-                            Value = high ? Arm.Neon.vzip2q_u8(a.Value, b.Value) : Arm.Neon.vzip1q_u8(a.Value, b.Value)
-                        };
-                    if (sizeof(T) == 2)
-                        return new Vector128<T>
-                        {
-                            Value = high ? Arm.Neon.vzip2q_u16(a.Value, b.Value) : Arm.Neon.vzip1q_u16(a.Value, b.Value)
-                        };
-                    if (sizeof(T) == 4)
-                        return new Vector128<T>
-                        {
-                            Value = high ? Arm.Neon.vzip2q_u32(a.Value, b.Value) : Arm.Neon.vzip1q_u32(a.Value, b.Value)
-                        };
+                    if (KernelMemory.Is64Bit)
+                    {
+                        if (sizeof(T) == 1)
+                            return new Vector128<T>
+                            {
+                                Value = high ? Arm.Neon.vzip2q_u8(a.Value, b.Value) : Arm.Neon.vzip1q_u8(a.Value, b.Value)
+                            };
+                        if (sizeof(T) == 2)
+                            return new Vector128<T>
+                            {
+                                Value = high ? Arm.Neon.vzip2q_u16(a.Value, b.Value) : Arm.Neon.vzip1q_u16(a.Value, b.Value)
+                            };
+                        if (sizeof(T) == 4)
+                            return new Vector128<T>
+                            {
+                                Value = high ? Arm.Neon.vzip2q_u32(a.Value, b.Value) : Arm.Neon.vzip1q_u32(a.Value, b.Value)
+                            };
+                    }
                 }
 
                 v128 result = default;
