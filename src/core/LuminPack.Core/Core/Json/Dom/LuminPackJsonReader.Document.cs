@@ -25,6 +25,19 @@ public ref partial struct LuminPackJsonReader
     }
 
 #if NET8_0_OR_GREATER
+    // One entry for every byte. Stop on controls, quote, backslash and non-ASCII.
+    private static ReadOnlySpan<byte> DocumentStops => new byte[]
+    {
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    };
+
     /// <summary>Recognizes a short ASCII string or its first escape in a bounded prefix.</summary>
     /// <param name="tail">The code units following the opening quote.</param>
     /// <returns>The signed row length (negative for escapes), or zero if a full scan is required.</returns>
@@ -102,18 +115,129 @@ public ref partial struct LuminPackJsonReader
         return Unsafe.Add(ref first, 8 + stop) == '"' ? 10 + stop : SpecialDocumentString(tail, 8 + stop);
     }
 
-    /// <summary>Completes a plain ASCII UTF-8 string after a verified prefix without calls.</summary>
+    /// <summary>Scans a UTF-8 property name with one length check for the first sixteen bytes.</summary>
+    /// <param name="tail">The bounded window following the opening quote.</param>
+    /// <returns>The signed token size, or zero to use the complete validator.</returns>
+    /// <remarks>
+    /// Port of yyjson 0.13.0 read_str_opt, skip_ascii (Copyright (c) 2020 YaoYuan, MIT).
+    /// See docs/yyjson-LICENSE.txt. Keep the separate stop labels so the JIT shares
+    /// one exit for all short keys. Longer names continue in bounded SIMD blocks.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int ShortDocumentKey(ReadOnlySpan<byte> tail)
+    {
+        if (tail.Length < 16)
+            return 0;
+        int offset;
+        ref byte first = ref MemoryMarshal.GetReference(tail);
+        ref byte stops = ref MemoryMarshal.GetReference(DocumentStops);
+        if (Unsafe.Add(ref stops, first) != 0)
+            goto Stop0;
+        if (Unsafe.Add(ref stops, Unsafe.Add(ref first, 1)) != 0)
+            goto Stop1;
+        if (Unsafe.Add(ref stops, Unsafe.Add(ref first, 2)) != 0)
+            goto Stop2;
+        if (Unsafe.Add(ref stops, Unsafe.Add(ref first, 3)) != 0)
+            goto Stop3;
+        if (Unsafe.Add(ref stops, Unsafe.Add(ref first, 4)) != 0)
+            goto Stop4;
+        if (Unsafe.Add(ref stops, Unsafe.Add(ref first, 5)) != 0)
+            goto Stop5;
+        if (Unsafe.Add(ref stops, Unsafe.Add(ref first, 6)) != 0)
+            goto Stop6;
+        if (Unsafe.Add(ref stops, Unsafe.Add(ref first, 7)) != 0)
+            goto Stop7;
+        if (Unsafe.Add(ref stops, Unsafe.Add(ref first, 8)) != 0)
+            goto Stop8;
+        if (Unsafe.Add(ref stops, Unsafe.Add(ref first, 9)) != 0)
+            goto Stop9;
+        if (Unsafe.Add(ref stops, Unsafe.Add(ref first, 10)) != 0)
+            goto Stop10;
+        if (Unsafe.Add(ref stops, Unsafe.Add(ref first, 11)) != 0)
+            goto Stop11;
+        if (Unsafe.Add(ref stops, Unsafe.Add(ref first, 12)) != 0)
+            goto Stop12;
+        if (Unsafe.Add(ref stops, Unsafe.Add(ref first, 13)) != 0)
+            goto Stop13;
+        if (Unsafe.Add(ref stops, Unsafe.Add(ref first, 14)) != 0)
+            goto Stop14;
+        if (Unsafe.Add(ref stops, Unsafe.Add(ref first, 15)) != 0)
+            goto Stop15;
+        return ContinueDocumentString(tail, 16);
+    Stop0:
+        offset = 0;
+        goto Done;
+    Stop1:
+        offset = 1;
+        goto Done;
+    Stop2:
+        offset = 2;
+        goto Done;
+    Stop3:
+        offset = 3;
+        goto Done;
+    Stop4:
+        offset = 4;
+        goto Done;
+    Stop5:
+        offset = 5;
+        goto Done;
+    Stop6:
+        offset = 6;
+        goto Done;
+    Stop7:
+        offset = 7;
+        goto Done;
+    Stop8:
+        offset = 8;
+        goto Done;
+    Stop9:
+        offset = 9;
+        goto Done;
+    Stop10:
+        offset = 10;
+        goto Done;
+    Stop11:
+        offset = 11;
+        goto Done;
+    Stop12:
+        offset = 12;
+        goto Done;
+    Stop13:
+        offset = 13;
+        goto Done;
+    Stop14:
+        offset = 14;
+        goto Done;
+    Stop15:
+        offset = 15;
+    Done:
+        return Unsafe.Add(ref first, offset) == '"' ? offset + 2 : SpecialDocumentString(tail, offset);
+    }
+
+    /// <summary>Scans the remaining ASCII runs, resuming validation at the first special byte.</summary>
     /// <param name="tail">The bytes after the opening quote.</param>
     /// <param name="offset">The verified plain ASCII prefix length.</param>
-    /// <returns>The complete token length including both quotes, or zero to fall back for escapes, controls, high bytes or truncation.</returns>
+    /// <returns>The signed token size, or zero to use the complete validator.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static int ContinueDocumentString(ReadOnlySpan<byte> tail, int offset)
     {
-        int next = ScanDocumentStringUtf8(tail, offset, out bool high);
-        if (high || (uint)next >= (uint)tail.Length)
-            return 0;
         ref byte first = ref MemoryMarshal.GetReference(tail);
-        return Unsafe.Add(ref first, next) == '"' ? next + 2 : 0;
+        if (UseUtf8StringScan)
+        {
+            while (offset <= tail.Length - 16)
+            {
+                int count = FirstAsciiStop(ref Unsafe.Add(ref first, offset));
+                if (count < 16)
+                {
+                    offset += count;
+                    return Unsafe.Add(ref first, offset) == '"' ? offset + 2 : SpecialDocumentString(tail, offset);
+                }
+                offset += 16;
+            }
+        }
+        int size = DocumentStringSize(tail.Slice(offset));
+        return size < 0 ? size - offset : size + offset;
     }
 
     /// <summary>Continues a short ASCII prefix at its first escape, control or UTF-8 byte.</summary>
@@ -124,8 +248,6 @@ public ref partial struct LuminPackJsonReader
     private static int SpecialDocumentString(ReadOnlySpan<byte> tail, int offset)
     {
         ref byte first = ref MemoryMarshal.GetReference(tail);
-        // Consume consecutive well-formed scalars without scanning the same
-        // prefix again for UTF-8 validity. The general path owns short tails.
         if (BitConverter.IsLittleEndian)
         {
             while (offset <= tail.Length - 4)
@@ -133,15 +255,48 @@ public ref partial struct LuminPackJsonReader
                 uint bytes = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref first, offset));
                 byte lead = (byte)bytes;
                 if (lead < 0x80)
-                    break;
-                byte second = (byte)(bytes >> 8);
-                if ((bytes & 0xc0c0f0u) == 0x8080e0u &&
-                    (lead != 0xe0 || second >= 0xa0) && (lead != 0xed || second < 0xa0))
+                {
+                    if (lead == '"')
+                        return offset + 2;
+                    if (lead < 32 || lead == '\\')
+                        break;
+                    if (UseUtf8StringScan && offset <= tail.Length - 16)
+                    {
+                        int count = FirstAsciiStop(ref Unsafe.Add(ref first, offset));
+                        offset += Math.Min(count, 16);
+                    }
+                    else
+                        offset++;
+                    continue;
+                }
+                // Look for a fifth three-byte lead before testing the whole block.
+                // E0 and ED require a restricted second byte, so leave both to the
+                // scalar check below. Only the first fifteen bytes are consumed.
+                if (UseUtf8StringScan && offset <= tail.Length - 16 &&
+                    (Unsafe.Add(ref first, offset + 12) & 0xf0) == 0xe0)
+                {
+                    var run = Vector128.LoadUnsafe(ref first, (nuint)offset);
+                    var pattern = Vector128.Create((byte)0xe0, 0x80, 0x80, 0xe0, 0x80, 0x80, 0xe0, 0x80, 0x80,
+                        0xe0, 0x80, 0x80, 0xe0, 0x80, 0x80, 0);
+                    var mask = Vector128.Create((byte)0xf0, 0xc0, 0xc0, 0xf0, 0xc0, 0xc0, 0xf0, 0xc0, 0xc0,
+                        0xf0, 0xc0, 0xc0, 0xf0, 0xc0, 0xc0, 0);
+                    var restricted = Vector128.Equals(run, Vector128.Create((byte)0xe0)) |
+                        Vector128.Equals(run, Vector128.Create((byte)0xed));
+                    if (Vector128.EqualsAll((run & mask) | restricted, pattern))
+                    {
+                        offset += 15;
+                        continue;
+                    }
+                }
+                // yyjson is_utf8_seq3/2/4 on a checked little-endian word.
+                // Exclude overlong encodings, surrogate halves and values above U+10FFFF.
+                uint required = bytes & 0x200fu;
+                if ((bytes & 0xc0c0f0u) == 0x8080e0u && required != 0 && required != 0x200d)
                     offset += 3;
-                else if ((bytes & 0xc0e0u) == 0x80c0u && lead >= 0xc2)
+                else if ((bytes & 0xc0e0u) == 0x80c0u && (bytes & 0x1e) != 0)
                     offset += 2;
-                else if ((bytes & 0xc0c0c0f8u) == 0x808080f0u && lead <= 0xf4 &&
-                    (lead != 0xf0 || second >= 0x90) && (lead != 0xf4 || second < 0x90))
+                else if ((bytes & 0xc0c0c0f8u) == 0x808080f0u && (bytes & 0x3007) != 0 &&
+                    ((bytes & 4) == 0 || (bytes & 0x3003) == 0))
                     offset += 4;
                 else
                     return 0;
@@ -262,7 +417,7 @@ public ref partial struct LuminPackJsonReader
     /// <summary>Validates UTF-8 escape pairs while locating the closing quote without allocating decoded storage.</summary>
     /// <param name="tail">The source after the opening quote.</param>
     /// <param name="stop">The first backslash offset within the tail.</param>
-    /// <param name="validPrefix">Whether the literal prefix before the first escape is already validated ASCII.</param>
+    /// <param name="validPrefix">Whether the literal prefix before the first escape is already valid UTF-8.</param>
     /// <returns>The negated length including the quotes.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int EscapedDocumentStringSizeUtf8(ReadOnlySpan<byte> tail, int stop, bool validPrefix)
@@ -282,7 +437,7 @@ public ref partial struct LuminPackJsonReader
             if (unit == '"')
             {
                 if (validate)
-                    LuminPackJsonPolicy.ValidateUtf8(tail.Slice(0, scan));
+                    LuminPackJsonPolicy.ValidateUtf8(validPrefix ? tail.Slice(stop, scan - stop) : tail.Slice(0, scan));
                 return -(scan + 2);
             }
             if (unit < 32)

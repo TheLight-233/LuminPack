@@ -170,6 +170,70 @@ public sealed class JsonDomParserKernelTest
         }
     }
 
+    /// <summary>Moves every kind of key terminator across the unrolled prefix and subsequent blocks.</summary>
+    [Fact]
+    public void Utf8KeyScanStopsAtTheFirstSpecialByte()
+    {
+        const string suffix = "\",\"tail\":\"enough bytes for a full block\"}";
+        for (int position = 0; position <= 48; position++)
+        {
+            string prefix = new string('x', position);
+            foreach (var (raw, decoded) in new[]
+            {
+                ("", ""), ("\\u0022", "\""), ("\\n", "\n"), ("\u0080", "\u0080"),
+                ("\u4e2d", "\u4e2d"), ("\ud83d\ude42", "\ud83d\ude42")
+            })
+            {
+                string json = "{\"" + prefix + raw + "\":\"ok" + suffix;
+                byte[] data = Encoding.UTF8.GetBytes("!" + json + "!");
+                using var doc = LuminJsonDocument.ParseBorrowed(data.AsMemory(1, data.Length - 2));
+                Assert.Equal(json, doc.RootElement.GetRawText());
+                Assert.True(doc.RootElement.GetProperty(Encoding.UTF8.GetBytes(prefix + decoded)).ValueEquals("ok"u8));
+            }
+            foreach (string invalid in new[] { "\u001f", "\\q", "\\uDEAD" })
+            {
+                byte[] data = Encoding.UTF8.GetBytes("{\"" + prefix + invalid + "\":\"ok" + suffix);
+                Assert.Throws<FormatException>(() => LuminJsonDocument.ParseBorrowed(data));
+            }
+        }
+    }
+
+    /// <summary>Checks five consecutive three-byte sequences, restricted leads and bounded tails.</summary>
+    [Fact]
+    public void Utf8TriplesRejectInvalidLanesAndTruncatedSequences()
+    {
+        const string run = "\u4e2d\u65e5\u8a9e\u4e2d\u4e00";
+        string body = run + run + "\u0800\ud7ff\ue000\uffff\\n" + run;
+        string expected = body.Replace("\\n", "\n");
+        byte[] data = Encoding.UTF8.GetBytes("{\"" + body + "\":\"" + body + "\"}");
+        byte[] name = Encoding.UTF8.GetBytes(expected);
+        using (var doc = LuminJsonDocument.ParseBorrowed(data))
+            Assert.True(doc.RootElement.GetProperty(name).ValueEquals(name));
+
+        foreach (int start in new[] { 2, 5 + Encoding.UTF8.GetByteCount(body) })
+        {
+            for (int lane = 0; lane < 10; lane++)
+            {
+                int offset = start + lane * 3;
+                foreach (var (lead, second, third) in new[]
+                {
+                    (0xe0, 0x9f, 0xbf), (0xed, 0xa0, 0x80), (0xe4, 0x7f, 0x80), (0xe4, 0x80, 0xc0)
+                })
+                {
+                    byte[] invalid = (byte[])data.Clone();
+                    invalid[offset] = (byte)lead;
+                    invalid[offset + 1] = (byte)second;
+                    invalid[offset + 2] = (byte)third;
+                    Assert.Throws<FormatException>(() => LuminJsonDocument.ParseBorrowed(invalid));
+                }
+            }
+        }
+
+        byte[] quoted = Encoding.UTF8.GetBytes("\"" + run + run + "\"");
+        for (int i = 1; i < quoted.Length; i++)
+            Assert.Throws<FormatException>(() => LuminJsonDocument.ParseBorrowed(quoted.AsMemory(0, i)));
+    }
+
     /// <summary>Checks that all accepted decimal shapes keep exact binary64 and binary32 rounding bits.</summary>
     /// <param name="utf8">Selects the document encoding.</param>
     [Theory]

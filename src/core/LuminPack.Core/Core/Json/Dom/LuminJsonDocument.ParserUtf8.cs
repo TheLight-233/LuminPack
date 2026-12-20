@@ -55,7 +55,7 @@ public sealed partial class LuminJsonDocument
         }
         if (head != '"')
             InvalidJson(position, "Expected a quoted property name");
-        Unsafe.Add(ref first, used++) = StringRowUtf8(ref source, length, ref position);
+        Unsafe.Add(ref first, used++) = StringRowUtf8(ref source, length, ref position, isKey: true);
         if (position <= length - 2 && Unsafe.Add(ref source, position) == ':')
         {
             head = Unsafe.Add(ref source, ++position);
@@ -78,7 +78,7 @@ public sealed partial class LuminJsonDocument
         int start = position;
         if (head == '"')
         {
-            Unsafe.Add(ref first, used++) = StringRowUtf8(ref source, length, ref position);
+            Unsafe.Add(ref first, used++) = StringRowUtf8(ref source, length, ref position, isKey: false);
         }
         else if ((uint)(head - '0') <= 9 || head == '-')
         {
@@ -364,14 +364,17 @@ public sealed partial class LuminJsonDocument
     /// <param name="source">The start of the bounded source window.</param>
     /// <param name="length">The bounded source length.</param>
     /// <param name="position">The opening quote on entry and the next byte on success.</param>
+    /// <param name="isKey">Whether the token is a property name.</param>
     /// <returns>The new token row.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Row StringRowUtf8(ref byte source, int length, ref int position)
+    private static Row StringRowUtf8(ref byte source, int length, ref int position, bool isKey)
     {
         int start = position;
         var tail = MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref source, start + 1), length - start - 1);
 #if NET8_0_OR_GREATER
-        int shortLength = LuminPackJsonReader.ShortDocumentString(tail);
+        int shortLength = isKey
+            ? LuminPackJsonReader.ShortDocumentKey(tail)
+            : LuminPackJsonReader.ShortDocumentString(tail);
         if (shortLength != 0)
         {
             int tokenLength = shortLength < 0 ? -shortLength : shortLength;
