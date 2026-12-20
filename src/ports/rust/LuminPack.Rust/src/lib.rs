@@ -5,7 +5,7 @@ pub mod json_contract;
 pub mod primitive;
 use libloading::Library;
 use std::{
-    ffi::{c_char, c_void, CStr},
+    ffi::{c_char, c_void},
     path::Path,
     ptr::NonNull,
 };
@@ -23,6 +23,15 @@ type Read =
 type Write =
     unsafe extern "C" fn(*const c_void, *mut u8, usize, i32, *mut usize, *mut c_char, usize) -> i32;
 type Free = unsafe extern "C" fn(*mut c_void);
+
+/// Decode only the supplied error buffer, even when the native message fills every byte.
+fn native_error(buffer: &[u8]) -> String {
+    let end = buffer
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(buffer.len());
+    String::from_utf8_lossy(&buffer[..end]).into_owned()
+}
 
 pub struct Codec {
     read: Read,
@@ -63,7 +72,7 @@ impl Codec {
     }
 
     pub fn decode(&self, input: &[u8], format: Format) -> Result<Document<'_>, String> {
-        let mut err = [0; 256];
+        let mut err = [0u8; 256];
         let mut value = std::ptr::null_mut();
         unsafe {
             if (self.read)(
@@ -71,11 +80,11 @@ impl Codec {
                 input.len(),
                 format as i32,
                 &mut value,
-                err.as_mut_ptr(),
+                err.as_mut_ptr().cast(),
                 err.len(),
             ) != 0
             {
-                return Err(CStr::from_ptr(err.as_ptr()).to_string_lossy().into_owned());
+                return Err(native_error(&err));
             }
         }
         Ok(Document {
@@ -101,7 +110,7 @@ impl Document<'_> {
         output: &'b mut [u8],
         format: Format,
     ) -> Result<&'b [u8], String> {
-        let mut err = [0; 256];
+        let mut err = [0u8; 256];
         let mut written = 0;
         unsafe {
             if (self.codec.write)(
@@ -110,11 +119,11 @@ impl Document<'_> {
                 output.len(),
                 format as i32,
                 &mut written,
-                err.as_mut_ptr(),
+                err.as_mut_ptr().cast(),
                 err.len(),
             ) != 0
             {
-                return Err(CStr::from_ptr(err.as_ptr()).to_string_lossy().into_owned());
+                return Err(native_error(&err));
             }
         }
         output
@@ -126,5 +135,18 @@ impl Document<'_> {
 impl Drop for Document<'_> {
     fn drop(&mut self) {
         unsafe { (self.codec.free)(self.value.as_ptr()) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::native_error;
+
+    #[test]
+    fn native_messages_stop_at_the_first_zero_or_the_end() {
+        assert_eq!(native_error(b"bad input\0unused"), "bad input");
+        assert_eq!(native_error(&[b'x'; 256]), "x".repeat(256));
+        assert_eq!(native_error(&[0xff, 0]), "\u{fffd}");
+        assert_eq!(native_error(&[]), "");
     }
 }

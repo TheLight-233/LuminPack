@@ -1,7 +1,10 @@
 #include <luminpack/luminpack.h>
 #include "model_header.h"
+#include <cstddef>
 #include <cstdio>
 #include <exception>
+#include <limits>
+#include <stdexcept>
 
 namespace model = LP_ROOT;
 namespace lp = luminpack;
@@ -82,6 +85,13 @@ void ensure_registered()
 }
 #endif
 
+// A zero-length buffer can be null. The caller owns the actual allocation and its lifetime.
+void check_buffer(const void* data, size_t length)
+{
+    if ((!data && length != 0) || length > static_cast<size_t>(std::numeric_limits<std::ptrdiff_t>::max()))
+        throw std::invalid_argument("Invalid native buffer");
+}
+
 template<class F>
 int guarded(char* error, size_t capacity, F action) noexcept
 {
@@ -92,8 +102,8 @@ int guarded(char* error, size_t capacity, F action) noexcept
         action();
         return 0;
     }
-    catch (const std::exception& e) { if (capacity) std::snprintf(error, capacity, "%s", e.what()); }
-    catch (...) { if (capacity) std::snprintf(error, capacity, "Native codec failed"); }
+    catch (const std::exception& e) { if (error && capacity) std::snprintf(error, capacity, "%s", e.what()); }
+    catch (...) { if (error && capacity) std::snprintf(error, capacity, "Native codec failed"); }
     return 1;
 }
 }
@@ -101,12 +111,18 @@ int guarded(char* error, size_t capacity, F action) noexcept
 LP_EXPORT unsigned lp_abi() noexcept { return 1; }
 LP_EXPORT int lp_read(const std::byte* input, size_t size, int encoding, document** result, char* error, size_t capacity) noexcept
 {
-    return guarded(error, capacity, [&] { *result = new document(read({input, size}, static_cast<format>(encoding))); });
+    return guarded(error, capacity, [&] {
+        if (!result) throw std::invalid_argument("Missing document output");
+        check_buffer(input, size);
+        *result = new document(read({input, size}, static_cast<format>(encoding)));
+    });
 }
 LP_EXPORT int lp_write(const document* value, std::byte* target, size_t capacity, int encoding, size_t* written,
                        char* error, size_t error_capacity) noexcept
 {
     return guarded(error, error_capacity, [&] {
+        if (!value || !written) throw std::invalid_argument("Missing document or written length");
+        check_buffer(target, capacity);
         *written = write({target, capacity}, *value, static_cast<format>(encoding)).size();
     });
 }
@@ -118,6 +134,9 @@ LP_EXPORT int lp_transcode(const std::byte* input, size_t size, int source_encod
                            char* error, size_t error_capacity) noexcept
 {
     return guarded(error, error_capacity, [&] {
+        if (!written) throw std::invalid_argument("Missing written length");
+        check_buffer(input, size);
+        check_buffer(target, capacity);
         const auto value = read({input, size}, static_cast<format>(source_encoding));
         *written = write({target, capacity}, value, static_cast<format>(target_encoding)).size();
     });
