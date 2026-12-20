@@ -19,6 +19,28 @@ namespace LuminPack.Core
 {
     public ref partial struct LuminPackJsonReader
     {
+        /// <summary>Lookup table for the eight short JSON escapes.</summary>
+        private static class Utf8EscapeTables
+        {
+            internal static readonly byte[] Simple = BuildSimple();
+
+            /// <summary>Maps a simple escape to its UTF-8 byte as in yyjson's copy_escape.</summary>
+            /// <returns>Zero marks all other bytes, including the Unicode escape introducer.</returns>
+            private static byte[] BuildSimple()
+            {
+                var map = new byte[256];
+                map['"'] = (byte)'"';
+                map['\\'] = (byte)'\\';
+                map['/'] = (byte)'/';
+                map['b'] = (byte)'\b';
+                map['t'] = (byte)'\t';
+                map['n'] = (byte)'\n';
+                map['r'] = (byte)'\r';
+                map['f'] = (byte)'\f';
+                return map;
+            }
+        }
+
         /// <summary>Reads a quoted Guid, DateTime, DateTimeOffset, or TimeSpan through its framework parser.</summary>
         /// <typeparam name="T">The requested framework scalar type.</typeparam>
         /// <typeparam name="TOptions">The compiled document profile.</typeparam>
@@ -1168,32 +1190,21 @@ namespace LuminPack.Core
                 byte escape = source[sourceIndex++];
                 switch (escape)
                 {
-                    case (byte)'"':
-                        destination[destinationIndex++] = (byte)'"';
-                        break;
-                    case (byte)'\\':
-                        destination[destinationIndex++] = (byte)'\\';
-                        break;
-                    case (byte)'/':
-                        destination[destinationIndex++] = (byte)'/';
-                        break;
-                    case (byte)'b':
-                        destination[destinationIndex++] = (byte)'\b';
-                        break;
-                    case (byte)'f':
-                        destination[destinationIndex++] = (byte)'\f';
-                        break;
-                    case (byte)'n':
-                        destination[destinationIndex++] = (byte)'\n';
-                        break;
-                    case (byte)'r':
-                        destination[destinationIndex++] = (byte)'\r';
-                        break;
-                    case (byte)'t':
-                        destination[destinationIndex++] = (byte)'\t';
-                        break;
                     case (byte)'u':
                     {
+#if NET8_0_OR_GREATER
+                        if (CanDecodeUnicodeRun && source.Length - sourceIndex >= 22 &&
+                            source[sourceIndex + 16] == '\\' && source[sourceIndex + 17] == 'u')
+                        {
+                            var run = DecodeUnicodeRun(source.Slice(sourceIndex - 2), destination.Slice(destinationIndex));
+                            if (run.Consumed != 0)
+                            {
+                                sourceIndex += run.Consumed - 2;
+                                destinationIndex += run.Written;
+                                break;
+                            }
+                        }
+#endif
                         int scalar = ParseHex4(source, sourceIndex);
                         sourceIndex += 4;
                         if ((uint)(scalar - 0xD800) <= 0x3FFu)
@@ -1219,7 +1230,10 @@ namespace LuminPack.Core
                     }
 
                     default:
-                        LuminPackExceptionHelper.ThrowFormatException("Invalid JSON escape sequence");
+                        byte simple = Utf8EscapeTables.Simple[escape];
+                        if (simple == 0)
+                            LuminPackExceptionHelper.ThrowFormatException("Invalid JSON escape sequence");
+                        destination[destinationIndex++] = simple;
                         break;
                 }
 #if NET8_0_OR_GREATER
@@ -1281,32 +1295,21 @@ namespace LuminPack.Core
                 char escape = source[sourceIndex++];
                 switch (escape)
                 {
-                    case '"':
-                        destination[destinationIndex++] = '"';
-                        break;
-                    case '\\':
-                        destination[destinationIndex++] = '\\';
-                        break;
-                    case '/':
-                        destination[destinationIndex++] = '/';
-                        break;
-                    case 'b':
-                        destination[destinationIndex++] = '\b';
-                        break;
-                    case 'f':
-                        destination[destinationIndex++] = '\f';
-                        break;
-                    case 'n':
-                        destination[destinationIndex++] = '\n';
-                        break;
-                    case 'r':
-                        destination[destinationIndex++] = '\r';
-                        break;
-                    case 't':
-                        destination[destinationIndex++] = '\t';
-                        break;
                     case 'u':
                     {
+#if NET8_0_OR_GREATER
+                        if (CanDecodeUnicodeRun && source.Length - sourceIndex >= 22 &&
+                            source[sourceIndex + 16] == '\\' && source[sourceIndex + 17] == 'u')
+                        {
+                            int groups = DecodeUnicodeRun(source.Slice(sourceIndex - 2), destination.Slice(destinationIndex));
+                            if (groups != 0)
+                            {
+                                sourceIndex += groups * 24 - 2;
+                                destinationIndex += groups * 4;
+                                break;
+                            }
+                        }
+#endif
                         int codeUnit = ParseHex4(source, sourceIndex);
                         sourceIndex += 4;
                         if ((uint)(codeUnit - 0xD800) <= 0x3FFu)
@@ -1336,7 +1339,10 @@ namespace LuminPack.Core
                     }
 
                     default:
-                        LuminPackExceptionHelper.ThrowFormatException("Invalid JSON escape sequence");
+                        byte simple = escape < 128 ? Utf8EscapeTables.Simple[escape] : (byte)0;
+                        if (simple == 0)
+                            LuminPackExceptionHelper.ThrowFormatException("Invalid JSON escape sequence");
+                        destination[destinationIndex++] = (char)simple;
                         break;
                 }
 #if NET8_0_OR_GREATER

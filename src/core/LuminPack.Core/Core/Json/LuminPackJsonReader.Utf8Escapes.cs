@@ -13,28 +13,6 @@ namespace LuminPack.Core;
 
 public ref partial struct LuminPackJsonReader
 {
-    /// <summary>Lookup table for the eight short JSON escapes.</summary>
-    private static class Utf8EscapeTables
-    {
-        internal static readonly byte[] Simple = BuildSimple();
-
-        /// <summary>Maps a simple escape to its UTF-8 byte as in yyjson's copy_escape.</summary>
-        /// <returns>Zero marks all other bytes, including the Unicode escape introducer.</returns>
-        private static byte[] BuildSimple()
-        {
-            var map = new byte[256];
-            map['"'] = (byte)'"';
-            map['\\'] = (byte)'\\';
-            map['/'] = (byte)'/';
-            map['b'] = (byte)'\b';
-            map['t'] = (byte)'\t';
-            map['n'] = (byte)'\n';
-            map['r'] = (byte)'\r';
-            map['f'] = (byte)'\f';
-            return map;
-        }
-    }
-
     /// <summary>Decodes a fresh strict UTF-8 string without changing the cursor or public scratch on a miss.</summary>
     /// <typeparam name="TOptions">The built-in strict UTF-8 profile.</typeparam>
     /// <param name="source">The remaining input after the opening quote.</param>
@@ -219,6 +197,16 @@ public ref partial struct LuminPackJsonReader
         {
             if (read > limit - 6)
                 goto More;
+            if (limit - read >= 24 && Unsafe.ReadUnaligned<ushort>(ref Unsafe.Add(ref input, read + 18)) == 0x755C)
+            {
+                var run = DecodeUnicodeRun(source.Slice(read, limit - read), destination.Slice(written));
+                if (run.Consumed != 0)
+                {
+                    read += run.Consumed;
+                    written += run.Written;
+                    goto Blocks;
+                }
+            }
             ref byte digits = ref Unsafe.Add(ref input, read + 2);
             // Keep the two-digit shortcut for ASCII \u00XX escapes.
             if (Unsafe.ReadUnaligned<ushort>(ref digits) == 0x3030)
