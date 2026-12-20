@@ -26,5 +26,9 @@
   </Target>
   <Target Name="ProjectCoreAlgorithms" BeforeTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'">
     <Exec Command="dotnet run --project &quot;$(MSBuildThisFileDirectory)CodeGen~/LuminPack.Burst.CodeGen.csproj&quot; -c Release -- &quot;$(MSBuildThisFileDirectory)../../..&quot;" />
+    <ItemGroup>
+      <Compile Remove="Runtime/Generated/**/*.cs" />
+      <Compile Include="Runtime/Generated/**/*.cs" />
+    </ItemGroup>
   </Target>
 </Project>

@@ -1,0 +1,72 @@
+#if LUMINPACK_BURST
+namespace LuminPack.Burst
+{
+    /// <summary>AVX-512F mappings. Burst 1.8 exposes no AVX-512F feature query or register type.</summary>
+    internal static class Avx512F
+    {
+        internal static bool IsSupported => false;
+
+        /// <summary>Adds corresponding lanes.</summary>
+        /// <param name="a">First input.</param>
+        /// <param name="b">Second input.</param>
+        /// <returns>Lane sums.</returns>
+        internal static Vector512<uint> Add(Vector512<uint> a, Vector512<uint> b) =>
+            Vector512.Create(Avx2.Add(a.Low, b.Low), Avx2.Add(a.High, b.High));
+
+        /// <summary>Selects lanes from the concatenation of two wide vectors.</summary>
+        /// <param name="a">First vector.</param>
+        /// <param name="indices">Selectors.</param>
+        /// <param name="b">Second vector.</param>
+        /// <returns>Selected lanes in index order.</returns>
+        internal static Vector512<uint> PermuteVar16x32x2(Vector512<uint> a, Vector512<uint> indices, Vector512<uint> b)
+        {
+            Vector512<uint> result = default;
+            ref uint output = ref KernelMemory.As<Vector512<uint>, uint>(ref result);
+            for (int i = 0; i < 16; i++)
+            {
+                int index = (int)(indices.GetElement(i) & 31);
+                KernelMemory.Add(ref output, i) = index < 16 ? a.GetElement(index) : b.GetElement(index - 16);
+            }
+
+            return result;
+        }
+
+        /// <summary>Selects lanes from the concatenation of two wide vectors.</summary>
+        /// <param name="a">First vector.</param>
+        /// <param name="indices">Selectors.</param>
+        /// <param name="b">Second vector.</param>
+        /// <returns>Selected lanes in index order.</returns>
+        internal static Vector512<ulong> PermuteVar8x64x2(Vector512<ulong> a, Vector512<ulong> indices, Vector512<ulong> b)
+        {
+            Vector512<ulong> result = default;
+            ref ulong output = ref KernelMemory.As<Vector512<ulong>, ulong>(ref result);
+            for (int i = 0; i < 8; i++)
+            {
+                int index = (int)(indices.GetElement(i) & 15);
+                KernelMemory.Add(ref output, i) = index < 8 ? a.GetElement(index) : b.GetElement(index - 8);
+            }
+
+            return result;
+        }
+
+        /// <summary>Rotates each lane.</summary>
+        /// <param name="a">Input.</param>
+        /// <param name="bits">Rotation count.</param>
+        /// <returns>Rotated lanes.</returns>
+        internal static Vector512<uint> RotateLeft(Vector512<uint> a, byte bits) => (a << bits) | (a >> (32 - bits));
+
+        /// <summary>Permutes lanes within each quarter.</summary>
+        /// <param name="a">Input.</param>
+        /// <param name="control">Indices.</param>
+        /// <returns>Shuffled lanes.</returns>
+        internal static Vector512<uint> Shuffle(Vector512<uint> a, byte control) =>
+            Vector512.Create(Avx2.Shuffle(a.Low, control), Avx2.Shuffle(a.High, control));
+
+        /// <summary>Computes bitwise XOR.</summary>
+        /// <param name="a">First input.</param>
+        /// <param name="b">Second input.</param>
+        /// <returns>XOR.</returns>
+        internal static Vector512<uint> Xor(Vector512<uint> a, Vector512<uint> b) => a ^ b;
+    }
+}
+#endif

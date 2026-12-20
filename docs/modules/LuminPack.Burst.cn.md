@@ -48,12 +48,21 @@ bool installed = BurstBackend.TryRegister();
 | 名称哈希 | XXH3 长输入累加 |
 | 集合 | 密集字典打包与展开、HashSet 值提取、并发包反序复制 |
 
-### 从 Core 投影而来，绝不分叉
+### 运行时代码结构
 
-这些内核由 **现有 Core 方法的自动投影** 编译而来。`CodeGen~` 使用 Roslyn 读取权威的 Core 语法，`Runtime/Generated` 在 .NET 构建时重新生成并带有源码哈希。原有的分支、遍历顺序、完整块边界和尾部处理都来自 Core。`KernelVectors`、`KernelMemory` 与 `PortableUtf8` 负责映射原生原语以及 Core 的可移植平台回退。
+| 目录 | 职责 |
+| --- | --- |
+| [Vectors](../../src/unity/LuminPack.Burst/Runtime/Vectors) | 同一宽度的值类型和静态操作放在同一个文件。窄化、扩宽用到的半寄存器辅助类型放在 `Vector128.cs`。 |
+| [Vectors/Intrinsics](../../src/unity/LuminPack.Burst/Runtime/Vectors/Intrinsics) | 每个指令族各自维护特性检测和指令映射。 |
+| [Vectors/Primitives](../../src/unity/LuminPack.Burst/Runtime/Vectors/Primitives) | 共享的向量元素、位运算和内存原语。 |
+| [Hooks](../../src/unity/LuminPack.Burst/Runtime/Hooks) | `BurstBackend.cs` 管理注册与委托生命周期，`BurstKernels.cs` 适配指针 ABI，`PortableText.cs` 对接平台编解码调用。 |
+| [Generated](../../src/unity/LuminPack.Burst/Runtime/Generated) | 每个翻译类型对应一个生成文件。修改文件中标注的 Core 源码，导出到 Unity 前重新生成。 |
 
-> [!CAUTION]
-> 绝不要手动修改生成的算法。把源码导出到 Unity 之前先运行投影工具，并使用 `--verify` 检测过期的输出。`--core-source-root` 可以指定一份固定的源码副本，用于无需构建 Core 的可复现隔离验证。
+[翻译工具](../../src/unity/LuminPack.Burst/CodeGen~) 会独立解析 Core，逐个核对方法重载、生效的条件编译分支和已审核的原语映射。在仓库根目录执行下列命令可以校验已提交的文件，并输出逐方法的源码位置。去掉 `--verify` 即可重新生成，`--core-source-root` 可指定固定的源码副本。
+
+```bash
+dotnet run --project src/unity/LuminPack.Burst/CodeGen~/LuminPack.Burst.CodeGen.csproj -c Release -- . --verify --audit .tmp/burst-methods.tsv
+```
 
 <details>
 <summary><b>内核细节</b></summary>

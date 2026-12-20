@@ -48,12 +48,21 @@ The backend publishes the ABI slots available on the current platform.
 | Name hashing | XXH3 accumulation for long inputs |
 | Collections | Dense dictionary packing and expansion, hash-set value extraction, and reversed bag segments |
 
-### Projected from Core, never forked
+### Runtime source layout
 
-The kernels are compiled from an **automatic projection of existing Core methods**. `CodeGen~` reads the authoritative Core syntax with Roslyn, and `Runtime/Generated` is regenerated on .NET builds with source hashes. The original branches, traversal order, complete-block bounds and tails all come from Core. `KernelVectors`, `KernelMemory` and `PortableUtf8` map native primitives and Core's portable platform fallback.
+| Directory | Responsibility |
+| --- | --- |
+| [Vectors](Runtime/Vectors) | Each width has one file containing its value type and static operations. The half-register helpers used for narrowing and widening live in `Vector128.cs`. |
+| [Vectors/Intrinsics](Runtime/Vectors/Intrinsics) | Each instruction family owns its feature probes and primitive mappings. |
+| [Vectors/Primitives](Runtime/Vectors/Primitives) | Shared lane, bit and memory operations. |
+| [Hooks](Runtime/Hooks) | `BurstBackend.cs` owns registration and delegate lifetimes. `BurstKernels.cs` adapts the pointer ABI. `PortableText.cs` bridges platform codec calls. |
+| [Generated](Runtime/Generated) | One generated file per translated type. Edit the indicated Core source and regenerate before exporting to Unity. |
 
-> [!CAUTION]
-> Never edit generated algorithms by hand. Run the projection tool before exporting source into Unity, and use `--verify` to detect stale output. `--core-source-root` selects a fixed source copy for reproducible isolated validation without building Core.
+The [projection tool](CodeGen~) checks each overload against an independent parse of Core, including active framework branches and approved primitive substitutions. Run the following from the repository root to check the committed files and list each method with its source location. Omit `--verify` to regenerate. Use `--core-source-root` to check a fixed source copy.
+
+```bash
+dotnet run --project src/unity/LuminPack.Burst/CodeGen~/LuminPack.Burst.CodeGen.csproj -c Release -- . --verify --audit .tmp/burst-methods.tsv
+```
 
 <details>
 <summary><b>Kernel details</b></summary>

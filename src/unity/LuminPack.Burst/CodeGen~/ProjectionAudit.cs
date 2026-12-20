@@ -18,7 +18,7 @@ internal sealed class ProjectionAudit(string root)
     internal bool Check(string content)
     {
         var generated = CSharpSyntaxTree.ParseText(content, Framework).GetRoot();
-        var origins = Regex.Matches(content, @"^// Core source SHA256: (\S+) ", RegexOptions.Multiline);
+        var origins = Regex.Matches(content, @"^ *// Core source SHA256: (\S+) ", RegexOptions.Multiline);
         var used = new HashSet<MethodDeclarationSyntax>();
         var selected = new HashSet<(string File, string Name)>();
         bool valid = true;
@@ -26,7 +26,13 @@ internal sealed class ProjectionAudit(string root)
         {
             string owner = ((TypeDeclarationSyntax)method.Parent!).Identifier.ValueText;
             string name = method.Identifier.ValueText;
-            string file = origins.Last(mark => mark.Index < method.SpanStart).Groups[1].Value;
+            var origin = origins.LastOrDefault(mark => mark.Index < method.SpanStart);
+            if (origin == null)
+            {
+                Console.Error.WriteLine($"Missing Core origin for {owner}.{name}.");
+                return false;
+            }
+            string file = origin.Groups[1].Value;
             var source = Read(file);
             string label = owner + "." + name;
             string actual = Tokens(method.Body ?? (SyntaxNode)method.ExpressionBody!);
@@ -85,7 +91,10 @@ internal sealed class ProjectionAudit(string root)
     internal void Report(string? path)
     {
         if (path != null)
-            File.WriteAllLines(path, _rows);
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+            File.WriteAllLines(path, _rows.Prepend("Core source\tBurst method\tComparison"));
+        }
         Console.WriteLine($"Checked {_rows.Count} projected methods against Core: " +
             string.Join(", ", _rows.GroupBy(row => row.Split('\t')[2]).Select(group => $"{group.Count()} {group.Key}")) + ".");
     }
@@ -117,18 +126,18 @@ internal sealed class ProjectionAudit(string root)
     /// <param name="source">Originating Core source.</param><returns>Required tokens for an adapter, otherwise null.</returns>
     private string? Adapter(string label, MethodDeclarationSyntax method, SyntaxNode source)
     {
-        if (label is "CoreLatinUtf8.ReadShuffleMask" or "CoreSimd.Utf8Mask")
+        if (label is "CoreUtf8Latin1Transcoder.ReadShuffleMask" or "CoreUtf8Runs.Utf8Mask")
         {
-            string table = label == "CoreSimd.Utf8Mask" ? "Utf8Masks" : "ShuffleMaskWords";
+            string table = label == "CoreUtf8Runs.Utf8Mask" ? "Utf8Masks" : "ShuffleMaskWords";
             return $"=> Vector128 . Create ( {table} [ index * 2 ] , {table} [ index * 2 + 1 ] ) . AsByte ( )";
         }
-        if (label == "CoreTextFallback.Encode")
+        if (label == "CoreUtf8Fallback.Encode")
         {
             var syntax = CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(root, "Utility/Text/StringSerializer.cs"))).GetRoot();
             var portable = syntax.DescendantNodes().OfType<MethodDeclarationSyntax>()
                 .Single(m => m.Identifier.ValueText == "SerializeAsUtf8Slow");
             string loop = Tokens(portable.Body!.Statements.OfType<FixedStatementSyntax>().Single());
-            return "{ " + loop.Replace("TranscodeToUtf8 (", "CoreTextAlgorithms . TranscodeToUtf8Scalar (") + " }";
+            return "{ " + loop.Replace("TranscodeToUtf8 (", "CoreStringSerializer . TranscodeToUtf8Scalar (") + " }";
         }
         if (label != "CoreLayout.Initialize")
             return null;
@@ -173,11 +182,11 @@ internal sealed class ProjectionAudit(string root)
                 .Replace("BinaryPrimitives . ReadUInt64LittleEndian", "KernelMemory . ReadWord < ulong >");
         if (name is "CopyMatch" or "CopyLongMatch" or "CopyMatchCore8" or "ReadU64")
             value = value.Replace("LuminPackMarshal . CopyBlockUnaligned", "KernelMemory . CopyBlockUnaligned");
-        value = Regex.Replace(value, @"Unsafe \. ReadUnaligned < Vector(128|256) < (\w+) > >", "KernelVectorMemory . Read$1 < $2 >");
+        value = Regex.Replace(value, @"Unsafe \. ReadUnaligned < Vector(128|256) < (\w+) > >", "Vector$1 . ReadUnaligned < $2 >");
         return value.Replace("global :: System . Runtime . Intrinsics . X86 . ", "")
-            .Replace("global :: LuminPack . Internal . ShortAsciiTranscoder", "CoreShortAscii")
-            .Replace("global :: LuminPack . Internal . Utf8Latin1Transcoder", "CoreLatinUtf8")
-            .Replace("Utf8TwoByteComparer .", "CoreTwoByteComparer .").Replace("StringSerializer .", "CoreTextAlgorithms .")
+            .Replace("global :: LuminPack . Internal . ShortAsciiTranscoder", "CoreShortAsciiTranscoder")
+            .Replace("global :: LuminPack . Internal . Utf8Latin1Transcoder", "CoreUtf8Latin1Transcoder")
+            .Replace("Utf8TwoByteComparer .", "CoreUtf8TwoByteComparer .").Replace("StringSerializer .", "CoreStringSerializer .")
             .Replace("LuminPackWriter . Write (", "KernelMemory . WriteUnaligned (")
             .Replace("LuminPackReader . Read <", "KernelMemory . ReadUnaligned <")
             .Replace("LuminByteShuffle .", "CoreByteShuffle .").Replace("LuminLayoutPlan", "CoreLayoutPlan")
