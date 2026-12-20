@@ -287,11 +287,23 @@ public static class LuminPackNullableRectangle
         if ((uint)presence >= (uint)stride || boolean >= stride)
             LuminPackExceptionHelper.ThrowInvalidDataException("Invalid nullable storage offsets.");
 
+        if (!ValidNullableFlags(ref source, count, stride, bytes, presence, boolean))
+            InvalidBooleanStorage();
+    }
+
+    /// <summary>Checks complete validated storage without owning the exception path.</summary>
+    /// <param name="source">First record.</param><param name="count">Records.</param>
+    /// <param name="stride">Bytes per record.</param><param name="bytes">Complete payload size.</param>
+    /// <param name="presence">Presence offset.</param><param name="boolean">Boolean offset or minus one.</param>
+    /// <returns>Whether all flags are canonical.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
+    private static bool ValidNullableFlags(ref byte source, int count, int stride, int bytes, int presence, int boolean)
+    {
         if (count == 1)
         {
             if (Unsafe.Add(ref source, presence) > 1 || boolean >= 0 && Unsafe.Add(ref source, boolean) > 1)
-                goto InvalidStorage;
-            return;
+                return false;
+            return true;
         }
 
         int offset = 0;
@@ -326,12 +338,12 @@ public static class LuminPackNullableRectangle
                         Vector512.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref start, 128))) |
                         Vector512.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref start, 192)));
                     if (!Vector512.EqualsAll(group & mask, Vector512<ulong>.Zero))
-                        goto InvalidStorage;
+                        return false;
                 }
                 for (; offset <= bytes - 64; offset += 64)
                     if (!Vector512.EqualsAll(Vector512.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref source, offset))) & mask,
                             Vector512<ulong>.Zero))
-                        goto InvalidStorage;
+                        return false;
             }
             if (Avx2.IsSupported)
             {
@@ -343,13 +355,13 @@ public static class LuminPackNullableRectangle
                         Vector256.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref start, 32))) |
                         Vector256.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref start, 64))) |
                         Vector256.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref start, 96)));
-                    if (!Avx.TestZ(group, mask))
-                        goto InvalidStorage;
+                    if (!Vector256.EqualsAll(group & mask, Vector256<ulong>.Zero))
+                        return false;
                 }
                 for (; offset <= bytes - 32; offset += 32)
                     if (!Vector256.EqualsAll(Vector256.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref source, offset))) & mask,
                             Vector256<ulong>.Zero))
-                        goto InvalidStorage;
+                        return false;
             }
             if (Vector128.IsHardwareAccelerated)
             {
@@ -362,22 +374,21 @@ public static class LuminPackNullableRectangle
                         Vector128.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref start, 32))) |
                         Vector128.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref start, 48)));
                     if (!Vector128.EqualsAll(group & mask, Vector128<ulong>.Zero))
-                        goto InvalidStorage;
+                        return false;
                 }
                 for (; offset <= bytes - 16; offset += 16)
                     if (!Vector128.EqualsAll(Vector128.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref source, offset))) & mask,
                             Vector128<ulong>.Zero))
-                        goto InvalidStorage;
+                        return false;
             }
             if (stride != 16)
                 for (; offset <= bytes - sizeof(ulong); offset += sizeof(ulong))
                     if ((Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, offset)) & low) != 0)
-                        goto InvalidStorage;
+                        return false;
         }
         else if (boolean < 0 && stride is not (2 or 4 or 8 or 16))
         {
-            ValidateStridedPresence(ref Unsafe.Add(ref source, presence), count, stride);
-            return;
+            return ValidStridedPresence(ref Unsafe.Add(ref source, presence), count, stride);
         }
 
         int remaining = count - offset / stride;
@@ -385,21 +396,19 @@ public static class LuminPackNullableRectangle
         for (; remaining > 0; remaining--)
         {
             if (Unsafe.Add(ref current, presence) > 1 || boolean >= 0 && Unsafe.Add(ref current, boolean) > 1)
-                goto InvalidStorage;
+                return false;
             current = ref Unsafe.Add(ref current, stride);
         }
-        return;
-
-    InvalidStorage:
-        InvalidBooleanStorage();
+        return true;
     }
 
     /// <summary>Checks presence flags four records at a time when the stride has no packed SIMD mask.</summary>
     /// <param name="presence">The first record's validated presence-byte location.</param>
     /// <param name="count">The number of complete records.</param>
     /// <param name="stride">The byte distance between flags.</param>
+    /// <returns>Whether every presence byte is canonical.</returns>
     [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
-    private static void ValidateStridedPresence(ref byte presence, int count, int stride)
+    private static bool ValidStridedPresence(ref byte presence, int count, int stride)
     {
         nint step = stride;
         if (count >= 4)
@@ -411,7 +420,7 @@ public static class LuminPackNullableRectangle
             {
                 if ((presence | Unsafe.Add(ref presence, step) | Unsafe.Add(ref presence, second) |
                      Unsafe.Add(ref presence, third)) > 1)
-                    InvalidBooleanStorage();
+                    return false;
                 presence = ref Unsafe.Add(ref presence, batch);
                 count -= 4;
             }
@@ -420,9 +429,10 @@ public static class LuminPackNullableRectangle
         for (; count > 0; count--)
         {
             if (presence > 1)
-                InvalidBooleanStorage();
+                return false;
             presence = ref Unsafe.Add(ref presence, step);
         }
+        return true;
     }
 
     /// <summary>Reports an invalid managed Boolean value in a nullable block.</summary>

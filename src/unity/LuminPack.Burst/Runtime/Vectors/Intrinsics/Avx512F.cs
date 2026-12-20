@@ -89,6 +89,25 @@ namespace LuminPack.Burst
         /// <param name="b">Second input.</param>
         /// <returns>XOR.</returns>
         internal static Vector512<uint> Xor(Vector512<uint> a, Vector512<uint> b) => a ^ b;
+
+        /// <summary>Selects signed words from two registers.</summary>
+        /// <param name="a">Low table.</param><param name="indices">Selectors.</param><param name="b">High table.</param>
+        /// <returns>Selected lanes.</returns>
+        internal static Vector512<int> PermuteVar16x32x2(Vector512<int> a, Vector512<int> indices, Vector512<int> b) =>
+            PermuteVar16x32x2(a.AsUInt32(), indices.AsUInt32(), b.AsUInt32()).AsInt32();
+
+        /// <summary>Selects signed words within a register.</summary>
+        /// <param name="a">Table.</param><param name="indices">Selectors.</param><returns>Selected lanes.</returns>
+        internal static Vector512<int> PermuteVar16x32(Vector512<int> a, Vector512<int> indices) =>
+            PermuteVar16x32x2(a, indices, a);
+
+        /// <summary>Stores both halves of an aligned cache line.</summary>
+        /// <param name="target">Aligned destination.</param><param name="value">Complete cache line.</param>
+        internal static unsafe void StoreAlignedNonTemporal(byte* target, Vector512<byte> value)
+        {
+            Avx.StoreAlignedNonTemporal(target, value.GetLower());
+            Avx.StoreAlignedNonTemporal(target + 32, value.GetUpper());
+        }
     }
 }
 #endif

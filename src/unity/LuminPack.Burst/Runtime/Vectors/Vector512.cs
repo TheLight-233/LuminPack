@@ -17,6 +17,11 @@ namespace LuminPack.Burst
         /// <returns>XOR.</returns>
         public static Vector512<T> operator ^(Vector512<T> a, Vector512<T> b) => Vector512.Create(a.Low ^ b.Low, a.High ^ b.High);
 
+        /// <summary>Adds lanes in each half.</summary>
+        /// <param name="a">Left.</param><param name="b">Right.</param><returns>Lane sums.</returns>
+        public static Vector512<T> operator +(Vector512<T> a, Vector512<T> b) =>
+            Vector512.Create(a.Low + b.Low, a.High + b.High);
+
         /// <summary>Computes bitwise OR.</summary>
         /// <param name="a">First vector.</param>
         /// <param name="b">Second vector.</param>
@@ -52,6 +57,10 @@ namespace LuminPack.Burst
         /// <summary>Reinterprets all lanes as unsigned 16-bit values.</summary>
         /// <returns>Unchanged bits.</returns>
         internal Vector512<ushort> AsUInt16() => Vector512.Create(Low.AsUInt16(), High.AsUInt16());
+
+        /// <summary>Reinterprets the lanes as signed words.</summary>
+        /// <returns>Unchanged bits.</returns>
+        internal Vector512<int> AsInt32() => Vector512.Create(Low.AsInt32(), High.AsInt32());
 
         /// <summary>Reinterprets all lanes as unsigned words.</summary>
         /// <returns>Unchanged bits.</returns>
@@ -298,6 +307,12 @@ namespace LuminPack.Burst
         }
 
         #endregion
+
+        /// <summary>Loads the first complete register from bounded stack storage.</summary>
+        /// <typeparam name="T">Element type.</typeparam><param name="values">At least one register of elements.</param>
+        /// <returns>The first register.</returns>
+        internal static Vector512<T> Create<T>(System.ReadOnlySpan<T> values) where T : unmanaged =>
+            LoadUnsafe(ref System.Runtime.InteropServices.MemoryMarshal.GetReference(values));
     }
 }
 #endif

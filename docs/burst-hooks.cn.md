@@ -4,7 +4,7 @@
 
 `LuminPack.Core.LuminPackBurst` 只在 `NETSTANDARD2_1` 下编译。新版 .NET 资产既没有这张表，也没有对应的调用点检查，保留原生 SIMD 派发。Core 不依赖 Unity/Burst，也不会自动安装任何后端。可选的 `LuminPack.Burst` 扩展导入 Unity 后，会在场景加载前注册其可用的后端。
 
-设置 `KernelTable.Version = LuminPackBurst.AbiVersion`，填入支持的 Cdecl 指针，其余槽位保持 null，然后调用 `Register`。ABI 版本 10 支持带填充键值对的打包与解包，以及等宽键值数组的交织与拆分。版本 9 增加已验证的集合存储传输和十进制数字归约。版本 8 包含 DOM 扫描和字面量比较。版本 7 包含 Unicode 转义组、带连字符的 GUID、只读 Boolean 校验、整数绝对值处理和长输入 XXH3 累加。版本 6 新增两个只读 JSON 字符串扫描槽位。版本 5 新增融合 Boolean 字节复制校验槽位。版本 4 保留 UTF-8/UTF-16 JSON 结构容量扫描槽位。版本 3 注册保留紧凑 Latin-1 和预规划布局槽位；版本 2 保留原有槽位。旧版本注册会禁用其版本之后新增的槽位。不要把这个托管结构当作无版本的原生内存块传递。没有兼容后端的平台不注册这张表。缺失的槽位保留原有的标量/平台路径。布局转换返回 0 时，剩余工作交给原有的逐字段代码。
+设置 `KernelTable.Version = LuminPackBurst.AbiVersion`，填入支持的 Cdecl 指针，其余槽位保持 null，然后调用 `Register`。ABI 版本 11 增加下表中的记录、JSON、批量复制和布局内核。版本 10 支持带填充键值对的打包与解包，以及等宽键值数组的交织与拆分。版本 9 增加已验证的集合存储传输和十进制数字归约。版本 8 包含 DOM 扫描和字面量比较。版本 7 包含 Unicode 转义组、带连字符的 GUID、只读 Boolean 校验、整数绝对值处理和长输入 XXH3 累加。版本 6 新增两个只读 JSON 字符串扫描槽位。版本 5 新增融合 Boolean 字节复制校验槽位。版本 4 保留 UTF-8/UTF-16 JSON 结构容量扫描槽位。版本 3 注册保留紧凑 Latin-1 和预规划布局槽位；版本 2 保留原有槽位。旧版本注册会禁用其版本之后新增的槽位。不要把这个托管结构当作无版本的原生内存块传递。没有兼容后端的平台不注册这张表。缺失的槽位保留原有的标量/平台路径。布局转换返回 0 时，剩余工作交给原有的逐字段代码。
 
 注册会复制并原子地发布一个不可变的表快照。之后修改调用方的表不会产生影响。每次调用都会捕获自己的快照。`Clear()` 停止后续发布；它不会等待正在进行的调用结束，也不会卸载原生代码。在捕获的调用结束之前，原生代码以及任何委托/编译器所有者都必须保持存活。卸载或替换请使用应用控制的静止点。内核不得保留指针、调用托管回调、跨 ABI 抛出异常，或递归调用自己的派发器。
 
@@ -47,6 +47,20 @@
 | `JsonDigits` | `byte* input, int length, int point, ulong* result -> int`。整数的 point 为 −1，长度为 16 个 UTF-8 字节或 32 个 UTF-16 字节。带小数点的窗口为 17 个 UTF-8 字节，point 取 0 至 15。小端序下，所有 16 个数字均通过校验后写入无符号值并返回 1。其余情况不写入并返回 0。 |
 | `PaddedPairs` | `byte* input, byte* output, int count, int stride, int keyOffset, int keyWidth, int valueOffset, int valueWidth, int expand -> int`。Core 核实真实字段偏移、宽度与范围。存储步长为 4、8 或 16 字节。两个字段互不重叠且有填充。输入与输出必须分离。expand 为 0 时按键、值顺序打包，1 时反向展开。线格式每对占 keyWidth + valueWidth 字节。成功返回 1，拒绝时返回 0 且不写入。 |
 | `InterleavedPairs` | `byte* payload, byte* keys, byte* values, int count, int width, int split -> int`。每个字段宽 1、2、4 或 8 字节。payload 长度为 count × 2 × width 字节，与两个数组分离。split 为 0 时将键值交织写入 payload，1 时拆分到互不重叠的数组。返回已完成的键值对数量，拒绝时返回 0 且不写入。Core 处理尾部并更新游标。 |
+| `CopyPayload` | `byte* destination, byte* source, uint count, int collection -> int`。复制互不重叠的复用块，集合传 1。完成返回 1，拒绝时返回 0 且不写入。 |
+| `Utf16Record` | `ushort* input, int length, byte* output -> int`。每单元预留两字节。返回原始或紧凑记录头，拒绝时返回 0 且不写入。 |
+| `MaskedEqual` | `byte* input, byte* expected, byte* mask, int length -> int`。对输入逐字节按位与掩码后比较预期值。相等返回 1，否则返回 0。 |
+| `CopyRows` | `int* input, int* output, int count, int delta -> int`。复制 16 字节行，只给首个整数加上位移，返回完成的行数。 |
+| `Utf16Equal` | `byte* input, ushort* candidate, int length -> int`。比较等长的原始记录和候选字符串。相等返回 1，否则返回 0。 |
+| `JsonEscaped` | `byte* input, int length, int step, int* probe -> int`。从反斜杠开始扫描，步长为 1 或 2 字节。返回已扫描字节数，报告下次探测距离的单元数。Core 校验转义。 |
+| `GroupedLayout` | `byte* input, byte* output, int count, int sourceStride, int destinationStride, int* sourceOffsets, int* destinationOffsets, int offsetCount -> int`。用已验证的字节偏移转换至少 512 个元素的分离窗口。返回已完成的元素数，Core 处理尾部。 |
+| `PortableLayout` | `byte* input, byte* output, int count, void* descriptor, int unpack -> int`。传入已验证的 LuminLayoutPlan，展开传 1。返回已完成的元素数，Core 处理尾部。 |
+| `JsonWriteUtf8` | `ushort* input, int length, byte* output, int capacity -> int`。向独占区域写入不含引号的完整 UTF-8 字符串内容。返回字节数，返回 0 时丢弃试写结果。 |
+| `JsonUnescape` | `byte* input, int length, byte* output, int* written -> int`。在等长独占临时区解码不含引号的转义前缀。返回消耗字节数，返回 0 时由 Core 重试。 |
+| `Utf16Token` | `ushort* input, int length -> int`。校验 UTF-16 代理对。有效返回 1，非法返回 0，拒绝返回负数。 |
+| `Utf16Run` | `ushort* first, int length, ushort* second, int other, byte* output, uint room -> int`。第二段长度为零时写单条记录，否则尝试两条紧凑记录。返回含头部的字节数，拒绝时返回 0 且不写入。 |
+| `JsonShortString` | `byte* input, int length, int key -> int`。从起始引号之后开始，键传 1。返回含引号的总长度、首个转义偏移的按位取反值或 0（回退）。 |
+| `JsonMixedUtf8` | `byte* input, int length, ushort* output, int capacity, int* written -> int`。返回消耗字节数，包含结束引号，不含起始引号。报告独占临时区写入的 UTF-16 单元数，返回 0 时丢弃结果。 |
 
 两个扫描器都只读取提供的窗口。Core 至少有 128 字节或 64 个 UTF-16 码元时才分派。读取器先扫描 16 个普通单元，避免短字符串因后续文档较长而进入原生调用。写入器可以直接传入完整内容。后端必须报告最早的匹配项。Core 会在返回值越界、指向普通单元或后端拒绝时回退，继续负责 UTF-8 校验、转义处理、结束引号检查及游标推进。
 

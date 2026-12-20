@@ -13,6 +13,11 @@ internal static class KernelProjection
     /// <returns>Whether the original shuffle tables compiled.</returns>
     internal static bool Append(StringBuilder output, string root)
     {
+        const string scan = "Core/Json/LuminPackJsonStringScan.cs";
+        output.AppendLine("internal static unsafe class CoreJsonString\n{");
+        AppendVerbatim(output, root, scan, "StopMask", "LiteralLength");
+        Project(scan, "IndexOfSpecial", "IndexOfSpecialInRun");
+        output.AppendLine("}");
         output.AppendLine("internal static unsafe class CoreUtf8Runs\n{");
         AppendVerbatim(output, root, "Internal/Utf8Runs.Prefix.cs", "EncodePrefix", "DecodePrefix", "MatchPrefix");
         Project("Internal/Utf8Runs.cs", "TryCreateTriplesArm64", "WriteTriplesArm64", "DecodeTriplesArm64",
@@ -25,13 +30,30 @@ internal static class KernelProjection
         Project("Internal/Utf8Runs.Mixed.cs", "TryPackArm64", "StoreGroup", "EncodeMixedArm64", "LaneMask",
             "DecodeMixedBlockArm64", "DecodeMixedArm64");
         output.AppendLine("}\ninternal static unsafe class CoreJsonReader\n{");
+        Project("Core/Json/LuminPackJsonReader.FloatingRun.cs", "FirstDecimalPointArm64");
         Project("Core/Json/LuminPackJsonReader.Digits.cs", "TryReadSixteenDigits", "TryReadDecimalBlock",
             "TryReduceSixteen", "ReduceSixteenDigitsArm64", "TryReadEightDigits", "TryReduceEight", "TryReadDigitQuad");
         Project("Core/Json/LuminPackJsonReader.Hex.cs", "TryReadHexQuad");
         Project("Core/Json/LuminPackJsonReader.UnicodeRun.cs", "TryReadEscapeWord", "TryReadEscapeWords",
             "DecodeEscapeWords", "TryReadFourEscapes", "DecodeUnicodeRun");
-        Project("Core/Json/LuminPackJsonReader.Utf8Escapes.cs", "ShuffleEscapes");
-        Project("Core/Json/LuminPackJsonReader.Strings.cs", "WriteUtf8Scalar");
+        if (!MaskProjection.AppendEscapes(output, root))
+            return false;
+        Project("Core/Json/LuminPackJsonReader.Utf8Escapes.cs", "ShuffleEscapes", "DecodeEscapedBlocks");
+        const string strings = "Core/Json/LuminPackJsonReader.Strings.cs";
+        foreach (var field in Read(root, strings, Modern).DescendantNodes().OfType<FieldDeclarationSyntax>()
+            .Where(f => f.Declaration.Variables.Any(v => v.Identifier.ValueText is "DenseLiteralProbe" or "EarlyLiteralProbe")))
+            output.AppendLine(Rewrite(field));
+        Project(strings, "WriteUtf8Scalar", "ScanEscapedBlocks", "FindUtf8StringSpecial", "FindPlainUtf16Quote");
+        const string utf8 = "Core/Json/LuminPackJsonReader.Utf8.cs";
+        Project(utf8, "FindUtf8Arm64", "Utf8AsciiStops", "FirstAsciiStop");
+        output.AppendLine(Rewrite(Read(root, utf8, Modern).DescendantNodes().OfType<PropertyDeclarationSyntax>()
+            .Single(p => p.Identifier.ValueText == "UseUtf8StringScan")));
+        Project("Core/Json/LuminPackJsonReader.Utf8Arm64.cs", "DecodeMixedLiteral");
+        const string document = "Core/Json/Dom/LuminPackJsonReader.Document.cs";
+        var stops = Read(root, document, Modern).DescendantNodes().OfType<PropertyDeclarationSyntax>()
+            .Single(p => p.Identifier.ValueText == "DocumentStops");
+        output.AppendLine("private static readonly byte[] DocumentStops = " + Rewrite(stops.ExpressionBody!.Expression) + ";");
+        Project(document, "DocumentLiteralPrefix", "ShortDocumentKey", "ShortDocumentString", "ContinueDocumentString", "SpecialDocumentString", "DocumentAsciiPrefix");
         Project("Core/Json/LuminPackJsonReader.Guid.cs", "TryParseGuidBytes", "TryReadGuidVector", "LoadGuidDigits", "DecodeGuidDigits");
         Project("Core/Json/LuminPackJsonReader.cs", "LoadPlainNumberCodeUnit");
         output.AppendLine("}\ninternal static unsafe class CoreBooleanValidation\n{");
@@ -79,12 +101,33 @@ internal static class KernelProjection
                             statement.Expression is InvocationExpressionSyntax call && call.Expression.ToString() == "Debug.Assert");
                         method = method.WithBody(method.Body.WithStatements(method.Body.Statements.Remove(assertion)));
                     }
-                    bool usesMasks = file is "Internal/Utf8Runs.Mixed.cs" or "Internal/Utf8Runs.Pairs.cs";
+                    bool usesMasks = name == "DecodeMixedLiteral" || file is "Internal/Utf8Runs.Mixed.cs" or "Internal/Utf8Runs.Pairs.cs";
                     if (usesMasks)
                         method = (MethodDeclarationSyntax)new MaskProjection.Utf8MaskRewriter(name).Visit(method)!;
                     string body = Rewrite(method).Replace("scoped ", "", StringComparison.Ordinal)
                         .Replace("typeof(TUnit) == typeof(byte)", "Unsafe.SizeOf<TUnit>() == 1", StringComparison.Ordinal)
                         .Replace("Vector128<byte>.AllBitsSet", "Vector128.Create(byte.MaxValue)", StringComparison.Ordinal);
+                    if (name is "IndexOfSpecial" or "IndexOfSpecialInRun")
+                        body = body.Replace("input.IndexOfAny(NumberCharLookup.Utf8.StringSpecial)", "PortableSearch.IndexOfSpecial(input)")
+                            .Replace("input.IndexOfAny(NumberCharLookup.Utf16.StringSpecial)", "PortableSearch.IndexOfSpecial(input)")
+                            .Replace("input.IndexOfAny(LuminPackJsonWriter.StringEscapeBytes)", "PortableSearch.IndexOfSpecial(input)")
+                            .Replace("input.IndexOfAny(LuminPackJsonWriter.StringEscapeCharacters)", "PortableSearch.IndexOfSpecial(input)")
+                            .Replace("input.Slice(prefix).IndexOfAny(LuminPackJsonWriter.StringEscapeCharacters)", "PortableSearch.IndexOfSpecial(input.Slice(prefix))")
+                            .Replace("MemoryMarshal.Cast<char, ushort>", "PortableSearch.Units");
+                    if (name == "DocumentAsciiPrefix")
+                    {
+                        body = body.Replace("ref byte stops = ref MemoryMarshal.GetReference(DocumentStops);", "")
+                            .Replace("Unsafe.Add(ref stops, first)", "DocumentStops[first]");
+                        for (int lane = 1; lane < 16; lane++)
+                            body = body.Replace($"Unsafe.Add(ref stops, Unsafe.Add(ref first, {lane}))", $"DocumentStops[Unsafe.Add(ref first, {lane})]");
+                    }
+                    if (name == "DecodeEscapedBlocks")
+                        body = MaskProjection.MapEscapes(body, method);
+                    if (name == "FindUtf8Arm64")
+                        body = body.Replace("source.Slice(index).IndexOfAny(NumberCharLookup.Utf8.StringSpecial)",
+                            "CoreJsonString.IndexOfSpecialInRun(source.Slice(index))", StringComparison.Ordinal);
+                    if (name == "ScanEscapedBlocks")
+                        body = body.Replace("RemoveEscapedQuotes(", "CoreJsonCapacity.RemoveEscapedQuotes(", StringComparison.Ordinal);
                     if (usesMasks)
                     {
                         // The native table is static, so the removed parameter has no caller-facing documentation.

@@ -23,7 +23,7 @@ if (textOnly)
 
 var inputs = new (string Type, string File, string[] Methods)[]
 {
-    ("CoreCopy", "Utility/Memory/Simd/LuminPackMarshal.Copy.cs", ["CopyScalarBlock", "CopyShortBlock"]),
+    ("CoreCopy", "Utility/Memory/Simd/LuminPackMarshal.Copy.cs", ["CopyScalarBlock", "CopyShortBlock", "CopyShortCollection", "CopyMediumBlockCore", "CopyWideBlock", "CopyStreamingBlock"]),
     ("CoreCompression", "Utility/Compression/LuminCompressor.cs", ["CopyMatch", "CopyLongMatch", "CopyMatchCore8", "CopyMatch512", "CopyMatch256", "CopyMatch128", "ExtendMatch", "ExtendMatch512", "ExtendMatch256", "ExtendMatch128", "ExtendMatchScalar", "ReadU64", "TrailingZeroBytes"]),
     ("CoreXor", "Cryptography/LuminChaCha20Poly1305.cs", ["XorKeystream"]),
     ("CoreBooleanCopy", "Security/LuminPackInputPolicy.cs", ["CopyBooleans"])
@@ -45,6 +45,7 @@ foreach (var input in inputs)
         string body = method.NormalizeWhitespace().ToFullString()
             .Replace("LuminPackMarshal.CopyBlockUnaligned", "KernelMemory.CopyBlockUnaligned", StringComparison.Ordinal)
             .Replace("Unsafe.CopyBlockUnaligned", "KernelMemory.CopyBlockUnaligned", StringComparison.Ordinal)
+            .Replace("CopyBlockUnaligned(ref *target,", "KernelMemory.CopyBlockUnaligned(ref *target,", StringComparison.Ordinal)
             .Replace("Environment.Is64BitProcess", "KernelMemory.Is64Bit", StringComparison.Ordinal);
         builder.AppendLine(body);
     }
@@ -52,6 +53,9 @@ foreach (var input in inputs)
 }
 builder.Append("}\n#endif\n");
 if (!files.Add(builder.ToString()))
+    return 1;
+int inventory = Array.IndexOf(args, "--inventory");
+if (!audit.CheckInventory(inventory < 0 ? null : args[inventory + 1]))
     return 1;
 return files.Finish(verify, reportPath, textOnly) ? 0 : 1;
 

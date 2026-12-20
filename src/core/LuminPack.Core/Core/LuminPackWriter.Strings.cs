@@ -1621,6 +1621,21 @@ namespace LuminPack.Core
                 uint bound = sizeof(int) + (uint)length * sizeof(char);
                 if (bound > remaining)
                     break;
+#if NETSTANDARD2_1
+                if ((uint)(length - 8) <= 24)
+                {
+                    int done = LuminPackBurst.TryWriteRun(value!, i + 1 < count ? values[i + 1] : null,
+                        ref current, remaining, out bool pair);
+                    if (done != 0)
+                    {
+                        remaining -= (uint)done;
+                        current = ref Unsafe.Add(ref current, done);
+                        if (pair)
+                            i++;
+                        continue;
+                    }
+                }
+#endif
                 int written = WriteUtf16SpanRecord(ref current, value, length);
                 remaining -= (uint)written;
                 current = ref Unsafe.Add(ref current, (nint)(uint)written);

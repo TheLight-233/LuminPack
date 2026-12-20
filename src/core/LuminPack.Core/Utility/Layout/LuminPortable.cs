@@ -178,7 +178,7 @@ public static class LuminPortable<T, TLayout>
 #if NETSTANDARD2_1
         if (count > 0 && global::LuminPack.Core.LuminPackBurst.UseLayout(count) && NativeLayout.Valid)
             return global::LuminPack.Core.LuminPackBurst.TryLayout(ref Unsafe.As<T, byte>(ref source), ref destination,
-                count, NativeLayout.Size, NativeLayout.Wire, NativeLayout.Storage, NativeLayout.Packed, in NativeLayout.PackPlan);
+                count, NativeLayout.Size, NativeLayout.Wire, NativeLayout.Storage, NativeLayout.Packed, in NativeLayout.PackPlan, portable: 1);
 #endif
 #if NET8_0_OR_GREATER
         if (Mode == 0 || count <= 0)
@@ -204,7 +204,7 @@ public static class LuminPortable<T, TLayout>
 #if NETSTANDARD2_1
         if (count > 0 && global::LuminPack.Core.LuminPackBurst.UseLayout(count) && NativeLayout.Valid)
             return global::LuminPack.Core.LuminPackBurst.TryLayout(ref source, ref Unsafe.As<T, byte>(ref destination),
-                count, NativeLayout.Wire, NativeLayout.Size, NativeLayout.Packed, NativeLayout.Storage, in NativeLayout.UnpackPlan);
+                count, NativeLayout.Wire, NativeLayout.Size, NativeLayout.Packed, NativeLayout.Storage, in NativeLayout.UnpackPlan, portable: 2);
 #endif
 #if NET8_0_OR_GREATER
         if (Mode == 0 || count <= 0)

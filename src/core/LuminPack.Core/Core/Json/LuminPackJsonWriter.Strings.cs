@@ -1231,6 +1231,18 @@ namespace LuminPack.Core
             WriteStringContentUtf8Encoded<TOptions>(value);
 #else
             int length = value.Length;
+            if (length >= 16 && Owner is not null && HasEnumerationCapacity(length) &&
+                (uint)Position <= (uint)Buffer.Length &&
+                (LuminPackMarshal.ConstantStringProfile<TOptions>() || LuminPackJsonReader.IsBuiltInStrictJson<TOptions>()))
+            {
+                int room = (int)Unsafe.ByteOffset(ref Current, ref MemoryMarshal.GetReference(_end));
+                int written = LuminPackBurst.TryWriteJsonUtf8(value, Buffer.Slice(Position, room));
+                if (written > 0)
+                {
+                    Advance(written);
+                    return;
+                }
+            }
             if (length >= 16 && TryWriteStringContentUtf8Complete(value))
                 return;
 

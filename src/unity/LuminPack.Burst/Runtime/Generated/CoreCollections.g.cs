@@ -12,6 +12,181 @@ namespace LuminPack.Burst
 
     internal static unsafe class CoreCollections
     {
+        // Core source SHA256: Code/LuminPackNullableRectangle.cs 1D0305A64C50C60EFD49F4500C48EEA8FB5F0CAD518E47E169072F801E0A4899
+        internal static bool ValidNullableFlags(ref byte source, int count, int stride, int bytes, int presence, int boolean)
+        {
+            if (count == 1)
+            {
+                if (Unsafe.Add(ref source, presence) > 1 || boolean >= 0 && Unsafe.Add(ref source, boolean) > 1)
+                    return false;
+                return true;
+            }
+
+            int offset = 0;
+            if (IntPtr.Size == 8 && BitConverter.IsLittleEndian && stride is 2 or 4 or 8 or 16)
+            {
+                ulong low = presence < 8 ? 0xFEUL << (presence * 8) : 0;
+                ulong high = presence >= 8 ? 0xFEUL << ((presence - 8) * 8) : 0;
+                if (boolean >= 8)
+                    high |= 0xFEUL << ((boolean - 8) * 8);
+                else if (boolean >= 0)
+                    low |= 0xFEUL << (boolean * 8);
+                if (stride != 16)
+                {
+                    if (stride == 2)
+                        low |= low << 16;
+                    if (stride != 8)
+                        low |= low << 32;
+                    high = low;
+                }
+
+                // Each vector contains complete periods. Padding and arbitrary payload bytes are masked out.
+                var period = Vector128.Create(low, high);
+                if (Avx512F.IsSupported && Vector512.IsHardwareAccelerated)
+                {
+                    var mask = Vector512.Create(Vector256.Create(period, period), Vector256.Create(period, period));
+                    for (; offset <= bytes - 256; offset += 256)
+                    {
+                        ref byte start = ref Unsafe.Add(ref source, offset);
+                        var group = Vector512.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref start)) | Vector512.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref start, 64))) | Vector512.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref start, 128))) | Vector512.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref start, 192)));
+                        if (!Vector512.EqualsAll(group & mask, Vector512<ulong>.Zero))
+                            return false;
+                    }
+
+                    for (; offset <= bytes - 64; offset += 64)
+                        if (!Vector512.EqualsAll(Vector512.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref source, offset))) & mask, Vector512<ulong>.Zero))
+                            return false;
+                }
+
+                if (Avx2.IsSupported)
+                {
+                    var mask = Vector256.Create(period, period);
+                    for (; offset <= bytes - 128; offset += 128)
+                    {
+                        ref byte start = ref Unsafe.Add(ref source, offset);
+                        var group = Vector256.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref start)) | Vector256.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref start, 32))) | Vector256.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref start, 64))) | Vector256.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref start, 96)));
+                        if (!Vector256.EqualsAll(group & mask, Vector256<ulong>.Zero))
+                            return false;
+                    }
+
+                    for (; offset <= bytes - 32; offset += 32)
+                        if (!Vector256.EqualsAll(Vector256.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref source, offset))) & mask, Vector256<ulong>.Zero))
+                            return false;
+                }
+
+                if (Vector128.IsHardwareAccelerated)
+                {
+                    var mask = period;
+                    for (; offset <= bytes - 64; offset += 64)
+                    {
+                        ref byte start = ref Unsafe.Add(ref source, offset);
+                        var group = Vector128.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref start)) | Vector128.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref start, 16))) | Vector128.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref start, 32))) | Vector128.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref start, 48)));
+                        if (!Vector128.EqualsAll(group & mask, Vector128<ulong>.Zero))
+                            return false;
+                    }
+
+                    for (; offset <= bytes - 16; offset += 16)
+                        if (!Vector128.EqualsAll(Vector128.LoadUnsafe(ref Unsafe.As<byte, ulong>(ref Unsafe.Add(ref source, offset))) & mask, Vector128<ulong>.Zero))
+                            return false;
+                }
+
+                if (stride != 16)
+                    for (; offset <= bytes - sizeof(ulong); offset += sizeof(ulong))
+                        if ((Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, offset)) & low) != 0)
+                            return false;
+            }
+            else if (boolean < 0 && stride is not (2 or 4 or 8 or 16))
+            {
+                return ValidStridedPresence(ref Unsafe.Add(ref source, presence), count, stride);
+            }
+
+            int remaining = count - offset / stride;
+            ref byte current = ref Unsafe.Add(ref source, offset);
+            for (; remaining > 0; remaining--)
+            {
+                if (Unsafe.Add(ref current, presence) > 1 || boolean >= 0 && Unsafe.Add(ref current, boolean) > 1)
+                    return false;
+                current = ref Unsafe.Add(ref current, stride);
+            }
+
+            return true;
+        }
+
+        internal static bool ValidStridedPresence(ref byte presence, int count, int stride)
+        {
+            nint step = stride;
+            if (count >= 4)
+            {
+                nint second = step * 2;
+                nint third = step * 3;
+                nint batch = step * 4;
+                do
+                {
+                    if ((presence | Unsafe.Add(ref presence, step) | Unsafe.Add(ref presence, second) | Unsafe.Add(ref presence, third)) > 1)
+                        return false;
+                    presence = ref Unsafe.Add(ref presence, batch);
+                    count -= 4;
+                }
+                while (count >= 4);
+            }
+
+            for (; count > 0; count--)
+            {
+                if (presence > 1)
+                    return false;
+                presence = ref Unsafe.Add(ref presence, step);
+            }
+
+            return true;
+        }
+
+        // Core source SHA256: Utility/Collections/LuminPackCollectionAccess.PriorityQueue.cs E4A0B15E5F266DB4D0D4339EB2580111DD9CBB967A18808A8856A10BDF7C9DFC
+        internal static int AcceptPackedInt32Children(ref byte pairs, ref byte nodes, int childCount)
+        {
+            ref byte children = ref Unsafe.Add(ref pairs, 8);
+            ref byte destination = ref Unsafe.Add(ref nodes, 8);
+            ref byte parentPriority = ref Unsafe.Add(ref pairs, 4);
+            int accepted = 0;
+            if (Avx2.IsSupported)
+            {
+                while (accepted <= childCount - 8)
+                {
+                    var low = Vector256.LoadUnsafe(ref children);
+                    var high = Vector256.LoadUnsafe(ref children, 32);
+                    // The shuffle works independently in each 128-bit lane: two priorities from each parent.
+                    var priorities = Avx.Shuffle(low.AsSingle(), high.AsSingle(), 0b11_01_11_01).AsInt32();
+                    // Eight children have two complete parent pairs in the checked input.
+                    var parentPairs = Vector128.LoadUnsafe(ref Unsafe.Subtract(ref parentPriority, 4)).AsSingle();
+                    var parents = Sse.Shuffle(parentPairs, parentPairs, 0b11_11_01_01).AsInt32();
+                    if (Avx2.MoveMask(Avx2.CompareGreaterThan(Vector256.Create(parents, parents), priorities).AsByte()) != 0)
+                        break;
+                    low.StoreUnsafe(ref destination);
+                    high.StoreUnsafe(ref destination, 32);
+                    children = ref Unsafe.Add(ref children, 64);
+                    destination = ref Unsafe.Add(ref destination, 64);
+                    parentPriority = ref Unsafe.Add(ref parentPriority, 16);
+                    accepted += 8;
+                }
+            }
+
+            while (accepted <= childCount - 4)
+            {
+                var low = Vector128.LoadUnsafe(ref children);
+                var high = Vector128.LoadUnsafe(ref children, 16);
+                var priorities = Sse.Shuffle(low.AsSingle(), high.AsSingle(), 0b11_01_11_01).AsInt32();
+                if (Sse2.MoveMask(Sse2.CompareGreaterThan(Vector128.Create(Unsafe.ReadUnaligned<int>(ref parentPriority)), priorities).AsByte()) != 0)
+                    break;
+                low.StoreUnsafe(ref destination);
+                high.StoreUnsafe(ref destination, 16);
+                children = ref Unsafe.Add(ref children, 32);
+                destination = ref Unsafe.Add(ref destination, 32);
+                parentPriority = ref Unsafe.Add(ref parentPriority, 8);
+                accepted += 4;
+            }
+
+            return accepted;
+        }
+
         // Core source SHA256: Utility/Collections/LuminPackMarshal.DictionaryPairs.cs 26DB1AF7FDC1CE4179ED0672F99EDFDFBF29A830EB0C750682BE8531B9D58F52
         /// <summary>Transfers a packed key and value as one word or a bounded block on narrow targets.</summary>
         /// <param name="source">Eight input bytes.</param>

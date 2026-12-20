@@ -14,7 +14,7 @@ namespace LuminPack.Burst
 
     internal static unsafe class CoreDocument
     {
-        // Core source SHA256: Core/Json/Dom/LuminPackJsonReader.Document.cs 751602A413C375292809290C6EBFB7C3E6AF00D9E6B3EEFB56BDCA847963CFAB
+        // Core source SHA256: Core/Json/Dom/LuminPackJsonReader.Document.cs F5AA0574EEB3FC6326E529B0B1D70A91248FDFC5CA963B451EFE13C492A90BF8
         /// <summary>Finds the next UTF-8 control, quote or escape byte and tracks non-ASCII presence.</summary>
         /// <param name="tail">The source after the opening quote.</param>
         /// <param name="offset">First unscanned byte.</param>

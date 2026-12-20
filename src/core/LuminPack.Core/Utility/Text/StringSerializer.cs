@@ -443,7 +443,9 @@ public static partial class StringSerializer
             return Vector256.EqualsAll(Vector256.LoadUnsafe(ref source), Vector256.LoadUnsafe(ref candidate)) &&
                 Vector256.EqualsAll(Vector256.LoadUnsafe(ref source, tail), Vector256.LoadUnsafe(ref candidate, tail));
         }
-        return LuminPackMarshal.MemoryCompare(MemoryMarshal.CreateReadOnlySpan(ref source, bytes), MemoryMarshal.AsBytes(text.AsSpan()));
+        ref byte first = ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(text.AsSpan()));
+        return LuminPackMarshal.MemoryCompare(MemoryMarshal.CreateReadOnlySpan(ref source, bytes),
+            MemoryMarshal.CreateReadOnlySpan(ref first, bytes));
     }
 
     /// <summary>Compares a short Unicode payload with one bounded platform decode instead of a scalar loop.</summary>
@@ -556,7 +558,9 @@ public static partial class StringSerializer
 #else
             var input = MemoryMarshal.CreateReadOnlySpan(ref payload, bytes);
             var candidate = MemoryMarshal.AsBytes(current.AsSpan());
-            bool equal = LuminPackBurst.TryEqual(input, candidate, out bool nativeEqual) ? nativeEqual : input.SequenceEqual(candidate);
+            int matched = LuminPackBurst.TryUtf16Equal(input, current);
+            bool equal = matched >= 0 ? matched != 0 :
+                LuminPackBurst.TryEqual(input, candidate, out bool nativeEqual) ? nativeEqual : input.SequenceEqual(candidate);
 #endif
             if (equal)
                 return current;
@@ -684,10 +688,10 @@ public static partial class StringSerializer
         if (Unsafe.SizeOf<IntPtr>() == 8 && length <= 64)
         {
 #if NET8_0_OR_GREATER
-            if (global::System.Runtime.Intrinsics.Vector256.IsHardwareAccelerated && length >= 32)
+            if (Vector256.IsHardwareAccelerated && length >= 32)
             {
-                LuminPackWriter.Write(ref destination, LuminPackReader.Read<global::System.Runtime.Intrinsics.Vector256<byte>>(ref source));
-                LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)((nint)(length - 32))), LuminPackReader.Read<global::System.Runtime.Intrinsics.Vector256<byte>>(ref Unsafe.Add(ref source, (nint)(uint)((nint)(length - 32)))));
+                LuminPackWriter.Write(ref destination, LuminPackReader.Read<Vector256<byte>>(ref source));
+                LuminPackWriter.Write(ref Unsafe.Add(ref destination, (nint)(uint)((nint)(length - 32))), LuminPackReader.Read<Vector256<byte>>(ref Unsafe.Add(ref source, (nint)(uint)((nint)(length - 32)))));
                 return;
             }
 

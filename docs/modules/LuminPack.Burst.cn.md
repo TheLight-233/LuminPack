@@ -4,7 +4,7 @@
 
 **为 Unity 中的 LuminPack 提供 Burst 编译的 SIMD 内核**
 
-![Optional](https://img.shields.io/badge/module-optional-8B5CF6?style=flat-square) ![Burst 1.8](https://img.shields.io/badge/Burst-1.8-000000?style=flat-square&logo=unity&logoColor=white) ![ABI v10](https://img.shields.io/badge/kernel%20ABI-v10-F97316?style=flat-square) ![32-bit | 64-bit](https://img.shields.io/badge/arch-32%20%7C%2064%20bit-2EA043?style=flat-square) ![Source only](https://img.shields.io/badge/NuGet-source%20only-lightgrey?style=flat-square)
+![Optional](https://img.shields.io/badge/module-optional-8B5CF6?style=flat-square) ![Burst 1.8](https://img.shields.io/badge/Burst-1.8-000000?style=flat-square&logo=unity&logoColor=white) ![ABI v11](https://img.shields.io/badge/kernel%20ABI-v11-F97316?style=flat-square) ![32-bit | 64-bit](https://img.shields.io/badge/arch-32%20%7C%2064%20bit-2EA043?style=flat-square) ![Source only](https://img.shields.io/badge/NuGet-source%20only-lightgrey?style=flat-square)
 
 [English](../../src/unity/LuminPack.Burst/README.md) · **简体中文**
 
@@ -16,7 +16,7 @@
 
 ---
 
-可选的 Burst 1.8 后端，实现 netstandard2.1 `LuminPack.Core.LuminPackBurst` ABI 的第 10 版。它引用 Core、`Unity.Burst` 和 `UnityEngine.CoreModule`；Core 与 LuminPack.Unity 都不引用它。现代 .NET 构建继续使用自己的原生 SIMD。
+可选的 Burst 1.8 后端，实现 netstandard2.1 `LuminPack.Core.LuminPackBurst` ABI 的第 11 版。它引用 Core、`Unity.Burst` 和 `UnityEngine.CoreModule`；Core 与 LuminPack.Unity 都不引用它。现代 .NET 构建继续使用自己的原生 SIMD。
 
 ## 🚀 快速开始
 
@@ -40,6 +40,7 @@ bool installed = BurstBackend.TryRegister();
 | 内存 | 复制 · 普通相等比较 · 相等前缀匹配 · 周期性匹配扩展 · XOR |
 | UTF-8 | 编码 · 解码 · 相等比较 · 短 ASCII 编码 |
 | 紧凑 Latin1 | 分类 · 窄化 · 宽化 · 相等比较 |
+| 读写窗口 | 分块复制、UTF-16 记录和代理对、JSON 写入和转义、DOM 行和掩码、分组及紧凑布局 |
 | 布局 | 前缀转换 · 预计算的布局前缀 |
 | 密码 | ChaCha20 块生成 |
 | JSON | UTF-8 和 UTF-16 数组容量提示，以及只读字符串扫描、成组 Unicode 转义解码、带连字符的 GUID 解析、DOM UTF-8 扫描及 UTF-16 转义名称匹配 |
@@ -97,6 +98,8 @@ dotnet run --project src/unity/LuminPack.Burst/CodeGen~/LuminPack.Burst.CodeGen.
 Core 决定算法、向量宽度分支、SWAR 和尾部处理。Burst 1.8 的映射用两个 256 位半区表达 512 位操作，原生 512 位加速标志保持关闭。条件编译只负责适配不同的指令 API。
 
 生成的 `Unsafe` 调用映射到 `KernelMemory`。Unity 自带的 `UnsafeUtility.As` 和 `AsRef` 负责引用转换。Burst 通过 `UnsafeUtility.MemCpy` 处理非对齐字节复制，托管路径通过 Core 的 `LuminPackMarshal.CopyBlockUnaligned` 处理。32 位目标不会在原始字节地址上直接解引用宽标量。
+
+生成器在完整验证时检查 Core 中含显式 SIMD 引用的方法。`--inventory path.tsv` 列出直接翻译的方法以及留在托管层的对象操作、特性选择、指令映射和预计算表。`--audit path.tsv` 列出每个生成重载的源码比对结果。
 
 ## 🔄 生命周期
 

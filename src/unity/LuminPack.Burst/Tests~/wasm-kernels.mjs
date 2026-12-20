@@ -29,6 +29,33 @@ function check(actual, expected) {
     checks++;
 }
 
+// End each new byte or UTF-16 range exactly at the linear-memory limit.
+const record = kernel("Utf16Record"), equal16 = kernel("Utf16Equal");
+const masked = kernel("MaskedEqual"), writeBody = kernel("JsonWriteUtf8");
+const shortString = kernel("JsonShortString"), unescape = kernel("JsonUnescape");
+const escaped = kernel("JsonEscaped"), mixed = kernel("JsonMixedUtf8");
+for (let n = 1; n <= 257; n++) {
+    const text = end - 2 * n, out = end - 3 * n - 2049, mask = end - 6145;
+    for (let i = 0; i < n; i++) view.setUint16(text + 2 * i, 65 + i % 26, true);
+    check(record(text, n, out), 2 * n + 1);
+    for (let i = 0; i < n; i++) check(bytes[out + i], 65 + i % 26);
+    if (n >= 16 && n <= 128) check(writeBody(text, n, out, 6 * n), n);
+    view.setUint16(end - 2, 0x4e00, true);
+    check(record(text, n, out), 2 * n);
+    check(equal16(out, text, n), 1);
+    bytes[out + n] ^= 1;
+    check(equal16(out, text, n), 0);
+    bytes.fill(255, mask, mask + 2 * n);
+    check(masked(text, out, mask, 2 * n), 0);
+    bytes[mask + n] &= 254;
+    bytes[out + n] &= 254;
+    check(masked(text, out, mask, 2 * n), 1);
+    check(shortString(text, 2 * n, 0), 0);
+    check(unescape(text, 2 * n, out, flag), 0);
+    check(escaped(text, 2 * n, 2, flag), 0);
+    check(mixed(text, 2 * n, out, n, flag), 0);
+}
+
 // End every range at the memory boundary so a speculative full-word tail traps.
 for (let n = 0; n <= 288; n++) {
     const p = end - n, q = p - 4097;

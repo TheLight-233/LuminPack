@@ -6,12 +6,54 @@ namespace LuminPack.Burst.Tests
     /// <summary>Exercises both halves of the portable 512-bit mapping without simulating hardware support.</summary>
     internal static class WideVectorContract
     {
+        /// <summary>Checks standalone .NET storage kernels that have no netstandard collection owner.</summary>
+        private static void VerifyStorageKernels()
+        {
+            var source = new byte[1024];
+            var target = new byte[1024];
+            foreach (int stride in new[] { 2, 3, 4, 8, 16 })
+            {
+                for (int lane = 0; lane < stride; lane++)
+                {
+                    int count = 993 / stride;
+                    int bytes = stride * count;
+                    source.AsSpan().Fill(1);
+                    if (!CoreCollections.ValidNullableFlags(ref source[1], count, stride, bytes, lane, -1))
+                        global::LuminPack.Code.LuminPackExceptionHelper.ThrowInvalidOperationException("Rejected canonical flags.");
+                    source[1 + (count - 1) * stride + lane] = 2;
+                    if (CoreCollections.ValidNullableFlags(ref source[1], count, stride, bytes, lane, -1))
+                        global::LuminPack.Code.LuminPackExceptionHelper.ThrowInvalidOperationException("Accepted a noncanonical flag.");
+                }
+            }
+
+            source.AsSpan().Clear();
+            for (int i = 0; i < 100; i++)
+                source[1 + i * 8 + 4] = (byte)i;
+            int accepted = CoreCollections.AcceptPackedInt32Children(ref source[1], ref target[3], 99);
+            if (accepted != 96 || !source.AsSpan(9, accepted * 8).SequenceEqual(target.AsSpan(11, accepted * 8)))
+                global::LuminPack.Code.LuminPackExceptionHelper.ThrowInvalidOperationException("Incorrect heap prefix.");
+            for (int n = 32; n < 224; n++)
+            {
+                CoreLiteralBytes.Copy(ref source[1], ref target[3], n);
+                if (!CoreLiteralBytes.EqualPrefix(ref source[1], ref target[3], n))
+                    global::LuminPack.Code.LuminPackExceptionHelper.ThrowInvalidOperationException("Incorrect JSON literal.");
+                target[3 + n / 2] ^= 1;
+                if (CoreLiteralBytes.EqualPrefix(ref source[1], ref target[3], n))
+                    global::LuminPack.Code.LuminPackExceptionHelper.ThrowInvalidOperationException("Skipped a literal mismatch.");
+            }
+        }
+
         /// <summary>Checks lane order, masks, quarter-local packing, shuffles and unaligned stores.</summary>
         internal static void Verify()
         {
             if (Vector512.IsHardwareAccelerated || Avx512F.IsSupported || Avx512BW.IsSupported)
                 global::LuminPack.Code.LuminPackExceptionHelper.ThrowInvalidOperationException("Managed execution reported AVX-512 support.");
             VerifyUnalignedLanes();
+            VerifyStorageKernels();
+            var signs = Vector128.Create((ushort)0, 0x8000, 255, 65535, 0, 0, 0, 0x8000);
+            if (signs.ExtractMostSignificantBits() != 0x8a ||
+                Vector256.Create(signs, signs).ExtractMostSignificantBits() != 0x8a8a)
+                global::LuminPack.Code.LuminPackExceptionHelper.ThrowInvalidOperationException("Incorrect UTF-16 mask width.");
             var bytes = new byte[66];
             var output = new byte[66];
             var indices = new byte[64];

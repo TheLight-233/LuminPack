@@ -2,14 +2,32 @@
 // Generated from LuminPack.Core. Edit the source methods listed below.
 #if LUMINPACK_BURST
 using System;
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using LuminPackJsonStringScan = LuminPack.Burst.CoreJsonString;
 using Unsafe = LuminPack.Burst.KernelMemory;
+using BitOperations = LuminPack.Burst.KernelBits;
 
 namespace LuminPack.Burst
 {
+    using Utf8Runs = global::LuminPack.Burst.CoreUtf8Runs;
+
     internal static unsafe class CoreJsonReader
     {
+        // Core source SHA256: Core/Json/LuminPackJsonReader.FloatingRun.cs 2A8D14395BC0A2FF07900F6DC123AD4FEC743C0C6A4F670BE172387997EC9298
+        /// <summary>Finds a decimal point in a complete ARM64 decimal window.</summary>
+        /// <param name="input">At least sixteen readable bytes.</param>
+        /// <returns>First point position or sixteen.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int FirstDecimalPointArm64(ref byte input)
+        {
+            var head = Vector128.LoadUnsafe(ref input);
+            var dots = Vector128.Equals(head, Vector128.Create((byte)'.'));
+            ulong mask = AdvSimd.ShiftRightLogicalNarrowingLower(dots.AsUInt16(), 4).AsUInt64().ToScalar();
+            return BitOperations.TrailingZeroCount(mask) >> 2;
+        }
+
         // Core source SHA256: Core/Json/LuminPackJsonReader.Digits.cs 9781C8C4F7643E50F52649030900A4A1746B922ACB5312FF5EBA63E6CAE6F219
         /// <summary>Reads sixteen decimal digits from complete little-endian byte or UTF-16 windows.</summary>
         /// <param name="source">First digit.</param>
@@ -418,6 +436,524 @@ namespace LuminPack.Burst
             return groups;
         }
 
+        private static readonly byte[] Simple = new byte[]
+        {
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            34,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            47,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            92,
+            0,
+            0,
+            0,
+            0,
+            0,
+            8,
+            0,
+            0,
+            0,
+            12,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0,
+            0,
+            0,
+            13,
+            0,
+            9,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+        };
+        private static readonly byte[] Hex = new byte[]
+        {
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255
+        };
         // Core source SHA256: Core/Json/LuminPackJsonReader.Utf8Escapes.cs 9FBC3DB6D22CA08CAD131ED73E4C602DF79BE2DEAE4560B9A739DE3D934D469F
         /// <summary>Looks up sixteen escape bytes in one native shuffle lane.</summary>
         /// <param name="table">The sixteen source bytes.</param>
@@ -425,7 +961,168 @@ namespace LuminPack.Burst
         /// <returns>The selected bytes in output order.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static unsafe Vector128<byte> ShuffleEscapes(Vector128<byte> table, Vector128<byte> indices) => Simd128.Shuffle(table, indices);
-        // Core source SHA256: Core/Json/LuminPackJsonReader.Strings.cs B990EC12AAFEAD28CDB47A2E68C26BB0B497A620F3DF480A61167BB9239546C1
+        internal static unsafe OperationStatus DecodeEscapedBlocks(ReadOnlySpan<byte> source, Span<byte> destination, ref int offset, ref int count)
+        {
+            ref byte input = ref MemoryMarshal.GetReference(source);
+            ref byte output = ref MemoryMarshal.GetReference(destination);
+            int read = offset;
+            int written = count;
+            int limit = Math.Min(source.Length, destination.Length);
+            Blocks:
+                // Written never exceeds read. A full input block proves room for both private stores.
+                while (read <= limit - 16)
+                {
+                    var block = Vector128.LoadUnsafe(ref input, (nuint)read);
+                    uint slashes = Utf8Runs.LaneMask(Vector128.Equals(block, Vector128.Create((byte)'\\')));
+                    uint stops = Utf8Runs.LaneMask(Vector128.Equals(block, Vector128.Create((byte)'"')) | Vector128.LessThan(block, Vector128.Create((byte)32)));
+                    if (slashes == 0)
+                    {
+                        block.StoreUnsafe(ref output, (nuint)written);
+                        if (stops != 0)
+                        {
+                            int stop = BitOperations.TrailingZeroCount(stops);
+                            read += stop;
+                            written += stop;
+                            goto Quote;
+                        }
+
+                        read += 16;
+                        written += 16;
+                        continue;
+                    }
+
+                    // Use the run parity calculation from RemoveEscapedQuotes. Retry an unpaired lane
+                    // 15 in the next block so that no block starts inside an escape.
+                    const uint odd = 0xaaaa;
+                    uint starts = (unchecked(((slashes << 1) | odd) - slashes) ^ odd) & slashes;
+                    uint escaped = starts << 1;
+                    uint ends = stops & ~escaped;
+                    // (c + ((c + 2) >> 3)) & 15 gives the eight tags distinct slots.
+                    // Adjacent bytes cannot affect those four bits. Fill unused slots with '/'
+                    // (which hashes to slot 5) and compare the entire byte to reject collisions.
+                    var key = (block + Vector128.ShiftRightLogical((block + Vector128.Create((byte)2)).AsUInt16(), 3).AsByte()) & Vector128.Create((byte)15);
+                    var tags = Vector128.Create(0x5C222F2F66742F72UL, 0x2F622F6E2F2F2F2FUL).AsByte();
+                    var expected = ShuffleEscapes(tags, key);
+                    uint invalid = escaped & ~Utf8Runs.LaneMask(Vector128.Equals(expected, block));
+                    // Check only lanes before the first terminator. A pending escape at bit 16
+                    // belongs to the next block.
+                    uint beforeEnd = unchecked(ends - 1) & ~ends & 0xffff;
+                    if ((invalid & beforeEnd) != 0)
+                        break;
+                    var values = Vector128.Create(0x5C222F000C09000DUL, 0x0008000A00000000UL).AsByte();
+                    var broadcast = ShuffleEscapes(Vector128.Create((ushort)escaped).AsByte(), Vector128.Create(0UL, 0x0101010101010101UL).AsByte());
+                    var bits = Vector128.Create(0x8040201008040201UL).AsByte();
+                    var decoded = Vector128.ConditionalSelect(Vector128.Equals(broadcast & bits, bits), ShuffleEscapes(values, key), block);
+                    uint left = starts & 255;
+                    var order = Vector128.Create(Utf8Runs.Utf8Masks[1024u + left], Utf8Runs.Utf8Masks[1024u + (starts >> 8)] | 0x0808080808080808UL);
+                    var packed = ShuffleEscapes(decoded, order.AsByte());
+                    packed.GetLower().StoreUnsafe(ref output, (nuint)written);
+                    packed.GetUpper().StoreUnsafe(ref output, (nuint)(written + 8 - BitOperations.PopCount(left)));
+                    if (ends != 0)
+                    {
+                        int length = BitOperations.TrailingZeroCount(ends);
+                        read += length;
+                        written += length - BitOperations.PopCount(starts & ((1u << length) - 1));
+                        goto Quote;
+                    }
+
+                    read += 16 - (int)(starts >> 15);
+                    written += 16 - BitOperations.PopCount(starts);
+                }
+
+            while (read < limit)
+            {
+                byte value = Unsafe.Add(ref input, read);
+                if (value == '"')
+                    goto Quote;
+                if (value == '\\')
+                {
+                    if (read > limit - 2)
+                        break;
+                    byte tag = Unsafe.Add(ref input, read + 1);
+                    value = Simple[tag];
+                    if (value == 0)
+                    {
+                        if (tag != 'u')
+                            return OperationStatus.InvalidData;
+                        goto Unicode;
+                    }
+
+                    read++;
+                }
+                else if (value < 32)
+                    return OperationStatus.InvalidData;
+                Unsafe.Add(ref output, written++) = value;
+                read++;
+            }
+
+            More:
+                offset = read;
+            count = written;
+            return OperationStatus.DestinationTooSmall;
+            Unicode:
+                // Follow yyjson's read_uni_esc through adjacent escapes. Keep a split
+                // surrogate pair at its first backslash until the whole pair fits.
+                do
+                {
+                    if (read > limit - 6)
+                        goto More;
+                    if (limit - read >= 24 && Unsafe.ReadUnaligned<ushort>(ref Unsafe.Add(ref input, read + 18)) == 0x755C)
+                    {
+                        var run = DecodeUnicodeRun(source.Slice(read, limit - read), destination.Slice(written));
+                        if (run.Consumed != 0)
+                        {
+                            read += run.Consumed;
+                            written += run.Written;
+                            goto Blocks;
+                        }
+                    }
+
+                    ref byte digits = ref Unsafe.Add(ref input, read + 2);
+                    // Keep the two-digit shortcut for ASCII \u00XX escapes.
+                    if (Unsafe.ReadUnaligned<ushort>(ref digits) == 0x3030)
+                    {
+                        int high = Hex[Unsafe.Add(ref digits, 2)];
+                        int low = Hex[Unsafe.Add(ref digits, 3)];
+                        if (high <= 7 && low <= 15)
+                        {
+                            Unsafe.Add(ref output, written++) = (byte)((high << 4) | low);
+                            read += 6;
+                            goto Blocks;
+                        }
+                    }
+
+                    int scalar = PortableSearch.ReadEscapeHex(ref digits);
+                    if (scalar < 0)
+                        return OperationStatus.InvalidData;
+                    if ((uint)(scalar - 0xD800) < 0x800u)
+                    {
+                        if (read > limit - 12)
+                            goto More;
+                        if (scalar >= 0xDC00 || source[read + 6] != '\\' || source[read + 7] != 'u')
+                            return OperationStatus.InvalidData;
+                        int low = PortableSearch.ReadEscapeHex(ref Unsafe.Add(ref input, read + 8));
+                        if ((uint)(low - 0xDC00) > 0x3ffu)
+                            return OperationStatus.InvalidData;
+                        scalar = 0x10000 + ((scalar - 0xD800) << 10) + (low - 0xDC00);
+                        read += 6;
+                    }
+
+                    WriteUtf8Scalar(destination, ref written, scalar);
+                    read += 6;
+                }
+                while (read <= limit - 2 && source[read] == '\\' && source[read + 1] == 'u');
+            goto Blocks;
+            Quote:
+                offset = read;
+            count = written;
+            return Unsafe.Add(ref input, read) == '"' ? OperationStatus.Done : OperationStatus.InvalidData;
+        }
+
+        private const int DenseLiteralProbe = 16;
+        // After the scanner consumes \u, wait past all four hex digits before searching again.
+        private const int EarlyLiteralProbe = 5;
+        // Core source SHA256: Core/Json/LuminPackJsonReader.Strings.cs 2457079723489CB7445D524F366817ECC4EA286978D8B3DA015AA2CCBF403445
         /// <summary>Writes utf8 scalar to the current output.</summary>
         /// <param name="destination">The destination receiving the result.</param>
         /// <param name="index">The position at which the operation starts.</param>
@@ -455,6 +1152,827 @@ namespace LuminPack.Burst
                 destination[index++] = (byte)(0x80 | ((scalar >> 6) & 0x3F));
                 destination[index++] = (byte)(0x80 | (scalar & 0x3F));
             }
+        }
+
+        /// <summary>Finds the first unescaped quote or control within complete blocks of a string.</summary>
+        /// <typeparam name="T">A byte or a UTF-16 code unit.</typeparam>
+        /// <param name="units">The remaining input starting at a backslash.</param>
+        /// <param name="slash">Backslash.</param>
+        /// <param name="quote">Quote.</param>
+        /// <param name="space">First printable unit.</param>
+        /// <param name="probeLength">The scalar prefix for parsing the remaining runs.</param>
+        /// <returns>The byte count checked, leaving any incomplete escape to the scalar scanner.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static unsafe int ScanEscapedBlocks<T>(ReadOnlySpan<T> units, T slash, T quote, T space, out int probeLength)
+            where T : unmanaged
+        {
+            int index = 0;
+            ref T first = ref MemoryMarshal.GetReference(units);
+            bool carry = false;
+            probeLength = DenseLiteralProbe;
+            while (units.Length - index >= Vector128<T>.Count)
+            {
+                int width;
+                ulong slashes, stops;
+                if (Vector512.IsHardwareAccelerated && Avx512BW.IsSupported && units.Length - index >= Vector512<T>.Count)
+                {
+                    var block = Vector512.LoadUnsafe(ref first, (nuint)index);
+                    width = Vector512<T>.Count;
+                    slashes = Vector512.ExtractMostSignificantBits(Vector512.Equals(block, Vector512.Create(slash)));
+                    stops = Vector512.ExtractMostSignificantBits(Vector512.Equals(block, Vector512.Create(quote)) | Vector512.LessThan(block, Vector512.Create(space)));
+                }
+                else if (Vector256.IsHardwareAccelerated && Avx2.IsSupported && units.Length - index >= Vector256<T>.Count)
+                {
+                    var block = Vector256.LoadUnsafe(ref first, (nuint)index);
+                    width = Vector256<T>.Count;
+                    slashes = Vector256.ExtractMostSignificantBits(Vector256.Equals(block, Vector256.Create(slash)));
+                    stops = Vector256.ExtractMostSignificantBits(Vector256.Equals(block, Vector256.Create(quote)) | Vector256.LessThan(block, Vector256.Create(space)));
+                }
+                else
+                {
+                    var block = Vector128.LoadUnsafe(ref first, (nuint)index);
+                    width = Vector128<T>.Count;
+                    slashes = Vector128.ExtractMostSignificantBits(Vector128.Equals(block, Vector128.Create(slash)));
+                    stops = Vector128.ExtractMostSignificantBits(Vector128.Equals(block, Vector128.Create(quote)) | Vector128.LessThan(block, Vector128.Create(space)));
+                }
+
+                // The scalar scan skips the unit after a backslash, even for a malformed escape.
+                // Only a possible stop or a trailing backslash needs the full parity calculation.
+                if (stops != 0 || (slashes >> (width - 1)) != 0)
+                    stops = CoreJsonCapacity.RemoveEscapedQuotes(stops, slashes, width, ref carry);
+                else
+                    carry = false;
+                if (stops != 0)
+                    return (index + BitOperations.TrailingZeroCount(stops)) * Unsafe.SizeOf<T>();
+                index += width;
+                // A complete block without a backslash favors the ordinary literal search.
+                if (slashes == 0)
+                {
+                    probeLength = EarlyLiteralProbe;
+                    break;
+                }
+            }
+
+            // Replay a pending backslash so the scalar tail checks for its second code unit.
+            return (index - (carry ? 1 : 0)) * Unsafe.SizeOf<T>();
+        }
+
+        /// <summary>Finds a UTF-8 string sentinel and records an ASCII proof for short tokens.</summary>
+        /// <param name="source">The remaining bytes after the opening quote.</param>
+        /// <param name="ascii">Whether every byte preceding the sentinel was proven ASCII.</param>
+        /// <returns>The offset of the first special byte, or minus one.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int FindUtf8StringSpecial(ReadOnlySpan<byte> source, out bool ascii)
+        {
+            if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+                return FindUtf8Arm64(source, out ascii);
+            ascii = false;
+            int offset = 0;
+            if (source.Length >= Vector128<byte>.Count)
+            {
+                var window = Vector128.LoadUnsafe(ref MemoryMarshal.GetReference(source));
+                var quote = Vector128.Equals(window, Vector128.Create((byte)'"'));
+                var slash = Vector128.Equals(window, Vector128.Create((byte)'\\'));
+                var control = Vector128.Equals(window & Vector128.Create((byte)0xe0), Vector128<byte>.Zero);
+                uint special = Vector128.ExtractMostSignificantBits(quote | slash | control);
+                if (special != 0)
+                {
+                    uint high = Vector128.ExtractMostSignificantBits(window);
+                    int first = BitOperations.TrailingZeroCount(special);
+                    // Bytes after the quote can already belong to a different token.
+                    ascii = (high & ((1u << first) - 1)) == 0;
+                    return first;
+                }
+
+                // The entire first window is literal data.
+                offset = Vector128<byte>.Count;
+            }
+
+            int next = LuminPackJsonStringScan.IndexOfSpecial(source.Slice(offset));
+            return next < 0 ? -1 : offset + next;
+        }
+
+        /// <summary>Finds a closing quote in the first vector when no preceding character needs validation.</summary>
+        /// <param name="characters">The complete UTF-16 code units inside the current input window.</param>
+        /// <returns>The quote index, or minus one to use the full character search.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int FindPlainUtf16Quote(ReadOnlySpan<char> characters)
+        {
+            if (!Simd128.CanScanText || characters.Length < Vector128<ushort>.Count)
+                return -1;
+            ref ushort first = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(characters));
+            var block = Vector128.LoadUnsafe(ref first);
+            var quote = Vector128.Equals(block, Vector128.Create((ushort)'"'));
+            uint quotes = Vector128.ExtractMostSignificantBits(quote.AsByte());
+            if (quotes == 0)
+                return -1;
+            var slash = Vector128.Equals(block, Vector128.Create((ushort)'\\'));
+            var upper = block & Vector128.Create((ushort)0xffe0);
+            var control = Vector128.Equals(upper, Vector128<ushort>.Zero);
+            uint invalid = Vector128.ExtractMostSignificantBits((slash | control).AsByte());
+            int firstQuote = BitOperations.TrailingZeroCount(quotes);
+            // Each UTF-16 lane contributes two bits. Only the lanes before the first quote belong to this token.
+            return (invalid & ((1u << firstQuote) - 1)) == 0 ? firstQuote >> 1 : -1;
+        }
+
+        // Core source SHA256: Core/Json/LuminPackJsonReader.Utf8.cs 3A41C89113C0D6CAF839DA46AA2017B9B4EA0EEF847935B5427F6285758AFD04
+        /// <summary>Finds the first special byte while proving a literal ASCII prefix in sixteen-byte groups.</summary>
+        /// <param name="source">The remaining window starting just after the opening quote.</param>
+        /// <param name="ascii">Whether the complete literal prefix is ASCII.</param>
+        /// <returns>The index of the first special byte, or minus one for a truncated string.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int FindUtf8Arm64(ReadOnlySpan<byte> source, out bool ascii)
+        {
+            ref byte src = ref MemoryMarshal.GetReference(source);
+            int index = 0;
+            while (index <= source.Length - 16)
+            {
+                // Signed comparison includes all high bytes. SHRN packs two comparison
+                // results into one byte, giving each input lane four adjacent bits.
+                var block = Vector128.LoadUnsafe(ref src, (nuint)index);
+                var stop = Utf8AsciiStops(block);
+                ulong flags = AdvSimd.ShiftRightLogicalNarrowingLower(stop.AsUInt16(), 4).AsUInt64().ToScalar();
+                if (flags != 0)
+                {
+                    index += BitOperations.TrailingZeroCount(flags) >> 2;
+                    ascii = Unsafe.Add(ref src, index) < 128;
+                    if (ascii)
+                        return index;
+                    int next = CoreJsonString.IndexOfSpecialInRun(source.Slice(index));
+                    return next < 0 ? -1 : index + next;
+                }
+
+                index += 16;
+            }
+
+            ascii = true;
+            for (; index < source.Length; index++)
+            {
+                byte b = Unsafe.Add(ref src, index);
+                if (b == '"' || b == '\\' || b < 32)
+                    return index;
+                ascii &= b < 128;
+            }
+
+            return -1;
+        }
+
+        /// <summary>Flags high bytes, controls, escapes and quotes in one bounded literal block.</summary>
+        /// <param name="block">Sixteen bytes within the current input window.</param>
+        /// <returns>All bits set for each byte that terminates plain ASCII.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe Vector128<byte> Utf8AsciiStops(Vector128<byte> block) => Vector128.LessThan(block.AsSByte(), Vector128.Create((sbyte)32)).AsByte() | Vector128.Equals(block, Vector128.Create((byte)'"')) | Vector128.Equals(block, Vector128.Create((byte)'\\'));
+        /// <summary>Finds a non-literal byte in one checked ASCII block.</summary>
+        /// <param name="source">At least sixteen readable bytes.</param>
+        /// <returns>The stop position, or a value of at least sixteen for an all-literal block.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int FirstAsciiStop(ref byte source)
+        {
+            var stop = Utf8AsciiStops(Vector128.LoadUnsafe(ref source));
+            return AdvSimd.Arm64.IsSupported ? BitOperations.TrailingZeroCount(AdvSimd.ShiftRightLogicalNarrowingLower(stop.AsUInt16(), 4).AsUInt64().ToScalar()) >> 2 : BitOperations.TrailingZeroCount(stop.ExtractMostSignificantBits());
+        }
+
+        /// <summary>Whether the host can scan a complete UTF-8 block before decoding it.</summary>
+        private static bool UseUtf8StringScan => Simd128.IsWasm || IntPtr.Size == 8 && (Sse2.IsSupported || (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian));
+
+        // Core source SHA256: Core/Json/LuminPackJsonReader.Utf8Arm64.cs 2BCCFBF31B890D0D61FC3CAF39CB4FE999E258D5C7CCAB7E3702C9C6DEEFA858
+        internal static unsafe int DecodeMixedLiteral(ReadOnlySpan<byte> source, Span<char> chars, out int length)
+        {
+            length = 0;
+            ref byte src = ref MemoryMarshal.GetReference(source);
+            ref ushort dst = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(chars));
+            var history = Vector128<byte>.Zero;
+            var bad = Vector128<byte>.Zero;
+            int index = 0;
+            int count = 0;
+            if (source[0] >= 0xf0 && source[4] >= 0xf0)
+            {
+                count = Utf8Runs.DecodeSupplementary(source, chars.Slice(0, chars.Length - 8));
+                index = 2 * count;
+            }
+
+            var lanes = Vector128.Create((byte)0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+            while (index < source.Length && count <= chars.Length - 16 && index < 3 * chars.Length)
+            {
+                int remaining = source.Length - index;
+                // The last short group uses a load ending exactly at the input boundary.
+                // TBL supplies zero for the unused lanes, which cannot end a valid string.
+                var bytes = remaining >= 16 ? Vector128.LoadUnsafe(ref src, (nuint)index) : AdvSimd.Arm64.VectorTableLookup(Vector128.LoadUnsafe(ref src, (nuint)(source.Length - 16)), lanes + Vector128.Create((byte)(16 - remaining)));
+                var stops = Vector128.LessThan(bytes, Vector128.Create((byte)32)) | Vector128.Equals(bytes, Vector128.Create((byte)'"')) | Vector128.Equals(bytes, Vector128.Create((byte)'\\'));
+                ulong flags = AdvSimd.ShiftRightLogicalNarrowingLower(stops.AsUInt16(), 4).AsUInt64().ToScalar();
+                int consumed = 16;
+                if (flags != 0)
+                {
+                    consumed = BitOperations.TrailingZeroCount(flags) >> 2;
+                    if (consumed >= remaining || Unsafe.Add(ref src, index + consumed) != '"')
+                        return -1;
+                    bytes &= Vector128.LessThan(lanes, Vector128.Create((byte)consumed));
+                }
+
+                count += consumed + Utf8Runs.DecodeMixedBlockArm64(bytes, history, ref bad, ref Unsafe.Add(ref dst, count));
+                index += consumed;
+                if (consumed != 16)
+                {
+                    if (bad != Vector128<byte>.Zero)
+                        return -1;
+                    length = index + 1;
+                    return count;
+                }
+
+                history = bytes;
+            }
+
+            return -1;
+        }
+
+        private static readonly byte[] DocumentStops = new byte[]
+        {
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+        };
+        // Core source SHA256: Core/Json/Dom/LuminPackJsonReader.Document.cs F5AA0574EEB3FC6326E529B0B1D70A91248FDFC5CA963B451EFE13C492A90BF8
+        /// <summary>Checks up to two full UTF-16 windows for unescaped, non-surrogate literal units.</summary>
+        /// <param name="tail">Remaining code units.</param>
+        /// <returns>The verified literal prefix.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int DocumentLiteralPrefix(ReadOnlySpan<char> tail)
+        {
+            ref char first = ref MemoryMarshal.GetReference(tail);
+            // The first two windows cover common names. Only a quote preceded
+            // exclusively by validated literal units can terminate this fast path.
+            int scanned = 0;
+            if (Simd128.CanScanText)
+            {
+                while (scanned <= tail.Length - Vector128<ushort>.Count && scanned < 16)
+                {
+                    var block = Vector128.LoadUnsafe(ref Unsafe.As<char, ushort>(ref first), (nuint)scanned);
+                    var quotes = Vector128.Equals(block, Vector128.Create((ushort)'"'));
+                    var escapes = Vector128.Equals(block, Vector128.Create((ushort)'\\'));
+                    var controls = Vector128.LessThan(block, Vector128.Create((ushort)32));
+                    var surrogates = Vector128.Equals(block & Vector128.Create((ushort)0xf800), Vector128.Create((ushort)0xd800));
+                    var special = (quotes | escapes) | (controls | surrogates);
+                    int position = AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian ? BitOperations.TrailingZeroCount(AdvSimd.ShiftRightLogicalNarrowingLower(special, 8).AsUInt64().ToScalar()) >> 3 : BitOperations.TrailingZeroCount(Vector128.ExtractMostSignificantBits(special.AsByte())) >> 1;
+                    if (position < Vector128<ushort>.Count)
+                    {
+                        scanned += position;
+                        break;
+                    }
+
+                    scanned += Vector128<ushort>.Count;
+                }
+            }
+
+            return scanned;
+        }
+
+        /// <summary>Scans a UTF-8 property name with one length check for the first sixteen bytes.</summary>
+        /// <param name="tail">The bounded window following the opening quote.</param>
+        /// <returns>The plain token length, the complemented first escape offset, or zero for a full scan.</returns>
+        /// <remarks>
+        /// Port of yyjson 0.13.0 read_str_opt, skip_ascii (Copyright (c) 2020 YaoYuan, MIT).
+        /// See docs/yyjson-LICENSE.txt. Keep the separate stop labels so the JIT shares
+        /// one exit for all short keys. Longer names continue in bounded SIMD blocks.
+        /// </remarks>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int ShortDocumentKey(ReadOnlySpan<byte> tail)
+        {
+            if (tail.Length < 16)
+                return ContinueDocumentString(tail, 0);
+            ref byte first = ref MemoryMarshal.GetReference(tail);
+            int offset = DocumentAsciiPrefix(ref first);
+            if (offset == 16)
+                return ContinueDocumentString(tail, 16);
+            return Unsafe.Add(ref first, offset) == '"' ? offset + 2 : SpecialDocumentString(tail, offset);
+        }
+
+        /// <summary>Recognizes a short ASCII string or its first escape in a bounded prefix.</summary>
+        /// <param name="tail">The code units following the opening quote.</param>
+        /// <returns>The plain token length, the complemented first escape offset, or zero for a full scan.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int ShortDocumentString(ReadOnlySpan<byte> tail)
+        {
+            if (tail.Length < 9)
+                return ContinueDocumentString(tail, 0);
+            ref byte first = ref MemoryMarshal.GetReference(tail);
+            // A single bound covers the unrolled ASCII prefix. Stop at the first
+            // quote, escape, control or non-ASCII byte, including at the first lane.
+            byte unit = first;
+            if (unit == '"')
+                return 2;
+            if ((uint)(unit - 32) >= 96 || unit == '\\')
+                return SpecialDocumentString(tail, 0);
+            unit = Unsafe.Add(ref first, 1);
+            if (unit == '"')
+                return 3;
+            if ((uint)(unit - 32) >= 96 || unit == '\\')
+                return SpecialDocumentString(tail, 1);
+            unit = Unsafe.Add(ref first, 2);
+            if (unit == '"')
+                return 4;
+            if ((uint)(unit - 32) >= 96 || unit == '\\')
+                return SpecialDocumentString(tail, 2);
+            unit = Unsafe.Add(ref first, 3);
+            if (unit == '"')
+                return 5;
+            if ((uint)(unit - 32) >= 96 || unit == '\\')
+                return SpecialDocumentString(tail, 3);
+            unit = Unsafe.Add(ref first, 4);
+            if (unit == '"')
+                return 6;
+            if ((uint)(unit - 32) >= 96 || unit == '\\')
+                return SpecialDocumentString(tail, 4);
+            unit = Unsafe.Add(ref first, 5);
+            if (unit == '"')
+                return 7;
+            if ((uint)(unit - 32) >= 96 || unit == '\\')
+                return SpecialDocumentString(tail, 5);
+            unit = Unsafe.Add(ref first, 6);
+            if (unit == '"')
+                return 8;
+            if ((uint)(unit - 32) >= 96 || unit == '\\')
+                return SpecialDocumentString(tail, 6);
+            unit = Unsafe.Add(ref first, 7);
+            if (unit == '"')
+                return 9;
+            if ((uint)(unit - 32) >= 96 || unit == '\\')
+                return SpecialDocumentString(tail, 7);
+            unit = Unsafe.Add(ref first, 8);
+            if (unit == '"')
+                return 10;
+            if (!UseUtf8StringScan || tail.Length < 24)
+                return 0;
+            ref byte rest = ref Unsafe.Add(ref first, 8);
+            if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+            {
+                var block = Vector128.LoadUnsafe(ref rest);
+                var quotes = Vector128.Equals(block, Vector128.Create((byte)'"'));
+                var other = Vector128.LessThan(block.AsSByte(), Vector128.Create((sbyte)32)).AsByte() | Vector128.Equals(block, Vector128.Create((byte)'\\'));
+                ulong ends = AdvSimd.ShiftRightLogicalNarrowingLower(quotes.AsUInt16(), 4).AsUInt64().ToScalar();
+                ulong stops = AdvSimd.ShiftRightLogicalNarrowingLower(other.AsUInt16(), 4).AsUInt64().ToScalar();
+                // The first quote must precede every control, escape and non-ASCII byte.
+                if (ends != 0 && (unchecked(ends - 1) & stops) == 0)
+                    return (BitOperations.TrailingZeroCount(ends) >> 2) + 10;
+                int index = BitOperations.TrailingZeroCount(stops) >> 2;
+                return index < 16 ? SpecialDocumentString(tail, 8 + index) : ContinueDocumentString(tail, 24);
+            }
+
+            int stop = FirstAsciiStop(ref rest);
+            if (stop >= 16)
+                return ContinueDocumentString(tail, 24);
+            return Unsafe.Add(ref first, 8 + stop) == '"' ? 10 + stop : SpecialDocumentString(tail, 8 + stop);
+        }
+
+        /// <summary>Scans the remaining ASCII runs, resuming validation at the first special byte.</summary>
+        /// <param name="tail">The bytes after the opening quote.</param>
+        /// <param name="offset">The verified plain ASCII prefix length.</param>
+        /// <returns>The plain token length, the complemented first escape offset, or zero for a full scan.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static unsafe int ContinueDocumentString(ReadOnlySpan<byte> tail, int offset)
+        {
+            ref byte first = ref MemoryMarshal.GetReference(tail);
+            if (UseUtf8StringScan)
+            {
+                while (offset <= tail.Length - 16)
+                {
+                    int count = FirstAsciiStop(ref Unsafe.Add(ref first, offset));
+                    if (count < 16)
+                    {
+                        offset += count;
+                        return Unsafe.Add(ref first, offset) == '"' ? offset + 2 : SpecialDocumentString(tail, offset);
+                    }
+
+                    offset += 16;
+                }
+            }
+
+            while (offset < tail.Length)
+            {
+                byte unit = Unsafe.Add(ref first, offset);
+                if (unit == '"')
+                    return offset + 2;
+                if (unit == '\\')
+                    return ~offset;
+                if ((uint)(unit - 32) >= 96)
+                    return 0;
+                offset++;
+            }
+
+            return 0;
+        }
+
+        /// <summary>Continues a short ASCII prefix at its first escape, control or UTF-8 byte.</summary>
+        /// <param name="tail">The bounded window following the opening quote.</param>
+        /// <param name="offset">Index of the first special byte.</param>
+        /// <returns>The plain token length, the complemented first escape offset, or zero for a full scan.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static unsafe int SpecialDocumentString(ReadOnlySpan<byte> tail, int offset)
+        {
+            ref byte first = ref MemoryMarshal.GetReference(tail);
+            if (BitConverter.IsLittleEndian)
+            {
+                while (offset <= tail.Length - 4)
+                {
+                    uint bytes = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref first, offset));
+                    byte lead = (byte)bytes;
+                    if (lead < 0x80)
+                    {
+                        if (lead == '"')
+                            return offset + 2;
+                        if (lead < 32 || lead == '\\')
+                            break;
+                        if (UseUtf8StringScan && offset <= tail.Length - 16)
+                        {
+                            int count = FirstAsciiStop(ref Unsafe.Add(ref first, offset));
+                            offset += Math.Min(count, 16);
+                        }
+                        else
+                            offset++;
+                        continue;
+                    }
+
+                    // Look for a fifth three-byte lead before testing the whole block.
+                    // E0 and ED require a restricted second byte, so leave both to the
+                    // scalar check below. Only the first fifteen bytes are consumed.
+                    if (UseUtf8StringScan && offset <= tail.Length - 16 && (Unsafe.Add(ref first, offset + 12) & 0xf0) == 0xe0)
+                    {
+                        var run = Vector128.LoadUnsafe(ref first, (nuint)offset);
+                        var pattern = Vector128.Create((byte)0xe0, 0x80, 0x80, 0xe0, 0x80, 0x80, 0xe0, 0x80, 0x80, 0xe0, 0x80, 0x80, 0xe0, 0x80, 0x80, 0);
+                        var mask = Vector128.Create((byte)0xf0, 0xc0, 0xc0, 0xf0, 0xc0, 0xc0, 0xf0, 0xc0, 0xc0, 0xf0, 0xc0, 0xc0, 0xf0, 0xc0, 0xc0, 0);
+                        var restricted = Vector128.Equals(run, Vector128.Create((byte)0xe0)) | Vector128.Equals(run, Vector128.Create((byte)0xed));
+                        if (Vector128.EqualsAll((run & mask) | restricted, pattern))
+                        {
+                            offset += 15;
+                            continue;
+                        }
+                    }
+
+                    // yyjson is_utf8_seq3/2/4 on a checked little-endian word.
+                    // Exclude overlong encodings, surrogate halves and values above U+10FFFF.
+                    uint required = bytes & 0x200fu;
+                    if ((bytes & 0xc0c0f0u) == 0x8080e0u && required != 0 && required != 0x200d)
+                        offset += 3;
+                    else if ((bytes & 0xc0e0u) == 0x80c0u && (bytes & 0x1e) != 0)
+                        offset += 2;
+                    else if ((bytes & 0xc0c0c0f8u) == 0x808080f0u && (bytes & 0x3007) != 0 && ((bytes & 4) == 0 || (bytes & 0x3003) == 0))
+                        offset += 4;
+                    else
+                        return 0;
+                }
+            }
+
+            if (offset == tail.Length)
+                return 0;
+            byte stop = Unsafe.Add(ref first, offset);
+            if (stop == '"')
+                return offset + 2;
+            if (stop == '\\')
+                return ~offset;
+            return 0;
+        }
+
+        /// <summary>Finds a literal ASCII prefix in a checked block of a key or an escaped string.</summary>
+        /// <param name="first">First byte of sixteen readable bytes.</param>
+        /// <returns>The first special byte offset, or sixteen for a literal block.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int DocumentAsciiPrefix(ref byte first)
+        {
+            int offset;
+            if (DocumentStops[first] != 0)
+                goto Stop0;
+            if (DocumentStops[Unsafe.Add(ref first, 1)] != 0)
+                goto Stop1;
+            if (DocumentStops[Unsafe.Add(ref first, 2)] != 0)
+                goto Stop2;
+            if (DocumentStops[Unsafe.Add(ref first, 3)] != 0)
+                goto Stop3;
+            if (DocumentStops[Unsafe.Add(ref first, 4)] != 0)
+                goto Stop4;
+            if (DocumentStops[Unsafe.Add(ref first, 5)] != 0)
+                goto Stop5;
+            if (DocumentStops[Unsafe.Add(ref first, 6)] != 0)
+                goto Stop6;
+            if (DocumentStops[Unsafe.Add(ref first, 7)] != 0)
+                goto Stop7;
+            if (DocumentStops[Unsafe.Add(ref first, 8)] != 0)
+                goto Stop8;
+            if (DocumentStops[Unsafe.Add(ref first, 9)] != 0)
+                goto Stop9;
+            if (DocumentStops[Unsafe.Add(ref first, 10)] != 0)
+                goto Stop10;
+            if (DocumentStops[Unsafe.Add(ref first, 11)] != 0)
+                goto Stop11;
+            if (DocumentStops[Unsafe.Add(ref first, 12)] != 0)
+                goto Stop12;
+            if (DocumentStops[Unsafe.Add(ref first, 13)] != 0)
+                goto Stop13;
+            if (DocumentStops[Unsafe.Add(ref first, 14)] != 0)
+                goto Stop14;
+            if (DocumentStops[Unsafe.Add(ref first, 15)] != 0)
+                goto Stop15;
+            return 16;
+            Stop0:
+                offset = 0;
+            goto Done;
+            Stop1:
+                offset = 1;
+            goto Done;
+            Stop2:
+                offset = 2;
+            goto Done;
+            Stop3:
+                offset = 3;
+            goto Done;
+            Stop4:
+                offset = 4;
+            goto Done;
+            Stop5:
+                offset = 5;
+            goto Done;
+            Stop6:
+                offset = 6;
+            goto Done;
+            Stop7:
+                offset = 7;
+            goto Done;
+            Stop8:
+                offset = 8;
+            goto Done;
+            Stop9:
+                offset = 9;
+            goto Done;
+            Stop10:
+                offset = 10;
+            goto Done;
+            Stop11:
+                offset = 11;
+            goto Done;
+            Stop12:
+                offset = 12;
+            goto Done;
+            Stop13:
+                offset = 13;
+            goto Done;
+            Stop14:
+                offset = 14;
+            goto Done;
+            Stop15:
+                offset = 15;
+            Done:
+                return offset;
         }
 
         // Core source SHA256: Core/Json/LuminPackJsonReader.Guid.cs E3BA26563C4E485CC796CD87ADEB01A771C39A892437A4BCD5F3820322D51562
@@ -544,7 +2062,7 @@ namespace LuminPack.Burst
             return ((nibbles & Vector128.Create((ushort)15)) << 4) | (nibbles >> 8);
         }
 
-        // Core source SHA256: Core/Json/LuminPackJsonReader.cs 11CBFB198DF559DB42CF2DA1018DBABE40ACD9CFC302E340AFBB41DD5A9008AE
+        // Core source SHA256: Core/Json/LuminPackJsonReader.cs EBC0ACFCE27177CF6490FE8A0FC69169D06E031F7545E4F1B4164A58E135A1DD
         /// <summary>Loads a code unit inside the caller's validated number window.</summary>
         /// <param name="start">The first byte of the number token.</param>
         /// <param name="offset">The checked byte offset.</param>

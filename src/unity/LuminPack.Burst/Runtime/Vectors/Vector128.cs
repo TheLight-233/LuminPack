@@ -524,17 +524,7 @@ namespace LuminPack.Burst
         /// <summary>Extracts sign bits for the Core comparison-mask operation.</summary>
         /// <returns>The low lane sign bits.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal uint ExtractMostSignificantBits()
-        {
-            if (X86.Sse2.IsSse2Supported)
-                return (uint)X86.Sse2.movemask_epi8(Value);
-            v128 value = Value;
-            byte* p = (byte*)&value;
-            uint mask = 0;
-            for (int index = 0; index < 16; index++)
-                mask |= (uint)(p[index] >> 7) << index;
-            return mask;
-        }
+        internal uint ExtractMostSignificantBits() => Vector128.ExtractMostSignificantBits(this);
 
         /// <summary>Extracts the first lane.</summary>
         /// <returns>The first lane.</returns>
@@ -545,6 +535,10 @@ namespace LuminPack.Burst
     /// <summary>Maps 128-bit Core operations to the available Burst primitives.</summary>
     internal static unsafe class Vector128
     {
+        /// <summary>Clears the bits selected by the second input.</summary>
+        /// <param name="left">Data.</param><param name="right">Mask.</param><returns>Unmasked bits.</returns>
+        internal static Vector128<byte> AndNot(Vector128<byte> left, Vector128<byte> right) => left & ~right;
+
         #region Construction
 
         internal static bool IsHardwareAccelerated => X86.Sse2.IsSse2Supported || Arm.Neon.IsNeonSupported;
@@ -661,6 +655,13 @@ namespace LuminPack.Burst
                 Value = result
             };
         }
+
+        /// <summary>Creates four signed integer lanes in memory order.</summary>
+        /// <param name="a0">First.</param><param name="a1">Second.</param>
+        /// <param name="a2">Third.</param><param name="a3">Fourth.</param>
+        /// <returns>The four lanes.</returns>
+        internal static Vector128<int> Create(int a0, int a1, int a2, int a3) =>
+            Create((uint)a0, (uint)a1, (uint)a2, (uint)a3).AsInt32();
 
         /// <summary>Constructs a vector in lane order.</summary>
         /// <param name="a0">Lane 0.</param>
@@ -1411,6 +1412,12 @@ namespace LuminPack.Burst
         }
 
         #endregion
+
+        /// <summary>Loads the first complete register from bounded stack storage.</summary>
+        /// <typeparam name="T">Element type.</typeparam><param name="values">At least one register of elements.</param>
+        /// <returns>The first register.</returns>
+        internal static Vector128<T> Create<T>(System.ReadOnlySpan<T> values) where T : unmanaged =>
+            LoadUnsafe(ref System.Runtime.InteropServices.MemoryMarshal.GetReference(values));
     }
 
     #region Half registers for narrowing and widening

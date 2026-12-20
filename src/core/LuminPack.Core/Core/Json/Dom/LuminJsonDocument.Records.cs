@@ -313,14 +313,31 @@ public sealed partial class LuminJsonDocument
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void CopyRecord(Row[] rows, int first, int destination, int width, int delta)
     {
-        int i = 0;
+        ref int source = ref Unsafe.As<Row, int>(ref rows[first]);
+        ref int target = ref Unsafe.As<Row, int>(ref rows[destination]);
+#if NETSTANDARD2_1
+        int i = global::LuminPack.Core.LuminPackBurst.TryCopyRows(ref source, ref target, width, delta);
+#else
+        int i = CopyRecordPrefix(ref source, ref target, width, delta);
+#endif
+        for (; i < width; i++)
+        {
+            Row row = rows[first + i];
+            rows[destination + i] = new Row(row.Offset + delta, row.Meta, row.Number);
+        }
+    }
+
 #if NET8_0_OR_GREATER
+    /// <summary>Rebases the first integer of each complete sequential row.</summary>
+    /// <param name="source">First source offset.</param><param name="target">First output offset.</param>
+    /// <param name="width">Row count.</param><param name="delta">Displacement between document windows.</param>
+    /// <returns>The number of completed rows.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CopyRecordPrefix(ref int source, ref int target, int width, int delta)
+    {
+        int i = 0;
         if (Vector128.IsHardwareAccelerated)
         {
-            // Row.Offset is the first int of each 16-byte sequential row.
-            // Every vector covers complete rows entirely inside both ranges.
-            ref int source = ref Unsafe.As<Row, int>(ref rows[first]);
-            ref int target = ref Unsafe.As<Row, int>(ref rows[destination]);
             var offset = Vector128.Create(delta, 0, 0, 0);
             if (Vector512.IsHardwareAccelerated)
             {
@@ -347,11 +364,7 @@ public sealed partial class LuminJsonDocument
                 (Vector128.LoadUnsafe(ref source, lane) + offset).StoreUnsafe(ref target, lane);
             }
         }
-#endif
-        for (; i < width; i++)
-        {
-            Row row = rows[first + i];
-            rows[destination + i] = new Row(row.Offset + delta, row.Meta, row.Number);
-        }
+        return i;
     }
+#endif
 }

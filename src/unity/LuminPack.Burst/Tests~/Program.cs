@@ -16,6 +16,21 @@ unsafe
     LuminPack.Burst.Tests.DocumentKernelContract.Verify(BurstKernels.JsonDocumentUtf8, BurstKernels.JsonMatchUtf16);
     LuminPack.Burst.Tests.JsonLiteralKernelContract.Verify(BurstKernels.JsonLiteralUtf8, BurstKernels.JsonLiteralUtf16);
     LuminPack.Burst.Tests.SimdKernelContract.VerifyHash();
+    LuminPack.Burst.Tests.WindowKernelContract.Verify(
+        BurstKernels.Utf16Run,
+        BurstKernels.Utf16Token,
+        BurstKernels.JsonShortString,
+        BurstKernels.JsonMixedUtf8,
+        BurstKernels.CopyPayload,
+        BurstKernels.Utf16Record,
+        BurstKernels.Utf16Equal,
+        BurstKernels.MaskedEqual,
+        BurstKernels.CopyRows,
+        BurstKernels.JsonEscaped,
+        BurstKernels.JsonWriteUtf8,
+        BurstKernels.JsonUnescape,
+        BurstKernels.GroupedLayout,
+        BurstKernels.PortableLayout);
     LuminPack.Burst.Tests.InterleavedPairKernelContract.Verify(BurstKernels.InterleavedPairs);
     LuminPack.Burst.Tests.PaddedPairKernelContract.Verify(BurstKernels.PaddedPairs);
     LuminPack.Burst.Tests.UnalignedKernelContract.Verify(BurstKernels.XxHash3Accumulate, BurstKernels.LayoutPlanned);

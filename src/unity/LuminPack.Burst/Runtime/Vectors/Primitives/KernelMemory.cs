@@ -22,6 +22,22 @@ namespace LuminPack.Burst
         internal static ref TTo As<TFrom, TTo>(ref TFrom value)
             where TFrom : unmanaged where TTo : unmanaged => ref UnsafeUtility.As<TFrom, TTo>(ref value);
 
+        /// <summary>Checks that the byte output does not overlap the UTF-16 input.</summary>
+        /// <param name="value">UTF-16 units.</param><param name="destination">Byte window.</param>
+        /// <returns>Whether the two complete windows are separate.</returns>
+        internal static bool Disjoint(ReadOnlySpan<char> value, Span<byte> destination)
+        {
+            fixed (char* input = value)
+            fixed (byte* output = destination)
+                return (byte*)(input + value.Length) <= output || output + destination.Length <= (byte*)input;
+        }
+
+        /// <summary>Supplies the origin for computing a byte address with ByteOffset. Never dereference it.</summary>
+        /// <typeparam name="T">The unmanaged element type.</typeparam>
+        /// <returns>A reference at address zero.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static ref T NullRef<T>() where T : unmanaged => ref UnsafeUtility.AsRef<T>(null);
+
         /// <summary>Obtains a reference to a native or already pinned address.</summary>
         /// <typeparam name="T">Storage type.</typeparam>
         /// <param name="value">Address.</param>
@@ -241,6 +257,11 @@ namespace LuminPack.Burst
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void WriteUnaligned<T>(ref byte destination, T value)
             where T : unmanaged => CopyBlockUnaligned(ref destination, ref As<T, byte>(ref value), (uint)sizeof(T));
+
+        /// <summary>Moves backwards within a proven input range.</summary>
+        /// <param name="value">Current byte.</param><param name="offset">Byte distance.</param>
+        /// <returns>Previous byte reference.</returns>
+        internal static ref byte Subtract(ref byte value, int offset) => ref Add(ref value, -offset);
     }
 }
 #endif

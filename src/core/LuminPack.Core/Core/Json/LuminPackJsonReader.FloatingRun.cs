@@ -326,6 +326,18 @@ public ref partial struct LuminPackJsonReader
         }
     }
 
+    /// <summary>Finds a decimal point in a complete ARM64 decimal window.</summary>
+    /// <param name="input">At least sixteen readable bytes.</param>
+    /// <returns>First point position or sixteen.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int FirstDecimalPointArm64(ref byte input)
+    {
+        var head = Vector128.LoadUnsafe(ref input);
+        var dots = Vector128.Equals(head, Vector128.Create((byte)'.'));
+        ulong mask = AdvSimd.ShiftRightLogicalNarrowingLower(dots.AsUInt16(), 4).AsUInt64().ToScalar();
+        return BitOperations.TrailingZeroCount(mask) >> 2;
+    }
+
     /// <summary>Accumulates a bounded decimal in one pass and accepts only proven rounding results.</summary>
     /// <typeparam name="T">The exact floating-point element type.</typeparam>
     /// <param name="wide">Whether to probe for sixteen-digit significands.</param>
@@ -356,33 +368,24 @@ public ref partial struct LuminPackJsonReader
         {
             // The bounded significand window includes both overlapping loads. Remove
             // exactly one decimal point and validate all remaining lanes as digits.
-            var head = Vector128.LoadUnsafe(ref input);
-            var dots = Vector128.Equals(head, Vector128.Create((byte)'.'));
-            ulong mask = AdvSimd.ShiftRightLogicalNarrowingLower(dots.AsUInt16(), 4).AsUInt64().ToScalar();
-            int point = BitOperations.TrailingZeroCount(mask) >> 2;
-            if (point < 16 && (digit != 0 || point == 1))
+            int point = FirstDecimalPointArm64(ref input);
+            if (point < 16 && (digit != 0 || point == 1) && TryReadDecimalBlock(ref input, point, out ulong magnitude))
             {
-                var lanes = Vector128.Create((byte)0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
-                var compact = Vector128.ConditionalSelect(Vector128.LessThan(lanes, Vector128.Create((byte)point)),
-                    head, Vector128.LoadUnsafe(ref input, 1));
-                var digits = compact - Vector128.Create((byte)'0');
-                if (!Vector128.GreaterThanAny(digits, Vector128.Create((byte)9)))
+                number = magnitude;
+                position = 17;
+                exponent = point - 16;
+                while ((digit = (uint)(Unsafe.Add(ref input, position) - '0')) <= 9)
                 {
-                    number = ReduceSixteenDigitsArm64(digits);
-                    position = 17;
-                    exponent = point - 16;
-                    while ((digit = (uint)(Unsafe.Add(ref input, position) - '0')) <= 9)
-                    {
-                        if (position == 20)
-                            return false;
-                        number = number * 10 + digit;
-                        position++;
-                        exponent--;
-                    }
-                    goto SignificandDone;
+                    if (position == 20)
+                        return false;
+                    number = number * 10 + digit;
+                    position++;
+                    exponent--;
                 }
+                goto SignificandDone;
             }
         }
+
         if (digit == 0)
             goto IntegerDone;
         if (TryReadDigitQuad(ref input, 1, out uint quad))

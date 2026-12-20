@@ -24,6 +24,9 @@ namespace LuminPack.Burst
             return Vector128.Create(x.GetElement(control & 3), x.GetElement((control >> 2) & 3),
                 y.GetElement((control >> 4) & 3), y.GetElement(control >> 6)).AsSingle();
         }
+
+        /// <summary>Orders preceding streaming stores before subsequent memory operations.</summary>
+        internal static void StoreFence() => System.Threading.Thread.MemoryBarrier();
     }
 }
 #endif

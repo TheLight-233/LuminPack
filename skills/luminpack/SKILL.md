@@ -233,6 +233,8 @@ For ordinary objects with `[LuminPackPoolRent]`, binary and JSON reads without `
 
 The optional Burst ABI 6 and later JSON literal scanners run automatically on eligible `netstandard2.1` reader and writer windows of at least 128 bytes. Keep using ordinary JSON APIs. Core handles validation and escaping, and falls back when a slot is absent or declines.
 
+Burst ABI 11 adds optional pinned windows for UTF-16 records and tokens, JSON escapes, mixed UTF-8, DOM patterns and rows, bulk copies and grouped or portable layouts. Keep speculative output private, validation and cursor publication in Core, and the existing fallback when a slot declines. Use the Burst generator's `--verify --inventory path.tsv` to check SIMD coverage.
+
 Burst ABI 10 supports padded tree pairs and separate equal-width key and value arrays. Keep the actual field layout, bounds, overlap checks and scalar tail in Core. The Unity backend maps unaligned storage through its copy primitives.
 
 Burst ABI 9 adds optional sixteen-digit JSON reduction and transfers for dense dictionary entries, dense hash sets and reversed bag segments. Register the backend once. Core verifies storage, keeps collection ownership and falls back automatically for older tables or missing slots.

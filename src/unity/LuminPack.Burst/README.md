@@ -4,7 +4,7 @@
 
 **Burst-compiled SIMD kernels for LuminPack in Unity**
 
-![Optional](https://img.shields.io/badge/module-optional-8B5CF6?style=flat-square) ![Burst 1.8](https://img.shields.io/badge/Burst-1.8-000000?style=flat-square&logo=unity&logoColor=white) ![ABI v10](https://img.shields.io/badge/kernel%20ABI-v10-F97316?style=flat-square) ![32-bit | 64-bit](https://img.shields.io/badge/arch-32%20%7C%2064%20bit-2EA043?style=flat-square) ![Source only](https://img.shields.io/badge/NuGet-source%20only-lightgrey?style=flat-square)
+![Optional](https://img.shields.io/badge/module-optional-8B5CF6?style=flat-square) ![Burst 1.8](https://img.shields.io/badge/Burst-1.8-000000?style=flat-square&logo=unity&logoColor=white) ![ABI v11](https://img.shields.io/badge/kernel%20ABI-v11-F97316?style=flat-square) ![32-bit | 64-bit](https://img.shields.io/badge/arch-32%20%7C%2064%20bit-2EA043?style=flat-square) ![Source only](https://img.shields.io/badge/NuGet-source%20only-lightgrey?style=flat-square)
 
 **English** · [简体中文](../../../docs/modules/LuminPack.Burst.cn.md)
 
@@ -16,7 +16,7 @@ Part of [LuminPack](../../../README.md) · [Unity guide](../../../docs/unity.md)
 
 ---
 
-Optional Burst 1.8 backend for version 10 of the netstandard2.1 `LuminPack.Core.LuminPackBurst` ABI. It references Core, `Unity.Burst` and `UnityEngine.CoreModule`; Core and LuminPack.Unity do not reference it. Modern .NET builds keep using their own native SIMD.
+Optional Burst 1.8 backend for version 11 of the netstandard2.1 `LuminPack.Core.LuminPackBurst` ABI. It references Core, `Unity.Burst` and `UnityEngine.CoreModule`; Core and LuminPack.Unity do not reference it. Modern .NET builds keep using their own native SIMD.
 
 ## 🚀 Quick start
 
@@ -40,6 +40,7 @@ The backend publishes the ABI slots available on the current platform.
 | Memory | copy · ordinary equality · equal-prefix matching · periodic match expansion · XOR |
 | UTF-8 | encode · decode · equality · short ASCII encode |
 | Compact Latin1 | classification · narrowing · widening · equality |
+| Bounded reads and writes | Bulk copies, UTF-16 records and surrogate pairs, JSON writing and escapes, DOM rows and masks, grouped and portable layouts |
 | Layout | prefix conversion · precomputed layout prefixes |
 | Cipher | ChaCha20 block generation |
 | JSON | UTF-8 and UTF-16 array capacity hints, literal scans, Unicode escape groups, dashed GUIDs, UTF-8 DOM scans and UTF-16 escaped name matching |
@@ -97,6 +98,8 @@ The `Capabilities` bits 1, 2, 4 and 8 denote SSE2, AVX2, Neon and byte shuffle. 
 Core owns traversal, width selection, SWAR and tails. Burst 1.8 represents 512-bit operations as two 256-bit halves and reports native 512-bit acceleration as unavailable. Keep version-specific instruction API differences in the mapping layer.
 
 Generated `Unsafe` calls map to `KernelMemory`. Unity’s `UnsafeUtility.As` and `AsRef` convert references. Unaligned copies use `UnsafeUtility.MemCpy` under Burst and Core’s `LuminPackMarshal.CopyBlockUnaligned` on the managed path. On 32-bit targets the adapters avoid wide scalar dereferences at raw byte addresses.
+
+Full verification checks each Core method with explicit SIMD references. Use `--inventory path.tsv` to list projected methods and the managed owners, feature selectors, ISA mappings and table factories that stay separate. Use `--audit path.tsv` for the independent comparison of each generated overload.
 
 ## 🔄 Lifetime
 

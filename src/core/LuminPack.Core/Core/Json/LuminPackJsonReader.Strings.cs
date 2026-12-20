@@ -909,6 +909,15 @@ namespace LuminPack.Core
                     CompleteValue();
                     return;
                 }
+#else
+                if (value is null && IsBuiltInStrictJson<TOptions>() && Buffer.Length - Position >= 17 &&
+                    LuminPackBurst.TryMixedLiteral(Buffer.Slice(Position + 1), out int consumed) is { } mixed)
+                {
+                    Advance(consumed + 1);
+                    value = mixed;
+                    CompleteValue();
+                    return;
+                }
 #endif
                 var text = ReadStringUtf8<TOptions>();
                 if (value is null || !StringSerializer.MatchesUtf8(text, value))
@@ -1159,6 +1168,9 @@ namespace LuminPack.Core
 #if NET8_0_OR_GREATER
             probeLength = Math.Min(probeLength, DenseLiteralProbe);
             int literalProbe = probeLength;
+#else
+            if (source.Length >= 16)
+                sourceIndex = LuminPackBurst.UnescapeJson(source, destination, out destinationIndex);
 #endif
             while (sourceIndex < source.Length)
             {
@@ -1633,10 +1645,15 @@ namespace LuminPack.Core
                 scan - start < DenseLiteralProbe && Buffer.Length - scan >= 32 && Buffer[scan + 2] != '"')
             {
                 hasEscape = true;
-                scan += ScanEscapedBlocks<byte>(Buffer.Slice(scan), out probeLength);
+                scan += ScanEscapedBlocks<byte>(Buffer.Slice(scan), 92, 34, 32, out probeLength);
             }
 #else
-            const int probeLength = DenseLiteralProbe;
+            int probeLength = DenseLiteralProbe;
+            if (Buffer.Length - scan >= 32 && Buffer[scan] == '\\' && CanReadQuotedScalarToken<TOptions>())
+            {
+                hasEscape = true;
+                scan += LuminPackBurst.ScanEscapes(Buffer.Slice(scan), 1, ref probeLength);
+            }
             bool scanWithSwar = Buffer.Length - scan >= 32;
 #endif
             int literalProbe = unchecked(scan + probeLength);
@@ -1846,7 +1863,7 @@ namespace LuminPack.Core
                 return LuminPackMarshal.CreateReadOnlySpan(ref first, 1);
             }
 
-            int special = unescape ? -1 : FindPlainUtf16Quote<TOptions>(charSpan);
+            int special = unescape || !LuminPackMarshal.ConstantStringProfile<TOptions>() ? -1 : FindPlainUtf16Quote(charSpan);
             if (special < 0)
                 special = LuminPackJsonStringScan.IndexOfSpecial(charSpan);
             if (special >= 0 && charSpan[special] == '"')
@@ -1883,10 +1900,16 @@ namespace LuminPack.Core
                 MemoryMarshal.Cast<byte, char>(Buffer.Slice(scan))[2] != '"')
             {
                 hasEscape = true;
-                scan += ScanEscapedBlocks<ushort>(Buffer.Slice(scan), out probeLength);
+                scan += ScanEscapedBlocks<ushort>(MemoryMarshal.Cast<byte, ushort>(Buffer.Slice(scan)), 92, 34, 32, out probeLength);
             }
 #else
-            const int probeLength = DenseLiteralProbe;
+            int probeLength = DenseLiteralProbe;
+            if (Buffer.Length - scan >= 64 && Buffer[scan] == '\\' && Buffer[scan + 1] == 0 &&
+                CanReadQuotedScalarToken<TOptions>())
+            {
+                hasEscape = true;
+                scan += LuminPackBurst.ScanEscapes(Buffer.Slice(scan), 2, ref probeLength);
+            }
 #endif
             int literalProbe = unchecked(scan + probeLength * sizeof(char));
             while (Buffer.Length - scan >= sizeof(char))
@@ -1947,17 +1970,14 @@ namespace LuminPack.Core
 #if NET8_0_OR_GREATER
         /// <summary>Finds the first unescaped quote or control within complete blocks of a string.</summary>
         /// <typeparam name="T">A byte or a UTF-16 code unit.</typeparam>
-        /// <param name="source">The remaining input starting at a backslash.</param>
+        /// <param name="units">The remaining input starting at a backslash.</param>
+        /// <param name="slash">Backslash.</param><param name="quote">Quote.</param><param name="space">First printable unit.</param>
         /// <param name="probeLength">The scalar prefix for parsing the remaining runs.</param>
         /// <returns>The byte count checked, leaving any incomplete escape to the scalar scanner.</returns>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int ScanEscapedBlocks<T>(ReadOnlySpan<byte> source, out int probeLength)
-            where T : unmanaged, IBinaryInteger<T>
+        private static int ScanEscapedBlocks<T>(ReadOnlySpan<T> units, T slash, T quote, T space, out int probeLength)
+            where T : unmanaged
         {
-            T slash = T.CreateChecked((byte)'\\');
-            T quote = T.CreateChecked((byte)'"');
-            T space = T.CreateChecked((byte)' ');
-            var units = MemoryMarshal.Cast<byte, T>(source);
             int index = 0;
             ref T first = ref MemoryMarshal.GetReference(units);
             bool carry = false;
@@ -2048,14 +2068,12 @@ namespace LuminPack.Core
         }
 
         /// <summary>Finds a closing quote in the first vector when no preceding character needs validation.</summary>
-        /// <typeparam name="TOptions">The compiled document profile.</typeparam>
         /// <param name="characters">The complete UTF-16 code units inside the current input window.</param>
         /// <returns>The quote index, or minus one to use the full character search.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int FindPlainUtf16Quote<TOptions>(ReadOnlySpan<char> characters) where TOptions : struct, ILuminPackOptions
+        private static int FindPlainUtf16Quote(ReadOnlySpan<char> characters)
         {
-            if (!Internal.Simd128.CanScanText ||
-                !LuminPackMarshal.ConstantStringProfile<TOptions>() || characters.Length < Vector128<ushort>.Count)
+            if (!Internal.Simd128.CanScanText || characters.Length < Vector128<ushort>.Count)
                 return -1;
 
             ref ushort first = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(characters));

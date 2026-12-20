@@ -9,7 +9,7 @@ namespace LuminPack.Burst
 {
     internal static unsafe class CoreCopy
     {
-        // Core source SHA256: Utility/Memory/Simd/LuminPackMarshal.Copy.cs FDABF0038239895B2CAB7CB7F1535D43AD854ACF24F12644972AFE1BFA7F296E
+        // Core source SHA256: Utility/Memory/Simd/LuminPackMarshal.Copy.cs 665A52C5A5277206C1C9F5EAA4526C8A8AD3D69C6C16F55E1CD983F2C99C7387
         /// <summary>Copies at most sixteen bytes with scalar head and tail accesses inside the ranges.</summary>
         /// <param name="destination">The valid writable range on a 64-bit target.</param>
         /// <param name="source">The valid readable non-overlapping range.</param>
@@ -61,6 +61,174 @@ namespace LuminPack.Burst
             // upper 256-bit state that the former outlined helper had to clear.
             Unsafe.WriteUnaligned(ref destination, Unsafe.ReadUnaligned<Vector128<byte>>(ref source));
             Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, (nint)(count - 16)), Unsafe.ReadUnaligned<Vector128<byte>>(ref Unsafe.Add(ref source, (nint)(count - 16))));
+        }
+
+        /// <summary>Copies a short collection in a leaf loop separate from the processor-specific copy policy.</summary>
+        /// <param name="destination">The start of the reserved range.</param>
+        /// <param name="source">The start of the non-overlapping payload.</param>
+        /// <param name="count">The complete byte count, from 33 through 255.</param>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void CopyShortCollection(ref byte destination, ref byte source, uint count)
+        {
+            // At least one full vector precedes the end. Only the final store can overlap a previous one.
+            nuint tail = count - (nuint)Vector256<byte>.Count;
+            nuint offset = 0;
+            do
+            {
+                Vector256.LoadUnsafe(ref source, offset).StoreUnsafe(ref destination, offset);
+                offset += (nuint)Vector256<byte>.Count;
+            }
+            while (offset < tail);
+            Vector256.LoadUnsafe(ref source, tail).StoreUnsafe(ref destination, tail);
+        }
+
+        /// <summary>Runs the processor-selected medium copy schedule with a bounded first and last vector.</summary>
+        /// <param name="destination">The valid writable byte range.</param>
+        /// <param name="source">The valid readable non-overlapping byte range.</param>
+        /// <param name="count">A byte count from 80 through 32 KiB.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void CopyMediumBlockCore(ref byte destination, ref byte source, uint count)
+        {
+            Vector256.LoadUnsafe(ref source).StoreUnsafe(ref destination);
+            nuint last = count - (nuint)Vector256<byte>.Count;
+            // Complement the address bits to avoid the .NET 11 JIT fallback when computing the next vector boundary.
+            nuint address = (nuint)Unsafe.ByteOffset(ref Unsafe.NullRef<byte>(), ref destination);
+            nuint offset = (~address & (nuint)(Vector256<byte>.Count - 1)) + 1;
+            for (; offset + 3 * (nuint)Vector256<byte>.Count <= last; offset += 4 * (nuint)Vector256<byte>.Count)
+            {
+                var first = Vector256.LoadUnsafe(ref source, offset);
+                var second = Vector256.LoadUnsafe(ref source, offset + (nuint)Vector256<byte>.Count);
+                var third = Vector256.LoadUnsafe(ref source, offset + 2 * (nuint)Vector256<byte>.Count);
+                var fourth = Vector256.LoadUnsafe(ref source, offset + 3 * (nuint)Vector256<byte>.Count);
+                first.StoreUnsafe(ref destination, offset);
+                second.StoreUnsafe(ref destination, offset + (nuint)Vector256<byte>.Count);
+                third.StoreUnsafe(ref destination, offset + 2 * (nuint)Vector256<byte>.Count);
+                fourth.StoreUnsafe(ref destination, offset + 3 * (nuint)Vector256<byte>.Count);
+            }
+
+            for (; offset <= last; offset += (nuint)Vector256<byte>.Count)
+                Vector256.LoadUnsafe(ref source, offset).StoreUnsafe(ref destination, offset);
+            Vector256.LoadUnsafe(ref source, last).StoreUnsafe(ref destination, last);
+        }
+
+        /// <summary>Copies 128 bytes through 32 KiB with 512-bit loads and destination-aligned stores.</summary>
+        /// <param name="destination">The valid writable byte range.</param>
+        /// <param name="source">The valid readable non-overlapping byte range.</param>
+        /// <param name="count">A byte count from 128 through 32 KiB.</param>
+        /// <remarks>The same schedule as <see cref="CopyMediumBlockCore"/> at twice the width: the first and final vectors are stored
+        /// unaligned and overlap the aligned body, and every access stays inside the two complete ranges. The alignment is only a
+        /// position hint: a relocation during the copy changes speed, not bytes. <see cref="global::LuminPack.Code.LuminKernelPolicy"/> records where it
+        /// beats the 256-bit schedule and the runtime copy (Intel with 512-bit vectors from 128 bytes, Zen 5 from 512 bytes
+        /// through 24 KiB).</remarks>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void CopyWideBlock(ref byte destination, ref byte source, uint count)
+        {
+            Vector512.LoadUnsafe(ref source).StoreUnsafe(ref destination);
+            nuint last = count - (nuint)Vector512<byte>.Count;
+            // Complement the address bits to avoid the .NET 11 JIT fallback when computing the next vector boundary.
+            nuint address = (nuint)Unsafe.ByteOffset(ref Unsafe.NullRef<byte>(), ref destination);
+            nuint offset = (~address & (nuint)(Vector512<byte>.Count - 1)) + 1;
+            for (; offset + 3 * (nuint)Vector512<byte>.Count <= last; offset += 4 * (nuint)Vector512<byte>.Count)
+            {
+                var first = Vector512.LoadUnsafe(ref source, offset);
+                var second = Vector512.LoadUnsafe(ref source, offset + (nuint)Vector512<byte>.Count);
+                var third = Vector512.LoadUnsafe(ref source, offset + 2 * (nuint)Vector512<byte>.Count);
+                var fourth = Vector512.LoadUnsafe(ref source, offset + 3 * (nuint)Vector512<byte>.Count);
+                first.StoreUnsafe(ref destination, offset);
+                second.StoreUnsafe(ref destination, offset + (nuint)Vector512<byte>.Count);
+                third.StoreUnsafe(ref destination, offset + 2 * (nuint)Vector512<byte>.Count);
+                fourth.StoreUnsafe(ref destination, offset + 3 * (nuint)Vector512<byte>.Count);
+            }
+
+            for (; offset <= last; offset += (nuint)Vector512<byte>.Count)
+                Vector512.LoadUnsafe(ref source, offset).StoreUnsafe(ref destination, offset);
+            Vector512.LoadUnsafe(ref source, last).StoreUnsafe(ref destination, last);
+        }
+
+        /// <summary>Copies a large block with aligned full-line NT stores and a fence before unpinning.</summary>
+        /// <param name="destination">The writable range pinned within this helper.</param>
+        /// <param name="source">The complete readable non-overlapping range.</param>
+        /// <param name="count">The exact byte count, at least one MiB, on x64 AVX2 or preferred AVX-512.</param>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void CopyStreamingBlock(ref byte destination, ref byte source, uint count)
+        {
+            fixed (byte* destinationPointer = &destination)
+            {
+                byte* target = destinationPointer;
+                ref byte input = ref source;
+                uint prefix = (uint)(unchecked((nuint)0 - (nuint)target) & 63);
+                if (prefix != 0)
+                {
+                    KernelMemory.CopyBlockUnaligned(ref *target, ref input, prefix);
+                    target += prefix;
+                    input = ref Unsafe.Add(ref input, (nint)prefix);
+                    count -= prefix;
+                }
+
+                if (Vector512.IsHardwareAccelerated && Avx512F.IsSupported)
+                {
+                    while (count >= 256)
+                    {
+                        Vector512<byte> a = Vector512.LoadUnsafe(ref input);
+                        Vector512<byte> b = Vector512.LoadUnsafe(ref input, 64);
+                        Vector512<byte> c = Vector512.LoadUnsafe(ref input, 128);
+                        Vector512<byte> d = Vector512.LoadUnsafe(ref input, 192);
+                        Avx512F.StoreAlignedNonTemporal(target, a);
+                        Avx512F.StoreAlignedNonTemporal(target + 64, b);
+                        Avx512F.StoreAlignedNonTemporal(target + 128, c);
+                        Avx512F.StoreAlignedNonTemporal(target + 192, d);
+                        target += 256;
+                        input = ref Unsafe.Add(ref input, (nint)256);
+                        count -= 256;
+                    }
+
+                    while (count >= 64)
+                    {
+                        Avx512F.StoreAlignedNonTemporal(target, Vector512.LoadUnsafe(ref input));
+                        target += 64;
+                        input = ref Unsafe.Add(ref input, (nint)64);
+                        count -= 64;
+                    }
+                }
+                else
+                {
+                    while (count >= 256)
+                    {
+                        Vector256<byte> a = Vector256.LoadUnsafe(ref input);
+                        Vector256<byte> b = Vector256.LoadUnsafe(ref input, 32);
+                        Vector256<byte> c = Vector256.LoadUnsafe(ref input, 64);
+                        Vector256<byte> d = Vector256.LoadUnsafe(ref input, 96);
+                        Vector256<byte> e = Vector256.LoadUnsafe(ref input, 128);
+                        Vector256<byte> f = Vector256.LoadUnsafe(ref input, 160);
+                        Vector256<byte> g = Vector256.LoadUnsafe(ref input, 192);
+                        Vector256<byte> h = Vector256.LoadUnsafe(ref input, 224);
+                        Avx.StoreAlignedNonTemporal(target, a);
+                        Avx.StoreAlignedNonTemporal(target + 32, b);
+                        Avx.StoreAlignedNonTemporal(target + 64, c);
+                        Avx.StoreAlignedNonTemporal(target + 96, d);
+                        Avx.StoreAlignedNonTemporal(target + 128, e);
+                        Avx.StoreAlignedNonTemporal(target + 160, f);
+                        Avx.StoreAlignedNonTemporal(target + 192, g);
+                        Avx.StoreAlignedNonTemporal(target + 224, h);
+                        target += 256;
+                        input = ref Unsafe.Add(ref input, (nint)256);
+                        count -= 256;
+                    }
+
+                    while (count >= 64)
+                    {
+                        Avx.StoreAlignedNonTemporal(target, Vector256.LoadUnsafe(ref input));
+                        Avx.StoreAlignedNonTemporal(target + 32, Vector256.LoadUnsafe(ref input, 32));
+                        target += 64;
+                        input = ref Unsafe.Add(ref input, (nint)64);
+                        count -= 64;
+                    }
+                }
+
+                if (count != 0)
+                    KernelMemory.CopyBlockUnaligned(ref *target, ref input, count);
+                Sse.StoreFence();
+            }
         }
     }
 }

@@ -524,7 +524,9 @@ public sealed partial class LuminJsonDocument
         }
         int size = shortLength != 0 ? shortLength : LuminPackJsonReader.DocumentStringSize(tail);
 #else
-        int size = LuminPackJsonReader.DocumentStringSize(tail);
+        int size = global::LuminPack.Core.LuminPackBurst.ShortDocumentToken(tail, isKey);
+        if (size == 0)
+            size = LuminPackJsonReader.DocumentStringSize(tail);
 #endif
         if (size > 0)
         {

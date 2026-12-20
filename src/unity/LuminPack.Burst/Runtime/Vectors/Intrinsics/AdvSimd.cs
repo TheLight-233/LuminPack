@@ -7,6 +7,20 @@ namespace LuminPack.Burst
     /// <summary>Maps ARM64 narrowing and table lookup operations used by Core.</summary>
     internal static class AdvSimd
     {
+        /// <summary>Saturates signed words into unsigned bytes.</summary>
+        /// <param name="value">Input words.</param><returns>Eight bytes.</returns>
+        internal static Vector64<byte> ExtractNarrowingSaturateUnsignedLower(Vector128<short> value)
+        {
+            if (Arm.Neon.IsNeonSupported)
+                return new Vector64<byte> { Value = Arm.Neon.vqmovun_s16(value.Value).ULong0 };
+            return Sse2.PackUnsignedSaturate(value, value).GetLower();
+        }
+
+        /// <summary>Appends eight narrowed bytes to a lower half.</summary>
+        /// <param name="low">First bytes.</param><param name="value">Remaining words.</param><returns>Sixteen bytes.</returns>
+        internal static Vector128<byte> ExtractNarrowingSaturateUnsignedUpper(Vector64<byte> low, Vector128<short> value) =>
+            Vector128.Create(low, ExtractNarrowingSaturateUnsignedLower(value));
+
         internal static bool IsSupported => Arm.Neon.IsNeonSupported;
 
         /// <summary>Narrows unsigned code units to bytes, saturating values above 255.</summary>
@@ -144,6 +158,11 @@ namespace LuminPack.Burst
                 Lookup3(data.Item1, data.Item2, data.Item3, mid).StoreUnsafe(ref *output, 16);
                 Lookup3(data.Item1, data.Item2, data.Item3, high).StoreUnsafe(ref *output, 32);
             }
+
+            /// <summary>Sums signed short lanes modulo the lane width.</summary>
+            /// <param name="value">Input.</param><returns>The low signed sum.</returns>
+            internal static Vector64<short> AddAcross(Vector128<short> value) =>
+                new Vector64<short> { Value = AddAcross(value.AsUInt16()).Value };
 
             /// <summary>Sums unsigned word lanes.</summary>
             /// <param name="value">Eight words.</param>
@@ -311,6 +330,14 @@ namespace LuminPack.Burst
                     Value = result
                 };
             }
+
+            /// <summary>Looks up indices in a four-register byte table with zero for out-of-range lanes.</summary>
+            /// <param name="tables">Consecutive tables.</param><param name="indices">Byte selectors.</param>
+            /// <returns>Selected bytes.</returns>
+            internal static Vector128<byte> VectorTableLookup(
+                (Vector128<byte>, Vector128<byte>, Vector128<byte>, Vector128<byte>) tables, Vector128<byte> indices) =>
+                VectorTableLookup((tables.Item1, tables.Item2), indices) |
+                VectorTableLookup((tables.Item3, tables.Item4), indices - Vector128.Create((byte)32));
 
             /// <summary>Looks up a byte in two consecutive tables, clearing out-of-range selectors.</summary>
             /// <param name="tables">Two sixteen-byte tables.</param>

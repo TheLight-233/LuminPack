@@ -180,7 +180,7 @@ public static partial class StringSerializer
         if (length < 8)
             return WriteSmallUtf16Payload(ref destination, value, length, allowRaw: false);
 
-        ref ushort chars = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in value.GetPinnableReference()));
+        ref ushort chars = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value.AsSpan()));
         var first = Vector128.LoadUnsafe(ref chars);
         var last = Vector128.LoadUnsafe(ref chars, (nuint)(uint)(length - 8));
         if (((first | last) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
@@ -200,7 +200,7 @@ public static partial class StringSerializer
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int WriteSmallUtf16Payload(ref byte destination, string value, int length, bool allowRaw)
     {
-        ref byte input = ref Unsafe.As<char, byte>(ref Unsafe.AsRef(in value.GetPinnableReference()));
+        ref byte input = ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(value.AsSpan()));
         if (length >= 4)
         {
             nuint back = (nuint)(uint)(length - 4);
@@ -263,6 +263,11 @@ public static partial class StringSerializer
     [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
     internal static int WriteUtf16RecordPayloadSlow(ref byte destination, string value)
     {
+#if NETSTANDARD2_1
+        int header = LuminPackBurst.TryWriteRecord(value, ref destination);
+        if (header > 0)
+            return header;
+#endif
         int length = value.Length;
         ref char source = ref MemoryMarshal.GetReference(value.AsSpan());
 #if NET8_0_OR_GREATER
@@ -273,7 +278,7 @@ public static partial class StringSerializer
             return Latin1Header(length);
         // A code unit above U+00FF: the narrowed prefix is overwritten by the raw payload.
         int bytes = length * sizeof(char);
-        SerializeUtf16(ref destination, ref Unsafe.As<char, byte>(ref source), (uint)bytes);
+        StringSerializer.SerializeUtf16(ref destination, ref Unsafe.As<char, byte>(ref source), (uint)bytes);
         return bytes;
     }
 
@@ -424,10 +429,10 @@ public static partial class StringSerializer
         var both = ((a | b) | (c | d)) | ((e | f) | (g | h));
         if ((both & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
             return CopyMediumUtf16Payload(ref destination, ref source, length);
-        NarrowValidatedLatin1(a, b).StoreUnsafe(ref destination);
-        NarrowValidatedLatin1(c, d).StoreUnsafe(ref destination, 16);
-        NarrowValidatedLatin1(e, f).StoreUnsafe(ref destination, back);
-        NarrowValidatedLatin1(g, h).StoreUnsafe(ref destination, back + 16);
+        StringSerializer.NarrowValidatedLatin1(a, b).StoreUnsafe(ref destination);
+        StringSerializer.NarrowValidatedLatin1(c, d).StoreUnsafe(ref destination, 16);
+        StringSerializer.NarrowValidatedLatin1(e, f).StoreUnsafe(ref destination, back);
+        StringSerializer.NarrowValidatedLatin1(g, h).StoreUnsafe(ref destination, back + 16);
         return Latin1Header(length);
     }
 
@@ -440,7 +445,7 @@ public static partial class StringSerializer
     private static int WriteRawUtf16RecordPayload(ref byte destination, ref char source, int length)
     {
         int bytes = length * sizeof(char);
-        SerializeUtf16(ref destination, ref Unsafe.As<char, byte>(ref source), (uint)bytes);
+        StringSerializer.SerializeUtf16(ref destination, ref Unsafe.As<char, byte>(ref source), (uint)bytes);
         return bytes;
     }
 
@@ -459,8 +464,8 @@ public static partial class StringSerializer
         var d = Vector128.LoadUnsafe(ref source, back + 8);
         if (((a | b | c | d) & Vector128.Create((ushort)0xFF00)) == Vector128<ushort>.Zero)
         {
-            NarrowValidatedLatin1(a, b).StoreUnsafe(ref destination);
-            NarrowValidatedLatin1(c, d).StoreUnsafe(ref destination, back);
+            StringSerializer.NarrowValidatedLatin1(a, b).StoreUnsafe(ref destination);
+            StringSerializer.NarrowValidatedLatin1(c, d).StoreUnsafe(ref destination, back);
             return Latin1Header(length);
         }
 

@@ -219,6 +219,283 @@ namespace LuminPack.Burst
             return 1;
         }
 
+        /// <summary>Copies a disjoint reused storage window or a collection payload.</summary>
+        /// <param name="destination">Complete writable range.</param>
+        /// <param name="source">Complete readable range.</param>
+        /// <param name="count">Bytes.</param>
+        /// <param name="collection">One for collection storage, zero otherwise.</param>
+        /// <returns>One on completion or zero without writes.</returns>
+        [BurstCompile(CompileSynchronously = true)]
+        [MonoPInvokeCallback(typeof(BurstBackend.CopyPayloadFunction))]
+        public static int CopyPayload(byte* destination, byte* source, uint count, int collection)
+        {
+            if (!KernelMemory.Is64Bit || !Vector256.IsHardwareAccelerated || count <= 32 ||
+                count > global::LuminPack.Code.LuminKernelPolicy.MediumCopyLimit || (uint)collection > 1)
+                return 0;
+            if (collection != 0 && count < 256)
+                CoreCopy.CopyShortCollection(ref *destination, ref *source, count);
+            else if (Vector512.IsHardwareAccelerated && count >= 128)
+                CoreCopy.CopyWideBlock(ref *destination, ref *source, count);
+            else if (global::LuminPack.Code.LuminKernelPolicy.UseMediumCopy(true, true, count))
+                CoreCopy.CopyMediumBlockCore(ref *destination, ref *source, count);
+            else
+                return 0;
+            return 1;
+        }
+
+        /// <summary>Writes a compact or raw UTF-16 payload into a reserved window.</summary>
+        /// <param name="input">Complete input.</param>
+        /// <param name="length">Number of characters.</param>
+        /// <param name="output">Room for two bytes per character.</param>
+        /// <returns>Positive record header, or zero without writes.</returns>
+        [BurstCompile(CompileSynchronously = true)]
+        [MonoPInvokeCallback(typeof(BurstBackend.Utf16RecordFunction))]
+        public static int Utf16Record(ushort* input, int length, byte* output)
+        {
+            if (length <= 0 || length > int.MaxValue / 2 || input == null || output == null ||
+                !Disjoint(input, length, output, length * 2))
+                return 0;
+            return CoreLatin1Records.WriteUtf16RecordPayload(ref *output, new ReadOnlySpan<char>(input, length));
+        }
+
+        /// <summary>Compares masked UTF-8 document bytes with a verified pattern.</summary>
+        /// <param name="input">Readable document bytes.</param>
+        /// <param name="expected">Expected bytes.</param>
+        /// <param name="mask">Bytes to select.</param>
+        /// <param name="length">Byte length of all three windows.</param>
+        /// <returns>One for a match, zero for a mismatch.</returns>
+        [BurstCompile(CompileSynchronously = true)]
+        [MonoPInvokeCallback(typeof(BurstBackend.MaskedEqualFunction))]
+        public static int MaskedEqual(byte* input, byte* expected, byte* mask, int length)
+        {
+            return length >= 0 && CoreLiteralBytes.Matches(ref *input, ref *expected, ref *mask, length) ? 1 : 0;
+        }
+
+        /// <summary>Rebases the offsets of complete disjoint document rows.</summary>
+        /// <param name="input">Source rows.</param>
+        /// <param name="output">Output rows.</param>
+        /// <param name="count">Number of 16-byte rows.</param>
+        /// <param name="delta">Change in byte offset.</param>
+        /// <returns>Number of complete rows copied.</returns>
+        [BurstCompile(CompileSynchronously = true)]
+        [MonoPInvokeCallback(typeof(BurstBackend.CopyRowsFunction))]
+        public static int CopyRows(int* input, int* output, int count, int delta)
+        {
+            if (count <= 0 || count > int.MaxValue / 16)
+                return 0;
+            return CoreLiteralBytes.CopyRecordPrefix(ref *input, ref *output, count, delta);
+        }
+
+        /// <summary>Checks a raw UTF-16 payload against a reusable string.</summary>
+        /// <param name="input">Raw UTF-16 bytes.</param>
+        /// <param name="candidate">Candidate code units.</param>
+        /// <param name="length">Common character count.</param>
+        /// <returns>One for equal, zero for unequal.</returns>
+        [BurstCompile(CompileSynchronously = true)]
+        [MonoPInvokeCallback(typeof(BurstBackend.Utf16EqualFunction))]
+        public static int Utf16Equal(byte* input, ushort* candidate, int length)
+        {
+            if (length <= 0 || length > int.MaxValue / 2)
+                return length == 0 ? 1 : 0;
+            var text = new ReadOnlySpan<char>(candidate, length);
+            bool equal = length <= 16 ? CoreStringSerializer.MatchesUtf16Record(ref *input, text)
+                : CoreStringSerializer.MatchesUtf16Payload(ref *input, text);
+            return equal ? 1 : 0;
+        }
+
+        /// <summary>Scans complete JSON escape blocks starting at a backslash.</summary>
+        /// <param name="input">Readable bytes.</param>
+        /// <param name="length">Bytes available.</param>
+        /// <param name="step">One for UTF-8 or two for UTF-16.</param>
+        /// <param name="probe">Receives the next scan distance in units.</param>
+        /// <returns>Completed bytes or zero on decline.</returns>
+        [BurstCompile(CompileSynchronously = true)]
+        [MonoPInvokeCallback(typeof(BurstBackend.JsonEscapedFunction))]
+        public static int JsonEscaped(byte* input, int length, int step, int* probe)
+        {
+            if (length < 16 || input == null || probe == null || (uint)(step - 1) > 1 ||
+                !Vector128.IsHardwareAccelerated || !BitConverter.IsLittleEndian)
+                return 0;
+            var source = new ReadOnlySpan<byte>(input, length);
+            return step == 1 ? CoreJsonReader.ScanEscapedBlocks<byte>(source, 92, 34, 32, out *probe)
+                : CoreJsonReader.ScanEscapedBlocks<ushort>(new ReadOnlySpan<ushort>(input, length / 2), 92, 34, 32, out *probe);
+        }
+
+        /// <summary>Converts complete grouped layout blocks with verified field offsets.</summary>
+        /// <param name="input">Source bytes.</param>
+        /// <param name="output">Disjoint output.</param>
+        /// <param name="count">Elements.</param>
+        /// <param name="sourceStride">Bytes per source element.</param>
+        /// <param name="destinationStride">Bytes per output element.</param>
+        /// <param name="sourceOffsets">Source positions.</param>
+        /// <param name="destinationOffsets">Output positions.</param>
+        /// <param name="offsetCount">Number of mapped bytes.</param>
+        /// <returns>Number of complete elements, zero on decline.</returns>
+        [BurstCompile(CompileSynchronously = true)]
+        [MonoPInvokeCallback(typeof(BurstBackend.GroupedLayoutFunction))]
+        public static int GroupedLayout(byte* input, byte* output, int count, int sourceStride, int destinationStride, int* sourceOffsets, int* destinationOffsets, int offsetCount)
+        {
+            if (!global::LuminPack.Code.LuminKernelPolicy.UseNativeLayout(count) || offsetCount <= 0 ||
+                sourceOffsets == null || destinationOffsets == null || input == null || output == null)
+                return 0;
+            var plan = CoreGroupedLayout.Create(new ReadOnlySpan<int>(sourceOffsets, offsetCount), sourceStride,
+                new ReadOnlySpan<int>(destinationOffsets, offsetCount), destinationStride);
+            return plan.PerBlock > 0 && count >= plan.Reserve ? plan.ConvertPrefix(ref *input, ref *output, count) : 0;
+        }
+
+        /// <summary>Applies a cached portable layout plan to a disjoint prefix.</summary>
+        /// <param name="input">Source bytes.</param>
+        /// <param name="output">Destination bytes.</param>
+        /// <param name="count">Complete elements.</param>
+        /// <param name="descriptor">Validated portable layout descriptor.</param>
+        /// <param name="unpack">One expands, zero packs.</param>
+        /// <returns>Number of complete elements.</returns>
+        [BurstCompile(CompileSynchronously = true)]
+        [MonoPInvokeCallback(typeof(BurstBackend.PortableLayoutFunction))]
+        public static int PortableLayout(byte* input, byte* output, int count, void* descriptor, int unpack)
+        {
+            if (!global::LuminPack.Code.LuminKernelPolicy.UseNativeLayout(count) || descriptor == null ||
+                !Simd128.CanShuffle || !KernelMemory.Is64Bit || (uint)unpack > 1)
+                return 0;
+            var plan = KernelMemory.ReadUnaligned<global::LuminPack.Utility.LuminLayoutPlan>(descriptor);
+            if (plan.Mode == 0 || count < plan.Reserve || plan.PerBlock <= 0)
+                return 0;
+            CorePortable portable = default;
+            portable.Size = unpack == 0 ? plan.SourceStride : plan.DestinationStride;
+            portable.Wire = unpack == 0 ? plan.DestinationStride : plan.SourceStride;
+            portable.Mode = plan.Mode;
+            portable.PerBlock = plan.PerBlock;
+            portable.Reserve = plan.Reserve;
+            portable.Pack0 = portable.Unpack0 = Vector128.Create(plan.Mask0Low, plan.Mask0High).AsByte();
+            portable.Pack1 = portable.Unpack1 = Vector128.Create(plan.Mask1Low, plan.Mask1High).AsByte();
+            portable.Pack2 = portable.Unpack2 = Vector128.Create(plan.Mask2Low, plan.Mask2High).AsByte();
+            portable.Pack3 = portable.Unpack3 = Vector128.Create(plan.Mask3Low, plan.Mask3High).AsByte();
+            return unpack == 0 ? portable.PackCore(ref *input, count, ref *output) : portable.UnpackCore(ref *input, count, ref *output);
+        }
+
+        /// <summary>Encodes a bounded JSON string body into private output.</summary>
+        /// <param name="input">UTF-16 characters.</param>
+        /// <param name="length">Character count.</param>
+        /// <param name="output">Disjoint private output.</param>
+        /// <param name="capacity">Available bytes.</param>
+        /// <returns>Committed bytes or zero for a retry from the original position.</returns>
+        [BurstCompile(CompileSynchronously = true)]
+        [MonoPInvokeCallback(typeof(BurstBackend.JsonWriteUtf8Function))]
+        public static int JsonWriteUtf8(ushort* input, int length, byte* output, int capacity)
+        {
+            if (length < 16 || length > int.MaxValue / 3 || capacity < length || !BitConverter.IsLittleEndian ||
+                input == null || output == null || !Disjoint(input, length, output, capacity))
+                return 0;
+            var value = new ReadOnlySpan<char>(input, length);
+            CoreJsonWriter writer = default;
+            writer.Window = new WriterWindow { Start = output, Capacity = capacity, Owned = true };
+            if (length >= 32 && value[0] < 0x800 && writer.TryWriteNarrowUtf8(value) ||
+                value[0] >= 0x800 && writer.TryWriteUtf8Triples(value))
+                return writer.Window.Written;
+            if (length <= 128 && capacity >= length * 6 && writer.WriteAsciiEscapeRun(value) == length)
+                return writer.Window.Written;
+            return 0;
+        }
+
+        /// <summary>Decodes a bounded UTF-8 escape prefix into private scratch.</summary>
+        /// <param name="input">Escaped body without quotes.</param>
+        /// <param name="length">Available bytes.</param>
+        /// <param name="output">Disjoint scratch of at least length bytes.</param>
+        /// <param name="written">Receives the exact output length.</param>
+        /// <returns>Consumed bytes or zero for a validated managed retry.</returns>
+        [BurstCompile(CompileSynchronously = true)]
+        [MonoPInvokeCallback(typeof(BurstBackend.JsonUnescapeFunction))]
+        public static int JsonUnescape(byte* input, int length, byte* output, int* written)
+        {
+            if (!Simd128.CanShuffle || !BitConverter.IsLittleEndian || length < 16 || input == null ||
+                output == null || written == null)
+                return 0;
+            int offset = 0, count = 0;
+            var status = CoreJsonReader.DecodeEscapedBlocks(new ReadOnlySpan<byte>(input, length),
+                new Span<byte>(output, length), ref offset, ref count);
+            if (status != System.Buffers.OperationStatus.DestinationTooSmall || offset <= 0)
+                return 0;
+            *written = count;
+            return offset;
+        }
+
+        /// <summary>Checks paired surrogates in a complete UTF-16 token.</summary>
+        /// <param name="input">UTF-16 units.</param>
+        /// <param name="length">Code unit count.</param>
+        /// <returns>One for valid, zero for invalid or minus one on decline.</returns>
+        [BurstCompile(CompileSynchronously = true)]
+        [MonoPInvokeCallback(typeof(BurstBackend.Utf16TokenFunction))]
+        public static int Utf16Token(ushort* input, int length)
+        {
+            if (!Avx2.IsSupported || !KernelMemory.Is64Bit || length < 16)
+                return -1;
+            return CoreLatin1Records.ValidateTokenSurrogatesAvx2(new ReadOnlySpan<char>(input, length)) ? 1 : 0;
+        }
+
+        /// <summary>Writes one short record or two short compact records.</summary>
+        /// <param name="first">First string.</param>
+        /// <param name="length">First character count.</param>
+        /// <param name="second">Optional second string.</param>
+        /// <param name="other">Second character count, or zero.</param>
+        /// <param name="output">Private record space.</param>
+        /// <param name="room">Writable bytes.</param>
+        /// <returns>Completed bytes or zero without writes.</returns>
+        [BurstCompile(CompileSynchronously = true)]
+        [MonoPInvokeCallback(typeof(BurstBackend.Utf16RunFunction))]
+        public static int Utf16Run(ushort* first, int length, ushort* second, int other, byte* output, uint room)
+        {
+            if (!KernelMemory.Is64Bit || !Vector128.IsHardwareAccelerated || (uint)(length - 8) > 24 ||
+                first == null || output == null || room < 4 + 2 * length)
+                return 0;
+            var text = new ReadOnlySpan<char>(first, length);
+            if (other != 0)
+            {
+                if (second == null || length > 16 || (uint)(other - 8) > 8 || room < 8 + length + other)
+                    return 0;
+                return CoreLatin1Records.TryWriteShortLatin1Pair(ref *output, text, new ReadOnlySpan<char>(second, other));
+            }
+            return length <= 16 ? CoreLatin1Records.WriteShortUtf16Record(ref *output, text, length) :
+                CoreLatin1Records.WriteMediumUtf16Record(ref *output, text, length);
+        }
+
+        /// <summary>Scans a short UTF-8 DOM key or value without consuming its opening quote.</summary>
+        /// <param name="input">Bytes after the opening quote.</param>
+        /// <param name="length">Available bytes.</param>
+        /// <param name="key">One for a key, zero for a value.</param>
+        /// <returns>Complete quoted width, complemented escape offset, or zero to retry.</returns>
+        [BurstCompile(CompileSynchronously = true)]
+        [MonoPInvokeCallback(typeof(BurstBackend.JsonShortStringFunction))]
+        public static int JsonShortString(byte* input, int length, int key)
+        {
+            if (length <= 0 || input == null || !Vector128.IsHardwareAccelerated)
+                return 0;
+            var tail = new ReadOnlySpan<byte>(input, length);
+            return key != 0 ? CoreJsonReader.ShortDocumentKey(tail) : CoreJsonReader.ShortDocumentString(tail);
+        }
+
+        /// <summary>Validates and decodes a mixed UTF-8 JSON literal in one pass.</summary>
+        /// <param name="input">Bytes after the opening quote.</param>
+        /// <param name="length">Available bytes.</param>
+        /// <param name="output">Private UTF-16 scratch.</param>
+        /// <param name="capacity">Capacity in code units.</param>
+        /// <param name="written">Decoded units.</param>
+        /// <returns>Bytes through the closing quote or zero on decline.</returns>
+        [BurstCompile(CompileSynchronously = true)]
+        [MonoPInvokeCallback(typeof(BurstBackend.JsonMixedUtf8Function))]
+        public static int JsonMixedUtf8(byte* input, int length, ushort* output, int capacity, int* written)
+        {
+            if (!AdvSimd.Arm64.IsSupported || !BitConverter.IsLittleEndian || length < 16 || capacity < 16 ||
+                capacity > int.MaxValue / 3 || input == null || output == null || written == null ||
+                !Vector128.GreaterThanAny(Vector128.LoadUnsafe(ref *input), Vector128.Create((byte)0xdf)))
+                return 0;
+            int chars = CoreJsonReader.DecodeMixedLiteral(new ReadOnlySpan<byte>(input, length),
+                new Span<char>(output, capacity), out int taken);
+            if (chars < 0)
+                return 0;
+            *written = chars;
+            return taken;
+        }
+
         /// <summary>Builds Core's same shuffle plan and returns only its complete vector prefix for the existing Core byte-run tail.</summary>
         /// <param name="input">Input.</param>
         /// <param name="output">Output.</param>
@@ -297,6 +574,13 @@ namespace LuminPack.Burst
         {
             var text = new ReadOnlySpan<char>(source, length);
             var output = new Span<byte>(destination, capacity);
+            if (flags == 2 && length >= 8 && length <= capacity / 3 && Disjoint(source, length, destination, capacity) &&
+                CoreStringSerializer.EncodeUtf8Record(text, output, out int recordBytes) == System.Buffers.OperationStatus.Done)
+            {
+                *consumed = length;
+                *written = recordBytes;
+                return (int)System.Buffers.OperationStatus.Done;
+            }
             int bytes = 0;
             int prefix = Disjoint(source, length, destination, capacity) ? CoreUtf8Runs.EncodePrefix(text, output, out bytes) : 0;
             var status = CoreStringSerializer.SerializeAsUtf8(text.Slice(prefix), output.Slice(bytes),
@@ -344,10 +628,9 @@ namespace LuminPack.Burst
         {
             var bytes = new ReadOnlySpan<byte>(source, length);
             var text = new ReadOnlySpan<char>(candidate, characters);
-            int matched = CoreUtf8Runs.MatchPrefix(bytes, text);
-            if (matched < 0 || (matched > 0 && matched == characters))
-                return matched == characters ? 1 : 0;
-            return CoreStringSerializer.MatchesUtf8(bytes.Slice(2 * matched), text.Slice(matched)) ? 1 : 0;
+            if (characters == length && (uint)length <= 16)
+                return CoreStringSerializer.MatchesAsciiRecord(ref *source, text) ? 1 : 0;
+            return CoreStringSerializer.MatchesUtf8Record(bytes, text) ? 1 : 0;
         }
 
         /// <summary>Excludes overlapping codec windows before using a prefix kernel.</summary>
@@ -384,8 +667,13 @@ namespace LuminPack.Burst
         /// <param name="length">Characters.</param>
         [BurstCompile(CompileSynchronously = true)]
         [MonoPInvokeCallback(typeof(BurstBackend.WidenLatin1Function))]
-        public static void WidenLatin1(byte* source, ushort* destination, int length) =>
-            CoreLatin1Records.WidenLatin1(ref *source, ref *destination, length);
+        public static void WidenLatin1(byte* source, ushort* destination, int length)
+        {
+            if (UseMediumLatin1(length))
+                CoreLatin1Records.Latin1Medium(ref *source, ref *destination, length, false);
+            else
+                CoreLatin1Records.WidenLatin1(ref *source, ref *destination, length);
+        }
 
         /// <summary>Runs Core's same-length compact-record reuse comparison.</summary>
         /// <param name="source">Payload.</param>
@@ -394,8 +682,18 @@ namespace LuminPack.Burst
         /// <returns>One on equality.</returns>
         [BurstCompile(CompileSynchronously = true)]
         [MonoPInvokeCallback(typeof(BurstBackend.Latin1EqualFunction))]
-        public static int Latin1Equal(byte* source, ushort* candidate, int length) =>
-            CoreLatin1Records.MatchesLatin1(ref *source, new ReadOnlySpan<char>((char*)candidate, length)) ? 1 : 0;
+        public static int Latin1Equal(byte* source, ushort* candidate, int length)
+        {
+            if (UseMediumLatin1(length))
+                return CoreLatin1Records.Latin1Medium(ref *source, ref *candidate, length, true) ? 1 : 0;
+            return CoreLatin1Records.MatchesLatin1(ref *source, new ReadOnlySpan<char>((char*)candidate, length)) ? 1 : 0;
+        }
+
+        /// <summary>Checks the overlapping first and last block widths for compact strings.</summary>
+        /// <param name="length">Number of Latin-1 code units.</param><returns>Whether both windows fit.</returns>
+        private static bool UseMediumLatin1(int length) =>
+            KernelMemory.Is64Bit && Vector128.IsHardwareAccelerated && (uint)(length - 17) <= 47 &&
+            (length <= 32 || Vector256.IsHardwareAccelerated);
 
         #endregion
 
@@ -427,10 +725,17 @@ namespace LuminPack.Burst
         /// <returns>The complete literal prefix length, or minus one for an invalid window.</returns>
         [BurstCompile(CompileSynchronously = true)]
         [MonoPInvokeCallback(typeof(BurstBackend.JsonLiteral8Function))]
-        public static int JsonLiteralUtf8(byte* input, int length) =>
-            length < 0 || (input == null && length != 0)
-                ? -1
-                : CoreJsonString.LiteralLength<byte>(new ReadOnlySpan<byte>(input, length), 34, 92, 32);
+        public static int JsonLiteralUtf8(byte* input, int length)
+        {
+            if (length < 0 || (input == null && length != 0))
+                return -1;
+            if (Vector128.IsHardwareAccelerated && length >= 16)
+            {
+                int stop = CoreJsonReader.FindUtf8StringSpecial(new ReadOnlySpan<byte>(input, length), out _);
+                return stop < 0 ? length : stop;
+            }
+            return CoreJsonString.LiteralLength<byte>(new ReadOnlySpan<byte>(input, length), 34, 92, 32);
+        }
 
         /// <summary>Returns the length of the literal UTF-16 prefix before an escape, control or quote.</summary>
         /// <param name="input">Read-only input.</param>
@@ -438,10 +743,27 @@ namespace LuminPack.Burst
         /// <returns>The complete literal prefix length, or minus one for an invalid window.</returns>
         [BurstCompile(CompileSynchronously = true)]
         [MonoPInvokeCallback(typeof(BurstBackend.JsonLiteral16Function))]
-        public static int JsonLiteralUtf16(ushort* input, int length) =>
-            length < 0 || (input == null && length != 0)
-                ? -1
-                : CoreJsonString.LiteralLength<ushort>(new ReadOnlySpan<ushort>(input, length), 34, 92, 32);
+        public static int JsonLiteralUtf16(ushort* input, int length)
+        {
+            if (length < 0 || (input == null && length != 0))
+                return -1;
+            if (Vector128.IsHardwareAccelerated && length >= 8)
+            {
+                if (length >= 16)
+                {
+                    int prefix = CoreJsonReader.DocumentLiteralPrefix(new ReadOnlySpan<char>(input, length));
+                    if (prefix == length || KernelMemory.ReadUnaligned<ushort>(input + prefix) == 34)
+                        return prefix;
+                    int stop = CoreJsonString.IndexOfSpecialInRun(new ReadOnlySpan<char>(input + prefix, length - prefix));
+                    return stop < 0 ? length : prefix + stop;
+                }
+                int quote = CoreJsonReader.FindPlainUtf16Quote(new ReadOnlySpan<char>(input, length));
+                if (quote >= 0)
+                    return quote;
+            }
+            int special = CoreJsonString.IndexOfSpecial(new ReadOnlySpan<char>(input, length));
+            return special < 0 ? length : special;
+        }
 
         /// <summary>Runs the Core DOM scanner over a complete remaining string window.</summary>
         /// <param name="input">Source bytes.</param>
@@ -545,7 +867,8 @@ namespace LuminPack.Burst
                 if (!CoreJsonReader.TryReadSixteenDigits(ref *input, length / 16, out magnitude))
                     return 0;
             }
-            else if (length != 17 || (uint)point >= 16 || input[point] != '.' ||
+            else if (length != 17 || (uint)point >= 16 ||
+                (AdvSimd.Arm64.IsSupported ? CoreJsonReader.FirstDecimalPointArm64(ref *input) != point : input[point] != '.') ||
                 !CoreJsonReader.TryReadDecimalBlock(ref *input, point, out magnitude))
                 return 0;
             KernelMemory.WriteUnaligned(result, magnitude);

@@ -87,7 +87,7 @@ internal sealed class LuminGroupedLayout
     /// <summary>Builds the ARM64 byte-table indices.</summary>
     /// <param name="map">The source byte offset or padding marker for every output lane.</param>
     /// <returns>The table indices with padding lanes outside the table.</returns>
-    private static Vector128<byte> Table128(int[] map)
+    private static Vector128<byte> Table128(ReadOnlySpan<int> map)
     {
         Span<byte> indices = stackalloc byte[16];
         for (int lane = 0; lane < indices.Length; lane++)
@@ -101,7 +101,7 @@ internal sealed class LuminGroupedLayout
     /// <summary>Fills the AVX2 byte banks, dword indices and selection masks from the same mapping.</summary>
     /// <param name="vector">The output vector index.</param>
     /// <param name="map">The source byte offset or padding marker for every output lane.</param>
-    private void Build256(int vector, int[] map)
+    private void Build256(int vector, ReadOnlySpan<int> map)
     {
         Span<byte> masks = stackalloc byte[4 * 32];
         Span<byte> select = stackalloc byte[32];
@@ -133,7 +133,7 @@ internal sealed class LuminGroupedLayout
     /// <summary>Fills the AVX-512 byte indices, dword indices and validity mask from the same mapping.</summary>
     /// <param name="vector">The output vector index.</param>
     /// <param name="map">The source byte offset or padding marker for every output lane.</param>
-    private void Build512(int vector, int[] map)
+    private void Build512(int vector, ReadOnlySpan<int> map)
     {
         Span<byte> indices = stackalloc byte[64];
         Span<byte> valid = stackalloc byte[64];

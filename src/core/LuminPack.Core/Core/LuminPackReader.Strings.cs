@@ -412,6 +412,14 @@ namespace LuminPack.Core
         {
             if (!LuminPackMarshal.MemoryCompare(payload, MemoryMarshal.AsBytes(current.AsSpan())))
                 return false;
+#if NETSTANDARD2_1
+            if (current.Length >= 16)
+            {
+                int valid = LuminPackBurst.CheckToken(current);
+                if (valid >= 0)
+                    return valid != 0;
+            }
+#endif
             for (int i = 0; i < current.Length; i++)
             {
                 if (!char.IsSurrogate(current[i]))
@@ -457,9 +465,9 @@ namespace LuminPack.Core
             int index = 0;
             for (; index <= suffix.Length - Vector256<ushort>.Count; index += Vector256<ushort>.Count)
             {
-                var tags = Avx2.And(Vector256.LoadUnsafe(ref units, (nuint)index), mask);
-                uint high = (uint)Avx2.MoveMask(Avx2.CompareEqual(tags, highTag).AsByte());
-                uint low = (uint)Avx2.MoveMask(Avx2.CompareEqual(tags, lowTag).AsByte());
+                var tags = Vector256.LoadUnsafe(ref units, (nuint)index) & mask;
+                uint high = Vector256.Equals(tags, highTag).AsByte().ExtractMostSignificantBits();
+                uint low = Vector256.Equals(tags, lowTag).AsByte().ExtractMostSignificantBits();
                 // Each UTF-16 lane supplies two mask bits. A high half requires the following lane to be low.
                 if (((high << 2) | pendingLow) != low)
                     return false;

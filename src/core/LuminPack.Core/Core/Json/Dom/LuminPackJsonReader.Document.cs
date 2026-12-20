@@ -604,14 +604,13 @@ public ref partial struct LuminPackJsonReader
             LuminPackMarshal.CopyBlockUnaligned(ref output, ref input, (uint)count);
     }
 
-    /// <summary>Scans UTF-16 text and rejects malformed literal and escaped surrogate pairs.</summary>
-    /// <param name="tail">The source after the opening quote.</param>
-    /// <returns>The length including both quotes, negated for an escaped token.</returns>
+#if NET8_0_OR_GREATER
+    /// <summary>Checks up to two full UTF-16 windows for unescaped, non-surrogate literal units.</summary>
+    /// <param name="tail">Remaining code units.</param><returns>The verified literal prefix.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int DocumentStringSize(ReadOnlySpan<char> tail)
+    private static int DocumentLiteralPrefix(ReadOnlySpan<char> tail)
     {
         ref char first = ref MemoryMarshal.GetReference(tail);
-#if NET8_0_OR_GREATER
         // The first two windows cover common names. Only a quote preceded
         // exclusively by validated literal units can terminate this fast path.
         int scanned = 0;
@@ -631,15 +630,31 @@ public ref partial struct LuminPackJsonReader
                 if (position < Vector128<ushort>.Count)
                 {
                     scanned += position;
-                    char unit = Unsafe.Add(ref first, scanned);
-                    if (unit == '"')
-                        return scanned + 2;
-                    if (unit == '\\')
-                        return EscapedDocumentStringSize(tail, scanned);
                     break;
                 }
                 scanned += Vector128<ushort>.Count;
             }
+        }
+        return scanned;
+    }
+#endif
+
+    /// <summary>Scans UTF-16 text and rejects malformed literal and escaped surrogate pairs.</summary>
+    /// <param name="tail">The source after the opening quote.</param>
+    /// <returns>The length including both quotes, negated for an escaped token.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int DocumentStringSize(ReadOnlySpan<char> tail)
+    {
+        ref char first = ref MemoryMarshal.GetReference(tail);
+#if NET8_0_OR_GREATER
+        int scanned = DocumentLiteralPrefix(tail);
+        if (scanned < tail.Length)
+        {
+            char unit = Unsafe.Add(ref first, scanned);
+            if (unit == '"')
+                return scanned + 2;
+            if (unit == '\\')
+                return EscapedDocumentStringSize(tail, scanned);
         }
 #else
         const int scanned = 0;

@@ -15,7 +15,7 @@ namespace LuminPack.Core;
 public static unsafe partial class LuminPackBurst
 {
     /// <summary>The supported native kernel table ABI.</summary>
-    public const uint AbiVersion = 10;
+    public const uint AbiVersion = 11;
 
     /// <summary>A copied table of optional Cdecl kernels; a null field leaves that operation on its existing path.</summary>
     /// <remarks>Pointers receive pinned, complete caller-owned ranges and must never retain them or throw across the ABI.</remarks>
@@ -109,6 +109,34 @@ public static unsafe partial class LuminPackBurst
         public delegate* unmanaged[Cdecl]<byte*, byte*, int, int, int, int, int, int, int, int> PaddedPairs;
         /// <summary>Interleaves equal-width fields or splits a wire prefix into exclusive key and value arrays.</summary>
         public delegate* unmanaged[Cdecl]<byte*, byte*, byte*, int, int, int, int> InterleavedPairs;
+        /// <summary>Copies a disjoint reused storage window or a collection payload.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, byte*, uint, int, int> CopyPayload;
+        /// <summary>Writes a compact or raw UTF-16 payload into a reserved window.</summary>
+        public delegate* unmanaged[Cdecl]<ushort*, int, byte*, int> Utf16Record;
+        /// <summary>Compares masked UTF-8 document bytes with a verified pattern.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, byte*, byte*, int, int> MaskedEqual;
+        /// <summary>Rebases the offsets of complete disjoint document rows.</summary>
+        public delegate* unmanaged[Cdecl]<int*, int*, int, int, int> CopyRows;
+        /// <summary>Checks a raw UTF-16 payload against a reusable string.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, ushort*, int, int> Utf16Equal;
+        /// <summary>Scans complete JSON escape blocks starting at a backslash.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, int, int, int*, int> JsonEscaped;
+        /// <summary>Converts complete grouped layout blocks with verified field offsets.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, byte*, int, int, int, int*, int*, int, int> GroupedLayout;
+        /// <summary>Applies a cached portable layout plan to a disjoint prefix.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, byte*, int, void*, int, int> PortableLayout;
+        /// <summary>Encodes a bounded JSON string body into private output.</summary>
+        public delegate* unmanaged[Cdecl]<ushort*, int, byte*, int, int> JsonWriteUtf8;
+        /// <summary>Decodes a bounded UTF-8 escape prefix into private scratch.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, int, byte*, int*, int> JsonUnescape;
+        /// <summary>Checks paired surrogates in a complete UTF-16 token.</summary>
+        public delegate* unmanaged[Cdecl]<ushort*, int, int> Utf16Token;
+        /// <summary>Writes one short record or two short compact records.</summary>
+        public delegate* unmanaged[Cdecl]<ushort*, int, ushort*, int, byte*, uint, int> Utf16Run;
+        /// <summary>Scans a short UTF-8 DOM key or value without consuming its opening quote.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, int, int, int> JsonShortString;
+        /// <summary>Validates and decodes a mixed UTF-8 JSON literal in one pass.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, int, ushort*, int, int*, int> JsonMixedUtf8;
 
     }
 
@@ -176,6 +204,23 @@ public static unsafe partial class LuminPackBurst
         {
             kernels.PaddedPairs = null;
             kernels.InterleavedPairs = null;
+        }
+        if (kernels.Version < 11)
+        {
+            kernels.CopyPayload = null;
+            kernels.Utf16Record = null;
+            kernels.MaskedEqual = null;
+            kernels.CopyRows = null;
+            kernels.Utf16Equal = null;
+            kernels.JsonEscaped = null;
+            kernels.GroupedLayout = null;
+            kernels.PortableLayout = null;
+            kernels.JsonWriteUtf8 = null;
+            kernels.JsonUnescape = null;
+            kernels.Utf16Token = null;
+            kernels.Utf16Run = null;
+            kernels.JsonShortString = null;
+            kernels.JsonMixedUtf8 = null;
         }
         Volatile.Write(ref _registration, new Registration(kernels));
     }
@@ -314,7 +359,8 @@ public static unsafe partial class LuminPackBurst
             return false;
         if (registration.Table.LayoutPlanned != null)
             return LuminKernelPolicy.UseNativeLayout(count);
-        return registration.Table.Layout != null;
+        return registration.Table.Layout != null || LuminKernelPolicy.UseNativeLayout(count) &&
+            (registration.Table.GroupedLayout != null || registration.Table.PortableLayout != null);
     }
 
     /// <summary>Attempts the optional complete non-overlapping raw copy.</summary>

@@ -27,6 +27,21 @@ public static unsafe class BurstNativeBatch
                 BurstCompiler.CompileFunctionPointer<BurstBackend.JsonLiteral8Function>(BurstKernels.JsonLiteralUtf8).Invoke,
                 BurstCompiler.CompileFunctionPointer<BurstBackend.JsonLiteral16Function>(BurstKernels.JsonLiteralUtf16).Invoke);
             LuminPack.Burst.Tests.SimdKernelContract.VerifyHash();
+            LuminPack.Burst.Tests.WindowKernelContract.Verify(
+                BurstCompiler.CompileFunctionPointer<BurstBackend.Utf16RunFunction>(BurstKernels.Utf16Run).Invoke,
+                BurstCompiler.CompileFunctionPointer<BurstBackend.Utf16TokenFunction>(BurstKernels.Utf16Token).Invoke,
+                BurstCompiler.CompileFunctionPointer<BurstBackend.JsonShortStringFunction>(BurstKernels.JsonShortString).Invoke,
+                BurstCompiler.CompileFunctionPointer<BurstBackend.JsonMixedUtf8Function>(BurstKernels.JsonMixedUtf8).Invoke,
+                BurstCompiler.CompileFunctionPointer<BurstBackend.CopyPayloadFunction>(BurstKernels.CopyPayload).Invoke,
+                BurstCompiler.CompileFunctionPointer<BurstBackend.Utf16RecordFunction>(BurstKernels.Utf16Record).Invoke,
+                BurstCompiler.CompileFunctionPointer<BurstBackend.Utf16EqualFunction>(BurstKernels.Utf16Equal).Invoke,
+                BurstCompiler.CompileFunctionPointer<BurstBackend.MaskedEqualFunction>(BurstKernels.MaskedEqual).Invoke,
+                BurstCompiler.CompileFunctionPointer<BurstBackend.CopyRowsFunction>(BurstKernels.CopyRows).Invoke,
+                BurstCompiler.CompileFunctionPointer<BurstBackend.JsonEscapedFunction>(BurstKernels.JsonEscaped).Invoke,
+                BurstCompiler.CompileFunctionPointer<BurstBackend.JsonWriteUtf8Function>(BurstKernels.JsonWriteUtf8).Invoke,
+                BurstCompiler.CompileFunctionPointer<BurstBackend.JsonUnescapeFunction>(BurstKernels.JsonUnescape).Invoke,
+                BurstCompiler.CompileFunctionPointer<BurstBackend.GroupedLayoutFunction>(BurstKernels.GroupedLayout).Invoke,
+                BurstCompiler.CompileFunctionPointer<BurstBackend.PortableLayoutFunction>(BurstKernels.PortableLayout).Invoke);
             LuminPack.Burst.Tests.InterleavedPairKernelContract.Verify(
                 BurstCompiler.CompileFunctionPointer<BurstBackend.InterleavedPairsFunction>(BurstKernels.InterleavedPairs).Invoke);
             LuminPack.Burst.Tests.PaddedPairKernelContract.Verify(

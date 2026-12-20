@@ -76,6 +76,34 @@ namespace LuminPack.Burst
 
         private static readonly BooleanFunction BooleanRoot = BurstKernels.CopyBooleans;
 
+        private static readonly CopyPayloadFunction CopyPayloadRoot = BurstKernels.CopyPayload;
+
+        private static readonly Utf16RecordFunction Utf16RecordRoot = BurstKernels.Utf16Record;
+
+        private static readonly MaskedEqualFunction MaskedEqualRoot = BurstKernels.MaskedEqual;
+
+        private static readonly CopyRowsFunction CopyRowsRoot = BurstKernels.CopyRows;
+
+        private static readonly Utf16EqualFunction Utf16EqualRoot = BurstKernels.Utf16Equal;
+
+        private static readonly JsonEscapedFunction JsonEscapedRoot = BurstKernels.JsonEscaped;
+
+        private static readonly GroupedLayoutFunction GroupedLayoutRoot = BurstKernels.GroupedLayout;
+
+        private static readonly PortableLayoutFunction PortableLayoutRoot = BurstKernels.PortableLayout;
+
+        private static readonly JsonWriteUtf8Function JsonWriteUtf8Root = BurstKernels.JsonWriteUtf8;
+
+        private static readonly JsonUnescapeFunction JsonUnescapeRoot = BurstKernels.JsonUnescape;
+
+        private static readonly Utf16TokenFunction Utf16TokenRoot = BurstKernels.Utf16Token;
+
+        private static readonly Utf16RunFunction Utf16RunRoot = BurstKernels.Utf16Run;
+
+        private static readonly JsonShortStringFunction JsonShortStringRoot = BurstKernels.JsonShortString;
+
+        private static readonly JsonMixedUtf8Function JsonMixedUtf8Root = BurstKernels.JsonMixedUtf8;
+
         private static readonly InterleavedPairsFunction InterleavedPairsRoot = BurstKernels.InterleavedPairs;
 
         private static readonly PaddedPairsFunction PaddedPairsRoot = BurstKernels.PaddedPairs;
@@ -355,6 +383,135 @@ namespace LuminPack.Burst
         public delegate int PaddedPairsFunction(byte* input, byte* output, int count, int stride,
             int keyOffset, int keyWidth, int valueOffset, int valueWidth, int expand);
 
+        /// <summary>Copies a disjoint reused storage window or a collection payload.</summary>
+        /// <param name="destination">Complete writable range.</param>
+        /// <param name="source">Complete readable range.</param>
+        /// <param name="count">Bytes.</param>
+        /// <param name="collection">One for collection storage, zero otherwise.</param>
+        /// <returns>One on completion or zero without writes.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int CopyPayloadFunction(byte* destination, byte* source, uint count, int collection);
+
+        /// <summary>Writes a compact or raw UTF-16 payload into a reserved window.</summary>
+        /// <param name="input">Complete input.</param>
+        /// <param name="length">Number of characters.</param>
+        /// <param name="output">Room for two bytes per character.</param>
+        /// <returns>Positive record header, or zero without writes.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int Utf16RecordFunction(ushort* input, int length, byte* output);
+
+        /// <summary>Compares masked UTF-8 document bytes with a verified pattern.</summary>
+        /// <param name="input">Readable document bytes.</param>
+        /// <param name="expected">Expected bytes.</param>
+        /// <param name="mask">Bytes to select.</param>
+        /// <param name="length">Byte length of all three windows.</param>
+        /// <returns>One for a match, zero for a mismatch.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int MaskedEqualFunction(byte* input, byte* expected, byte* mask, int length);
+
+        /// <summary>Rebases the offsets of complete disjoint document rows.</summary>
+        /// <param name="input">Source rows.</param>
+        /// <param name="output">Output rows.</param>
+        /// <param name="count">Number of 16-byte rows.</param>
+        /// <param name="delta">Change in byte offset.</param>
+        /// <returns>Number of complete rows copied.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int CopyRowsFunction(int* input, int* output, int count, int delta);
+
+        /// <summary>Checks a raw UTF-16 payload against a reusable string.</summary>
+        /// <param name="input">Raw UTF-16 bytes.</param>
+        /// <param name="candidate">Candidate code units.</param>
+        /// <param name="length">Common character count.</param>
+        /// <returns>One for equal, zero for unequal.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int Utf16EqualFunction(byte* input, ushort* candidate, int length);
+
+        /// <summary>Scans complete JSON escape blocks starting at a backslash.</summary>
+        /// <param name="input">Readable bytes.</param>
+        /// <param name="length">Bytes available.</param>
+        /// <param name="step">One for UTF-8 or two for UTF-16.</param>
+        /// <param name="probe">Receives the next scan distance in units.</param>
+        /// <returns>Completed bytes or zero on decline.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int JsonEscapedFunction(byte* input, int length, int step, int* probe);
+
+        /// <summary>Converts complete grouped layout blocks with verified field offsets.</summary>
+        /// <param name="input">Source bytes.</param>
+        /// <param name="output">Disjoint output.</param>
+        /// <param name="count">Elements.</param>
+        /// <param name="sourceStride">Bytes per source element.</param>
+        /// <param name="destinationStride">Bytes per output element.</param>
+        /// <param name="sourceOffsets">Source positions.</param>
+        /// <param name="destinationOffsets">Output positions.</param>
+        /// <param name="offsetCount">Number of mapped bytes.</param>
+        /// <returns>Number of complete elements, zero on decline.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int GroupedLayoutFunction(byte* input, byte* output, int count, int sourceStride, int destinationStride, int* sourceOffsets, int* destinationOffsets, int offsetCount);
+
+        /// <summary>Applies a cached portable layout plan to a disjoint prefix.</summary>
+        /// <param name="input">Source bytes.</param>
+        /// <param name="output">Destination bytes.</param>
+        /// <param name="count">Complete elements.</param>
+        /// <param name="descriptor">Validated portable layout descriptor.</param>
+        /// <param name="unpack">One expands, zero packs.</param>
+        /// <returns>Number of complete elements.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int PortableLayoutFunction(byte* input, byte* output, int count, void* descriptor, int unpack);
+
+        /// <summary>Encodes a bounded JSON string body into private output.</summary>
+        /// <param name="input">UTF-16 characters.</param>
+        /// <param name="length">Character count.</param>
+        /// <param name="output">Disjoint private output.</param>
+        /// <param name="capacity">Available bytes.</param>
+        /// <returns>Committed bytes or zero for a retry from the original position.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int JsonWriteUtf8Function(ushort* input, int length, byte* output, int capacity);
+
+        /// <summary>Decodes a bounded UTF-8 escape prefix into private scratch.</summary>
+        /// <param name="input">Escaped body without quotes.</param>
+        /// <param name="length">Available bytes.</param>
+        /// <param name="output">Disjoint scratch of at least length bytes.</param>
+        /// <param name="written">Receives the exact output length.</param>
+        /// <returns>Consumed bytes or zero for a validated managed retry.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int JsonUnescapeFunction(byte* input, int length, byte* output, int* written);
+
+        /// <summary>Checks paired surrogates in a complete UTF-16 token.</summary>
+        /// <param name="input">UTF-16 units.</param>
+        /// <param name="length">Code unit count.</param>
+        /// <returns>One for valid, zero for invalid or minus one on decline.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int Utf16TokenFunction(ushort* input, int length);
+
+        /// <summary>Writes one short record or two short compact records.</summary>
+        /// <param name="first">First string.</param>
+        /// <param name="length">First character count.</param>
+        /// <param name="second">Optional second string.</param>
+        /// <param name="other">Second character count, or zero.</param>
+        /// <param name="output">Private record space.</param>
+        /// <param name="room">Writable bytes.</param>
+        /// <returns>Completed bytes or zero without writes.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int Utf16RunFunction(ushort* first, int length, ushort* second, int other, byte* output, uint room);
+
+        /// <summary>Scans a short UTF-8 DOM key or value without consuming its opening quote.</summary>
+        /// <param name="input">Bytes after the opening quote.</param>
+        /// <param name="length">Available bytes.</param>
+        /// <param name="key">One for a key, zero for a value.</param>
+        /// <returns>Complete quoted width, complemented escape offset, or zero to retry.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int JsonShortStringFunction(byte* input, int length, int key);
+
+        /// <summary>Validates and decodes a mixed UTF-8 JSON literal in one pass.</summary>
+        /// <param name="input">Bytes after the opening quote.</param>
+        /// <param name="length">Available bytes.</param>
+        /// <param name="output">Private UTF-16 scratch.</param>
+        /// <param name="capacity">Capacity in code units.</param>
+        /// <param name="written">Decoded units.</param>
+        /// <returns>Bytes through the closing quote or zero on decline.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int JsonMixedUtf8Function(byte* input, int length, ushort* output, int capacity, int* written);
+
         /// <summary>Converts an eligible complete layout prefix.</summary>
         /// <param name="input">Source elements.</param>
         /// <param name="output">Destination elements.</param>
@@ -438,6 +595,48 @@ namespace LuminPack.Burst
                     var interleaved = BurstCompiler.CompileFunctionPointer<InterleavedPairsFunction>(InterleavedPairsRoot);
                     table.InterleavedPairs = (delegate* unmanaged[Cdecl]<byte*, byte*, byte*, int, int, int, int>)(void*)interleaved.Value;
                     any |= interleaved.IsCreated;
+                    var copyPayload = BurstCompiler.CompileFunctionPointer<CopyPayloadFunction>(CopyPayloadRoot);
+                    table.CopyPayload = (delegate* unmanaged[Cdecl]<byte*, byte*, uint, int, int>)(void*)copyPayload.Value;
+                    any |= copyPayload.IsCreated;
+                    var utf16Record = BurstCompiler.CompileFunctionPointer<Utf16RecordFunction>(Utf16RecordRoot);
+                    table.Utf16Record = (delegate* unmanaged[Cdecl]<ushort*, int, byte*, int>)(void*)utf16Record.Value;
+                    any |= utf16Record.IsCreated;
+                    var maskedEqual = BurstCompiler.CompileFunctionPointer<MaskedEqualFunction>(MaskedEqualRoot);
+                    table.MaskedEqual = (delegate* unmanaged[Cdecl]<byte*, byte*, byte*, int, int>)(void*)maskedEqual.Value;
+                    any |= maskedEqual.IsCreated;
+                    var copyRows = BurstCompiler.CompileFunctionPointer<CopyRowsFunction>(CopyRowsRoot);
+                    table.CopyRows = (delegate* unmanaged[Cdecl]<int*, int*, int, int, int>)(void*)copyRows.Value;
+                    any |= copyRows.IsCreated;
+                    var utf16Equal = BurstCompiler.CompileFunctionPointer<Utf16EqualFunction>(Utf16EqualRoot);
+                    table.Utf16Equal = (delegate* unmanaged[Cdecl]<byte*, ushort*, int, int>)(void*)utf16Equal.Value;
+                    any |= utf16Equal.IsCreated;
+                    var jsonEscaped = BurstCompiler.CompileFunctionPointer<JsonEscapedFunction>(JsonEscapedRoot);
+                    table.JsonEscaped = (delegate* unmanaged[Cdecl]<byte*, int, int, int*, int>)(void*)jsonEscaped.Value;
+                    any |= jsonEscaped.IsCreated;
+                    var groupedLayout = BurstCompiler.CompileFunctionPointer<GroupedLayoutFunction>(GroupedLayoutRoot);
+                    table.GroupedLayout = (delegate* unmanaged[Cdecl]<byte*, byte*, int, int, int, int*, int*, int, int>)(void*)groupedLayout.Value;
+                    any |= groupedLayout.IsCreated;
+                    var portableLayout = BurstCompiler.CompileFunctionPointer<PortableLayoutFunction>(PortableLayoutRoot);
+                    table.PortableLayout = (delegate* unmanaged[Cdecl]<byte*, byte*, int, void*, int, int>)(void*)portableLayout.Value;
+                    any |= portableLayout.IsCreated;
+                    var jsonWriteUtf8 = BurstCompiler.CompileFunctionPointer<JsonWriteUtf8Function>(JsonWriteUtf8Root);
+                    table.JsonWriteUtf8 = (delegate* unmanaged[Cdecl]<ushort*, int, byte*, int, int>)(void*)jsonWriteUtf8.Value;
+                    any |= jsonWriteUtf8.IsCreated;
+                    var jsonUnescape = BurstCompiler.CompileFunctionPointer<JsonUnescapeFunction>(JsonUnescapeRoot);
+                    table.JsonUnescape = (delegate* unmanaged[Cdecl]<byte*, int, byte*, int*, int>)(void*)jsonUnescape.Value;
+                    any |= jsonUnescape.IsCreated;
+                    var utf16Token = BurstCompiler.CompileFunctionPointer<Utf16TokenFunction>(Utf16TokenRoot);
+                    table.Utf16Token = (delegate* unmanaged[Cdecl]<ushort*, int, int>)(void*)utf16Token.Value;
+                    any |= utf16Token.IsCreated;
+                    var utf16Run = BurstCompiler.CompileFunctionPointer<Utf16RunFunction>(Utf16RunRoot);
+                    table.Utf16Run = (delegate* unmanaged[Cdecl]<ushort*, int, ushort*, int, byte*, uint, int>)(void*)utf16Run.Value;
+                    any |= utf16Run.IsCreated;
+                    var jsonShortString = BurstCompiler.CompileFunctionPointer<JsonShortStringFunction>(JsonShortStringRoot);
+                    table.JsonShortString = (delegate* unmanaged[Cdecl]<byte*, int, int, int>)(void*)jsonShortString.Value;
+                    any |= jsonShortString.IsCreated;
+                    var jsonMixedUtf8 = BurstCompiler.CompileFunctionPointer<JsonMixedUtf8Function>(JsonMixedUtf8Root);
+                    table.JsonMixedUtf8 = (delegate* unmanaged[Cdecl]<byte*, int, ushort*, int, int*, int>)(void*)jsonMixedUtf8.Value;
+                    any |= jsonMixedUtf8.IsCreated;
                     if (!any)
                         return false;
                     _table = table;

@@ -24,7 +24,8 @@ internal static class CoreProjection
         string file = "Utility/Text/StringSerializer.cs";
         var modern = Read(coreRoot, file, Modern);
         var portable = Read(coreRoot, file, Portable);
-        string[] methods = ["PreferCustomSimd", "IsUniformUtf8Run", "SerializeAsUtf8", "TryEncodeTinyAscii", "SerializeAsciiRun", "NarrowValidatedLatin1", "TryWidenAscii", "SerializeAsUtf8Slow", "DeserializeFromUtf8", "TranscodeToUtf8", "EncodeAsciiRun", "TranscodeToUtf8Scalar", "TranscodeToUtf16", "IsBmp3", "IsUtf8ContinuationByte", "GetInvalidUtf8SequenceLength", "TryEncodeVectorRun", "MatchesUtf8", "MatchesShortUtf8", "MatchesUtf8Chunks"];
+        string[] methods = ["PreferCustomSimd", "IsUniformUtf8Run", "SerializeAsUtf8", "TryEncodeTinyAscii", "SerializeAsciiRun", "NarrowValidatedLatin1", "TryWidenAscii", "SerializeAsUtf8Slow", "DeserializeFromUtf8", "TranscodeToUtf8", "EncodeAsciiRun", "TranscodeToUtf8Scalar", "TranscodeToUtf16", "IsBmp3", "IsUtf8ContinuationByte", "GetInvalidUtf8SequenceLength", "TryEncodeVectorRun", "MatchesUtf8", "MatchesShortUtf8", "MatchesUtf8Chunks",
+            "SerializeUtf16", "CopyShortUtf16", "MatchesAsciiRecord", "MatchesUtf16Record", "MatchesShortUtf16", "MatchesUtf16Payload"];
         var output = new StringBuilder(Header);
         output.AppendLine("    internal static unsafe class CoreStringSerializer\n    {");
         AppendOrigin(output, coreRoot, file);
@@ -35,6 +36,15 @@ internal static class CoreProjection
         }
         foreach (var field in modern.DescendantNodes().OfType<FieldDeclarationSyntax>().Where(f => f.Declaration.Variables.Any(v => v.Identifier.ValueText == "Skip" || v.Identifier.ValueText.StartsWith("Bmp", StringComparison.Ordinal))))
             output.AppendLine(Rewrite(field));
+        const string records = "Utility/Text/StringSerializer.BinaryUtf8.cs";
+        AppendOrigin(output, coreRoot, records);
+        var binary = Read(coreRoot, records, Modern);
+        output.AppendLine(Rewrite(binary.DescendantNodes().OfType<PropertyDeclarationSyntax>().Single(p => p.Identifier.ValueText == "UseUtf8Runs")));
+        foreach (var method in binary.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Where(m => m.Identifier.ValueText is "EncodeUtf8Record" or "MatchesUtf8Record" or "MatchesNarrowRecord" or
+                "MatchesWideRecord" or "IsWideUtf8Record" or "ShouldEncodeRun" or "HasDensePrefix" or "CopyAsciiArm64" or
+                "WriteUtf8Run" or "CompareUtf8Run"))
+            AppendMethod(output, method);
         const string wideText = "Utility/Text/StringSerializer.Vector512.cs";
         AppendOrigin(output, coreRoot, wideText);
         AppendMethod(output, Read(coreRoot, wideText, Modern).DescendantNodes().OfType<MethodDeclarationSyntax>().Single());
@@ -80,9 +90,6 @@ internal static class CoreProjection
             AppendMethod(output, method);
         AppendVerbatim(output, coreRoot, "Core/Json/LuminPackJsonReader.Capacity.cs", "GetQuotePrefix");
         output.AppendLine("}");
-        output.AppendLine("internal static unsafe class CoreJsonString\n{");
-        AppendVerbatim(output, coreRoot, "Core/Json/LuminPackJsonStringScan.cs", "StopMask", "LiteralLength");
-        output.AppendLine("}");
         output.AppendLine("internal static unsafe class CoreDocument\n{");
         AppendVerbatim(output, coreRoot, "Core/Json/Dom/LuminPackJsonReader.Document.cs",
             "ScanDocumentStringUtf8", "MatchDocumentLiteralUtf16");
@@ -91,6 +98,8 @@ internal static class CoreProjection
         AppendVerbatim(output, coreRoot, "Utility/Memory/LuminPackMarshal.cs", "CompareBytes", "EqualBlocks", "EqualBlock");
         output.AppendLine("}");
         output.AppendLine("internal static unsafe class CoreCollections\n{");
+        AppendVerbatim(output, coreRoot, "Code/LuminPackNullableRectangle.cs", "ValidNullableFlags", "ValidStridedPresence");
+        AppendVerbatim(output, coreRoot, "Utility/Collections/LuminPackCollectionAccess.PriorityQueue.cs", "AcceptPackedInt32Children");
         AppendVerbatim(output, coreRoot, "Utility/Collections/LuminPackMarshal.DictionaryPairs.cs",
             "CopyPairWord", "CopyVersionPairLanes", "CopyPackedDensePairLanes", "ExpandPairs");
         AppendVerbatim(output, coreRoot, "Utility/Collections/LuminConcurrentBagSnapshot.cs",
@@ -107,10 +116,19 @@ internal static class CoreProjection
             "TransferInterleaved", "TransferInterleavedWords", "SpreadPairFields", "GatherPairFields",
             "ReadInterleavedPrefix", "WriteInterleavedAs", "WriteInterleaved");
         output.AppendLine("}");
+        output.AppendLine("internal static unsafe class CoreLiteralBytes\n{");
+        AppendVerbatim(output, coreRoot, "Internal/JsonLiteralBytes.cs",
+            "Copy", "Copy64", "EqualPrefix");
+        AppendVerbatim(output, coreRoot, "Core/Json/Dom/LuminJsonDocument.MessageLayout.cs",
+            "Matches");
+        AppendVerbatim(output, coreRoot, "Core/Json/Dom/LuminJsonDocument.Records.cs", "CopyRecordPrefix");
+        output.AppendLine("}");
         if (!KernelProjection.Append(output, coreRoot))
             return false;
         AppendCrypto(output, coreRoot);
         AppendLayout(output, coreRoot);
+        LayoutProjection.Append(output, coreRoot);
+        WriterProjection.Append(output, coreRoot);
         AppendLatin1Records(output, coreRoot);
         output.AppendLine("}\n#endif");
         string content = output.ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
@@ -134,7 +152,12 @@ internal static class CoreProjection
         var methods = Read(root, file, Modern).DescendantNodes().OfType<MethodDeclarationSyntax>().ToArray();
         bool hasSpanClassifier = methods.Any(m => m.Identifier.ValueText == "IsLatin1" &&
             m.ParameterList.Parameters.FirstOrDefault()?.Type is GenericNameSyntax { Identifier.ValueText: "ReadOnlySpan" });
-        foreach (var method in methods.Where(m => m.Identifier.ValueText is "IsLatin1" or "IsLatin1Range" or "IsLatin1Long" or "TryNarrowLatin1" or "TryNarrowLatin1Long" or "PackLatin1" or "WritePackedLatin1" or "WidenLatin1" or "WidenShortLatin1" or "WidenFourLatin1" or "WidenLatin1Long" or "WidenLatin1Block" or "MatchesLatin1" or "MatchesLatin1Long"))
+        foreach (var method in methods.Where(m => m.Identifier.ValueText is "IsLatin1" or "IsLatin1Range" or "IsLatin1Long" or "TryNarrowLatin1" or "TryNarrowLatin1Long" or "PackLatin1" or "WritePackedLatin1" or "WidenLatin1" or "WidenShortLatin1" or "WidenFourLatin1" or "WidenLatin1Long" or "WidenLatin1Block" or "MatchesLatin1" or "MatchesLatin1Long"
+            or "Utf16RecordPayload" or "Latin1Header" or "WriteUtf16RecordPayload" or "TryWriteShortUtf16RecordPayload"
+            or "WriteSmallUtf16Payload" or "WriteUtf16RecordPayloadSlow" or "WriteLongUtf16RecordPayload"
+            or "WriteLongUtf16Blocks" or "WriteRawUtf16RecordPayload" or "WriteMediumUtf16RecordPayload128"
+            or "WriteMediumUtf16RecordPayload256" or "CopyMediumUtf16PayloadOutlined" or "CopyMediumUtf16Payload"
+            or "Latin1Medium"))
         {
             // Mapping the string forwarder to a span would duplicate the canonical span overload.
             if (hasSpanClassifier && method.Identifier.ValueText == "IsLatin1" &&
@@ -143,6 +166,22 @@ internal static class CoreProjection
             var projected = method.WithModifiers(SyntaxFactory.TokenList(SyntaxFactory.Token(SyntaxKind.InternalKeyword), SyntaxFactory.Token(SyntaxKind.StaticKeyword), SyntaxFactory.Token(SyntaxKind.UnsafeKeyword)));
             output.AppendLine(Rewrite(projected).Replace("string value", "ReadOnlySpan<char> value", StringComparison.Ordinal).Replace("value.AsSpan()", "value", StringComparison.Ordinal));
         }
+        const string writer = "Core/LuminPackWriter.Strings.cs";
+        AppendOrigin(output, root, writer);
+        foreach (var method in Read(root, writer, Modern).DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Where(m => m.Identifier.ValueText is "WriteShortUtf16Record" or "WriteMediumUtf16Record" or "TryWriteShortLatin1Pair"))
+        {
+            string code = Rewrite(method).Replace("private static ", "internal static ")
+                .Replace("Write(ref ", "KernelMemory.WriteUnaligned(ref ")
+                .Replace("CoreStringSerializer.Latin1Header(", "Latin1Header(")
+                .Replace("CoreStringSerializer.Utf16RecordPayload(", "Utf16RecordPayload(")
+                .Replace("CoreStringSerializer.WriteMediumUtf16RecordPayload128(", "WriteMediumUtf16RecordPayload128(");
+            foreach (string name in new[] { "value", "first", "second" })
+                code = code.Replace("string " + name, "ReadOnlySpan<char> " + name)
+                    .Replace($"Unsafe.AsRef(in {name}.GetPinnableReference())", $"MemoryMarshal.GetReference({name})");
+            output.AppendLine(code);
+        }
+        AppendVerbatim(output, root, "Core/LuminPackReader.Strings.cs", "ValidateTokenSurrogatesAvx2");
         output.AppendLine("}");
     }
 
@@ -316,9 +355,15 @@ internal static class CoreProjection
             .Replace("Utf8TwoByteComparer", "CoreUtf8TwoByteComparer", StringComparison.Ordinal)
             .Replace("StringSerializer.", "CoreStringSerializer.", StringComparison.Ordinal)
             .Replace(" | LuminPackJit.Optimized", string.Empty, StringComparison.Ordinal)
+            .Replace("LuminPackMarshal.MemoryCompare(", "CoreEquality.CompareBytes(", StringComparison.Ordinal)
             .Replace("LuminByteShuffle.", "CoreByteShuffle.", StringComparison.Ordinal)
             .Replace("masks.Fill(0xFF)", "KernelMemory.InitBlockUnaligned(ref MemoryMarshal.GetReference(masks), 0xFF, (uint)masks.Length)", StringComparison.Ordinal)
             .Replace("string text", "ReadOnlySpan<char> text", StringComparison.Ordinal)
+            .Replace("Serialize<LuminPackUtf8LengthOptions>(", "SerializeAsUtf8(")
+            .Replace("!MemoryMarshal.AsBytes(value).Overlaps(destination)", "KernelMemory.Disjoint(value, destination)")
+            .Replace("text.AsSpan(matched)", "text.Slice(matched)")
+            .Replace("encoded.Slice(0, written).SequenceEqual(bytes)", "KernelMemory.SequenceEqual<byte>(encoded.Slice(0, written), bytes)")
+            .Replace("buffer.Slice(0, used).SequenceEqual(bytes.Slice(0, used))", "KernelMemory.SequenceEqual<byte>(buffer.Slice(0, used), bytes.Slice(0, used))")
             .Replace("text.AsSpan()", "text", StringComparison.Ordinal)
             .Replace("LuminPackReader.Read<", "KernelMemory.ReadUnaligned<", StringComparison.Ordinal)
             .Replace("global::LuminPack.Core.KernelMemory.", "KernelMemory.", StringComparison.Ordinal)

@@ -8,6 +8,27 @@ namespace LuminPack.Burst
     /// <typeparam name="T">Lane type.</typeparam>
     internal unsafe struct Vector256<T> where T : unmanaged
     {
+        /// <summary>Reinterprets packed word lanes for the x86 shuffle operation.</summary>
+        /// <returns>The same register.</returns>
+        internal Vector256<float> AsSingle() => new Vector256<float> { Value = Value };
+
+        /// <summary>Views the register as signed bytes.</summary>
+        /// <returns>Unchanged bits.</returns>
+        internal Vector256<sbyte> AsSByte() => new Vector256<sbyte> { Value = Value };
+
+        /// <summary>Inverts all bits.</summary>
+        /// <param name="a">Input.</param><returns>Inverted register.</returns>
+        public static Vector256<T> operator ~(Vector256<T> a) => Vector256.Create(~a.GetLower(), ~a.GetUpper());
+
+        /// <summary>Subtracts integer lanes modulo their width.</summary>
+        /// <param name="a">Minuend.</param><param name="b">Subtrahend.</param><returns>Differences.</returns>
+        public static Vector256<T> operator -(Vector256<T> a, Vector256<T> b)
+        {
+            if (X86.Avx2.IsAvx2Supported && sizeof(T) == 2)
+                return new Vector256<T> { Value = X86.Avx2.mm256_sub_epi16(a.Value, b.Value) };
+            return Vector256.Create(a.GetLower() - b.GetLower(), a.GetUpper() - b.GetUpper());
+        }
+
         internal v256 Value;
 
         internal static int Count => 32 / sizeof(T);
@@ -342,17 +363,7 @@ namespace LuminPack.Burst
         /// <summary>Extracts sign bits for the Core comparison-mask operation.</summary>
         /// <returns>The low lane sign bits.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal uint ExtractMostSignificantBits()
-        {
-            if (X86.Avx2.IsAvx2Supported)
-                return (uint)X86.Avx2.mm256_movemask_epi8(Value);
-            v256 value = Value;
-            byte* p = (byte*)&value;
-            uint mask = 0;
-            for (int index = 0; index < 32; index++)
-                mask |= (uint)(p[index] >> 7) << index;
-            return mask;
-        }
+        internal uint ExtractMostSignificantBits() => Vector256.ExtractMostSignificantBits(this);
 
         /// <summary>Extracts the first lane.</summary>
         /// <returns>The first lane.</returns>
@@ -363,6 +374,29 @@ namespace LuminPack.Burst
     /// <summary>Maps 256-bit Core operations to the available Burst primitives.</summary>
     internal static unsafe class Vector256
     {
+        /// <summary>Compares signed bytes, including bytes with the high bit set.</summary>
+        /// <param name="a">Left.</param><param name="b">Right.</param><returns>All bits set in matching lanes.</returns>
+        internal static Vector256<sbyte> LessThan(Vector256<sbyte> a, Vector256<sbyte> b)
+        {
+            if (X86.Avx2.IsAvx2Supported)
+                return new Vector256<sbyte> { Value = X86.Avx2.mm256_cmpgt_epi8(b.Value, a.Value) };
+            return Vector256.Create(Vector128.LessThan(a.GetLower(), b.GetLower()), Vector128.LessThan(a.GetUpper(), b.GetUpper()));
+        }
+
+        /// <summary>Compares signed words.</summary>
+        /// <param name="a">Left.</param><param name="b">Right.</param><returns>Comparison mask.</returns>
+        internal static Vector256<short> GreaterThan(Vector256<short> a, Vector256<short> b)
+        {
+            if (X86.Avx2.IsAvx2Supported)
+                return new Vector256<short> { Value = X86.Avx2.mm256_cmpgt_epi16(a.Value, b.Value) };
+            var sign = Create((ushort)0x8000);
+            return LessThan(b.AsUInt16() ^ sign, a.AsUInt16() ^ sign).AsInt16();
+        }
+
+        /// <summary>Compares unsigned words.</summary>
+        /// <param name="a">Left.</param><param name="b">Right.</param><returns>Comparison mask.</returns>
+        internal static Vector256<ushort> GreaterThan(Vector256<ushort> a, Vector256<ushort> b) => LessThan(b, a);
+
         #region Construction
 
         internal static bool IsHardwareAccelerated => X86.Avx2.IsAvx2Supported;
@@ -1064,6 +1098,12 @@ namespace LuminPack.Burst
         }
 
         #endregion
+
+        /// <summary>Loads the first complete register from bounded stack storage.</summary>
+        /// <typeparam name="T">Element type.</typeparam><param name="values">At least one register of elements.</param>
+        /// <returns>The first register.</returns>
+        internal static Vector256<T> Create<T>(System.ReadOnlySpan<T> values) where T : unmanaged =>
+            LoadUnsafe(ref System.Runtime.InteropServices.MemoryMarshal.GetReference(values));
     }
 }
 #endif

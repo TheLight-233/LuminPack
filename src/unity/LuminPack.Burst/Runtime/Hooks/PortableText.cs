@@ -4,6 +4,37 @@ using System.Buffers;
 
 namespace LuminPack.Burst
 {
+    /// <summary>Maps the runtime search operation to the bounded Core literal kernel.</summary>
+    internal static class PortableSearch
+    {
+        /// <summary>Reinterprets UTF-16 without runtime metadata queries.</summary>
+        /// <param name="input">Bounded characters.</param><returns>The same code units.</returns>
+        internal static ReadOnlySpan<ushort> Units(ReadOnlySpan<char> input) =>
+            System.Runtime.InteropServices.MemoryMarshal.CreateReadOnlySpan(ref KernelMemory.As<char, ushort>(
+                ref System.Runtime.InteropServices.MemoryMarshal.GetReference(input)), input.Length);
+
+        /// <summary>Searches UTF-16 for a quote, backslash or control.</summary>
+        /// <param name="source">Complete window.</param><returns>The first stop or minus one.</returns>
+        internal static int IndexOfSpecial(ReadOnlySpan<char> source)
+        {
+            int length = CoreJsonString.LiteralLength<ushort>(Units(source), 34, 92, 32);
+            return length == source.Length ? -1 : length;
+        }
+
+        /// <summary>Reads four checked ASCII hexadecimal digits.</summary>
+        /// <param name="source">Four bytes.</param><returns>Code unit or minus one for invalid digits.</returns>
+        internal static int ReadEscapeHex(ref byte source) =>
+            CoreJsonReader.TryReadHexQuad(ref source, 1, out uint value) ? (int)value : -1;
+
+        /// <summary>Returns the first quote, slash or control, or minus one.</summary>
+        /// <param name="source">Complete UTF-8 window.</param><returns>First stop.</returns>
+        internal static int IndexOfSpecial(ReadOnlySpan<byte> source)
+        {
+            int length = CoreJsonString.LiteralLength<byte>(source, 34, 92, 32);
+            return length == source.Length ? -1 : length;
+        }
+    }
+
     /// <summary>Maps unavailable platform UTF-8 intrinsics to Core's established portable loop.</summary>
     internal static class PortableUtf8
     {

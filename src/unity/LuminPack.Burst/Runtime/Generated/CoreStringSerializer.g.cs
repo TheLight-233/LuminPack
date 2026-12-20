@@ -12,10 +12,11 @@ using Ascii = LuminPack.Burst.PortableAscii;
 namespace LuminPack.Burst
 {
     using Utf8Runs = global::LuminPack.Burst.CoreUtf8Runs;
+    using LuminPackMarshal = global::LuminPack.Burst.KernelMemory;
 
     internal static unsafe class CoreStringSerializer
     {
-        // Core source SHA256: Utility/Text/StringSerializer.cs 84268760B6CC6EB7FCB892842ABD054ACF9A9FDED21C3F33C2591944E0CCBCFA
+        // Core source SHA256: Utility/Text/StringSerializer.cs 8B5E0EB1BB49E22D70DF718A658F42D31130597FD48BA3C9B5E79EEF2A4BE2DF
         /// <summary>Performs the prefer custom simd step for the current operation.</summary>
         /// <param name="source">The input data to process.</param>
         /// <param name="destinationLength">The destination length used by this operation.</param>
@@ -982,6 +983,172 @@ namespace LuminPack.Burst
             return bytes.IsEmpty;
         }
 
+        /// <summary>Copies an already reserved UTF-16 payload using exact overlapping short lanes.</summary>
+        /// <param name="destination">The first reserved destination byte.</param>
+        /// <param name="source">The first immutable character byte.</param>
+        /// <param name="length">The complete even payload length.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe void SerializeUtf16(ref byte destination, ref byte source, uint length)
+        {
+            if (Unsafe.SizeOf<IntPtr>() == 8 && length <= 64)
+            {
+                if (Vector256.IsHardwareAccelerated && length >= 32)
+                {
+                    KernelMemory.WriteUnaligned(ref destination, KernelMemory.ReadUnaligned<Vector256<byte>>(ref source));
+                    KernelMemory.WriteUnaligned(ref Unsafe.Add(ref destination, (nint)(uint)((nint)(length - 32))), KernelMemory.ReadUnaligned<Vector256<byte>>(ref Unsafe.Add(ref source, (nint)(uint)((nint)(length - 32)))));
+                    return;
+                }
+
+                if (length >= 16 && length <= 32)
+                {
+                    CopyShortUtf16(ref destination, ref source, length);
+                    return;
+                }
+
+                if (length > 16)
+                {
+                    LuminPackMarshal.CopyBlockUnaligned(ref destination, ref source, length);
+                    return;
+                }
+
+                if (length >= 8)
+                {
+                    KernelMemory.WriteUnaligned(ref destination, KernelMemory.ReadUnaligned<ulong>(ref source));
+                    KernelMemory.WriteUnaligned(ref Unsafe.Add(ref destination, (nint)(uint)((nint)(length - 8))), KernelMemory.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, (nint)(uint)((nint)(length - 8)))));
+                }
+                else if (length >= 4)
+                {
+                    KernelMemory.WriteUnaligned(ref destination, KernelMemory.ReadUnaligned<uint>(ref source));
+                    KernelMemory.WriteUnaligned(ref Unsafe.Add(ref destination, (nint)(uint)((nint)(length - 4))), KernelMemory.ReadUnaligned<uint>(ref Unsafe.Add(ref source, (nint)(uint)((nint)(length - 4)))));
+                }
+                else if (length != 0)
+                    KernelMemory.WriteUnaligned(ref destination, KernelMemory.ReadUnaligned<ushort>(ref source));
+                return;
+            }
+
+            LuminPackMarshal.CopyBlockUnaligned(ref destination, ref source, length);
+        }
+
+        /// <summary>Copies two bounded, potentially overlapping 16-byte windows on a 64-bit target.</summary>
+        /// <param name="destination">The first output byte.</param>
+        /// <param name="source">The first input byte.</param>
+        /// <param name="length">The validated byte length, between 16 and 32.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe void CopyShortUtf16(ref byte destination, ref byte source, uint length)
+        {
+            nuint tail = length - 16;
+            Vector128.LoadUnsafe(ref source).StoreUnsafe(ref destination);
+            Vector128.LoadUnsafe(ref source, tail).StoreUnsafe(ref destination, tail);
+        }
+
+        /// <summary>Compares a short equal-length ASCII record against the candidate text inside this assembly.</summary>
+        /// <param name="source">The first payload byte; the record is <c>text.Length</c> bytes long.</param>
+        /// <param name="text">The candidate immutable text whose length equals the record's byte count.</param>
+        /// <returns>Whether every payload byte equals the matching character and every character is ASCII.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe bool MatchesAsciiRecord(ref byte source, ReadOnlySpan<char> text)
+        {
+            int length = text.Length;
+            // Reading a payload window wider than the record would leave the validated range, so the
+            // overlapping-window form below is used only where the two windows stay inside it.
+            if (!Vector128.IsHardwareAccelerated || Unsafe.SizeOf<IntPtr>() != 8 || length < 4)
+            {
+                for (int i = 0; i < length; i++)
+                {
+                    if (text[i] > 0x7F || (byte)text[i] != Unsafe.Add(ref source, (nint)(uint)(i)))
+                        return false;
+                }
+
+                return true;
+            }
+
+            ref ushort characters = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(text));
+            if (length < 8)
+            {
+                // 4 to 7 characters: the first four and the last four cover the record.
+                var chars = Vector128.Create(KernelMemory.ReadUnaligned<ulong>(ref Unsafe.As<ushort, byte>(ref characters)), KernelMemory.ReadUnaligned<ulong>(ref Unsafe.As<ushort, byte>(ref Unsafe.Add(ref characters, (nint)(uint)(length - 4))))).AsUInt16();
+                if ((chars & Vector128.Create((ushort)0xFF80)) != Vector128<ushort>.Zero)
+                    return false;
+                ulong payload = KernelMemory.ReadUnaligned<uint>(ref source) | ((ulong)KernelMemory.ReadUnaligned<uint>(ref Unsafe.Add(ref source, (nint)(uint)(length - 4))) << 32);
+                return NarrowValidatedLatin1(chars, chars).AsUInt64().GetElement(0) == payload;
+            }
+
+            // 8 to 16 characters: the first eight and the last eight cover the record.
+            var first = Vector128.LoadUnsafe(ref characters);
+            var last = Vector128.LoadUnsafe(ref characters, (nuint)(length - 8));
+            if (((first | last) & Vector128.Create((ushort)0xFF80)) != Vector128<ushort>.Zero)
+                return false;
+            var record = Vector128.Create(KernelMemory.ReadUnaligned<ulong>(ref source), KernelMemory.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, (nint)(uint)(length - 8)))).AsByte();
+            return Vector128.EqualsAll(NarrowValidatedLatin1(first, last), record);
+        }
+
+        /// <summary>Compares a short UTF-16 length record against the candidate text inside this assembly.</summary>
+        /// <param name="source">The first payload byte; the record is <c>text.Length * 2</c> bytes long.</param>
+        /// <param name="text">The candidate immutable text whose code unit bytes are compared.</param>
+        /// <returns>Whether every payload byte equals the matching UTF-16 code unit byte.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe bool MatchesUtf16Record(ref byte source, ReadOnlySpan<char> text)
+        {
+            int bytes = text.Length * sizeof(char);
+            ref byte candidate = ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(text));
+            // Reading a payload window wider than the record would leave the validated range, so the
+            // overlapping-window form below is used only where both windows stay inside it.
+            if (!Vector128.IsHardwareAccelerated || Unsafe.SizeOf<IntPtr>() != 8 || bytes < 16)
+            {
+                if (Unsafe.SizeOf<IntPtr>() == 8 && (uint)(bytes - 8) <= 8)
+                {
+                    // 8 to 16 bytes: the first eight and the last eight cover every byte.
+                    return ((KernelMemory.ReadUnaligned<ulong>(ref source) ^ KernelMemory.ReadUnaligned<ulong>(ref candidate)) | (KernelMemory.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, (nint)(uint)(bytes - 8))) ^ KernelMemory.ReadUnaligned<ulong>(ref Unsafe.Add(ref candidate, (nint)(uint)(bytes - 8))))) == 0;
+                }
+
+                for (int i = 0; i < bytes; i++)
+                {
+                    if (Unsafe.Add(ref source, (nint)(uint)(i)) != Unsafe.Add(ref candidate, (nint)(uint)(i)))
+                        return false;
+                }
+
+                return true;
+            }
+
+            return MatchesShortUtf16(ref source, ref candidate, (uint)bytes);
+        }
+
+        /// <summary>Compares two validated UTF-16 byte ranges with overlapping 16-byte windows.</summary>
+        /// <param name="source">The first record byte.</param>
+        /// <param name="candidate">The first candidate byte.</param>
+        /// <param name="length">The byte length of both ranges, between 16 and 32.</param>
+        /// <returns>Whether all bytes match.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe bool MatchesShortUtf16(ref byte source, ref byte candidate, uint length)
+        {
+            // 16 to 32 bytes: the first sixteen and the last sixteen bytes cover the record.
+            var recordHead = Vector128.LoadUnsafe(ref source);
+            var recordTail = Vector128.LoadUnsafe(ref source, length - 16);
+            var candidateHead = Vector128.LoadUnsafe(ref candidate);
+            var candidateTail = Vector128.LoadUnsafe(ref candidate, length - 16);
+            return Vector128.EqualsAll(recordHead, candidateHead) && Vector128.EqualsAll(recordTail, candidateTail);
+        }
+
+        /// <summary>Compares a complete validated UTF-16 payload with immutable candidate storage.</summary>
+        /// <param name="source">The first byte of exactly <c>text.Length * 2</c> readable bytes.</param>
+        /// <param name="text">The same-length candidate.</param>
+        /// <returns>Whether every original code unit matches.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe bool MatchesUtf16Payload(ref byte source, ReadOnlySpan<char> text)
+        {
+            int bytes = text.Length * sizeof(char);
+            if (Vector256.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && bytes is> 32 and <= 64)
+            {
+                // The leading and trailing blocks cover the entire record and stay inside both strings.
+                ref byte candidate = ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(text));
+                nuint tail = (nuint)(uint)(bytes - Vector256<byte>.Count);
+                return Vector256.EqualsAll(Vector256.LoadUnsafe(ref source), Vector256.LoadUnsafe(ref candidate)) && Vector256.EqualsAll(Vector256.LoadUnsafe(ref source, tail), Vector256.LoadUnsafe(ref candidate, tail));
+            }
+
+            ref byte first = ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(text));
+            return CoreEquality.CompareBytes(MemoryMarshal.CreateReadOnlySpan(ref source, bytes), MemoryMarshal.CreateReadOnlySpan(ref first, bytes));
+        }
+
         // Masks for converting 8 BMP3 characters into exactly 24 UTF-8 bytes.
         // Retain the already-proven CJK3 path and its exact stores.
         private const byte Skip = 0x80;
@@ -997,6 +1164,206 @@ namespace LuminPack.Burst
         private static readonly Vector256<byte> BmpS0x2 = Vector256.Create(BmpS0, BmpS0);
         private static readonly Vector256<byte> BmpS1x2 = Vector256.Create(BmpS1, BmpS1);
         private static readonly Vector256<byte> BmpS2x2 = Vector256.Create(BmpS2, BmpS2);
+        // Core source SHA256: Utility/Text/StringSerializer.BinaryUtf8.cs 1711E17045D5BCAED14DE3723EF9690411A4A44C3B3E9A1701932CCABC284F9A
+        /// <summary>Whether the native byte layout and shuffle instructions support bounded UTF-8 runs.</summary>
+        private static bool UseUtf8Runs => BitConverter.IsLittleEndian && Simd128.CanShuffleText;
+
+        /// <summary>Encodes the payload of a built-in UTF-8 string record without publishing its header.</summary>
+        /// <param name="value">The complete source.</param>
+        /// <param name="destination">The available output window.</param>
+        /// <param name="written">The number of bytes written.</param>
+        /// <returns>The status of the strict final block.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static unsafe OperationStatus EncodeUtf8Record(ReadOnlySpan<char> value, Span<byte> destination, out int written)
+        {
+            if (UseUtf8Runs && ShouldEncodeRun(value) && value.Length <= destination.Length / 3 && KernelMemory.Disjoint(value, destination))
+            {
+                if (AdvSimd.Arm64.IsSupported && value[0] < 128)
+                {
+                    int ascii = CopyAsciiArm64(value, ref MemoryMarshal.GetReference(destination));
+                    if (ascii == value.Length)
+                    {
+                        written = ascii;
+                        return OperationStatus.Done;
+                    }
+
+                    if (ascii != 0 || value.Length < 48 || !HasDensePrefix(value))
+                    {
+                        var status = Utf8.FromUtf16(value.Slice(ascii), destination.Slice(ascii), out _, out int tail, replaceInvalidSequences: false);
+                        written = ascii + tail;
+                        return status;
+                    }
+                }
+                else if (AdvSimd.Arm64.IsSupported && value.Length >= 16 && ((value[0] < 0x800 && !HasDensePrefix(value)) || (char.IsHighSurrogate(value[0]) && value[2] < 128 && value[3] < 128)))
+                    return Utf8.FromUtf16(value, destination, out _, out written, replaceInvalidSequences: false);
+                return WriteUtf8Run(value, destination, out written);
+            }
+
+            return SerializeAsUtf8(value, destination, out _, out written, replaceInvalidSequences: false);
+        }
+
+        /// <summary>Compares a checked binary UTF-8 payload with an existing string.</summary>
+        /// <param name="payload">The complete record payload.</param>
+        /// <param name="text">The immutable string to retain when equal.</param>
+        /// <returns>Whether the payload is a canonical encoding of the text.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe bool MatchesUtf8Record(ReadOnlySpan<byte> payload, ReadOnlySpan<char> text)
+        {
+            if (UseUtf8Runs && text.Length >= 8 && payload.Length - text.Length > (text.Length >> 3) && IsWideUtf8Record(payload[0], payload.Length, text.Length))
+                return MatchesWideRecord(payload, text);
+            if (AdvSimd.Arm64.IsSupported && payload.Length <= 128 && payload.Length != text.Length)
+                return MatchesNarrowRecord(payload, text);
+            return MatchesUtf8(payload, text);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static unsafe bool MatchesNarrowRecord(ReadOnlySpan<byte> bytes, ReadOnlySpan<char> text)
+        {
+            Span<byte> encoded = stackalloc byte[128];
+            var status = Utf8.FromUtf16(text, encoded, out _, out int written, replaceInvalidSequences: false);
+            return status == OperationStatus.Done && bytes.Length == written && KernelMemory.SequenceEqual<byte>(encoded.Slice(0, written), bytes);
+        }
+
+        /// <summary>Checks a dense UTF-8 record against an existing string.</summary>
+        /// <param name="payload">The exact nonempty payload.</param>
+        /// <param name="text">At least eight previous UTF-16 units.</param>
+        /// <returns>Whether every byte matches the canonical representation.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static unsafe bool MatchesWideRecord(ReadOnlySpan<byte> payload, ReadOnlySpan<char> text)
+        {
+            int matched = Utf8Runs.MatchPrefix(payload, text);
+            if (matched < 0 || matched == text.Length)
+                return matched == text.Length;
+            if (matched > 0)
+                return CompareUtf8Run(payload.Slice(2 * matched), text.Slice(matched));
+            return CompareUtf8Run(payload, text);
+        }
+
+        /// <summary>Uses the recorded expansion and lead as hints for dense text.</summary>
+        /// <param name="lead">The first byte of a nonempty payload.</param>
+        /// <param name="length">The payload width in bytes.</param>
+        /// <param name="characters">At least eight expected UTF-16 units.</param>
+        /// <returns>Whether to try a validated vector run.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe bool IsWideUtf8Record(byte lead, int length, int characters)
+        {
+            if (characters < 16)
+                return AdvSimd.Arm64.IsSupported && lead >= 0xe0 && length == 3 * characters;
+            // Mixed-width tables pay off on longer inputs. For an ASCII lead,
+            // avoid them when the byte count grows by at most one eighth.
+            if (AdvSimd.Arm64.IsSupported)
+            {
+                if (characters >= 48)
+                    return length >= 2L * characters || (lead < 0x80 && length - characters > (characters >> 3));
+                if (lead >= 0xe0 && characters >= 32)
+                    return length >= characters * 2;
+            }
+
+            // A short ASCII suffix can follow a long three-byte run. Each such
+            // character reduces the maximum width by two bytes.
+            return (lead >= 0xf0 || (AdvSimd.Arm64.IsSupported && lead is >= 0xc2 and < 0xe0)) ? length == 2L * characters : lead >= 0xe0 && length >= 3L * characters - 6;
+        }
+
+        /// <summary>Checks whether a complete record can benefit from fixed-width or mixed SIMD groups.</summary>
+        /// <param name="value">The entire UTF-16 input.</param>
+        /// <returns>Whether to attempt the bounded encoder.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe bool ShouldEncodeRun(ReadOnlySpan<char> value)
+        {
+            if (AdvSimd.Arm64.IsSupported)
+                return value.Length >= 16 || (value.Length >= 8 && value[0] >= 0x800);
+            // Preserve the existing AVX-512 path and the x86 narrow encoders. A
+            // sample predicts a run but never replaces validation of any unit.
+            if (Avx512BW.IsSupported || value.Length < 32 || value[0] < 0x800)
+                return false;
+            if (char.IsHighSurrogate(value[0]))
+                return char.IsHighSurrogate(value[2]);
+            ref ushort input = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value));
+            return IsUniformUtf8Run(Vector128.LoadUnsafe(ref input), latin: false);
+        }
+
+        /// <summary>Avoids the mixed encoder for an isolated accent.</summary>
+        /// <param name="value">At least sixteen UTF-16 units.</param>
+        /// <returns>Whether the first sixteen units contain at least two non-ASCII units.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe bool HasDensePrefix(ReadOnlySpan<char> value)
+        {
+            ref ushort input = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value));
+            var a = Vector128.GreaterThan(Vector128.LoadUnsafe(ref input), Vector128.Create((ushort)127));
+            var b = Vector128.GreaterThan(Vector128.LoadUnsafe(ref input, 8), Vector128.Create((ushort)127));
+            return AdvSimd.Arm64.AddAcross((a + b).AsInt16()).ToScalar() <= -2;
+        }
+
+        /// <summary>Checks and packs exact groups of up to 32 ASCII units without JSON escape restrictions.</summary>
+        /// <param name="value">At least sixteen UTF-16 units.</param>
+        /// <param name="output">Disjoint storage for one byte per input unit.</param>
+        /// <returns>The number of validated ASCII characters copied.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int CopyAsciiArm64(ReadOnlySpan<char> value, ref byte output)
+        {
+            ref ushort input = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value));
+            int offset = 0;
+            int last = value.Length - 16;
+            do
+            {
+                int tail = Math.Min(last, offset + 16);
+                var a = Vector128.LoadUnsafe(ref input, (nuint)offset);
+                var b = Vector128.LoadUnsafe(ref input, (nuint)offset + 8);
+                var c = Vector128.LoadUnsafe(ref input, (nuint)tail);
+                var d = Vector128.LoadUnsafe(ref input, (nuint)tail + 8);
+                if (((a | b | c | d) & Vector128.Create((ushort)0xff80)) != Vector128<ushort>.Zero)
+                {
+                    if (((a | b) & Vector128.Create((ushort)0xff80)) != Vector128<ushort>.Zero)
+                        return offset;
+                    AdvSimd.Arm64.UnzipEven(a.AsByte(), b.AsByte()).StoreUnsafe(ref output, (nuint)offset);
+                    return offset + 16;
+                }
+
+                AdvSimd.Arm64.UnzipEven(a.AsByte(), b.AsByte()).StoreUnsafe(ref output, (nuint)offset);
+                AdvSimd.Arm64.UnzipEven(c.AsByte(), d.AsByte()).StoreUnsafe(ref output, (nuint)tail);
+                if (tail == last)
+                    return value.Length;
+                offset = Math.Min(last, tail + 16);
+            }
+            while (true);
+        }
+
+        /// <summary>Writes a uniform prefix followed by a strictly encoded tail.</summary>
+        /// <param name="value">The complete text.</param>
+        /// <param name="destination">Three disjoint writable bytes per UTF-16 code unit.</param>
+        /// <param name="written">The exact encoded width.</param>
+        /// <returns>The final status.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static unsafe OperationStatus WriteUtf8Run(ReadOnlySpan<char> value, Span<byte> destination, out int written)
+        {
+            int count = Utf8Runs.EncodePrefix(value, destination, out written);
+            if (count == value.Length)
+                return OperationStatus.Done;
+            var status = Utf8.FromUtf16(value.Slice(count), destination.Slice(written), out _, out int tail, replaceInvalidSequences: false);
+            written += tail;
+            return status;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static unsafe bool CompareUtf8Run(ReadOnlySpan<byte> bytes, ReadOnlySpan<char> text)
+        {
+            // Ten sixteen-unit groups fit within the existing 512-byte comparison budget.
+            const int units = 160;
+            Span<byte> buffer = stackalloc byte[3 * units];
+            while (!text.IsEmpty)
+            {
+                int size = Math.Min(units, text.Length);
+                if (size < text.Length && char.IsHighSurrogate(text[size - 1]))
+                    size--;
+                if (WriteUtf8Run(text.Slice(0, size), buffer, out int used) != OperationStatus.Done || bytes.Length < used || !KernelMemory.SequenceEqual<byte>(buffer.Slice(0, used), bytes.Slice(0, used)))
+                    return false;
+                text = text.Slice(size);
+                bytes = bytes.Slice(used);
+            }
+
+            return bytes.IsEmpty;
+        }
+
         // Core source SHA256: Utility/Text/StringSerializer.Vector512.cs D6E00590DA05BAD4BFA990A6DA9B1C80D441DB937CF8CB544A1DAC948AB2079F
         /// <summary>Consumes bounded homogeneous ASCII, two-byte or BMP three-byte UTF-8 runs using AVX-512BW.</summary>
         /// <param name="input">The first UTF-16 code unit.</param>

@@ -7,6 +7,29 @@ namespace LuminPack.Burst
     /// <summary>Maps the exact AVX2 feature query.</summary>
     internal static unsafe class Avx2
     {
+        /// <summary>Moves the lower half into the high half with a cleared first lane group.</summary>
+        /// <param name="a">First input.</param><param name="b">Second input.</param>
+        /// <param name="control">Constant 0x08.</param><returns>Shifted halves.</returns>
+        internal static Vector256<ushort> Permute2x128(Vector256<ushort> a, Vector256<ushort> b, byte control)
+        {
+            if (X86.Avx2.IsAvx2Supported)
+                return new Vector256<ushort> { Value = X86.Avx2.mm256_permute2x128_si256(a.Value, b.Value, 0x08) };
+            return Vector256.Create(default, a.GetLower());
+        }
+
+        /// <summary>Concatenates matching halves and extracts their fourteen-byte shifted window.</summary>
+        /// <param name="a">High bytes.</param><param name="b">Low bytes.</param><param name="shift">Constant 14.</param>
+        /// <returns>The previous UTF-16 code unit for each lane.</returns>
+        internal static Vector256<byte> AlignRight(Vector256<byte> a, Vector256<byte> b, byte shift)
+        {
+            if (X86.Avx2.IsAvx2Supported)
+                return new Vector256<byte> { Value = X86.Avx2.mm256_alignr_epi8(a.Value, b.Value, 14) };
+            Vector256<byte> result = default;
+            for (int i = 0; i < 32; i++)
+                ((byte*)&result)[i] = (i & 15) < 2 ? b.GetElement(i + 14) : a.GetElement(i - 2);
+            return result;
+        }
+
         internal static bool IsSupported => X86.Avx2.IsAvx2Supported;
 
         /// <summary>Interleaves the low half of each 128-bit group.</summary>
@@ -356,6 +379,41 @@ namespace LuminPack.Burst
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static Vector256<T> Xor<T>(Vector256<T> a, Vector256<T> b)
             where T : unmanaged => a ^ b;
+
+        /// <summary>Swaps the two halves for the grouped byte shuffle.</summary>
+        /// <param name="a">First input.</param><param name="b">Second input.</param>
+        /// <param name="control">Constant one.</param><returns>High then low half of the first input.</returns>
+        internal static Vector256<byte> Permute2x128(Vector256<byte> a, Vector256<byte> b, byte control)
+        {
+            if (X86.Avx2.IsAvx2Supported)
+                return new Vector256<byte> { Value = X86.Avx2.mm256_permute2x128_si256(a.Value, b.Value, 1) };
+            return Vector256.Create(a.GetUpper(), a.GetLower());
+        }
+
+        /// <summary>Permutes eight signed words across the register.</summary>
+        /// <param name="a">Source.</param><param name="indices">Word indices.</param><returns>Selected words.</returns>
+        internal static Vector256<int> PermuteVar8x32(Vector256<int> a, Vector256<int> indices)
+        {
+            if (X86.Avx2.IsAvx2Supported)
+                return new Vector256<int> { Value = X86.Avx2.mm256_permutevar8x32_epi32(a.Value, indices.Value) };
+            Vector256<int> result = default;
+            for (int i = 0; i < 8; i++)
+                ((int*)&result)[i] = a.GetElement(indices.GetElement(i) & 7);
+            return result;
+        }
+
+        /// <summary>Selects each byte by the high bit of its mask.</summary>
+        /// <param name="a">Clear lanes.</param><param name="b">Set lanes.</param>
+        /// <param name="mask">Selection bits.</param><returns>Combined bytes.</returns>
+        internal static Vector256<byte> BlendVariable(Vector256<byte> a, Vector256<byte> b, Vector256<byte> mask)
+        {
+            if (X86.Avx2.IsAvx2Supported)
+                return new Vector256<byte> { Value = X86.Avx2.mm256_blendv_epi8(a.Value, b.Value, mask.Value) };
+            Vector256<byte> result = default;
+            for (int i = 0; i < 32; i++)
+                ((byte*)&result)[i] = mask.GetElement(i) >= 128 ? b.GetElement(i) : a.GetElement(i);
+            return result;
+        }
     }
 }
 #endif

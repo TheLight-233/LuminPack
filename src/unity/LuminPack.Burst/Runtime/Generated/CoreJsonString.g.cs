@@ -122,6 +122,51 @@ namespace LuminPack.Burst
 
             return i;
         }
+
+        // Core source SHA256: Core/Json/LuminPackJsonStringScan.cs ACA7F772E683ADB347AA0ADDCEF7867CC4E0FD334B3C234C4B3B6FD960384BA0
+        /// <summary>Finds the first JSON string sentinel in a UTF-8 window.</summary>
+        /// <param name="input">The read-only input window.</param>
+        /// <returns>The first special unit, or minus one if all units are literal.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int IndexOfSpecial(ReadOnlySpan<byte> input)
+        {
+            if (Vector128.IsHardwareAccelerated && input.Length < 16)
+                return PortableSearch.IndexOfSpecial(input);
+            int length = LiteralLength<byte>(input, 34, 92, 32);
+            return length == input.Length ? -1 : length;
+        }
+
+        /// <summary>Finds the first JSON string sentinel in a UTF-16 window.</summary>
+        /// <param name="input">The read-only input window.</param>
+        /// <returns>The first special unit, or minus one if all units are literal.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int IndexOfSpecial(ReadOnlySpan<char> input)
+        {
+            if (Vector128.IsHardwareAccelerated && input.Length < 8)
+                return PortableSearch.IndexOfSpecial(input);
+            // A reader window often contains many tokens. Test the nearby units
+            // first and use the runtime's long search for a clean prefix.
+            int prefix = Vector128.IsHardwareAccelerated ? Math.Min(32, input.Length) : input.Length;
+            int length = LiteralLength<ushort>(PortableSearch.Units(input.Slice(0, prefix)), 34, 92, 32);
+            if (length == prefix && input.Length > prefix)
+            {
+                int next = PortableSearch.IndexOfSpecial(input.Slice(prefix));
+                return next < 0 ? -1 : prefix + next;
+            }
+
+            return length == input.Length ? -1 : length;
+        }
+
+        /// <summary>Scans a UTF-8 run with the runtime search table when SIMD is available.</summary>
+        /// <param name="input">The bounded input bytes.</param>
+        /// <returns>The first special byte, or minus one for a literal run.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int IndexOfSpecialInRun(ReadOnlySpan<byte> input) => Vector128.IsHardwareAccelerated ? PortableSearch.IndexOfSpecial(input) : IndexOfSpecial(input);
+        /// <summary>Scans a UTF-16 run with the runtime search table when SIMD is available.</summary>
+        /// <param name="input">The bounded input characters.</param>
+        /// <returns>The first special character, or minus one for a literal run.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int IndexOfSpecialInRun(ReadOnlySpan<char> input) => Vector128.IsHardwareAccelerated ? PortableSearch.IndexOfSpecial(input) : IndexOfSpecial(input);
     }
 }
 #endif

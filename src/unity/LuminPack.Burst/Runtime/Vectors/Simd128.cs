@@ -7,6 +7,12 @@ namespace LuminPack.Burst
     /// <summary>Maps Core byte primitives to the instruction families exposed by the Burst target.</summary>
     internal static class Simd128
     {
+        /// <summary>Burst 1.8 exposes no WebAssembly packed SIMD feature query.</summary>
+        internal static bool IsWasm => false;
+
+        /// <summary>Whether the native shuffle operation is available for wide text runs.</summary>
+        internal static bool CanShuffleText => IsWasm || KernelMemory.Is64Bit && CanShuffle;
+
         /// <summary>Whether the compiled target has a hardware vector for bounded text scans.</summary>
         internal static bool CanScanText => Vector128.IsHardwareAccelerated;
 

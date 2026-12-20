@@ -12,6 +12,11 @@ internal sealed class ProjectionAudit(string root)
             .Select(i => $"NET{i}_0_OR_GREATER").Append("NETCOREAPP").Append("LUMINPACK_BURST"));
     private readonly Dictionary<string, SyntaxNode> _sources = new();
     private readonly List<string> _rows = new();
+    private readonly HashSet<(string, int)> _projected = new();
+
+    /// <summary>Checks for previously unclassified SIMD entry points across Core.</summary>
+    /// <param name="path">Optional report path.</param><returns>Whether every owner is known.</returns>
+    internal bool CheckInventory(string? path) => SimdInventory.Check(root, Framework, _projected, path);
 
     /// <summary>Checks overload identity, parameter types, returns and all active body tokens.</summary>
     /// <param name="content">A complete generated file.</param><returns>Whether all emitted methods match.</returns>
@@ -64,6 +69,7 @@ internal sealed class ProjectionAudit(string root)
                 continue;
             }
             used.Add(original);
+            _projected.Add((file, original.SpanStart));
             string kind = Tokens(original.Body ?? (SyntaxNode)original.ExpressionBody!) == actual &&
                 Signature(original) == Signature(method) ? "identical" : "mapped";
             int line = original.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
@@ -190,18 +196,77 @@ internal sealed class ProjectionAudit(string root)
             value = value.Replace("Vector <", "Vector128 <").Replace("Vector .", "Vector128 .");
         if (name == "HashInternalLoop")
             value = value.Replace("Debug . Assert ( length > 240 ) ; ", "");
+        if (name is "WriteShortUtf16Record" or "WriteMediumUtf16Record" or "TryWriteShortLatin1Pair")
+        {
+            value = value.Replace("Write ( ref ", "KernelMemory . WriteUnaligned ( ref ")
+                .Replace("StringSerializer . Latin1Header (", "Latin1Header (")
+                .Replace("StringSerializer . Utf16RecordPayload (", "Utf16RecordPayload (")
+                .Replace("StringSerializer . WriteMediumUtf16RecordPayload128 (", "WriteMediumUtf16RecordPayload128 (");
+            foreach (string arg in new[] { "value", "first", "second" })
+                value = value.Replace("string " + arg, "ReadOnlySpan < char > " + arg)
+                    .Replace($"Unsafe . AsRef ( in {arg} . GetPinnableReference ( ) )", $"MemoryMarshal . GetReference ( {arg} )");
+        }
+        if (name == "DecodeMixedLiteral")
+            value = value.Replace("ref ulong table = ref MemoryMarshal . GetArrayDataReference ( Utf8Runs . Compaction . Retained ) ; ", "")
+                .Replace("ref table , ", "");
+        if (name is "IndexOfSpecial" or "IndexOfSpecialInRun")
+            value = Regex.Replace(value, @"input \. IndexOfAny \( (NumberCharLookup \. Utf(8|16) \. StringSpecial|LuminPackJsonWriter \. StringEscape(Bytes|Characters)) \)",
+                    "PortableSearch . IndexOfSpecial ( input )")
+                .Replace("input . Slice ( prefix ) . IndexOfAny ( LuminPackJsonWriter . StringEscapeCharacters )",
+                    "PortableSearch . IndexOfSpecial ( input . Slice ( prefix ) )")
+                .Replace("MemoryMarshal . Cast < char , ushort >", "PortableSearch . Units");
+        if (name == "DocumentAsciiPrefix")
+            value = Regex.Replace(value.Replace("ref byte stops = ref MemoryMarshal . GetReference ( DocumentStops ) ; ", "")
+                    .Replace("Unsafe . Add ( ref stops , first )", "DocumentStops [ first ]"),
+                @"Unsafe \. Add \( ref stops , (Unsafe \. Add \( ref first , \d+ \)) \)", "DocumentStops [ $1 ]");
+        if (name == "DecodeEscapedBlocks")
+            value = value.Replace("ref ulong table = ref MemoryMarshal . GetArrayDataReference ( Utf8Runs . Compaction . Retained ) ; ", "")
+                .Replace("Vector128 . LoadUnsafe ( ref MemoryMarshal . GetReference ( \"r/tf//\\\"\\\\////n/b/\"u8 ) )",
+                    "Vector128 . Create ( 0x5C222F2F66742F72UL , 0x2F622F6E2F2F2F2FUL ) . AsByte ( )")
+                .Replace("Vector128 . LoadUnsafe ( ref MemoryMarshal . GetReference ( \"\\r\\0\\t\\f\\0/\\\"\\\\\\0\\0\\0\\0\\n\\0\\b\\0\"u8 ) )",
+                    "Vector128 . Create ( 0x5C222F000C09000DUL , 0x0008000A00000000UL ) . AsByte ( )")
+                .Replace("Unsafe . Add ( ref table , left )", "Utf8Runs . Utf8Masks [ 1024u + left ]")
+                .Replace("Unsafe . Add ( ref table , starts >> 8 )", "Utf8Runs . Utf8Masks [ 1024u + ( starts >> 8 ) ]")
+                .Replace("Utf8EscapeTables . Simple [", "Simple [").Replace("HexDigits . Values [", "Hex [")
+                .Replace("ReadEscapeHex (", "PortableSearch . ReadEscapeHex (");
+        if (name is "TryWriteNarrowUtf8" or "WritePairGroup" or "WriteAsciiEscapeRun" or "TryWriteUtf8Pairs" or
+            "TryWriteUtf8Triples" or "StoreMixedGroup" or "TryWriteVariableUtf8" or "TryWriteMixedUtf8" or
+            "TryWriteNarrowArm64" or "EncodeAsciiPrefixArm64" or "TryWritePairsArm64" or "WriteNarrowGroupArm64" or "TryWriteVariableArm64")
+        {
+            value = Regex.Replace(value, @"ref var table = ref MemoryMarshal \. GetArrayDataReference \( (Utf8Runs \. )?(MixedShuffle|PairShuffle|Arm64PairShuffle) \. Table \) ; ", "")
+                .Replace("ref Vector128 < byte > table , ", "").Replace("Unsafe . Add ( ref table , ( nuint ) mask )", "Utf8Runs . Utf8Mask ( mask )")
+                .Replace("ref table , ", "").Replace("Owner is null", "! Window . Owned")
+                .Replace("HasUtf8Window (", "Window . Fits (").Replace("Advance (", "Window . Advance (")
+                .Replace("( int ) Unsafe . ByteOffset ( ref Cursor , ref _end )", "Window . Capacity")
+                .Replace("ShortAsciiTranscoder .", "CoreShortAsciiTranscoder .")
+                .Replace("Utf8Runs . PairShuffle . Table [ mask ]", "Utf8Runs . Utf8Mask ( 256u + mask )")
+                .Replace("Internal . Simd128 .", "Simd128 .").Replace("new byte [  ]", "stackalloc byte [  ]");
+        }
         if (name is "EncodeShortWidthsArm64" or "DecodeShortWidthsArm64" or "TryPackArm64" or "WritePairGroupArm64" or
             "EncodeMixedArm64" or "DecodeMixedArm64" or "DecodeMixedBlockArm64")
             value = MapTables(value, name);
         if (name == "EncodePrefix")
             value = Regex.Replace(value, @"ShuffleMasks \[ ([^\]]+) \]", "ReadShuffleMask ( $1 )");
-        if (name is "ShuffleEscapes" or "DecodeUnicodeRun" or "TryParseGuidBytes" or "TryReadGuidVector" or "LoadGuidDigits" or "Shuffle")
+        if (name is "ShuffleEscapes" or "DecodeUnicodeRun" or "TryParseGuidBytes" or "TryReadGuidVector" or "LoadGuidDigits" or "Shuffle" or "FindPlainUtf16Quote" or "DocumentLiteralPrefix")
             value = value.Replace("Internal . Simd128 .", "Simd128 .");
         if (name == "LoadGuidDigits")
             value = value.Replace("typeof ( TUnit ) == typeof ( byte )", "Unsafe . SizeOf < TUnit > ( ) == 1");
         if (name == "AreCanonicalBooleans")
             value = value.Replace("BinaryPrimitives . ReadUInt32LittleEndian", "KernelMemory . ReadWord < uint >")
                 .Replace("BinaryPrimitives . ReadUInt64LittleEndian", "KernelMemory . ReadWord < ulong >");
+        if (name == "Create" && value.Contains("LuminGroupedLayout", StringComparison.Ordinal))
+            value = value.Replace("LuminGroupedLayout ?", "CoreGroupedLayout").Replace("LuminGroupedLayout", "CoreGroupedLayout")
+                .Replace("null", "default");
+        if (name == "CopyStreamingBlock")
+            value = value.Replace("CopyBlockUnaligned ( ref * target", "KernelMemory . CopyBlockUnaligned ( ref * target");
+        if (name == "Build256")
+            value = value.Replace("masks . Fill ( byte . MaxValue )",
+                "KernelMemory . InitBlockUnaligned ( ref MemoryMarshal . GetReference ( masks ) , byte . MaxValue , 128 )");
+        if (name == "FindUtf8Arm64")
+            value = value.Replace("source . Slice ( index ) . IndexOfAny ( NumberCharLookup . Utf8 . StringSpecial )",
+                "CoreJsonString . IndexOfSpecialInRun ( source . Slice ( index ) )");
+        if (name == "ScanEscapedBlocks")
+            value = value.Replace("RemoveEscapedQuotes (", "CoreJsonCapacity . RemoveEscapedQuotes (");
         if (name is "CopyMatch" or "CopyLongMatch" or "CopyMatchCore8" or "ReadU64")
             value = value.Replace("LuminPackMarshal . CopyBlockUnaligned", "KernelMemory . CopyBlockUnaligned");
         value = Regex.Replace(value, @"Unsafe \. ReadUnaligned < Vector(128|256) < (\w+) > >", "Vector$1 . ReadUnaligned < $2 >");
@@ -211,10 +276,16 @@ internal sealed class ProjectionAudit(string root)
             .Replace("Utf8TwoByteComparer .", "CoreUtf8TwoByteComparer .").Replace("StringSerializer .", "CoreStringSerializer .")
             .Replace("LuminPackWriter . Write (", "KernelMemory . WriteUnaligned (")
             .Replace("LuminPackReader . Read <", "KernelMemory . ReadUnaligned <")
+            .Replace("LuminPackMarshal . MemoryCompare (", "CoreEquality . CompareBytes (")
             .Replace("LuminByteShuffle .", "CoreByteShuffle .").Replace("LuminLayoutPlan", "CoreLayoutPlan")
             .Replace("masks . Fill ( 0xFF )", "KernelMemory . InitBlockUnaligned ( ref MemoryMarshal . GetReference ( masks ) , 0xFF , ( uint ) masks . Length )")
             .Replace("Vector128 < byte > . AllBitsSet", "Vector128 . Create ( byte . MaxValue )")
             .Replace("string text", "ReadOnlySpan < char > text").Replace("string value", "ReadOnlySpan < char > value")
+            .Replace("Serialize < LuminPackUtf8LengthOptions > (", "SerializeAsUtf8 (")
+            .Replace("! MemoryMarshal . AsBytes ( value ) . Overlaps ( destination )", "KernelMemory . Disjoint ( value , destination )")
+            .Replace("text . AsSpan ( matched )", "text . Slice ( matched )")
+            .Replace("encoded . Slice ( 0 , written ) . SequenceEqual ( bytes )", "KernelMemory . SequenceEqual < byte > ( encoded . Slice ( 0 , written ) , bytes )")
+            .Replace("buffer . Slice ( 0 , used ) . SequenceEqual ( bytes . Slice ( 0 , used ) )", "KernelMemory . SequenceEqual < byte > ( buffer . Slice ( 0 , used ) , bytes . Slice ( 0 , used ) )")
             .Replace("text . AsSpan ( )", "text").Replace("value . AsSpan ( )", "value")
             .Replace("decoded . Slice ( 0 , written ) . SequenceEqual ( text )", "KernelMemory . SequenceEqual < char > ( decoded . Slice ( 0 , written ) , text )")
             .Replace("encoded . Slice ( 0 , written ) . SequenceEqual ( bytes . Slice ( 0 , written ) )", "KernelMemory . SequenceEqual < byte > ( encoded . Slice ( 0 , written ) , bytes . Slice ( 0 , written ) )")
@@ -229,7 +300,7 @@ internal sealed class ProjectionAudit(string root)
             .Replace("ref var table = ref MemoryMarshal . GetArrayDataReference ( MixedShuffle . Table ) ; ", "")
             .Replace("ref ulong table = ref MemoryMarshal . GetArrayDataReference ( Compaction . Retained ) ; ", "")
             .Replace("ref Vector128 < byte > table , ", "").Replace("ref ulong table , ", "")
-            .Replace("Unsafe . Add ( ref table , packed & 255 )", "Utf8Mask ( 256u + ( uint ) ( packed & 255 ) )");
+            .Replace("Unsafe . Add ( ref table , packed & 255 )", "Utf8Mask ( ( padded ? 640u : 256u ) + ( uint ) ( packed & 255 ) )");
         if (name == "TryPackArm64")
             value = value.Replace("Unsafe . Add ( ref table , mask & 255 )", "Utf8Mask ( mask & 255 )")
                 .Replace("Unsafe . Add ( ref table , ( mask >> 16 ) & 255 )", "Utf8Mask ( ( mask >> 16 ) & 255 )");

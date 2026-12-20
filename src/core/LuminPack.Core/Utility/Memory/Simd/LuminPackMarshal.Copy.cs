@@ -17,7 +17,7 @@ public static partial class LuminPackMarshal
     /// memmove, atomic or volatile semantics. Managed references stay tracked. On modern 64-bit
     /// SIMD targets, blocks through 32 bytes use bounded cached accesses. Larger reused blocks use
     /// destination-aligned 256-bit or 512-bit stores over the ranges measured for the processor class
-    /// (<see cref="LuminKernelPolicy"/> records the measurements). Other lengths, older targets,
+    /// (<see cref="global::LuminPack.Code.LuminKernelPolicy"/> records the measurements). Other lengths, older targets,
     /// 32-bit targets and unsupported hardware retain <c>Unsafe.CopyBlockUnaligned</c>.
     /// An explicitly registered netstandard2.1 native copy hook may handle complete blocks of at least sixteen bytes on 64-bit.
     /// </remarks>
@@ -103,7 +103,10 @@ public static partial class LuminPackMarshal
     private static void CopyBlockUnaligned(ref byte destination, ref byte src, uint byteCount, bool destinationIsNew, bool collection)
     {
 #if NETSTANDARD2_1
-        if (Unsafe.SizeOf<IntPtr>() == 8 && byteCount >= 16 && global::LuminPack.Core.LuminPackBurst.TryCopy(ref destination, ref src, byteCount))
+        if (Unsafe.SizeOf<IntPtr>() == 8 && byteCount >= 16 &&
+            (byteCount <= LuminKernelPolicy.ShortCopyLimit
+                ? global::LuminPack.Core.LuminPackBurst.TryCopy(ref destination, ref src, byteCount)
+                : !destinationIsNew && global::LuminPack.Core.LuminPackBurst.TryCopyPayload(ref destination, ref src, byteCount, collection)))
             return;
 #endif
 #if NET8_0_OR_GREATER
@@ -228,9 +231,9 @@ public static partial class LuminPackMarshal
     /// <param name="destination">The valid writable byte range.</param>
     /// <param name="source">The valid readable non-overlapping byte range.</param>
     /// <param name="count">A byte count from 128 through 32 KiB.</param>
-    /// <remarks>The same schedule as <see cref="CopyMediumBlock"/> at twice the width: the first and final vectors are stored
+    /// <remarks>The same schedule as <see cref="CopyMediumBlockCore"/> at twice the width: the first and final vectors are stored
     /// unaligned and overlap the aligned body, and every access stays inside the two complete ranges. The alignment is only a
-    /// position hint: a relocation during the copy changes speed, not bytes. <see cref="LuminKernelPolicy"/> records where it
+    /// position hint: a relocation during the copy changes speed, not bytes. <see cref="global::LuminPack.Code.LuminKernelPolicy"/> records where it
     /// beats the 256-bit schedule and the runtime copy (Intel with 512-bit vectors from 128 bytes, Zen 5 from 512 bytes
     /// through 24 KiB).</remarks>
     [MethodImpl(MethodImplOptions.NoInlining)]

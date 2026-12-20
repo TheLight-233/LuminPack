@@ -16,12 +16,42 @@ public static unsafe partial class LuminPackBurst
     /// <param name="destinationOffsets">Corresponding destination offsets.</param>
     /// <param name="plan">The converter-owned immutable precomputed plan, or the default descriptor for legacy callers.</param>
     /// <returns>The completed element prefix, or zero when unavailable.</returns>
+    /// <param name="portable">Zero for general conversion, one for packed writes, two for packed reads.</param>
     internal static int TryLayout(ref byte source, ref byte destination, int count, int sourceStride, int destinationStride,
-        ReadOnlySpan<int> sourceOffsets, ReadOnlySpan<int> destinationOffsets, in global::LuminPack.Utility.LuminLayoutPlan plan = default)
+        ReadOnlySpan<int> sourceOffsets, ReadOnlySpan<int> destinationOffsets, in global::LuminPack.Utility.LuminLayoutPlan plan = default,
+        int portable = 0)
     {
         var registration = Volatile.Read(ref _registration);
         if (registration is null || count <= 0)
             return 0;
+        if (global::LuminPack.Code.LuminKernelPolicy.UseNativeLayout(count))
+        {
+            if (registration.Table.GroupedLayout != null && sourceStride != destinationStride &&
+                sourceOffsets.Length == destinationOffsets.Length && (portable == 0 || plan.Mode != 0))
+            {
+                int grouped;
+                fixed (byte* input = &source)
+                fixed (byte* output = &destination)
+                fixed (int* from = sourceOffsets)
+                fixed (int* to = destinationOffsets)
+                    grouped = registration.Table.GroupedLayout(input, output, count, sourceStride, destinationStride,
+                        from, to, sourceOffsets.Length);
+                ValidateCompleted(grouped, count);
+                if (grouped != 0)
+                    return grouped;
+            }
+            if (portable != 0 && plan.Mode != 0 && registration.Table.PortableLayout != null)
+            {
+                int converted;
+                fixed (byte* input = &source)
+                fixed (byte* output = &destination)
+                fixed (global::LuminPack.Utility.LuminLayoutPlan* descriptor = &plan)
+                    converted = registration.Table.PortableLayout(input, output, count, descriptor, portable - 1);
+                ValidateCompleted(converted, count);
+                if (converted != 0)
+                    return converted;
+            }
+        }
         if (registration.Table.LayoutPlanned != null)
         {
             if (plan.Mode == 0 || !global::LuminPack.Code.LuminKernelPolicy.UseNativeLayout(count))

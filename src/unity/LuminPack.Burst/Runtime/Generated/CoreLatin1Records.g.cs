@@ -8,9 +8,21 @@ using Unsafe = LuminPack.Burst.KernelMemory;
 
 namespace LuminPack.Burst
 {
-    // Core source SHA256: Utility/Text/StringSerializer.Latin1Record.cs 2A85E2C14D36B6212CBB8EBEF19F7C55EC55644E8DFF3FC595043AA50A10000B
+    using LuminPackMarshal = global::LuminPack.Burst.KernelMemory;
+
+    // Core source SHA256: Utility/Text/StringSerializer.Latin1Record.cs 4D1E393520B586337EF1520403C5DEA7A02820223412E48A6836957C748CADD9
     internal static unsafe class CoreLatin1Records
     {
+        /// <summary>Encodes the compact record header of a Latin-1 payload.</summary>
+        /// <param name="length">The character count.</param>
+        /// <returns>The odd record header.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int Latin1Header(int length) => (length << 1) | 1;
+        /// <summary>Returns the payload width of a nonnegative UTF-16 length record header.</summary>
+        /// <param name="header">The record header.</param>
+        /// <returns>The payload byte count; negative headers stay negative.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int Utf16RecordPayload(int header) => (header & 1) != 0 ? header >> 1 : header;
         /// <summary>Checks a character span using the same bounded Latin-1 kernels as string records.</summary>
         /// <param name="value">The complete character range.</param>
         /// <returns>Whether every code unit fits one byte.</returns>
@@ -99,6 +111,126 @@ namespace LuminPack.Burst
             for (; i + 8 < length; i += 8)
                 rest |= Vector128.LoadUnsafe(ref chars, i);
             return (rest & high128) == Vector128<ushort>.Zero;
+        }
+
+        /// <summary>Writes a nonempty string's UTF-16 length record payload and returns its header.</summary>
+        /// <param name="destination">The first payload byte, followed by room for <c>2 * value.Length</c> bytes.</param>
+        /// <param name="value">The nonempty string.</param>
+        /// <returns>The record header: the compact Latin-1 header, or the raw UTF-16 byte count.</returns>
+        /// <remarks>Only the 1 to 16 character Latin-1 form is inlined; record sites stay small enough for the JIT to
+        /// keep the writer's cursor in registers around them.</remarks>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int WriteUtf16RecordPayload(ref byte destination, ReadOnlySpan<char> value)
+        {
+            int length = value.Length;
+            if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 1) <= 15)
+            {
+                int header = TryWriteShortUtf16RecordPayload(ref destination, value, length);
+                if (header != 0)
+                    return header;
+            }
+
+            return WriteUtf16RecordPayloadSlow(ref destination, value);
+        }
+
+        /// <summary>Writes a 1-to-16-character Latin-1 payload within its exact compact width.</summary>
+        /// <param name="destination">The first payload byte, followed by room for the compact form.</param>
+        /// <param name="value">The string, on a 64-bit target with accelerated 128-bit vectors.</param>
+        /// <param name="length">The string's validated length, from 1 to 16.</param>
+        /// <returns>The compact record header, or zero when a code unit is above U+00FF.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int TryWriteShortUtf16RecordPayload(ref byte destination, ReadOnlySpan<char> value, int length)
+        {
+            if (length < 8)
+                return WriteSmallUtf16Payload(ref destination, value, length, allowRaw: false);
+            ref ushort chars = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value));
+            var first = Vector128.LoadUnsafe(ref chars);
+            var last = Vector128.LoadUnsafe(ref chars, (nuint)(uint)(length - 8));
+            if (((first | last) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
+                return 0;
+            var narrowed = CoreStringSerializer.NarrowValidatedLatin1(first, last).AsUInt64();
+            KernelMemory.WriteUnaligned(ref destination, narrowed.ToScalar());
+            KernelMemory.WriteUnaligned(ref Unsafe.Add(ref destination, (nint)(uint)(length - 8)), narrowed.GetElement(1));
+            return Latin1Header(length);
+        }
+
+        /// <summary>Writes one to seven characters from the same bounded loads used for classification.</summary>
+        /// <param name="destination">The start of the reserved payload.</param>
+        /// <param name="value">The captured string on a 64-bit target.</param>
+        /// <param name="length">The validated character count from one through seven.</param>
+        /// <param name="allowRaw">Whether the caller has room for the full UTF-16 representation.</param>
+        /// <returns>The record header, or zero with no stores for wide text in a compact-only reservation.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int WriteSmallUtf16Payload(ref byte destination, ReadOnlySpan<char> value, int length, bool allowRaw)
+        {
+            ref byte input = ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(value));
+            if (length >= 4)
+            {
+                nuint back = (nuint)(uint)(length - 4);
+                ulong head = KernelMemory.ReadUnaligned<ulong>(ref input);
+                ulong tail = KernelMemory.ReadUnaligned<ulong>(ref Unsafe.Add(ref input, back * sizeof(char)));
+                if (((head | tail) & 0xFF00FF00FF00FF00UL) == 0)
+                {
+                    WritePackedLatin1(ref destination, back, head, tail);
+                    return Latin1Header(length);
+                }
+
+                if (!allowRaw)
+                    return 0;
+                KernelMemory.WriteUnaligned(ref destination, head);
+                KernelMemory.WriteUnaligned(ref Unsafe.Add(ref destination, back * sizeof(char)), tail);
+            }
+            else if (length >= 2)
+            {
+                nuint back = (nuint)(uint)(length - 2);
+                uint head = KernelMemory.ReadUnaligned<uint>(ref input);
+                uint tail = KernelMemory.ReadUnaligned<uint>(ref Unsafe.Add(ref input, back * sizeof(char)));
+                if (((head | tail) & 0xFF00FF00U) == 0)
+                {
+                    KernelMemory.WriteUnaligned(ref destination, (ushort)(head | (head >> 8)));
+                    KernelMemory.WriteUnaligned(ref Unsafe.Add(ref destination, back), (ushort)(tail | (tail >> 8)));
+                    return Latin1Header(length);
+                }
+
+                if (!allowRaw)
+                    return 0;
+                KernelMemory.WriteUnaligned(ref destination, head);
+                KernelMemory.WriteUnaligned(ref Unsafe.Add(ref destination, back * sizeof(char)), tail);
+            }
+            else
+            {
+                ushort unit = KernelMemory.ReadUnaligned<ushort>(ref input);
+                if (unit <= 0xFF)
+                {
+                    destination = (byte)unit;
+                    return Latin1Header(1);
+                }
+
+                if (!allowRaw)
+                    return 0;
+                KernelMemory.WriteUnaligned(ref destination, unit);
+            }
+
+            return length * sizeof(char);
+        }
+
+        /// <summary>Writes any nonempty string's UTF-16 length record payload outside inlined record sites.</summary>
+        /// <param name="destination">The first payload byte, followed by room for <c>2 * value.Length</c> bytes.</param>
+        /// <param name="value">The nonempty string.</param>
+        /// <returns>The record header.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static unsafe int WriteUtf16RecordPayloadSlow(ref byte destination, ReadOnlySpan<char> value)
+        {
+            int length = value.Length;
+            ref char source = ref MemoryMarshal.GetReference(value);
+            if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && length > 16)
+                return WriteLongUtf16RecordPayload(ref destination, ref source, length, reserved: false);
+            if (TryNarrowLatin1(ref source, ref destination, length))
+                return Latin1Header(length);
+            // A code unit above U+00FF: the narrowed prefix is overwritten by the raw payload.
+            int bytes = length * sizeof(char);
+            CoreStringSerializer.SerializeUtf16(ref destination, ref Unsafe.As<char, byte>(ref source), (uint)bytes);
+            return bytes;
         }
 
         /// <summary>Narrows characters to bytes when every one is at most U+00FF.</summary>
@@ -196,6 +328,141 @@ namespace LuminPack.Burst
             KernelMemory.WriteUnaligned(ref Unsafe.Add(ref destination, back), PackLatin1(tail));
         }
 
+        /// <summary>Encodes a long record on an accelerated 64-bit target without reclassifying small widths.</summary>
+        /// <param name="destination">The first payload byte, with room for the raw form.</param>
+        /// <param name="source">The first UTF-16 character.</param>
+        /// <param name="length">The character count, greater than sixteen.</param>
+        /// <param name="reserved">Whether the reserved writer already handled 17 to 32 characters and up to 64 on a 256-bit target.</param>
+        /// <returns>The compact or raw header.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int WriteLongUtf16RecordPayload(ref byte destination, ref char source, int length, bool reserved)
+        {
+            if (!reserved && Vector256.IsHardwareAccelerated && length > 32 && length <= 64)
+                return WriteMediumUtf16RecordPayload256(ref destination, ref source, length);
+            ref ushort chars = ref Unsafe.As<char, ushort>(ref source);
+            if (length <= 32)
+                return WriteMediumUtf16RecordPayload128(ref destination, ref chars, length);
+            if (!Vector256.IsHardwareAccelerated && length <= 64)
+                return WriteLongUtf16Blocks(ref destination, ref source, length);
+            if (TryNarrowLatin1Long(ref chars, ref destination, (nuint)(uint)length))
+                return Latin1Header(length);
+            return WriteRawUtf16RecordPayload(ref destination, ref source, length);
+        }
+
+        /// <summary>Checks the first and last 32 characters before storing either compact block.</summary>
+        /// <param name="destination">Room for the full raw UTF-16 payload.</param>
+        /// <param name="source">The first character on a 64-bit target with accelerated 128-bit vectors.</param>
+        /// <param name="length">The character count, from 33 to 64.</param>
+        /// <returns>The compact Latin-1 header or the raw UTF-16 byte count.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int WriteLongUtf16Blocks(ref byte destination, ref char source, int length)
+        {
+            nuint back = (nuint)(uint)(length - 32);
+            ref ushort chars = ref Unsafe.As<char, ushort>(ref source);
+            var a = Vector128.LoadUnsafe(ref chars);
+            var b = Vector128.LoadUnsafe(ref chars, 8);
+            var c = Vector128.LoadUnsafe(ref chars, 16);
+            var d = Vector128.LoadUnsafe(ref chars, 24);
+            var e = Vector128.LoadUnsafe(ref chars, back);
+            var f = Vector128.LoadUnsafe(ref chars, back + 8);
+            var g = Vector128.LoadUnsafe(ref chars, back + 16);
+            var h = Vector128.LoadUnsafe(ref chars, back + 24);
+            var both = ((a | b) | (c | d)) | ((e | f) | (g | h));
+            if ((both & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
+                return CopyMediumUtf16Payload(ref destination, ref source, length);
+            CoreStringSerializer.NarrowValidatedLatin1(a, b).StoreUnsafe(ref destination);
+            CoreStringSerializer.NarrowValidatedLatin1(c, d).StoreUnsafe(ref destination, 16);
+            CoreStringSerializer.NarrowValidatedLatin1(e, f).StoreUnsafe(ref destination, back);
+            CoreStringSerializer.NarrowValidatedLatin1(g, h).StoreUnsafe(ref destination, back + 16);
+            return Latin1Header(length);
+        }
+
+        /// <summary>Overwrites any compact prefix when classification finds a wide code unit.</summary>
+        /// <param name="destination">The reserved raw payload.</param>
+        /// <param name="source">The first character.</param>
+        /// <param name="length">The number of characters to copy.</param>
+        /// <returns>The raw byte length.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static unsafe int WriteRawUtf16RecordPayload(ref byte destination, ref char source, int length)
+        {
+            int bytes = length * sizeof(char);
+            CoreStringSerializer.SerializeUtf16(ref destination, ref Unsafe.As<char, byte>(ref source), (uint)bytes);
+            return bytes;
+        }
+
+        /// <summary>Classifies two overlapping blocks once and stores either their low bytes or their original units.</summary>
+        /// <param name="destination">The start of a reserved payload with room for the raw UTF-16 form.</param>
+        /// <param name="source">The first character on a 64-bit target with accelerated 128-bit vectors.</param>
+        /// <param name="length">The character count, from 17 to 32.</param>
+        /// <returns>The compact Latin-1 header or the raw UTF-16 byte count.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int WriteMediumUtf16RecordPayload128(ref byte destination, ref ushort source, int length)
+        {
+            nuint back = (nuint)(uint)(length - 16);
+            var a = Vector128.LoadUnsafe(ref source);
+            var b = Vector128.LoadUnsafe(ref source, 8);
+            var c = Vector128.LoadUnsafe(ref source, back);
+            var d = Vector128.LoadUnsafe(ref source, back + 8);
+            if (((a | b | c | d) & Vector128.Create((ushort)0xFF00)) == Vector128<ushort>.Zero)
+            {
+                CoreStringSerializer.NarrowValidatedLatin1(a, b).StoreUnsafe(ref destination);
+                CoreStringSerializer.NarrowValidatedLatin1(c, d).StoreUnsafe(ref destination, back);
+                return Latin1Header(length);
+            }
+
+            // Both stores of an overlapping character write the same original bytes.
+            nuint tail = back * sizeof(char);
+            a.AsByte().StoreUnsafe(ref destination);
+            b.AsByte().StoreUnsafe(ref destination, 16);
+            c.AsByte().StoreUnsafe(ref destination, tail);
+            d.AsByte().StoreUnsafe(ref destination, tail + 16);
+            return length * sizeof(char);
+        }
+
+        /// <summary>Writes the compact or raw payload of a 33-to-64-character UTF-16 length record.</summary>
+        /// <param name="destination">The first payload byte, followed by room for the raw UTF-16 form.</param>
+        /// <param name="source">The first character, on a 64-bit target with accelerated 256-bit vectors.</param>
+        /// <param name="length">The character count, from 33 to 64.</param>
+        /// <param name="outlineRaw">Whether the calling traversal keeps the raw copy outside its compact path.</param>
+        /// <returns>The compact Latin-1 header or the raw UTF-16 byte count.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int WriteMediumUtf16RecordPayload256(ref byte destination, ref char source, int length, bool outlineRaw = false)
+        {
+            ref ushort chars = ref Unsafe.As<char, ushort>(ref source);
+            nuint tail = (nuint)(uint)(length - 32);
+            var head = Vector256.LoadUnsafe(ref chars);
+            var headEnd = Vector256.LoadUnsafe(ref chars, 16);
+            var tailStart = Vector256.LoadUnsafe(ref chars, tail);
+            var tailEnd = Vector256.LoadUnsafe(ref chars, tail + 16);
+            if (((head | headEnd | tailStart | tailEnd) & Vector256.Create((ushort)0xFF00)) == Vector256<ushort>.Zero)
+            {
+                CoreStringSerializer.NarrowValidatedLatin1(head, headEnd).StoreUnsafe(ref destination);
+                CoreStringSerializer.NarrowValidatedLatin1(tailStart, tailEnd).StoreUnsafe(ref destination, tail);
+                return Latin1Header(length);
+            }
+
+            return outlineRaw ? CopyMediumUtf16PayloadOutlined(ref destination, ref source, length) : CopyMediumUtf16Payload(ref destination, ref source, length);
+        }
+
+        /// <inheritdoc cref="CopyMediumUtf16Payload"/>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static unsafe int CopyMediumUtf16PayloadOutlined(ref byte destination, ref char source, int length) => CopyMediumUtf16Payload(ref destination, ref source, length);
+        /// <summary>Copies the raw medium payload with two complete bounded 64-byte blocks.</summary>
+        /// <param name="destination">The first payload byte, followed by room for the raw UTF-16 form.</param>
+        /// <param name="source">The first character on an accelerated 64-bit target.</param>
+        /// <param name="length">The character count, from 33 to 64.</param>
+        /// <returns>The raw UTF-16 byte count.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe int CopyMediumUtf16Payload(ref byte destination, ref char source, int length)
+        {
+            int bytes = length * sizeof(char);
+            ref byte first = ref Unsafe.As<char, byte>(ref source);
+            nuint rawTail = (nuint)(uint)(bytes - 64);
+            LuminPackMarshal.CopyBlockUnaligned(ref destination, ref first, 64);
+            LuminPackMarshal.CopyBlockUnaligned(ref Unsafe.Add(ref destination, rawTail), ref Unsafe.Add(ref first, rawTail), 64);
+            return bytes;
+        }
+
         /// <summary>Narrows more than sixteen characters with whole vectors and an overlapping final block.</summary>
         /// <param name="source">The first character.</param>
         /// <param name="destination">Room for <paramref name="length"/> bytes.</param>
@@ -277,6 +544,56 @@ namespace LuminPack.Burst
         /// <returns>The widened characters in the low half; the upper half is unspecified.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static unsafe Vector128<ushort> WidenFourLatin1(uint bytes) => Sse2.IsSupported ? Vector128.WidenLower(Vector128.CreateScalarUnsafe(bytes).AsByte()) : Vector128.CreateScalarUnsafe(WidenLatin1(bytes)).AsUInt16();
+        /// <summary>Widens or compares 17 to 64 Latin-1 bytes with a leading and an overlapping trailing block.</summary>
+        /// <param name="source">The first of <paramref name="length"/> readable payload bytes.</param>
+        /// <param name="chars">The first character of the candidate or of the unpublished destination string.</param>
+        /// <param name="length">The character count, from 17 to 32, or up to 64 when 256-bit vectors are accelerated.</param>
+        /// <param name="compare">Whether to compare with <paramref name="chars"/> instead of storing into it.</param>
+        /// <returns>Whether every character equals its widened byte; always <see langword="true"/> when storing.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe bool Latin1Medium(ref byte source, ref ushort chars, int length, bool compare)
+        {
+            if (length <= 32)
+            {
+                nuint back = (nuint)(uint)(length - 16);
+                if (Avx2.IsSupported)
+                {
+                    // The leading and trailing 16-byte loads both remain within the validated payload.
+                    var first = Avx2.ConvertToVector256Int16(Vector128.LoadUnsafe(ref source)).AsUInt16();
+                    if (compare && !Vector256.EqualsAll(first, Vector256.LoadUnsafe(ref chars)))
+                        return false;
+                    var last = Avx2.ConvertToVector256Int16(Vector128.LoadUnsafe(ref source, back)).AsUInt16();
+                    if (compare)
+                        return Vector256.EqualsAll(last, Vector256.LoadUnsafe(ref chars, back));
+                    first.StoreUnsafe(ref chars);
+                    last.StoreUnsafe(ref chars, back);
+                    return true;
+                }
+
+                var(a, b) = Vector128.Widen(Vector128.LoadUnsafe(ref source));
+                var(c, d) = Vector128.Widen(Vector128.LoadUnsafe(ref source, back));
+                if (compare)
+                    return ((a ^ Vector128.LoadUnsafe(ref chars)) | (b ^ Vector128.LoadUnsafe(ref chars, 8)) | (c ^ Vector128.LoadUnsafe(ref chars, back)) | (d ^ Vector128.LoadUnsafe(ref chars, back + 8))) == Vector128<ushort>.Zero;
+                a.StoreUnsafe(ref chars);
+                b.StoreUnsafe(ref chars, 8);
+                c.StoreUnsafe(ref chars, back);
+                d.StoreUnsafe(ref chars, back + 8);
+                return true;
+            }
+
+            nuint tail = (nuint)(uint)(length - 32);
+            if (!compare)
+            {
+                WidenLatin1Block(ref source, ref chars, 0);
+                WidenLatin1Block(ref source, ref chars, tail);
+                return true;
+            }
+
+            var(e, f) = Vector256.Widen(Vector256.LoadUnsafe(ref source));
+            var(g, h) = Vector256.Widen(Vector256.LoadUnsafe(ref source, tail));
+            return ((e ^ Vector256.LoadUnsafe(ref chars)) | (f ^ Vector256.LoadUnsafe(ref chars, 16)) | (g ^ Vector256.LoadUnsafe(ref chars, tail)) | (h ^ Vector256.LoadUnsafe(ref chars, tail + 16))) == Vector256<ushort>.Zero;
+        }
+
         /// <summary>Widens a Latin-1 payload into an unpublished string.</summary>
         /// <param name="source">The first payload byte.</param>
         /// <param name="destination">The first character of the string.</param>
@@ -482,6 +799,135 @@ namespace LuminPack.Burst
 
             var(tailLower, tailUpper) = Vector128.Widen(Vector128.LoadUnsafe(ref source, last128));
             return ((tailLower ^ Vector128.LoadUnsafe(ref chars, last128)) | (tailUpper ^ Vector128.LoadUnsafe(ref chars, last128 + 8))) == Vector128<ushort>.Zero;
+        }
+
+        // Core source SHA256: Core/LuminPackWriter.Strings.cs 645302685F6E329C4D3CF4DBDE5459F41805F00567FC4FDD4E541F1A460E5625
+        /// <summary>Writes a compact or raw short record from the same two bounded input loads.</summary>
+        /// <param name="record">The first record byte, followed by room for the raw form.</param>
+        /// <param name="value">The captured string, on 64-bit targets with accelerated 128-bit vectors.</param>
+        /// <param name="length">The character count, from eight through sixteen.</param>
+        /// <returns>The exact width including the header.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int WriteShortUtf16Record(ref byte record, ReadOnlySpan<char> value, int length)
+        {
+            nuint tail = (nuint)(uint)(length - 8);
+            ref ushort chars = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value));
+            ref byte payload = ref Unsafe.Add(ref record, sizeof(int));
+            var head = Vector128.LoadUnsafe(ref chars);
+            var end = Vector128.LoadUnsafe(ref chars, tail);
+            if (((head | end) & Vector128.Create((ushort)0xFF00)) == Vector128<ushort>.Zero)
+            {
+                var packed = CoreStringSerializer.NarrowValidatedLatin1(head, end).AsUInt64();
+                KernelMemory.WriteUnaligned(ref payload, packed.ToScalar());
+                KernelMemory.WriteUnaligned(ref Unsafe.Add(ref payload, tail), packed.GetElement(1));
+                KernelMemory.WriteUnaligned(ref record, Latin1Header(length));
+                return sizeof(int) + length;
+            }
+
+            head.AsByte().StoreUnsafe(ref payload);
+            end.AsByte().StoreUnsafe(ref payload, tail * sizeof(char));
+            KernelMemory.WriteUnaligned(ref record, length * sizeof(char));
+            return sizeof(int) + length * sizeof(char);
+        }
+
+        /// <summary>Validates both short strings before storing their packed records in one pass.</summary>
+        /// <param name="current">The start of a window proved large enough for both raw records.</param>
+        /// <param name="first">The first string, eight to sixteen characters long.</param>
+        /// <param name="second">The next string, eight to sixteen characters long.</param>
+        /// <returns>The combined byte count, or zero with the window untouched if either string needs UTF-16.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int TryWriteShortLatin1Pair(ref byte current, ReadOnlySpan<char> first, ReadOnlySpan<char> second)
+        {
+            nuint firstTail = (uint)(first.Length - 8);
+            nuint secondTail = (uint)(second.Length - 8);
+            ref ushort firstChars = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(first));
+            ref ushort secondChars = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(second));
+            var a = Vector128.LoadUnsafe(ref firstChars);
+            var b = Vector128.LoadUnsafe(ref firstChars, firstTail);
+            var c = Vector128.LoadUnsafe(ref secondChars);
+            var d = Vector128.LoadUnsafe(ref secondChars, secondTail);
+            if (((a | b | c | d) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
+                return 0;
+            var left = CoreStringSerializer.NarrowValidatedLatin1(a, b).AsUInt64();
+            var right = CoreStringSerializer.NarrowValidatedLatin1(c, d).AsUInt64();
+            KernelMemory.WriteUnaligned(ref current, Latin1Header(first.Length));
+            ref byte leftBytes = ref Unsafe.Add(ref current, sizeof(int));
+            KernelMemory.WriteUnaligned(ref leftBytes, left.ToScalar());
+            KernelMemory.WriteUnaligned(ref Unsafe.Add(ref leftBytes, firstTail), left.GetElement(1));
+            ref byte next = ref Unsafe.Add(ref leftBytes, (nuint)(uint)first.Length);
+            KernelMemory.WriteUnaligned(ref next, Latin1Header(second.Length));
+            ref byte rightBytes = ref Unsafe.Add(ref next, sizeof(int));
+            KernelMemory.WriteUnaligned(ref rightBytes, right.ToScalar());
+            KernelMemory.WriteUnaligned(ref Unsafe.Add(ref rightBytes, secondTail), right.GetElement(1));
+            return 2 * sizeof(int) + first.Length + second.Length;
+        }
+
+        /// <summary>Writes one reserved 17-to-32-character record.</summary>
+        /// <param name="record">The record start, with room for the header and the raw UTF-16 payload.</param>
+        /// <param name="value">The string, on a 64-bit target with accelerated 128-bit vectors.</param>
+        /// <param name="length">The string's length.</param>
+        /// <returns>The width of the complete compact or raw record.</returns>
+        /// <remarks>Two 16-character blocks cover the whole input and stay in bounds even at length 17.</remarks>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int WriteMediumUtf16Record(ref byte record, ReadOnlySpan<char> value, int length)
+        {
+            ref ushort chars = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value));
+            ref byte payload = ref Unsafe.Add(ref record, sizeof(int));
+            if (!Vector256.IsHardwareAccelerated)
+            {
+                int header = WriteMediumUtf16RecordPayload128(ref payload, ref chars, length);
+                KernelMemory.WriteUnaligned(ref record, header);
+                return sizeof(int) + Utf16RecordPayload(header);
+            }
+
+            nuint tail = (nuint)(uint)(length - 16);
+            var head = Vector256.LoadUnsafe(ref chars);
+            var end = Vector256.LoadUnsafe(ref chars, tail);
+            if (((head | end) & Vector256.Create((ushort)0xFF00)) == Vector256<ushort>.Zero)
+            {
+                var packed = CoreStringSerializer.NarrowValidatedLatin1(head, end);
+                packed.GetLower().StoreUnsafe(ref payload);
+                packed.GetUpper().StoreUnsafe(ref payload, tail);
+                KernelMemory.WriteUnaligned(ref record, Latin1Header(length));
+                return sizeof(int) + length;
+            }
+
+            head.AsByte().StoreUnsafe(ref payload);
+            end.AsByte().StoreUnsafe(ref payload, tail * sizeof(char));
+            int bytes = length * sizeof(char);
+            KernelMemory.WriteUnaligned(ref record, bytes);
+            return sizeof(int) + bytes;
+        }
+
+        // Core source SHA256: Core/LuminPackReader.Strings.cs 0344B8861A225E2D964335CC31766B984D84F526C29066222ADC59292C846EF6
+        internal static bool ValidateTokenSurrogatesAvx2(ReadOnlySpan<char> suffix)
+        {
+            var mask = Vector256.Create((ushort)0xfc00);
+            var highTag = Vector256.Create((ushort)0xd800);
+            var lowTag = Vector256.Create((ushort)0xdc00);
+            ref ushort units = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(suffix));
+            uint pendingLow = 0;
+            int index = 0;
+            for (; index <= suffix.Length - Vector256<ushort>.Count; index += Vector256<ushort>.Count)
+            {
+                var tags = Vector256.LoadUnsafe(ref units, (nuint)index) & mask;
+                uint high = Vector256.Equals(tags, highTag).AsByte().ExtractMostSignificantBits();
+                uint low = Vector256.Equals(tags, lowTag).AsByte().ExtractMostSignificantBits();
+                // Each UTF-16 lane supplies two mask bits. A high half requires the following lane to be low.
+                if (((high << 2) | pendingLow) != low)
+                    return false;
+                pendingLow = high >> 30;
+            }
+
+            if (pendingLow != 0)
+                index--;
+            for (; index < suffix.Length; index++)
+            {
+                if (char.IsSurrogate(suffix[index]) && (!char.IsHighSurrogate(suffix[index]) || ++index == suffix.Length || !char.IsLowSurrogate(suffix[index])))
+                    return false;
+            }
+
+            return true;
         }
     }
 }

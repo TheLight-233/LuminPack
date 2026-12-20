@@ -299,6 +299,7 @@ The history of individual approvals lives in Git. When this document, the code a
 - **Burst DOM and equality.** ABI version eight adds UTF-8 document scanning and UTF-16 literal comparison over pinned windows of at least 128 bytes. The reader retains UTF-8 validation, escape decoding and cursor updates. Byte comparisons of equal-length windows of at least 256 bytes may use the existing ordinary equality slot. Authentication tags keep their separate comparison.
 - **Burst collection transfers.** ABI version nine exposes only validated, disjoint, reference-free storage. Core retains layout proofs, range checks, snapshot locks, version checks, bucket construction and publication. Older tables, absent slots and declined calls use Core.
 - **Burst pair transfers.** ABI version ten keeps the actual field-offset and disjoint-window proofs in Core. Padded tree pairs transfer only key and value bytes. Equal-width interleaving returns complete pairs and leaves tails, cursor movement and length checks to Core.
+- **Burst windows.** ABI version eleven pins complete windows for one call. Speculative string and JSON writes require private output. Core owns objects, cursor movement, exceptions and length checks. Layout conversions use validated offsets and strides.
 - **Burst decimal reduction.** ABI version nine accepts only bounded sixteen-digit windows. Core retains sign, overflow, exponent, rounding and cursor handling. Word-based validation remains available when the target lacks the required instructions or declines.
 
 ## 3. Safety rules

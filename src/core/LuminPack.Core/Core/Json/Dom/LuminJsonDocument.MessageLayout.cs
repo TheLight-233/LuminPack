@@ -302,6 +302,14 @@ public sealed partial class LuminJsonDocument
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static bool Matches(ref byte source, ref byte expected, ref byte mask, int length)
         {
+#if NETSTANDARD2_1
+            if (length >= 16)
+            {
+                int match = global::LuminPack.Core.LuminPackBurst.TryMaskedEqual(ref source, ref expected, ref mask, length);
+                if (match >= 0)
+                    return match != 0;
+            }
+#endif
             int i = 0;
 #if NET8_0_OR_GREATER
             if (Vector512.IsHardwareAccelerated)
@@ -346,6 +354,19 @@ public sealed partial class LuminJsonDocument
                 }
             }
 #endif
+            if (IntPtr.Size == 8)
+            {
+                for (; i <= length - 8; i += 8)
+                    if ((Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, i)) &
+                        Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref mask, i))) !=
+                        Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref expected, i)))
+                        return false;
+            }
+            for (; i <= length - 4; i += 4)
+                if ((Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref source, i)) &
+                    Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref mask, i))) !=
+                    Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref expected, i)))
+                    return false;
             for (; i < length; i++)
                 if ((Unsafe.Add(ref source, i) & Unsafe.Add(ref mask, i)) != Unsafe.Add(ref expected, i))
                     return false;
