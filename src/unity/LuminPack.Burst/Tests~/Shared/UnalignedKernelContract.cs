@@ -43,6 +43,18 @@ namespace LuminPack.Burst.Tests
             var reference = new Span<byte>(expected, 4 * count + 2);
             var output = new Span<byte>(actual, reference.Length);
             reference.Fill(0xCC);
+            Check(layout(input + 1, actual + 1, int.MaxValue, &plan) == 0);
+            Check(layout(actual + 1, actual + 2, count, &plan) == 0);
+            // Corrupt one field at a time in an unaligned copy, leaving the typed plan untouched.
+            foreach (string field in new[] { nameof(plan.PerBlock), nameof(plan.Reserve), nameof(plan.InputVectors) })
+            {
+                new ReadOnlySpan<byte>(&plan, sizeof(LuminLayoutPlan)).CopyTo(new Span<byte>(description + 1, sizeof(LuminLayoutPlan)));
+                int position = (int)System.Runtime.InteropServices.Marshal.OffsetOf<LuminLayoutPlan>(field);
+                new Span<byte>(description + 1 + position, sizeof(int)).Clear();
+                output.Fill(0xCC);
+                Check(layout(input + 1, actual + 1, count, (LuminLayoutPlan*)(description + 1)) == 0);
+                Check(reference.SequenceEqual(output));
+            }
             int prefix = layout(input + 1, expected + 1, count, &plan);
             for (int offset = 1; offset <= 8; offset++)
             {

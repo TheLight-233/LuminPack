@@ -23,6 +23,25 @@ Check(PackedSimd.IsSupported == accelerated && Vector128.IsHardwareAccelerated =
 Check(Simd128.CanShuffle == accelerated);
 Check(Simd128.CanScanText == accelerated);
 
+// Force wide fixed values through the 32-bit unaligned storage helpers at every byte offset.
+for (int offset = 1; offset <= 16; offset++)
+{
+    var storage = new byte[33];
+    storage.AsSpan().Fill(0xA5);
+    var wide = new Guid("00112233-4455-6677-8899-aabbccddeeff");
+    Check(LuminPackWriter.Write(ref storage[offset], wide) == 16);
+    Check(storage.AsSpan(offset, 16).SequenceEqual(wide.ToByteArray()));
+    Check(LuminPackReader.Read<Guid>(ref storage[offset]) == wide);
+    Check(storage[offset - 1] == 0xA5 && storage[offset + 16] == 0xA5);
+
+    var record = storage.AsSpan(offset, 16);
+    var reader = new LuminPackReader(ref record);
+    byte[] raw = new byte[18];
+    Check(!reader.ReadCanonicalBatch(ref raw[1], 16, 1, 0xFEUL));
+    Check(reader.Position == 16 && raw.AsSpan(1, 16).SequenceEqual(record));
+    Check(raw[0] == 0 && raw[17] == 0);
+}
+
 for (int n = 0; n < 128; n++)
 {
     string prefix = new string('x', n);
@@ -81,6 +100,14 @@ for (int n = 0; n < 128; n++)
         var output = new byte[n];
         Check(ShortAsciiTranscoder.TryEncode(prefix, output, true));
         Check(output.AsSpan().SequenceEqual(Encoding.ASCII.GetBytes(prefix)));
+        // The non-escaping branch uses two eight-byte stores for lengths 8 through 16.
+        var shifted = new byte[n + 2];
+        shifted.AsSpan().Fill(0xA5);
+        Check(ShortAsciiTranscoder.TryEncode(prefix, shifted.AsSpan(1, n), false));
+        Check(shifted[0] == 0xA5 && shifted[n + 1] == 0xA5 && shifted.AsSpan(1, n).SequenceEqual(output));
+        shifted.AsSpan().Fill(0xA5);
+        Check(!ShortAsciiTranscoder.TryEncode(prefix, shifted.AsSpan(1, n - 1), false));
+        Check(shifted.AsSpan().IndexOfAnyExcept((byte)0xA5) < 0);
         foreach (char invalid in "\n\"\\\u00FF\u8000")
         {
             output.AsSpan().Fill(0xaa);

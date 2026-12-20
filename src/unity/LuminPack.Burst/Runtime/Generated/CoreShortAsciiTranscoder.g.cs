@@ -11,7 +11,7 @@ namespace LuminPack.Burst
 {
     using LuminPackMarshal = global::LuminPack.Burst.KernelMemory;
 
-    // Core source SHA256: Internal/ShortAsciiTranscoder.cs 9AF1D8DCC4A454E3891C0C76A1FD93134627FA7B59D3636DC8B5B8CDED6F936E
+    // Core source SHA256: Internal/ShortAsciiTranscoder.cs B9E83C3D4385CB5604DBA5C4DE44D28A23E5352B8E8D388E857FE87BCB4EC6C9
     internal static unsafe class CoreShortAsciiTranscoder
     {
         // Two overlapping loads/stores cover 4..32 characters without touching bytes
@@ -79,8 +79,9 @@ namespace LuminPack.Burst
             }
             else
             {
-                Unsafe.WriteUnaligned(ref output, bytes.GetLower());
-                Unsafe.WriteUnaligned(ref Unsafe.Add(ref output, unchecked((nint)(uint)(length - 8))), bytes.GetUpper());
+                // Vector64 is an eight-byte value, even on 32-bit targets. Use the fixed storage copy path.
+                KernelMemory.WriteUnaligned(ref output, bytes.GetLower());
+                KernelMemory.WriteUnaligned(ref Unsafe.Add(ref output, unchecked((nint)(uint)(length - 8))), bytes.GetUpper());
             }
 
             return true;

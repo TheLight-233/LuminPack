@@ -29,11 +29,50 @@ function check(actual, expected) {
     checks++;
 }
 
+// Pinned match tails end at the last byte of Wasm memory. Invalid back references must not start a copy.
+const countMatch = kernel("CountMatch"), expand = kernel("CopyMatch");
+bytes.fill(0xa5, end - 512);
+expand(end - 512, 256, 0);
+expand(end - 512, 0xffffffff, 16);
+check(bytes.subarray(end - 512).every(value => value === 0xa5), true);
+check(countMatch(0xfffffffc, end - 128, 16), 0);
+for (let n = 0; n <= 259; n++) {
+    const input = end - n;
+    bytes.fill(91, input);
+    bytes.fill(91, flag, flag + n);
+    check(countMatch(input, flag, n), n);
+    if (n > 0) {
+        bytes[end - 1] ^= 1;
+        check(countMatch(input, flag, n), n - 1);
+    }
+    for (const period of [1, 3, 8, 17, 33, 64]) {
+        for (let j = 0; j < period; j++) bytes[input - period + j] = 1 + j;
+        expand(input, n, period);
+        for (let j = 0; j < n; j++) check(bytes[input + j], 1 + j % period);
+    }
+}
+
 // End each new byte or UTF-16 range exactly at the linear-memory limit.
 const record = kernel("Utf16Record"), equal16 = kernel("Utf16Equal");
 const masked = kernel("MaskedEqual"), writeBody = kernel("JsonWriteUtf8");
 const shortString = kernel("JsonShortString"), unescape = kernel("JsonUnescape");
 const escaped = kernel("JsonEscaped"), mixed = kernel("JsonMixedUtf8");
+// Rejected transfers must not touch a partial, overlapping or overflowing address range.
+const transfer = kernel("TransferCollection"), copyRows = kernel("CopyRows");
+const grouped = kernel("GroupedLayout");
+bytes.fill(0xa5, end - 4096);
+for (const op of [0, 1, 2, 3, -1, -2, -4, -8, -16]) {
+    check(transfer(end - 2048, end - 2047, 32, op), 0);
+    check(transfer(end - 2047, end - 2048, 32, op), 0);
+    check(transfer(end - 4096, end - 2048, 0x7fffffff, op), 0);
+    check(transfer(0xfffffff8, end - 2048, 32, op), 0);
+}
+check(copyRows(end - 1024, end - 1023, 32, 2), 0);
+check(record(0xfffffff8, 16, end - 2048), 0);
+check(grouped(end - 4096, end - 2048, 0x7fffffff, 8, 4, flag, flag, 1), 0);
+check(masked(0, 0, 0, 0), 1);
+check(bytes.subarray(end - 4096).every(value => value === 0xa5), true);
+
 for (let n = 1; n <= 257; n++) {
     const text = end - 2 * n, out = end - 3 * n - 2049, mask = end - 6145;
     for (let i = 0; i < n; i++) view.setUint16(text + 2 * i, 65 + i % 26, true);

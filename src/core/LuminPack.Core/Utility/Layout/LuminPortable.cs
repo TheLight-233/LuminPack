@@ -71,6 +71,7 @@ public static class LuminPortable<T, TLayout>
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() || Wire <= 0)
                 return;
             var offsets = new int[Wire];
+            offsets.AsSpan().Fill(-1);
             default(TLayout).Describe(offsets);
             foreach (int offset in offsets)
                 if ((uint)offset >= (uint)Size)
@@ -104,9 +105,10 @@ public static class LuminPortable<T, TLayout>
     /// <summary>Verifies the actual byte layout and builds any required shuffle masks once per closed type.</summary>
     static LuminPortable()
     {
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+            return;
         int size = Unsafe.SizeOf<T>(), wire = default(TLayout).WireSize;
-        bool testIdentity = wire > 0 && wire <= MaxIdentityProbeWidth && size == wire &&
-            !RuntimeHelpers.IsReferenceOrContainsReferences<T>();
+        bool testIdentity = wire > 0 && wire <= MaxIdentityProbeWidth && size == wire;
 #if NET8_0_OR_GREATER
         bool shuffle = wire > 0 && wire <= 32 && size <= 32 && Internal.Simd128.CanShuffle;
         if (!testIdentity && !shuffle)
@@ -115,8 +117,7 @@ public static class LuminPortable<T, TLayout>
 #endif
             return;
         Span<int> offsets = wire <= 128 ? stackalloc int[wire] : new int[wire];
-        if (testIdentity)
-            offsets.Fill(-1);
+        offsets.Fill(-1);
         default(TLayout).Describe(offsets);
         if (testIdentity)
         {
@@ -173,15 +174,18 @@ public static class LuminPortable<T, TLayout>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int Pack(ref T source, int count, ref byte destination)
     {
-        if (Identity && count > 0 && TryCopyIdentity(ref Unsafe.As<T, byte>(ref source), count, ref destination))
-            return count;
+        if (count <= 0)
+            return 0;
+        if (Identity)
+            return TryCopyIdentity(ref Unsafe.As<T, byte>(ref source), count, ref destination) ? count : 0;
 #if NETSTANDARD2_1
-        if (count > 0 && global::LuminPack.Core.LuminPackBurst.UseLayout(count) && NativeLayout.Valid)
+        if (global::LuminPack.Core.LuminPackBurst.UseLayout(count) && NativeLayout.Valid &&
+            Disjoint(ref Unsafe.As<T, byte>(ref source), NativeLayout.Size, ref destination, NativeLayout.Wire, count))
             return global::LuminPack.Core.LuminPackBurst.TryLayout(ref Unsafe.As<T, byte>(ref source), ref destination,
                 count, NativeLayout.Size, NativeLayout.Wire, NativeLayout.Storage, NativeLayout.Packed, in NativeLayout.PackPlan, portable: 1);
 #endif
 #if NET8_0_OR_GREATER
-        if (Mode == 0 || count <= 0)
+        if (Mode == 0 || !Disjoint(ref Unsafe.As<T, byte>(ref source), Size, ref destination, Wire, count))
             return 0;
         if (GroupedPack is { } grouped && count >= grouped.Reserve)
             return grouped.ConvertPrefix(ref Unsafe.As<T, byte>(ref source), ref destination, count);
@@ -199,15 +203,18 @@ public static class LuminPortable<T, TLayout>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int Unpack(ref byte source, int count, ref T destination)
     {
-        if (Identity && count > 0 && TryCopyIdentity(ref source, count, ref Unsafe.As<T, byte>(ref destination)))
-            return count;
+        if (count <= 0)
+            return 0;
+        if (Identity)
+            return TryCopyIdentity(ref source, count, ref Unsafe.As<T, byte>(ref destination)) ? count : 0;
 #if NETSTANDARD2_1
-        if (count > 0 && global::LuminPack.Core.LuminPackBurst.UseLayout(count) && NativeLayout.Valid)
+        if (global::LuminPack.Core.LuminPackBurst.UseLayout(count) && NativeLayout.Valid &&
+            Disjoint(ref source, NativeLayout.Wire, ref Unsafe.As<T, byte>(ref destination), NativeLayout.Size, count))
             return global::LuminPack.Core.LuminPackBurst.TryLayout(ref source, ref Unsafe.As<T, byte>(ref destination),
                 count, NativeLayout.Wire, NativeLayout.Size, NativeLayout.Packed, NativeLayout.Storage, in NativeLayout.UnpackPlan, portable: 2);
 #endif
 #if NET8_0_OR_GREATER
-        if (Mode == 0 || count <= 0)
+        if (Mode == 0 || !Disjoint(ref source, Wire, ref Unsafe.As<T, byte>(ref destination), Size, count))
             return 0;
         if (GroupedUnpack is { } grouped && count >= grouped.Reserve)
             return grouped.ConvertPrefix(ref source, ref Unsafe.As<T, byte>(ref destination), count);
@@ -215,6 +222,21 @@ public static class LuminPortable<T, TLayout>
 #else
         return 0;
 #endif
+    }
+
+    /// <summary>Checks the full input and output before a shuffle can overwrite unread elements.</summary>
+    /// <param name="source">First input byte.</param><param name="sourceStride">Bytes per input element.</param>
+    /// <param name="destination">First output byte.</param><param name="destinationStride">Bytes per output element.</param>
+    /// <param name="count">Positive element count.</param>
+    /// <returns>Whether both extents fit native offsets and share no bytes.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool Disjoint(ref byte source, int sourceStride, ref byte destination, int destinationStride, int count)
+    {
+        long input = (long)count * sourceStride;
+        long output = (long)count * destinationStride;
+        long distance = (long)Unsafe.ByteOffset(ref source, ref destination);
+        return (IntPtr.Size == 8 || (input <= int.MaxValue && output <= int.MaxValue)) &&
+            (distance >= input || distance <= -output);
     }
 
     /// <summary>Copies complete elements when the proven identity layout's two windows are disjoint.</summary>

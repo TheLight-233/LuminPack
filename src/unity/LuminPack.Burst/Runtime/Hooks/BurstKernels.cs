@@ -147,15 +147,23 @@ namespace LuminPack.Burst
             switch (operation)
             {
                 case 0:
+                    if (!KernelMemory.CanTransfer(source, 16, destination, 8, count))
+                        return 0;
                     CoreCollections.CopyPackedDensePairLanes(ref KernelMemory.AsRef<ulong>(source), ref KernelMemory.AsRef<ulong>(destination), count);
                     break;
                 case 1:
+                    if (!KernelMemory.CanTransfer(source, 8, destination, 16, count))
+                        return 0;
                     CoreCollections.ExpandPairs(ref KernelMemory.AsRef<ulong>(source), ref KernelMemory.AsRef<ulong>(destination), count);
                     break;
                 case 2:
+                    if (!KernelMemory.CanTransfer(source, 24, destination, 12, count))
+                        return 0;
                     CoreCollections.CopyVersionPairLanes(ref *source, ref *destination, count);
                     break;
                 case 3:
+                    if (!KernelMemory.CanTransfer(source, 12, destination, 4, count))
+                        return 0;
                     CoreCollections.WriteDenseHashSetInt32(ref *destination, ref *source, count);
                     break;
                 case -1:
@@ -163,6 +171,8 @@ namespace LuminPack.Burst
                 case -4:
                 case -8:
                 case -16:
+                    if (!KernelMemory.CanTransfer(source, -operation, destination, -operation, count))
+                        return 0;
                     CoreCollections.ReverseElements(ref *source, ref *destination, count, -operation);
                     break;
                 default:
@@ -230,7 +240,8 @@ namespace LuminPack.Burst
         public static int CopyPayload(byte* destination, byte* source, uint count, int collection)
         {
             if (!KernelMemory.Is64Bit || !Vector256.IsHardwareAccelerated || count <= 32 ||
-                count > global::LuminPack.Code.LuminKernelPolicy.MediumCopyLimit || (uint)collection > 1)
+                count > global::LuminPack.Code.LuminKernelPolicy.MediumCopyLimit || (uint)collection > 1 ||
+                KernelMemory.Overlaps(source, (int)count, destination, (int)count))
                 return 0;
             if (collection != 0 && count < 256)
                 CoreCopy.CopyShortCollection(ref *destination, ref *source, count);
@@ -253,7 +264,7 @@ namespace LuminPack.Burst
         public static int Utf16Record(ushort* input, int length, byte* output)
         {
             if (length <= 0 || length > int.MaxValue / 2 || input == null || output == null ||
-                !Disjoint(input, length, output, length * 2))
+                !KernelMemory.Disjoint(input, length, output, length * 2))
                 return 0;
             return CoreLatin1Records.WriteUtf16RecordPayload(ref *output, new ReadOnlySpan<char>(input, length));
         }
@@ -268,7 +279,9 @@ namespace LuminPack.Burst
         [MonoPInvokeCallback(typeof(BurstBackend.MaskedEqualFunction))]
         public static int MaskedEqual(byte* input, byte* expected, byte* mask, int length)
         {
-            return length >= 0 && CoreLiteralBytes.Matches(ref *input, ref *expected, ref *mask, length) ? 1 : 0;
+            if (length == 0)
+                return 1;
+            return length > 0 && input != null && expected != null && mask != null && CoreLiteralBytes.Matches(ref *input, ref *expected, ref *mask, length) ? 1 : 0;
         }
 
         /// <summary>Rebases the offsets of complete disjoint document rows.</summary>
@@ -281,7 +294,7 @@ namespace LuminPack.Burst
         [MonoPInvokeCallback(typeof(BurstBackend.CopyRowsFunction))]
         public static int CopyRows(int* input, int* output, int count, int delta)
         {
-            if (count <= 0 || count > int.MaxValue / 16)
+            if (!KernelMemory.CanTransfer((byte*)input, 16, (byte*)output, 16, count))
                 return 0;
             return CoreLiteralBytes.CopyRecordPrefix(ref *input, ref *output, count, delta);
         }
@@ -295,7 +308,7 @@ namespace LuminPack.Burst
         [MonoPInvokeCallback(typeof(BurstBackend.Utf16EqualFunction))]
         public static int Utf16Equal(byte* input, ushort* candidate, int length)
         {
-            if (length <= 0 || length > int.MaxValue / 2)
+            if (length <= 0 || length > int.MaxValue / 2 || input == null || candidate == null)
                 return length == 0 ? 1 : 0;
             var text = new ReadOnlySpan<char>(candidate, length);
             bool equal = length <= 16 ? CoreStringSerializer.MatchesUtf16Record(ref *input, text)
@@ -336,7 +349,8 @@ namespace LuminPack.Burst
         public static int GroupedLayout(byte* input, byte* output, int count, int sourceStride, int destinationStride, int* sourceOffsets, int* destinationOffsets, int offsetCount)
         {
             if (!global::LuminPack.Code.LuminKernelPolicy.UseNativeLayout(count) || offsetCount <= 0 ||
-                sourceOffsets == null || destinationOffsets == null || input == null || output == null)
+                sourceOffsets == null || destinationOffsets == null || offsetCount > int.MaxValue / sizeof(int) ||
+                !KernelMemory.CanTransfer(input, sourceStride, output, destinationStride, count))
                 return 0;
             var plan = CoreGroupedLayout.Create(new ReadOnlySpan<int>(sourceOffsets, offsetCount), sourceStride,
                 new ReadOnlySpan<int>(destinationOffsets, offsetCount), destinationStride);
@@ -358,7 +372,8 @@ namespace LuminPack.Burst
                 !Simd128.CanShuffle || !KernelMemory.Is64Bit || (uint)unpack > 1)
                 return 0;
             var plan = KernelMemory.ReadUnaligned<global::LuminPack.Utility.LuminLayoutPlan>(descriptor);
-            if (plan.Mode == 0 || count < plan.Reserve || plan.PerBlock <= 0)
+            if (!ValidLayout(input, output, count, in plan) ||
+                (plan.Mode == 2 && (unpack == 0 ? plan.InputVectors : plan.OutputVectors) != 2))
                 return 0;
             CorePortable portable = default;
             portable.Size = unpack == 0 ? plan.SourceStride : plan.DestinationStride;
@@ -384,7 +399,7 @@ namespace LuminPack.Burst
         public static int JsonWriteUtf8(ushort* input, int length, byte* output, int capacity)
         {
             if (length < 16 || length > int.MaxValue / 3 || capacity < length || !BitConverter.IsLittleEndian ||
-                input == null || output == null || !Disjoint(input, length, output, capacity))
+                input == null || output == null || !KernelMemory.Disjoint(input, length, output, capacity))
                 return 0;
             var value = new ReadOnlySpan<char>(input, length);
             CoreJsonWriter writer = default;
@@ -408,7 +423,7 @@ namespace LuminPack.Burst
         public static int JsonUnescape(byte* input, int length, byte* output, int* written)
         {
             if (!Simd128.CanShuffle || !BitConverter.IsLittleEndian || length < 16 || input == null ||
-                output == null || written == null)
+                output == null || written == null || KernelMemory.Overlaps(input, length, output, length))
                 return 0;
             int offset = 0, count = 0;
             var status = CoreJsonReader.DecodeEscapedBlocks(new ReadOnlySpan<byte>(input, length),
@@ -450,10 +465,14 @@ namespace LuminPack.Burst
             var text = new ReadOnlySpan<char>(first, length);
             if (other != 0)
             {
-                if (second == null || length > 16 || (uint)(other - 8) > 8 || room < 8 + length + other)
+                if (second == null || length > 16 || (uint)(other - 8) > 8 || room < 8 + length + other ||
+                    !KernelMemory.Disjoint(first, length, output, 8 + length + other) ||
+                    !KernelMemory.Disjoint(second, other, output, 8 + length + other))
                     return 0;
                 return CoreLatin1Records.TryWriteShortLatin1Pair(ref *output, text, new ReadOnlySpan<char>(second, other));
             }
+            if (!KernelMemory.Disjoint(first, length, output, 4 + 2 * length))
+                return 0;
             return length <= 16 ? CoreLatin1Records.WriteShortUtf16Record(ref *output, text, length) :
                 CoreLatin1Records.WriteMediumUtf16Record(ref *output, text, length);
         }
@@ -486,6 +505,7 @@ namespace LuminPack.Burst
         {
             if (!AdvSimd.Arm64.IsSupported || !BitConverter.IsLittleEndian || length < 16 || capacity < 16 ||
                 capacity > int.MaxValue / 3 || input == null || output == null || written == null ||
+                !KernelMemory.Disjoint(output, capacity, input, length) ||
                 !Vector128.GreaterThanAny(Vector128.LoadUnsafe(ref *input), Vector128.Create((byte)0xdf)))
                 return 0;
             int chars = CoreJsonReader.DecodeMixedLiteral(new ReadOnlySpan<byte>(input, length),
@@ -511,7 +531,9 @@ namespace LuminPack.Burst
         public static int Layout(byte* input, byte* output, int count, int sourceStride,
             int destinationStride, int* sourceOffsets, int* destinationOffsets, int offsetCount)
         {
-            if (count <= 0 || offsetCount <= 0)
+            if (offsetCount <= 0 || offsetCount > int.MaxValue / sizeof(int) ||
+                sourceOffsets == null || destinationOffsets == null ||
+                !KernelMemory.CanTransfer(input, sourceStride, output, destinationStride, count))
                 return 0;
             CoreLayout plan = default;
             plan.Initialize(new ReadOnlySpan<int>(sourceOffsets, offsetCount), sourceStride,
@@ -533,13 +555,42 @@ namespace LuminPack.Burst
                 return 0;
             CoreLayout plan = default;
             if (KernelMemory.Is64Bit && ((nuint)descriptor & 7) == 0)
+            {
+                if (!ValidLayout(input, output, count, in *descriptor))
+                    return 0;
                 plan.Initialize(in *descriptor);
+            }
             else
             {
                 var local = KernelMemory.ReadUnaligned<global::LuminPack.Utility.LuminLayoutPlan>(descriptor);
+                if (!ValidLayout(input, output, count, in local))
+                    return 0;
                 plan.Initialize(in local);
             }
             return plan.Prefix(ref *input, ref *output, count);
+        }
+
+        /// <summary>Checks the descriptor geometry before a block loop divides or issues full vector accesses.</summary>
+        /// <param name="input">Source storage.</param><param name="output">Destination storage.</param>
+        /// <param name="count">Elements.</param><param name="plan">Aligned descriptor snapshot.</param>
+        /// <returns>Whether the last block fits both windows.</returns>
+        private static bool ValidLayout(byte* input, byte* output, int count, in global::LuminPack.Utility.LuminLayoutPlan plan)
+        {
+            if (plan.PerBlock <= 0 || plan.Reserve < plan.PerBlock || count < plan.Reserve ||
+                !KernelMemory.CanTransfer(input, plan.SourceStride, output, plan.DestinationStride, count))
+                return false;
+            if (plan.Mode == 1)
+            {
+                if (plan.InputVectors != 1 || plan.OutputVectors != 1)
+                    return false;
+            }
+            else if (plan.Mode != 2 || plan.PerBlock != 1 || (uint)(plan.InputVectors - 1) > 1 ||
+                (uint)(plan.OutputVectors - 1) > 1)
+                return false;
+
+            int read = plan.InputVectors * 16, written = plan.OutputVectors * 16;
+            return plan.PerBlock * plan.SourceStride <= read && plan.PerBlock * plan.DestinationStride <= written &&
+                plan.Reserve * plan.SourceStride >= read && plan.Reserve * plan.DestinationStride >= written;
         }
 
         #endregion
@@ -574,7 +625,7 @@ namespace LuminPack.Burst
         {
             var text = new ReadOnlySpan<char>(source, length);
             var output = new Span<byte>(destination, capacity);
-            if (flags == 2 && length >= 8 && length <= capacity / 3 && Disjoint(source, length, destination, capacity) &&
+            if (flags == 2 && length >= 8 && length <= capacity / 3 && KernelMemory.Disjoint(source, length, destination, capacity) &&
                 CoreStringSerializer.EncodeUtf8Record(text, output, out int recordBytes) == System.Buffers.OperationStatus.Done)
             {
                 *consumed = length;
@@ -582,7 +633,7 @@ namespace LuminPack.Burst
                 return (int)System.Buffers.OperationStatus.Done;
             }
             int bytes = 0;
-            int prefix = Disjoint(source, length, destination, capacity) ? CoreUtf8Runs.EncodePrefix(text, output, out bytes) : 0;
+            int prefix = KernelMemory.Disjoint(source, length, destination, capacity) ? CoreUtf8Runs.EncodePrefix(text, output, out bytes) : 0;
             var status = CoreStringSerializer.SerializeAsUtf8(text.Slice(prefix), output.Slice(bytes),
                 out int read, out int produced, (flags & 1) != 0, (flags & 2) != 0);
             *consumed = prefix + read;
@@ -606,7 +657,7 @@ namespace LuminPack.Burst
             var input = new ReadOnlySpan<byte>(source, length);
             var output = new Span<char>(destination, capacity);
             int bytes = 0;
-            int prefix = Disjoint(destination, capacity, source, length)
+            int prefix = KernelMemory.Disjoint(destination, capacity, source, length)
                     ? CoreUtf8Runs.DecodePrefix(input, output, (flags & 7) == 6, out bytes)
                     : 0;
             var status = PortableUtf8.ToUtf16(input.Slice(bytes), output.Slice(prefix),
@@ -632,15 +683,6 @@ namespace LuminPack.Burst
                 return CoreStringSerializer.MatchesAsciiRecord(ref *source, text) ? 1 : 0;
             return CoreStringSerializer.MatchesUtf8Record(bytes, text) ? 1 : 0;
         }
-
-        /// <summary>Excludes overlapping codec windows before using a prefix kernel.</summary>
-        /// <param name="wide">Character buffer.</param>
-        /// <param name="units">Character count.</param>
-        /// <param name="narrow">Byte buffer.</param>
-        /// <param name="bytes">Byte count.</param>
-        /// <returns>Whether the complete windows are disjoint.</returns>
-        private static bool Disjoint(ushort* wide, int units, byte* narrow, int bytes) =>
-            (byte*)(wide + units) <= narrow || narrow + bytes <= (byte*)wide;
 
         /// <summary>Runs Core's complete Latin-1 classification.</summary>
         /// <param name="source">Input.</param>
@@ -888,6 +930,9 @@ namespace LuminPack.Burst
         [MonoPInvokeCallback(typeof(BurstBackend.CountMatchFunction))]
         public static uint CountMatch(byte* left, byte* right, uint maximum)
         {
+            if (maximum == 0 || maximum > int.MaxValue || left == null || right == null ||
+                maximum - 1 > ~(nuint)left || maximum - 1 > ~(nuint)right)
+                return 0;
             ref byte limit = ref *(left + maximum);
             return (uint)CoreCompression.ExtendMatch(ref *left, ref *right, ref limit);
         }
@@ -900,7 +945,8 @@ namespace LuminPack.Burst
         [MonoPInvokeCallback(typeof(BurstBackend.CopyMatchFunction))]
         public static void CopyMatch(byte* destination, uint count, uint distance)
         {
-            if (count == 0)
+            if (count == 0 || count > int.MaxValue || distance == 0 || distance > int.MaxValue ||
+                (nuint)destination <= distance || count - 1 > ~(nuint)destination)
                 return;
             CoreCompression.CopyMatch(ref *destination, ref *(destination - distance), (int)count, (int)distance);
         }

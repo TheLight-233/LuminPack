@@ -7,7 +7,7 @@ using Unsafe = LuminPack.Burst.KernelMemory;
 
 namespace LuminPack.Burst
 {
-    // Core source SHA256: Utility/Layout/LuminPortable.cs 5B16CFB76223A889CECB957EB4F093AFC58092B0737ED5B658C5EC63CA4BA5F9
+    // Core source SHA256: Utility/Layout/LuminPortable.cs 70B29EEDBF5C8AE06D43947E7103709016FC0196C453FB5F19F7FAC2090A3E41
     internal unsafe struct CorePortable
     {
         /// <summary>Zero for the field-wise path, one for several elements per vector, two for one element in two vectors.</summary>

@@ -820,10 +820,10 @@ public static partial class StringSerializer
         if (first < 0x80 || first >= 0xD800 && first <= 0xDFFF)
             return false;
         bool latin = first < 0x800;
-        ref byte start = ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(source));
+        ref ushort start = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(source));
         if (Avx2.IsSupported)
         {
-            var chars = Unsafe.ReadUnaligned<Vector256<ushort>>(ref start);
+            var chars = Vector256.LoadUnsafe(ref start);
             if (latin)
                 return Avx2.MoveMask(Avx2.And(Avx2.CompareGreaterThan(chars.AsInt16(), Vector256.Create((short)127)), Avx2.CompareGreaterThan(Vector256.Create((short)2048), chars.AsInt16())).AsByte()) == -1;
             var high = chars & Vector256.Create((ushort)0xF800);
@@ -831,7 +831,7 @@ public static partial class StringSerializer
             return Avx2.MoveMask(invalid.AsByte()) == 0;
         }
 
-        return IsUniformUtf8Run(Unsafe.ReadUnaligned<Vector128<ushort>>(ref start), latin) && IsUniformUtf8Run(Unsafe.ReadUnaligned<Vector128<ushort>>(ref Unsafe.Add(ref start, 16)), latin);
+        return IsUniformUtf8Run(Vector128.LoadUnsafe(ref start), latin) && IsUniformUtf8Run(Vector128.LoadUnsafe(ref start, 8), latin);
 #else
         return false;
 #endif

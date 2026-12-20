@@ -29,8 +29,43 @@ namespace LuminPack.Burst
         {
             fixed (char* input = value)
             fixed (byte* output = destination)
-                return (byte*)(input + value.Length) <= output || output + destination.Length <= (byte*)input;
+                return Disjoint((ushort*)input, value.Length, output, destination.Length);
         }
+
+        /// <summary>Checks character and byte ranges without computing a wrapping one-past-end pointer.</summary>
+        /// <param name="wide">UTF-16 window.</param><param name="units">Character count.</param>
+        /// <param name="narrow">Byte window.</param><param name="bytes">Byte count.</param>
+        /// <returns>Whether both ranges fit the address space and share no bytes.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool Disjoint(ushort* wide, int units, byte* narrow, int bytes)
+        {
+            if (units == 0 || bytes == 0)
+                return true;
+            return units > 0 && bytes > 0 && Separate((byte*)wide, (nuint)(uint)units * 2, narrow, (nuint)(uint)bytes);
+        }
+
+        /// <summary>Validates both complete element extents before converting them to native offsets.</summary>
+        /// <param name="input">First source byte.</param><param name="sourceStride">Source element size.</param>
+        /// <param name="output">First target byte.</param><param name="targetStride">Target element size.</param>
+        /// <param name="count">Element count.</param><returns>Whether the transfer is bounded and disjoint.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool CanTransfer(byte* input, int sourceStride, byte* output, int targetStride, int count)
+        {
+            if (count <= 0 || sourceStride <= 0 || targetStride <= 0)
+                return false;
+            long source = (long)count * sourceStride, target = (long)count * targetStride;
+            return source <= int.MaxValue && target <= int.MaxValue &&
+                Separate(input, (nuint)source, output, (nuint)target);
+        }
+
+        /// <summary>Tests nonempty windows by their last byte and the unsigned distance between starts.</summary>
+        /// <param name="left">First address.</param><param name="leftBytes">First extent.</param>
+        /// <param name="right">Second address.</param><param name="rightBytes">Second extent.</param>
+        /// <returns>Whether the addresses are non-null, non-wrapping and disjoint.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool Separate(byte* left, nuint leftBytes, byte* right, nuint rightBytes) =>
+            left != null && right != null && leftBytes - 1 <= ~(nuint)left && rightBytes - 1 <= ~(nuint)right &&
+            (left <= right ? (nuint)right - (nuint)left >= leftBytes : (nuint)left - (nuint)right >= rightBytes);
 
         /// <summary>Supplies the origin for computing a byte address with ByteOffset. Never dereference it.</summary>
         /// <typeparam name="T">The unmanaged element type.</typeparam>
@@ -90,13 +125,13 @@ namespace LuminPack.Burst
                 return (nint)(b - a);
         }
 
-        /// <summary>Checks nonempty ranges without forming either potentially overflowing end address.</summary>
+        /// <summary>Rejects overlapping or invalid nonempty ranges without forming either end address.</summary>
         /// <param name="left">First range.</param><param name="leftBytes">First range size.</param>
         /// <param name="right">Second range.</param><param name="rightBytes">Second range size.</param>
-        /// <returns>Whether any byte is shared.</returns>
+        /// <returns>Whether either range is invalid or any byte is shared.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool Overlaps(byte* left, int leftBytes, byte* right, int rightBytes) =>
-            left <= right ? (nuint)right - (nuint)left < (nuint)leftBytes : (nuint)left - (nuint)right < (nuint)rightBytes;
+            !Separate(left, (nuint)(uint)leftBytes, right, (nuint)(uint)rightBytes);
 
         /// <summary>Maps the raw-copy leaf to native memcpy in Burst, or Core's sole cpblk owner in managed validation.</summary>
         /// <param name="destination">Output.</param>

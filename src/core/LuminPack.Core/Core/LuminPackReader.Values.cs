@@ -47,10 +47,11 @@ namespace LuminPack.Core
         public ref byte PeekInput(int length, out bool available)
         {
 #if NET8_0_OR_GREATER
-            available = (long)Unsafe.ByteOffset(ref Cursor, ref _end) >= length;
+            long room = (long)Unsafe.ByteOffset(ref Cursor, ref _end);
 #else
-            available = (long)Unsafe.ByteOffset(ref Current, ref MemoryMarshal.GetReference(_end)) >= length;
+            long room = (long)Unsafe.ByteOffset(ref Current, ref MemoryMarshal.GetReference(_end));
 #endif
+            available = room >= (long)(uint)length && room <= _buffer.Length;
             return ref Current;
         }
 
@@ -65,13 +66,14 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool ReadCanonicalBatch(scoped ref byte destination, int byteCount, int window, ulong mask)
         {
+            if ((long)(uint)window + sizeof(ulong) > byteCount)
+                LuminPackExceptionHelper.ThrowSpanOutOfRange((long)window + sizeof(ulong));
             ref byte source = ref Current;
             Advance(byteCount);
-            // 32-bit targets keep typed unaligned access within four bytes.
-            ulong bits = Unsafe.SizeOf<IntPtr>() == 8
-                ? Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, (nint)(uint)window))
-                : Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref source, (nint)(uint)window)) |
-                  (ulong)Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref source, (nint)(uint)window + 4)) << 32;
+            // Generated masks number bytes from the low end regardless of host byte order.
+            ulong bits = Read<ulong>(ref Unsafe.Add(ref source, (nint)(uint)window));
+            if (!BitConverter.IsLittleEndian)
+                bits = BinaryPrimitives.ReverseEndianness(bits);
             LuminPackMarshal.CopyBlockUnaligned(ref destination, ref source, (uint)byteCount);
             return (bits & mask) == 0;
         }
@@ -86,9 +88,14 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool ReadCanonicalBatch(scoped ref byte destination, int byteCount, int window, uint mask)
         {
+            if ((long)(uint)window + sizeof(uint) > byteCount)
+                LuminPackExceptionHelper.ThrowSpanOutOfRange((long)window + sizeof(uint));
             ref byte source = ref Current;
             Advance(byteCount);
-            uint bits = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref source, (nint)(uint)window));
+            // Generated masks number bytes from the low end regardless of host byte order.
+            uint bits = Read<uint>(ref Unsafe.Add(ref source, (nint)(uint)window));
+            if (!BitConverter.IsLittleEndian)
+                bits = BinaryPrimitives.ReverseEndianness(bits);
             LuminPackMarshal.CopyBlockUnaligned(ref destination, ref source, (uint)byteCount);
             return (bits & mask) == 0;
         }

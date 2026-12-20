@@ -97,6 +97,35 @@ public class PortableTransferTest
             value => new[] { value.Tag }.Concat(BitConverter.GetBytes(value.Value)));
     }
 
+    /// <summary>Checks partial aliasing in either direction for blocks large enough to enter grouped shuffles.</summary>
+    [Fact]
+    public void OverlappingPortableBlocksDeclineBeforeWriting()
+    {
+        const int count = 513;
+        var words = Enumerable.Range(1, count + 4).Select(value => (long)value).ToArray();
+        var before = words.ToArray();
+        var bytes = MemoryMarshal.AsBytes(words.AsSpan());
+        foreach (int shift in new[] { -1, 0, 1 })
+        {
+            ref byte output = ref bytes[8 + shift];
+            Assert.Equal(0, LuminPortable<long, IdentityWordLayout>.Pack(ref words[1], count, ref output));
+            Assert.Equal(0, LuminPortable<long, IdentityWordLayout>.Unpack(ref output, count, ref words[1]));
+            Assert.Equal(0, LuminPortable<long, ReorderedWordLayout>.Pack(ref words[1], count, ref output));
+            Assert.Equal(0, LuminPortable<long, ReorderedWordLayout>.Unpack(ref output, count, ref words[1]));
+            Assert.Equal(before, words);
+        }
+    }
+
+    /// <summary>Ensures that an accidental reference-bearing instantiation never uses a byte shuffle.</summary>
+    [Fact]
+    public void ReferenceStorageDeclinesPortableTransfers()
+    {
+        var items = new object[32];
+        var bytes = new byte[32 * sizeof(long)];
+        Assert.Equal(0, LuminPortable<object, IdentityWordLayout>.Pack(ref items[0], items.Length, ref bytes[0]));
+        Assert.Equal(0, LuminPortable<object, IdentityWordLayout>.Unpack(ref bytes[0], items.Length, ref items[0]));
+    }
+
     /// <summary>Checks the complete copy, same-width reordered descriptor and overlapping window at a single element.</summary>
     [Fact]
     public void VerifiedIdentityTransfersACompleteShortBlock()

@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
+using LuminPack.Core;
 using LuminPack.Utility;
 
 namespace LuminPack.Internal;
@@ -87,8 +88,9 @@ internal static partial class ShortAsciiTranscoder
         }
         else
         {
-            Unsafe.WriteUnaligned(ref output, bytes.GetLower());
-            Unsafe.WriteUnaligned(ref Unsafe.Add(ref output, unchecked((nint)(uint)(length - 8))), bytes.GetUpper());
+            // Vector64 is an eight-byte value, even on 32-bit targets. Use the fixed storage copy path.
+            LuminPackWriter.Write(ref output, bytes.GetLower());
+            LuminPackWriter.Write(ref Unsafe.Add(ref output, unchecked((nint)(uint)(length - 8))), bytes.GetUpper());
         }
         return true;
     }

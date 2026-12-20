@@ -20,6 +20,14 @@ namespace LuminPack.Burst.Tests
             fixed (byte* source = input)
             fixed (byte* output = actual)
             {
+                foreach (int operation in new[] { 0, 1, 2, 3, -1, -2, -4, -8, -16 })
+                {
+                    if (transfer(source, source + 1, 32, operation) != 0 ||
+                        transfer(source + 1, source, 32, operation) != 0 ||
+                        transfer(source, output, int.MaxValue, operation) != 0 ||
+                        !input.AsSpan().SequenceEqual(original))
+                        LuminPackExceptionHelper.ThrowInvalidOperationException("Invalid collection range accepted.");
+                }
                 foreach (int operation in new[] { 0, 1, 2, 3, -1, -2, -4, -8, -16, -3, 4 })
                 for (int count = 0; count <= 129; count++)
                 for (int offset = 0; offset < 16; offset++)

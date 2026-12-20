@@ -75,10 +75,11 @@ public static class LuminStorageTag<T, TLayout>
     {
         var layout = default(TLayout);
         int size = Unsafe.SizeOf<T>(), data = layout.WireSize, models = layout.ModelCount;
-        if (models < 1 || models > 250 || data <= 0)
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() || models < 1 || models > 250 || data <= 0)
             LuminPackExceptionHelper.ThrowInvalidDataException("The generated storage layout of " + typeof(T) + " is invalid.");
         var local = new int[data];
         layout.Describe(local);
+        ValidateOffsets(local, size);
         ModelWidths = new int[models + 1];
         FromModel = new LuminLayout?[models + 1];
         var canonical = new int[data];
@@ -89,6 +90,7 @@ public static class LuminStorageTag<T, TLayout>
             var offsets = model == 1 ? canonical : new int[data];
             layout.DescribeModel(model, offsets);
             int width = layout.ModelSize(model);
+            ValidateOffsets(offsets, width);
             ModelWidths[model] = width;
             widest = Math.Max(widest, width);
             narrowest = Math.Min(narrowest, width);
@@ -104,6 +106,16 @@ public static class LuminStorageTag<T, TLayout>
         MinWidth = narrowest;
         LocalSize = size;
         ToCanonical = Native ? null : new LuminLayout(local, size, canonical, Width);
+    }
+
+    /// <summary>Rejects invalid field positions before any storage or conversion plan is published.</summary>
+    /// <param name="offsets">Declared byte positions in a single element.</param>
+    /// <param name="width">Element stride in bytes.</param>
+    private static void ValidateOffsets(int[] offsets, int width)
+    {
+        foreach (int offset in offsets)
+            if (width <= 0 || (uint)offset >= (uint)width)
+                LuminPackExceptionHelper.ThrowInvalidDataException("Invalid storage layout offset for " + typeof(T) + ".");
     }
 
     /// <summary>Gets the element width of a tag read from untrusted input.</summary>

@@ -899,7 +899,7 @@ namespace LuminPack.Burst
             return sizeof(int) + bytes;
         }
 
-        // Core source SHA256: Core/LuminPackReader.Strings.cs 0344B8861A225E2D964335CC31766B984D84F526C29066222ADC59292C846EF6
+        // Core source SHA256: Core/LuminPackReader.Strings.cs 4C9F181E024F221A099A4BADF7575C98D4301826BF24168D211B67E21723489B
         internal static bool ValidateTokenSurrogatesAvx2(ReadOnlySpan<char> suffix)
         {
             var mask = Vector256.Create((ushort)0xfc00);

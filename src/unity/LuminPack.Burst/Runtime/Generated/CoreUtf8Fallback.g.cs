@@ -11,7 +11,7 @@ namespace LuminPack.Burst
 {
     internal static unsafe class CoreUtf8Fallback
     {
-        // Core source SHA256: Utility/Text/StringSerializer.cs 8B5E0EB1BB49E22D70DF718A658F42D31130597FD48BA3C9B5E79EEF2A4BE2DF
+        // Core source SHA256: Utility/Text/StringSerializer.cs ACA7A5B9814C3AC3EB7A87D5BB52A1C9B32239D5FABA14DCEAF8F90DF691A9A7
         /// <summary>Handles general transcoding outside the short ASCII entry's stack frame.</summary>
         /// <param name="source">The characters remaining after the bounded short ASCII attempt.</param>
         /// <param name="destination">The bounded byte destination.</param>

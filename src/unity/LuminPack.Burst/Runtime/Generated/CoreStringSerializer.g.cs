@@ -16,7 +16,7 @@ namespace LuminPack.Burst
 
     internal static unsafe class CoreStringSerializer
     {
-        // Core source SHA256: Utility/Text/StringSerializer.cs 8B5E0EB1BB49E22D70DF718A658F42D31130597FD48BA3C9B5E79EEF2A4BE2DF
+        // Core source SHA256: Utility/Text/StringSerializer.cs ACA7A5B9814C3AC3EB7A87D5BB52A1C9B32239D5FABA14DCEAF8F90DF691A9A7
         /// <summary>Performs the prefer custom simd step for the current operation.</summary>
         /// <param name="source">The input data to process.</param>
         /// <param name="destinationLength">The destination length used by this operation.</param>
@@ -30,10 +30,10 @@ namespace LuminPack.Burst
             if (first < 0x80 || first >= 0xD800 && first <= 0xDFFF)
                 return false;
             bool latin = first < 0x800;
-            ref byte start = ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(source));
+            ref ushort start = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(source));
             if (Avx2.IsSupported)
             {
-                var chars = Vector256.ReadUnaligned<ushort>(ref start);
+                var chars = Vector256.LoadUnsafe(ref start);
                 if (latin)
                     return Avx2.MoveMask(Avx2.And(Avx2.CompareGreaterThan(chars.AsInt16(), Vector256.Create((short)127)), Avx2.CompareGreaterThan(Vector256.Create((short)2048), chars.AsInt16())).AsByte()) == -1;
                 var high = chars & Vector256.Create((ushort)0xF800);
@@ -41,7 +41,7 @@ namespace LuminPack.Burst
                 return Avx2.MoveMask(invalid.AsByte()) == 0;
             }
 
-            return IsUniformUtf8Run(Vector128.ReadUnaligned<ushort>(ref start), latin) && IsUniformUtf8Run(Vector128.ReadUnaligned<ushort>(ref Unsafe.Add(ref start, 16)), latin);
+            return IsUniformUtf8Run(Vector128.LoadUnsafe(ref start), latin) && IsUniformUtf8Run(Vector128.LoadUnsafe(ref start, 8), latin);
         }
 
         /// <summary>Classifies eight bounded code units without a per-character category branch.</summary>

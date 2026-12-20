@@ -51,6 +51,26 @@ namespace LuminPack.Burst.Tests
             fixed (byte* dst = target)
             fixed (byte* select = mask)
             {
+                target.AsSpan().Fill(0xA5);
+                int untouched = 71;
+                Check(maskedEqual(null, null, null, 0) == 1 && utf16Equal(null, null, 0) == 1);
+                Check(copyPayload(dst + 1, dst, 256, 1) == 0);
+                Check(copyRows((int*)(dst + 1), (int*)(dst + 2), 32, 3) == 0);
+                Check(copyRows((int*)(src + 1), (int*)(dst + 2), int.MaxValue, 3) == 0);
+                Check(utf16Run((ushort*)dst, 16, null, 0, dst + 1, 36) == 0);
+                Check(utf16Run((ushort*)src, 8, (ushort*)dst, 8, dst + 1, 24) == 0);
+                Check(utf16Record((ushort*)dst, 32, dst + 1) == 0);
+                Check(jsonUnescape(dst, 128, dst + 1, &untouched) == 0 && untouched == 71);
+                Check(jsonMixedUtf8(dst, 128, (ushort*)(dst + 2), 64, &untouched) == 0 && untouched == 71);
+                int fromOffset = 0, toOffset = 1;
+                Check(groupedLayout(src, dst, int.MaxValue, 8, 4, &fromOffset, &toOffset, 1) == 0);
+                Check(groupedLayout(dst, dst + 1, 513, 8, 4, &fromOffset, &toOffset, 1) == 0);
+                var small = LuminLayoutPlan.Create(new[] { 0, 2 }, 4, new[] { 0, 1 }, 2, 2);
+                Check(portableLayout(dst, dst + 1, 513, &small, 0) == 0);
+                Check(portableLayout(src, dst, int.MaxValue, &small, 0) == 0);
+                for (int i = 0; i < target.Length; i++)
+                    Check(target[i] == 0xA5);
+
                 foreach (int n in new[] { 32, 33, 63, 64, 65, 79, 80, 127, 128, 191, 255, 256, 257, 8191, 32768 })
                 {
                     target.AsSpan().Fill(0xa5);

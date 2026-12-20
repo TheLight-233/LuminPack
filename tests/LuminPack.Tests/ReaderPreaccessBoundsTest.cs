@@ -11,6 +11,46 @@ namespace LuminPackUnitTest;
 /// <summary>Checks that advancing fixed reads reject short windows before accessing or changing storage.</summary>
 public sealed class ReaderPreaccessBoundsTest
 {
+    /// <summary>Checks the Boolean probe against the batch itself, even when additional input is available.</summary>
+    [Fact]
+    public void CanonicalBatchRejectsInvalidWindowsBeforeCopy()
+    {
+        foreach (int width in new[] { 4, 8 })
+        foreach (int window in new[] { int.MinValue, -1, 0, 1, 2, 3, int.MaxValue })
+        {
+            int batch = width + 2;
+            Span<byte> input = new byte[16];
+            input[1] = 2;
+            var output = new byte[16];
+            output.AsSpan().Fill(0xAA);
+            var reader = new LuminPackReader(ref input);
+            Exception? error = null;
+            bool canonical = false;
+            try
+            {
+                canonical = width == 4
+                    ? reader.ReadCanonicalBatch(ref output[1], batch, window, 0xFEu)
+                    : reader.ReadCanonicalBatch(ref output[1], batch, window, 0xFEUL);
+            }
+            catch (Exception exception) { error = exception; }
+            if (window is >= 0 and <= 2)
+            {
+                Assert.Null(error);
+                Assert.Equal(window != 1, canonical);
+                Assert.Equal(batch, reader.Position);
+                Assert.True(input[..batch].SequenceEqual(output.AsSpan(1, batch)));
+                Assert.Equal(0xAA, output[0]);
+                Assert.Equal(0xAA, output[batch + 1]);
+            }
+            else
+            {
+                Assert.Equal("LuminPackException", error?.GetType().Name);
+                Assert.Equal(0, reader.Position);
+                Assert.All(output, value => Assert.Equal(0xAA, value));
+            }
+        }
+    }
+
 #if NET8_0_OR_GREATER
     /// <summary>Checks both endpoints of every short logical input inside a larger allocation.</summary>
     [Fact]
@@ -25,6 +65,10 @@ public sealed class ReaderPreaccessBoundsTest
             var reader = new LuminPackReader(ref window);
             reader.Cursor = ref storage[4 + offset];
             bool valid = offset >= 0 && offset + width <= length;
+            reader.PeekInput(width, out bool available);
+            Assert.Equal(valid, available);
+            reader.PeekInput(-1, out bool negative);
+            Assert.False(negative);
             Exception? failure = null;
             try { reader.EnsureReadable(width); }
             catch (Exception error) { failure = error; }

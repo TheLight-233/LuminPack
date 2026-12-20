@@ -852,7 +852,7 @@ public static class LuminCompressor
             return;
         }
         // offset 2–7: byte-by-byte (period too small for bulk tricks without scatter)
-        while (Unsafe.IsAddressLessThan(ref dst, ref end))
+        while ((long)Unsafe.ByteOffset(ref dst, ref end) > 0)
         {
             dst = src;
             dst = ref Unsafe.Add(ref dst, (nint)(uint)1);
@@ -889,7 +889,7 @@ public static class LuminCompressor
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void CopyMatchCore8(ref byte dst, ref byte src, ref byte end)
     {
-        while (!Unsafe.IsAddressGreaterThan(ref Unsafe.Add(ref dst, (nint)(uint)8), ref end))
+        while ((long)Unsafe.ByteOffset(ref dst, ref end) >= 8)
         {
             if (Unsafe.SizeOf<IntPtr>() == 8)
                 Unsafe.WriteUnaligned(ref dst, Unsafe.ReadUnaligned<ulong>(ref src));
@@ -898,7 +898,7 @@ public static class LuminCompressor
             dst = ref Unsafe.Add(ref dst, (nint)(uint)8);
             src = ref Unsafe.Add(ref src, (nint)(uint)8);
         }
-        while (Unsafe.IsAddressLessThan(ref dst, ref end))
+        while ((long)Unsafe.ByteOffset(ref dst, ref end) > 0)
         {
             dst = src;
             dst = ref Unsafe.Add(ref dst, (nint)(uint)1);
@@ -914,7 +914,7 @@ public static class LuminCompressor
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void CopyMatch512(ref byte dst, ref byte src, ref byte end)
     {
-        while (!Unsafe.IsAddressGreaterThan(ref Unsafe.Add(ref dst, (nint)(uint)64), ref end))
+        while ((long)Unsafe.ByteOffset(ref dst, ref end) >= 64)
         {
             Vector512.StoreUnsafe(Vector512.LoadUnsafe(ref src), ref dst);
             dst = ref Unsafe.Add(ref dst, (nint)(uint)64);
@@ -930,7 +930,7 @@ public static class LuminCompressor
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void CopyMatch256(ref byte dst, ref byte src, ref byte end)
     {
-        while (!Unsafe.IsAddressGreaterThan(ref Unsafe.Add(ref dst, (nint)(uint)32), ref end))
+        while ((long)Unsafe.ByteOffset(ref dst, ref end) >= 32)
         {
             Vector256.StoreUnsafe(Vector256.LoadUnsafe(ref src), ref dst);
             dst = ref Unsafe.Add(ref dst, (nint)(uint)32);
@@ -946,7 +946,7 @@ public static class LuminCompressor
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void CopyMatch128(ref byte dst, ref byte src, ref byte end)
     {
-        while (!Unsafe.IsAddressGreaterThan(ref Unsafe.Add(ref dst, (nint)(uint)16), ref end))
+        while ((long)Unsafe.ByteOffset(ref dst, ref end) >= 16)
         {
             Vector128.StoreUnsafe(Vector128.LoadUnsafe(ref src), ref dst);
             dst = ref Unsafe.Add(ref dst, (nint)(uint)16);
@@ -1114,7 +1114,7 @@ public static class LuminCompressor
     private static int ExtendMatchScalar(ref byte a, ref byte b, ref byte start, ref byte limit)
     {
         // 16-byte unrolled loop: two ulong XOR per iteration.
-        while (!Unsafe.IsAddressGreaterThan(ref Unsafe.Add(ref a, (nint)(uint)16), ref limit))
+        while ((long)Unsafe.ByteOffset(ref a, ref limit) >= 16)
         {
             ulong d0 = ReadU64(ref a) ^ ReadU64(ref b);
             ulong d1 = ReadU64(ref Unsafe.Add(ref a, (nint)(uint)8)) ^ ReadU64(ref Unsafe.Add(ref b, (nint)(uint)8));
@@ -1128,7 +1128,7 @@ public static class LuminCompressor
             b = ref Unsafe.Add(ref b, (nint)(uint)16);
         }
         // 8-byte tail
-        if (!Unsafe.IsAddressGreaterThan(ref Unsafe.Add(ref a, (nint)(uint)8), ref limit))
+        if ((long)Unsafe.ByteOffset(ref a, ref limit) >= 8)
         {
             ulong diff = ReadU64(ref a) ^ ReadU64(ref b);
             if (diff != 0)
@@ -1137,7 +1137,7 @@ public static class LuminCompressor
             b = ref Unsafe.Add(ref b, (nint)(uint)8);
         }
         // byte tail
-        while (Unsafe.IsAddressLessThan(ref a, ref limit) && a == b)
+        while ((long)Unsafe.ByteOffset(ref a, ref limit) > 0 && a == b)
         {
             a = ref Unsafe.Add(ref a, (nint)(uint)1);
             b = ref Unsafe.Add(ref b, (nint)(uint)1);

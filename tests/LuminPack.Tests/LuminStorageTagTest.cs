@@ -8,6 +8,26 @@ namespace LuminPackUnitTest;
 /// <summary>Checks the one-byte storage layout tag and the conversion between layout models.</summary>
 public class LuminStorageTagTest
 {
+    /// <summary>Rejects a model whose field extends beyond one element, before any raw transfer.</summary>
+    [Fact]
+    public void InvalidModelIsNeverPublished()
+    {
+        var failure = Assert.Throws<TypeInitializationException>(() => LuminStorageTag<byte, InvalidLayout>.WidthOf(1));
+        Assert.IsType<System.IO.InvalidDataException>(failure.InnerException);
+    }
+
+    private readonly struct InvalidLayout : ILuminStorageLayout
+    {
+        public int WireSize => 1;
+        public int ModelCount => 1;
+        /// <inheritdoc/>
+        public int ModelSize(int tag) => 1;
+        /// <inheritdoc/>
+        public void Describe(Span<int> storageOffsets) => storageOffsets[0] = 0;
+        /// <inheritdoc/>
+        public void DescribeModel(int tag, Span<int> storageOffsets) => storageOffsets[0] = 1;
+    }
+
     /// <summary>Checks that a layout equal to a model is written as one native block under that model's tag.</summary>
     [Fact]
     public void NativeLayoutIsWrittenAsABlock()

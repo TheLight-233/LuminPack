@@ -60,6 +60,10 @@ public sealed unsafe class LayoutPlannedHookTest : IDisposable
         LuminPackBurst.Register(new() { Version = LuminPackBurst.AbiVersion, LayoutPlanned = &InspectPortable });
         Assert.Equal(0, LuminPortable<PortableValue, PortableDescription>.Pack(ref values[0], 32, ref wire[0]));
         Assert.Equal(0, _calls);
+        ref byte alias = ref MemoryMarshal.AsBytes(values.AsSpan())[1];
+        Assert.Equal(0, LuminPortable<PortableValue, PortableDescription>.Pack(ref values[0], 512, ref alias));
+        Assert.Equal(0, LuminPortable<PortableValue, PortableDescription>.Unpack(ref alias, 512, ref values[0]));
+        Assert.Equal(0, _calls);
         for (int run = 0; run < 2; run++)
         {
             Assert.Equal(0, LuminPortable<PortableValue, PortableDescription>.Pack(ref values[0], 512, ref wire[0]));
