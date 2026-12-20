@@ -29,22 +29,6 @@ namespace LuminPack.Core
             /// <summary>The characters requiring JSON string scanning or escaping.</summary>
             internal static readonly SearchValues<char> StringSpecial = SearchValues.Create(LuminPackJsonWriter.StringEscapeChars);
         }
-#else
-        /// <summary>Checks eight bytes for a quote, a backslash, or a JSON control byte.</summary>
-        /// <param name="value">Eight bytes read as a native word.</param>
-        /// <returns>Whether any byte needs scalar handling.</returns>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool HasJsonSpecial(ulong value)
-        {
-            const ulong ones = 0x0101010101010101UL;
-            const ulong high = 0x8080808080808080UL;
-            ulong quote = value ^ 0x2222222222222222UL;
-            ulong slash = value ^ 0x5C5C5C5C5C5C5C5CUL;
-            ulong control = value & 0xE0E0E0E0E0E0E0E0UL;
-            return ((quote - ones) & ~quote & high) != 0 ||
-                   ((slash - ones) & ~slash & high) != 0 ||
-                   ((control - ones) & ~control & high) != 0;
-        }
 #endif
     }
 

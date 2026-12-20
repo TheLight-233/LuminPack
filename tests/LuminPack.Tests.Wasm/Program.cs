@@ -55,6 +55,22 @@ for (int n = 0; n < 128; n++)
     Check(!byteDoc.RootElement.TryGetProperty(mismatch, out _));
     Check(!charDoc.RootElement.TryGetProperty(mismatch, out _));
 
+    byte[] narrow = new byte[n + 8];
+    char[] chars = new char[n + 8];
+    narrow.AsSpan().Fill(0xff);
+    chars.AsSpan().Fill(n % 2 == 0 ? '\u0122' : '\uff5c');
+    Check(LuminPackJsonStringScan.IndexOfSpecial(narrow) == -1);
+    Check(LuminPackJsonStringScan.IndexOfSpecial(chars) == -1);
+    foreach (byte stop in new byte[] { (byte)(n % 32), (byte)'"', (byte)'\\' })
+    {
+        narrow[n] = stop;
+        chars[n] = (char)stop;
+        Check(LuminPackJsonStringScan.IndexOfSpecialInRun(narrow) == n);
+        Check(LuminPackJsonStringScan.IndexOfSpecialInRun(chars) == n);
+        Check(LuminPackJsonStringScan.IndexOfSpecial(narrow.AsSpan(0, n)) == -1);
+        Check(LuminPackJsonStringScan.IndexOfSpecial(chars.AsSpan(0, n)) == -1);
+    }
+
     byte[] flags = new byte[n + 1];
     Check(LuminPackInputPolicy.AreCanonicalBooleans(flags));
     flags[n] = 128;

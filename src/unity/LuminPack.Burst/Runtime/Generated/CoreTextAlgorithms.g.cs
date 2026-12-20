@@ -1947,9 +1947,29 @@ internal static unsafe ulong GetQuotePrefix(ulong quotes, int width)
     return quotes;
 }
 }
-// Core source SHA256: Core/Json/LuminPackJsonStringScan.cs C5B5695F1235246121D3BB7277FEF2B0CD3F73C1C94B628D41F368E97EFF259F
+// Core source SHA256: Core/Json/LuminPackJsonStringScan.cs ACA7F772E683ADB347AA0ADDCEF7867CC4E0FD334B3C234C4B3B6FD960384BA0
 internal static unsafe class CoreJsonString
 {
+/// <summary>Detects quotes, backslashes and controls in one native word of JSON string content.</summary>
+/// <typeparam name = "T">Byte or unsigned UTF-16 code unit.</typeparam>
+/// <param name = "word">A complete native word of input.</param>
+/// <returns>Zero for literal content. The lowest marked lane is the first stop in little-endian order.</returns>
+[MethodImpl(MethodImplOptions.AggressiveInlining)]
+internal static unsafe nuint StopMask<T>(nuint word)
+    where T : unmanaged
+{
+    unchecked
+    {
+        nuint ones = Unsafe.SizeOf<T>() == 1 ? (nuint)0x0101010101010101UL : (nuint)0x0001000100010001UL;
+        nuint high = ones << (Unsafe.SizeOf<T>() == 1 ? 7 : 15);
+        // All three sentinels have a clear high bit. A borrow can mark
+        // later lanes as well, so only the first match is authoritative.
+        nuint quote = (word ^ (ones * 34)) - ones;
+        nuint slash = (word ^ (ones * 92)) - ones;
+        nuint control = word - ones * 32;
+        return (quote | slash | control) & ~word & high;
+    }
+}
 internal static unsafe int LiteralLength<T>(ReadOnlySpan<T> input, T quote, T slash, T space)
     where T : unmanaged
 {
@@ -1997,6 +2017,23 @@ internal static unsafe int LiteralLength<T>(ReadOnlySpan<T> input, T quote, T sl
             if (!Vector128.EqualsAll(mask, Vector128<T>.Zero))
                 return i + BitOperations.TrailingZeroCount(Vector128.ExtractMostSignificantBits(mask));
             i += Vector128<T>.Count;
+        }
+    }
+    else
+    {
+        int width = Unsafe.SizeOf<nuint>() / Unsafe.SizeOf<T>();
+        while (i <= input.Length - width)
+        {
+            nuint word = Unsafe.ReadUnaligned<nuint>(ref Unsafe.As<T, byte>(ref Unsafe.Add(ref first, i)));
+            nuint mask = StopMask<T>(word);
+            if (mask != 0)
+            {
+                if (BitConverter.IsLittleEndian)
+                    return i + (BitOperations.TrailingZeroCount(mask) >> (Unsafe.SizeOf<T>() == 1 ? 3 : 4));
+                break;
+            }
+
+            i += width;
         }
     }
 
@@ -2860,7 +2897,7 @@ internal static unsafe int DecodeUnicodeRun(ReadOnlySpan<char> source, Span<char
 /// <returns>The selected bytes in output order.</returns>
 [MethodImpl(MethodImplOptions.AggressiveInlining)]
 internal static unsafe Vector128<byte> ShuffleEscapes(Vector128<byte> table, Vector128<byte> indices) => Simd128.Shuffle(table, indices);
-// Core source SHA256: Core/Json/LuminPackJsonReader.Strings.cs 902F1A006C98F7EE964F87ADD84EF549D349E8657F2F804BD0A7D36045D22910
+// Core source SHA256: Core/Json/LuminPackJsonReader.Strings.cs 7BB7BA8783EF31F297A64AA723E43EA155F327985F061B493A4F0B29F500BFAE
 /// <summary>Writes utf8 scalar to the current output.</summary>
 /// <param name = "destination">The destination receiving the result.</param>
 /// <param name = "index">The position at which the operation starts.</param>
@@ -2954,7 +2991,7 @@ internal static unsafe Vector128<ushort> DecodeGuidDigits(Vector128<byte> text, 
     var nibbles = Vector128.ConditionalSelect(numeric, numbers, letters + Vector128.Create((byte)10)).AsUInt16();
     return ((nibbles & Vector128.Create((ushort)15)) << 4) | (nibbles >> 8);
 }
-// Core source SHA256: Core/Json/LuminPackJsonReader.cs EA11A28489DA48AB6B94F985BE3393B35B46196D78268C065E200E23FE2E7264
+// Core source SHA256: Core/Json/LuminPackJsonReader.cs BFF5ECF4F4F1A3F810744496AD2F1AA654011BBC0D3EADFE4579B76FE6B15478
 /// <summary>Loads a code unit inside the caller's validated number window.</summary>
 /// <param name = "start">The first byte of the number token.</param>
 /// <param name = "offset">The checked byte offset.</param>

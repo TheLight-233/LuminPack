@@ -1,3 +1,5 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPack.Core;
 using Xunit;
@@ -7,6 +9,40 @@ namespace LuminPackUnitTest;
 /// <summary>Checks the shared SIMD string scan against scalar JSON sentinel positions.</summary>
 public sealed class JsonStringScanTest
 {
+    /// <summary>Checks every lane value, including borrows into adjacent literal units.</summary>
+    [Fact]
+    public void NativeWordStopsMatchScalarClassification()
+    {
+        Span<byte> bytes = stackalloc byte[IntPtr.Size];
+        var chars = MemoryMarshal.Cast<byte, ushort>(bytes);
+        for (int width = 1; width <= 2; width++)
+        {
+            int lanes = bytes.Length / width;
+            for (int index = 0; index < lanes; index++)
+            {
+                if (width == 1)
+                    bytes.Fill(0x23);
+                else
+                    chars.Fill(0x5d);
+                for (int value = 0; value <= (width == 1 ? byte.MaxValue : ushort.MaxValue); value++)
+                {
+                    if (width == 1)
+                        bytes[index] = (byte)value;
+                    else
+                        chars[index] = (ushort)value;
+                    nuint word = Unsafe.ReadUnaligned<nuint>(ref MemoryMarshal.GetReference(bytes));
+                    nuint mask = width == 1
+                        ? LuminPackJsonStringScan.StopMask<byte>(word)
+                        : LuminPackJsonStringScan.StopMask<ushort>(word);
+                    bool special = value < 32 || value == '"' || value == '\\';
+                    Assert.Equal(special, mask != 0);
+                    if (special && BitConverter.IsLittleEndian)
+                        Assert.Equal(index, BitOperations.TrailingZeroCount(mask) / (width * 8));
+                }
+            }
+        }
+    }
+
     /// <summary>Tests every position around complete and partial lanes with high bytes resembling punctuation.</summary>
     [Fact]
     public void LiteralScansStayInsideEachWindow()

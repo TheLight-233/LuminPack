@@ -374,18 +374,26 @@ public ref partial struct LuminPackJsonReader
                 i += 16;
             }
             high = Vector128.GreaterThanAny(highBytes, limit);
-            if (IntPtr.Size == 8 && i <= length - 8)
-            {
-                ulong word = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref first, i));
-                if ((word & 0x8080808080808080UL) != 0)
-                    high = true;
-                ulong stop = DocumentStringStopMask(word);
-                if (stop != 0)
-                    return i + (BitOperations.TrailingZeroCount(stop) >> 3);
-                i += 8;
-            }
         }
 #endif
+        // A word is also a complete fallback block when SIMD is unavailable.
+        // Only little-endian words can use the least significant stop directly.
+        while (i <= length - IntPtr.Size)
+        {
+            nuint word = Unsafe.ReadUnaligned<nuint>(ref Unsafe.Add(ref first, i));
+            if ((word & unchecked((nuint)0x8080808080808080UL)) != 0)
+                high = true;
+            nuint stop = LuminPackJsonStringScan.StopMask<byte>(word);
+            if (stop != 0)
+            {
+#if NET8_0_OR_GREATER
+                if (BitConverter.IsLittleEndian)
+                    return i + (BitOperations.TrailingZeroCount(stop) >> 3);
+#endif
+                break;
+            }
+            i += IntPtr.Size;
+        }
         while (i < length)
         {
             int unit = Unsafe.Add(ref first, i);
@@ -397,22 +405,6 @@ public ref partial struct LuminPackJsonReader
         }
         return -1;
     }
-
-#if NET8_0_OR_GREATER
-    /// <summary>Marks control, quote and backslash bytes in one little-endian word.</summary>
-    /// <param name="word">Eight consecutive source bytes.</param>
-    /// <returns>Bit seven of each byte that stops a literal string.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static ulong DocumentStringStopMask(ulong word)
-    {
-        const ulong High = 0x8080808080808080UL;
-        const ulong Ones = 0x0101010101010101UL;
-        ulong quote = word ^ 0x2222222222222222UL;
-        ulong slash = word ^ 0x5c5c5c5c5c5c5c5cUL;
-        ulong control = (word - 0x2020202020202020UL) & ~word;
-        return (((quote - Ones) & ~quote) | ((slash - Ones) & ~slash) | control) & High;
-    }
-#endif
 
     /// <summary>Scans a UTF-8 name or value using the reader's bounded literal and escape kernels.</summary>
     /// <param name="tail">The source after the opening quote.</param>
@@ -641,19 +633,13 @@ public ref partial struct LuminPackJsonReader
                 scanned += Vector128<ushort>.Count;
             }
         }
-        var remaining = tail.Slice(scanned);
-        int next = remaining.IndexOfAny(NumberCharLookup.Utf16.StringSpecial);
+#else
+        const int scanned = 0;
+#endif
+        int next = LuminPackJsonStringScan.IndexOfSpecialInRun(tail.Slice(scanned));
         if (next < 0)
             ThrowMalformedJson("Unterminated JSON string");
         int stop = scanned + next;
-#else
-        const int scanned = 0;
-        int stop = 0;
-        while (stop < tail.Length && Unsafe.Add(ref first, stop) >= 32 && Unsafe.Add(ref first, stop) is not ('"' or '\\'))
-            stop++;
-        if (stop == tail.Length)
-            ThrowMalformedJson("Unterminated JSON string");
-#endif
         if (Unsafe.Add(ref first, stop) == '"')
         {
             ValidateDocumentText(tail.Slice(scanned, stop - scanned));

@@ -1289,7 +1289,7 @@ namespace LuminPack.Core
                 HasUtf8Window(value, value.Length * 3) && TryWriteMixedUtf8(value, 0))
                 return;
 
-            int escapeIndex = value.IndexOfAny(StringEscapeCharacters);
+            int escapeIndex = LuminPackJsonStringScan.IndexOfSpecialInRun(value);
             if (escapeIndex >= 0)
                 WriteStringContentUtf8Escaped<TOptions>(value, escapeIndex);
             else if ((uint)(value.Length - 16) <= 240 && value.Slice(0, 16).IndexOfAnyInRange('\ud800', '\udfff') >= 0 &&
@@ -1338,7 +1338,7 @@ namespace LuminPack.Core
                 }
                 if (value.IsEmpty)
                     return;
-                escapeIndex = value.IndexOfAny(StringEscapeCharacters);
+                escapeIndex = LuminPackJsonStringScan.IndexOfSpecialInRun(value);
                 if (escapeIndex < 0)
                 {
                     WriteUtf8StringSegment(value);
@@ -1356,7 +1356,7 @@ namespace LuminPack.Core
             where TOptions : struct, ILuminPackOptions
         {
 #if NET8_0_OR_GREATER
-            int escapeIndex = value.IndexOfAny(StringEscapeBytes);
+            int escapeIndex = LuminPackJsonStringScan.IndexOfSpecialInRun(value);
             if (escapeIndex < 0)
             {
                 WriteRaw(value);
@@ -1373,7 +1373,7 @@ namespace LuminPack.Core
                 }
                 while (escapeIndex < value.Length && NeedsJsonEscape((char)value[escapeIndex]));
                 value = value.Slice(escapeIndex);
-                escapeIndex = value.IndexOfAny(StringEscapeBytes);
+                escapeIndex = LuminPackJsonStringScan.IndexOfSpecialInRun(value);
                 if (escapeIndex < 0)
                 {
                     WriteRaw(value);
@@ -1660,7 +1660,7 @@ namespace LuminPack.Core
         {
 #if NET8_0_OR_GREATER
             if (value.Length >= 16)
-                return value.IndexOfAny(StringEscapeCharacters);
+                return LuminPackJsonStringScan.IndexOfSpecialInRun(value);
             for (int index = 0; index < value.Length; index++)
                 if (value[index] < 0x20 || value[index] == '"' || value[index] == '\\')
                     return index;

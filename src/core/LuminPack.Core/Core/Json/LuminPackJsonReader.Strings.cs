@@ -1185,7 +1185,7 @@ namespace LuminPack.Core
                     if (sourceIndex == literalProbe && source.Length - sourceIndex >= 16 && source[sourceIndex] != '\\')
                     {
                         var remaining = source.Slice(sourceIndex);
-                        int runLength = remaining.IndexOfAny(NumberCharLookup.Utf8.StringSpecial);
+                        int runLength = LuminPackJsonStringScan.IndexOfSpecialInRun(remaining);
                         if (runLength < 0)
                             runLength = remaining.Length;
                         // Public scratch can alias the input, so keep overlap-safe copying.
@@ -1288,7 +1288,7 @@ namespace LuminPack.Core
                     if (sourceIndex == literalProbe && source.Length - sourceIndex >= 16 && source[sourceIndex] != '\\')
                     {
                         var remaining = source.Slice(sourceIndex);
-                        int runLength = remaining.IndexOfAny(NumberCharLookup.Utf16.StringSpecial);
+                        int runLength = LuminPackJsonStringScan.IndexOfSpecialInRun(remaining);
                         if (runLength < 0)
                             runLength = remaining.Length;
                         // Public scratch can alias the input, so keep overlap-safe copying.
@@ -1650,7 +1650,7 @@ namespace LuminPack.Core
             }
 #else
             const int probeLength = DenseLiteralProbe;
-            bool scanWithSwar = Unsafe.SizeOf<IntPtr>() == 8 && Buffer.Length - scan >= 32;
+            bool scanWithSwar = Buffer.Length - scan >= 32;
 #endif
             int literalProbe = unchecked(scan + probeLength);
             while (scan < Buffer.Length)
@@ -1667,13 +1667,13 @@ namespace LuminPack.Core
                         continue;
                     }
                 }
-                if (scanWithSwar && Buffer.Length - scan >= 8)
+                if (scanWithSwar && Buffer.Length - scan >= IntPtr.Size)
                 {
-                    ulong eight = Unsafe.ReadUnaligned<ulong>(
+                    nuint word = Unsafe.ReadUnaligned<nuint>(
                         ref Unsafe.Add(ref MemoryMarshal.GetReference(Buffer), (nint)(uint)scan));
-                    if (!NumberCharLookup.HasJsonSpecial(eight))
+                    if (LuminPackJsonStringScan.StopMask<byte>(word) == 0)
                     {
-                        scan += 8;
+                        scan += IntPtr.Size;
                         continue;
                     }
                 }
@@ -2096,10 +2096,10 @@ namespace LuminPack.Core
         {
             // Keep the bounded search setup outside the scalar loop used by dense escapes.
             if (default(TOptions).JsonByteCount(1) == 1)
-                return Buffer.Slice(scan).IndexOfAny(NumberCharLookup.Utf8.StringSpecial);
+                return LuminPackJsonStringScan.IndexOfSpecialInRun(Buffer.Slice(scan));
             int available = (Buffer.Length - scan) & ~1;
             var remaining = MemoryMarshal.Cast<byte, char>(Buffer.Slice(scan, available));
-            int special = remaining.IndexOfAny(NumberCharLookup.Utf16.StringSpecial);
+            int special = LuminPackJsonStringScan.IndexOfSpecialInRun(remaining);
             return special < 0 ? -1 : special * sizeof(char);
         }
 #endif
