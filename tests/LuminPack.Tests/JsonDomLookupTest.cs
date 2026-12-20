@@ -13,6 +13,75 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class JsonDomLookupTest
 {
+    /// <summary>Exercises shared root cursors, collisions, escapes and keys beyond a byte-sized row index.</summary>
+    [Fact]
+    public void SharedRootLookupsKeepTheLastDecodedName()
+    {
+        string json = """{"":0,"aa":1,"ab":2,"abcde":3,"aa":4,"a\u0062":5,"abc":6,"nested":{"aa":7},"array":["""
+            + string.Join(',', Enumerable.Range(0, 300)) + """],"after":8}""";
+        using var doc = Parse(json, true);
+        var root = doc.RootElement;
+        Parallel.For(0, 2048, i =>
+        {
+            switch (i % 4)
+            {
+                case 0:
+                    Assert.Equal(4, root.GetProperty("aa"u8).GetInt32());
+                    Assert.Equal(7, root.GetProperty("nested"u8).GetProperty("aa"u8).GetInt32());
+                    Assert.False(root.TryGetProperty("ac"u8, out _));
+                    break;
+                case 1:
+                    Assert.Equal(5, root.GetProperty("ab"u8).GetInt32());
+                    Assert.Equal(3, root.GetProperty("abcde"u8).GetInt32());
+                    break;
+                case 2:
+                    Assert.Equal(8, root.GetProperty("after"u8).GetInt32());
+                    Assert.Equal(0, root.GetProperty(ReadOnlySpan<byte>.Empty).GetInt32());
+                    break;
+                default:
+                    Assert.Equal(6, root.GetProperty("abc"u8).GetInt32());
+                    Assert.Equal(5, root.GetProperty("ab").GetInt32());
+                    break;
+            }
+        });
+        Assert.Equal(4, root.GetProperty("aa"u8).GetInt32());
+        doc.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => root.GetProperty("aa"u8));
+    }
+
+    /// <summary>Checks both halves and the odd tail of flat scans before and after index publication.</summary>
+    /// <param name="count">Number of properties, including both short-key duplicates.</param>
+    [Theory]
+    [InlineData(32)]
+    [InlineData(33)]
+    [InlineData(65)]
+    public void ShortKeysInFlatObjects(int count)
+    {
+        for (int width = 4; width <= 8; width++)
+        {
+            var name = new string('x', width);
+            var near = name[..^1] + "y";
+            var other = "y" + name[1..];
+            var keys = Enumerable.Range(0, count - 4).Select(i => $"\"k{i}\":{i}");
+            string json = "{\"" + near + "\":2,\"" + name + "\":1," + string.Join(',', keys) +
+                ",\"\\u0078" + name[1..] + "\":3,\"" + other + "\":4}";
+            foreach (string query in new[] { name, near, other, new string('y', width), "k0" })
+            {
+                using var doc = Parse(json, true);
+                var root = doc.RootElement;
+                byte[] bytes = Encoding.UTF8.GetBytes(query);
+                int expected = query == name ? 3 : query == near ? 2 : query == other ? 4 : query == "k0" ? 0 : -1;
+                for (int pass = 0; pass < 8; pass++)
+                {
+                    Assert.Equal(expected >= 0, root.TryGetProperty(bytes, out var value));
+                    if (expected >= 0)
+                        Assert.Equal(expected, value.GetInt32());
+                    Assert.False(root.TryGetProperty("absent"u8, out _));
+                }
+            }
+        }
+    }
+
     /// <summary>Verifies duplicate names, all short/long name lengths and both query encodings.</summary>
     /// <param name="utf8">Whether the document is parsed from UTF-8 bytes.</param>
     [Theory]
