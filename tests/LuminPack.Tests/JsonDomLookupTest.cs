@@ -13,6 +13,39 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class JsonDomLookupTest
 {
+    /// <summary>Checks every byte of short keys and values, including the final token in the input.</summary>
+    [Fact]
+    public void ShortTextMatchesEveryByteAndLength()
+    {
+        foreach (string prefix in new[] { "a", "\u00e9", "\u65e5", "\U0001f642" })
+        {
+            for (int suffix = 0; suffix <= 9; suffix++)
+            {
+                string name = prefix + new string('x', suffix);
+                byte[] query = Encoding.UTF8.GetBytes(name);
+                string quoted = "\"" + name + "\"";
+                using var doc = Parse("{" + quoted + ":null," + quoted + ":" + quoted + "}", true);
+                var root = doc.RootElement;
+                var value = root.GetProperty(query);
+                Assert.Equal(quoted, value.GetRawText());
+                Assert.True(value.ValueEquals(name));
+                Assert.False(value.ValueEquals(query.AsSpan(1)));
+                for (int i = 0; i < query.Length; i++)
+                {
+                    Assert.True(root.GetProperty(query).ValueEquals(query));
+                    query[i] ^= 1;
+                    Assert.False(root.TryGetProperty(query, out _));
+                    Assert.False(value.ValueEquals(query));
+                    query[i] ^= 1;
+                }
+                var copy = root.Clone();
+                doc.Dispose();
+                Assert.Throws<ObjectDisposedException>(() => root.GetProperty(query));
+                Assert.True(copy.GetProperty(query).ValueEquals(query));
+            }
+        }
+    }
+
     /// <summary>Exercises shared root cursors, collisions, escapes and keys beyond a byte-sized row index.</summary>
     [Fact]
     public void SharedRootLookupsKeepTheLastDecodedName()

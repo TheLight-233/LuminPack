@@ -185,17 +185,17 @@ public sealed partial class LuminJsonDocument
                     return -1;
                 if (count < IndexThreshold)
                 {
-                    ref byte src = ref MemoryMarshal.GetReference(Bytes);
                     if (index == 0)
                     {
                         int last = Volatile.Read(ref RootCursor(bytes.Length));
                         if (last != 0)
                         {
                             ref readonly Row key = ref rows[last];
-                            if (key.Meta == (uint)bytes.Length + 2 && PlainEquals(ref src, key.Offset + 1, bytes))
+                            if (key.Meta == (uint)bytes.Length + 2 && PlainTextEquals(in key, bytes))
                                 return last + 1;
                         }
                     }
+                    ref byte src = ref MemoryMarshal.GetReference(Bytes);
                     int match = SearchUtf8(index, link, ref first, rows, ref src, bytes);
                     if (index == 0 && (uint)(match - 1) <= byte.MaxValue)
                         Volatile.Write(ref RootCursor(bytes.Length), (byte)(match - 1));
@@ -208,6 +208,27 @@ public sealed partial class LuminJsonDocument
             ? FindShortName(index, link, MemoryMarshal.Cast<T, char>(name))
             : TranscodeQuery(index, link, name);
     }
+
+    /// <summary>Checks a plain UTF-8 string after an exact header and byte length match.</summary>
+    /// <param name="row">The validated token.</param>
+    /// <param name="query">The decoded query of the same length.</param>
+    /// <returns>Whether every byte of the query matches.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool PlainTextEquals(in Row row, ReadOnlySpan<byte> query)
+    {
+        if (row.Number != 0 && (uint)(query.Length - 4) <= 4)
+            return row.Number == ShortTextWords(ref MemoryMarshal.GetReference(query), query.Length);
+        return Bytes.Slice(row.Offset + 1, query.Length).SequenceEqual(query);
+    }
+
+    /// <summary>Combines the first and last four bytes, covering the entire short UTF-8 body.</summary>
+    /// <param name="first">The first byte of the bounded body.</param>
+    /// <param name="length">The validated length of four to eight bytes.</param>
+    /// <returns>All bytes in the body. A plain JSON string cannot contain a zero byte.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong ShortTextWords(ref byte first, int length) =>
+        ((ulong)Unsafe.ReadUnaligned<uint>(ref first) << 32) |
+        Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref first, length - 4));
 
     /// <summary>Compares unquoted string content without constructing a managed string.</summary>
     /// <typeparam name="T">The input code unit.</typeparam>
@@ -231,7 +252,7 @@ public sealed partial class LuminJsonDocument
             if (token.Meta != (uint)text.Length + 2)
                 return false;
             return typeof(T) == typeof(byte)
-                ? Bytes.Slice(token.Offset + 1, text.Length).SequenceEqual(MemoryMarshal.AsBytes(text))
+                ? PlainTextEquals(in token, MemoryMarshal.AsBytes(text))
                 : Text.Slice(token.Offset + 1, text.Length).SequenceEqual(MemoryMarshal.Cast<T, char>(text));
         }
         if (text.Length == 0 || token.Length - 2 <= text.Length)
@@ -680,7 +701,11 @@ public sealed partial class LuminJsonDocument
             ref readonly Row row = ref Unsafe.Add(ref first, key);
             if (row.Meta == expected)
             {
-                if (PlainEquals(ref sourceRef, (row.Offset + 1) << shift, name))
+                // Only short plain UTF-8 names have a nonzero payload here.
+                // UTF-16 and uncached rows still compare the source window.
+                if (row.Number != 0 && (uint)(name.Length - 4) <= 4
+                    ? row.Number == ShortTextWords(ref MemoryMarshal.GetReference(name), name.Length)
+                    : PlainEquals(ref sourceRef, (row.Offset + 1) << shift, name))
                     return key + 1;
             }
             else if ((row.Meta & (1u << 29)) != 0 && units != 0 && row.Length - 2 > units &&

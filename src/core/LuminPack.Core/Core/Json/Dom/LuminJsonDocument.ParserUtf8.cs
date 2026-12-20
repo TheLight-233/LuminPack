@@ -410,7 +410,11 @@ public sealed partial class LuminJsonDocument
         if (shortLength > 0)
         {
             position = start + shortLength;
-            return Row.Token(start, shortLength, RowKind.PlainString);
+            int bodyLength = shortLength - 2;
+            ulong data = (uint)(bodyLength - 4) <= 4
+                ? ShortTextWords(ref MemoryMarshal.GetReference(tail), bodyLength)
+                : 0;
+            return Row.Token(start, shortLength, RowKind.PlainString, data);
         }
         if (shortLength < 0)
         {

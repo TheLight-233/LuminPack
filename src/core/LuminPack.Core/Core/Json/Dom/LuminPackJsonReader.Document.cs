@@ -45,7 +45,7 @@ public ref partial struct LuminPackJsonReader
     internal static int ShortDocumentString(ReadOnlySpan<byte> tail)
     {
         if (tail.Length < 9)
-            return 0;
+            return ContinueDocumentString(tail, 0);
         ref byte first = ref MemoryMarshal.GetReference(tail);
         // A single bound covers the unrolled ASCII prefix. Stop at the first
         // quote, escape, control or non-ASCII byte, including at the first lane.
@@ -127,7 +127,7 @@ public ref partial struct LuminPackJsonReader
     internal static int ShortDocumentKey(ReadOnlySpan<byte> tail)
     {
         if (tail.Length < 16)
-            return 0;
+            return ContinueDocumentString(tail, 0);
         ref byte first = ref MemoryMarshal.GetReference(tail);
         int offset = DocumentAsciiPrefix(ref first);
         if (offset == 16)
