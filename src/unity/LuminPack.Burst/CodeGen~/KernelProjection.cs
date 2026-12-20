@@ -27,10 +27,12 @@ internal static class KernelProjection
         output.AppendLine("}\ninternal static unsafe class CoreJsonReader\n{");
         Project("Core/Json/LuminPackJsonReader.Digits.cs", "TryReadSixteenDigits", "TryReadDecimalBlock",
             "TryReduceSixteen", "ReduceSixteenDigitsArm64", "TryReadEightDigits", "TryReduceEight", "TryReadDigitQuad");
-        Project("Core/Json/LuminPackJsonReader.UnicodeRun.cs", "TryReadFourEscapes", "DecodeUnicodeRun");
+        Project("Core/Json/LuminPackJsonReader.Hex.cs", "TryReadHexQuad");
+        Project("Core/Json/LuminPackJsonReader.UnicodeRun.cs", "TryReadEscapeWord", "TryReadEscapeWords",
+            "DecodeEscapeWords", "TryReadFourEscapes", "DecodeUnicodeRun");
         Project("Core/Json/LuminPackJsonReader.Utf8Escapes.cs", "ShuffleEscapes");
         Project("Core/Json/LuminPackJsonReader.Strings.cs", "WriteUtf8Scalar");
-        Project("Core/Json/LuminPackJsonReader.Guid.cs", "TryParseDashedGuid", "LoadGuidDigits", "DecodeGuidDigits");
+        Project("Core/Json/LuminPackJsonReader.Guid.cs", "TryParseGuidBytes", "TryReadGuidVector", "LoadGuidDigits", "DecodeGuidDigits");
         Project("Core/Json/LuminPackJsonReader.cs", "LoadPlainNumberCodeUnit");
         output.AppendLine("}\ninternal static unsafe class CoreBooleanValidation\n{");
         Project("Security/LuminPackInputPolicy.cs", "AreCanonicalBooleans");
@@ -93,13 +95,6 @@ internal static class KernelProjection
                     if (name == "AreCanonicalBooleans")
                         body = body.Replace("BinaryPrimitives.ReadUInt32LittleEndian", "KernelMemory.ReadWord<uint>", StringComparison.Ordinal)
                             .Replace("BinaryPrimitives.ReadUInt64LittleEndian", "KernelMemory.ReadWord<ulong>", StringComparison.Ordinal);
-                    if (name == "TryParseDashedGuid")
-                    {
-                        // Core already arranged the fields in little-endian Guid memory order.
-                        const string construct = "new Guid(MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<Vector128<byte>, byte>(ref bytes), 16))";
-                        body = body.Replace("out Guid value", "out Vector128<byte> value", StringComparison.Ordinal)
-                            .Replace(construct, "bytes", StringComparison.Ordinal);
-                    }
                     output.AppendLine(body);
                 }
             }

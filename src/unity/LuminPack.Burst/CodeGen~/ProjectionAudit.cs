@@ -170,10 +170,7 @@ internal sealed class ProjectionAudit(string root)
             value = MapTables(value, name);
         if (name == "EncodePrefix")
             value = Regex.Replace(value, @"ShuffleMasks \[ ([^\]]+) \]", "ReadShuffleMask ( $1 )");
-        if (name == "TryParseDashedGuid")
-            value = value.Replace("out Guid value", "out Vector128 < byte > value")
-                .Replace("new Guid ( MemoryMarshal . CreateReadOnlySpan ( ref Unsafe . As < Vector128 < byte > , byte > ( ref bytes ) , 16 ) )", "bytes");
-        if (name is "ShuffleEscapes" or "TryParseDashedGuid" or "LoadGuidDigits" or "Shuffle")
+        if (name is "ShuffleEscapes" or "DecodeUnicodeRun" or "TryParseGuidBytes" or "TryReadGuidVector" or "LoadGuidDigits" or "Shuffle")
             value = value.Replace("Internal . Simd128 .", "Simd128 .");
         if (name == "LoadGuidDigits")
             value = value.Replace("typeof ( TUnit ) == typeof ( byte )", "Unsafe . SizeOf < TUnit > ( ) == 1");

@@ -9,8 +9,7 @@ namespace LuminPack.Burst.Tests
     {
         /// <summary>Checks grouped escapes, exact bounds, invalid digits and GUID field order.</summary>
         /// <param name="decode">Escape decoder.</param><param name="parse">GUID parser.</param>
-        /// <param name="shuffle">Whether the compiled target supports byte shuffles.</param>
-        public static void VerifyJson(BurstBackend.JsonUnicodeFunction decode, BurstBackend.JsonGuidFunction parse, bool shuffle)
+        public static void VerifyJson(BurstBackend.JsonUnicodeFunction decode, BurstBackend.JsonGuidFunction parse)
         {
             string[] groups = { @"\u0000\u0022\u007F\u005c", @"\u07FF\u0080\u0100\u0700",
                 @"\u1234\uabcd\u4E2D\uFFFF", @"\u0001\u1234\u00e9\u0062", @"\uD800\uDC00\uDBFF\uDFFF" };
@@ -31,13 +30,46 @@ namespace LuminPack.Burst.Tests
                             chars[replace] = step == 1 ? 'z' : (char)(chars[replace] + 256);
                         byte[] input = encoding.GetBytes(chars);
                         output.AsSpan().Fill(0xcc);
-                        bool success = shuffle && replace < 0;
+                        bool success = replace < 0;
                         fixed (byte* source = input)
                         {
                             Check(parse(source, 35, step, target + 1) == 0);
                             Check(parse(source, 36, step, target + 1) == (success ? 1 : 0));
                         }
                         CheckOutput(output, success ? guid : Array.Empty<byte>());
+                    }
+
+                    // Cover all ASCII range boundaries and high-bit aliases in every word lane.
+                    byte[] digits = encoding.GetBytes(token);
+                    for (int lane = 0; lane < 4; lane++)
+                    {
+                        for (int code = 0; code <= byte.MaxValue; code++)
+                        {
+                            digits[lane * step] = (byte)code;
+                            bool valid = (code >= '0' && code <= '9') || (code >= 'A' && code <= 'F') ||
+                                (code >= 'a' && code <= 'f');
+                            output.AsSpan().Fill(0xcc);
+                            fixed (byte* source = digits)
+                                Check(parse(source, 36, step, target + 1) == (valid ? 1 : 0));
+                            CheckOutput(output, valid ? new Guid(encoding.GetString(digits)).ToByteArray() : Array.Empty<byte>());
+                        }
+                        digits[lane * step] = (byte)token[lane];
+                    }
+
+                    if (step == 2)
+                    {
+                        byte[] units = encoding.GetBytes(groups[0]);
+                        for (int lane = 0; lane < 24; lane++)
+                        {
+                            units[lane * 2 + 1] = 1;
+                            output.AsSpan().Fill(0xcc);
+                            int produced = -1;
+                            fixed (byte* source = units)
+                                Check(decode(source, 24, target + 1, 4, step, &produced) == 0);
+                            Check(produced == 0);
+                            CheckOutput(output, Array.Empty<byte>());
+                            units[lane * 2 + 1] = 0;
+                        }
                     }
 
                     for (int i = 0; i < groups.Length; i++)
@@ -50,7 +82,7 @@ namespace LuminPack.Burst.Tests
                             int produced = -1;
                             int count = 0;
                             int size = encoding.GetByteCount(decoded[i]) / step;
-                            while (shuffle && count < length / 24 && capacity - count * size >= (step == 1 ? 12 : 4))
+                            while (count < length / 24 && capacity - count * size >= (step == 1 ? 12 : 4))
                                 count++;
                             fixed (byte* source = input)
                                 Check(decode(source, length, target + 1, capacity, step, &produced) == 24 * count);
@@ -65,9 +97,9 @@ namespace LuminPack.Burst.Tests
                         output.AsSpan().Fill(0xcc);
                         int written = -1;
                         fixed (byte* source = input)
-                            Check(decode(source, 48, target + 1, 24, step, &written) == (shuffle ? 24 : 0));
-                        Check(written == (shuffle ? 4 : 0));
-                        CheckOutput(output, shuffle ? encoding.GetBytes(decoded[0]) : Array.Empty<byte>());
+                            Check(decode(source, 48, target + 1, 24, step, &written) == 24);
+                        Check(written == 4);
+                        CheckOutput(output, encoding.GetBytes(decoded[0]));
                     }
                 }
             }

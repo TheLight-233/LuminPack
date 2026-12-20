@@ -21,16 +21,6 @@ public static unsafe partial class LuminPackBurst
             return registration.Table.XxHash3Accumulate(source, length, key, accumulators) == 1;
     }
 
-    /// <summary>Whether a backend can attempt complete escape groups.</summary>
-    internal static bool HasJsonUnicode
-    {
-        get
-        {
-            var registration = Volatile.Read(ref _registration);
-            return registration is not null && registration.Table.JsonUnicode != null;
-        }
-    }
-
     /// <summary>Decodes a complete prefix into independent scratch storage.</summary>
     /// <typeparam name="T">Byte or UTF-16 code unit.</typeparam>
     /// <param name="input">Bounded input starting at a backslash.</param>
@@ -106,23 +96,5 @@ public static unsafe partial class LuminPackBurst
         fixed (byte* destination = output)
             return registration.Table.ComplementMagnitude(source, destination, input.Length) == 1;
     }
-}
-
-public ref partial struct LuminPackJsonReader
-{
-    /// <summary>Whether an optional escape decoder is available.</summary>
-    private static bool CanDecodeUnicodeRun => LuminPackBurst.HasJsonUnicode;
-
-    /// <summary>Decodes a bounded prefix of complete UTF-8 escape groups.</summary>
-    /// <param name="source">Input starting at a backslash.</param><param name="destination">Remaining scratch.</param>
-    /// <returns>Consumed and produced bytes.</returns>
-    private static (int Consumed, int Written) DecodeUnicodeRun(ReadOnlySpan<byte> source, Span<byte> destination) =>
-        LuminPackBurst.DecodeUnicode(source, destination);
-
-    /// <summary>Decodes a bounded prefix of complete UTF-16 escape groups.</summary>
-    /// <param name="source">Input starting at a backslash.</param><param name="destination">Remaining scratch.</param>
-    /// <returns>The number of groups of four.</returns>
-    private static int DecodeUnicodeRun(ReadOnlySpan<char> source, Span<char> destination) =>
-        LuminPackBurst.DecodeUnicode(source, destination).Consumed / 24;
 }
 #endif

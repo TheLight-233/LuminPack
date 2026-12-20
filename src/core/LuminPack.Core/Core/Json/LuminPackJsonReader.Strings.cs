@@ -110,6 +110,12 @@ namespace LuminPack.Core
                 if (Unsafe.SizeOf<TCodeUnit>() == 1)
                 {
                     var utf8 = ReadSelectedStringUtf8<TOptions>(true);
+                    if (typeof(T) == typeof(Guid) && typeof(TOptions) == typeof(LuminPackUtf8LengthOptions) &&
+                        TryParseDashedGuid(utf8, out Guid result))
+                    {
+                        CompleteValue();
+                        return Unsafe.As<Guid, T>(ref result);
+                    }
 #if NET8_0_OR_GREATER
                     if (typeof(TOptions) == typeof(LuminPackUtf8LengthOptions) &&
                         (typeof(T) == typeof(Int128) || typeof(T) == typeof(UInt128)) &&
@@ -117,12 +123,6 @@ namespace LuminPack.Core
                     {
                         CompleteValue();
                         return integer;
-                    }
-                    if (typeof(T) == typeof(Guid) && typeof(TOptions) == typeof(LuminPackUtf8LengthOptions) &&
-                        TryParseDashedGuid(utf8, out Guid result))
-                    {
-                        CompleteValue();
-                        return Unsafe.As<Guid, T>(ref result);
                     }
                     if (typeof(TOptions) == typeof(LuminPackUtf8LengthOptions) &&
                         (typeof(T) == typeof(DateTime) || typeof(T) == typeof(DateTimeOffset)) &&
@@ -132,12 +132,6 @@ namespace LuminPack.Core
                         return timestamp;
                     }
 #else
-                    if (typeof(T) == typeof(Guid) && typeof(TOptions) == typeof(LuminPackUtf8LengthOptions) &&
-                        LuminPackBurst.TryJsonGuid(utf8, 1, out Guid fastGuid))
-                    {
-                        CompleteValue();
-                        return Unsafe.As<Guid, T>(ref fastGuid);
-                    }
                     const int DashedGuidLength = 36;
                     if (typeof(T) == typeof(Guid) && utf8.Length == DashedGuidLength &&
                         Utf8Parser.TryParse(utf8, out Guid guid, out int consumed) && consumed == utf8.Length)
@@ -174,20 +168,13 @@ namespace LuminPack.Core
                     CompleteValue();
                     return wide;
                 }
+#endif
                 if (typeof(T) == typeof(Guid) && typeof(TOptions) == typeof(LuminPackUtf16LengthOptions) &&
                     TryParseDashedGuid(token, out Guid identifier))
                 {
                     CompleteValue();
                     return Unsafe.As<Guid, T>(ref identifier);
                 }
-#else
-                if (typeof(T) == typeof(Guid) && typeof(TOptions) == typeof(LuminPackUtf16LengthOptions) &&
-                    token.Length == 36 && LuminPackBurst.TryJsonGuid(MemoryMarshal.AsBytes(token), 2, out Guid identifier))
-                {
-                    CompleteValue();
-                    return Unsafe.As<Guid, T>(ref identifier);
-                }
-#endif
                 if (token.Length <= StackTokenLimit)
                 {
                     // A culture callback can reenter the serializer or change the original input.

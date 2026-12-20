@@ -1,20 +1,105 @@
-#if NET8_0_OR_GREATER
+using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+#if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
-using System.Runtime.Intrinsics.Arm;
-using System.Runtime.Intrinsics.X86;
+#endif
 
 namespace LuminPack.Core;
 
 public ref partial struct LuminPackJsonReader
 {
+    /// <summary>Whether little-endian escape windows can be decoded in groups.</summary>
+    private static bool CanDecodeUnicodeRun => BitConverter.IsLittleEndian;
+
+    /// <summary>Validates the escape marker and decodes four hexadecimal digits.</summary>
+    /// <param name="source">First of six units.</param><param name="step">Bytes per unit.</param>
+    /// <param name="code">Decoded UTF-16 code unit.</param><returns>Whether the escape was valid.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryReadEscapeWord(ref byte source, int step, out uint code)
+    {
+        code = 0;
+        bool tagged = step == 1
+            ? Unsafe.ReadUnaligned<ushort>(ref source) == 0x755C
+            : Unsafe.ReadUnaligned<uint>(ref source) == 0x0075005Cu;
+        return tagged && TryReadHexQuad(ref Unsafe.Add(ref source, 2 * step), step, out code);
+    }
+
+    /// <summary>Accepts four ordinary escapes or two complete surrogate pairs.</summary>
+    /// <param name="source">First of 24 units.</param><param name="step">Bytes per unit.</param>
+    /// <param name="a">First code unit.</param><param name="b">Second code unit.</param>
+    /// <param name="c">Third code unit.</param><param name="d">Fourth code unit.</param>
+    /// <returns>Whether all four units can be emitted together.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryReadEscapeWords(ref byte source, int step, out uint a, out uint b, out uint c, out uint d)
+    {
+        b = c = d = 0;
+        if (!TryReadEscapeWord(ref source, step, out a) ||
+            !TryReadEscapeWord(ref Unsafe.Add(ref source, 6 * step), step, out b) ||
+            !TryReadEscapeWord(ref Unsafe.Add(ref source, 12 * step), step, out c) ||
+            !TryReadEscapeWord(ref Unsafe.Add(ref source, 18 * step), step, out d))
+            return false;
+        if ((a & 0xF800) != 0xD800 && (b & 0xF800) != 0xD800 && (c & 0xF800) != 0xD800 && (d & 0xF800) != 0xD800)
+            return true;
+        return (a & 0xFC00) == 0xD800 && (b & 0xFC00) == 0xDC00 && (c & 0xFC00) == 0xD800 && (d & 0xFC00) == 0xDC00;
+    }
+
+    /// <summary>Writes complete validated groups when the shuffle kernel is unavailable.</summary>
+    /// <param name="source">Bounded UTF-8 text.</param><param name="destination">Remaining scratch bytes.</param>
+    /// <returns>Consumed and written bytes.</returns>
+    private static (int Consumed, int Written) DecodeEscapeWords(ReadOnlySpan<byte> source, Span<byte> destination)
+    {
+        int read = 0;
+        int written = 0;
+        while (read <= source.Length - 24 && written <= destination.Length - 12)
+        {
+            ref byte input = ref Unsafe.Add(ref MemoryMarshal.GetReference(source), read);
+            if (!TryReadEscapeWords(ref input, 1, out uint a, out uint b, out uint c, out uint d))
+                break;
+            if ((a | b | c | d) < 128)
+            {
+                Unsafe.WriteUnaligned(ref destination[written], a | (b << 8) | (c << 16) | (d << 24));
+                written += 4;
+            }
+            else if ((a & 0xFC00) == 0xD800)
+            {
+                WriteUtf8Scalar(destination, ref written, (int)(0x10000 + ((a & 1023) << 10) + (b & 1023)));
+                WriteUtf8Scalar(destination, ref written, (int)(0x10000 + ((c & 1023) << 10) + (d & 1023)));
+            }
+            else
+            {
+                WriteUtf8Scalar(destination, ref written, (int)a);
+                WriteUtf8Scalar(destination, ref written, (int)b);
+                WriteUtf8Scalar(destination, ref written, (int)c);
+                WriteUtf8Scalar(destination, ref written, (int)d);
+            }
+            read += 24;
+        }
+        return (read, written);
+    }
+
+    /// <summary>Writes validated UTF-16 escape groups in two bounded stores.</summary>
+    /// <param name="source">Bounded UTF-16 text.</param><param name="destination">Remaining scratch characters.</param>
+    /// <returns>Number of complete groups written.</returns>
+    private static int DecodeEscapeWords(ReadOnlySpan<char> source, Span<char> destination)
+    {
+        int groups = 0;
+        for (int read = 0; read <= source.Length - 24 && groups < destination.Length / 4; read += 24)
+        {
+            ref byte input = ref Unsafe.As<char, byte>(ref Unsafe.Add(ref MemoryMarshal.GetReference(source), read));
+            if (!TryReadEscapeWords(ref input, 2, out uint a, out uint b, out uint c, out uint d))
+                break;
+            ref byte output = ref Unsafe.As<char, byte>(ref destination[groups * 4]);
+            Unsafe.WriteUnaligned(ref output, a | (b << 16));
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref output, 4), c | (d << 16));
+            groups++;
+        }
+        return groups;
+    }
+
+#if NET8_0_OR_GREATER
     // Four escapes supply exactly one 16-byte shuffle lane of digits. Wider
     // registers have independent shuffle lanes and would straddle 6-byte tags.
-    /// <summary>Whether the current platform supports the byte shuffle used for escape groups.</summary>
-    private static bool CanDecodeUnicodeRun =>
-        BitConverter.IsLittleEndian && Internal.Simd128.CanShuffle;
-
     /// <summary>Checks four escape tags and gathers the reversed hex digits for four UTF-16 code units.</summary>
     /// <param name="left">The first sixteen of the 24 input bytes.</param>
     /// <param name="right">The last sixteen of the 24 input bytes.</param>
@@ -55,6 +140,7 @@ public ref partial struct LuminPackJsonReader
         return !Vector128.EqualsAny(codes & Vector128.Create(0xF800u), Vector128.Create(0xD800u)) ||
             (codes & Vector128.Create(0xFC00u)) == Vector128.Create(0xD800u, 0xDC00u, 0xD800u, 0xDC00u);
     }
+#endif
 
     /// <summary>Decodes a prefix of complete escape groups.</summary>
     /// <param name="source">Input starting at an escape, with at least 24 bytes.</param>
@@ -63,6 +149,9 @@ public ref partial struct LuminPackJsonReader
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static (int Consumed, int Written) DecodeUnicodeRun(ReadOnlySpan<byte> source, Span<byte> destination)
     {
+#if NET8_0_OR_GREATER
+        if (!Internal.Simd128.CanShuffle)
+            return DecodeEscapeWords(source, destination);
         ref byte input = ref MemoryMarshal.GetReference(source);
         ref byte output = ref MemoryMarshal.GetReference(destination);
         int written = 0;
@@ -114,6 +203,10 @@ public ref partial struct LuminPackJsonReader
             read += 24;
         }
         return (read, written);
+#else
+        var run = LuminPackBurst.DecodeUnicode(source, destination);
+        return run.Consumed != 0 ? run : DecodeEscapeWords(source, destination);
+#endif
     }
 
     /// <summary>Decodes complete UTF-16 escape groups without accepting truncated high bytes.</summary>
@@ -123,10 +216,13 @@ public ref partial struct LuminPackJsonReader
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static int DecodeUnicodeRun(ReadOnlySpan<char> source, Span<char> destination)
     {
+#if NET8_0_OR_GREATER
+        if (!Internal.Simd128.CanShuffle)
+            return DecodeEscapeWords(source, destination);
         ref ushort input = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(source));
         ref ushort output = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(destination));
         int groups = 0;
-        for (int read = 0; read <= source.Length - 24; read += 24)
+        for (int read = 0; read <= source.Length - 24 && groups < destination.Length / 4; read += 24)
         {
             var a = Vector128.LoadUnsafe(ref input, (nuint)read);
             var b = Vector128.LoadUnsafe(ref input, (nuint)(read + 8));
@@ -138,6 +234,9 @@ public ref partial struct LuminPackJsonReader
             groups++;
         }
         return groups;
+#else
+        int groups = LuminPackBurst.DecodeUnicode(source, destination).Consumed / 24;
+        return groups != 0 ? groups : DecodeEscapeWords(source, destination);
+#endif
     }
 }
-#endif

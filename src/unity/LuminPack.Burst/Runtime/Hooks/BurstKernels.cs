@@ -435,7 +435,7 @@ namespace LuminPack.Burst
         public static int JsonUnicode(byte* input, int length, byte* output, int capacity, int step, int* written)
         {
             *written = 0;
-            if (!Simd128.CanShuffle || !BitConverter.IsLittleEndian || length < 24)
+            if (!BitConverter.IsLittleEndian || length < 24)
                 return 0;
             if (step == 1 && capacity >= 12)
             {
@@ -466,16 +466,12 @@ namespace LuminPack.Burst
         [MonoPInvokeCallback(typeof(BurstBackend.JsonGuidFunction))]
         public static int JsonGuid(byte* input, int length, int step, byte* output)
         {
-            if (length != 36 || (step != 1 && step != 2) || !Simd128.CanShuffleText)
+            if (length != 36 || (step != 1 && step != 2))
                 return 0;
-            Vector128<byte> bytes;
             bool parsed = step == 1
-                    ? CoreJsonReader.TryParseDashedGuid(new ReadOnlySpan<byte>(input, length), out bytes)
-                    : CoreJsonReader.TryParseDashedGuid(new ReadOnlySpan<char>(input, length), out bytes);
-            if (!parsed)
-                return 0;
-            bytes.StoreUnsafe(ref *output);
-            return 1;
+                ? CoreJsonReader.TryParseGuidBytes(new ReadOnlySpan<byte>(input, length), ref *output)
+                : CoreJsonReader.TryParseGuidBytes(new ReadOnlySpan<char>(input, length), ref *output);
+            return parsed ? 1 : 0;
         }
 
         /// <summary>Validates an exact digit window and publishes a magnitude only after all lanes succeed.</summary>

@@ -173,7 +173,126 @@ namespace LuminPack.Burst
             return true;
         }
 
-        // Core source SHA256: Core/Json/LuminPackJsonReader.UnicodeRun.cs 626A11C539403F9B4B1120413AD8B2C6CA2E8F808F3855F56CF398698FE612A6
+        // Core source SHA256: Core/Json/LuminPackJsonReader.Hex.cs A4C1FCCEE54458FF9AD6045F649F2395F1E8AA28CF3545BF67C47BAB983EE75B
+        /// <summary>Decodes four ASCII hex digits in a bounded little-endian byte or UTF-16 window.</summary>
+        /// <param name="source">First digit.</param>
+        /// <param name="step">Bytes per code unit.</param>
+        /// <param name="value">Decoded 16-bit value.</param>
+        /// <returns>Whether all four digits are valid.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe bool TryReadHexQuad(ref byte source, int step, out uint value)
+        {
+            value = 0;
+            uint text = Unsafe.ReadUnaligned<uint>(ref source);
+            if (step == 2)
+            {
+                uint upper = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref source, 4));
+                if (((text | upper) & 0xFF00FF00u) != 0)
+                    return false;
+                text = (text & 255) | ((text >> 8) & 0xFF00u) | ((upper & 255) << 16) | ((upper & 0xFF0000u) << 8);
+            }
+
+            // ASCII leaves a spare bit per byte. The two sums differ in that bit
+            // exactly inside each half-open interval, with no carry between lanes.
+            const uint High = 0x80808080u;
+            if ((text & High) != 0)
+                return false;
+            uint digits = ((text + 0x50505050u) ^ (text + 0x46464646u)) & High;
+            uint folded = text | 0x20202020u;
+            uint letters = ((folded + 0x1F1F1F1Fu) ^ (folded + 0x19191919u)) & High;
+            if ((digits | letters) != High)
+                return false;
+            uint nibbles = (text & 0x0F0F0F0Fu) + (letters >> 7) * 9;
+            uint pairs = ((nibbles & 0x000F000Fu) << 4) | ((nibbles >> 8) & 0x000F000Fu);
+            value = ((pairs & 255) << 8) | (pairs >> 16);
+            return true;
+        }
+
+        // Core source SHA256: Core/Json/LuminPackJsonReader.UnicodeRun.cs F3445650C3CDBE474F32631C5464BFFAA6C8150B8F9A5904C9B06A2D74A25349
+        /// <summary>Validates the escape marker and decodes four hexadecimal digits.</summary>
+        /// <param name="source">First of six units.</param>
+        /// <param name="step">Bytes per unit.</param>
+        /// <param name="code">Decoded UTF-16 code unit.</param>
+        /// <returns>Whether the escape was valid.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe bool TryReadEscapeWord(ref byte source, int step, out uint code)
+        {
+            code = 0;
+            bool tagged = step == 1 ? Unsafe.ReadUnaligned<ushort>(ref source) == 0x755C : Unsafe.ReadUnaligned<uint>(ref source) == 0x0075005Cu;
+            return tagged && TryReadHexQuad(ref Unsafe.Add(ref source, 2 * step), step, out code);
+        }
+
+        /// <summary>Accepts four ordinary escapes or two complete surrogate pairs.</summary>
+        /// <param name="source">First of 24 units.</param>
+        /// <param name="step">Bytes per unit.</param>
+        /// <param name="a">First code unit.</param>
+        /// <param name="b">Second code unit.</param>
+        /// <param name="c">Third code unit.</param>
+        /// <param name="d">Fourth code unit.</param>
+        /// <returns>Whether all four units can be emitted together.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe bool TryReadEscapeWords(ref byte source, int step, out uint a, out uint b, out uint c, out uint d)
+        {
+            b = c = d = 0;
+            if (!TryReadEscapeWord(ref source, step, out a) || !TryReadEscapeWord(ref Unsafe.Add(ref source, 6 * step), step, out b) || !TryReadEscapeWord(ref Unsafe.Add(ref source, 12 * step), step, out c) || !TryReadEscapeWord(ref Unsafe.Add(ref source, 18 * step), step, out d))
+                return false;
+            if ((a & 0xF800) != 0xD800 && (b & 0xF800) != 0xD800 && (c & 0xF800) != 0xD800 && (d & 0xF800) != 0xD800)
+                return true;
+            return (a & 0xFC00) == 0xD800 && (b & 0xFC00) == 0xDC00 && (c & 0xFC00) == 0xD800 && (d & 0xFC00) == 0xDC00;
+        }
+
+        internal static unsafe (int Consumed, int Written) DecodeEscapeWords(ReadOnlySpan<byte> source, Span<byte> destination)
+        {
+            int read = 0;
+            int written = 0;
+            while (read <= source.Length - 24 && written <= destination.Length - 12)
+            {
+                ref byte input = ref Unsafe.Add(ref MemoryMarshal.GetReference(source), read);
+                if (!TryReadEscapeWords(ref input, 1, out uint a, out uint b, out uint c, out uint d))
+                    break;
+                if ((a | b | c | d) < 128)
+                {
+                    Unsafe.WriteUnaligned(ref destination[written], a | (b << 8) | (c << 16) | (d << 24));
+                    written += 4;
+                }
+                else if ((a & 0xFC00) == 0xD800)
+                {
+                    WriteUtf8Scalar(destination, ref written, (int)(0x10000 + ((a & 1023) << 10) + (b & 1023)));
+                    WriteUtf8Scalar(destination, ref written, (int)(0x10000 + ((c & 1023) << 10) + (d & 1023)));
+                }
+                else
+                {
+                    WriteUtf8Scalar(destination, ref written, (int)a);
+                    WriteUtf8Scalar(destination, ref written, (int)b);
+                    WriteUtf8Scalar(destination, ref written, (int)c);
+                    WriteUtf8Scalar(destination, ref written, (int)d);
+                }
+
+                read += 24;
+            }
+
+            return (read, written);
+        }
+
+        internal static unsafe int DecodeEscapeWords(ReadOnlySpan<char> source, Span<char> destination)
+        {
+            int groups = 0;
+            for (int read = 0; read <= source.Length - 24 && groups < destination.Length / 4; read += 24)
+            {
+                ref byte input = ref Unsafe.As<char, byte>(ref Unsafe.Add(ref MemoryMarshal.GetReference(source), read));
+                if (!TryReadEscapeWords(ref input, 2, out uint a, out uint b, out uint c, out uint d))
+                    break;
+                ref byte output = ref Unsafe.As<char, byte>(ref destination[groups * 4]);
+                Unsafe.WriteUnaligned(ref output, a | (b << 16));
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref output, 4), c | (d << 16));
+                groups++;
+            }
+
+            return groups;
+        }
+
+        // Four escapes supply exactly one 16-byte shuffle lane of digits. Wider
+        // registers have independent shuffle lanes and would straddle 6-byte tags.
         /// <summary>Checks four escape tags and gathers the reversed hex digits for four UTF-16 code units.</summary>
         /// <param name="left">The first sixteen of the 24 input bytes.</param>
         /// <param name="right">The last sixteen of the 24 input bytes.</param>
@@ -220,6 +339,8 @@ namespace LuminPack.Burst
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static unsafe (int Consumed, int Written) DecodeUnicodeRun(ReadOnlySpan<byte> source, Span<byte> destination)
         {
+            if (!Simd128.CanShuffle)
+                return DecodeEscapeWords(source, destination);
             ref byte input = ref MemoryMarshal.GetReference(source);
             ref byte output = ref MemoryMarshal.GetReference(destination);
             int written = 0;
@@ -278,10 +399,12 @@ namespace LuminPack.Burst
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static unsafe int DecodeUnicodeRun(ReadOnlySpan<char> source, Span<char> destination)
         {
+            if (!Simd128.CanShuffle)
+                return DecodeEscapeWords(source, destination);
             ref ushort input = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(source));
             ref ushort output = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(destination));
             int groups = 0;
-            for (int read = 0; read <= source.Length - 24; read += 24)
+            for (int read = 0; read <= source.Length - 24 && groups < destination.Length / 4; read += 24)
             {
                 var a = Vector128.LoadUnsafe(ref input, (nuint)read);
                 var b = Vector128.LoadUnsafe(ref input, (nuint)(read + 8));
@@ -302,7 +425,7 @@ namespace LuminPack.Burst
         /// <returns>The selected bytes in output order.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static unsafe Vector128<byte> ShuffleEscapes(Vector128<byte> table, Vector128<byte> indices) => Simd128.Shuffle(table, indices);
-        // Core source SHA256: Core/Json/LuminPackJsonReader.Strings.cs 7BB7BA8783EF31F297A64AA723E43EA155F327985F061B493A4F0B29F500BFAE
+        // Core source SHA256: Core/Json/LuminPackJsonReader.Strings.cs B990EC12AAFEAD28CDB47A2E68C26BB0B497A620F3DF480A61167BB9239546C1
         /// <summary>Writes utf8 scalar to the current output.</summary>
         /// <param name="destination">The destination receiving the result.</param>
         /// <param name="index">The position at which the operation starts.</param>
@@ -334,24 +457,46 @@ namespace LuminPack.Burst
             }
         }
 
-        // Core source SHA256: Core/Json/LuminPackJsonReader.Guid.cs 5BCF01BFBA3D190704D68FA53FC73C07708CB00FFBF5624FB85F6C70269904B9
-        /// <summary>Decodes a complete dashed GUID with ASCII hexadecimal digits.</summary>
+        // Core source SHA256: Core/Json/LuminPackJsonReader.Guid.cs E3BA26563C4E485CC796CD87ADEB01A771C39A892437A4BCD5F3820322D51562
+        /// <summary>Validates a complete token before writing the native little-endian GUID fields.</summary>
         /// <typeparam name="TUnit">A UTF-8 byte or UTF-16 character.</typeparam>
-        /// <param name="text">The complete unescaped token.</param>
-        /// <param name="value">The parsed GUID on success.</param>
-        /// <returns>Whether every separator and digit was recognized.</returns>
+        /// <param name="text">Unescaped token.</param>
+        /// <param name="output">Sixteen writable bytes.</param>
+        /// <returns>Whether all sixteen bytes were written.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static unsafe bool TryParseDashedGuid<TUnit>(ReadOnlySpan<TUnit> text, out Vector128<byte> value)
+        internal static unsafe bool TryParseGuidBytes<TUnit>(ReadOnlySpan<TUnit> text, ref byte output)
             where TUnit : unmanaged
         {
-            value = default;
-            if (text.Length != 36 || !BitConverter.IsLittleEndian || !Simd128.CanShuffleText)
+            if (text.Length != 36 || !BitConverter.IsLittleEndian)
                 return false;
             ref TUnit first = ref MemoryMarshal.GetReference(text);
             ref byte source = ref Unsafe.As<TUnit, byte>(ref first);
             int step = Unsafe.SizeOf<TUnit>();
             if (LoadPlainNumberCodeUnit(ref source, 8 * step, step) != '-' || LoadPlainNumberCodeUnit(ref source, 13 * step, step) != '-' || LoadPlainNumberCodeUnit(ref source, 18 * step, step) != '-' || LoadPlainNumberCodeUnit(ref source, 23 * step, step) != '-')
                 return false;
+            if (Simd128.CanShuffle)
+                return TryReadGuidVector(ref first, ref output);
+            if (!TryReadHexQuad(ref source, step, out uint a) || !TryReadHexQuad(ref Unsafe.Add(ref source, 4 * step), step, out uint b) || !TryReadHexQuad(ref Unsafe.Add(ref source, 9 * step), step, out uint c) || !TryReadHexQuad(ref Unsafe.Add(ref source, 14 * step), step, out uint d) || !TryReadHexQuad(ref Unsafe.Add(ref source, 19 * step), step, out uint e) || !TryReadHexQuad(ref Unsafe.Add(ref source, 24 * step), step, out uint f) || !TryReadHexQuad(ref Unsafe.Add(ref source, 28 * step), step, out uint g) || !TryReadHexQuad(ref Unsafe.Add(ref source, 32 * step), step, out uint h))
+                return false;
+            // The first three fields are integers. The final eight bytes retain text order.
+            Unsafe.WriteUnaligned(ref output, (a << 16) | b);
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref output, 4), c | (d << 16));
+            uint left = e | (f << 16);
+            uint right = g | (h << 16);
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref output, 8), ((left & 0x00FF00FFu) << 8) | ((left >> 8) & 0x00FF00FFu));
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref output, 12), ((right & 0x00FF00FFu) << 8) | ((right >> 8) & 0x00FF00FFu));
+            return true;
+        }
+
+        /// <summary>Gathers the digits of a dashed token with verified separators.</summary>
+        /// <typeparam name="TUnit">A byte or a character.</typeparam>
+        /// <param name="first">First of 36 units.</param>
+        /// <param name="output">Sixteen writable bytes.</param>
+        /// <returns>Whether every digit was valid.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe bool TryReadGuidVector<TUnit>(ref TUnit first, ref byte output)
+            where TUnit : unmanaged
+        {
             // Three overlapping windows [0,16), [9,25), [20,36) cover every digit.
             Vector128<byte> start = LoadGuidDigits(ref first);
             Vector128<byte> middle = LoadGuidDigits(ref Unsafe.Add(ref first, 9));
@@ -364,8 +509,7 @@ namespace LuminPack.Burst
             var high = DecodeGuidDigits(tail, out var validTail);
             if ((validHead & validTail) != Vector128.Create(byte.MaxValue))
                 return false;
-            var bytes = Vector128.Narrow(low, high);
-            value = bytes;
+            Vector128.Narrow(low, high).StoreUnsafe(ref output);
             return true;
         }
 
@@ -400,7 +544,7 @@ namespace LuminPack.Burst
             return ((nibbles & Vector128.Create((ushort)15)) << 4) | (nibbles >> 8);
         }
 
-        // Core source SHA256: Core/Json/LuminPackJsonReader.cs BFF5ECF4F4F1A3F810744496AD2F1AA654011BBC0D3EADFE4579B76FE6B15478
+        // Core source SHA256: Core/Json/LuminPackJsonReader.cs 11CBFB198DF559DB42CF2DA1018DBABE40ACD9CFC302E340AFBB41DD5A9008AE
         /// <summary>Loads a code unit inside the caller's validated number window.</summary>
         /// <param name="start">The first byte of the number token.</param>
         /// <param name="offset">The checked byte offset.</param>

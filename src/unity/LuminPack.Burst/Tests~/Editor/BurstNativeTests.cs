@@ -49,8 +49,7 @@ public unsafe class BurstNativeTests
                 BurstCompiler.CompileFunctionPointer<BurstBackend.Utf8DecodeFunction>(BurstKernels.Utf8Decode).Invoke);
             LuminPack.Burst.Tests.SimdKernelContract.VerifyJson(
                 BurstCompiler.CompileFunctionPointer<BurstBackend.JsonUnicodeFunction>(BurstKernels.JsonUnicode).Invoke,
-                BurstCompiler.CompileFunctionPointer<BurstBackend.JsonGuidFunction>(BurstKernels.JsonGuid).Invoke,
-                (BurstBackend.Capabilities & 8) != 0);
+                BurstCompiler.CompileFunctionPointer<BurstBackend.JsonGuidFunction>(BurstKernels.JsonGuid).Invoke);
             LuminPack.Burst.Tests.SimdKernelContract.VerifyStorage(
                 BurstCompiler.CompileFunctionPointer<BurstBackend.ValidateBooleansFunction>(BurstKernels.ValidateBooleans).Invoke,
                 BurstCompiler.CompileFunctionPointer<BurstBackend.IsZeroMagnitudeFunction>(BurstKernels.IsZeroMagnitude).Invoke,

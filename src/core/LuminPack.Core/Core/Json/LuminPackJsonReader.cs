@@ -1932,6 +1932,7 @@ namespace LuminPack.Core
             // Fractions, exponents and malformed tokens reach the full scanner at their original cursor.
             return true;
         }
+#endif
 
         /// <summary>Loads a code unit inside the caller's validated number window.</summary>
         /// <param name="start">The first byte of the number token.</param>
@@ -1944,7 +1945,6 @@ namespace LuminPack.Core
             ref byte source = ref Unsafe.Add(ref start, (nint)(uint)offset);
             return step == 1 ? source : Unsafe.ReadUnaligned<ushort>(ref source);
         }
-#endif
 
 #endregion
 

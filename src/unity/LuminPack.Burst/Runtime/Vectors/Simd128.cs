@@ -1,5 +1,4 @@
 #if LUMINPACK_BURST
-using System;
 using System.Runtime.CompilerServices;
 using Unity.Burst.Intrinsics;
 
@@ -16,9 +15,6 @@ namespace LuminPack.Burst
 
         /// <summary>Whether the short JSON path can use signed-to-unsigned saturation.</summary>
         internal static bool CanNarrowJson => AdvSimd.Arm64.IsSupported;
-
-        /// <summary>Whether shuffle-based text decoding is available.</summary>
-        internal static bool CanShuffleText => IntPtr.Size == 8 && CanShuffle;
 
         /// <summary>Combines adjacent continuation payloads in little-endian lanes.</summary>
         /// <param name="tail">Eight pairs of continuation bytes.</param>

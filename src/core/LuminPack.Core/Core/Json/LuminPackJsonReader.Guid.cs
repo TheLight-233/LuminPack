@@ -1,9 +1,9 @@
-#if NET8_0_OR_GREATER
+using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+#if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
-using System.Runtime.Intrinsics.Arm;
-using System.Runtime.Intrinsics.X86;
+#endif
 
 namespace LuminPack.Core;
 
@@ -18,7 +18,21 @@ public ref partial struct LuminPackJsonReader
     private static bool TryParseDashedGuid<TUnit>(scoped ReadOnlySpan<TUnit> text, out Guid value) where TUnit : unmanaged
     {
         value = default;
-        if (text.Length != 36 || !BitConverter.IsLittleEndian || !Internal.Simd128.CanShuffleText)
+#if NETSTANDARD2_1
+        if (text.Length == 36 && LuminPackBurst.TryJsonGuid(MemoryMarshal.AsBytes(text), Unsafe.SizeOf<TUnit>(), out value))
+            return true;
+#endif
+        return TryParseGuidBytes(text, ref Unsafe.As<Guid, byte>(ref value));
+    }
+
+    /// <summary>Validates a complete token before writing the native little-endian GUID fields.</summary>
+    /// <typeparam name="TUnit">A UTF-8 byte or UTF-16 character.</typeparam>
+    /// <param name="text">Unescaped token.</param><param name="output">Sixteen writable bytes.</param>
+    /// <returns>Whether all sixteen bytes were written.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryParseGuidBytes<TUnit>(scoped ReadOnlySpan<TUnit> text, ref byte output) where TUnit : unmanaged
+    {
+        if (text.Length != 36 || !BitConverter.IsLittleEndian)
             return false;
         ref TUnit first = ref MemoryMarshal.GetReference(text);
         ref byte source = ref Unsafe.As<TUnit, byte>(ref first);
@@ -29,6 +43,38 @@ public ref partial struct LuminPackJsonReader
             LoadPlainNumberCodeUnit(ref source, 23 * step, step) != '-')
             return false;
 
+#if NET8_0_OR_GREATER
+        if (Internal.Simd128.CanShuffle)
+            return TryReadGuidVector(ref first, ref output);
+#endif
+        if (!TryReadHexQuad(ref source, step, out uint a) ||
+            !TryReadHexQuad(ref Unsafe.Add(ref source, 4 * step), step, out uint b) ||
+            !TryReadHexQuad(ref Unsafe.Add(ref source, 9 * step), step, out uint c) ||
+            !TryReadHexQuad(ref Unsafe.Add(ref source, 14 * step), step, out uint d) ||
+            !TryReadHexQuad(ref Unsafe.Add(ref source, 19 * step), step, out uint e) ||
+            !TryReadHexQuad(ref Unsafe.Add(ref source, 24 * step), step, out uint f) ||
+            !TryReadHexQuad(ref Unsafe.Add(ref source, 28 * step), step, out uint g) ||
+            !TryReadHexQuad(ref Unsafe.Add(ref source, 32 * step), step, out uint h))
+            return false;
+
+        // The first three fields are integers. The final eight bytes retain text order.
+        Unsafe.WriteUnaligned(ref output, (a << 16) | b);
+        Unsafe.WriteUnaligned(ref Unsafe.Add(ref output, 4), c | (d << 16));
+        uint left = e | (f << 16);
+        uint right = g | (h << 16);
+        Unsafe.WriteUnaligned(ref Unsafe.Add(ref output, 8), ((left & 0x00FF00FFu) << 8) | ((left >> 8) & 0x00FF00FFu));
+        Unsafe.WriteUnaligned(ref Unsafe.Add(ref output, 12), ((right & 0x00FF00FFu) << 8) | ((right >> 8) & 0x00FF00FFu));
+        return true;
+    }
+
+#if NET8_0_OR_GREATER
+    /// <summary>Gathers the digits of a dashed token with verified separators.</summary>
+    /// <typeparam name="TUnit">A byte or a character.</typeparam>
+    /// <param name="first">First of 36 units.</param><param name="output">Sixteen writable bytes.</param>
+    /// <returns>Whether every digit was valid.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryReadGuidVector<TUnit>(ref TUnit first, ref byte output) where TUnit : unmanaged
+    {
         // Three overlapping windows [0,16), [9,25), [20,36) cover every digit.
         Vector128<byte> start = LoadGuidDigits(ref first);
         Vector128<byte> middle = LoadGuidDigits(ref Unsafe.Add(ref first, 9));
@@ -43,8 +89,7 @@ public ref partial struct LuminPackJsonReader
         var high = DecodeGuidDigits(tail, out var validTail);
         if ((validHead & validTail) != Vector128<byte>.AllBitsSet)
             return false;
-        var bytes = Vector128.Narrow(low, high);
-        value = new Guid(MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<Vector128<byte>, byte>(ref bytes), 16));
+        Vector128.Narrow(low, high).StoreUnsafe(ref output);
         return true;
     }
 
@@ -77,5 +122,5 @@ public ref partial struct LuminPackJsonReader
         var nibbles = Vector128.ConditionalSelect(numeric, numbers, letters + Vector128.Create((byte)10)).AsUInt16();
         return ((nibbles & Vector128.Create((ushort)15)) << 4) | (nibbles >> 8);
     }
-}
 #endif
+}
