@@ -5,6 +5,27 @@ using System.Threading;
 namespace LuminPack.Core;
 public static unsafe partial class LuminPackBurst
 {
+    /// <summary>Offers an exact, already bounded digit window to the optional numeric kernel.</summary>
+    /// <param name="input">First byte.</param><param name="step">Code unit width.</param>
+    /// <param name="point">Known point offset or minus one for an integer.</param>
+    /// <param name="value">Sixteen-digit magnitude.</param><returns>Whether the backend reduced every digit.</returns>
+    internal static bool TryJsonDigits(ref byte input, int step, int point, out ulong value)
+    {
+        value = 0;
+        var registration = Volatile.Read(ref _registration);
+        if (registration is null || registration.Table.JsonDigits == null)
+            return false;
+        ulong result = 0;
+        fixed (byte* start = &input)
+        {
+            if (registration.Table.JsonDigits(start, point < 0 ? 16 * step : 17, point, &result) != 1 ||
+                result >= 10000000000000000UL)
+                return false;
+        }
+        value = result;
+        return true;
+    }
+
     /// <summary>Runs an optional read-only sizing hint over a pinned complete window; short inputs keep the managed scanner.</summary>
     /// <param name = "source">The complete remaining input.</param><param name = "utf8">Whether bytes encode UTF-8.</param>
     /// <param name = "entries">Whether array members are flat scalar/string pairs.</param><param name = "count">The sizing hint.</param>

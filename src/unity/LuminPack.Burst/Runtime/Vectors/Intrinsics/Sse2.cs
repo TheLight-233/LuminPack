@@ -280,6 +280,39 @@ namespace LuminPack.Burst
         {
             internal static bool IsSupported => sizeof(void*) == 8 && X86.Sse2.IsSse2Supported;
         }
+
+        /// <summary>Multiplies signed 16-bit lanes and sums adjacent products.</summary>
+        /// <param name="a">First factors.</param>
+        /// <param name="b">Second factors.</param>
+        /// <returns>Four signed sums.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static Vector128<int> MultiplyAddAdjacent(Vector128<short> a, Vector128<short> b)
+        {
+            if (X86.Sse2.IsSse2Supported)
+                return new Vector128<int> { Value = X86.Sse2.madd_epi16(a.Value, b.Value) };
+            v128 result = default;
+            for (int i = 0; i < 8; i += 2)
+                ((int*)&result)[i / 2] = unchecked(a.GetElement(i) * b.GetElement(i) + a.GetElement(i + 1) * b.GetElement(i + 1));
+            return new Vector128<int> { Value = result };
+        }
+
+        /// <summary>Narrows two vectors of signed words with saturation.</summary>
+        /// <param name="a">Low half.</param>
+        /// <param name="b">High half.</param>
+        /// <returns>Eight signed 16-bit lanes.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static Vector128<short> PackSignedSaturate(Vector128<int> a, Vector128<int> b)
+        {
+            if (X86.Sse2.IsSse2Supported)
+                return new Vector128<short> { Value = X86.Sse2.packs_epi32(a.Value, b.Value) };
+            v128 result = default;
+            for (int i = 0; i < 8; i++)
+            {
+                int value = i < 4 ? a.GetElement(i) : b.GetElement(i - 4);
+                ((short*)&result)[i] = value > short.MaxValue ? short.MaxValue : value < short.MinValue ? short.MinValue : (short)value;
+            }
+            return new Vector128<short> { Value = result };
+        }
     }
 }
 #endif

@@ -34,6 +34,8 @@ namespace LuminPack.Burst
 
         private static readonly Match16Function Match16Root = BurstKernels.JsonMatchUtf16;
 
+        private static readonly JsonDigitsFunction JsonDigitsRoot = BurstKernels.JsonDigits;
+
         private static readonly JsonUtf8Function Json8Root = BurstKernels.JsonArrayHintUtf8;
 
         private static readonly JsonUtf16Function Json16Root = BurstKernels.JsonArrayHintUtf16;
@@ -170,6 +172,15 @@ namespace LuminPack.Burst
         /// <returns>Prefix length or negative status.</returns>
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate int Match16Function(ushort* input, ushort* query, int length);
+
+        /// <summary>Reduces sixteen decimal digits without consuming a reader cursor.</summary>
+        /// <param name="input">Read-only digit window.</param>
+        /// <param name="length">Exactly 16, 17 or 32 bytes.</param>
+        /// <param name="point">Known UTF-8 decimal point offset or minus one.</param>
+        /// <param name="result">Receives the magnitude only on success.</param>
+        /// <returns>One for a complete result or zero to leave the output unchanged.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int JsonDigitsFunction(byte* input, int length, int point, ulong* result);
 
         /// <summary>Compares two complete ordinary byte ranges.</summary>
         /// <param name="left">First.</param>
@@ -379,10 +390,10 @@ namespace LuminPack.Burst
                     var table = new LuminPackBurst.KernelTable
                     {
                         Version = LuminPackBurst.AbiVersion,
-                        Copy = (delegate* unmanaged[Cdecl]<byte*, byte*, uint, int> )(void*)copy.Value,
-                        CountMatch = (delegate* unmanaged[Cdecl]<byte*, byte*, uint, uint> )(void*)match.Value,
-                        Xor = (delegate* unmanaged[Cdecl]<byte*, byte*, byte*, uint, void> )(void*)xor.Value,
-                        CopyMatch = (delegate* unmanaged[Cdecl]<byte*, uint, uint, void> )(void*)expand.Value
+                        Copy = (delegate* unmanaged[Cdecl]<byte*, byte*, uint, int>)(void*)copy.Value,
+                        CountMatch = (delegate* unmanaged[Cdecl]<byte*, byte*, uint, uint>)(void*)match.Value,
+                        Xor = (delegate* unmanaged[Cdecl]<byte*, byte*, byte*, uint, void>)(void*)xor.Value,
+                        CopyMatch = (delegate* unmanaged[Cdecl]<byte*, uint, uint, void>)(void*)expand.Value
                     };
                     // Uncreated function pointers have a zero Value. A missing slot must
                     // leave its own Core fallback available without disabling other slots.
@@ -392,11 +403,11 @@ namespace LuminPack.Burst
                     any |= CompileLatin1Kernels(ref table);
                     any |= CompileJsonKernels(ref table);
                     var boolean = BurstCompiler.CompileFunctionPointer<BooleanFunction>(BooleanRoot);
-                    table.CopyBooleans = (delegate* unmanaged[Cdecl]<byte*, byte*, int, int> )(void*)boolean.Value;
+                    table.CopyBooleans = (delegate* unmanaged[Cdecl]<byte*, byte*, int, int>)(void*)boolean.Value;
                     any |= boolean.IsCreated;
                     any |= CompileSimdKernels(ref table);
                     var collection = BurstCompiler.CompileFunctionPointer<CollectionFunction>(CollectionRoot);
-                    table.TransferCollection = (delegate* unmanaged[Cdecl]<byte*, byte*, int, int, int> )(void*)collection.Value;
+                    table.TransferCollection = (delegate* unmanaged[Cdecl]<byte*, byte*, int, int, int>)(void*)collection.Value;
                     any |= collection.IsCreated;
                     if (!any)
                         return false;
@@ -421,17 +432,20 @@ namespace LuminPack.Burst
         {
             var utf8 = BurstCompiler.CompileFunctionPointer<JsonUtf8Function>(Json8Root);
             var utf16 = BurstCompiler.CompileFunctionPointer<JsonUtf16Function>(Json16Root);
-            table.JsonArrayHintUtf8 = (delegate* unmanaged[Cdecl]<byte*, int, uint, int> )(void*)utf8.Value;
-            table.JsonArrayHintUtf16 = (delegate* unmanaged[Cdecl]<char*, int, uint, int> )(void*)utf16.Value;
+            table.JsonArrayHintUtf8 = (delegate* unmanaged[Cdecl]<byte*, int, uint, int>)(void*)utf8.Value;
+            table.JsonArrayHintUtf16 = (delegate* unmanaged[Cdecl]<char*, int, uint, int>)(void*)utf16.Value;
             var literal8 = BurstCompiler.CompileFunctionPointer<JsonLiteral8Function>(Literal8Root);
-            table.JsonLiteralUtf8 = (delegate* unmanaged[Cdecl]<byte*, int, int> )(void*)literal8.Value;
+            table.JsonLiteralUtf8 = (delegate* unmanaged[Cdecl]<byte*, int, int>)(void*)literal8.Value;
             var literal16 = BurstCompiler.CompileFunctionPointer<JsonLiteral16Function>(Literal16Root);
-            table.JsonLiteralUtf16 = (delegate* unmanaged[Cdecl]<char*, int, int> )(void*)literal16.Value;
+            table.JsonLiteralUtf16 = (delegate* unmanaged[Cdecl]<char*, int, int>)(void*)literal16.Value;
             var document = BurstCompiler.CompileFunctionPointer<Document8Function>(Document8Root);
-            table.JsonDocumentUtf8 = (delegate* unmanaged[Cdecl]<byte*, int, int*, int> )(void*)document.Value;
+            table.JsonDocumentUtf8 = (delegate* unmanaged[Cdecl]<byte*, int, int*, int>)(void*)document.Value;
             var match = BurstCompiler.CompileFunctionPointer<Match16Function>(Match16Root);
-            table.JsonMatchUtf16 = (delegate* unmanaged[Cdecl]<char*, char*, int, int> )(void*)match.Value;
-            return utf8.IsCreated || utf16.IsCreated || literal8.IsCreated || literal16.IsCreated || document.IsCreated || match.IsCreated;
+            table.JsonMatchUtf16 = (delegate* unmanaged[Cdecl]<char*, char*, int, int>)(void*)match.Value;
+            var digits = BurstCompiler.CompileFunctionPointer<JsonDigitsFunction>(JsonDigitsRoot);
+            table.JsonDigits = (delegate* unmanaged[Cdecl]<byte*, int, int, ulong*, int>)(void*)digits.Value;
+            return utf8.IsCreated || utf16.IsCreated || literal8.IsCreated || literal16.IsCreated ||
+                document.IsCreated || match.IsCreated || digits.IsCreated;
         }
 
         /// <summary>Compiles every text pointer before the registration table is published.</summary>
@@ -444,11 +458,11 @@ namespace LuminPack.Burst
             var decode = BurstCompiler.CompileFunctionPointer<Utf8DecodeFunction>(DecodeRoot);
             var textEqual = BurstCompiler.CompileFunctionPointer<Utf8EqualFunction>(TextEqualRoot);
             var ascii = BurstCompiler.CompileFunctionPointer<AsciiEncodeFunction>(AsciiRoot);
-            table.Equal = (delegate* unmanaged[Cdecl]<byte*, byte*, uint, int> )(void*)equal.Value;
-            table.Utf8Encode = (delegate* unmanaged[Cdecl]<char*, int, byte*, int, int*, int*, uint, int> )(void*)encode.Value;
-            table.Utf8Decode = (delegate* unmanaged[Cdecl]<byte*, int, char*, int, int*, int*, uint, int> )(void*)decode.Value;
-            table.Utf8Equal = (delegate* unmanaged[Cdecl]<byte*, int, char*, int, int> )(void*)textEqual.Value;
-            table.AsciiEncode = (delegate* unmanaged[Cdecl]<char*, int, byte*, uint, int> )(void*)ascii.Value;
+            table.Equal = (delegate* unmanaged[Cdecl]<byte*, byte*, uint, int>)(void*)equal.Value;
+            table.Utf8Encode = (delegate* unmanaged[Cdecl]<char*, int, byte*, int, int*, int*, uint, int>)(void*)encode.Value;
+            table.Utf8Decode = (delegate* unmanaged[Cdecl]<byte*, int, char*, int, int*, int*, uint, int>)(void*)decode.Value;
+            table.Utf8Equal = (delegate* unmanaged[Cdecl]<byte*, int, char*, int, int>)(void*)textEqual.Value;
+            table.AsciiEncode = (delegate* unmanaged[Cdecl]<char*, int, byte*, uint, int>)(void*)ascii.Value;
             return equal.IsCreated || encode.IsCreated || decode.IsCreated || textEqual.IsCreated || ascii.IsCreated;
         }
 
@@ -458,17 +472,17 @@ namespace LuminPack.Burst
         private static bool CompileSimdKernels(ref LuminPackBurst.KernelTable table)
         {
             var hash = BurstCompiler.CompileFunctionPointer<XxHash3Function>(XxHash3Root);
-            table.XxHash3Accumulate = (delegate* unmanaged[Cdecl]<byte*, uint, byte*, ulong*, int> )(void*)hash.Value;
+            table.XxHash3Accumulate = (delegate* unmanaged[Cdecl]<byte*, uint, byte*, ulong*, int>)(void*)hash.Value;
             var jsonUnicode = BurstCompiler.CompileFunctionPointer<JsonUnicodeFunction>(JsonUnicodeRoot);
-            table.JsonUnicode = (delegate* unmanaged[Cdecl]<byte*, int, byte*, int, int, int*, int> )(void*)jsonUnicode.Value;
+            table.JsonUnicode = (delegate* unmanaged[Cdecl]<byte*, int, byte*, int, int, int*, int>)(void*)jsonUnicode.Value;
             var jsonGuid = BurstCompiler.CompileFunctionPointer<JsonGuidFunction>(JsonGuidRoot);
-            table.JsonGuid = (delegate* unmanaged[Cdecl]<byte*, int, int, byte*, int> )(void*)jsonGuid.Value;
+            table.JsonGuid = (delegate* unmanaged[Cdecl]<byte*, int, int, byte*, int>)(void*)jsonGuid.Value;
             var validateBooleans = BurstCompiler.CompileFunctionPointer<ValidateBooleansFunction>(ValidateBooleansRoot);
-            table.ValidateBooleans = (delegate* unmanaged[Cdecl]<byte*, int, int> )(void*)validateBooleans.Value;
+            table.ValidateBooleans = (delegate* unmanaged[Cdecl]<byte*, int, int>)(void*)validateBooleans.Value;
             var isZeroMagnitude = BurstCompiler.CompileFunctionPointer<IsZeroMagnitudeFunction>(IsZeroMagnitudeRoot);
-            table.IsZeroMagnitude = (delegate* unmanaged[Cdecl]<byte*, int, int> )(void*)isZeroMagnitude.Value;
+            table.IsZeroMagnitude = (delegate* unmanaged[Cdecl]<byte*, int, int>)(void*)isZeroMagnitude.Value;
             var complementMagnitude = BurstCompiler.CompileFunctionPointer<ComplementMagnitudeFunction>(ComplementMagnitudeRoot);
-            table.ComplementMagnitude = (delegate* unmanaged[Cdecl]<byte*, byte*, int, int> )(void*)complementMagnitude.Value;
+            table.ComplementMagnitude = (delegate* unmanaged[Cdecl]<byte*, byte*, int, int>)(void*)complementMagnitude.Value;
             return hash.IsCreated ||
                 jsonUnicode.IsCreated ||
                 jsonGuid.IsCreated ||
@@ -486,10 +500,10 @@ namespace LuminPack.Burst
             var narrow = BurstCompiler.CompileFunctionPointer<NarrowLatin1Function>(Latin1NarrowRoot);
             var widen = BurstCompiler.CompileFunctionPointer<WidenLatin1Function>(Latin1WidenRoot);
             var equal = BurstCompiler.CompileFunctionPointer<Latin1EqualFunction>(Latin1EqualRoot);
-            table.IsLatin1 = (delegate* unmanaged[Cdecl]<char*, int, int> )(void*)check.Value;
-            table.NarrowLatin1 = (delegate* unmanaged[Cdecl]<char*, byte*, int, int> )(void*)narrow.Value;
-            table.WidenLatin1 = (delegate* unmanaged[Cdecl]<byte*, char*, int, void> )(void*)widen.Value;
-            table.Latin1Equal = (delegate* unmanaged[Cdecl]<byte*, char*, int, int> )(void*)equal.Value;
+            table.IsLatin1 = (delegate* unmanaged[Cdecl]<char*, int, int>)(void*)check.Value;
+            table.NarrowLatin1 = (delegate* unmanaged[Cdecl]<char*, byte*, int, int>)(void*)narrow.Value;
+            table.WidenLatin1 = (delegate* unmanaged[Cdecl]<byte*, char*, int, void>)(void*)widen.Value;
+            table.Latin1Equal = (delegate* unmanaged[Cdecl]<byte*, char*, int, int>)(void*)equal.Value;
             return check.IsCreated || narrow.IsCreated || widen.IsCreated || equal.IsCreated;
         }
 
@@ -501,10 +515,10 @@ namespace LuminPack.Burst
             var layout = BurstCompiler.CompileFunctionPointer<LayoutFunction>(LayoutRoot);
             var cipher = BurstCompiler.CompileFunctionPointer<ChaCha20Function>(ChaChaRoot);
             var planned = BurstCompiler.CompileFunctionPointer<LayoutPlannedFunction>(PlannedRoot);
-            table.Layout = (delegate* unmanaged[Cdecl]<byte*, byte*, int, int, int, int*, int*, int, int> )(void*)layout.Value;
-            table.ChaCha20 = (delegate* unmanaged[Cdecl]<uint*, byte*, int, void> )(void*)cipher.Value;
+            table.Layout = (delegate* unmanaged[Cdecl]<byte*, byte*, int, int, int, int*, int*, int, int>)(void*)layout.Value;
+            table.ChaCha20 = (delegate* unmanaged[Cdecl]<uint*, byte*, int, void>)(void*)cipher.Value;
             table.LayoutPlanned = (delegate* unmanaged[Cdecl]<byte*, byte*, int,
-                global::LuminPack.Utility.LuminLayoutPlan*, int> )(void*)planned.Value;
+                global::LuminPack.Utility.LuminLayoutPlan*, int>)(void*)planned.Value;
             return layout.IsCreated || cipher.IsCreated || planned.IsCreated;
         }
 

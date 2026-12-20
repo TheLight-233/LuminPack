@@ -1,8 +1,5 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-#if NET8_0_OR_GREATER
-using System.Runtime.Intrinsics.Arm;
-#endif
 using LuminPack.Code;
 using LuminPack.Core;
 using LuminPack.Option;
@@ -593,10 +590,9 @@ public sealed partial class LuminJsonDocument
         if (cur >= length || digits > 14)
             return -1;
         int digitStart = cur - digits - 1;
-#if NET8_0_OR_GREATER
         // The block starts before the point and spans seventeen input bytes.
-        // Skip the vector probe when a fifth fractional digit is already ruled out.
-        if (AdvSimd.Arm64.IsSupported && Dp.IsSupported && BitConverter.IsLittleEndian &&
+        // Skip the probe when a fifth fractional digit is already ruled out.
+        if (BitConverter.IsLittleEndian &&
             cur <= length - 16 && (uint)(Unsafe.Add(ref source, cur + 4) - '0') <= 9 &&
             LuminPackJsonReader.TryReadDecimalBlock(ref Unsafe.Add(ref source, digitStart), digits, out ulong block))
         {
@@ -625,7 +621,6 @@ public sealed partial class LuminJsonDocument
             }
         }
         else
-#endif
         {
             uint digit = (uint)(Unsafe.Add(ref source, cur) - '0');
             if (digit > 9)
@@ -869,17 +864,15 @@ public sealed partial class LuminJsonDocument
             goto Finish;
         }
     Fraction5:
-#if NET8_0_OR_GREATER
         // At most five integer digits reached this point. Both vector loads
         // fit in the checked window. A failed probe leaves sig unchanged.
-        if (BitConverter.IsLittleEndian && AdvSimd.Arm64.IsSupported && Dp.IsSupported &&
+        if (BitConverter.IsLittleEndian &&
             LuminPackJsonReader.TryReadDecimalBlock(ref input, point, out ulong wide))
         {
             sig = wide;
             end = 17;
             goto LongFraction;
         }
-#endif
         if (!AppendDigitUtf8(ref input, 6, ref sig))
         {
             end = 6;

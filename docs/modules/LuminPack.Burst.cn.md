@@ -43,6 +43,7 @@ bool installed = BurstBackend.TryRegister();
 | 布局 | 前缀转换 · 预计算的布局前缀 |
 | 密码 | ChaCha20 块生成 |
 | JSON | UTF-8 和 UTF-16 数组容量提示，以及只读字符串扫描、成组 Unicode 转义解码、带连字符的 GUID 解析、DOM UTF-8 扫描及 UTF-16 转义名称匹配 |
+| 十进制数字 | UTF-8、UTF-16 的十六位整数窗口及带小数点的 UTF-8 窗口 |
 | Boolean | Boolean 字节融合复制校验、只读校验 |
 | 整数 | BigInteger 绝对值全零检查和按位取反 |
 | 名称哈希 | XXH3 长输入累加 |

@@ -478,6 +478,31 @@ namespace LuminPack.Burst
             return 1;
         }
 
+        /// <summary>Validates an exact digit window and publishes a magnitude only after all lanes succeed.</summary>
+        /// <param name="input">First byte.</param>
+        /// <param name="length">Exact byte length.</param>
+        /// <param name="point">UTF-8 decimal point offset or minus one.</param>
+        /// <param name="result">Eight writable bytes.</param>
+        /// <returns>One on success, otherwise zero without writes.</returns>
+        [BurstCompile(CompileSynchronously = true)]
+        [MonoPInvokeCallback(typeof(BurstBackend.JsonDigitsFunction))]
+        public static int JsonDigits(byte* input, int length, int point, ulong* result)
+        {
+            if (input == null || result == null || !BitConverter.IsLittleEndian)
+                return 0;
+            ulong magnitude;
+            if (point == -1 && (length == 16 || length == 32))
+            {
+                if (!CoreJsonReader.TryReadSixteenDigits(ref *input, length / 16, out magnitude))
+                    return 0;
+            }
+            else if (length != 17 || (uint)point >= 16 || input[point] != '.' ||
+                !CoreJsonReader.TryReadDecimalBlock(ref *input, point, out magnitude))
+                return 0;
+            KernelMemory.WriteUnaligned(result, magnitude);
+            return 1;
+        }
+
         #endregion
 
         #region Compression, hashing and encryption

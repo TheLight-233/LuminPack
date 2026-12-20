@@ -43,6 +43,7 @@ The backend publishes the ABI slots available on the current platform.
 | Layout | prefix conversion · precomputed layout prefixes |
 | Cipher | ChaCha20 block generation |
 | JSON | UTF-8 and UTF-16 array capacity hints, literal scans, Unicode escape groups, dashed GUIDs, UTF-8 DOM scans and UTF-16 escaped name matching |
+| Decimal digits | Sixteen-digit UTF-8 and UTF-16 integer windows and UTF-8 windows with a decimal point |
 | Booleans | Fused Boolean byte copy and validation, read-only validation |
 | Integers | BigInteger magnitude zero checks and bitwise complement |
 | Name hashing | XXH3 accumulation for long inputs |

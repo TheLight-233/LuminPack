@@ -2,11 +2,6 @@ using System.Buffers.Text;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-#if NET8_0_OR_GREATER
-using System.Numerics;
-using System.Runtime.Intrinsics;
-using System.Runtime.Intrinsics.Arm;
-#endif
 using LuminPack.Code;
 
 namespace LuminPack.Core;
@@ -53,7 +48,11 @@ public ref partial struct LuminPackJsonReader
         // Any nineteen digits fit in UInt64. Check the twentieth before multiplying.
         ulong magnitude = 0;
         int end = start + Math.Min(length, 19);
-        for (int i = start; i < end; i++)
+        int offset = start;
+        if (length >= 16 && BitConverter.IsLittleEndian &&
+            TryReadSixteenDigits(ref Unsafe.As<TUnit, byte>(ref Unsafe.Add(ref first, start)), Unsafe.SizeOf<TUnit>(), out magnitude))
+            offset += 16;
+        for (int i = offset; i < end; i++)
         {
             uint digit = (uint)(LuminJsonDocument.Unit(ref first, i) - '0');
             if (digit > 9)
@@ -176,30 +175,6 @@ public ref partial struct LuminPackJsonReader
         return true;
     }
 
-#if NET8_0_OR_GREATER
-    /// <summary>Removes a known decimal point from a bounded seventeen-byte window and reduces sixteen digits.</summary>
-    /// <remarks>Requires little-endian ARM64 with AdvSimd and dot-product support.
-    /// Sixteen digits fit the significand. Wider vectors would exceed the nineteen-digit budget.</remarks>
-    /// <param name="input">First digit of the window.</param>
-    /// <param name="point">Zero-based position of the decimal point inside the first sixteen bytes.</param>
-    /// <param name="value">The sixteen decimal digits on success.</param>
-    /// <returns>Whether all sixteen remaining bytes were ASCII digits.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool TryReadDecimalBlock(ref byte input, int point, out ulong value)
-    {
-        var lanes = Vector128.Create((byte)0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
-        var digits = Vector128.ConditionalSelect(Vector128.LessThan(lanes, Vector128.Create((byte)point)),
-            Vector128.LoadUnsafe(ref input), Vector128.LoadUnsafe(ref input, 1)) - Vector128.Create((byte)'0');
-        if (Vector128.GreaterThanAny(digits, Vector128.Create((byte)9)))
-        {
-            value = 0;
-            return false;
-        }
-        value = ReduceSixteenDigitsArm64(digits);
-        return true;
-    }
-#endif
-
     /// <summary>Converts a validated decimal using the same long-token and rounding rules as the scalar reader.</summary>
     /// <typeparam name="TUnit">Byte or char.</typeparam>
     /// <param name="token">A validated number.</param>
@@ -239,18 +214,11 @@ public ref partial struct LuminPackJsonReader
             return TryDocumentRealSlow(token, out value);
         ulong mantissa = 0;
         int fraction = 0;
-#if NET8_0_OR_GREATER
-        if (typeof(TUnit) == typeof(byte) && AdvSimd.Arm64.IsSupported && Dp.IsSupported &&
-            BitConverter.IsLittleEndian && token.Length - start >= 17)
+        if (typeof(TUnit) == typeof(byte) && BitConverter.IsLittleEndian && token.Length - start >= 17)
         {
-            // Both overlapping windows are inside this token. Drop the point before
-            // reducing sixteen decimal digits with the integer reader's dot products.
             ref byte input = ref Unsafe.As<TUnit, byte>(ref Unsafe.Add(ref first, start));
-            var head = Vector128.LoadUnsafe(ref input);
-            var dots = Vector128.Equals(head, Vector128.Create((byte)'.'));
-            ulong mask = AdvSimd.ShiftRightLogicalNarrowingLower(dots.AsUInt16(), 4).AsUInt64().ToScalar();
-            int point = BitOperations.TrailingZeroCount(mask) >> 2;
-            if (point < 16 && TryReadDecimalBlock(ref input, point, out mantissa))
+            int point = MemoryMarshal.CreateReadOnlySpan(ref input, 16).IndexOf((byte)'.');
+            if ((uint)point < 16 && TryReadDecimalBlock(ref input, point, out mantissa))
             {
                 i += 17;
                 fraction = start + point + 1;
@@ -263,7 +231,6 @@ public ref partial struct LuminPackJsonReader
             mantissa = group;
             i += 4;
         }
-#endif
         while (i < token.Length)
         {
             uint digit = (uint)(LuminJsonDocument.Unit(ref first, i) - '0');
@@ -274,20 +241,16 @@ public ref partial struct LuminPackJsonReader
         }
         if (i < token.Length && LuminJsonDocument.Unit(ref first, i) == '.')
             fraction = ++i;
-#if NET8_0_OR_GREATER
     Fraction:
-#endif
         int power = 0;
         if (fraction != 0)
         {
-#if NET8_0_OR_GREATER
             if (typeof(TUnit) == typeof(byte) && BitConverter.IsLittleEndian && token.Length - i >= 4 &&
                 TryReadDigitQuad(ref Unsafe.As<TUnit, byte>(ref Unsafe.Add(ref first, i)), 1, out uint quad))
             {
                 mantissa = unchecked(mantissa * 10000 + quad);
                 i += 4;
             }
-#endif
             while (i < token.Length)
             {
                 uint digit = (uint)(LuminJsonDocument.Unit(ref first, i) - '0');

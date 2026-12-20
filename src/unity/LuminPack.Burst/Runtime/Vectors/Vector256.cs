@@ -371,6 +371,17 @@ namespace LuminPack.Burst
         internal static Vector256<T> Create<T>(T value)
             where T : unmanaged
         {
+            if (X86.Avx.IsAvxSupported)
+            {
+                if (sizeof(T) == 1)
+                    return new Vector256<T> { Value = X86.Avx.mm256_set1_epi8(*(byte*)&value) };
+                if (sizeof(T) == 2)
+                    return new Vector256<T> { Value = X86.Avx.mm256_set1_epi16(*(short*)&value) };
+                if (sizeof(T) == 4)
+                    return new Vector256<T> { Value = X86.Avx.mm256_set1_epi32(*(int*)&value) };
+                if (sizeof(T) == 8)
+                    return new Vector256<T> { Value = X86.Avx.mm256_set1_epi64x(*(long*)&value) };
+            }
             v256 result = default;
             for (int i = 0; i < 32 / sizeof(T); i++)
                 ((T*)&result)[i] = value;

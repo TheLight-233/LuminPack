@@ -350,6 +350,13 @@ namespace LuminPack.Burst
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static Vector128<T> operator *(Vector128<T> a, Vector128<T> b)
         {
+            if (Arm.Neon.IsNeonSupported)
+            {
+                if (sizeof(T) == 1)
+                    return new Vector128<T> { Value = Arm.Neon.vmulq_u8(a.Value, b.Value) };
+                if (sizeof(T) == 4)
+                    return new Vector128<T> { Value = Arm.Neon.vmulq_u32(a.Value, b.Value) };
+            }
             if (sizeof(T) == 8 && X86.Sse2.IsSse2Supported)
             {
                 var low = X86.Sse2.mul_epu32(a.Value, b.Value);
@@ -550,6 +557,28 @@ namespace LuminPack.Burst
         internal static Vector128<T> Create<T>(T value)
             where T : unmanaged
         {
+            if (Arm.Neon.IsNeonSupported)
+            {
+                if (sizeof(T) == 1)
+                    return new Vector128<T> { Value = Arm.Neon.vdupq_n_u8(*(byte*)&value) };
+                if (sizeof(T) == 2)
+                    return new Vector128<T> { Value = Arm.Neon.vdupq_n_u16(*(ushort*)&value) };
+                if (sizeof(T) == 4)
+                    return new Vector128<T> { Value = Arm.Neon.vdupq_n_u32(*(uint*)&value) };
+                if (sizeof(T) == 8)
+                    return new Vector128<T> { Value = Arm.Neon.vdupq_n_u64(*(ulong*)&value) };
+            }
+            if (X86.Sse2.IsSse2Supported)
+            {
+                if (sizeof(T) == 1)
+                    return new Vector128<T> { Value = X86.Sse2.set1_epi8(*(sbyte*)&value) };
+                if (sizeof(T) == 2)
+                    return new Vector128<T> { Value = X86.Sse2.set1_epi16(*(short*)&value) };
+                if (sizeof(T) == 4)
+                    return new Vector128<T> { Value = X86.Sse2.set1_epi32(*(int*)&value) };
+                if (sizeof(T) == 8)
+                    return new Vector128<T> { Value = X86.Sse2.set1_epi64x(*(long*)&value) };
+            }
             v128 result = default;
             for (int i = 0; i < 16 / sizeof(T); i++)
                 ((T*)&result)[i] = value;

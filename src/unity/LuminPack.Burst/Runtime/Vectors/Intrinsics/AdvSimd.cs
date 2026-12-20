@@ -105,6 +105,13 @@ namespace LuminPack.Burst
         internal static Vector128<byte> ShiftRightLogicalNarrowingUpper(Vector64<byte> low, Vector128<ushort> b, byte shift) =>
             Vector128.Create(low, ShiftRightLogicalNarrowingLower(b, shift));
 
+        /// <summary>Multiplies byte lanes modulo 256.</summary>
+        /// <param name="a">First factors.</param>
+        /// <param name="b">Second factors.</param>
+        /// <returns>Low eight bits of each product.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static Vector128<byte> Multiply(Vector128<byte> a, Vector128<byte> b) => a * b;
+
         /// <summary>Exposes the exact 64-bit Neon execution requirement.</summary>
         internal static unsafe class Arm64
         {
@@ -392,6 +399,19 @@ namespace LuminPack.Burst
             }
 
             : Vector128.Create(a.GetElement(0), b.GetElement(0));
+
+            /// <summary>Adds neighboring 32-bit lanes from each input.</summary>
+            /// <param name="a">First two sums.</param>
+            /// <param name="b">Last two sums.</param>
+            /// <returns>Four pair sums.</returns>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static Vector128<uint> AddPairwise(Vector128<uint> a, Vector128<uint> b)
+            {
+                if (Arm.Neon.IsNeonSupported)
+                    return new Vector128<uint> { Value = Arm.Neon.vpaddq_u32(a.Value, b.Value) };
+                return Vector128.Create(a.GetElement(0) + a.GetElement(1), a.GetElement(2) + a.GetElement(3),
+                    b.GetElement(0) + b.GetElement(1), b.GetElement(2) + b.GetElement(3));
+            }
         }
     }
 }

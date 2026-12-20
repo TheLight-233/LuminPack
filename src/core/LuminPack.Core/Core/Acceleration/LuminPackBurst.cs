@@ -103,6 +103,8 @@ public static unsafe partial class LuminPackBurst
         /// <summary>Transfers validated disjoint collection storage. Operations 0 to 3 pack, expand, remove a gap, or gather set values.
         /// Negative operations reverse elements of the given absolute width. One means success, zero declines without writes.</summary>
         public delegate* unmanaged[Cdecl]<byte*, byte*, int, int, int> TransferCollection;
+        /// <summary>Reduces sixteen UTF-8 or UTF-16 digits, optionally skipping a known UTF-8 decimal point.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, int, int, ulong*, int> JsonDigits;
 
     }
 
@@ -162,7 +164,10 @@ public static unsafe partial class LuminPackBurst
             kernels.JsonMatchUtf16 = null;
         }
         if (kernels.Version < 9)
+        {
             kernels.TransferCollection = null;
+            kernels.JsonDigits = null;
+        }
         Volatile.Write(ref _registration, new Registration(kernels));
     }
 

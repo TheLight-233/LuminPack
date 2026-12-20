@@ -25,6 +25,8 @@ internal static class KernelProjection
         Project("Internal/Utf8Runs.Mixed.cs", "TryPackArm64", "StoreGroup", "EncodeMixedArm64", "LaneMask",
             "DecodeMixedBlockArm64", "DecodeMixedArm64");
         output.AppendLine("}\ninternal static unsafe class CoreJsonReader\n{");
+        Project("Core/Json/LuminPackJsonReader.Digits.cs", "TryReadSixteenDigits", "TryReadDecimalBlock",
+            "TryReduceSixteen", "ReduceSixteenDigitsArm64", "TryReadEightDigits", "TryReduceEight", "TryReadDigitQuad");
         Project("Core/Json/LuminPackJsonReader.UnicodeRun.cs", "TryReadFourEscapes", "DecodeUnicodeRun");
         Project("Core/Json/LuminPackJsonReader.Utf8Escapes.cs", "ShuffleEscapes");
         Project("Core/Json/LuminPackJsonReader.Strings.cs", "WriteUtf8Scalar");

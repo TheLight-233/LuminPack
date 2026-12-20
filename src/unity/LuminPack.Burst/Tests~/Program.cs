@@ -11,6 +11,7 @@ unsafe
     }
     LuminPack.Burst.Tests.WideVectorContract.Verify();
     LuminPack.Burst.Tests.JsonCapacityKernelContract.Verify(BurstKernels.JsonArrayHintUtf8, BurstKernels.JsonArrayHintUtf16);
+    LuminPack.Burst.Tests.JsonDigitsKernelContract.Verify(BurstKernels.JsonDigits);
     LuminPack.Burst.Tests.CollectionKernelContract.Verify(BurstKernels.TransferCollection);
     LuminPack.Burst.Tests.DocumentKernelContract.Verify(BurstKernels.JsonDocumentUtf8, BurstKernels.JsonMatchUtf16);
     LuminPack.Burst.Tests.JsonLiteralKernelContract.Verify(BurstKernels.JsonLiteralUtf8, BurstKernels.JsonLiteralUtf16);

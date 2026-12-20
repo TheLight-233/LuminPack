@@ -4,9 +4,6 @@ using System.Buffers;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Runtime.Intrinsics;
-using System.Runtime.Intrinsics.Arm;
-using System.Runtime.Intrinsics.X86;
 using LuminPack.Option;
 
 namespace LuminPack.Core;
@@ -226,8 +223,7 @@ public ref partial struct LuminPackJsonReader
                 int start = position;
                 if (typeof(TDigits) == typeof(uint) && first != 0)
                 {
-                    if (IntPtr.Size == 8 && width == 8 && position <= limit - 16 * step &&
-                        ((AdvSimd.Arm64.IsSupported && Dp.IsSupported) || (Ssse3.IsSupported && Sse2.IsSupported)) &&
+                    if (width == 8 && position <= limit - 16 * step &&
                         TryReadSixteenDigits(ref Unsafe.Add(ref source, (nint)(uint)position), step, out ulong block))
                     {
                         number = block;
@@ -336,105 +332,6 @@ public ref partial struct LuminPackJsonReader
         storage = null!;
         count = 0;
         return false;
-    }
-
-    /// <summary>Checks eight little-endian UTF-8 bytes before combining pairs, groups of four and the result.</summary>
-    /// <param name="source">The start of eight available bytes.</param>
-    /// <param name="value">The decimal value on success.</param>
-    /// <returns>Whether all eight bytes are digits.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool TryReadEightDigits(ref byte source, out uint value)
-    {
-        ulong digits = unchecked(LuminPackReader.Read<ulong>(ref source) - 0x3030303030303030UL);
-        if (((digits | unchecked(digits + 0x0606060606060606UL)) & 0xF0F0F0F0F0F0F0F0UL) != 0)
-        {
-            value = 0;
-            return false;
-        }
-        ulong pairs = (digits & 0x00FF00FF00FF00FFUL) * 10 + ((digits >> 8) & 0x00FF00FF00FF00FFUL);
-        ulong quads = (pairs & 0x0000FFFF0000FFFFUL) * 100 + ((pairs >> 16) & 0x0000FFFF0000FFFFUL);
-        value = unchecked((uint)quads) * 10000 + (uint)(quads >> 32);
-        return true;
-    }
-
-    /// <summary>Checks and reduces sixteen contiguous decimal digits using adjacent multiply-adds.</summary>
-    /// <param name="source">The start of sixteen complete code units.</param>
-    /// <param name="step">The document code unit width in bytes.</param>
-    /// <param name="value">The decimal value on success.</param>
-    /// <returns>Whether all lanes are decimal digits.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool TryReadSixteenDigits(ref byte source, int step, out ulong value)
-    {
-        var bytes = Vector128.LoadUnsafe(ref source);
-        if (step == 2)
-        {
-            var upper = Vector128.LoadUnsafe(ref source, 16);
-            bytes = AdvSimd.Arm64.IsSupported
-                ? AdvSimd.ExtractNarrowingSaturateUpper(AdvSimd.ExtractNarrowingSaturateLower(bytes.AsUInt16()), upper.AsUInt16())
-                : Sse2.PackUnsignedSaturate(bytes.AsInt16(), upper.AsInt16());
-        }
-        var digits = bytes - Vector128.Create((byte)'0');
-        if (Vector128.GreaterThanAny(digits, Vector128.Create((byte)9)))
-        {
-            value = 0;
-            return false;
-        }
-
-        if (AdvSimd.Arm64.IsSupported && Dp.IsSupported)
-        {
-            value = ReduceSixteenDigitsArm64(digits);
-            return true;
-        }
-
-        // No intermediate can saturate: a pair is <= 99, a quad <= 9999.
-        var pairs = Ssse3.MultiplyAddAdjacent(digits, Vector128.Create((short)0x010a).AsSByte());
-        var quads = Sse2.MultiplyAddAdjacent(pairs, Vector128.Create(0x00010064).AsInt16());
-        var halves = Sse2.MultiplyAddAdjacent(Sse2.PackSignedSaturate(quads, quads), Vector128.Create(0x00012710).AsInt16());
-        value = (uint)halves.GetElement(0) * 100000000UL + (uint)halves.GetElement(1);
-        return true;
-    }
-
-    /// <summary>Reduces one complete little-endian decimal block using four byte dot products.</summary>
-    /// <param name="digits">Sixteen validated digits with the ASCII bias removed.</param>
-    /// <returns>The unsigned decimal magnitude.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static ulong ReduceSixteenDigitsArm64(Vector128<byte> digits)
-    {
-        // Each UDOT lane computes four digits. Split 1000 into 10 * 100 so both
-        // factors and each scaled digit fit in a byte. Sixteen digits fit in UInt64.
-        var scaled = AdvSimd.Multiply(digits, Vector128.Create((ushort)0x010a).AsByte());
-        var groups = Dp.DotProduct(Vector128<uint>.Zero, scaled, Vector128.Create(0x01016464u).AsByte());
-        var weighted = groups * Vector128.Create(10000u, 1u, 10000u, 1u);
-        var parts = AdvSimd.Arm64.AddPairwise(weighted, weighted);
-        return parts.ToScalar() * 100000000UL + parts.GetElement(1);
-    }
-
-    /// <summary>Checks four bounded ASCII code units and combines the two decimal pairs.</summary>
-    /// <param name="source">The first code unit of the checked four-unit window.</param>
-    /// <param name="step">The document code unit width in bytes.</param>
-    /// <param name="value">The four decimal digits on success.</param>
-    /// <returns>Whether each lane was an ASCII digit.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool TryReadDigitQuad(ref byte source, int step, out uint value)
-    {
-        value = 0;
-        if (step == 1)
-        {
-            uint digits = unchecked(LuminPackReader.Read<uint>(ref source) - 0x30303030u);
-            if (((digits | unchecked(digits + 0x06060606u)) & 0xF0F0F0F0u) != 0)
-                return false;
-            uint pairs = (digits & 0x00FF00FFu) * 10 + ((digits >> 8) & 0x00FF00FFu);
-            value = (pairs & 0xFF) * 100 + (pairs >> 16);
-        }
-        else
-        {
-            ulong digits = unchecked(LuminPackReader.Read<ulong>(ref source) - 0x0030003000300030UL);
-            if (((digits | unchecked(digits + 0x0006000600060006UL)) & 0xFFF0FFF0FFF0FFF0UL) != 0)
-                return false;
-            ulong pairs = (digits & 0x0000FFFF0000FFFFUL) * 10 + ((digits >> 16) & 0x0000FFFF0000FFFFUL);
-            value = unchecked((uint)pairs) * 100 + (uint)(pairs >> 32);
-        }
-        return true;
     }
 
     /// <summary>Publishes the checked integer with its exact nullable payload type.</summary>

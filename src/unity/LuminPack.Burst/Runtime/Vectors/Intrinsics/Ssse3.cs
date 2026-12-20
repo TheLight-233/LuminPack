@@ -33,6 +33,24 @@ namespace LuminPack.Burst
                 Value = result
             };
         }
+
+        /// <summary>Multiplies unsigned and signed bytes, then saturates adjacent sums.</summary>
+        /// <param name="a">Unsigned factors.</param>
+        /// <param name="b">Signed factors.</param>
+        /// <returns>Eight signed 16-bit sums.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static Vector128<short> MultiplyAddAdjacent(Vector128<byte> a, Vector128<sbyte> b)
+        {
+            if (X86.Ssse3.IsSsse3Supported)
+                return new Vector128<short> { Value = X86.Ssse3.maddubs_epi16(a.Value, b.Value) };
+            v128 result = default;
+            for (int i = 0; i < 16; i += 2)
+            {
+                int sum = a.GetElement(i) * b.GetElement(i) + a.GetElement(i + 1) * b.GetElement(i + 1);
+                ((short*)&result)[i / 2] = sum > short.MaxValue ? short.MaxValue : sum < short.MinValue ? short.MinValue : (short)sum;
+            }
+            return new Vector128<short> { Value = result };
+        }
     }
 }
 #endif

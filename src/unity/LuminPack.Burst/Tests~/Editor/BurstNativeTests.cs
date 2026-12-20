@@ -33,6 +33,8 @@ public unsafe class BurstNativeTests
         Assert.That(BurstBackend.TryRegister(), Is.True);
         try
         {
+            LuminPack.Burst.Tests.JsonDigitsKernelContract.Verify(
+                BurstCompiler.CompileFunctionPointer<BurstBackend.JsonDigitsFunction>(BurstKernels.JsonDigits).Invoke);
             LuminPack.Burst.Tests.CollectionKernelContract.Verify(
                 BurstCompiler.CompileFunctionPointer<BurstBackend.CollectionFunction>(BurstKernels.TransferCollection).Invoke);
             LuminPack.Burst.Tests.DocumentKernelContract.Verify(
