@@ -16,7 +16,11 @@ namespace LuminPackBenchmark;
 public class JsonDomBenchmark
 {
     private static readonly JsonDocumentOptions Options = new() { MaxDepth = Depth };
+    private const int MessageCount = 64;
     private readonly string _small = Small;
+    private readonly byte[][] _messages = CreateMessages();
+    private LuminJsonParser _messagesParser = null!;
+    private LuminJsonParser _editParser = null!;
     private readonly byte[] _rows = Encoding.UTF8.GetBytes(Rows);
     private readonly byte[] _wide = Encoding.UTF8.GetBytes(Wide);
     private readonly byte[] _ints = Encoding.UTF8.GetBytes(Integers);
@@ -40,6 +44,26 @@ public class JsonDomBenchmark
         }
     }
 
+    /// <summary>Varies payloads, token widths and escaping across sequential reads.</summary>
+    /// <returns>One batch shared by all three message consumers.</returns>
+    private static byte[][] CreateMessages()
+    {
+        var inputs = new byte[MessageCount][];
+        for (int i = 0; i < inputs.Length; i++)
+        {
+            string age = (i + 20).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string name = (i / 16) switch
+            {
+                0 => FormattableString.Invariant($"n{i:D4}"),
+                1 => FormattableString.Invariant($"\\u{0x2600 + i:X4}"),
+                2 => FormattableString.Invariant($"user-{i * i}"),
+                _ => FormattableString.Invariant($"n{i:D4}")
+            };
+            inputs[i] = Encoding.UTF8.GetBytes(Small.Replace("\"age\":41", "\"age\":" + age).Replace("Lumin", name));
+        }
+        return inputs;
+    }
+
     /// <summary>Validates all pairs and primes the retained documents before measurements.</summary>
     [GlobalSetup]
     public void SetUp()
@@ -47,6 +71,8 @@ public class JsonDomBenchmark
         SatoriRuntime.EnsureSatoriIfRequested();
         CleanUp();
         _writer = new Utf8JsonWriter(_right, new JsonWriterOptions { MaxDepth = Depth });
+        _messagesParser = new LuminJsonParser();
+        _editParser = new LuminJsonParser();
         _rowsDoc = new(_rows);
         _wideDoc = new(_wide);
         _intsDoc = new(_ints);
@@ -54,11 +80,13 @@ public class JsonDomBenchmark
         _escapedDoc = new(_escaped);
         if (LuminPackParseUtf8() != SystemTextJsonParseUtf8() || LuminPackParseString() != SystemTextJsonParseString() ||
             LuminPackParseLookup() != SystemTextJsonParseLookup() || LuminPackLookup() != SystemTextJsonLookup() ||
-            LuminPackWalkInt32() != SystemTextJsonWalkInt32() ||
+            LuminPackWalkInt32() != SystemTextJsonWalkInt32() || LuminPackTypedInt32() != LuminPackWalkInt32() ||
+            BitConverter.DoubleToInt64Bits(LuminPackTypedDouble()) != BitConverter.DoubleToInt64Bits(LuminPackWalkDouble()) ||
+            LuminPackMessages() != SystemTextJsonMessages() || LuminPackReuseMessages() != LuminPackMessages() ||
             BitConverter.DoubleToInt64Bits(LuminPackWalkDouble()) != BitConverter.DoubleToInt64Bits(SystemTextJsonWalkDouble()) ||
             LuminPackCompareEscaped() != 512 || SystemTextJsonCompareEscaped() != 512 ||
             LuminPackWriteUtf8() != SystemTextJsonWriteUtf8() || !_left.WrittenSpan.SequenceEqual(_right.WrittenSpan) ||
-            LuminPackEdit() != SystemTextJsonEdit())
+            LuminPackEdit() != SystemTextJsonEdit() || LuminPackIndexedEdit() != SystemTextJsonEdit())
             throw new InvalidOperationException("JSON DOM benchmark results differ.");
     }
 
@@ -66,12 +94,53 @@ public class JsonDomBenchmark
     [GlobalCleanup]
     public void CleanUp()
     {
+        _messagesParser?.Dispose();
+        _editParser?.Dispose();
         _writer?.Dispose();
         _rowsDoc?.Dispose();
         _wideDoc?.Dispose();
         _intsDoc?.Dispose();
         _decimalsDoc?.Dispose();
         _escapedDoc?.Dispose();
+    }
+
+    /// <summary>Reads one field from each new, independently disposable UTF-8 document.</summary>
+    /// <returns>The sum of all ages in the batch.</returns>
+    [Benchmark(OperationsPerInvoke = MessageCount), BenchmarkCategory("Messages")]
+    public int LuminPackMessages()
+    {
+        int sum = 0;
+        foreach (var message in _messages)
+        {
+            using var document = LuminJsonDocument.ParseBorrowed(message, Depth);
+            sum += document.RootElement.GetProperty("age"u8).GetInt32();
+        }
+        return sum;
+    }
+
+    /// <summary>Reads the same fields with reusable storage across the batch.</summary>
+    /// <returns>The sum of all ages in the batch.</returns>
+    [Benchmark(OperationsPerInvoke = MessageCount), BenchmarkCategory("Messages")]
+    public int LuminPackReuseMessages()
+    {
+        int sum = 0;
+        foreach (var message in _messages)
+            sum += _messagesParser.ParseBorrowed(message, Depth).GetProperty("age"u8).GetInt32();
+        return sum;
+    }
+
+    /// <summary>Reads the same sequence using the reference document API.</summary>
+    /// <returns>The sum of all ages in the batch.</returns>
+    [Benchmark(Baseline = true, OperationsPerInvoke = MessageCount), BenchmarkCategory("Messages")]
+    public int SystemTextJsonMessages()
+    {
+        int sum = 0;
+        foreach (var message in _messages)
+        {
+            using var document = JsonDocument.Parse(message, Options);
+            sum += document.RootElement.GetProperty("age"u8).GetInt32();
+        }
+        return sum;
     }
 
     /// <summary>Parses and disposes the borrowed UTF-8 row array.</summary>
@@ -137,6 +206,28 @@ public class JsonDomBenchmark
     /// <returns>The result consumed by the benchmark harness.</returns>
     [Benchmark(Baseline = true), BenchmarkCategory("Lookup")]
     public int SystemTextJsonLookup() => _wideDoc.SystemText.RootElement.GetProperty("value64"u8).GetInt32();
+
+    /// <summary>Reads signed integers directly from retained slots.</summary>
+    /// <returns>The sum in input order.</returns>
+    [Benchmark, BenchmarkCategory("WalkInt32")]
+    public int LuminPackTypedInt32()
+    {
+        int sum = 0;
+        foreach (int item in _intsDoc.Lumin.RootElement.EnumerateInt32Array())
+            sum += item;
+        return sum;
+    }
+
+    /// <summary>Reads double values directly from retained slots.</summary>
+    /// <returns>The sum in input order.</returns>
+    [Benchmark, BenchmarkCategory("WalkDouble")]
+    public double LuminPackTypedDouble()
+    {
+        double sum = 0;
+        foreach (double item in _decimalsDoc.Lumin.RootElement.EnumerateDoubleArray())
+            sum += item;
+        return sum;
+    }
 
     /// <summary>Sums the numbers in a retained array.</summary>
     /// <returns>The result consumed by the benchmark harness.</returns>
@@ -224,6 +315,18 @@ public class JsonDomBenchmark
         _rowsDoc.SystemText.RootElement.WriteTo(_writer);
         _writer.Flush();
         return _right.WrittenCount;
+    }
+
+    /// <summary>Parses the same array and replaces a nested value during output.</summary>
+    /// <returns>The entire edited JSON string, matching the tree-based operations.</returns>
+    [Benchmark, BenchmarkCategory("Edit")]
+    public string LuminPackIndexedEdit()
+    {
+        _left.ResetWrittenCount();
+        var root = _editParser.ParseBorrowed(_rows, Depth);
+        var target = root[256].GetProperty("items"u8)[1].GetProperty("id"u8);
+        root.WriteTo(_left, new LuminJsonEdit(target, 17));
+        return Encoding.UTF8.GetString(_left.WrittenSpan);
     }
 
     /// <summary>Parses a fresh tree, replaces one nested value and renders the result.</summary>

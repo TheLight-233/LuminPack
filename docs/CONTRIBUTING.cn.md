@@ -106,7 +106,7 @@ python benchmarks/LuminPack.MatrixBenchmark/chart.py .tmp/benchmark-artifacts/be
 
 ### JSON DOM 对比
 
-`JsonDomBenchmark` 使用六份相同输入对比 LuminPack 与 `System.Text.Json`。九组操作涵盖 UTF-8 解析、字符串解析、包含解析的首次查找、重复查找、Int32 和 Double 遍历、转义文本比较、复用缓冲区写出和新建树编辑。初始化时校验结果，包括 Double 的位模式和输出字节。
+`JsonDomBenchmark` 使用相同输入对比 LuminPack 与 `System.Text.Json`。基准覆盖 UTF-8 和字符串解析、首次和重复查找、普通与强类型数值遍历、转义文本比较、复用缓冲区写出、修改节点树和输出时替换值。`Messages` 按单条消息计时，使用 64 条内容、长度和转义方式变化的消息，对比独立文档和复用解析器。初始化时会核对结果，包括 Double 位模式和输出字节。
 
 ```bash
 dotnet run --project benchmarks/LuminPack.Benchmark -c Release -- --filter '*JsonDomBenchmark*'

@@ -106,7 +106,7 @@ python benchmarks/LuminPack.MatrixBenchmark/chart.py .tmp/benchmark-artifacts/be
 
 ### JSON DOM comparison
 
-`JsonDomBenchmark` compares LuminPack with `System.Text.Json` on six shared inputs. The nine pairs cover UTF-8 and string parsing, first lookup including parsing, repeated lookup, Int32 and Double traversal, escaped text comparison, writing to reusable buffers and editing a fresh tree. Setup checks the results, including exact Double bits and written bytes.
+`JsonDomBenchmark` compares LuminPack with `System.Text.Json` on shared inputs. It covers UTF-8 and string parsing, first and repeated lookup, general and typed numeric traversal, escaped text comparison, reusable output buffers, tree edits and indexed replacements. The `Messages` category measures time per message across 64 inputs with varying values, widths and escaping. It compares independent documents with a reusable parser. Setup verifies results including exact Double bits and output bytes.
 
 ```bash
 dotnet run --project benchmarks/LuminPack.Benchmark -c Release -- --filter '*JsonDomBenchmark*'
