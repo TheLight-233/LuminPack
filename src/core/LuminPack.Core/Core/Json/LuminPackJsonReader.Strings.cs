@@ -1642,7 +1642,7 @@ namespace LuminPack.Core
 #if NET8_0_OR_GREATER
             int probeLength = NextLiteralProbe<TOptions>(scan - start);
             // The first special unit is a backslash. Keep a final escape pair in the scalar loop.
-            if (Unsafe.SizeOf<IntPtr>() == 8 && Vector128.IsHardwareAccelerated && CanReadQuotedScalarToken<TOptions>() &&
+            if (Internal.Simd128.CanScanText && CanReadQuotedScalarToken<TOptions>() &&
                 scan - start < DenseLiteralProbe && Buffer.Length - scan >= 32 && Buffer[scan + 2] != '"')
             {
                 hasEscape = true;
@@ -1891,7 +1891,7 @@ namespace LuminPack.Core
 #if NET8_0_OR_GREATER
             int probeLength = NextLiteralProbe<TOptions>((scan - start) / sizeof(char));
             // The first special unit is a backslash. Keep a final escape pair in the scalar loop.
-            if (Unsafe.SizeOf<IntPtr>() == 8 && Vector128.IsHardwareAccelerated && CanReadQuotedScalarToken<TOptions>() &&
+            if (Internal.Simd128.CanScanText && CanReadQuotedScalarToken<TOptions>() &&
                 scan - start < DenseLiteralProbe * sizeof(char) && Buffer.Length - scan >= 32 * sizeof(char) &&
                 MemoryMarshal.Cast<byte, char>(Buffer.Slice(scan))[2] != '"')
             {
@@ -2067,7 +2067,7 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int FindPlainUtf16Quote<TOptions>(ReadOnlySpan<char> characters) where TOptions : struct, ILuminPackOptions
         {
-            if (Unsafe.SizeOf<IntPtr>() != 8 || !Vector128.IsHardwareAccelerated ||
+            if (!Internal.Simd128.CanScanText ||
                 !LuminPackMarshal.ConstantStringProfile<TOptions>() || characters.Length < Vector128<ushort>.Count)
                 return -1;
 

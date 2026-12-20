@@ -21,6 +21,7 @@ int checks = 0;
 Check(RuntimeInformation.ProcessArchitecture == Architecture.Wasm && IntPtr.Size == 4);
 Check(PackedSimd.IsSupported == accelerated && Vector128.IsHardwareAccelerated == accelerated);
 Check(Simd128.CanShuffle == accelerated);
+Check(Simd128.CanScanText == accelerated);
 
 for (int n = 0; n < 128; n++)
 {
@@ -43,6 +44,16 @@ for (int n = 0; n < 128; n++)
     Check(value == expected);
     using var doc = LuminJsonDocument.ParseBorrowed(inputBytes);
     Check(doc.RootElement.GetString() == expected);
+
+    string name = prefix + "\u4E2D";
+    string named = "{\"" + prefix + @"\u4E2D" + "\":1}";
+    using var byteDoc = LuminJsonDocument.ParseBorrowed(Encoding.UTF8.GetBytes(named));
+    using var charDoc = LuminJsonDocument.Parse(named);
+    Check(byteDoc.RootElement.GetProperty(name).GetInt32() == 1);
+    Check(charDoc.RootElement.GetProperty(name).GetInt32() == 1);
+    string mismatch = n == 0 ? "z" : prefix[..^1] + "z\u4E2D";
+    Check(!byteDoc.RootElement.TryGetProperty(mismatch, out _));
+    Check(!charDoc.RootElement.TryGetProperty(mismatch, out _));
 
     byte[] flags = new byte[n + 1];
     Check(LuminPackInputPolicy.AreCanonicalBooleans(flags));

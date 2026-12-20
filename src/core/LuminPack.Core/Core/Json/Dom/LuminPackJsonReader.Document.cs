@@ -348,7 +348,7 @@ public ref partial struct LuminPackJsonReader
         int i = offset;
         high = false;
 #if NET8_0_OR_GREATER
-        if (IntPtr.Size == 8 && BitConverter.IsLittleEndian && Vector128.IsHardwareAccelerated)
+        if (Internal.Simd128.CanScanText && BitConverter.IsLittleEndian)
         {
             var control = Vector128.Create((byte)32);
             var quote = Vector128.Create((byte)'"');
@@ -374,7 +374,7 @@ public ref partial struct LuminPackJsonReader
                 i += 16;
             }
             high = Vector128.GreaterThanAny(highBytes, limit);
-            while (i <= length - 8)
+            if (IntPtr.Size == 8 && i <= length - 8)
             {
                 ulong word = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref first, i));
                 if ((word & 0x8080808080808080UL) != 0)
@@ -615,7 +615,7 @@ public ref partial struct LuminPackJsonReader
         // The first two windows cover common names. Only a quote preceded
         // exclusively by validated literal units can terminate this fast path.
         int scanned = 0;
-        if (IntPtr.Size == 8 && Vector128.IsHardwareAccelerated)
+        if (Internal.Simd128.CanScanText)
         {
             while (scanned <= tail.Length - Vector128<ushort>.Count && scanned < 16)
             {
@@ -885,7 +885,7 @@ public ref partial struct LuminPackJsonReader
     {
         int i = 0;
 #if NET8_0_OR_GREATER
-        if (IntPtr.Size == 8 && BitConverter.IsLittleEndian && Vector128.IsHardwareAccelerated)
+        if (Internal.Simd128.CanScanText && BitConverter.IsLittleEndian)
         {
             ref ushort input = ref Unsafe.As<char, ushort>(ref source);
             ref ushort expected = ref Unsafe.As<char, ushort>(ref query);
@@ -907,7 +907,7 @@ public ref partial struct LuminPackJsonReader
                 }
                 i += 8;
             }
-            if (BitConverter.IsLittleEndian)
+            if (IntPtr.Size == 8)
             {
                 const ulong High = 0x8000800080008000UL;
                 const ulong Ones = 0x0001000100010001UL;

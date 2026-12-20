@@ -13,6 +13,9 @@ internal static class Simd128
     /// <summary>Whether the runtime exposes WebAssembly SIMD instructions.</summary>
     internal static bool IsWasm => PackedSimd.IsSupported;
 
+    /// <summary>Whether bounded text scans can use vector loads independently of 64-bit scalar tails.</summary>
+    internal static bool CanScanText => Vector128.IsHardwareAccelerated && (IntPtr.Size == 8 || IsWasm);
+
     /// <summary>Whether the runtime supports byte table lookup with a high-bit zero selector.</summary>
     internal static bool CanShuffle => Ssse3.IsSupported || AdvSimd.Arm64.IsSupported || IsWasm;
 

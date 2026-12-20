@@ -2863,7 +2863,7 @@ internal static unsafe int DecodeUnicodeRun(ReadOnlySpan<char> source, Span<char
 /// <returns>The selected bytes in output order.</returns>
 [MethodImpl(MethodImplOptions.AggressiveInlining)]
 internal static unsafe Vector128<byte> ShuffleEscapes(Vector128<byte> table, Vector128<byte> indices) => Simd128.Shuffle(table, indices);
-// Core source SHA256: Core/Json/LuminPackJsonReader.Strings.cs 094657DF4044FA4FE3C0F57616EB69A3C36C4F1F7AAE556E31231221A9E1A842
+// Core source SHA256: Core/Json/LuminPackJsonReader.Strings.cs 902F1A006C98F7EE964F87ADD84EF549D349E8657F2F804BD0A7D36045D22910
 /// <summary>Writes utf8 scalar to the current output.</summary>
 /// <param name = "destination">The destination receiving the result.</param>
 /// <param name = "index">The position at which the operation starts.</param>
