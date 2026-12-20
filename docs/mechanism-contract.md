@@ -307,6 +307,8 @@ The history of individual approvals lives in Git. When this document, the code a
 
 ## 4. SIMD
 
+On .NET browser-wasm, portable Vector128 operations follow runtime acceleration. The shared Simd128 mapping checks PackedSimd for byte shuffles and saturating narrows. Unity WebGL retains its managed fallback. With Node and wasm-tools-net10 installed, run `dotnet build tests/LuminPack.Tests.Wasm -c Release -p:RunWasmContracts=true` and repeat with `-p:WasmEnableSIMD=false` to check both runtime configurations.
+
 - Review scalar, 128-bit, 256-bit, 512-bit and ARM64 execution for every SIMD change.
 - Guard every ISA-specific operation by its exact required features. Width preference is not hardware support.
 - Keep bounded tails, a scalar or portable fallback, zero-length behavior and identical bytes. Never read or write outside a complete validated range.

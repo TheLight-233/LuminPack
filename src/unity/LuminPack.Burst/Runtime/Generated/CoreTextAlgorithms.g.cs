@@ -2143,7 +2143,7 @@ internal static unsafe uint ReadUnaligned(ref byte b) => Unsafe.ReadUnaligned<ui
 [MethodImpl(MethodImplOptions.AggressiveInlining)]
 internal static unsafe void WriteUnaligned(ref byte b, uint value) => Unsafe.WriteUnaligned(ref b, value);
 }
-// Core source SHA256: Utility/Layout/LuminLayout.cs 0E8FA647D230DF28010FD3F72507A7920C4F833A1BCED6F3167C818673D2A643
+// Core source SHA256: Utility/Layout/LuminLayout.cs D1742DF5F04BC8CE539BF3F8649C004E8F47A63CE951E0022735F281A48808ED
 internal unsafe struct CoreLayout
 {
 private int _sourceStride;
@@ -2164,7 +2164,7 @@ internal void Initialize(ReadOnlySpan<int> source, int sourceStride, ReadOnlySpa
     _sourceStride = sourceStride;
     _destinationStride = destinationStride;
     int segmentCount = CountSegments(source, destination, out _);
-    if (!allowVectors || !(Ssse3.IsSupported || AdvSimd.Arm64.IsSupported))
+    if (!allowVectors || !Simd128.CanShuffle)
         return;
     var plan = CoreLayoutPlan.Create(source, sourceStride, destination, destinationStride, segmentCount);
     if (plan.Mode == 0)
@@ -2221,7 +2221,7 @@ internal static unsafe int EndOfRun(ReadOnlySpan<int> source, ReadOnlySpan<int> 
 /// <param name = "indices">The per-byte indices, 0xFF for zero.</param>
 /// <returns>The gathered bytes.</returns>
 [MethodImpl(MethodImplOptions.AggressiveInlining)]
-internal static Vector128<byte> Shuffle(Vector128<byte> source, Vector128<byte> indices) => Ssse3.IsSupported ? Ssse3.Shuffle(source, indices) : AdvSimd.Arm64.VectorTableLookup(source, indices);
+internal static Vector128<byte> Shuffle(Vector128<byte> source, Vector128<byte> indices) => Simd128.Shuffle(source, indices);
 /// <summary>Moves leading blocks of elements with composed shuffles while whole vectors fit in both buffers.</summary>
 /// <param name = "input">The first source byte.</param>
 /// <param name = "output">The first destination byte.</param>

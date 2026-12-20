@@ -78,7 +78,7 @@ public ref partial struct LuminPackJsonReader
     /// <returns>The selected bytes in output order.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector128<byte> ShuffleEscapes(Vector128<byte> table, Vector128<byte> indices) =>
-        Ssse3.IsSupported ? Ssse3.Shuffle(table, indices) : AdvSimd.Arm64.VectorTableLookup(table, indices);
+        Internal.Simd128.Shuffle(table, indices);
 
     /// <summary>Scans for the closing quote while compacting validated escapes into private storage.</summary>
     /// <param name="source">The remaining input after the opening quote.</param>

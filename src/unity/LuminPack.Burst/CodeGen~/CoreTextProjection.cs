@@ -268,6 +268,7 @@ internal static class CoreTextProjection
         string text = new ProjectionRewriter().Visit(node)!.NormalizeWhitespace().ToFullString();
         return text.Replace("global::LuminPack.Internal.ShortAsciiTranscoder", "CoreShortAscii", StringComparison.Ordinal)
             .Replace("global::LuminPack.Internal.Utf8Latin1Transcoder", "CoreLatinUtf8", StringComparison.Ordinal)
+            .Replace("Internal.Simd128.", "Simd128.", StringComparison.Ordinal)
             .Replace("Utf8TwoByteComparer", "CoreTwoByteComparer", StringComparison.Ordinal)
             .Replace("StringSerializer.", "CoreTextAlgorithms.", StringComparison.Ordinal)
             .Replace(" | LuminPackJit.Optimized", string.Empty, StringComparison.Ordinal)

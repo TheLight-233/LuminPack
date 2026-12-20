@@ -37,7 +37,7 @@ public static partial class LuminTreeStorage
         /// <param name="count">The number of complete source records.</param>
         /// <returns>Whether the current hardware and pair layout support the transfer.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool CanTransfer(int count) => (Ssse3.IsSupported || AdvSimd.Arm64.IsSupported) &&
+        internal static bool CanTransfer(int count) => Internal.Simd128.CanShuffle &&
             (Stride is 4 or 8 || Stride == 16 && count >= 256 && (Avx2.IsSupported || Avx512BW.IsSupported)) && Available;
 
         /// <summary>Writes a validated wire window when its typed staging storage is disjoint.</summary>
@@ -216,7 +216,7 @@ public static partial class LuminTreeStorage
         /// <returns>The packed or expanded lane.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static Vector128<byte> Shuffle(Vector128<byte> input, Vector128<byte> mask)
-            => Ssse3.IsSupported ? Ssse3.Shuffle(input, mask) : AdvSimd.Arm64.VectorTableLookup(input, mask);
+            => Internal.Simd128.Shuffle(input, mask);
     }
 }
 #endif

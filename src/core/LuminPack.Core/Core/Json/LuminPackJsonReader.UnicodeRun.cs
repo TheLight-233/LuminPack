@@ -13,7 +13,7 @@ public ref partial struct LuminPackJsonReader
     // registers have independent shuffle lanes and would straddle 6-byte tags.
     /// <summary>Whether the current platform supports the byte shuffle used for escape groups.</summary>
     private static bool CanDecodeUnicodeRun =>
-        BitConverter.IsLittleEndian && (Ssse3.IsSupported || AdvSimd.Arm64.IsSupported);
+        BitConverter.IsLittleEndian && Internal.Simd128.CanShuffle;
 
     /// <summary>Checks four escape tags and gathers the reversed hex digits for four UTF-16 code units.</summary>
     /// <param name="left">The first sixteen of the 24 input bytes.</param>

@@ -18,8 +18,7 @@ public ref partial struct LuminPackJsonReader
     private static bool TryParseDashedGuid<TUnit>(scoped ReadOnlySpan<TUnit> text, out Guid value) where TUnit : unmanaged
     {
         value = default;
-        if (text.Length != 36 || !BitConverter.IsLittleEndian || IntPtr.Size != 8 ||
-            (!Ssse3.IsSupported && !AdvSimd.Arm64.IsSupported))
+        if (text.Length != 36 || !BitConverter.IsLittleEndian || !Internal.Simd128.CanShuffleText)
             return false;
         ref TUnit first = ref MemoryMarshal.GetReference(text);
         ref byte source = ref Unsafe.As<TUnit, byte>(ref first);
@@ -36,10 +35,10 @@ public ref partial struct LuminPackJsonReader
         Vector128<byte> end = LoadGuidDigits(ref Unsafe.Add(ref first, 20));
         const byte X = 255;
         // The first three fields are little-endian. Keep the two hex digits of each byte together.
-        var head = Vector128.Shuffle(start, Vector128.Create((byte)6, 7, 4, 5, 2, 3, 0, 1, X, X, X, X, X, X, X, X)) |
-            Vector128.Shuffle(middle, Vector128.Create(X, X, X, X, X, X, X, X, 2, 3, 0, 1, 7, 8, 5, 6));
-        var tail = Vector128.Shuffle(middle, Vector128.Create((byte)10, 11, 12, 13, X, X, X, X, X, X, X, X, X, X, X, X)) |
-            Vector128.Shuffle(end, Vector128.Create(X, X, X, X, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15));
+        var head = Internal.Simd128.Shuffle(start, Vector128.Create((byte)6, 7, 4, 5, 2, 3, 0, 1, X, X, X, X, X, X, X, X)) |
+            Internal.Simd128.Shuffle(middle, Vector128.Create(X, X, X, X, X, X, X, X, 2, 3, 0, 1, 7, 8, 5, 6));
+        var tail = Internal.Simd128.Shuffle(middle, Vector128.Create((byte)10, 11, 12, 13, X, X, X, X, X, X, X, X, X, X, X, X)) |
+            Internal.Simd128.Shuffle(end, Vector128.Create(X, X, X, X, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15));
         var low = DecodeGuidDigits(head, out var validHead);
         var high = DecodeGuidDigits(tail, out var validTail);
         if ((validHead & validTail) != Vector128<byte>.AllBitsSet)
@@ -61,9 +60,7 @@ public ref partial struct LuminPackJsonReader
         ref short start = ref Unsafe.As<TUnit, short>(ref first);
         var low = Vector128.LoadUnsafe(ref start);
         var high = Vector128.LoadUnsafe(ref start, 8);
-        if (Sse2.IsSupported)
-            return Sse2.PackUnsignedSaturate(low, high);
-        return AdvSimd.ExtractNarrowingSaturateUnsignedUpper(AdvSimd.ExtractNarrowingSaturateUnsignedLower(low), high);
+        return Internal.Simd128.NarrowUnsigned(low, high);
     }
 
     /// <summary>Combines sixteen hexadecimal digits into eight byte values.</summary>

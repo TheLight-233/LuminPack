@@ -67,7 +67,6 @@ internal static partial class Utf8Runs
             var b = Vector128.LoadUnsafe(ref src, (nuint)position + 8);
             Vector128<byte> lead;
             Vector128<byte> tail;
-            Vector128<ushort> payload;
             if (AdvSimd.Arm64.IsSupported)
             {
                 // TBL can address both registers at once. The second register starts at byte eight.
@@ -75,18 +74,15 @@ internal static partial class Utf8Runs
                     Vector128.Create((byte)0, X, 3, X, 6, X, 9, X, 20, X, 23, X, 26, X, 29, X));
                 tail = AdvSimd.Arm64.VectorTableLookup((a, b),
                     Vector128.Create((byte)1, 2, 4, 5, 7, 8, 10, 11, 21, 22, 24, 25, 27, 28, 30, 31));
-                var pair = tail.AsUInt16() & Vector128.Create((ushort)0x3f3f);
-                payload = ((pair << 6) & Vector128.Create((ushort)0x0fc0)) | (pair >> 8);
             }
             else
             {
-                lead = Ssse3.Shuffle(a, Vector128.Create((byte)0, X, 3, X, 6, X, 9, X, X, X, X, X, X, X, X, X)) |
-                    Ssse3.Shuffle(b, Vector128.Create(X, X, X, X, X, X, X, X, 4, X, 7, X, 10, X, 13, X));
-                tail = Ssse3.Shuffle(a, Vector128.Create((byte)1, 2, 4, 5, 7, 8, 10, 11, X, X, X, X, X, X, X, X)) |
-                    Ssse3.Shuffle(b, Vector128.Create(X, X, X, X, X, X, X, X, 5, 6, 8, 9, 11, 12, 14, 15));
-                payload = Ssse3.MultiplyAddAdjacent(tail & Vector128.Create((byte)0x3f),
-                    Vector128.Create((ushort)0x0140).AsSByte()).AsUInt16();
+                lead = Simd128.Shuffle(a, Vector128.Create((byte)0, X, 3, X, 6, X, 9, X, X, X, X, X, X, X, X, X)) |
+                    Simd128.Shuffle(b, Vector128.Create(X, X, X, X, X, X, X, X, 4, X, 7, X, 10, X, 13, X));
+                tail = Simd128.Shuffle(a, Vector128.Create((byte)1, 2, 4, 5, 7, 8, 10, 11, X, X, X, X, X, X, X, X)) |
+                    Simd128.Shuffle(b, Vector128.Create(X, X, X, X, X, X, X, X, 5, 6, 8, 9, 11, 12, 14, 15));
             }
+            var payload = Simd128.FoldContinuations(tail);
             var values = (lead.AsUInt16() << 12) | payload;
             var tag = values & Vector128.Create((ushort)0xf800);
             // Require 1110xxxx 10xxxxxx 10xxxxxx, rejecting overlong values and UTF-16 surrogates.
@@ -251,10 +247,10 @@ internal static partial class Utf8Runs
             // ARM64 looks up the lead bytes and continuation pairs in two consecutive registers.
             var start = AdvSimd.Arm64.IsSupported
                 ? AdvSimd.Arm64.VectorTableLookup((lead, tail), Vector128.Create((byte)0, 16, 17, 2, 18, 19, 4, 20, 21, 6, 22, 23, 8, 24, 25, 10))
-                : Vector128.Shuffle(lead, leadStart) | Vector128.Shuffle(tail, tailStart);
+                : Simd128.Shuffle(lead, leadStart) | Simd128.Shuffle(tail, tailStart);
             var end = AdvSimd.Arm64.IsSupported
                 ? AdvSimd.Arm64.VectorTableLookup((lead, tail), Vector128.Create((byte)21, 6, 22, 23, 8, 24, 25, 10, 26, 27, 12, 28, 29, 14, 30, 31))
-                : Vector128.Shuffle(lead, leadEnd) | Vector128.Shuffle(tail, tailEnd);
+                : Simd128.Shuffle(lead, leadEnd) | Simd128.Shuffle(tail, tailEnd);
             start.StoreUnsafe(ref output, (nuint)(3 * offset));
             end.StoreUnsafe(ref output, (nuint)(3 * offset) + 8);
             index = offset + 8;

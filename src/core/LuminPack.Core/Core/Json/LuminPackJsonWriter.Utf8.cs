@@ -218,8 +218,8 @@ public ref partial struct LuminPackJsonWriter
     {
         // Like the ASCII path, a late miss can leave uncommitted bytes in
         // private storage. The fallback rewrites that prefix in full.
-        if (IntPtr.Size != 8 || !BitConverter.IsLittleEndian || Owner is null ||
-            !(Ssse3.IsSupported || AdvSimd.Arm64.IsSupported) ||
+        if (!BitConverter.IsLittleEndian || Owner is null ||
+            !Internal.Simd128.CanShuffleText ||
             value.Length > int.MaxValue / 3)
             return false;
         if (!HasUtf8Window(value, value.Length * 3))

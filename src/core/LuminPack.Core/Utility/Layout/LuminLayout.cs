@@ -123,7 +123,7 @@ internal sealed class LuminLayout
 #endif
         _segments = BuildSegments(source, destination);
 #if NET8_0_OR_GREATER
-        if (!allowVectors || !(Ssse3.IsSupported || AdvSimd.Arm64.IsSupported))
+        if (!allowVectors || !Internal.Simd128.CanShuffle)
             return;
         var plan = LuminLayoutPlan.Create(source, sourceStride, destination, destinationStride, _segments.Length);
         if (plan.Mode == 0)
@@ -310,7 +310,7 @@ internal sealed class LuminLayout
     /// <returns>The gathered bytes.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector128<byte> Shuffle(Vector128<byte> source, Vector128<byte> indices)
-        => Ssse3.IsSupported ? Ssse3.Shuffle(source, indices) : AdvSimd.Arm64.VectorTableLookup(source, indices);
+        => Internal.Simd128.Shuffle(source, indices);
 
     /// <summary>Moves leading blocks of elements with composed shuffles while whole vectors fit in both buffers.</summary>
     /// <param name="input">The first source byte.</param>

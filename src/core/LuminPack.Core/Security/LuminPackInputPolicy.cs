@@ -401,7 +401,7 @@ public static partial class LuminPackInputPolicy
             any |= Vector256.LoadUnsafe(ref first, last);
             return Vector256.EqualsAll(any & Vector256.Create((byte)0xFE), Vector256<byte>.Zero);
         }
-        if ((Sse2.IsSupported || AdvSimd.IsSupported) && length >= 16)
+        if (Vector128.IsHardwareAccelerated && length >= 16)
         {
             var any = Vector128<byte>.Zero;
             nuint last = (nuint)(uint)(length - 16);

@@ -108,7 +108,7 @@ public static class LuminPortable<T, TLayout>
         bool testIdentity = wire > 0 && wire <= MaxIdentityProbeWidth && size == wire &&
             !RuntimeHelpers.IsReferenceOrContainsReferences<T>();
 #if NET8_0_OR_GREATER
-        bool shuffle = wire > 0 && wire <= 32 && size <= 32 && (Ssse3.IsSupported || AdvSimd.Arm64.IsSupported);
+        bool shuffle = wire > 0 && wire <= 32 && size <= 32 && Internal.Simd128.CanShuffle;
         if (!testIdentity && !shuffle)
 #else
         if (!testIdentity)
@@ -162,7 +162,7 @@ public static class LuminPortable<T, TLayout>
     /// <returns>The gathered bytes.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector128<byte> Shuffle(Vector128<byte> source, Vector128<byte> indices)
-        => Ssse3.IsSupported ? Ssse3.Shuffle(source, indices) : AdvSimd.Arm64.VectorTableLookup(source, indices);
+        => Internal.Simd128.Shuffle(source, indices);
 #endif
 
     /// <summary>Packs leading elements into the wire.</summary>

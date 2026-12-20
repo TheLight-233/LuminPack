@@ -307,6 +307,8 @@
 
 ## 4. SIMD
 
+在 .NET browser-wasm 上，通用 Vector128 运算由运行时选择是否加速。共享的 Simd128 映射层通过 PackedSimd 检查字节重排与饱和窄化指令是否可用。Unity WebGL 保留托管回退。安装 Node 和 wasm-tools-net10 后，执行 `dotnet build tests/LuminPack.Tests.Wasm -c Release -p:RunWasmContracts=true`，再加上 `-p:WasmEnableSIMD=false` 重跑，分别验证两种运行时配置。
+
 - 每次 SIMD 改动都要审查标量、128 位、256 位、512 位和 ARM64 路径。
 - 每个特定指令集的操作都用其精确所需的特性来保护。向量宽度偏好不等于硬件支持。
 - 保留有界尾部处理、标量或可移植回退、零长度行为以及完全相同的字节结果。绝不读写已校验完整范围之外的内存。

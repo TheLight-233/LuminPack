@@ -18,7 +18,7 @@ public ref partial struct LuminPackJsonReader
     private const int Utf8LocalChars = 512;
 
     /// <summary>Whether the host can scan a complete UTF-8 block before decoding it.</summary>
-    private static bool UseUtf8StringScan => IntPtr.Size == 8 &&
+    private static bool UseUtf8StringScan => Internal.Simd128.IsWasm || IntPtr.Size == 8 &&
         (Sse2.IsSupported || (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian));
 
     /// <summary>Flags high bytes, controls, escapes and quotes in one bounded literal block.</summary>
@@ -240,7 +240,7 @@ public ref partial struct LuminPackJsonReader
         }
         if (source[special] < 0x20)
             LuminPackExceptionHelper.ThrowFormatException("Unescaped control character in JSON string");
-        if (special < 512 && BitConverter.IsLittleEndian && ((Ssse3.IsSupported && Popcnt.IsSupported) || AdvSimd.Arm64.IsSupported) &&
+        if (special < 512 && BitConverter.IsLittleEndian && ((Ssse3.IsSupported && Popcnt.IsSupported) || AdvSimd.Arm64.IsSupported || Internal.Simd128.IsWasm) &&
             TryReadFreshEscapes<TOptions>(source, special) is { } text)
             return text;
         return CreateUtf8String(ReadStringUtf8Escaped<TOptions>(start, start + special, true));
@@ -281,7 +281,7 @@ public ref partial struct LuminPackJsonReader
     private static string DecodeStrictUtf8(ReadOnlySpan<byte> bytes)
     {
         Span<char> chars = stackalloc char[Utf8LocalChars];
-        int count = (Ssse3.IsSupported || AdvSimd.Arm64.IsSupported) && bytes.Length >= 24 && (bytes[0] & 0xf0) == 0xe0
+        int count = Internal.Simd128.CanShuffle && bytes.Length >= 24 && (bytes[0] & 0xf0) == 0xe0
             ? Utf8Runs.DecodeTriples(bytes, chars) : 0;
         int consumed = count * 3;
         // Each complete triple saves two slots. Before attempting full pair stores,
