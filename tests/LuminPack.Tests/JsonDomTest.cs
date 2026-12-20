@@ -1369,10 +1369,17 @@ public sealed class JsonDomTest
 
     /// <summary>Measures mismatched types, numeric overflows and canonical edited values after warmup.</summary>
     /// <param name="utf8">Selects byte input when true.</param>
+    /// <returns>The isolated allocation check.</returns>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void FailedTryReadsDoNotAllocate(bool utf8)
+    public Task FailedTryReadsDoNotAllocate(bool utf8) =>
+        Task.Factory.StartNew(() => MeasureFailedReads(utf8), CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+    /// <summary>Keeps setup, warmup and the exact allocation check together on a dedicated thread.</summary>
+    /// <param name="utf8">Selects the document encoding.</param>
+    private static void MeasureFailedReads(bool utf8)
     {
         using var doc = Parse("""[null,1.0,-1,18446744073709551616,1e39,"123"]""", utf8);
         var root = doc.RootElement;
