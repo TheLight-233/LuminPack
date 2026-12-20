@@ -21,7 +21,7 @@ internal sealed class ProjectionAudit(string root)
         var origins = Regex.Matches(content, @"^ *// Core source SHA256: (\S+) ", RegexOptions.Multiline);
         var used = new HashSet<MethodDeclarationSyntax>();
         var selected = new HashSet<(string File, string Name)>();
-        bool valid = true;
+        bool valid = CheckMemoryMappings(generated);
         foreach (var method in generated.DescendantNodes().OfType<MethodDeclarationSyntax>())
         {
             string owner = ((TypeDeclarationSyntax)method.Parent!).Identifier.ValueText;
@@ -84,6 +84,31 @@ internal sealed class ProjectionAudit(string root)
             }
         }
         return valid;
+    }
+
+    /// <summary>Checks the memory aliases separately because changing a using directive leaves every method token intact.</summary>
+    /// <param name="generated">Active Burst source.</param>
+    /// <returns>Whether all unaligned operations use the native copy or vector mappings.</returns>
+    private static bool CheckMemoryMappings(SyntaxNode generated)
+    {
+        var aliases = generated.DescendantNodes().OfType<UsingDirectiveSyntax>()
+            .Where(directive => directive.Alias != null &&
+                directive.Name?.ToString() is "LuminPack.Burst.KernelMemory" or "global::LuminPack.Burst.KernelMemory")
+            .Select(directive => directive.Alias!.Name.Identifier.ValueText).ToHashSet(StringComparer.Ordinal);
+        foreach (var access in generated.DescendantNodes().OfType<MemberAccessExpressionSyntax>())
+        {
+            string name = access.Name.Identifier.ValueText;
+            if (name is not ("ReadUnaligned" or "WriteUnaligned" or "CopyBlockUnaligned" or "InitBlockUnaligned" or "ReadWord"))
+                continue;
+            string receiver = access.Expression.ToString();
+            if (receiver == "KernelMemory" || aliases.Contains(receiver) ||
+                (name == "ReadUnaligned" && receiver is "Vector128" or "Vector256" or "Vector512"))
+                continue;
+            string? owner = access.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault()?.Identifier.ValueText;
+            Console.Error.WriteLine($"Unmapped memory operation in {owner} at line {access.GetLocation().GetLineSpan().StartLinePosition.Line + 1}: {access}.");
+            return false;
+        }
+        return true;
     }
 
     /// <summary>Reports every checked overload and its source location.</summary>
