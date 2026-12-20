@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using LuminPack;
@@ -162,6 +163,36 @@ public sealed class JsonDomLookupTest
                 Assert.False(value.ValueEquals(key));
                 Assert.False(root.TryGetProperty(key, out _));
             }
+        }
+    }
+
+    /// <summary>Verifies that four-byte names retain their content when mapped to a bucket.</summary>
+    /// <param name="utf8">Selects four UTF-8 bytes or two UTF-16 code units per key.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FourByteKeysUseMultipleBuckets(bool utf8)
+    {
+        string[] names = Enumerable.Range(0, 100).Select(i => i.ToString(utf8 ? "D4" : "D2")).ToArray();
+        string properties = string.Join(",", names.Select((name, i) => $"\"{name}\":{i}"));
+        using var doc = Parse("{" + properties + ",\"\\u0030" + names[0].Substring(1) + "\":100}", utf8);
+        var root = doc.RootElement;
+        for (int i = 0; i < 8; i++)
+            Assert.False(root.TryGetProperty("missing", out _));
+
+        // Check distribution without relying on timing, a seed or a particular bucket number.
+        var field = typeof(LuminJsonDocument).GetField("_firstTable", BindingFlags.Instance | BindingFlags.NonPublic);
+        var table = Assert.IsType<int[]>(field!.GetValue(doc));
+        int occupied = 0;
+        for (int i = 1; i <= root.GetPropertyCount(); i++)
+            if (table[i] != 0)
+                occupied++;
+        Assert.True(occupied > 1);
+        for (int i = 0; i < names.Length; i++)
+        {
+            int expected = i == 0 ? 100 : i;
+            Assert.Equal(expected, root.GetProperty(names[i]).GetInt32());
+            Assert.Equal(expected, root.GetProperty(Encoding.UTF8.GetBytes(names[i])).GetInt32());
         }
     }
 

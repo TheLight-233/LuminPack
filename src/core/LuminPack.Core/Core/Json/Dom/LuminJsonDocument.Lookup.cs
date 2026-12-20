@@ -964,10 +964,11 @@ public sealed partial class LuminJsonDocument
         }
         else
             hash = 0x9E3779B97F4A7C15UL;
-        // Fold the high word into the low word, then propagate every bit before the bucket map.
-        hash ^= hash >> 32;
-        hash *= 0x9E3779B97F4A7C15UL;
-        return 1 + (int)(((ulong)(uint)hash * (uint)count) >> 32);
+        // The two words are identical for four-byte keys. XORing them before
+        // multiplication would erase the name. Use the high half of the product
+        // so both words contribute to the bucket, including overlapping loads.
+        hash = unchecked(hash * 0x9E3779B97F4A7C15UL);
+        return 1 + (int)(((hash >> 32) * (uint)count) >> 32);
     }
 
     /// <summary>Releases lookup leases when all readers are finished.</summary>
