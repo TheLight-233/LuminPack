@@ -652,7 +652,11 @@ namespace LuminPack.Core
             int b = Unsafe.Add(ref table, Unsafe.Add(ref start, 1));
             int c = Unsafe.Add(ref table, Unsafe.Add(ref start, 2));
             int d = Unsafe.Add(ref table, Unsafe.Add(ref start, 3));
-            return ((a | b | c | d) & 0xF0) == 0 ? (a << 12) | (b << 8) | (c << 4) | d : -1;
+            // yyjson 0.13.0 hex_load_4 (Copyright (c) 2020 YaoYuan, MIT).
+            // See docs/yyjson-LICENSE.txt. Check both packed pairs for invalid nibbles.
+            int high = (a << 8) | c;
+            int low = (b << 8) | d;
+            return ((high | low) & 0xf0f0) == 0 ? (high << 4) | low : -1;
         }
 
         /// <summary>Parses four validated UTF-16 hexadecimal code units with the same ASCII table.</summary>

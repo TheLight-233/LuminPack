@@ -387,11 +387,10 @@ public sealed partial class LuminJsonDocument
         if (typeof(T) == typeof(byte))
         {
             int shortLength = LuminPackJsonReader.ShortDocumentString(MemoryMarshal.AsBytes(tail));
-            if (shortLength != 0)
+            if (shortLength > 0)
             {
-                position = start + Math.Abs(shortLength);
-                return Row.Token(start, Math.Abs(shortLength),
-                    shortLength < 0 ? RowKind.EscapedString : RowKind.PlainString);
+                position = start + shortLength;
+                return Row.Token(start, shortLength, RowKind.PlainString);
             }
         }
 #endif

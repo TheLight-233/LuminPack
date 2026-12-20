@@ -234,6 +234,100 @@ public sealed class JsonDomParserKernelTest
             Assert.Throws<FormatException>(() => LuminJsonDocument.ParseBorrowed(quoted.AsMemory(0, i)));
     }
 
+    /// <summary>Checks the literal ranges on both sides of a Unicode escape after detaching the object.</summary>
+    [Fact]
+    public void SingleUnicodeEscapeMatchesTheEntireBody()
+    {
+        foreach (var (raw, decoded) in new[]
+        {
+            ("\\u0000", "\0"), ("\\u0041", "A"), ("\\u00e9", "\u00e9"),
+            ("\\u4E2d", "\u4e2d"), ("\\ud800\\udc00", "\ud800\udc00"), ("\\uDBFF\\uDFFF", "\udbff\udfff")
+        })
+        {
+            foreach (string prefix in new[] { "", "begin", "\u4e2d", new string('a', 40) })
+            {
+                foreach (string suffix in new[] { "", "end", "\u4e2d\u00e9" })
+                {
+                    string spelling = prefix + raw + suffix;
+                    string name = prefix + decoded + suffix;
+                    string json = "{\"" + spelling + "\":\"" + spelling + "\",\"other\":true}";
+                    using var document = LuminJsonDocument.ParseBorrowed(Encoding.UTF8.GetBytes(json));
+                    var root = document.RootElement.Clone();
+                    document.Dispose();
+                    byte[] query = Encoding.UTF8.GetBytes(name);
+                    var value = root.GetProperty(query);
+                    Assert.True(value.ValueEquals(query));
+                    Assert.True(value.ValueEquals(name));
+                    Assert.Equal(name, value.GetString());
+                    Assert.Equal(json, root.GetRawText());
+                    foreach (string mismatch in new[] { prefix + "x" + suffix, name + "!", "!" + name, spelling })
+                    {
+                        byte[] alternative = Encoding.UTF8.GetBytes(mismatch);
+                        Assert.False(value.ValueEquals(alternative));
+                        Assert.False(root.TryGetProperty(alternative, out _));
+                    }
+                    for (int i = 0; i < query.Length; i++)
+                    {
+                        query[i] ^= 1;
+                        Assert.False(value.ValueEquals(query));
+                        Assert.False(root.TryGetProperty(query, out _));
+                        query[i] ^= 1;
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>Checks simple escape groups, interrupted runs and the invalidation of a single-escape hint.</summary>
+    [Fact]
+    public void ConsecutiveEscapesValidateEverySelector()
+    {
+        const string raw = "\\n\\t\\r\\b\\f\\\"\\\\\\/";
+        const string decoded = "\n\t\r\b\f\"\\/";
+        for (int i = 0; i <= decoded.Length; i++)
+        {
+            string spelling = "\\u0041" + raw.Insert(2 * i, "\\uD83D\\uDE42") + "\\u0000";
+            string expected = "A" + decoded.Insert(i, "\ud83d\ude42") + "\0";
+            byte[] json = Encoding.UTF8.GetBytes("[\"" + spelling + "\",\"" + raw + "\"]");
+            using var doc = LuminJsonDocument.ParseBorrowed(json);
+            var value = doc.RootElement[0];
+            Assert.True(value.ValueEquals(Encoding.UTF8.GetBytes(expected)));
+            Assert.False(value.ValueEquals(Encoding.UTF8.GetBytes(expected.Substring(0, expected.Length - 1))));
+            Assert.True(doc.RootElement[1].ValueEquals(Encoding.UTF8.GetBytes(decoded)));
+            if (i == decoded.Length)
+                break;
+            string invalid = raw.Remove(i * 2 + 1, 1).Insert(i * 2 + 1, "q");
+            byte[] malformed = Encoding.UTF8.GetBytes("\"" + invalid + "\"");
+            Assert.Throws<FormatException>(() => LuminJsonDocument.ParseBorrowed(malformed));
+        }
+    }
+
+    /// <summary>Checks restored parent counts and the required delimiter after each value kind.</summary>
+    [Fact]
+    public void Utf8ContainerTransitionsKeepCountsAndRejectMissingValues()
+    {
+        const string json = "{\"a\":[0,1,2,{\"x\":false} , null],\"b\":{\"y\":[]}, \n \"a\":true, \"c\":{}}";
+        using var doc = LuminJsonDocument.ParseBorrowed(Encoding.UTF8.GetBytes(json));
+        var root = doc.RootElement;
+        Assert.Equal(4, root.GetPropertyCount());
+        Assert.True(root["a"].GetBoolean());
+        Assert.Equal(0, root["b"]["y"].GetArrayLength());
+        var properties = root.EnumerateObject();
+        Assert.True(properties.MoveNext());
+        Assert.Equal(5, properties.Current.Value.GetArrayLength());
+        Assert.False(properties.Current.Value[3]["x"].GetBoolean());
+        foreach (string invalid in new[]
+        {
+            "[1,2,3,]", "[false}", "[{}, \n ]", "[true null]", "{\"a\":}", "{\"a\":false]",
+            "{\"a\":1,\"b\":}", "{\"a\":{},}", "{\"a\":[1},\"b\":2}", "{\"a\":[] \"b\":2}",
+            "fals", "falsX", "tru", "nuLl", "nullx"
+        })
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(invalid + "e]}");
+            Assert.Throws<FormatException>(() => LuminJsonDocument.ParseBorrowed(bytes.AsMemory(0, invalid.Length)));
+        }
+    }
+
     /// <summary>Checks that all accepted decimal shapes keep exact binary64 and binary32 rounding bits.</summary>
     /// <param name="utf8">Selects the document encoding.</param>
     [Theory]

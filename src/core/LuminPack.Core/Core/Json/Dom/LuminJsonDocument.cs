@@ -26,8 +26,10 @@ public sealed partial class LuminJsonDocument : IDisposable
     }
 
     // A scalar or property name occupies one sixteen-byte row: a packed offset,
-    // a three-bit kind plus length header, and one decoded numeric payload. A
-    // container adds one continuation row with the exclusive subtree end and
+    // a three-bit kind plus length header and an eight-byte payload. Numbers
+    // store their decoded value. Escaped UTF-8 strings can record one Unicode
+    // scalar and its offset while retaining the original source window.
+    // A container adds one continuation row with the exclusive subtree end and
     // immediate child count. Offsets and lengths use the original encoding units.
     internal readonly struct Row
     {
@@ -38,10 +40,10 @@ public sealed partial class LuminJsonDocument : IDisposable
         internal readonly uint Meta;
         internal readonly ulong Number;
 
-        /// <summary>Creates a row from packed metadata and its numeric payload.</summary>
+        /// <summary>Creates a row from packed metadata and its kind-specific payload.</summary>
         /// <param name="offset">Offset, complemented for containers, or the next sibling index.</param>
         /// <param name="meta">Packed kind and length, or the continuation child count.</param>
-        /// <param name="number">Decoded magnitude for integers or IEEE bits for doubles.</param>
+        /// <param name="number">Decoded number, optional escape information or parser state.</param>
         internal Row(int offset, uint meta, ulong number = 0)
         {
             Offset = offset;
@@ -64,7 +66,7 @@ public sealed partial class LuminJsonDocument : IDisposable
         /// <param name="start">First source code unit of the token.</param>
         /// <param name="length">Complete token length including quotes and escapes.</param>
         /// <param name="kind">Scalar representation kind.</param>
-        /// <param name="number">Decoded integer magnitude or floating-point bits.</param>
+        /// <param name="number">Decoded integer magnitude, floating-point bits or an optional escape hint.</param>
         /// <returns>The initialized token row.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static Row Token(int start, int length, RowKind kind, ulong number = 0) =>

@@ -47,6 +47,10 @@ public sealed partial class LuminJsonDocument
         goto Value;
 
     ObjectKey:
+        // As in yyjson 0.13.0 read_root_minify (Copyright (c) 2020 YaoYuan,
+        // MIT, docs/yyjson-LICENSE.txt), count object members at the key.
+        // Nested values save this count and resume at ObjectValueEnd.
+        container += 2;
         // Reserve a possible property row and both rows of a container together.
         if (used + 3 > rows.Length)
         {
@@ -154,7 +158,9 @@ public sealed partial class LuminJsonDocument
                     negative ? RowKind.IntegerNegative : RowKind.IntegerPositive, sig);
 
             NumberInlineDone:
-                if ((container & 1) != 0 || parent < 0 || used + 3 > rows.Length ||
+                if ((container & 1) != 0)
+                    goto ObjectValueEnd;
+                if (parent < 0 || used + 3 > rows.Length ||
                     position > length - 2 || Unsafe.Add(ref source, position) != ',')
                     break;
                 head = Unsafe.Add(ref source, position + 1);
@@ -208,8 +214,12 @@ public sealed partial class LuminJsonDocument
         }
 
     Complete:
+        if ((container & 1) != 0)
+            goto ObjectValueEnd;
         if (parent < 0)
             return used;
+        // An array counts the completed value here, including the last
+        // number in a run. It accepts only a comma or a closing bracket.
         container += 2;
         if (position < length)
         {
@@ -218,25 +228,47 @@ public sealed partial class LuminJsonDocument
             {
                 position++;
                 head = HeadUtf8(ref source, length, ref position);
-                if ((container & 1) != 0)
-                    goto ObjectKey;
                 goto ArrayValue;
             }
-            if (next == ((container & 1) != 0 ? '}' : ']'))
+            if (next == ']')
                 goto Close;
-            if (next > ' ')
-                InvalidJson(position, "Expected a comma or matching JSON container end");
         }
         head = HeadUtf8(ref source, length, ref position);
         if (head == ',')
         {
             position++;
             head = HeadUtf8(ref source, length, ref position);
-            if ((container & 1) != 0)
-                goto ObjectKey;
             goto ArrayValue;
         }
-        if (head != ((container & 1) != 0 ? '}' : ']'))
+        if (head == ']')
+            goto Close;
+        InvalidJson(position, "Expected a comma or matching JSON container end");
+
+    ObjectValueEnd:
+        // In compact objects the comma is immediately followed by a quote.
+        // Leave the final byte and any whitespace to the bounded head scan.
+        if (position <= length - 2)
+        {
+            int next = Unsafe.Add(ref source, position);
+            if (next == ',')
+            {
+                head = Unsafe.Add(ref source, ++position);
+                if (head == '"')
+                    goto ObjectKey;
+                head = HeadUtf8(ref source, length, ref position);
+                goto ObjectKey;
+            }
+            if (next == '}')
+                goto Close;
+        }
+        head = HeadUtf8(ref source, length, ref position);
+        if (head == ',')
+        {
+            position++;
+            head = HeadUtf8(ref source, length, ref position);
+            goto ObjectKey;
+        }
+        if (head != '}')
             InvalidJson(position, "Expected a comma or matching JSON container end");
 
     Close:
@@ -360,7 +392,7 @@ public sealed partial class LuminJsonDocument
         return position;
     }
 
-    /// <summary>Records the complete quoted UTF-8 token, retaining the escape flag without decoding it.</summary>
+    /// <summary>Records a quoted UTF-8 token and an optional escape hint without allocating decoded text.</summary>
     /// <param name="source">The start of the bounded source window.</param>
     /// <param name="length">The bounded source length.</param>
     /// <param name="position">The opening quote on entry and the next byte on success.</param>
@@ -375,12 +407,16 @@ public sealed partial class LuminJsonDocument
         int shortLength = isKey
             ? LuminPackJsonReader.ShortDocumentKey(tail)
             : LuminPackJsonReader.ShortDocumentString(tail);
-        if (shortLength != 0)
+        if (shortLength > 0)
         {
-            int tokenLength = shortLength < 0 ? -shortLength : shortLength;
-            position = start + tokenLength;
-            return Row.Token(start, tokenLength,
-                shortLength < 0 ? RowKind.EscapedString : RowKind.PlainString);
+            position = start + shortLength;
+            return Row.Token(start, shortLength, RowKind.PlainString);
+        }
+        if (shortLength < 0)
+        {
+            int escaped = -LuminPackJsonReader.EscapedDocumentStringSizeUtf8(tail, ~shortLength, true, out ulong hint);
+            position = start + escaped;
+            return Row.Token(start, escaped, RowKind.EscapedString, hint);
         }
 #endif
         int size = LuminPackJsonReader.DocumentStringSize(tail);
@@ -992,13 +1028,25 @@ public sealed partial class LuminJsonDocument
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int LiteralLengthUtf8(ref byte source, int length, int start, int head)
     {
-        var tail = MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref source, start), length - start);
-        if (head == 't' && tail.StartsWith("true"u8))
-            return 4;
-        if (head == 'f' && tail.StartsWith("false"u8))
-            return 5;
-        if (head == 'n' && tail.StartsWith("null"u8))
-            return 4;
+        if (BitConverter.IsLittleEndian && start <= length - 4)
+        {
+            // The first four bytes distinguish "true", "null" and "fals".
+            uint word = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref source, start));
+            if (word == 0x65757274 || word == 0x6c6c756e)
+                return 4;
+            if (word == 0x736c6166 && start <= length - 5 && Unsafe.Add(ref source, start + 4) == 'e')
+                return 5;
+        }
+        else if (!BitConverter.IsLittleEndian)
+        {
+            var tail = MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref source, start), length - start);
+            if (head == 't' && tail.StartsWith("true"u8))
+                return 4;
+            if (head == 'f' && tail.StartsWith("false"u8))
+                return 5;
+            if (head == 'n' && tail.StartsWith("null"u8))
+                return 4;
+        }
         InvalidJson(start, "Expected a JSON value");
         return 0;
     }

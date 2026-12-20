@@ -517,12 +517,20 @@ public sealed partial class LuminJsonDocument
     /// <param name="src">The first UTF-8 source byte.</param>
     /// <param name="name">A nonempty decoded query.</param>
     /// <returns>Whether every decoded byte matches.</returns>
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool MatchesEscapedUtf8(in Row row, ref byte src, ReadOnlySpan<byte> name)
     {
         ref byte body = ref Unsafe.Add(ref src, row.Offset + 1);
-        return (body == '\\' || body == MemoryMarshal.GetReference(name)) &&
-            LuminPackJsonReader.DocumentTextEquals(MemoryMarshal.CreateReadOnlySpan(ref body, row.Length - 2), name);
+#if NET8_0_OR_GREATER
+        if (row.Length == 4 && name.Length == 1)
+            return LuminPackJsonReader.SingleDocumentByte(Unsafe.Add(ref body, 1)) == MemoryMarshal.GetReference(name);
+#endif
+        if (body != '\\' && body != MemoryMarshal.GetReference(name))
+            return false;
+        var raw = MemoryMarshal.CreateReadOnlySpan(ref body, row.Length - 2);
+        return row.Number != 0
+            ? LuminPackJsonReader.MatchCachedEscape(raw, name, row.Number)
+            : LuminPackJsonReader.DocumentTextEquals(raw, name);
     }
 
     /// <summary>Scans UTF-16 property names including escaped text.</summary>
