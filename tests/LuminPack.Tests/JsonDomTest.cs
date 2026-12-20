@@ -606,6 +606,37 @@ public sealed class JsonDomTest
         Assert.True(input.AsSpan().SequenceEqual(root.GetRawUtf8()));
     }
 
+    /// <summary>Requires byte identity and a matching depth before reusing a completed subtree.</summary>
+    [Fact]
+    public void LargeDocumentsValidateNonAdjacentSubtrees()
+    {
+        const string row = """{"title":"Repeated record with a stable prefix longer than sixty-four bytes","data":["\ud83d\ude42",1]}""";
+        const string suffix = """{"title":"Repeated record with a stable prefix longer than sixty-four bytes","data":["\u0041",42]}""";
+        var parts = Enumerable.Range(0, 400).Select(i => i % 2 == 0 ? row : "null").ToArray();
+        parts[46] = suffix;
+        string Json(string tail) => "{\"items\":[" + string.Join(",\n ", parts) + "," + tail + "]}";
+        byte[] Input(string tail) => Encoding.UTF8.GetBytes(Json(tail));
+        using var parser = new LuminJsonParser();
+        var result = parser.ParseBorrowed(Input(row), 4);
+        var records = result["items"];
+        Assert.Equal(401, records.GetArrayLength());
+        Assert.Equal(row, records[48].GetRawText());
+        Assert.Equal("A", records[46]["data"][0].GetString());
+        Assert.Equal(42, records[46]["data"][1].GetInt32());
+        var clone = records[400].Clone();
+        var output = new ArrayBufferWriter<byte>();
+        result.WriteTo(output, new LuminJsonEdit(records[198]["data"][1], 77));
+        parts[198] = row.Replace(",1]", ",77]");
+        Assert.Equal(Json(row), Encoding.UTF8.GetString(output.WrittenSpan));
+        Assert.Throws<FormatException>(() => parser.ParseBorrowed(Input("[" + row + "]"), 4));
+        Assert.Throws<FormatException>(() => parser.ParseBorrowed(Input(row.Replace(",1]", ",01]")), 4));
+        Assert.Throws<FormatException>(() => parser.ParseBorrowed(Input(row.Replace("de42", "0041")), 4));
+        Assert.Throws<FormatException>(() => parser.ParseBorrowed(Input(row + "0"), 4));
+        var recovered = parser.ParseBorrowed(Input("[" + row + "]"), 5);
+        Assert.Equal(row, recovered["items"][400][0].GetRawText());
+        Assert.True(clone["data"][0].ValueEquals("🙂"u8));
+    }
+
     /// <summary>Ensures no view can dereference a later generation of a sequential parser.</summary>
     [Fact]
     public void ReusableParserInvalidatesViewsOnSuccessFailureAndDisposal()

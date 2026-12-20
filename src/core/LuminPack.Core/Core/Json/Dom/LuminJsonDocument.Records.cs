@@ -8,6 +8,37 @@ namespace LuminPack;
 
 public sealed partial class LuminJsonDocument
 {
+    /// <summary>Samples large inputs for the presence of strings among the values.</summary>
+    /// <param name="input">A UTF-8 window of at least 16 KiB.</param>
+    /// <returns>Whether to probe completed subtrees in this parse.</returns>
+    /// <remarks>Numeric arrays and compact arrays of adjacent records have their own
+    /// scanners. Sampling selects a strategy and never bypasses input validation.</remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool UseRecordHistory(ReadOnlySpan<byte> input)
+    {
+        if (input[0] == '[' && input[1] > ' ')
+            return false;
+        int stride = input.Length >> 2;
+        return input.Slice(stride, 128).IndexOf((byte)'"') >= 0 ||
+            input.Slice(stride * 2, 128).IndexOf((byte)'"') >= 0 ||
+            input.Slice(stride * 3, 128).IndexOf((byte)'"') >= 0;
+    }
+
+    /// <summary>Indexes a bounded prefix for a previously completed subtree candidate.</summary>
+    /// <param name="start">The beginning of at least 64 readable bytes on a 64-bit host.</param>
+    /// <returns>A table index. Slot zero is reserved for skipped candidates.</returns>
+    /// <remarks>The prefix only selects a candidate. Reuse requires matching the
+    /// complete input range and the exact same enclosing depth.</remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static uint SubtreeSlot(ref byte start)
+    {
+        ulong a = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref start, 8));
+        ulong b = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref start, 20));
+        ulong c = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref start, 36));
+        ulong d = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref start, 48));
+        return (uint)(unchecked(((a ^ b) + (c ^ d)) * 11400714819323198485UL) >> 56);
+    }
+
     /// <summary>Extends an array using the first complete record as a checked template.</summary>
     /// <param name="input">The bounded source window.</param>
     /// <param name="rows">The reserved row window.</param>

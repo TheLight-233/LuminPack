@@ -66,7 +66,11 @@ public sealed partial class LuminJsonDocument : IDisposable
         internal int Width => (int)(uint)Number;
         internal int DecodedStart => (int)(Number >> 32);
         internal int DecodedLength => (int)(uint)Number;
-        internal int Step => Container ? Width : 1;
+        internal int Step
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Offset < 0 ? (int)(uint)Number : 1;
+        }
 
         /// <summary>Creates a scalar token row with its kind and decoded payload.</summary>
         /// <param name="start">First source code unit of the token.</param>

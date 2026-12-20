@@ -167,7 +167,7 @@ public sealed partial class LuminJsonDocument
         ref readonly Row token = ref rows[index];
         if (!token.IsObject)
             LuminPackExceptionHelper.ThrowInvalidOperationException("Expected a JSON object.");
-        if (typeof(T) == typeof(byte) && Utf8 && name.Length <= 8)
+        if (typeof(T) == typeof(byte) && Utf8 && name.Length <= 16)
         {
             var bytes = MemoryMarshal.AsBytes(name);
             if (index == 0)
@@ -224,7 +224,7 @@ public sealed partial class LuminJsonDocument
                 : TranscodeQuery(index, token, name);
         ref Row first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
         int match = SearchRow(index, token, ref first, rows, MemoryMarshal.AsBytes(name), typeof(T) == typeof(byte) ? 0 : 1);
-        if (typeof(T) == typeof(byte) && index == 0 && name.Length <= 8 &&
+        if (typeof(T) == typeof(byte) && index == 0 && name.Length <= 16 &&
             token.ChildCount < IndexThreshold && (uint)(match - 1) <= byte.MaxValue)
             Volatile.Write(ref RootCursor(name.Length), (byte)(match - 1));
         return match;

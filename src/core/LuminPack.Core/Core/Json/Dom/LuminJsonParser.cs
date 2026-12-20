@@ -77,13 +77,13 @@ public sealed partial class LuminJsonDocument
             _decoded.Buffer.AsSpan(0, _decoded.Used).Clear();
             _decoded.Used = 0;
         }
-        if ((uint)input.Length > Row.MaxLength)
-            LuminPackExceptionHelper.ThrowFormatException("JSON document exceeds the supported input length.");
-        var span = input.Span;
         Row[] rows = Rows;
         bool complete = false;
         try
         {
+            if ((uint)input.Length > Row.MaxLength)
+                LuminPackExceptionHelper.ThrowFormatException("JSON document exceeds the supported input length.");
+            var span = input.Span;
             ParseValueUtf8(span, ref rows, maxDepth, 0, ref _decoded);
             ref Row root = ref LuminPackMarshal.GetNotNullArrayReference(rows);
             int end = root.Start + root.Length;

@@ -38,7 +38,7 @@ public sealed partial class LuminJsonDocument
         }
         // A scalar only needs one row even when the source is a multi-megabyte
         // string or a selected value followed by a large sibling.
-        int cap = parentDepth < 0 ? 65536 : 256;
+        int cap = parentDepth < 0 ? 262144 : 256;
         int initial = typeof(T) == typeof(byte) && input.Length <= 256 ? Math.Max(4, input.Length) : input.Length <= 16384
             ? Math.Min(cap, Math.Max(4, 1 + input.Length / 4))
             : EstimateRowCapacity(input, cap);

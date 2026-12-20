@@ -14,6 +14,7 @@ public sealed partial class LuminJsonDocument
 {
     private readonly struct Reserved { }
     private readonly struct Streaming { }
+    private readonly struct Repeated { }
 
     /// <summary>Chooses a bounded or growing index before entering the token loop.</summary>
     /// <param name="input">The bounded source window.</param>
@@ -27,7 +28,9 @@ public sealed partial class LuminJsonDocument
         ref DecodedBuffer decoded) =>
         input.Length <= 256 && input.Length <= rows.Length
             ? ParseValueUtf8<Reserved>(input, ref rows, maxDepth, depth, ref decoded)
-            : ParseValueUtf8<Streaming>(input, ref rows, maxDepth, depth, ref decoded);
+            : IntPtr.Size == 8 && input.Length >= 16384 && UseRecordHistory(input)
+                ? ParseValueUtf8<Repeated>(input, ref rows, maxDepth, depth, ref decoded)
+                : ParseValueUtf8<Streaming>(input, ref rows, maxDepth, depth, ref decoded);
 
     /// <summary>Indexes one UTF-8 value with a capacity policy selected outside the loop.</summary>
     /// <typeparam name="TStorage">Reserved when every source byte already has a possible row.</typeparam>
@@ -48,6 +51,8 @@ public sealed partial class LuminJsonDocument
         // A key or value always consumes at least one distinct source byte,
         // even for a malformed chain of opening delimiters. Reserved storage
         // covers that upper bound without any assumptions about valid input.
+        Span<ulong> history = typeof(TStorage) == typeof(Repeated) ? stackalloc ulong[256] : default;
+        history.Clear();
         ref Row first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
         ref byte source = ref MemoryMarshal.GetReference(input);
         int length = input.Length;
@@ -62,7 +67,7 @@ public sealed partial class LuminJsonDocument
         goto Value;
 
     ArrayValue:
-        if (typeof(TStorage) == typeof(Streaming) && used == rows.Length)
+        if (typeof(TStorage) != typeof(Reserved) && used == rows.Length)
         {
             Grow(ref rows, used, length, position);
             first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
@@ -75,7 +80,7 @@ public sealed partial class LuminJsonDocument
         // Nested values save this count and resume at ObjectValueEnd.
         container += 2;
         // Reserve one key and its value together.
-        if (typeof(TStorage) == typeof(Streaming) && used + 2 > rows.Length)
+        if (typeof(TStorage) != typeof(Reserved) && used + 2 > rows.Length)
         {
             Grow(ref rows, used, length, position);
             first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
@@ -183,7 +188,7 @@ public sealed partial class LuminJsonDocument
             NumberInlineDone:
                 if ((container & 1) != 0)
                     goto ObjectValueEnd;
-                if (parent < 0 || (typeof(TStorage) == typeof(Streaming) && used == rows.Length) ||
+                if (parent < 0 || (typeof(TStorage) != typeof(Reserved) && used == rows.Length) ||
                     position > length - 2 || Unsafe.Add(ref source, position) != ',')
                     break;
                 head = Unsafe.Add(ref source, position + 1);
@@ -211,6 +216,27 @@ public sealed partial class LuminJsonDocument
         }
         else if (head is '[' or '{')
         {
+            uint slot = 0;
+            if (typeof(TStorage) == typeof(Repeated) && IntPtr.Size == 8 && start <= length - 64 &&
+                (head == '{' || Unsafe.Add(ref source, start + 1) is (byte)'{' or (byte)'\n'))
+            {
+                slot = SubtreeSlot(ref Unsafe.Add(ref source, start));
+                ulong candidate = history[(int)slot];
+                if (candidate != 0 && (uint)(candidate >> 32) == (uint)depthLimit)
+                {
+                    int previous = (int)(uint)candidate;
+                    Row record = rows[previous];
+                    int bytes = record.Length;
+                    if (bytes <= length - start && record.Width <= rows.Length - used &&
+                        input.Slice(start, bytes).SequenceEqual(input.Slice(record.Start, bytes)))
+                    {
+                        CopyRecord(rows, previous, used, record.Width, start - record.Start);
+                        used += record.Width;
+                        position += bytes;
+                        goto Complete;
+                    }
+                }
+            }
             position++;
             depthLimit += 1;
             LuminPackJsonPolicy.CheckDepth((int)(uint)depthLimit, (int)(depthLimit >> 32));
@@ -218,7 +244,7 @@ public sealed partial class LuminJsonDocument
             // offset stores the start, meta the parent index and the numeric
             // payload keeps the enclosing packed child count and object bit.
             bool objectOpen = head == '{';
-            Unsafe.Add(ref first, used) = new Row(start | int.MinValue, (uint)parent, (uint)container);
+            Unsafe.Add(ref first, used) = new Row(start | int.MinValue, (uint)parent, ((ulong)slot << 32) | (uint)container);
             parent = used++;
             container = objectOpen ? 1 : 0;
             head = TokenHead<TStorage>(ref source, length, ref position);
@@ -303,11 +329,19 @@ public sealed partial class LuminJsonDocument
         int width = used - parent;
         int size = position - openStart;
         Unsafe.Add(ref first, parent) = Row.ContainerRow(openStart, size, closingObject, width, container >> 1);
+        if (typeof(TStorage) == typeof(Repeated) && size >= 64 && size <= 16384 && openParent >= 0)
+        {
+            uint slot = (uint)(open.Number >> 32);
+            if (slot != 0)
+                history[(int)slot] = ((ulong)((uint)depthLimit - 1) << 32) | (uint)parent;
+        }
         // Only try the first record of an array. A mismatch in a heterogeneous
         // sequence therefore cannot restart a speculative scan for each sibling.
-        if (typeof(TStorage) == typeof(Streaming) && savedContainer == 0 && openParent >= 0 &&
+        if (typeof(TStorage) != typeof(Reserved) && savedContainer == 0 && openParent >= 0 &&
             width >= 4 && size >= 32 && position < length &&
-            Unsafe.Add(ref source, position) == ',')
+            Unsafe.Add(ref source, position) == ',' &&
+            (typeof(TStorage) == typeof(Streaming) ||
+                (position < length - 1 && Unsafe.Add(ref source, position + 1) == '{')))
         {
             ulong run = ParseRecordRun(input, rows, parent, openStart, size, width, ref decoded);
             int copies = (int)(uint)run;
@@ -330,7 +364,7 @@ public sealed partial class LuminJsonDocument
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int TokenHead<TStorage>(ref byte source, int length, ref int position) where TStorage : struct
     {
-        if (typeof(TStorage) == typeof(Streaming))
+        if (typeof(TStorage) != typeof(Reserved))
             return HeadUtf8(ref source, length, ref position);
         if ((uint)position >= (uint)length)
             return -1;
