@@ -233,6 +233,8 @@ For ordinary objects with `[LuminPackPoolRent]`, binary and JSON reads without `
 
 The optional Burst ABI 6 and later JSON literal scanners run automatically on eligible `netstandard2.1` reader and writer windows of at least 128 bytes. Keep using ordinary JSON APIs. Core handles validation and escaping, and falls back when a slot is absent or declines.
 
+Burst ABI 9 adds optional transfers for dense dictionary entries, dense hash sets and reversed bag segments. Register the backend once. Core verifies storage, keeps collection ownership and falls back automatically for older tables or missing slots.
+
 Burst ABI 7 also accelerates grouped Unicode escapes, dashed GUIDs, read-only Boolean checks, BigInteger magnitudes and long XXH3 inputs. Keep Core and the projected Burst package in sync. Older tables retain their supported slots. Modern .NET browser-wasm uses Core’s Vector128 and PackedSimd dispatch directly. ABI 8 adds bounded UTF-8 DOM scanning and UTF-16 literal matching. On WebGL and 32-bit targets, let the compiled Burst probe select the backend. Mask 16 means native word and scalar execution without mapped SIMD. A managed callback returns zero. Keep SWAR fallbacks in Core and project them alongside vector paths.
 
 The optional Burst ABI 5 Boolean kernel accelerates checked binary `bool[]` and `List<bool>` reads on `netstandard2.1` with at least 128 bytes of payload. Ordinary serializer calls use it automatically when the Unity Burst backend registers a supported kernel. Older tables and unavailable SIMD use the Core fallback.

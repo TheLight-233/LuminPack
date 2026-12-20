@@ -37,7 +37,7 @@ namespace LuminPack.Burst
         [MonoPInvokeCallback(typeof(BurstBackend.LayoutPlannedFunction))]
         public static int LayoutPlanned(byte* input, byte* output, int count, global::LuminPack.Utility.LuminLayoutPlan* descriptor)
         {
-            if (!global::LuminPack.Code.LuminKernelPolicy.UseNativeLayout(count) || !(Ssse3.IsSupported || AdvSimd.Arm64.IsSupported))
+            if (!global::LuminPack.Code.LuminKernelPolicy.UseNativeLayout(count))
                 return 0;
             CoreLayout plan = default;
             plan.Initialize(in *descriptor);

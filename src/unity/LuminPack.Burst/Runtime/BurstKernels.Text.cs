@@ -52,7 +52,9 @@ namespace LuminPack.Burst
             var bytes = new ReadOnlySpan<byte>(source, length);
             var text = new ReadOnlySpan<char>(candidate, characters);
             int matched = CoreSimd.MatchPrefix(bytes, text);
-            return matched >= 0 && CoreTextAlgorithms.MatchesUtf8(bytes.Slice(2 * matched), text.Slice(matched)) ? 1 : 0;
+            if (matched < 0 || (matched > 0 && matched == characters))
+                return matched == characters ? 1 : 0;
+            return CoreTextAlgorithms.MatchesUtf8(bytes.Slice(2 * matched), text.Slice(matched)) ? 1 : 0;
         }
 
         /// <summary>Excludes overlapping codec windows before using a prefix kernel.</summary>

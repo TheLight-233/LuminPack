@@ -3,6 +3,7 @@
 #if LUMINPACK_BURST
 using System;
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPackJsonStringScan = LuminPack.Burst.CoreJsonString;
@@ -12,11 +13,12 @@ using Utf8 = LuminPack.Burst.PortableUtf8;
 using Ascii = LuminPack.Burst.PortableAscii;
 namespace LuminPack.Burst
 {
+using Utf8Runs = global::LuminPack.Burst.CoreSimd;
 using Internal = global::LuminPack.Burst;
 using LuminPackMarshal = global::LuminPack.Burst.KernelMemory;
     internal static unsafe class CoreTextAlgorithms
     {
-// Core source SHA256: Utility/Text/StringSerializer.cs 8E1F71DC816FBF5B58C66A8D046BF77CE3C48AEB70E44B34A7E14B9EEFA9E993
+// Core source SHA256: Utility/Text/StringSerializer.cs 84268760B6CC6EB7FCB892842ABD054ACF9A9FDED21C3F33C2591944E0CCBCFA
 /// <summary>Performs the prefer custom simd step for the current operation.</summary>
 /// <param name = "source">The input data to process.</param>
 /// <param name = "destinationLength">The destination length used by this operation.</param>
@@ -204,6 +206,8 @@ internal static unsafe Vector256<byte> NarrowValidatedLatin1(Vector256<ushort> l
 [MethodImpl(MethodImplOptions.NoInlining)]
 internal static unsafe bool TryWidenAscii(ref byte source, int length, ref ushort destination)
 {
+    if (!Vector256.IsHardwareAccelerated)
+        return Utf8Runs.WidenAscii(ref source, ref destination, length, validate: true);
     int index = 0;
     for (; index <= length - 64; index += 64)
     {
@@ -1073,6 +1077,7 @@ internal static unsafe OperationStatus SerializeLatin1AsUtf8(ReadOnlySpan<char> 
     }
     internal static unsafe class CoreTextFallback
     {
+// Core source SHA256: Utility/Text/StringSerializer.cs 84268760B6CC6EB7FCB892842ABD054ACF9A9FDED21C3F33C2591944E0CCBCFA
 /// <summary>Handles general transcoding outside the short ASCII entry's stack frame.</summary>
 /// <param name = "source">The characters remaining after the bounded short ASCII attempt.</param>
 /// <param name = "destination">The bounded byte destination.</param>
@@ -1444,7 +1449,7 @@ internal static unsafe bool Matches(ReadOnlySpan<byte> bytes, ReadOnlySpan<char>
     return byteOffset == bytes.Length;
 }
     }
-// Core source SHA256: Core/Json/LuminPackJsonReader.Capacity.cs 593A82B1E1F979264E81BD15BA0B5B3E8D0484304FA77CEBE27B34A995E848A9
+// Core source SHA256: Core/Json/LuminPackJsonReader.Capacity.cs 58E3EC3FA1E99F491B07A8109CEBFFDE011B21A8B5A4A4DD0C8C89A20333AB6F
 internal static unsafe class CoreJsonCapacity
 {
 /// <summary>Scans complete UTF-8 blocks with cross-block quote and escape state.</summary>
@@ -2122,13 +2127,22 @@ internal static unsafe int FindHintChar(ReadOnlySpan<char> input)
 
     return -1;
 }
+// Core source SHA256: Core/Json/LuminPackJsonReader.Capacity.cs 58E3EC3FA1E99F491B07A8109CEBFFDE011B21A8B5A4A4DD0C8C89A20333AB6F
 /// <summary>Computes inclusive quote parity for the valid lanes in this block.</summary>
 /// <param name = "quotes">Positions of unescaped quotes.</param>
 /// <param name = "width">The number of valid lanes.</param>
 /// <returns>The parity in the low <paramref name = "width"/> bits.</returns>
 [MethodImpl(MethodImplOptions.AggressiveInlining)]
-internal static unsafe ulong GetQuotePrefix(ulong quotes, int width)
+internal static ulong GetQuotePrefix(ulong quotes, int width)
 {
+    if (AdvSimd.Arm64.IsSupported && ArmAes.IsSupported)
+        return ArmAes.PolynomialMultiplyWideningLower(Vector64.Create(quotes), Vector64.Create(ulong.MaxValue)).ToScalar();
+    if (Pclmulqdq.X64.IsSupported)
+    {
+        // A polynomial product by all ones xors each quote into every subsequent lane.
+        return Pclmulqdq.CarrylessMultiply(Vector128.CreateScalarUnsafe(quotes), Vector128.Create(ulong.MaxValue), 0).ToScalar();
+    }
+
     quotes ^= quotes << 1;
     quotes ^= quotes << 2;
     if (width > 4)
@@ -2401,7 +2415,7 @@ internal static int MatchDocumentLiteralUtf16(ref char source, ref char query, i
 }
 internal static unsafe class CoreEquality
 {
-// Core source SHA256: Utility/Memory/LuminPackMarshal.cs B98697F620E532FCFFC85D0DFB9743E9EE69BD5E67368539EFBDB9BD26F4B350
+// Core source SHA256: Utility/Memory/LuminPackMarshal.cs 04EA0CC1314623C4313A502038B09737D30868D3C1B2295E43582503F8513AD7
 /// <summary>Compares equal-length ranges using bounded vector groups or native words.</summary>
 /// <param name = "a">First input.</param><param name = "b">Second input of the same size.</param>
 /// <returns>Whether all bytes match.</returns>
@@ -2489,9 +2503,336 @@ internal static bool EqualBlock(ref byte a, ref byte b, nuint i)
     return ((x0 | x1) | (x2 | x3)) == Vector256<byte>.Zero;
 }
 }
+internal static unsafe class CoreCollections
+{
+// Core source SHA256: Utility/Collections/LuminPackMarshal.DictionaryPairs.cs 26DB1AF7FDC1CE4179ED0672F99EDFDFBF29A830EB0C750682BE8531B9D58F52
+/// <summary>Transfers a packed key and value as one word or a bounded block on narrow targets.</summary>
+/// <param name = "source">Eight input bytes.</param><param name = "target">Eight output bytes.</param>
+[MethodImpl(MethodImplOptions.AggressiveInlining)]
+internal static void CopyPairWord(ref byte source, ref byte target)
+{
+    if (IntPtr.Size == 8)
+        Unsafe.WriteUnaligned(ref target, Unsafe.ReadUnaligned<ulong>(ref source));
+    else
+        LuminPackMarshal.CopyBlockUnaligned(ref target, ref source, sizeof(ulong));
+}
+internal static void CopyVersionPairLanes(ref byte key, ref byte target, int count)
+{
+    if (Internal.Simd128.CanShuffle)
+    {
+        var mask = Vector128.Create((byte)0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 15, 0x80, 0x80, 0x80, 0x80);
+        for (int i = 0; i < count - 1; i++)
+        {
+            Internal.Simd128.Shuffle(Vector128.LoadUnsafe(ref key), mask).StoreUnsafe(ref target);
+            target = ref Unsafe.Add(ref target, 12);
+            key = ref Unsafe.Add(ref key, 24);
+        }
+
+        return;
+    }
+
+    for (int i = 0; i < count - 1; i++)
+    {
+        Unsafe.WriteUnaligned(ref target, Unsafe.ReadUnaligned<uint>(ref key));
+        CopyPairWord(ref Unsafe.Add(ref key, 8), ref Unsafe.Add(ref target, 4));
+        target = ref Unsafe.Add(ref target, 12);
+        key = ref Unsafe.Add(ref key, 24);
+    }
+}
+internal static void CopyPackedDensePairLanes(ref ulong entries, ref ulong target, int count)
+{
+    int i = 0;
+    if (Avx512F.IsSupported)
+    {
+        var indices = Vector512.Create(1UL, 3UL, 5UL, 7UL, 9UL, 11UL, 13UL, 15UL);
+        for (; i <= count - 8; i += 8)
+        {
+            nuint offset = (nuint)i * 2;
+            var first = Vector512.LoadUnsafe(ref entries, offset);
+            var second = Vector512.LoadUnsafe(ref entries, offset + 8);
+            var pairs = Avx512F.PermuteVar8x64x2(first, indices, second);
+            Vector512.StoreUnsafe(pairs, ref target, (nuint)i);
+        }
+    }
+
+    if (Avx2.IsSupported)
+    {
+        for (; i <= count - 4; i += 4)
+        {
+            nuint offset = (nuint)i * 2;
+            var first = Vector256.LoadUnsafe(ref entries, offset);
+            var second = Vector256.LoadUnsafe(ref entries, offset + 4);
+            // Unpack works within each 128-bit lane and yields pairs in order 0, 2, 1, 3.
+            var unpacked = Avx2.UnpackHigh(first, second);
+            var pairs = Avx2.Permute4x64(unpacked, 0xD8);
+            Vector256.StoreUnsafe(pairs, ref target, (nuint)i);
+        }
+    }
+
+    if (Sse2.IsSupported || AdvSimd.Arm64.IsSupported)
+    {
+        for (; i <= count - 2; i += 2)
+        {
+            nuint offset = (nuint)i * 2;
+            var first = Vector128.LoadUnsafe(ref entries, offset);
+            var second = Vector128.LoadUnsafe(ref entries, offset + 2);
+            var pairs = Sse2.IsSupported ? Sse2.UnpackHigh(first, second) : AdvSimd.Arm64.ZipHigh(first, second);
+            Vector128.StoreUnsafe(pairs, ref target, (nuint)i);
+        }
+    }
+
+    for (; i < count; i++)
+    {
+        ref byte pair = ref Unsafe.As<ulong, byte>(ref Unsafe.Add(ref entries, (nint)i * 2 + 1));
+        CopyPairWord(ref pair, ref Unsafe.As<ulong, byte>(ref Unsafe.Add(ref target, i)));
+    }
+}
+internal static void ExpandPairs(ref ulong source, ref ulong destination, int count)
+{
+    int index = 0;
+    if (Avx512F.IsSupported)
+    {
+        var zero = Vector512<ulong>.Zero;
+        var first = Vector512.Create(0UL, 8UL, 0UL, 9UL, 0UL, 10UL, 0UL, 11UL);
+        var second = Vector512.Create(0UL, 12UL, 0UL, 13UL, 0UL, 14UL, 0UL, 15UL);
+        for (; index <= count - 8; index += 8)
+        {
+            nuint offset = (nuint)index;
+            var pairs = Vector512.LoadUnsafe(ref source, offset);
+            Avx512F.PermuteVar8x64x2(zero, first, pairs).StoreUnsafe(ref destination, offset * 2);
+            Avx512F.PermuteVar8x64x2(zero, second, pairs).StoreUnsafe(ref destination, offset * 2 + 8);
+        }
+    }
+
+    if (Avx2.IsSupported)
+    {
+        var zero = Vector256<ulong>.Zero;
+        for (; index <= count - 4; index += 4)
+        {
+            nuint offset = (nuint)index;
+            var pairs = Vector256.LoadUnsafe(ref source, offset);
+            var low = Avx2.UnpackLow(zero, pairs);
+            var high = Avx2.UnpackHigh(zero, pairs);
+            Avx2.Permute2x128(low, high, 0x20).StoreUnsafe(ref destination, offset * 2);
+            Avx2.Permute2x128(low, high, 0x31).StoreUnsafe(ref destination, offset * 2 + 4);
+        }
+    }
+
+    if (Sse2.IsSupported || AdvSimd.Arm64.IsSupported)
+    {
+        var empty = Vector128<ulong>.Zero;
+        for (; index <= count - 2; index += 2)
+        {
+            nuint offset = (nuint)index;
+            var pairs = Vector128.LoadUnsafe(ref source, offset);
+            var low = Sse2.IsSupported ? Sse2.UnpackLow(empty, pairs) : AdvSimd.Arm64.ZipLow(empty, pairs);
+            var high = Sse2.IsSupported ? Sse2.UnpackHigh(empty, pairs) : AdvSimd.Arm64.ZipHigh(empty, pairs);
+            low.StoreUnsafe(ref destination, offset * 2);
+            high.StoreUnsafe(ref destination, offset * 2 + 2);
+        }
+    }
+
+    for (; index < count; index++)
+    {
+        ref byte target = ref Unsafe.As<ulong, byte>(ref Unsafe.Add(ref destination, (nint)index * 2));
+        // Keep the metadata identical to the vector expansion, including the final odd entry.
+        Unsafe.WriteUnaligned(ref target, 0u);
+        Unsafe.WriteUnaligned(ref Unsafe.Add(ref target, 4), 0u);
+        CopyPairWord(ref Unsafe.As<ulong, byte>(ref Unsafe.Add(ref source, index)), ref Unsafe.Add(ref target, 8));
+    }
+}
+// Core source SHA256: Utility/Collections/LuminConcurrentBagSnapshot.cs F0B7A7F368BE21271A66A718AF36BEC9A3C3E79A1F7302E8310059C15BEEA26E
+/// <summary>Checks the storage width and the minimum instruction set for at least one group.</summary>
+/// <param name = "width">The element width.</param>
+/// <returns>Whether this target can reverse groups of complete elements.</returns>
+[MethodImpl(MethodImplOptions.AggressiveInlining)]
+internal static bool CanReverseBagVectors(int width) => Vector128.IsHardwareAccelerated && width switch
+{
+    1 or 2 => Internal.Simd128.CanShuffle,
+    4 or 8 => Sse2.IsSupported || Internal.Simd128.CanShuffle,
+    16 => Vector256.IsHardwareAccelerated && Avx2.IsSupported,
+    _ => false
+};
+internal static void ReverseElements(ref byte start, ref byte target, int remaining, int width)
+{
+    if (CanReverseBagVectors(width))
+    {
+        nuint bytes = (nuint)(uint)remaining * (uint)width;
+        // Byte shuffles operate within each 128-bit lane. Reverse the lane order as well.
+        Vector128<byte> narrow = width == 1 ? Vector128.Create((byte)15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0) : Vector128.Create((byte)14, 15, 12, 13, 10, 11, 8, 9, 6, 7, 4, 5, 2, 3, 0, 1);
+        if (Vector512.IsHardwareAccelerated && Avx512F.IsSupported && (width >= 4 || Avx512BW.IsSupported))
+        {
+            var half = Vector256.Create(narrow, narrow);
+            while (bytes >= 64)
+            {
+                bytes -= 64;
+                var block = Vector512.LoadUnsafe(ref start, bytes);
+                var reversed = width switch
+                {
+                    4 => Vector512.Shuffle(block.AsUInt32(), Vector512.Create(15U, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0)).AsByte(),
+                    8 => Vector512.Shuffle(block.AsUInt64(), Vector512.Create(7UL, 6, 5, 4, 3, 2, 1, 0)).AsByte(),
+                    _ => Vector512.Shuffle(block.AsUInt64(), Vector512.Create(6UL, 7, 4, 5, 2, 3, 0, 1)).AsByte()};
+                if (width < 4)
+                    reversed = Avx512BW.Shuffle(reversed, Vector512.Create(half, half));
+                reversed.StoreUnsafe(ref target);
+                target = ref Unsafe.Add(ref target, 64);
+            }
+        }
+
+        if (Vector256.IsHardwareAccelerated && Avx2.IsSupported)
+        {
+            while (bytes >= 32)
+            {
+                bytes -= 32;
+                var block = Vector256.LoadUnsafe(ref start, bytes);
+                var reversed = width switch
+                {
+                    4 => Vector256.Shuffle(block.AsUInt32(), Vector256.Create(7U, 6, 5, 4, 3, 2, 1, 0)).AsByte(),
+                    8 => Vector256.Shuffle(block.AsUInt64(), Vector256.Create(3UL, 2, 1, 0)).AsByte(),
+                    _ => Avx2.Permute4x64(block.AsUInt64(), 0x4E).AsByte()};
+                if (width < 4)
+                    reversed = Avx2.Shuffle(reversed, Vector256.Create(narrow, narrow));
+                reversed.StoreUnsafe(ref target);
+                target = ref Unsafe.Add(ref target, 32);
+            }
+        }
+
+        if (width < 16)
+        {
+            while (bytes >= 16)
+            {
+                bytes -= 16;
+                var block = Vector128.LoadUnsafe(ref start, bytes);
+                var reversed = width switch
+                {
+                    4 when Sse2.IsSupported => Sse2.Shuffle(block.AsUInt32(), 0x1B).AsByte(),
+                    8 when Sse2.IsSupported => Sse2.Shuffle(block.AsUInt32(), 0x4E).AsByte(),
+                    4 => Internal.Simd128.Shuffle(block, Vector128.Create((byte)12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3)),
+                    8 => Internal.Simd128.Shuffle(block, Vector128.Create((byte)8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7)),
+                    _ => Internal.Simd128.Shuffle(block, narrow)};
+                reversed.StoreUnsafe(ref target);
+                target = ref Unsafe.Add(ref target, 16);
+            }
+        }
+
+        remaining = (int)(bytes / (uint)width);
+    }
+
+    if (width == 1 || width == 2 || (width == 4 && IntPtr.Size == 8))
+    {
+        int lanes = IntPtr.Size / width;
+        while (remaining >= lanes)
+        {
+            remaining -= lanes;
+            nuint word = Unsafe.ReadUnaligned<nuint>(ref Unsafe.Add(ref start, (nint)remaining * width));
+            if (width == 1)
+            {
+                nuint even = ~(nuint)0 / 257;
+                word = ((word & even) << 8) | ((word >> 8) & even);
+            }
+
+            if (width <= 2)
+            {
+                nuint even = ~(nuint)0 / 65537;
+                word = ((word & even) << 16) | ((word >> 16) & even);
+            }
+
+            if (IntPtr.Size == 8)
+                word = (word << 32) | (word >> 32);
+            Unsafe.WriteUnaligned(ref target, word);
+            target = ref Unsafe.Add(ref target, IntPtr.Size);
+        }
+    }
+
+    for (; remaining > 0; remaining--)
+    {
+        ref byte item = ref Unsafe.Add(ref start, (nint)(remaining - 1) * width);
+        LuminPackMarshal.CopyBlockUnaligned(ref target, ref item, (uint)width);
+        target = ref Unsafe.Add(ref target, (nint)(uint)width);
+    }
+}
+// Core source SHA256: Utility/Memory/LuminPackMarshal.HashSet.cs 4BAC37B11E42B535899EF8D39F068C35D4132C976ED2C6563DEED405B0320ABF
+internal static void WriteDenseHashSetInt32(ref byte destination, ref byte source, int count)
+{
+    if (Avx512F.IsSupported)
+    {
+        // The first two blocks contain five values each, and the third block contains the remaining six.
+        var firstTen = Vector512.Create(2U, 5U, 8U, 11U, 14U, 17U, 20U, 23U, 26U, 29U, 0U, 0U, 0U, 0U, 0U, 0U);
+        var all = Vector512.Create(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U, 9U, 16U, 19U, 22U, 25U, 28U, 31U);
+        while (count >= 16)
+        {
+            ref uint lanes = ref Unsafe.As<byte, uint>(ref source);
+            var low = Vector512.LoadUnsafe(ref lanes);
+            var middle = Vector512.LoadUnsafe(ref lanes, 16);
+            var high = Vector512.LoadUnsafe(ref lanes, 32);
+            var prefix = Avx512F.PermuteVar16x32x2(low, firstTen, middle);
+            Avx512F.PermuteVar16x32x2(prefix, all, high).StoreUnsafe(ref Unsafe.As<byte, uint>(ref destination));
+            source = ref Unsafe.Add(ref source, 192);
+            destination = ref Unsafe.Add(ref destination, 16 * sizeof(uint));
+            count -= 16;
+        }
+    }
+
+    if (Avx2.IsSupported)
+    {
+        while (count >= 8)
+        {
+            var low = ReadFourDenseHashSetInt32(ref source);
+            var high = ReadFourDenseHashSetInt32(ref Unsafe.Add(ref source, 48));
+            Vector256.StoreUnsafe(Vector256.Create(low, high), ref Unsafe.As<byte, uint>(ref destination));
+            source = ref Unsafe.Add(ref source, 96);
+            destination = ref Unsafe.Add(ref destination, 8 * sizeof(uint));
+            count -= 8;
+        }
+    }
+
+    while (count >= 4 && (Sse.IsSupported || Internal.Simd128.CanShuffle))
+    {
+        Vector128.StoreUnsafe(ReadFourDenseHashSetInt32(ref source), ref Unsafe.As<byte, uint>(ref destination));
+        source = ref Unsafe.Add(ref source, 48);
+        destination = ref Unsafe.Add(ref destination, 4 * sizeof(uint));
+        count -= 4;
+    }
+
+    if (IntPtr.Size == 8)
+    {
+        while (count >= 2)
+        {
+            ulong a = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref source, 8));
+            ulong b = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref source, 20));
+            Unsafe.WriteUnaligned(ref destination, BitConverter.IsLittleEndian ? a | (b << 32) : (a << 32) | b);
+            source = ref Unsafe.Add(ref source, 24);
+            destination = ref Unsafe.Add(ref destination, 8);
+            count -= 2;
+        }
+    }
+
+    while (count != 0)
+    {
+        Unsafe.WriteUnaligned(ref destination, Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref source, 8)));
+        source = ref Unsafe.Add(ref source, 12);
+        destination = ref Unsafe.Add(ref destination, sizeof(uint));
+        count--;
+    }
+}
+/// <summary>Extracts four ordered values from four complete 12-byte entries.</summary>
+/// <param name = "source">The first byte of the four entries.</param>
+/// <returns>The packed 32-bit values.</returns>
+[MethodImpl(MethodImplOptions.AggressiveInlining)]
+internal static Vector128<uint> ReadFourDenseHashSetInt32(ref byte source)
+{
+    // Each load starts at a value and ends at the next value, in a complete pair of entries.
+    var first = Vector128.LoadUnsafe(ref Unsafe.Add(ref source, 8));
+    var second = Vector128.LoadUnsafe(ref Unsafe.Add(ref source, 32));
+    if (Sse.IsSupported)
+        return Sse.Shuffle(first.AsSingle(), second.AsSingle(), 0xCC).AsUInt32();
+    var mask = Vector128.Create((byte)0, 1, 2, 3, 12, 13, 14, 15, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80);
+    return Vector128.Create(Internal.Simd128.Shuffle(first, mask).GetLower(), Internal.Simd128.Shuffle(second, mask).GetLower()).AsUInt32();
+}
+}
 internal static unsafe class CoreSimd
 {
-// Core source SHA256: Internal/Utf8Runs.Prefix.cs C765417853A8C5CBDEB491706261A271F037298E621404C06AF74AC7D320276C
+// Core source SHA256: Internal/Utf8Runs.Prefix.cs F2B9F6E7138B9CDA9C589289EB440E9E2ED7EEEAB67E83A32343F92324C597C6
 /// <summary>Encodes complete groups into a disjoint bounded destination before the strict or streaming tail.</summary>
 /// <param name = "text">Source units.</param><param name = "output">Writable bytes.</param>
 /// <param name = "bytes">Number of encoded bytes.</param><returns>Number of consumed characters.</returns>
@@ -2548,7 +2889,10 @@ internal static int DecodePrefix(ReadOnlySpan<byte> input, Span<char> output, bo
             count = DecodeSupplementary(input, output);
         else if (Simd128.CanShuffle && input.Length >= 24)
         {
-            count = DecodeTriples(input, output);
+            if (privateOutput && AdvSimd.Arm64.IsSupported && output.Length >= 16 && input.Length >= 48)
+                count = DecodeTriplesArm64(input, output);
+            else
+                count = DecodeTriples(input, output);
         }
 
         bytes = count * (input[0] >= 0xe0 && input[0] < 0xf0 ? 3 : 2);
@@ -2564,12 +2908,139 @@ internal static int DecodePrefix(ReadOnlySpan<byte> input, Span<char> output, bo
 
     return count;
 }
-/// <summary>Compares the complete supplementary groups before the ordinary comparison tail.</summary>
+/// <summary>Compares an exact triple-width record or complete supplementary groups before the regular tail.</summary>
 /// <param name = "bytes">Input bytes.</param><param name = "text">Candidate units.</param>
 /// <returns>Matched units, zero for no groups or minus one on mismatch.</returns>
 [MethodImpl(MethodImplOptions.AggressiveInlining)]
-internal static int MatchPrefix(ReadOnlySpan<byte> bytes, ReadOnlySpan<char> text) => Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian && text.Length >= 8 && bytes.Length == 2L * text.Length && bytes[0] >= 0xf0 ? MatchSupplementaryPrefix(bytes, text) : 0;
+internal static int MatchPrefix(ReadOnlySpan<byte> bytes, ReadOnlySpan<char> text)
+{
+    if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian && text.Length >= 16 && bytes.Length == text.Length * 3L)
+        return MatchesTriplesArm64(bytes, text) ? text.Length : -1;
+    return Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian && text.Length >= 8 && bytes.Length == 2L * text.Length && bytes[0] >= 0xf0 ? MatchSupplementaryPrefix(bytes, text) : 0;
+}
 // Core source SHA256: Internal/Utf8Runs.cs 1A40A8AF2813637FCF339C853F504DED7C736DF702D0FC002C6966D32BDB00D2
+/// <summary>Splits sixteen UTF-16 units into three UTF-8 byte vectors after checking their widths.</summary>
+/// <param name = "input">The start of the UTF-16 source.</param>
+/// <param name = "offset">A position with at least sixteen available units.</param>
+/// <param name = "lead">The initial bytes.</param>
+/// <param name = "middle">The first continuation bytes.</param>
+/// <param name = "last">The final continuation bytes.</param>
+/// <returns>Whether all units are non-surrogate scalars of at least U+0800.</returns>
+[MethodImpl(MethodImplOptions.AggressiveInlining)]
+internal static unsafe bool TryCreateTriplesArm64(ref ushort input, int offset, out Vector128<byte> lead, out Vector128<byte> middle, out Vector128<byte> last)
+{
+    var a = Vector128.LoadUnsafe(ref input, (nuint)offset);
+    var b = Vector128.LoadUnsafe(ref input, (nuint)offset + 8);
+    var first = a & Vector128.Create((ushort)0xf800);
+    var second = b & Vector128.Create((ushort)0xf800);
+    var invalid = Vector128.Equals(first, Vector128<ushort>.Zero) | Vector128.Equals(second, Vector128<ushort>.Zero) | Vector128.Equals(first, Vector128.Create((ushort)0xd800)) | Vector128.Equals(second, Vector128.Create((ushort)0xd800));
+    if (invalid != Vector128<ushort>.Zero)
+    {
+        lead = middle = last = default;
+        return false;
+    }
+
+    var high = AdvSimd.Arm64.UnzipOdd(a.AsByte(), b.AsByte());
+    var low = AdvSimd.Arm64.UnzipEven(a.AsByte(), b.AsByte());
+    lead = (high >> 4) | Vector128.Create((byte)0xe0);
+    middle = AdvSimd.ShiftRightLogicalNarrowingUpper(AdvSimd.ShiftRightLogicalNarrowingLower(a, 6), b, 6);
+    middle = (middle & Vector128.Create((byte)63)) | Vector128.Create((byte)0x80);
+    last = (low & Vector128.Create((byte)63)) | Vector128.Create((byte)0x80);
+    return true;
+}
+/// <summary>Writes sixteen validated three-byte sequences with one interleaved ARM64 store.</summary>
+/// <param name = "input">A bounded UTF-16 source.</param>
+/// <param name = "output">Private output space for three bytes per UTF-16 unit.</param>
+/// <param name = "length">The complete input length, at least sixteen code units.</param>
+/// <returns>The number of UTF-16 units written.</returns>
+[MethodImpl(MethodImplOptions.AggressiveInlining)]
+internal static unsafe int WriteTriplesArm64(ref ushort input, ref byte output, int length)
+{
+    int index = 0;
+    fixed (byte* destination = &output)
+    {
+        while (index < length)
+        {
+            // In a short tail, re-encode the final full vector. Any overlap
+            // contains identical triples and stays inside the checked window.
+            int offset = Math.Min(index, length - 16);
+            if (!TryCreateTriplesArm64(ref input, offset, out var lead, out var middle, out var last))
+                break;
+            AdvSimd.Arm64.StoreVectorAndZip(destination + 3 * offset, (lead, middle, last));
+            index = offset + 16;
+        }
+    }
+
+    return index;
+}
+/// <summary>Validates and widens complete triples, stopping at the exact lane of the first miss.</summary>
+/// <param name = "source">At least 48 readable bytes.</param>
+/// <param name = "chars">A private destination with at least sixteen characters. Discard lanes after the returned prefix.</param>
+/// <returns>The number of validated characters.</returns>
+[MethodImpl(MethodImplOptions.AggressiveInlining)]
+internal static unsafe int DecodeTriplesArm64(ReadOnlySpan<byte> source, Span<char> chars)
+{
+    int last = Math.Min(source.Length / 3, chars.Length) - 16;
+    ref ushort dst = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(chars));
+    int count = 0;
+    fixed (byte* input = source)
+    {
+        do
+        {
+            // LD3 separates sixteen sequences. Any non-triple interrupts the run.
+            var(lead, middle, end) = AdvSimd.Arm64.Load3xVector128AndUnzip(input + count * 3);
+            var high = (lead << 4) | ((middle >> 2) & Vector128.Create((byte)15));
+            var low = (middle << 6) | (end & Vector128.Create((byte)63));
+            var tag = high & Vector128.Create((byte)0xf8);
+            var invalid = ((lead & Vector128.Create((byte)0xf0)) ^ Vector128.Create((byte)0xe0)) | (((middle ^ Vector128.Create((byte)0x80)) | (end ^ Vector128.Create((byte)0x80))) & Vector128.Create((byte)0xc0)) | Vector128.Equals(tag, Vector128<byte>.Zero) | Vector128.Equals(tag, Vector128.Create((byte)0xd8));
+            AdvSimd.Arm64.ZipLow(low, high).AsUInt16().StoreUnsafe(ref dst, (nuint)count);
+            AdvSimd.Arm64.ZipHigh(low, high).AsUInt16().StoreUnsafe(ref dst, (nuint)count + 8);
+            // Normalize to full lanes before narrowing. Only the validated prefix
+            // can escape the private buffer, even when another token shares this load.
+            var stop = ~Vector128.Equals(invalid, Vector128<byte>.Zero);
+            ulong flags = AdvSimd.ShiftRightLogicalNarrowingLower(stop.AsUInt16(), 4).AsUInt64().ToScalar();
+            if (flags != 0)
+            {
+                count += BitOperations.TrailingZeroCount(flags) >> 2;
+                break;
+            }
+
+            if (count == last)
+                return count + 16;
+            count = Math.Min(count + 16, last);
+        }
+        while (true);
+    }
+
+    return count;
+}
+/// <summary>Checks an exact three-byte-per-unit payload without materializing its canonical bytes.</summary>
+/// <param name = "bytes">A payload of exactly three bytes per input unit.</param>
+/// <param name = "text">At least sixteen UTF-16 units.</param>
+/// <returns>Whether all units have the expected width and every byte matches.</returns>
+[MethodImpl(MethodImplOptions.NoInlining)]
+internal static unsafe bool MatchesTriplesArm64(ReadOnlySpan<byte> bytes, ReadOnlySpan<char> text)
+{
+    // Three bytes is the maximum per UTF-16 unit. No shorter sequence or
+    // surrogate pair can match this length, even if the other units are triples.
+    ref ushort input = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(text));
+    int index = 0;
+    fixed (byte* source = bytes)
+    {
+        while (index < text.Length)
+        {
+            int offset = Math.Min(index, text.Length - 16);
+            if (!TryCreateTriplesArm64(ref input, offset, out var lead, out var middle, out var last))
+                return false;
+            var(x, y, z) = AdvSimd.Arm64.Load3xVector128AndUnzip(source + 3 * offset);
+            if (((lead ^ x) | (middle ^ y) | (last ^ z)) != Vector128<byte>.Zero)
+                return false;
+            index = offset + 16;
+        }
+    }
+
+    return true;
+}
 /// <summary>Widens an ASCII run in full groups, ending the last load at the exact payload boundary.</summary>
 /// <param name = "first">The checked input bytes.</param>
 /// <param name = "output">An unpublished string with one slot per input byte.</param>
@@ -2654,6 +3125,13 @@ internal static unsafe int EncodeTriples(ReadOnlySpan<char> value, ref byte outp
 {
     int index = 0;
     ref ushort input = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value));
+    if (AdvSimd.Arm64.IsSupported && value.Length >= 16)
+    {
+        index = WriteTriplesArm64(ref input, ref output, value.Length);
+        if (index == value.Length)
+            return index;
+    }
+
     // Each lane produces 24 bytes. Store [0, 16) and [8, 24) with identical
     // overlap. A high shuffle bit contributes zero for the other vector.
     const byte X = 0x80;
@@ -3628,6 +4106,31 @@ private const int SecretConsumeRateBytes = 8;
 private const int SecretLastAccStartBytes = 7;
 private const int AccumulatorCount = 8;
 // Core source SHA256: Internal/XxHash3Algorithm.cs A48743872D8CE34F357D08E5EE43F5588A235B5079E5895FA1C2348A728753EA
+/// <summary>Loads a validated word while retaining the 32-bit block-copy contract.</summary>
+/// <param name = "source">The complete validated input range.</param>
+/// <returns>The computed value.</returns>
+[MethodImpl(MethodImplOptions.AggressiveInlining)]
+internal static unsafe ulong ReadUInt64LE(ref byte source)
+{
+    ulong value;
+    if (IntPtr.Size == 8)
+        value = Unsafe.ReadUnaligned<ulong>(ref source);
+    else
+    {
+        value = 0;
+        LuminPackMarshal.CopyBlockUnaligned(ref Unsafe.As<ulong, byte>(ref value), ref source, 8);
+    }
+
+    return BitConverter.IsLittleEndian ? value : ReverseBytes(value);
+}
+/// <summary>Reverses the bytes of one unsigned word.</summary>
+/// <param name = "value">The input word.</param>
+/// <returns>The computed value.</returns>
+[MethodImpl(MethodImplOptions.AggressiveInlining)]
+internal static unsafe ulong ReverseBytes(ulong value)
+{
+    return BinaryPrimitives.ReverseEndianness(value);
+}
 internal static unsafe void HashInternalLoop(Span<ulong> accumulators, ref byte source, uint length, ref byte secret)
 {
     const int StripesPerBlock = (SecretLengthBytes - StripeLengthBytes) / SecretConsumeRateBytes;
@@ -3778,8 +4281,8 @@ internal static unsafe void Accumulate512Inlined(Span<ulong> accumulators, ref b
     {
         for (int i = 0; i < AccumulatorCount; i++)
         {
-            ulong sourceVal = KernelMemory.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, (nint)(uint)(8 * i)));
-            ulong sourceKey = sourceVal ^ KernelMemory.ReadUnaligned<ulong>(ref Unsafe.Add(ref secret, (nint)(uint)(i * 8)));
+            ulong sourceVal = ReadUInt64LE(ref Unsafe.Add(ref source, (nint)(uint)(8 * i)));
+            ulong sourceKey = sourceVal ^ ReadUInt64LE(ref Unsafe.Add(ref secret, (nint)(uint)(i * 8)));
             accumulators[i ^ 1] += sourceVal; // swap adjacent lanes
             accumulators[i] += Multiply32To64((uint)sourceKey, (uint)(sourceKey >> 32));
         }
@@ -3812,7 +4315,7 @@ internal static unsafe void ScrambleAccumulators(Span<ulong> accumulators, ref b
         for (int i = 0; i < AccumulatorCount; i++)
         {
             ulong xorShift = XorShift(accumulators[i], 47);
-            ulong xorWithKey = xorShift ^ KernelMemory.ReadUnaligned<ulong>(ref secret);
+            ulong xorWithKey = xorShift ^ ReadUInt64LE(ref secret);
             accumulators[i] = xorWithKey * Prime32_1;
             secret = ref Unsafe.Add(ref secret, sizeof(ulong));
         }
@@ -3876,7 +4379,7 @@ internal static unsafe Vector128<ulong> MultiplyWideningLower(Vector128<uint> so
 [MethodImpl(MethodImplOptions.AggressiveInlining)]
 internal static unsafe Vector256<ulong> ScrambleAccumulator256(Vector256<ulong> accVec, Vector256<ulong> secret)
 {
-    Vector256<ulong> xorShift = accVec ^ Avx2.ShiftRightLogical(accVec, 47);
+    Vector256<ulong> xorShift = accVec ^ Vector256.ShiftRightLogical(accVec, 47);
     Vector256<ulong> xorWithKey = xorShift ^ secret;
     accVec = xorWithKey * Vector256.Create((ulong)Prime32_1);
     return accVec;
@@ -3888,7 +4391,7 @@ internal static unsafe Vector256<ulong> ScrambleAccumulator256(Vector256<ulong> 
 [MethodImpl(MethodImplOptions.AggressiveInlining)]
 internal static unsafe Vector128<ulong> ScrambleAccumulator128(Vector128<ulong> accVec, Vector128<ulong> secret)
 {
-    Vector128<ulong> xorShift = accVec ^ Sse2.ShiftRightLogical(accVec, 47);
+    Vector128<ulong> xorShift = accVec ^ Vector128.ShiftRightLogical(accVec, 47);
     Vector128<ulong> xorWithKey = xorShift ^ secret;
     accVec = xorWithKey * Vector128.Create((ulong)Prime32_1);
     return accVec;
@@ -3909,9 +4412,9 @@ internal static unsafe ulong XorShift(ulong value, int shift) => value ^ (value 
 // Core source SHA256: Cryptography/ChaCha20.cs CE03D54CD1AE268B9C4952FB6BFB40FA4532AC03C3C6D85A7679257D41525A4B
 internal static unsafe class CoreChaCha20
 {
-private static bool UseSse2 => Sse2.IsSupported;
-private static bool UseAvx2 => Avx2.IsSupported;
 private static bool UseAvx512 => Avx512F.IsSupported;
+private static bool UseAvx2 => Avx2.IsSupported;
+private static bool UseSse2 => Sse2.IsSupported;
 /// <summary>
 /// Constant-time quarter round over four state words (no data-dependent branches).
 /// </summary>
@@ -4248,7 +4751,7 @@ internal static unsafe uint ReadUnaligned(ref byte b) => Unsafe.ReadUnaligned<ui
 [MethodImpl(MethodImplOptions.AggressiveInlining)]
 internal static unsafe void WriteUnaligned(ref byte b, uint value) => Unsafe.WriteUnaligned(ref b, value);
 }
-// Core source SHA256: Utility/Layout/LuminLayout.cs D1742DF5F04BC8CE539BF3F8649C004E8F47A63CE951E0022735F281A48808ED
+// Core source SHA256: Utility/Layout/LuminLayout.cs B9C5D0B501D74FC7DF46810383EB93FA029FBA653FDAA22B081801CC39087D15
 internal unsafe struct CoreLayout
 {
 private int _sourceStride;
@@ -4287,10 +4790,21 @@ internal void Initialize(ReadOnlySpan<int> source, int sourceStride, ReadOnlySpa
     _mask2 = Vector128.Create(plan.Mask2Low, plan.Mask2High).AsByte();
     _mask3 = Vector128.Create(plan.Mask3Low, plan.Mask3High).AsByte();
 }
-/// <summary>Maps Core's already validated immutable plan without rebuilding masks.</summary><param name="plan">Pinned complete descriptor.</param>
-internal void Initialize(in global::LuminPack.Utility.LuminLayoutPlan plan) { _sourceStride = plan.SourceStride; _destinationStride = plan.DestinationStride; _mode = plan.Mode; _perBlock = plan.PerBlock; _reserve = plan.Reserve; _inputVectors = plan.InputVectors; _outputVectors = plan.OutputVectors; _mask0 = Vector128.Create(plan.Mask0Low, plan.Mask0High).AsByte(); _mask1 = Vector128.Create(plan.Mask1Low, plan.Mask1High).AsByte(); _mask2 = Vector128.Create(plan.Mask2Low, plan.Mask2High).AsByte(); _mask3 = Vector128.Create(plan.Mask3Low, plan.Mask3High).AsByte(); }
-/// <summary>Runs only Core's eligible complete-vector prefix.</summary><param name="source">Input.</param><param name="destination">Output.</param><param name="count">Element count.</param><returns>The completed element count.</returns>
-internal int Prefix(ref byte source, ref byte destination, int count) => _mode != 0 && count >= _reserve ? Blocks(ref source, ref destination, count) : 0;
+/// <summary>Loads a precomputed layout descriptor.</summary><param name="plan">Pinned Core plan.</param>
+internal void Initialize(in global::LuminPack.Utility.LuminLayoutPlan plan) {
+    if (!Simd128.CanShuffle) return;
+    _sourceStride = plan.SourceStride;
+    _destinationStride = plan.DestinationStride;
+    _mode = plan.Mode;
+    _perBlock = plan.PerBlock;
+    _reserve = plan.Reserve;
+    _inputVectors = plan.InputVectors;
+    _outputVectors = plan.OutputVectors;
+    _mask0 = Vector128.Create(plan.Mask0Low, plan.Mask0High).AsByte();
+    _mask1 = Vector128.Create(plan.Mask1Low, plan.Mask1High).AsByte();
+    _mask2 = Vector128.Create(plan.Mask2Low, plan.Mask2High).AsByte();
+    _mask3 = Vector128.Create(plan.Mask3Low, plan.Mask3High).AsByte();
+}
 /// <summary>Counts contiguous runs without allocating their descriptors.</summary>
 /// <param name = "source">Source offsets in data order.</param>
 /// <param name = "destination">Destination offsets in the same order.</param>
@@ -4327,6 +4841,11 @@ internal static unsafe int EndOfRun(ReadOnlySpan<int> source, ReadOnlySpan<int> 
 /// <returns>The gathered bytes.</returns>
 [MethodImpl(MethodImplOptions.AggressiveInlining)]
 internal static Vector128<byte> Shuffle(Vector128<byte> source, Vector128<byte> indices) => Simd128.Shuffle(source, indices);
+/// <summary>Runs the complete vector prefix after plan selection.</summary>
+/// <param name = "source">Input data.</param><param name = "destination">Disjoint output.</param>
+/// <param name = "count">Available elements.</param><returns>The number of processed elements.</returns>
+[MethodImpl(MethodImplOptions.AggressiveInlining)]
+internal int Prefix(ref byte source, ref byte destination, int count) => _mode != 0 && count >= _reserve ? Blocks(ref source, ref destination, count) : 0;
 /// <summary>Moves leading blocks of elements with composed shuffles while whole vectors fit in both buffers.</summary>
 /// <param name = "input">The first source byte.</param>
 /// <param name = "output">The first destination byte.</param>
@@ -4655,7 +5174,7 @@ internal static unsafe void Copy512(ref byte input, ref byte output, ref nint bl
     }
 }
 }
-// Core source SHA256: Utility/Text/StringSerializer.Latin1Record.cs D6D64156F37C96FBA41D6CB8481920FF9CE43A8E500E98381075B497AA4D6950
+// Core source SHA256: Utility/Text/StringSerializer.Latin1Record.cs 2A85E2C14D36B6212CBB8EBEF19F7C55EC55644E8DFF3FC595043AA50A10000B
 internal static unsafe class CoreLatin1Records
 {
 /// <summary>Checks a character span using the same bounded Latin-1 kernels as string records.</summary>

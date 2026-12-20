@@ -63,7 +63,7 @@ internal static partial class Utf8Runs
             else if (Simd128.CanShuffle && input.Length >= 24)
             {
 #if NET9_0_OR_GREATER
-                if (AdvSimd.Arm64.IsSupported && output.Length >= 16 && input.Length >= 48)
+                if (privateOutput && AdvSimd.Arm64.IsSupported && output.Length >= 16 && input.Length >= 48)
                     count = DecodeTriplesArm64(input, output);
                 else
 #endif
@@ -82,12 +82,18 @@ internal static partial class Utf8Runs
         return count;
     }
 
-    /// <summary>Compares the complete supplementary groups before the ordinary comparison tail.</summary>
+    /// <summary>Compares an exact triple-width record or complete supplementary groups before the regular tail.</summary>
     /// <param name="bytes">Input bytes.</param><param name="text">Candidate units.</param>
     /// <returns>Matched units, zero for no groups or minus one on mismatch.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int MatchPrefix(ReadOnlySpan<byte> bytes, ReadOnlySpan<char> text) =>
-        Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian && text.Length >= 8 &&
-        bytes.Length == 2L * text.Length && bytes[0] >= 0xf0 ? MatchSupplementaryPrefix(bytes, text) : 0;
+    internal static int MatchPrefix(ReadOnlySpan<byte> bytes, ReadOnlySpan<char> text)
+    {
+#if NET9_0_OR_GREATER
+        if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian && text.Length >= 16 && bytes.Length == text.Length * 3L)
+            return MatchesTriplesArm64(bytes, text) ? text.Length : -1;
+#endif
+        return Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian && text.Length >= 8 &&
+            bytes.Length == 2L * text.Length && bytes[0] >= 0xf0 ? MatchSupplementaryPrefix(bytes, text) : 0;
+    }
 }
 #endif

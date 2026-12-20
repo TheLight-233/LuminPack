@@ -4,7 +4,7 @@
 
 **为 Unity 中的 LuminPack 提供 Burst 编译的 SIMD 内核**
 
-![Optional](https://img.shields.io/badge/module-optional-8B5CF6?style=flat-square) ![Burst 1.8](https://img.shields.io/badge/Burst-1.8-000000?style=flat-square&logo=unity&logoColor=white) ![ABI v8](https://img.shields.io/badge/kernel%20ABI-v8-F97316?style=flat-square) ![32-bit | 64-bit](https://img.shields.io/badge/arch-32%20%7C%2064%20bit-2EA043?style=flat-square) ![Source only](https://img.shields.io/badge/NuGet-source%20only-lightgrey?style=flat-square)
+![Optional](https://img.shields.io/badge/module-optional-8B5CF6?style=flat-square) ![Burst 1.8](https://img.shields.io/badge/Burst-1.8-000000?style=flat-square&logo=unity&logoColor=white) ![ABI v9](https://img.shields.io/badge/kernel%20ABI-v9-F97316?style=flat-square) ![32-bit | 64-bit](https://img.shields.io/badge/arch-32%20%7C%2064%20bit-2EA043?style=flat-square) ![Source only](https://img.shields.io/badge/NuGet-source%20only-lightgrey?style=flat-square)
 
 [English](../../src/unity/LuminPack.Burst/README.md) · **简体中文**
 
@@ -16,7 +16,7 @@
 
 ---
 
-可选的 Burst 1.8 后端，实现 netstandard2.1 `LuminPack.Core.LuminPackBurst` ABI 的第 8 版。它引用 Core、`Unity.Burst` 和 `UnityEngine.CoreModule`；Core 与 LuminPack.Unity 都不引用它。现代 .NET 构建继续使用自己的原生 SIMD。
+可选的 Burst 1.8 后端，实现 netstandard2.1 `LuminPack.Core.LuminPackBurst` ABI 的第 9 版。它引用 Core、`Unity.Burst` 和 `UnityEngine.CoreModule`；Core 与 LuminPack.Unity 都不引用它。现代 .NET 构建继续使用自己的原生 SIMD。
 
 ## 🚀 快速开始
 
@@ -46,6 +46,7 @@ bool installed = BurstBackend.TryRegister();
 | Boolean | Boolean 字节融合复制校验、只读校验 |
 | 整数 | BigInteger 绝对值全零检查和按位取反 |
 | 名称哈希 | XXH3 长输入累加 |
+| 集合 | 密集字典打包与展开、HashSet 值提取、并发包反序复制 |
 
 ### 从 Core 投影而来，绝不分叉
 

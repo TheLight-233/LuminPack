@@ -15,7 +15,7 @@ namespace LuminPack.Core;
 public static unsafe partial class LuminPackBurst
 {
     /// <summary>The supported native kernel table ABI.</summary>
-    public const uint AbiVersion = 8;
+    public const uint AbiVersion = 9;
 
     /// <summary>A copied table of optional Cdecl kernels; a null field leaves that operation on its existing path.</summary>
     /// <remarks>Pointers receive pinned, complete caller-owned ranges and must never retain them or throw across the ABI.</remarks>
@@ -100,6 +100,9 @@ public static unsafe partial class LuminPackBurst
         public delegate* unmanaged[Cdecl]<byte*, int, int*, int> JsonDocumentUtf8;
         /// <summary>Compares a UTF-16 literal prefix up to a backslash. Minus one indicates a mismatch, minus two declines.</summary>
         public delegate* unmanaged[Cdecl]<char*, char*, int, int> JsonMatchUtf16;
+        /// <summary>Transfers validated disjoint collection storage. Operations 0 to 3 pack, expand, remove a gap, or gather set values.
+        /// Negative operations reverse elements of the given absolute width. One means success, zero declines without writes.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, byte*, int, int, int> TransferCollection;
 
     }
 
@@ -158,7 +161,24 @@ public static unsafe partial class LuminPackBurst
             kernels.JsonDocumentUtf8 = null;
             kernels.JsonMatchUtf16 = null;
         }
+        if (kernels.Version < 9)
+            kernels.TransferCollection = null;
         Volatile.Write(ref _registration, new Registration(kernels));
+    }
+
+    /// <summary>Pins two disjoint collection ranges for one synchronous call after the caller proves the entry layout.</summary>
+    /// <param name="input">First source byte.</param><param name="output">First destination byte.</param>
+    /// <param name="count">Complete elements.</param><param name="operation">Storage operation or negative element width.</param>
+    /// <returns>Whether the requested range was transferred.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool TryTransferCollection(ref byte input, ref byte output, int count, int operation)
+    {
+        var registration = Volatile.Read(ref _registration);
+        if (registration is null || registration.Table.TransferCollection == null || count <= 0)
+            return false;
+        fixed (byte* source = &input)
+        fixed (byte* destination = &output)
+            return registration.Table.TransferCollection(source, destination, count, operation) == 1;
     }
 
     /// <summary>Copies and validates Boolean bytes through the optional native kernel.</summary>

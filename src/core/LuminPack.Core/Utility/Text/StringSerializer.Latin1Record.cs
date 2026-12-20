@@ -38,15 +38,7 @@ public static partial class StringSerializer
     /// <param name="value">The string.</param>
     /// <returns>Whether the compact payload represents the string.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool IsLatin1(string value)
-    {
-#if NETSTANDARD2_1
-        if (LuminPackBurst.TryIsLatin1(value.AsSpan(), out bool latin1))
-            return latin1;
-#endif
-        int length = value.Length;
-        return IsLatin1Range(ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value.AsSpan())), length);
-    }
+    internal static bool IsLatin1(string value) => IsLatin1(value.AsSpan());
 
     /// <summary>Checks a character span using the same bounded Latin-1 kernels as string records.</summary>
     /// <param name="value">The complete character range.</param>

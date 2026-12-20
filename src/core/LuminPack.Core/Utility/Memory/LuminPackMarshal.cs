@@ -571,13 +571,11 @@ public static partial class LuminPackMarshal
             ref var entry = ref GetArrayReference(entries);
             if (used == count)
             {
-#if NET8_0_OR_GREATER
                 if (TryWriteDenseHashSetInt32(ref destination, ref entry, count, entries.Length))
                 {
                     writer.AdvanceSafe(sizeof(int) + bytes);
                     return;
                 }
-#endif
                 // Cursors instead of an index: the indexed form scaled the element width and recomputed
                 // both addresses every iteration, which the JIT lowered to a sign extension and an extra
                 // scaled address per element.
@@ -866,16 +864,17 @@ public static partial class LuminPackMarshal
         int pair = Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>();
         if (Unsafe.SizeOf<IntPtr>() == 8 && pair == 8 && AdjacentPair<TKey, TValue>.Value)
         {
-#if NET8_0_OR_GREATER
-            // The upper 64-bit lane of each sixteen-byte entry is its pair. Every vector load stays within the live entries.
-            if (Unsafe.SizeOf<DictionaryView<TKey, TValue>.Entry>() == 16 && AdjacentPair<TKey, TValue>.UpperHalf &&
-                (System.Runtime.Intrinsics.X86.Sse2.IsSupported || System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported))
+            // Only the proven upper-half layout can use the same kernel on all targets.
+            if (Unsafe.SizeOf<DictionaryView<TKey, TValue>.Entry>() == 16 && AdjacentPair<TKey, TValue>.UpperHalf)
             {
-                CopyPackedDensePairLanes(ref Unsafe.As<DictionaryView<TKey, TValue>.Entry, ulong>(ref entry),
-                    ref Unsafe.As<byte, ulong>(ref destination), count);
+                ref ulong entries = ref Unsafe.As<DictionaryView<TKey, TValue>.Entry, ulong>(ref entry);
+#if NETSTANDARD2_1
+                if (LuminPackBurst.TryTransferCollection(ref Unsafe.As<ulong, byte>(ref entries), ref destination, count, 0))
+                    return;
+#endif
+                CopyPackedDensePairLanes(ref entries, ref Unsafe.As<byte, ulong>(ref destination), count);
                 return;
             }
-#endif
             for (int i = 0; i < count; i++)
                 Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, (nint)i * 8),
                     Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<TKey, byte>(ref Unsafe.Add(ref entry, (nint)i).Key)));

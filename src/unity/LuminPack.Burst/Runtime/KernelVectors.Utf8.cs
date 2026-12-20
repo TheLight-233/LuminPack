@@ -87,7 +87,14 @@ namespace LuminPack.Burst
             /// <summary>Collects even byte lanes in input order.</summary>
             /// <param name="a">First vector.</param><param name="b">Second vector.</param><returns>Sixteen bytes.</returns>
             internal static Vector128<byte> UnzipEven(Vector128<byte> a, Vector128<byte> b) =>
-                Vector128.Narrow(a.AsUInt16(), b.AsUInt16());
+                Arm.Neon.IsNeonSupported ? new Vector128<byte> { Value = Arm.Neon.vuzp1q_u8(a.Value, b.Value) }
+                    : Vector128.Narrow(a.AsUInt16(), b.AsUInt16());
+
+            /// <summary>Collects odd byte lanes in input order.</summary>
+            /// <param name="a">First vector.</param><param name="b">Second vector.</param><returns>Sixteen bytes.</returns>
+            internal static Vector128<byte> UnzipOdd(Vector128<byte> a, Vector128<byte> b) =>
+                Arm.Neon.IsNeonSupported ? new Vector128<byte> { Value = Arm.Neon.vuzp2q_u8(a.Value, b.Value) }
+                    : Vector128.Narrow(a.AsUInt16() >> 8, b.AsUInt16() >> 8);
 
             /// <summary>Interleaves the low lanes.</summary><typeparam name="T">Byte or word.</typeparam>
             /// <param name="a">Even lanes.</param><param name="b">Odd lanes.</param><returns>Interleaved lanes.</returns>

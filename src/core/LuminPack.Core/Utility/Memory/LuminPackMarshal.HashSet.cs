@@ -1,9 +1,10 @@
-#if NET8_0_OR_GREATER
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+#if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
+#endif
 using LuminPack.Core;
 
 namespace LuminPack.Code;
@@ -21,20 +22,24 @@ public static partial class LuminPackMarshal
     private static bool TryWriteDenseHashSetInt32<T>(scoped ref byte destination, scoped ref HashSetView<T>.Entry entry,
         int count, int capacity)
     {
-        if (!Sse.IsSupported || IntPtr.Size != 8 || Unsafe.SizeOf<T>() != sizeof(uint) ||
+        if (IntPtr.Size != 8 || Unsafe.SizeOf<T>() != sizeof(uint) ||
             Unsafe.SizeOf<HashSetView<T>.Entry>() != 3 * sizeof(uint) || count < 16 || count > capacity ||
             !DenseHashSetInt32Layout<T>.Available)
             return false;
 
         ref byte source = ref Unsafe.As<HashSetView<T>.Entry, byte>(ref entry);
         ref byte value = ref Unsafe.As<T, byte>(ref entry.Value);
-        if (Unsafe.ByteOffset(ref source, ref value) != 2 * sizeof(uint))
+        if (Unsafe.ByteOffset(ref source, ref value) != (nint)(2 * sizeof(uint)))
             return false;
 
         nint displacement = Unsafe.ByteOffset(ref source, ref destination);
         if (displacement > -(nint)count * sizeof(uint) && displacement < (nint)count * (3 * sizeof(uint)))
             return false;
 
+#if NETSTANDARD2_1
+        if (LuminPackBurst.TryTransferCollection(ref source, ref destination, count, 3))
+            return true;
+#endif
         WriteDenseHashSetInt32(ref destination, ref source, count);
         return true;
     }
@@ -63,8 +68,9 @@ public static partial class LuminPackMarshal
     /// <param name="source">The first entry in the validated dense range.</param>
     /// <param name="count">The number of values to transfer.</param>
     [MethodImpl(MethodImplOptions.NoInlining | global::LuminPack.Utility.LuminPackJit.Optimized)]
-    private static void WriteDenseHashSetInt32(scoped ref byte destination, scoped ref byte source, int count)
+    private static void WriteDenseHashSetInt32(ref byte destination, ref byte source, int count)
     {
+#if NET8_0_OR_GREATER
         if (Avx512F.IsSupported)
         {
             // The first two blocks contain five values each, and the third block contains the remaining six.
@@ -96,7 +102,7 @@ public static partial class LuminPackMarshal
             }
         }
 
-        while (count >= 4)
+        while (count >= 4 && (Sse.IsSupported || Internal.Simd128.CanShuffle))
         {
             Vector128.StoreUnsafe(ReadFourDenseHashSetInt32(ref source), ref Unsafe.As<byte, uint>(ref destination));
             source = ref Unsafe.Add(ref source, 48);
@@ -104,25 +110,43 @@ public static partial class LuminPackMarshal
             count -= 4;
         }
 
+#endif
+        if (IntPtr.Size == 8)
+        {
+            while (count >= 2)
+            {
+                ulong a = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref source, 8));
+                ulong b = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref source, 20));
+                Unsafe.WriteUnaligned(ref destination, BitConverter.IsLittleEndian ? a | (b << 32) : (a << 32) | b);
+                source = ref Unsafe.Add(ref source, 24);
+                destination = ref Unsafe.Add(ref destination, 8);
+                count -= 2;
+            }
+        }
         while (count != 0)
         {
-            LuminPackWriter.Write(ref destination, in Unsafe.As<byte, uint>(ref Unsafe.Add(ref source, 8)));
+            Unsafe.WriteUnaligned(ref destination, Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref source, 8)));
             source = ref Unsafe.Add(ref source, 12);
             destination = ref Unsafe.Add(ref destination, sizeof(uint));
             count--;
         }
     }
 
+#if NET8_0_OR_GREATER
     /// <summary>Extracts four ordered values from four complete 12-byte entries.</summary>
     /// <param name="source">The first byte of the four entries.</param>
     /// <returns>The packed 32-bit values.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector128<uint> ReadFourDenseHashSetInt32(scoped ref byte source)
+    private static Vector128<uint> ReadFourDenseHashSetInt32(ref byte source)
     {
         // Each load starts at a value and ends at the next value, in a complete pair of entries.
-        var first = Vector128.LoadUnsafe(ref Unsafe.Add(ref source, 8)).AsSingle();
-        var second = Vector128.LoadUnsafe(ref Unsafe.Add(ref source, 32)).AsSingle();
-        return Sse.Shuffle(first, second, 0xCC).AsUInt32();
+        var first = Vector128.LoadUnsafe(ref Unsafe.Add(ref source, 8));
+        var second = Vector128.LoadUnsafe(ref Unsafe.Add(ref source, 32));
+        if (Sse.IsSupported)
+            return Sse.Shuffle(first.AsSingle(), second.AsSingle(), 0xCC).AsUInt32();
+        var mask = Vector128.Create((byte)0, 1, 2, 3, 12, 13, 14, 15, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80);
+        return Vector128.Create(Internal.Simd128.Shuffle(first, mask).GetLower(),
+            Internal.Simd128.Shuffle(second, mask).GetLower()).AsUInt32();
     }
-}
 #endif
+}

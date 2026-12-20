@@ -93,17 +93,11 @@ public static partial class StringSerializer
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool MatchesWideRecord(ReadOnlySpan<byte> payload, string text)
     {
-#if NET9_0_OR_GREATER
-        if (AdvSimd.Arm64.IsSupported && text.Length >= 16 && payload.Length == text.Length * 3L)
-            return Utf8Runs.MatchesTriplesArm64(payload, text);
-#endif
-        if (payload[0] >= 0xf0 && payload.Length == text.Length * 2L)
-        {
-            int matched = Utf8Runs.MatchPrefix(payload, text);
-            if (matched < 0 || matched == text.Length)
-                return matched == text.Length;
+        int matched = Utf8Runs.MatchPrefix(payload, text);
+        if (matched < 0 || matched == text.Length)
+            return matched == text.Length;
+        if (matched > 0)
             return CompareUtf8Run(payload.Slice(2 * matched), text.AsSpan(matched));
-        }
         return CompareUtf8Run(payload, text.AsSpan());
     }
 

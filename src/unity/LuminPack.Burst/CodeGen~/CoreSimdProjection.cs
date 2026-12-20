@@ -14,7 +14,8 @@ internal static partial class CoreTextProjection
     {
         output.AppendLine("internal static unsafe class CoreSimd\n{");
         AppendVerbatim(output, root, "Internal/Utf8Runs.Prefix.cs", "EncodePrefix", "DecodePrefix", "MatchPrefix");
-        Project("Internal/Utf8Runs.cs", "WidenAscii", "DecodeTriples", "EncodeTriples", "DecodeSupplementary",
+        Project("Internal/Utf8Runs.cs", "TryCreateTriplesArm64", "WriteTriplesArm64", "DecodeTriplesArm64",
+            "MatchesTriplesArm64", "WidenAscii", "DecodeTriples", "EncodeTriples", "DecodeSupplementary",
             "PackSupplementary", "MatchSupplementaryPrefix", "EncodeSupplementary");
         if (!AppendUtf8Masks(output, root))
             return false;
@@ -35,7 +36,7 @@ internal static partial class CoreTextProjection
             .Where(f => f.Declaration.Variables.Any(v => v.Identifier.ValueText is "AccumulatorCount" or "Prime32_1" or
                 "StripeLengthBytes" or "SecretLengthBytes" or "SecretConsumeRateBytes" or "SecretLastAccStartBytes")))
             output.AppendLine(Rewrite(field));
-        Project(hash, "HashInternalLoop", "Accumulate", "Accumulate512", "Accumulate512Inlined", "ScrambleAccumulators",
+        Project(hash, "ReadUInt64LE", "ReverseBytes", "HashInternalLoop", "Accumulate", "Accumulate512", "Accumulate512Inlined", "ScrambleAccumulators",
             "Accumulate256", "Accumulate128", "MultiplyWideningLower", "ScrambleAccumulator256", "ScrambleAccumulator128",
             "Multiply32To64", "XorShift");
         output.AppendLine("}");
@@ -86,13 +87,6 @@ internal static partial class CoreTextProjection
                         const string construct = "new Guid(MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<Vector128<byte>, byte>(ref bytes), 16))";
                         body = body.Replace("out Guid value", "out Vector128<byte> value", StringComparison.Ordinal)
                             .Replace(construct, "bytes", StringComparison.Ordinal);
-                    }
-                    if (file == hash)
-                    {
-                        // The ABI checks the long-input and little-endian preconditions before entry.
-                        body = body.Replace("ReadUInt64LE(", "KernelMemory.ReadUnaligned<ulong>(", StringComparison.Ordinal)
-                            .Replace("Vector128.ShiftRightLogical(", "Sse2.ShiftRightLogical(", StringComparison.Ordinal)
-                            .Replace("Vector256.ShiftRightLogical(", "Avx2.ShiftRightLogical(", StringComparison.Ordinal);
                     }
                     output.AppendLine(body);
                 }

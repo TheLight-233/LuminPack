@@ -3,7 +3,7 @@ namespace LuminPack.Burst
 {
     /// <summary>Represents a full Core vector as two halves on Burst versions without a native v512.</summary>
     /// <typeparam name="T">An integer lane type.</typeparam>
-    internal unsafe struct Vector512<T> where T : unmanaged
+    internal unsafe partial struct Vector512<T> where T : unmanaged
     {
         internal Vector256<T> Low, High;
         internal static int Count => 64 / sizeof(T);
@@ -24,6 +24,9 @@ namespace LuminPack.Burst
 
         /// <summary>Reinterprets all lanes as signed words.</summary><returns>Unchanged bits.</returns>
         internal Vector512<short> AsInt16() => Vector512.Create(Low.AsInt16(), High.AsInt16());
+
+        /// <summary>Reinterprets all lanes as unsigned words.</summary><returns>Unchanged bits.</returns>
+        internal Vector512<uint> AsUInt32() => Vector512.Create(Low.AsUInt32(), High.AsUInt32());
 
         /// <summary>Reinterprets all lanes as unsigned 64-bit integers.</summary><returns>Unchanged bits.</returns>
         internal Vector512<ulong> AsUInt64() => Vector512.Create(Low.AsUInt64(), High.AsUInt64());
@@ -54,7 +57,7 @@ namespace LuminPack.Burst
     }
 
     /// <summary>Maps vector primitives without reporting a pair of registers as native 512-bit acceleration.</summary>
-    internal static class Vector512
+    internal static partial class Vector512
     {
         internal static bool IsHardwareAccelerated => Avx512F.IsSupported;
 
@@ -130,7 +133,7 @@ namespace LuminPack.Burst
     }
 
     /// <summary>AVX-512F mappings. Burst 1.8 exposes no AVX-512F feature query or register type.</summary>
-    internal static class Avx512F
+    internal static partial class Avx512F
     {
         internal static bool IsSupported => false;
 

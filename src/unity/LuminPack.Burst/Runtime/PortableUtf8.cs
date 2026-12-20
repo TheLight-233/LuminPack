@@ -14,9 +14,7 @@ namespace LuminPack.Burst
             if (BitConverter.IsLittleEndian && Vector128.IsHardwareAccelerated && source.Length > 32 && destination.Length >= source.Length && source[0] < 128)
             {
                 fixed (byte* input = source) fixed (char* output = destination)
-                    if (Vector256.IsHardwareAccelerated
-                        ? CoreTextAlgorithms.TryWidenAscii(ref *input, source.Length, ref *(ushort*)output)
-                        : CoreSimd.WidenAscii(ref *input, ref *(ushort*)output, source.Length, true))
+                    if (CoreTextAlgorithms.TryWidenAscii(ref *input, source.Length, ref *(ushort*)output))
                     {
                         bytesRead = charsWritten = source.Length;
                         return OperationStatus.Done; }

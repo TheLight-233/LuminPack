@@ -9,13 +9,18 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 /// <summary>Projects Core text traversal into Burst while mapping unsupported platform primitives to Core's portable fallback.</summary>
 internal static partial class CoreTextProjection
 {
-    private static readonly CSharpParseOptions Modern = new(LanguageVersion.Preview, preprocessorSymbols: ["NET8_0_OR_GREATER", "NET6_0_OR_GREATER"]);
+    // Select current Core paths, including newer overloads behind framework guards.
+    // The standalone pointer adapters also use the absence of NET and NETSTANDARD.
+    internal static readonly CSharpParseOptions Modern = new(LanguageVersion.Preview, preprocessorSymbols:
+        ["NETCOREAPP", "NET5_0_OR_GREATER", "NET6_0_OR_GREATER", "NET7_0_OR_GREATER", "NET8_0_OR_GREATER",
+            "NET9_0_OR_GREATER", "NET10_0_OR_GREATER", "NET11_0_OR_GREATER"]);
     private static readonly CSharpParseOptions Portable = new(LanguageVersion.Preview);
 
     /// <summary>Writes or verifies deterministic Core text projections without building or editing Core.</summary>
     /// <param name="coreRoot">The authoritative Core source directory or a fixed copy.</param><param name="directory">The Burst generated-source directory.</param>
     /// <param name="verify">Whether files must already match.</param><returns>Whether every output matches.</returns>
-    internal static bool Generate(string coreRoot, string directory, bool verify)
+    /// <param name="audit">Independent Core signature and body checks.</param>
+    internal static bool Generate(string coreRoot, string directory, bool verify, ProjectionAudit audit)
     {
         string file = "Utility/Text/StringSerializer.cs";
         var modern = Read(coreRoot, file, Modern);
@@ -39,6 +44,7 @@ internal static partial class CoreTextProjection
             AppendMethod(output, method);
         output.AppendLine("    }");
         output.AppendLine("    internal static unsafe class CoreTextFallback\n    {");
+        AppendOrigin(output, coreRoot, file);
         // Project Core's bounded replacement/final-block loop; complete-capacity dispatch stays in the Core host.
         var fallback = portable.DescendantNodes().OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "SerializeAsUtf8Slow");
         var originalFixed = fallback.Body!.Statements.OfType<FixedStatementSyntax>().Single();
@@ -73,9 +79,7 @@ internal static partial class CoreTextProjection
         var capacityNames = new HashSet<string> { "ScanHintArm64", "NarrowHintCharsArm64", "MatchHintArm64", "ScanHintByte", "ScanHintChar", "RemoveEscapedQuotes", "ExactZero64", "ExactZero32", "PackByte64", "PackChar64", "PackByte32", "PackChar32", "CountHintBits", "HintTrailingZero", "FindHintByte", "FindHintChar" };
         foreach (var method in Read(coreRoot, "Core/Json/LuminPackJsonReader.Capacity.cs", Modern).DescendantNodes().OfType<MethodDeclarationSyntax>().Where(m => capacityNames.Contains(m.Identifier.ValueText)))
             AppendMethod(output, method);
-        // Burst has no mapped polynomial-multiply primitive; project Core's exact portable parity fallback.
-        AppendMethod(output, Read(coreRoot, "Core/Json/LuminPackJsonReader.Capacity.cs", Portable).DescendantNodes()
-            .OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "GetQuotePrefix"));
+        AppendVerbatim(output, coreRoot, "Core/Json/LuminPackJsonReader.Capacity.cs", "GetQuotePrefix");
         output.AppendLine("}");
         output.AppendLine("internal static unsafe class CoreJsonString\n{");
         AppendVerbatim(output, coreRoot, "Core/Json/LuminPackJsonStringScan.cs", "StopMask", "LiteralLength");
@@ -86,6 +90,14 @@ internal static partial class CoreTextProjection
         output.AppendLine("}");
         output.AppendLine("internal static unsafe class CoreEquality\n{");
         AppendVerbatim(output, coreRoot, "Utility/Memory/LuminPackMarshal.cs", "CompareBytes", "EqualBlocks", "EqualBlock");
+        output.AppendLine("}");
+        output.AppendLine("internal static unsafe class CoreCollections\n{");
+        AppendVerbatim(output, coreRoot, "Utility/Collections/LuminPackMarshal.DictionaryPairs.cs",
+            "CopyPairWord", "CopyVersionPairLanes", "CopyPackedDensePairLanes", "ExpandPairs");
+        AppendVerbatim(output, coreRoot, "Utility/Collections/LuminConcurrentBagSnapshot.cs",
+            "CanReverseBagVectors", "ReverseElements");
+        AppendVerbatim(output, coreRoot, "Utility/Memory/LuminPackMarshal.HashSet.cs",
+            "WriteDenseHashSetInt32", "ReadFourDenseHashSetInt32");
         output.AppendLine("}");
         if (!AppendSimd(output, coreRoot))
             return false;
@@ -99,6 +111,8 @@ internal static partial class CoreTextProjection
             Console.Error.WriteLine("A Core intrinsic has no reviewed Burst primitive mapping.");
             return false;
         }
+        if (!audit.Check(content))
+            return false;
         string path = Path.Combine(directory, "CoreTextAlgorithms.g.cs");
         if (verify)
         {
@@ -113,7 +127,7 @@ internal static partial class CoreTextProjection
         return true;
     }
 
-    private const string Header = "// <auto-generated/>\n// Projected from Core; change traversal in Core, not in this file.\n#if LUMINPACK_BURST\nusing System;\nusing System.Buffers;\nusing System.Runtime.CompilerServices;\nusing System.Runtime.InteropServices;\nusing LuminPackJsonStringScan = LuminPack.Burst.CoreJsonString;\nusing Unsafe = LuminPack.Burst.KernelMemory;\nusing BitOperations = LuminPack.Burst.KernelBits;\nusing Utf8 = LuminPack.Burst.PortableUtf8;\nusing Ascii = LuminPack.Burst.PortableAscii;\nnamespace LuminPack.Burst\n{\nusing Internal = global::LuminPack.Burst;\nusing LuminPackMarshal = global::LuminPack.Burst.KernelMemory;\n";
+    private const string Header = "// <auto-generated/>\n// Projected from Core; change traversal in Core, not in this file.\n#if LUMINPACK_BURST\nusing System;\nusing System.Buffers;\nusing System.Buffers.Binary;\nusing System.Runtime.CompilerServices;\nusing System.Runtime.InteropServices;\nusing LuminPackJsonStringScan = LuminPack.Burst.CoreJsonString;\nusing Unsafe = LuminPack.Burst.KernelMemory;\nusing BitOperations = LuminPack.Burst.KernelBits;\nusing Utf8 = LuminPack.Burst.PortableUtf8;\nusing Ascii = LuminPack.Burst.PortableAscii;\nnamespace LuminPack.Burst\n{\nusing Utf8Runs = global::LuminPack.Burst.CoreSimd;\nusing Internal = global::LuminPack.Burst;\nusing LuminPackMarshal = global::LuminPack.Burst.KernelMemory;\n";
 
     /// <summary>Projects compact-record kernels directly from Core without framing or allocation ownership.</summary>
     /// <param name="output">Generated declarations.</param><param name="root">Authoritative Core root.</param>
@@ -188,7 +202,9 @@ internal static partial class CoreTextProjection
         var syntax = Read(root, file, Modern);
         AppendOrigin(output, root, file);
         output.AppendLine("internal static unsafe class CoreChaCha20\n{");
-        output.AppendLine("private static bool UseSse2 => Sse2.IsSupported;\nprivate static bool UseAvx2 => Avx2.IsSupported;\nprivate static bool UseAvx512 => Avx512F.IsSupported;");
+        foreach (var field in syntax.DescendantNodes().OfType<FieldDeclarationSyntax>())
+            foreach (var variable in field.Declaration.Variables.Where(v => v.Identifier.ValueText is "UseSse2" or "UseAvx2" or "UseAvx512"))
+                output.AppendLine($"private static bool {variable.Identifier} => {variable.Initializer!.Value};");
         foreach (var method in syntax.DescendantNodes().OfType<MethodDeclarationSyntax>())
         {
             string name = method.Identifier.ValueText;
@@ -221,11 +237,21 @@ internal static partial class CoreTextProjection
             .Replace("_segments.Length", "segmentCount", StringComparison.Ordinal);
         output.AppendLine("/// <summary>Builds Core's shuffle plan over complete native offset descriptors.</summary><param name=\"source\">Source offsets.</param><param name=\"sourceStride\">Input stride.</param><param name=\"destination\">Destination offsets.</param><param name=\"destinationStride\">Output stride.</param><param name=\"allowVectors\">Original vector policy.</param>");
         output.AppendLine("internal void Initialize(ReadOnlySpan<int> source, int sourceStride, ReadOnlySpan<int> destination, int destinationStride, bool allowVectors) " + body);
-        output.AppendLine("/// <summary>Maps Core's already validated immutable plan without rebuilding masks.</summary><param name=\"plan\">Pinned complete descriptor.</param>\ninternal void Initialize(in global::LuminPack.Utility.LuminLayoutPlan plan) { _sourceStride = plan.SourceStride; _destinationStride = plan.DestinationStride; _mode = plan.Mode; _perBlock = plan.PerBlock; _reserve = plan.Reserve; _inputVectors = plan.InputVectors; _outputVectors = plan.OutputVectors; _mask0 = Vector128.Create(plan.Mask0Low, plan.Mask0High).AsByte(); _mask1 = Vector128.Create(plan.Mask1Low, plan.Mask1High).AsByte(); _mask2 = Vector128.Create(plan.Mask2Low, plan.Mask2High).AsByte(); _mask3 = Vector128.Create(plan.Mask3Low, plan.Mask3High).AsByte(); }");
-        output.AppendLine("/// <summary>Runs only Core's eligible complete-vector prefix.</summary><param name=\"source\">Input.</param><param name=\"destination\">Output.</param><param name=\"count\">Element count.</param><returns>The completed element count.</returns>\ninternal int Prefix(ref byte source, ref byte destination, int count) => _mode != 0 && count >= _reserve ? Blocks(ref source, ref destination, count) : 0;");
+        // The cached descriptor must copy the same assignments as the freshly computed plan.
+        var assignments = constructor.Body.Statements.OfType<ExpressionStatementSyntax>()
+            .Where(statement => statement.Expression is AssignmentExpressionSyntax
+                { Left: IdentifierNameSyntax { Identifier.ValueText: not ("_segments" or "_grouped" or "_sourceStride" or "_destinationStride") } });
+        output.AppendLine("/// <summary>Loads a precomputed layout descriptor.</summary><param name=\"plan\">Pinned Core plan.</param>");
+        output.AppendLine("internal void Initialize(in global::LuminPack.Utility.LuminLayoutPlan plan) {");
+        output.AppendLine("    if (!Simd128.CanShuffle) return;");
+        output.AppendLine("    _sourceStride = plan.SourceStride;");
+        output.AppendLine("    _destinationStride = plan.DestinationStride;");
+        foreach (var statement in assignments)
+            output.Append("    ").AppendLine(Rewrite(statement));
+        output.AppendLine("}");
         foreach (var method in type.Members.OfType<MethodDeclarationSyntax>().Where(m => m.Identifier.ValueText is "CountSegments" or "EndOfRun"))
             AppendMethod(output, method);
-        foreach (var method in type.Members.OfType<MethodDeclarationSyntax>().Where(m => m.Identifier.ValueText is "Shuffle" or "Blocks"))
+        foreach (var method in type.Members.OfType<MethodDeclarationSyntax>().Where(m => m.Identifier.ValueText is "Shuffle" or "Blocks" or "Prefix"))
             output.AppendLine(Rewrite(method).Replace("private ", "internal ", StringComparison.Ordinal));
         output.AppendLine("}");
         const string planFile = "Utility/Layout/LuminLayoutPlan.cs";
@@ -260,6 +286,9 @@ internal static partial class CoreTextProjection
         {
             var source = methods.Single(m => m.Identifier.ValueText == name);
             var active = (MethodDeclarationSyntax)new RemoveInactiveBranches().Visit(source)!;
+            // Core JIT hints are not part of the algorithm and reference internal Core attributes.
+            if (active.AttributeLists.ToString().Contains("LuminPackJit", StringComparison.Ordinal))
+                active = active.WithAttributeLists(default).WithLeadingTrivia(active.GetLeadingTrivia());
             var emitted = active.WithModifiers(SyntaxFactory.TokenList(SyntaxFactory.Token(SyntaxKind.InternalKeyword),
                 SyntaxFactory.Token(SyntaxKind.StaticKeyword))).NormalizeWhitespace().ToFullString();
             var parsed = (MethodDeclarationSyntax)SyntaxFactory.ParseMemberDeclaration(emitted)!;

@@ -287,8 +287,8 @@ internal sealed class LuminLayout
 #if NET8_0_OR_GREATER
         if (_grouped is { } grouped && count >= grouped.Reserve)
             done = grouped.ConvertPrefix(ref source, ref destination, count);
-        else if (_mode != 0 && count >= _reserve)
-            done = Blocks(ref source, ref destination, count);
+        else
+            done = Prefix(ref source, ref destination, count);
 #endif
         var segments = _segments;
         for (int element = done; element < count; element++)
@@ -311,6 +311,13 @@ internal sealed class LuminLayout
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector128<byte> Shuffle(Vector128<byte> source, Vector128<byte> indices)
         => Internal.Simd128.Shuffle(source, indices);
+
+    /// <summary>Runs the complete vector prefix after plan selection.</summary>
+    /// <param name="source">Input data.</param><param name="destination">Disjoint output.</param>
+    /// <param name="count">Available elements.</param><returns>The number of processed elements.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private int Prefix(ref byte source, ref byte destination, int count) =>
+        _mode != 0 && count >= _reserve ? Blocks(ref source, ref destination, count) : 0;
 
     /// <summary>Moves leading blocks of elements with composed shuffles while whole vectors fit in both buffers.</summary>
     /// <param name="input">The first source byte.</param>

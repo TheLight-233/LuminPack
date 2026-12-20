@@ -106,6 +106,8 @@ namespace LuminPack.Burst
         {
             if (X86.Sse2.IsSse2Supported)
             {
+                if (control == 0x1B)
+                    return new Vector128<uint> { Value = X86.Sse2.shuffle_epi32(a.Value, 0x1B) };
                 if (control == 0x39)
                     return new Vector128<uint> { Value = X86.Sse2.shuffle_epi32(a.Value, 0x39) };
                 if (control == 0x4E)
@@ -217,6 +219,8 @@ namespace LuminPack.Burst
         {
             if (X86.Avx2.IsAvx2Supported)
             {
+                if (control == 0x4E)
+                    return new Vector256<ulong> { Value = X86.Avx2.mm256_permute4x64_epi64(a.Value, 0x4E) };
                 if (control == 0xD8)
                     return new Vector256<ulong> { Value = X86.Avx2.mm256_permute4x64_epi64(a.Value, 0xD8) }; }
             v256 result = default;
@@ -292,6 +296,17 @@ namespace LuminPack.Burst
             }
         }
     }
+    internal static unsafe partial class Vector128
+    {
+        /// <summary>Shifts integer lanes logically.</summary><typeparam name="T">Lane type.</typeparam><param name="a">Input.</param><param name="count">Bit count.</param><returns>The shifted lanes.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static Vector128<T> ShiftRightLogical<T>(Vector128<T> a, byte count) where T : unmanaged => a >> count;
+    }
+    internal static unsafe partial class Vector256
+    {
+        /// <summary>Shifts integer lanes logically.</summary><typeparam name="T">Lane type.</typeparam><param name="a">Input.</param><param name="count">Bit count.</param><returns>The shifted lanes.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static Vector256<T> ShiftRightLogical<T>(Vector256<T> a, byte count) where T : unmanaged => a >> count;
+    }
 }
 #endif
-

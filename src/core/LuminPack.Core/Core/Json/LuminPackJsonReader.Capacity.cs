@@ -8,6 +8,7 @@ using LuminPack.Option;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using System.Runtime.Intrinsics.Arm;
+using ArmAes = System.Runtime.Intrinsics.Arm.Aes;
 
 #endif
 namespace LuminPack.Core
@@ -751,8 +752,8 @@ namespace LuminPack.Core
         private static ulong GetQuotePrefix(ulong quotes, int width)
         {
 #if NET8_0_OR_GREATER
-            if (AdvSimd.Arm64.IsSupported && System.Runtime.Intrinsics.Arm.Aes.IsSupported)
-                return System.Runtime.Intrinsics.Arm.Aes.PolynomialMultiplyWideningLower(
+            if (AdvSimd.Arm64.IsSupported && ArmAes.IsSupported)
+                return ArmAes.PolynomialMultiplyWideningLower(
                     Vector64.Create(quotes), Vector64.Create(ulong.MaxValue)).ToScalar();
             if (Pclmulqdq.X64.IsSupported)
             {

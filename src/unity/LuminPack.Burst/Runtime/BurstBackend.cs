@@ -91,6 +91,9 @@ namespace LuminPack.Burst
                     table.CopyBooleans = (delegate* unmanaged[Cdecl]<byte*, byte*, int, int>)(void*)boolean.Value;
                     any |= boolean.IsCreated;
                     any |= CompileSimdKernels(ref table);
+                    var collection = BurstCompiler.CompileFunctionPointer<CollectionFunction>(CollectionRoot);
+                    table.TransferCollection = (delegate* unmanaged[Cdecl]<byte*, byte*, int, int, int>)(void*)collection.Value;
+                    any |= collection.IsCreated;
                     if (!any)
                         return false;
                     _table = table;

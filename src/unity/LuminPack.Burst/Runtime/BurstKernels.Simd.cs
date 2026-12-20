@@ -95,7 +95,7 @@ namespace LuminPack.Burst
         [MonoPInvokeCallback(typeof(BurstBackend.XxHash3Function))]
         public static int XxHash3Accumulate(byte* source, uint length, byte* secret, ulong* lanes)
         {
-            if (length <= 240 || sizeof(void*) != 8 || !BitConverter.IsLittleEndian || !Vector128.IsHardwareAccelerated)
+            if (length <= 240)
                 return 0;
             CoreSimd.HashInternalLoop(new Span<ulong>(lanes, 8), ref *source, length, ref *secret);
             return 1;

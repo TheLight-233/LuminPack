@@ -643,9 +643,7 @@ public static partial class StringSerializer
                     // string is discarded when the validating decoder must report malformed input.
                     string widened = FastString.Allocate(length);
                     ref ushort output = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in widened.GetPinnableReference()));
-                    if (Vector256.IsHardwareAccelerated
-                        ? TryWidenAscii(ref source, length, ref output)
-                        : Utf8Runs.WidenAscii(ref source, ref output, length, validate: true))
+                    if (TryWidenAscii(ref source, length, ref output))
                         return widened;
                 }
 
@@ -1017,6 +1015,8 @@ public static partial class StringSerializer
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool TryWidenAscii(ref byte source, int length, ref ushort destination)
     {
+        if (!Vector256.IsHardwareAccelerated)
+            return Utf8Runs.WidenAscii(ref source, ref destination, length, validate: true);
         int index = 0;
         for (; index <= length - 64; index += 64)
         {

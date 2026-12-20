@@ -767,6 +767,9 @@ namespace LuminPack.Burst
     /// <summary>Loads the bounded four-word 32-bit primitive.</summary>
     internal static unsafe class Vector64
     {
+        /// <summary>Creates one complete 64-bit lane.</summary><param name="value">Bits.</param><returns>One lane.</returns>
+        internal static Vector64<ulong> Create(ulong value) => new Vector64<ulong> { Value = value };
+
         /// <summary>Loads eight bytes.</summary><typeparam name="T">Lane type.</typeparam><param name="source">Input.</param><returns>The loaded bits.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static Vector64<T> LoadUnsafe<T>(ref T source) where T : unmanaged => LoadUnsafe(ref source, 0);

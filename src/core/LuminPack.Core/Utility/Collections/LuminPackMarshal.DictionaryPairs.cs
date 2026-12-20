@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using LuminPack.Core;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 #if NET8_0_OR_GREATER
@@ -44,22 +45,53 @@ public static partial class LuminPackMarshal
             return count - 1;
         }
 
+        if (Unsafe.SizeOf<TValue>() != sizeof(ulong) || stride != 24 ||
+            Unsafe.ByteOffset(ref start, ref value) != (nint)16)
+            return 0;
+#if NETSTANDARD2_1
+        if (LuminPackBurst.TryTransferCollection(ref key, ref target, count, 2))
+            return count - 1;
+#endif
+        CopyVersionPairLanes(ref key, ref target, count);
+        return count - 1;
+    }
+
+    /// <summary>Removes the four-byte gap in each pair. The caller writes the final pair exactly.</summary>
+    /// <param name="key">First key in the validated 24-byte entries.</param>
+    /// <param name="target">Packed 12-byte records.</param><param name="count">Complete records, including the last.</param>
+    private static void CopyVersionPairLanes(ref byte key, ref byte target, int count)
+    {
 #if NET8_0_OR_GREATER
-        if (Ssse3.IsSupported && Unsafe.SizeOf<TValue>() == sizeof(ulong) && stride == 24 &&
-            Unsafe.ByteOffset(ref start, ref value) == (nint)16)
+        if (Internal.Simd128.CanShuffle)
         {
-            // Remove the gap between the key and value. The scalar last pair ends exactly at the payload limit.
             var mask = Vector128.Create((byte)0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 15, 0x80, 0x80, 0x80, 0x80);
             for (int i = 0; i < count - 1; i++)
             {
-                Ssse3.Shuffle(Vector128.LoadUnsafe(ref key), mask).StoreUnsafe(ref target);
-                target = ref Unsafe.Add(ref target, sizeof(int) + sizeof(ulong));
+                Internal.Simd128.Shuffle(Vector128.LoadUnsafe(ref key), mask).StoreUnsafe(ref target);
+                target = ref Unsafe.Add(ref target, 12);
                 key = ref Unsafe.Add(ref key, 24);
             }
-            return count - 1;
+            return;
         }
 #endif
-        return 0;
+        for (int i = 0; i < count - 1; i++)
+        {
+            Unsafe.WriteUnaligned(ref target, Unsafe.ReadUnaligned<uint>(ref key));
+            CopyPairWord(ref Unsafe.Add(ref key, 8), ref Unsafe.Add(ref target, 4));
+            target = ref Unsafe.Add(ref target, 12);
+            key = ref Unsafe.Add(ref key, 24);
+        }
+    }
+
+    /// <summary>Transfers a packed key and value as one word or a bounded block on narrow targets.</summary>
+    /// <param name="source">Eight input bytes.</param><param name="target">Eight output bytes.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void CopyPairWord(ref byte source, ref byte target)
+    {
+        if (IntPtr.Size == 8)
+            Unsafe.WriteUnaligned(ref target, Unsafe.ReadUnaligned<ulong>(ref source));
+        else
+            LuminPackMarshal.CopyBlockUnaligned(ref target, ref source, sizeof(ulong));
     }
 
     /// <summary>Expands packed raw pairs into the already allocated, unpublished entries of a fresh dictionary.</summary>
@@ -74,10 +106,8 @@ public static partial class LuminPackMarshal
     public static bool TryExpandDenseRawPairs<TKey, TValue>(scoped ReadOnlySpan<byte> payload, DictionaryView<TKey, TValue> view, int count)
         where TKey : unmanaged where TValue : unmanaged
     {
-#if NET8_0_OR_GREATER
         const int pairWidth = sizeof(ulong);
-        if (IntPtr.Size != 8 || !(Sse2.IsSupported || AdvSimd.Arm64.IsSupported) ||
-            Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>() != pairWidth ||
+        if (Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>() != pairWidth ||
             Unsafe.SizeOf<DictionaryView<TKey, TValue>.Entry>() != 2 * pairWidth ||
             count < 32 || count > 1024 || payload.Length < count * pairWidth ||
             !AdjacentPair<TKey, TValue>.Value || !AdjacentPair<TKey, TValue>.UpperHalf)
@@ -91,14 +121,15 @@ public static partial class LuminPackMarshal
             return false;
         ref ulong pairs = ref Unsafe.As<byte, ulong>(ref MemoryMarshal.GetReference(payload));
         ref ulong target = ref Unsafe.As<byte, ulong>(ref MemoryMarshal.GetReference(destination));
+#if NETSTANDARD2_1
+        if (LuminPackBurst.TryTransferCollection(ref MemoryMarshal.GetReference(payload),
+            ref MemoryMarshal.GetReference(destination), count, 1))
+            return true;
+#endif
         ExpandPairs(ref pairs, ref target, count);
         return true;
-#else
-        return false;
-#endif
     }
 
-#if NET8_0_OR_GREATER
     /// <summary>Copies a proven dense layout with the packed pair in the upper eight bytes of each 16-byte entry.</summary>
     /// <param name="entries">The first metadata lane, followed by the live entry array.</param>
     /// <param name="target">The first packed output pair.</param>
@@ -107,6 +138,7 @@ public static partial class LuminPackMarshal
     private static void CopyPackedDensePairLanes(ref ulong entries, ref ulong target, int count)
     {
         int i = 0;
+#if NET8_0_OR_GREATER
         if (Avx512F.IsSupported)
         {
             var indices = Vector512.Create(1UL, 3UL, 5UL, 7UL, 9UL, 11UL, 13UL, 15UL);
@@ -132,20 +164,24 @@ public static partial class LuminPackMarshal
                 Vector256.StoreUnsafe(pairs, ref target, (nuint)i);
             }
         }
-        for (; i <= count - 2; i += 2)
+        if (Sse2.IsSupported || AdvSimd.Arm64.IsSupported)
         {
-            nuint offset = (nuint)i * 2;
-            var first = Vector128.LoadUnsafe(ref entries, offset);
-            var second = Vector128.LoadUnsafe(ref entries, offset + 2);
-            var pairs = Sse2.IsSupported
-                ? Sse2.UnpackHigh(first, second)
-                : AdvSimd.Arm64.ZipHigh(first, second);
-            Vector128.StoreUnsafe(pairs, ref target, (nuint)i);
+            for (; i <= count - 2; i += 2)
+            {
+                nuint offset = (nuint)i * 2;
+                var first = Vector128.LoadUnsafe(ref entries, offset);
+                var second = Vector128.LoadUnsafe(ref entries, offset + 2);
+                var pairs = Sse2.IsSupported
+                    ? Sse2.UnpackHigh(first, second)
+                    : AdvSimd.Arm64.ZipHigh(first, second);
+                Vector128.StoreUnsafe(pairs, ref target, (nuint)i);
+            }
         }
-        if (i < count)
+#endif
+        for (; i < count; i++)
         {
-            ulong pair = Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<ulong, byte>(ref Unsafe.Add(ref entries, (nint)i * 2 + 1)));
-            Unsafe.WriteUnaligned(ref Unsafe.As<ulong, byte>(ref Unsafe.Add(ref target, i)), pair);
+            ref byte pair = ref Unsafe.As<ulong, byte>(ref Unsafe.Add(ref entries, (nint)i * 2 + 1));
+            CopyPairWord(ref pair, ref Unsafe.As<ulong, byte>(ref Unsafe.Add(ref target, i)));
         }
     }
 
@@ -157,6 +193,7 @@ public static partial class LuminPackMarshal
     private static void ExpandPairs(ref ulong source, ref ulong destination, int count)
     {
         int index = 0;
+#if NET8_0_OR_GREATER
         if (Avx512F.IsSupported)
         {
             var zero = Vector512<ulong>.Zero;
@@ -183,22 +220,27 @@ public static partial class LuminPackMarshal
                 Avx2.Permute2x128(low, high, 0x31).StoreUnsafe(ref destination, offset * 2 + 4);
             }
         }
-        var empty = Vector128<ulong>.Zero;
-        for (; index <= count - 2; index += 2)
+        if (Sse2.IsSupported || AdvSimd.Arm64.IsSupported)
         {
-            nuint offset = (nuint)index;
-            var pairs = Vector128.LoadUnsafe(ref source, offset);
-            var low = Sse2.IsSupported ? Sse2.UnpackLow(empty, pairs) : AdvSimd.Arm64.ZipLow(empty, pairs);
-            var high = Sse2.IsSupported ? Sse2.UnpackHigh(empty, pairs) : AdvSimd.Arm64.ZipHigh(empty, pairs);
-            low.StoreUnsafe(ref destination, offset * 2);
-            high.StoreUnsafe(ref destination, offset * 2 + 2);
+            var empty = Vector128<ulong>.Zero;
+            for (; index <= count - 2; index += 2)
+            {
+                nuint offset = (nuint)index;
+                var pairs = Vector128.LoadUnsafe(ref source, offset);
+                var low = Sse2.IsSupported ? Sse2.UnpackLow(empty, pairs) : AdvSimd.Arm64.ZipLow(empty, pairs);
+                var high = Sse2.IsSupported ? Sse2.UnpackHigh(empty, pairs) : AdvSimd.Arm64.ZipHigh(empty, pairs);
+                low.StoreUnsafe(ref destination, offset * 2);
+                high.StoreUnsafe(ref destination, offset * 2 + 2);
+            }
         }
-        if (index < count)
+#endif
+        for (; index < count; index++)
         {
-            ref byte target = ref Unsafe.As<ulong, byte>(ref Unsafe.Add(ref destination, 2 * index + 1));
-            ref byte pair = ref Unsafe.As<ulong, byte>(ref Unsafe.Add(ref source, index));
-            Unsafe.WriteUnaligned(ref target, Unsafe.ReadUnaligned<ulong>(ref pair));
+            ref byte target = ref Unsafe.As<ulong, byte>(ref Unsafe.Add(ref destination, (nint)index * 2));
+            // Keep the metadata identical to the vector expansion, including the final odd entry.
+            Unsafe.WriteUnaligned(ref target, 0u);
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref target, 4), 0u);
+            CopyPairWord(ref Unsafe.As<ulong, byte>(ref Unsafe.Add(ref source, index)), ref Unsafe.Add(ref target, 8));
         }
     }
-#endif
 }

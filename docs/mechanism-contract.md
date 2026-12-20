@@ -297,6 +297,7 @@ The history of individual approvals lives in Git. When this document, the code a
 - **Burst text and storage.** ABI version seven supports groups of four Unicode escapes, dashed GUIDs, read-only Boolean checks, integer magnitudes and long-input XXH3 accumulation. Core keeps bounds, cursor movement, error handling and the final hash merge. Legacy tables, overlapping escape buffers and unavailable instructions retain portable execution. Mixed UTF-8 decoding uses temporary vector stores only inside unpublished strings and checks the exact length before returning.
 
 - **Burst DOM and equality.** ABI version eight adds UTF-8 document scanning and UTF-16 literal comparison over pinned windows of at least 128 bytes. The reader retains UTF-8 validation, escape decoding and cursor updates. Byte comparisons of equal-length windows of at least 256 bytes may use the existing ordinary equality slot. Authentication tags keep their separate comparison.
+- **Burst collection transfers.** ABI version nine exposes only validated, disjoint, reference-free storage. Core retains layout proofs, range checks, snapshot locks, version checks, bucket construction and publication. Older tables, absent slots and declined calls use Core.
 
 ## 3. Safety rules
 

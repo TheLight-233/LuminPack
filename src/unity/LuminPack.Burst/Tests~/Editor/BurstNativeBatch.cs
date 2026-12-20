@@ -16,6 +16,8 @@ public static unsafe class BurstNativeBatch
         {
             if (!BurstBackend.TryRegister())
                 LuminPack.Code.LuminPackExceptionHelper.ThrowInvalidOperationException("Native Burst registration was unavailable.");
+            LuminPack.Burst.Tests.CollectionKernelContract.Verify(
+                BurstCompiler.CompileFunctionPointer<BurstBackend.CollectionFunction>(BurstKernels.TransferCollection).Invoke);
             LuminPack.Burst.Tests.DocumentKernelContract.Verify(
                 BurstCompiler.CompileFunctionPointer<BurstBackend.Document8Function>(BurstKernels.JsonDocumentUtf8).Invoke,
                 BurstCompiler.CompileFunctionPointer<BurstBackend.Match16Function>(BurstKernels.JsonMatchUtf16).Invoke);

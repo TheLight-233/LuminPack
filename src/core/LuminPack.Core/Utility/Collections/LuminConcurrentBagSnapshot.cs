@@ -315,14 +315,12 @@ public static partial class LuminPackCollectionAccess
     {
         ref T from = ref MemoryMarshal.GetReference(source);
         ref T to = ref MemoryMarshal.GetReference(target);
-#if NET8_0_OR_GREATER
-        if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && CanReverseBagVectors<T>() &&
+        if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && Unsafe.SizeOf<T>() is 1 or 2 or 4 or 8 or 16 &&
             source.Length >= ConcurrentBagSegmentCopyMinimumCount)
         {
             WriteBagSegmentReverse(source, ref Unsafe.As<T, byte>(ref to));
             return;
         }
-#endif
         for (int remaining = source.Length; remaining > 0; remaining--)
         {
             to = Unsafe.Add(ref from, (nint)(uint)(remaining - 1));
@@ -332,14 +330,14 @@ public static partial class LuminPackCollectionAccess
 
 #if NET8_0_OR_GREATER
     /// <summary>Checks the storage width and the minimum instruction set for at least one group.</summary>
-    /// <typeparam name="T">The reference-free element type.</typeparam>
+    /// <param name="width">The element width.</param>
     /// <returns>Whether this target can reverse groups of complete elements.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool CanReverseBagVectors<T>() =>
-        IntPtr.Size == 8 && Vector128.IsHardwareAccelerated && Unsafe.SizeOf<T>() switch
+    private static bool CanReverseBagVectors(int width) =>
+        Vector128.IsHardwareAccelerated && width switch
         {
-            1 or 2 => Ssse3.IsSupported || AdvSimd.Arm64.IsSupported,
-            4 or 8 => Sse2.IsSupported || AdvSimd.Arm64.IsSupported,
+            1 or 2 => Internal.Simd128.CanShuffle,
+            4 or 8 => Sse2.IsSupported || Internal.Simd128.CanShuffle,
             16 => Vector256.IsHardwareAccelerated && Avx2.IsSupported,
             _ => false
         };
@@ -354,11 +352,22 @@ public static partial class LuminPackCollectionAccess
     {
         int width = Unsafe.SizeOf<T>();
         int remaining = source.Length;
-        ref T from = ref MemoryMarshal.GetReference(source);
+        ref byte start = ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(source));
+#if NETSTANDARD2_1
+        if (width is 1 or 2 or 4 or 8 or 16 && LuminPackBurst.TryTransferCollection(ref start, ref target, remaining, -width))
+            return;
+#endif
+        ReverseElements(ref start, ref target, remaining, width);
+    }
+
+    /// <summary>Reverses complete vector groups, then native words, then individual elements.</summary>
+    /// <param name="start">First active element.</param><param name="target">Disjoint output of equal size.</param>
+    /// <param name="remaining">Element count.</param><param name="width">Bytes per element.</param>
+    private static void ReverseElements(ref byte start, ref byte target, int remaining, int width)
+    {
 #if NET8_0_OR_GREATER
-        if (CanReverseBagVectors<T>())
+        if (CanReverseBagVectors(width))
         {
-            ref byte start = ref Unsafe.As<T, byte>(ref from);
             nuint bytes = (nuint)(uint)remaining * (uint)width;
             // Byte shuffles operate within each 128-bit lane. Reverse the lane order as well.
             Vector128<byte> narrow = width == 1
@@ -373,9 +382,9 @@ public static partial class LuminPackCollectionAccess
                     var block = Vector512.LoadUnsafe(ref start, bytes);
                     var reversed = width switch
                     {
-                        4 => Vector512.Shuffle(block.AsInt32(), Vector512.Create(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0)).AsByte(),
-                        8 => Vector512.Shuffle(block.AsInt64(), Vector512.Create(7L, 6, 5, 4, 3, 2, 1, 0)).AsByte(),
-                        _ => Vector512.Shuffle(block.AsInt64(), Vector512.Create(6L, 7, 4, 5, 2, 3, 0, 1)).AsByte()
+                        4 => Vector512.Shuffle(block.AsUInt32(), Vector512.Create(15U, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0)).AsByte(),
+                        8 => Vector512.Shuffle(block.AsUInt64(), Vector512.Create(7UL, 6, 5, 4, 3, 2, 1, 0)).AsByte(),
+                        _ => Vector512.Shuffle(block.AsUInt64(), Vector512.Create(6UL, 7, 4, 5, 2, 3, 0, 1)).AsByte()
                     };
                     if (width < 4)
                         reversed = Avx512BW.Shuffle(reversed, Vector512.Create(half, half));
@@ -391,9 +400,9 @@ public static partial class LuminPackCollectionAccess
                     var block = Vector256.LoadUnsafe(ref start, bytes);
                     var reversed = width switch
                     {
-                        4 => Vector256.Shuffle(block.AsInt32(), Vector256.Create(7, 6, 5, 4, 3, 2, 1, 0)).AsByte(),
-                        8 => Vector256.Shuffle(block.AsInt64(), Vector256.Create(3L, 2, 1, 0)).AsByte(),
-                        _ => Avx2.Permute4x64(block.AsInt64(), 0x4E).AsByte()
+                        4 => Vector256.Shuffle(block.AsUInt32(), Vector256.Create(7U, 6, 5, 4, 3, 2, 1, 0)).AsByte(),
+                        8 => Vector256.Shuffle(block.AsUInt64(), Vector256.Create(3UL, 2, 1, 0)).AsByte(),
+                        _ => Avx2.Permute4x64(block.AsUInt64(), 0x4E).AsByte()
                     };
                     if (width < 4)
                         reversed = Avx2.Shuffle(reversed, Vector256.Create(narrow, narrow));
@@ -409,9 +418,11 @@ public static partial class LuminPackCollectionAccess
                     var block = Vector128.LoadUnsafe(ref start, bytes);
                     var reversed = width switch
                     {
-                        4 => Vector128.Shuffle(block.AsInt32(), Vector128.Create(3, 2, 1, 0)).AsByte(),
-                        8 => Vector128.Shuffle(block.AsInt64(), Vector128.Create(1L, 0)).AsByte(),
-                        _ => Vector128.Shuffle(block, narrow)
+                        4 when Sse2.IsSupported => Sse2.Shuffle(block.AsUInt32(), 0x1B).AsByte(),
+                        8 when Sse2.IsSupported => Sse2.Shuffle(block.AsUInt32(), 0x4E).AsByte(),
+                        4 => Internal.Simd128.Shuffle(block, Vector128.Create((byte)12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3)),
+                        8 => Internal.Simd128.Shuffle(block, Vector128.Create((byte)8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7)),
+                        _ => Internal.Simd128.Shuffle(block, narrow)
                     };
                     reversed.StoreUnsafe(ref target);
                     target = ref Unsafe.Add(ref target, 16);
@@ -420,10 +431,33 @@ public static partial class LuminPackCollectionAccess
             remaining = (int)(bytes / (uint)width);
         }
 #endif
+        if (width == 1 || width == 2 || (width == 4 && IntPtr.Size == 8))
+        {
+            int lanes = IntPtr.Size / width;
+            while (remaining >= lanes)
+            {
+                remaining -= lanes;
+                nuint word = Unsafe.ReadUnaligned<nuint>(ref Unsafe.Add(ref start, (nint)remaining * width));
+                if (width == 1)
+                {
+                    nuint even = ~(nuint)0 / 257;
+                    word = ((word & even) << 8) | ((word >> 8) & even);
+                }
+                if (width <= 2)
+                {
+                    nuint even = ~(nuint)0 / 65537;
+                    word = ((word & even) << 16) | ((word >> 16) & even);
+                }
+                if (IntPtr.Size == 8)
+                    word = (word << 32) | (word >> 32);
+                Unsafe.WriteUnaligned(ref target, word);
+                target = ref Unsafe.Add(ref target, IntPtr.Size);
+            }
+        }
         for (; remaining > 0; remaining--)
         {
-            ref T item = ref Unsafe.Add(ref from, (nint)(uint)(remaining - 1));
-            LuminPackMarshal.CopyBlockUnaligned(ref target, ref Unsafe.As<T, byte>(ref item), (uint)width);
+            ref byte item = ref Unsafe.Add(ref start, (nint)(remaining - 1) * width);
+            LuminPackMarshal.CopyBlockUnaligned(ref target, ref item, (uint)width);
             target = ref Unsafe.Add(ref target, (nint)(uint)width);
         }
     }
