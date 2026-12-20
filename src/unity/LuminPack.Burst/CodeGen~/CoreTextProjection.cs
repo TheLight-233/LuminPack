@@ -89,7 +89,8 @@ internal static partial class CoreTextProjection
         AppendMethod(output, Read(coreRoot, "Core/Json/LuminPackJsonStringScan.cs", Modern).DescendantNodes()
             .OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "LiteralLength"));
         output.AppendLine("}");
-        AppendSimd(output, coreRoot);
+        if (!AppendSimd(output, coreRoot))
+            return false;
         AppendCrypto(output, coreRoot);
         AppendLayout(output, coreRoot);
         AppendLatin1Records(output, coreRoot);
@@ -149,6 +150,23 @@ internal static partial class CoreTextProjection
     {
         var builder = syntax.DescendantNodes().OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "CreateShuffleMasks");
         string source = "using System; using System.Runtime.Intrinsics; public static class MaskFactory { " + builder.ToFullString() + " public static byte[] Flatten() { var vectors = CreateShuffleMasks(); var bytes = new byte[vectors.Length * 16]; for (int i=0; i<vectors.Length; i++) vectors[i].CopyTo(bytes.AsSpan(i*16,16)); return bytes; } }";
+        if (!EvaluateMasks(source, out byte[] bytes))
+            return false;
+        output.AppendLine("private static readonly ulong[] ShuffleMaskWords = new ulong[] {");
+        for (int offset = 0; offset < bytes.Length; offset += 8)
+            output.Append("0x").Append(BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(offset, 8)).ToString("X16")).Append("UL,");
+        output.AppendLine("};");
+        output.AppendLine("/// <summary>Loads a constant mask evaluated from Core's original table builder.</summary><param name=\"index\">Eight-character classification.</param><returns>The exact original sixteen mask bytes.</returns>\nprivate static global::Unity.Burst.Intrinsics.v128 ReadShuffleMask(uint index) => new global::Unity.Burst.Intrinsics.v128(ShuffleMaskWords[index * 2], ShuffleMaskWords[index * 2 + 1]);");
+        return true;
+    }
+
+    /// <summary>Compiles the original Core table factories in a collectible context.</summary>
+    /// <param name="source">A standalone factory exposing Flatten.</param>
+    /// <param name="bytes">Flattened masks in table order.</param>
+    /// <returns>Whether compilation succeeded.</returns>
+    private static bool EvaluateMasks(string source, out byte[] bytes)
+    {
+        bytes = [];
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator).Select(p => MetadataReference.CreateFromFile(p));
         var compilation = CSharpCompilation.Create("CoreMaskProjection", [CSharpSyntaxTree.ParseText(source, Modern)], references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
         using var stream = new MemoryStream();
@@ -159,18 +177,12 @@ internal static partial class CoreTextProjection
             return false; }
         stream.Position = 0;
         var context = new AssemblyLoadContext("Core mask projection", isCollectible: true);
-        byte[] bytes;
         try
         {
             bytes = (byte[])context.LoadFromStream(stream).GetType("MaskFactory")!.GetMethod("Flatten")!.Invoke(null, null)!; }
         finally
         {
             context.Unload(); }
-        output.AppendLine("private static readonly ulong[] ShuffleMaskWords = new ulong[] {");
-        for (int offset = 0; offset < bytes.Length; offset += 8)
-            output.Append("0x").Append(BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(offset, 8)).ToString("X16")).Append("UL,");
-        output.AppendLine("};");
-        output.AppendLine("/// <summary>Loads a constant mask evaluated from Core's original table builder.</summary><param name=\"index\">Eight-character classification.</param><returns>The exact original sixteen mask bytes.</returns>\nprivate static global::Unity.Burst.Intrinsics.v128 ReadShuffleMask(uint index) => new global::Unity.Burst.Intrinsics.v128(ShuffleMaskWords[index * 2], ShuffleMaskWords[index * 2 + 1]);");
         return true;
     }
 

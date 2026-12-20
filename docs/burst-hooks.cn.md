@@ -17,7 +17,7 @@
 | `Copy` | `byte* destination, byte* source, uint bytes -> int`。ABI 版本 2 完成时返回 1，或者不写任何内容返回 0，交回 Core 原有的 `Unsafe.CopyBlockUnaligned` 回退。Core 只在 64 位上派发 16..32 字节；32 位固定存储和更大的范围保留原生块复制。`LuminKernelPolicy` 将共享短复制路径限制在 32 字节以内。 |
 | `Equal` | `byte* left, byte* right, uint bytes -> int`。普通的完整字节相等比较；绝不用于认证标签。 |
 | `Utf8Encode` | `char* source, int characters, byte* destination, int capacity, int* consumed, int* written, uint flags -> int`。标志 1 允许替换非法输入；标志 2 表示最后一块输入。计数分别为输入字符数/输出字节数。 |
-| `Utf8Decode` | `byte* source, int bytes, char* destination, int capacity, int* consumed, int* written, uint flags -> int`。标志相同；计数分别为输入字节数/输出字符数。 |
+| `Utf8Decode` | `byte* source, int bytes, char* destination, int capacity, int* consumed, int* written, uint flags -> int`。标志相同；计数分别为输入字节数/输出字符数。从 ABI 7 开始，标志位 2（值 4）允许后端在未发布的字符串内暂存向量。只有严格模式的最终块可以使用它。Core 校验完整输入和精确输出长度后才发布结果。普通目标缓冲区不设置此位。 |
 | `Utf8Equal` | `byte* source, int bytes, char* candidate, int characters -> int`。只有合法的规范 UTF-8 恰好解码为 candidate 时为真。拒绝超长编码、代理标量、不完整序列和超范围标量。 |
 | `AsciiEncode` | `char* source, int characters, byte* destination, uint flags -> int`。容量至少为 `characters`。写入前校验全部输入。拒绝非 ASCII；标志 1 还拒绝 0x20 以下的控制字符、引号和反斜杠。返回假时不写任何内容。不添加引号或终止符。 |
 | `Layout` | `byte* source, byte* destination, int count, int sourceStride, int destinationStride, int* sourceOffsets, int* destinationOffsets, int semanticBytes -> int`。偏移对按声明顺序描述语义字节。返回 `[0,count]` 内的完整元素前缀；之后的元素保持不动。后面重叠的字段优先。不访问完整源/目标元素之外的任何字节。 |

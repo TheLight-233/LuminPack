@@ -20,6 +20,9 @@ public static unsafe class BurstNativeBatch
                 BurstCompiler.CompileFunctionPointer<BurstBackend.JsonLiteral8Function>(BurstKernels.JsonLiteralUtf8).Invoke,
                 BurstCompiler.CompileFunctionPointer<BurstBackend.JsonLiteral16Function>(BurstKernels.JsonLiteralUtf16).Invoke);
             LuminPack.Burst.Tests.SimdKernelContract.VerifyHash();
+            LuminPack.Burst.Tests.SimdKernelContract.VerifyMixed(
+                BurstCompiler.CompileFunctionPointer<BurstBackend.Utf8EncodeFunction>(BurstKernels.Utf8Encode).Invoke,
+                BurstCompiler.CompileFunctionPointer<BurstBackend.Utf8DecodeFunction>(BurstKernels.Utf8Decode).Invoke);
             LuminPack.Burst.Tests.SimdKernelContract.VerifyJson(
                 BurstCompiler.CompileFunctionPointer<BurstBackend.JsonUnicodeFunction>(BurstKernels.JsonUnicode).Invoke,
                 BurstCompiler.CompileFunctionPointer<BurstBackend.JsonGuidFunction>(BurstKernels.JsonGuid).Invoke,

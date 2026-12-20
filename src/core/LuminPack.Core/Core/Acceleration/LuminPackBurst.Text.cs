@@ -45,9 +45,10 @@ public static unsafe partial class LuminPackBurst
     /// <param name="consumed">Receives consumed bytes.</param>
     /// <param name="written">Receives written characters.</param>
     /// <param name="status">Receives the complete operation status.</param>
+    /// <param name="privateOutput">True for an unpublished string that requires exact final length validation.</param>
     /// <returns>Whether the backend supplied the complete result.</returns>
     internal static bool TryDecodeUtf8(ReadOnlySpan<byte> source, Span<char> destination, bool replaceInvalid, bool finalBlock,
-        out int consumed, out int written, out OperationStatus status)
+        out int consumed, out int written, out OperationStatus status, bool privateOutput = false)
     {
         consumed = written = 0;
         status = OperationStatus.Done;
@@ -55,6 +56,8 @@ public static unsafe partial class LuminPackBurst
         if (registration is null || registration.Table.Utf8Decode == null)
             return false;
         uint flags = (replaceInvalid ? 1u : 0u) | (finalBlock ? 2u : 0u);
+        if (privateOutput && finalBlock && !replaceInvalid && registration.Table.Version >= 7)
+            flags |= 4;
         int read = 0, produced = 0, result;
         fixed (byte* input = source)
         fixed (char* output = destination)

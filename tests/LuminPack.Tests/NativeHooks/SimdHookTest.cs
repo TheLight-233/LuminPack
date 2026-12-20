@@ -82,6 +82,40 @@ public sealed unsafe class SimdHookTest : IDisposable
         Assert.Equal(active, _hash);
     }
 
+    private static uint _decodeFlags;
+
+    /// <summary>Only new tables can see the private-output bit, and only for fresh string storage.</summary>
+    /// <param name="version">Table version.</param>
+    [Theory]
+    [InlineData(6u)]
+    [InlineData(7u)]
+    public void PrivateDecodeIsRestrictedToExactStrings(uint version)
+    {
+        LuminPackBurst.Register(new LuminPackBurst.KernelTable { Version = version, Utf8Decode = &DeclineDecode });
+        string value = new string('x', 50) + "\u4e2d\ud83d\ude04";
+        byte[] input = Encoding.UTF8.GetBytes(value);
+        _decodeFlags = 0;
+        Assert.Equal(value, LuminPack.Utility.StringSerializer.DeserializeUtf8(ref input[0], input.Length, value.Length));
+        Assert.Equal(version == 7 ? 6u : 2u, _decodeFlags);
+        _decodeFlags = 0;
+        char[] output = new char[value.Length];
+        Assert.False(LuminPackBurst.TryDecodeUtf8(input, output, false, true, out _, out _, out _));
+        Assert.Equal(2u, _decodeFlags);
+    }
+
+    /// <summary>Reports the exact flags and declines before touching the destination.</summary>
+    /// <param name="input">Input.</param><param name="length">Bytes.</param>
+    /// <param name="output">Destination.</param><param name="capacity">Characters.</param>
+    /// <param name="read">Bytes read.</param><param name="written">Characters written.</param>
+    /// <param name="flags">Requested policy bits.</param><returns>Minus one.</returns>
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int DeclineDecode(byte* input, int length, char* output, int capacity, int* read, int* written, uint flags)
+    {
+        _decodeFlags = flags;
+        *read = *written = 0;
+        return -1;
+    }
+
     /// <summary>Returns an impossible count without modifying the output.</summary>
     /// <param name="source">Input.</param><param name="length">Units.</param><param name="output">Scratch.</param>
     /// <param name="capacity">Available units.</param><param name="step">Unit width.</param><param name="written">Result count.</param>

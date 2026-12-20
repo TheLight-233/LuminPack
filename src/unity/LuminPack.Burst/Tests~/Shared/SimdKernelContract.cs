@@ -105,6 +105,44 @@ namespace LuminPack.Burst.Tests
             }
         }
 
+        /// <summary>Compares exact private record decoding and full-window encoding to the platform codec.</summary>
+        /// <param name="encode">Bounded UTF-8 encoder.</param><param name="decode">Bounded UTF-8 decoder.</param>
+        public static void VerifyMixed(BurstBackend.Utf8EncodeFunction encode, BurstBackend.Utf8DecodeFunction decode)
+        {
+            // Shift each scalar across every pair of 16-byte blocks, including split surrogate pairs.
+            string[] patterns = { "ab\u0080\u07ff", "a\u00e9\u4e2d\ud83d\ude04", "\udbff\udfff\ud800\udc00z", "q\u0800\ue000" };
+            foreach (string pattern in patterns)
+            for (int offset = 0; offset < 32; offset++)
+            {
+                string text = new string('x', offset);
+                for (int i = 0; i < 16; i++)
+                    text += pattern;
+                byte[] input = Encoding.UTF8.GetBytes(text);
+                byte[] actual = new byte[3 * text.Length + 2];
+                actual.AsSpan().Fill(0xa5);
+                char[] chars = new char[text.Length + 2];
+                chars.AsSpan().Fill('\ua5a5');
+                fixed (char* source = text, output = chars)
+                fixed (byte* bytes = input, encoded = actual)
+                {
+                    int consumed = 0, written = 0;
+                    Check(encode((ushort*)source, text.Length, encoded + 1, actual.Length - 2, &consumed, &written, 2) == 0);
+                    Check(consumed == text.Length && written == input.Length && actual.AsSpan(1, written).SequenceEqual(input));
+                    Check(actual[0] == 0xa5 && actual[written + 1] == 0xa5);
+                    Check(decode(bytes, input.Length, (ushort*)(output + 1), text.Length, &consumed, &written, 6) == 0);
+                    Check(consumed == input.Length && written == text.Length && chars.AsSpan(1, written).SequenceEqual(text.AsSpan()));
+                    for (int i = 0; i < input.Length; i++)
+                    {
+                        byte original = input[i];
+                        input[i] = 0xff;
+                        Check(decode(bytes, input.Length, (ushort*)(output + 1), text.Length, &consumed, &written, 6) == 3);
+                        input[i] = original;
+                        Check(chars[0] == '\ua5a5' && chars[chars.Length - 1] == '\ua5a5');
+                    }
+                }
+            }
+        }
+
         /// <summary>Checks the current backend across stripe and block boundaries using independent seed-zero vectors.</summary>
         public static void VerifyHash()
         {

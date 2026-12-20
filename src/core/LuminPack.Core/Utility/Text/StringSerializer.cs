@@ -580,7 +580,7 @@ public static partial class StringSerializer
             string native = new string('\0', utf16Length);
             if (LuminPackBurst.TryDecodeUtf8(MemoryMarshal.CreateReadOnlySpan(ref source, length),
                 MemoryMarshal.CreateSpan(ref MemoryMarshal.GetReference(native.AsSpan()), utf16Length), false, true,
-                out int consumed, out int written, out OperationStatus status))
+                out int consumed, out int written, out OperationStatus status, privateOutput: true))
             {
                 if (status != OperationStatus.Done || consumed != length || written != utf16Length)
                     LuminPackExceptionHelper.ThrowFailedEncoding(OperationStatus.InvalidData);

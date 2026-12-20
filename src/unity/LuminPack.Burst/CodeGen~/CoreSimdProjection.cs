@@ -9,12 +9,18 @@ internal static partial class CoreTextProjection
     /// <summary>Emits the shared text and storage loops with Burst-compatible types.</summary>
     /// <param name="output">The generated file.</param>
     /// <param name="root">The authoritative Core source directory.</param>
-    private static void AppendSimd(StringBuilder output, string root)
+    /// <returns>Whether the original shuffle tables compiled.</returns>
+    private static bool AppendSimd(StringBuilder output, string root)
     {
         output.AppendLine("internal static unsafe class CoreSimd\n{");
         Project("Internal/Utf8Runs.cs", "WidenAscii", "DecodeTriples", "EncodeTriples", "DecodeSupplementary",
             "PackSupplementary", "MatchSupplementaryPrefix", "EncodeSupplementary");
-        Project("Internal/Utf8Runs.Pairs.cs", "EncodePairs", "DecodePairs");
+        if (!AppendUtf8Masks(output, root))
+            return false;
+        Project("Internal/Utf8Runs.Pairs.cs", "EncodePairs", "DecodePairs", "WritePairGroupArm64",
+            "EncodeShortWidthsArm64", "DecodeShortWidthsArm64");
+        Project("Internal/Utf8Runs.Mixed.cs", "TryPackArm64", "StoreGroup", "EncodeMixedArm64", "LaneMask",
+            "DecodeMixedBlockArm64", "DecodeMixedArm64");
         Project("Core/Json/LuminPackJsonReader.UnicodeRun.cs", "TryReadFourEscapes", "DecodeUnicodeRun");
         Project("Core/Json/LuminPackJsonReader.Utf8Escapes.cs", "ShuffleEscapes");
         Project("Core/Json/LuminPackJsonReader.Strings.cs", "WriteUtf8Scalar");
@@ -32,6 +38,7 @@ internal static partial class CoreTextProjection
             "Accumulate256", "Accumulate128", "MultiplyWideningLower", "ScrambleAccumulator256", "ScrambleAccumulator128",
             "Multiply32To64", "XorShift");
         output.AppendLine("}");
+        return true;
 
         void Project(string file, params string[] names)
         {
@@ -56,6 +63,8 @@ internal static partial class CoreTextProjection
                             statement.Expression is InvocationExpressionSyntax call && call.Expression.ToString() == "Debug.Assert");
                         method = method.WithBody(method.Body.WithStatements(method.Body.Statements.Remove(assertion)));
                     }
+                    if (file is "Internal/Utf8Runs.Mixed.cs" or "Internal/Utf8Runs.Pairs.cs")
+                        method = (MethodDeclarationSyntax)new Utf8MaskRewriter(name).Visit(method)!;
                     string body = Rewrite(method).Replace("scoped ", "", StringComparison.Ordinal)
                         .Replace("typeof(TUnit) == typeof(byte)", "Unsafe.SizeOf<TUnit>() == 1", StringComparison.Ordinal)
                         .Replace("Vector128<byte>.AllBitsSet", "Vector128.Create(byte.MaxValue)", StringComparison.Ordinal);
