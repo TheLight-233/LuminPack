@@ -2442,7 +2442,6 @@ internal static unsafe int DecodePairs(ReadOnlySpan<byte> bytes, Span<char> char
     return count;
 }
 /// <summary>Compacts eight optional lead bytes using one reduction for the mask and length.</summary>
-/// <param name = "table">The first of 256 pair shuffle controls.</param>
 /// <param name = "output">The next sixteen writable bytes.</param>
 /// <param name = "pairs">One optional and one required output byte per character.</param>
 /// <param name = "wide">All bits set for each two-byte output.</param>
@@ -2546,7 +2545,6 @@ internal static unsafe void DecodeShortWidthsArm64(ReadOnlySpan<byte> source, Sp
 // Core source SHA256: Internal/Utf8Runs.Mixed.cs 8CCA78A1A4D04628FD6EAC4B226EBF7BB15FE7D2A93F4A572D0D7ADD83823ACE
 /// <summary>Packs eight mixed-width units and reports a split surrogate pair for the next group.</summary>
 /// <param name = "block">Eight UTF-16 units.</param>
-/// <param name = "table">The first mixed-width shuffle control.</param>
 /// <param name = "first">Packed bytes of the first four units.</param>
 /// <param name = "second">Packed bytes of the last four units.</param>
 /// <param name = "left">The first group width.</param>
@@ -2658,7 +2656,6 @@ internal static unsafe uint LaneMask(Vector128<byte> flags)
 /// <param name = "bytes">The next input block, padded with zeros after a JSON terminator.</param>
 /// <param name = "history">The preceding block, or zero at a scalar boundary.</param>
 /// <param name = "bad">The accumulated UTF-8 error flags.</param>
-/// <param name = "table">The first eight-lane compaction control.</param>
 /// <param name = "dst">Private space for sixteen UTF-16 units.</param>
 /// <returns>The negative count of input lanes that produce no output.</returns>
 [MethodImpl(MethodImplOptions.AggressiveInlining)]

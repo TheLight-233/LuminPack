@@ -63,11 +63,18 @@ internal static partial class CoreTextProjection
                             statement.Expression is InvocationExpressionSyntax call && call.Expression.ToString() == "Debug.Assert");
                         method = method.WithBody(method.Body.WithStatements(method.Body.Statements.Remove(assertion)));
                     }
-                    if (file is "Internal/Utf8Runs.Mixed.cs" or "Internal/Utf8Runs.Pairs.cs")
+                    bool usesMasks = file is "Internal/Utf8Runs.Mixed.cs" or "Internal/Utf8Runs.Pairs.cs";
+                    if (usesMasks)
                         method = (MethodDeclarationSyntax)new Utf8MaskRewriter(name).Visit(method)!;
                     string body = Rewrite(method).Replace("scoped ", "", StringComparison.Ordinal)
                         .Replace("typeof(TUnit) == typeof(byte)", "Unsafe.SizeOf<TUnit>() == 1", StringComparison.Ordinal)
                         .Replace("Vector128<byte>.AllBitsSet", "Vector128.Create(byte.MaxValue)", StringComparison.Ordinal);
+                    if (usesMasks)
+                    {
+                        // The native table is static, so the removed parameter has no caller-facing documentation.
+                        body = string.Join('\n', body.Split('\n').Where(line =>
+                            !line.StartsWith("/// <param name = \"table\">", StringComparison.Ordinal)));
+                    }
                     // The Boolean mask repeats in every byte, so the byte order of a scalar load is immaterial.
                     if (name == "AreCanonicalBooleans")
                         body = body.Replace("BinaryPrimitives.ReadUInt32LittleEndian", "KernelMemory.ReadWord<uint>", StringComparison.Ordinal)
