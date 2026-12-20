@@ -50,6 +50,8 @@ Use `LuminJsonDocument.Parse` for a disposable, read-only document over a string
 
 For sequential UTF-8 messages use `using var parser = new LuminJsonParser();` and `var root = parser.ParseBorrowed(message);`. Use one parser per consumer. Finish reading and clone retained subtrees before the next call. A failed parse also invalidates earlier views and spans.
 
+To replace a value on UTF-8 output use `root.WriteTo(output, new LuminJsonEdit(target, 17))`. Multiple edits must be disjoint and in document order. The original tree stays unchanged. Use `LuminJsonNode` when you need to insert or remove properties or array items.
+
 Use `element.GetProperty("name"u8)`, `TryGetProperty`, array indexers, `EnumerateObject`, `EnumerateArray` or `GetPointer("/rows/0")`. Lookup selects the last duplicate. Inspect `ValueKind` to distinguish a missing property from JSON null. Compare strings with `ValueEquals`. Borrow the decoded bytes of any UTF-8 string with `TryGetStringUtf8`, including escaped strings. For UTF-16, `TryGetStringUtf16` borrows plain strings. Use `CopyString` for caller-owned storage or `GetRawUtf8` and `GetRawUtf16` for original spelling in the input encoding.
 
 Elements and nodes expose `TryGetInt32`, `TryGetUInt32`, `TryGetInt64`, `TryGetUInt64`, `TryGetSingle`, `TryGetDouble`, `TryGetDecimal`, `TryGetBoolean` and `TryGetString` with a typed `out` result. Mismatches, overflow, missing elements and JSON null return false and the default result. Disposal still throws. A decoded empty string succeeds. Use `GetRawText()` for the element's original JSON and `ToJsonString()` for a node's current JSON.

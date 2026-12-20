@@ -8,7 +8,7 @@ namespace LuminPack;
 /// <summary>An immutable scalar in a mutable JSON tree. Replace its parent slot to change it.</summary>
 public sealed class LuminJsonValue : LuminJsonNode
 {
-    private enum Representation : byte
+    internal enum Representation : byte
     {
         Original,
         String,
@@ -280,36 +280,48 @@ public sealed class LuminJsonValue : LuminJsonNode
     /// <summary>Writes a newly created scalar using the existing typed writer kernels.</summary>
     /// <typeparam name="TOptions">The active document profile.</typeparam>
     /// <param name="writer">The destination writer.</param>
-    internal void WriteScalar<TOptions>(ref LuminPackJsonWriter writer) where TOptions : struct, ILuminPackOptions
+    internal void WriteScalar<TOptions>(ref LuminPackJsonWriter writer) where TOptions : struct, ILuminPackOptions =>
+        WriteScalar<TOptions>(ref writer, _format, _text, _bits, _decimal, Source);
+
+    /// <summary>Writes a replacement shared by tree nodes and indexed edits.</summary>
+    /// <typeparam name="TOptions">The active document profile.</typeparam>
+    /// <param name="writer">The destination writer.</param>
+    /// <param name="format">The active representation.</param>
+    /// <param name="text">The unescaped string, if any.</param>
+    /// <param name="bits">The numeric or Boolean payload.</param>
+    /// <param name="number">The exact decimal, if any.</param>
+    /// <param name="source">An existing subtree for original values.</param>
+    internal static void WriteScalar<TOptions>(ref LuminPackJsonWriter writer, Representation format,
+        string? text, long bits, decimal number, LuminJsonElement source) where TOptions : struct, ILuminPackOptions
     {
-        switch (_format)
+        switch (format)
         {
             case Representation.String:
-                writer.Write<TOptions>(_text);
+                writer.Write<TOptions>(text);
                 break;
             case Representation.Signed:
-                writer.Write<TOptions>(_bits);
+                writer.Write<TOptions>(bits);
                 break;
             case Representation.Unsigned:
-                writer.Write<TOptions>(unchecked((ulong)_bits));
+                writer.Write<TOptions>(unchecked((ulong)bits));
                 break;
             case Representation.Single:
-                writer.Write<TOptions>(BitConverter.Int32BitsToSingle((int)_bits));
+                writer.Write<TOptions>(BitConverter.Int32BitsToSingle((int)bits));
                 break;
             case Representation.Double:
-                writer.Write<TOptions>(BitConverter.Int64BitsToDouble(_bits));
+                writer.Write<TOptions>(BitConverter.Int64BitsToDouble(bits));
                 break;
             case Representation.Decimal:
-                writer.Write<TOptions>(_decimal);
+                writer.Write<TOptions>(number);
                 break;
             case Representation.Boolean:
-                writer.Write<TOptions>(_bits != 0);
+                writer.Write<TOptions>(bits != 0);
                 break;
             case Representation.Null:
                 writer.WriteNull<TOptions>();
                 break;
             default:
-                Source.WriteTo<TOptions>(ref writer);
+                source.WriteTo<TOptions>(ref writer);
                 break;
         }
     }

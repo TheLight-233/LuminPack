@@ -116,6 +116,8 @@ With Core and Next from source, use [the JSON DOM](../../docs/json-dom.md) for a
 
 For sequential UTF-8 messages use `using var parser = new LuminJsonParser();` and `var root = parser.ParseBorrowed(message);`. Use one parser per consumer. Finish reading and clone retained subtrees before the next call. A failed parse also invalidates earlier views and spans.
 
+To replace a value on UTF-8 output use `root.WriteTo(output, new LuminJsonEdit(target, 17))`. Multiple edits must be disjoint and in document order. The original tree stays unchanged. Use `LuminJsonNode` when you need to insert or remove properties or array items.
+
 For dynamic scalar values on elements or nodes, use the matching `TryGet` method, such as `TryGetInt64(out long id)`. Check `NumberKind` only if the JSON numeric category matters. Keep `ValueKind` for distinguishing a missing property from an explicit null.
 
 Use `LuminJsonElement` as a generated JSON field to keep raw values, or `LuminJsonNode` for editable ones. With `using LuminPack;`, `element.Deserialize<T>()` binds the selected subtree through Next. DOM types have no binary format. Keep them out of binary contracts.

@@ -102,6 +102,31 @@ JSON 的 `false` 和空字符串都能成功读取。`TryGetString(out string? v
 
 ## 编辑文档
 
+### 输出时替换指定值
+
+结构不变时可以使用 `LuminJsonEdit` 指定已有值和替换它的标量或子树。写入器复制未改动的原文区间，保留空白和数字拼写。原文档仍然只读。目标元素、用于替换的元素及其所属文档必须在写入结束前保持有效。输出缓冲区需要与输入相互独立。
+
+```csharp
+using System.Buffers;
+using LuminPack;
+
+using var doc = LuminJsonDocument.Parse("""{ "id":1, "items":[{"id":2}], "active":true }"""u8);
+var root = doc.RootElement;
+var output = new ArrayBufferWriter<byte>();
+var id = root.GetProperty("items"u8)[0].GetProperty("id"u8);
+root.WriteTo(output, new LuminJsonEdit(id, 17));
+
+output.Clear();
+root.WriteTo(output, [
+    new LuminJsonEdit(id, 18),
+    new LuminJsonEdit(root.GetProperty("active"u8), false)
+]);
+```
+
+多个替换项用 `ReadOnlySpan<LuminJsonEdit>` 按原文顺序传入。目标必须是当前子树中互不重叠的值。重复目标、父子目标、属性名和其他文档中的目标都会被拒绝。
+
+### 修改节点树
+
 ```csharp
 using LuminPack;
 

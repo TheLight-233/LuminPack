@@ -102,6 +102,31 @@ Use `NumberKind` when the distinction between integer and floating syntax matter
 
 ## Edit a document
 
+### Replace selected values on output
+
+Use `LuminJsonEdit` when the structure stays intact. It names an existing value and supplies a new scalar or a subtree. The writer copies the unchanged ranges, including whitespace and number spelling. The source stays read-only. Keep the target, any replacement elements and their owners alive until the write finishes. Write to a destination independent of those inputs.
+
+```csharp
+using System.Buffers;
+using LuminPack;
+
+using var doc = LuminJsonDocument.Parse("""{ "id":1, "items":[{"id":2}], "active":true }"""u8);
+var root = doc.RootElement;
+var output = new ArrayBufferWriter<byte>();
+var id = root.GetProperty("items"u8)[0].GetProperty("id"u8);
+root.WriteTo(output, new LuminJsonEdit(id, 17));
+
+output.Clear();
+root.WriteTo(output, [
+    new LuminJsonEdit(id, 18),
+    new LuminJsonEdit(root.GetProperty("active"u8), false)
+]);
+```
+
+Pass multiple edits as a `ReadOnlySpan<LuminJsonEdit>` in source order. Targets must be disjoint values in the selected subtree. Duplicate targets, ancestor and descendant pairs, property names and targets from other documents are rejected.
+
+### Modify a node tree
+
 ```csharp
 using LuminPack;
 

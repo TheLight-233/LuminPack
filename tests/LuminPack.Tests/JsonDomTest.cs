@@ -507,6 +507,105 @@ public sealed class JsonDomTest
         Assert.Equal("x\n\"", reference.RootElement.GetProperty("new")[3].GetString());
     }
 
+    /// <summary>Checks sorted indexed replacements, source spelling and both input encodings.</summary>
+    /// <param name="utf8">Selects the source encoding.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void IndexedEditsPreserveSourceAndWriteTypedValues(bool utf8)
+    {
+        const string input = """ { "a":-0.00e+12, "a":4, "\u0062":[1,2.0,"x",true,null,0,0,0,0], "other": { "v":3 } } """;
+        using var doc = Parse(input, utf8);
+        var root = doc.RootElement;
+        var b = root["b"];
+        var output = new ArrayBufferWriter<byte>();
+        using var replacement = Parse("""[1.2300,"\u0041",{}]""", !utf8);
+        LuminJsonEdit[] edits =
+        [
+            new(root["a"], long.MinValue),
+            new(b[0], ulong.MaxValue),
+            new(b[1], 1.25m),
+            new(b[2], "x\t\"\\\ud83d\ude42"),
+            new(b[3], false),
+            new(b[4], replacement.RootElement),
+            new(b[5], (string?)null),
+            new(b[6], 1.25f),
+            new(b[7], -2.5),
+            new(b[8], uint.MaxValue)
+        ];
+        root.WriteTo(output, edits);
+        string written = Encoding.UTF8.GetString(output.WrittenSpan);
+        Assert.StartsWith("""{ "a":-0.00e+12, "a":-9223372036854775808, "\u0062":[18446744073709551615,1.25,""", written);
+        Assert.EndsWith(""",false,[1.2300,"\u0041",{}],null,1.25,-2.5,4294967295], "other": { "v":3 } }""", written);
+        using var expected = JsonDocument.Parse(output.WrittenMemory);
+        Assert.Equal("x\t\"\\\ud83d\ude42", expected.RootElement.GetProperty("b")[2].GetString());
+        Assert.Equal(input.Trim(), root.GetRawText());
+        Assert.Equal(4, root["a"].GetInt32());
+        output.Clear();
+        b.WriteTo(output, new LuminJsonEdit(b[2], int.MinValue));
+        Assert.Equal("[1,2.0,-2147483648,true,null,0,0,0,0]", Encoding.UTF8.GetString(output.WrittenSpan));
+        output.Clear();
+        root.WriteTo(output, new LuminJsonEdit(root, ulong.MaxValue));
+        Assert.Equal("18446744073709551615", Encoding.UTF8.GetString(output.WrittenSpan));
+        output.Clear();
+        root.WriteTo(output, new LuminJsonEdit(root, long.MinValue));
+        Assert.Equal("-9223372036854775808", Encoding.UTF8.GetString(output.WrittenSpan));
+        output.Clear();
+        root.WriteTo(output, ReadOnlySpan<LuminJsonEdit>.Empty);
+        Assert.Equal(input.Trim(), Encoding.UTF8.GetString(output.WrittenSpan));
+    }
+
+    /// <summary>Rejects overlaps, out-of-order values, keys, unrelated documents and stale targets.</summary>
+    [Fact]
+    public void IndexedEditValidationPrecedesOutput()
+    {
+        using var parser = new LuminJsonParser();
+        byte[] input = """{"one" : [1,2],"two":3}"""u8.ToArray();
+        var root = parser.ParseBorrowed(input);
+        var a = root["one"];
+        var properties = root.EnumerateObject();
+        Assert.True(properties.MoveNext());
+        var name = properties.Current.NameElement;
+        var target = new LuminJsonEdit(a[0], 9);
+        var output = new ArrayBufferWriter<byte>();
+        Assert.Throws<ArgumentException>(() => root.WriteTo(output, default(LuminJsonEdit)));
+        Assert.Throws<ArgumentException>(() => root.WriteTo(output, new LuminJsonEdit(name, 42)));
+        Assert.Throws<ArgumentException>(() => a.WriteTo(output, new LuminJsonEdit(root["two"], 4)));
+        Assert.Throws<ArgumentException>(() => root.WriteTo(output, new LuminJsonEdit(root.Clone()["two"], 4)));
+        Assert.Throws<ArgumentException>(() => root.WriteTo(output, new[] { new LuminJsonEdit(a, 3), target }));
+        Assert.Throws<ArgumentException>(() => root.WriteTo(output, new[] { new LuminJsonEdit(a[1], 3), target }));
+        Assert.Throws<ArgumentException>(() => root.WriteTo(output, new[] { target, target }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new LuminJsonEdit(a, double.NaN));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new LuminJsonEdit(a, float.PositiveInfinity));
+        Assert.Throws<FormatException>(() => new LuminJsonEdit(a, "\udfff"));
+        var other = LuminJsonDocument.Parse("[1]"u8);
+        var badSource = new LuminJsonEdit(a[1], other.RootElement);
+        other.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => root.WriteTo(output, new[] { target, badSource }));
+        var second = parser.ParseBorrowed(input);
+        Assert.Throws<ObjectDisposedException>(() => second.WriteTo(output, target));
+        Assert.Equal(0, output.WrittenCount);
+    }
+
+    /// <summary>Checks edited slots against the original occurrence in shared and changed records.</summary>
+    [Fact]
+    public void IndexedEditsSelectTheCorrectRepeatedRecord()
+    {
+        const string row = """{"key":"\u0061","items":[{"id":1},{"id":2}],"enabled":true}""";
+        var rows = Enumerable.Repeat(row, 600).ToArray();
+        byte[] input = Encoding.UTF8.GetBytes("[" + string.Join(',', rows) + "]");
+        using var doc = LuminJsonDocument.ParseBorrowed(input);
+        var root = doc.RootElement;
+        var output = new ArrayBufferWriter<byte>();
+        int[] selected = [0, 1, 20, 256, 599];
+        var edits = selected.Select(i => new LuminJsonEdit(root[i]["items"][1]["id"], i + 100)).ToArray();
+        foreach (int i in selected)
+            rows[i] = row.Replace(":2}", ":" + (i + 100) + "}");
+        root.WriteTo(output, edits);
+        Assert.Equal("[" + string.Join(',', rows) + "]", Encoding.UTF8.GetString(output.WrittenSpan));
+        Assert.True(input.AsSpan().SequenceEqual(root.GetRawUtf8()));
+    }
+
     /// <summary>Ensures no view can dereference a later generation of a sequential parser.</summary>
     [Fact]
     public void ReusableParserInvalidatesViewsOnSuccessFailureAndDisposal()
