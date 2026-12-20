@@ -507,6 +507,89 @@ public sealed class JsonDomTest
         Assert.Equal("x\n\"", reference.RootElement.GetProperty("new")[3].GetString());
     }
 
+    /// <summary>Ensures no view can dereference a later generation of a sequential parser.</summary>
+    [Fact]
+    public void ReusableParserInvalidatesViewsOnSuccessFailureAndDisposal()
+    {
+        using var parser = new LuminJsonParser();
+        var first = parser.ParseBorrowed("""{"id":1,"rows":[2,"\u0061"]}"""u8.ToArray());
+        var properties = first.EnumerateObject();
+        Assert.True(properties.MoveNext());
+        var property = properties.Current;
+        var rows = first["rows"].EnumerateArray();
+        Assert.True(rows.MoveNext());
+        var item = rows.Current;
+        var saved = first["rows"][1].Clone();
+        Assert.Equal(1, first.GetProperty("id"u8).GetInt32());
+        var second = parser.ParseBorrowed("""{"key":"\n","id":3}"""u8.ToArray());
+        Assert.Throws<ObjectDisposedException>(() => first.GetRawText());
+        Assert.Throws<ObjectDisposedException>(() => first.GetProperty("id"u8));
+        Assert.Throws<ObjectDisposedException>(() => first.TryGetPointer("", out _));
+        Assert.Throws<ObjectDisposedException>(() => property.Name);
+        Assert.Throws<ObjectDisposedException>(() => property.Value);
+        Assert.Throws<ObjectDisposedException>(() => rows.MoveNext());
+        Assert.Throws<ObjectDisposedException>(() => rows.Current);
+        Assert.Throws<ObjectDisposedException>(() => properties.MoveNext());
+        Assert.Throws<ObjectDisposedException>(() => properties.Current);
+        Assert.Throws<ObjectDisposedException>(() => item.NumberKind);
+        Assert.Throws<ObjectDisposedException>(() => item.TryGetInt32(out _));
+        Assert.Throws<ObjectDisposedException>(() => item.GetDouble());
+        Assert.Equal(3, second.GetProperty("id"u8).GetInt32());
+        Assert.True(second["key"].TryGetStringUtf8(out var text));
+        Assert.True(text.SequenceEqual("\n"u8));
+        Assert.Throws<FormatException>(() => parser.ParseBorrowed("""["\t\uD800"]"""u8.ToArray()));
+        Assert.Throws<ObjectDisposedException>(() => { _ = second.GetRawUtf8().Length; });
+        Assert.Throws<FormatException>(() => parser.ParseBorrowed("[[0]]"u8.ToArray(), 1));
+        Assert.Throws<FormatException>(() => parser.ParseBorrowed("[1] false"u8.ToArray()));
+        var last = parser.ParseBorrowed("  [1] \t "u8.ToArray());
+        Assert.Equal(1, last[0].GetInt32());
+        parser.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => last.GetArrayLength());
+        Assert.Throws<ObjectDisposedException>(() => parser.ParseBorrowed("[]"u8.ToArray()));
+        Assert.True(saved.ValueEquals("a"u8));
+    }
+
+    /// <summary>Checks that lookup tables, cursors and grown buffers are scoped to one input.</summary>
+    [Fact]
+    public void ReusableParserResetsIndicesAndRecoversAfterGrowth()
+    {
+        using var parser = new LuminJsonParser();
+        string[] entries = Enumerable.Range(0, 512).Select(i => $"\"key{i}\":{i}").ToArray();
+        foreach (int round in Enumerable.Range(0, 3))
+        {
+            byte[] input = Encoding.UTF8.GetBytes("!{" + string.Join(",", entries) + "}!");
+            var root = parser.ParseBorrowed(input.AsMemory(1, input.Length - 2));
+            for (int i = 0; i < entries.Length; i++)
+                Assert.Equal(i, root["key" + i].GetInt32());
+            Array.Reverse(entries);
+            string broken = "[\"" + new string('a', 100000) + "\\u0000\"," + new string('[', 4000);
+            Assert.Throws<FormatException>(() => parser.ParseBorrowed(Encoding.UTF8.GetBytes(broken), 0));
+            Assert.Throws<ObjectDisposedException>(() => root.TryGetString(out _));
+            var recovered = parser.ParseBorrowed(Encoding.UTF8.GetBytes("{\"a\":" + round + "}"));
+            Assert.Equal(round, recovered.GetProperty("a"u8).GetInt32());
+        }
+    }
+
+    /// <summary>Checks map collisions, names beyond the inline positions and changes to a later key.</summary>
+    [Fact]
+    public void RecurringObjectLookupsKeepLastWins()
+    {
+        const string first = """{"id":1,"a":"test","nested":["a"],"i":2,"\u0069d":3,"":4,"n":5}""";
+        const string renamed = """{"id":6,"a":"test","nested":["a"],"i":7,"\u0069d":8,"":9,"id":10}""";
+        string json = "[" + string.Join(",", Enumerable.Repeat(first, 12)) + "," + renamed + "]";
+        using var doc = LuminJsonDocument.ParseBorrowed(Encoding.UTF8.GetBytes(json));
+        for (int i = 0; i < 13; i++)
+        {
+            var row = doc.RootElement[i];
+            Assert.Equal(7, row.GetPropertyCount());
+            Assert.Equal(i == 12 ? 10 : 3, row.GetProperty("id"u8).GetInt32());
+            Assert.Equal(i == 12 ? 7 : 2, row.GetProperty("i"u8).GetInt32());
+            Assert.Equal(i == 12 ? 9 : 4, row.GetProperty(""u8).GetInt32());
+            Assert.True(row.GetProperty("a"u8).ValueEquals("test"u8));
+            Assert.Equal(i == 12 ? 10 : 3, row.Clone().GetProperty("id"u8).GetInt32());
+        }
+    }
+
     /// <summary>Checks that immutable decoded text survives growth, subtree rebasing and disposal.</summary>
     [Fact]
     public void EscapedUtf8ArenaRetainsRawSpelling()

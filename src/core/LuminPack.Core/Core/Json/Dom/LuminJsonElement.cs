@@ -35,23 +35,41 @@ public readonly partial struct LuminJsonElement
 {
     private readonly LuminJsonDocument? _document;
     internal readonly int Index;
+    private readonly uint _version;
 
     /// <summary>Constructs a view over a validated row.</summary>
     /// <param name="document">The owner of the indexed input.</param>
     /// <param name="index">The value row.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal LuminJsonElement(LuminJsonDocument document, int index)
     {
         _document = document;
         Index = index;
+        _version = document.Version;
     }
 
     internal bool IsDefined => _document is not null;
 
+    private LuminJsonDocument? Owner
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get
+        {
+            _document?.EnsureVersion(_version);
+            return _document;
+        }
+    }
+
     internal LuminJsonDocument Document
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        get => _document ??
-            LuminPackExceptionHelper.ThrowInvalidOperationException<LuminJsonDocument>("The JSON element is undefined.");
+        get
+        {
+            var document = _document ??
+                LuminPackExceptionHelper.ThrowInvalidOperationException<LuminJsonDocument>("The JSON element is undefined.");
+            document.EnsureVersion(_version);
+            return document;
+        }
     }
 
     /// <summary>Parses a string as an independently retained JSON value, without a disposal obligation.</summary>
@@ -72,7 +90,7 @@ public readonly partial struct LuminJsonElement
     public LuminJsonElement Clone() => Document.Clone(Index);
 
     /// <summary>Gets the token kind. An uninitialized element has kind Undefined.</summary>
-    public LuminJsonValueKind ValueKind => _document is null ? LuminJsonValueKind.Undefined : _document.Kind(Index);
+    public LuminJsonValueKind ValueKind => _document is null ? LuminJsonValueKind.Undefined : Document.Kind(Index);
 
     /// <summary>Whether the raw representation is UTF-8.</summary>
     public bool IsUtf8
@@ -97,7 +115,7 @@ public readonly partial struct LuminJsonElement
 
     /// <summary>Gets the number of immediate array items without traversing them.</summary>
     /// <returns>The number of items.</returns>
-    public int GetArrayLength() => Document.ContainerAtValidated(Index, LuminJsonValueKind.Array).ChildCount;
+    public int GetArrayLength() => Document.ContainerAtValidated(Index, LuminJsonValueKind.Array).UnpackedCount;
 
     /// <summary>Gets the number of immediate properties, including duplicate names.</summary>
     /// <returns>The number of properties.</returns>

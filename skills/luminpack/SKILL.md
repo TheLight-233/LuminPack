@@ -114,6 +114,8 @@ IDE quick actions are bundled in `LuminPack.Generator`, which comes automaticall
 
 With Core and Next from source, use [the JSON DOM](../../docs/json-dom.md) for a variable subtree or an unknown schema. Keep fixed models on the generated typed path. Use `using var doc = LuminJsonDocument.Parse(input)` for reads. For UTF-8 memory that stays alive and unchanged until disposal, `ParseBorrowed` avoids copying. Use `TryGetStringUtf8` for a borrowed decoded span, even for escaped UTF-8 strings. Clone any element that escapes the document lifetime. For edits use `LuminJsonNode.Parse` or `element.ToNode()`.
 
+For sequential UTF-8 messages use `using var parser = new LuminJsonParser();` and `var root = parser.ParseBorrowed(message);`. Use one parser per consumer. Finish reading and clone retained subtrees before the next call. A failed parse also invalidates earlier views and spans.
+
 For dynamic scalar values on elements or nodes, use the matching `TryGet` method, such as `TryGetInt64(out long id)`. Check `NumberKind` only if the JSON numeric category matters. Keep `ValueKind` for distinguishing a missing property from an explicit null.
 
 Use `LuminJsonElement` as a generated JSON field to keep raw values, or `LuminJsonNode` for editable ones. With `using LuminPack;`, `element.Deserialize<T>()` binds the selected subtree through Next. DOM types have no binary format. Keep them out of binary contracts.

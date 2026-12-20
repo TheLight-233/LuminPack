@@ -6,26 +6,24 @@ namespace LuminPack;
 /// <summary>A JSON property with an indexed name and a borrowed value.</summary>
 public readonly struct LuminJsonProperty
 {
-    private readonly LuminJsonDocument _document;
-    private readonly int _index;
+    private readonly LuminJsonElement _name;
 
     /// <summary>Creates a view of a property name and its adjacent value.</summary>
     /// <param name="document">The document owner.</param>
     /// <param name="index">The name row.</param>
     internal LuminJsonProperty(LuminJsonDocument document, int index)
     {
-        _document = document;
-        _index = index;
+        _name = new LuminJsonElement(document, index);
     }
 
     /// <summary>Gets the decoded name.</summary>
     public string Name => NameElement.GetString()!;
 
     /// <summary>Gets the name as an indexed string token, preserving the original escaping.</summary>
-    public LuminJsonElement NameElement => new(_document, _index);
+    public LuminJsonElement NameElement => _name;
 
     /// <summary>Gets the property value.</summary>
-    public LuminJsonElement Value => new(_document, _index + 1);
+    public LuminJsonElement Value => new(_name.Document, _name.Index + 1);
 
     /// <summary>Compares the name without allocating a string.</summary>
     /// <param name="name">The decoded name.</param>
@@ -44,6 +42,7 @@ public readonly partial struct LuminJsonElement
     public struct ArrayEnumerator
     {
         private readonly LuminJsonDocument _document;
+        private readonly uint _version;
         private readonly int _end;
         private int _next;
         // Children begin after a one-row header, so row zero means unpositioned.
@@ -57,10 +56,11 @@ public readonly partial struct LuminJsonElement
         internal ArrayEnumerator(LuminJsonDocument document, int index, LuminJsonDocument.Row link)
         {
             _document = document;
+            _version = document.Version;
             _next = index + 1;
             // A complemented end denotes a mixed array whose subtrees must be skipped.
             int end = index + link.Width;
-            _end = link.Width == link.ChildCount + 1 ? end : ~end;
+            _end = link.Width == link.UnpackedCount + 1 ? end : ~end;
             _current = 0;
         }
 
@@ -72,6 +72,7 @@ public readonly partial struct LuminJsonElement
             {
                 if (_current == 0)
                     LuminPackExceptionHelper.ThrowInvalidOperationException("The enumerator is not positioned on a value.");
+                _document.EnsureVersion(_version);
                 _ = _document.Rows;
                 return new LuminJsonElement(_document, _current);
             }
@@ -94,6 +95,7 @@ public readonly partial struct LuminJsonElement
         {
             if (_document is null)
                 return false;
+            _document.EnsureVersion(_version);
             var rows = _document.Rows;
             int next = _next;
             if (next < _end)
@@ -114,6 +116,7 @@ public readonly partial struct LuminJsonElement
     public struct ObjectEnumerator
     {
         private readonly LuminJsonDocument _document;
+        private readonly uint _version;
         private readonly int _end;
         private int _next;
         private int _current;
@@ -125,6 +128,7 @@ public readonly partial struct LuminJsonElement
         internal ObjectEnumerator(LuminJsonDocument document, int index, int end)
         {
             _document = document;
+            _version = document.Version;
             _end = end;
             _next = index + 1;
             _current = -1;
@@ -138,6 +142,7 @@ public readonly partial struct LuminJsonElement
             {
                 if (_document is null || _current < 0)
                     LuminPackExceptionHelper.ThrowInvalidOperationException("The enumerator is not positioned on a value.");
+                _document.EnsureVersion(_version);
                 _ = _document.Rows;
                 return new LuminJsonProperty(_document, _current);
             }
@@ -153,6 +158,7 @@ public readonly partial struct LuminJsonElement
         {
             if (_document is null)
                 return false;
+            _document.EnsureVersion(_version);
             var rows = _document.Rows;
             if (_next >= _end)
             {

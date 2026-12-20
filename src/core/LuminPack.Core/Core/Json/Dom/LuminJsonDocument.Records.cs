@@ -25,6 +25,8 @@ public sealed partial class LuminJsonDocument
         int destination = first + width;
         int copies = 0;
         Row record = rows[first];
+        if (record.IsObject && (uint)(record.ChildCount - 4) <= 12 && record.ChildCount * 2 + 1 != width)
+            rows[first] = PrepareKeyMap(input, rows, first, record, decoded);
         var previous = input.Slice(start, size);
         ref byte source = ref MemoryMarshal.GetReference(input);
         while (position < input.Length - 1 && input[position] == ',' && destination <= rows.Length - width)
@@ -129,7 +131,17 @@ public sealed partial class LuminJsonDocument
                 return -1;
             int head = Unsafe.Add(ref source, position);
             if (head == '"' && row.Kind is RowKind.PlainString or RowKind.EscapedString)
+            {
+                // A changed name invalidates the shared map, including when
+                // an escape would make it an alias of a later duplicate.
+                if (template.HasKeyMap && parent == 0)
+                {
+                    int after = limit;
+                    if (HeadUtf8(ref source, end, ref after) == ':')
+                        return -1;
+                }
                 output = StringRowUtf8(ref source, input.Length, ref position, ref decoded, false);
+            }
             else if (row.IsNumber && ((uint)(head - '0') <= 9 || head == '-'))
             {
                 int after = NumberEndUtf8(ref source, input.Length, position, head, out bool floating, out ulong number);
@@ -152,7 +164,8 @@ public sealed partial class LuminJsonDocument
             parent = (int)pending.Meta;
             pending = new Row(pending.Offset, unchecked(old.Meta + (uint)(old.Start + delta - pending.Start)), old.Number);
         }
-        target = Row.ContainerRow(start, end + delta - start, true, width, template.ChildCount);
+        target = new Row(template.Offset + start - origin, ((uint)RowKind.Object << 29) | (uint)(end + delta - start),
+            template.Number);
         return end + delta;
     }
 #endif
@@ -219,8 +232,39 @@ public sealed partial class LuminJsonDocument
         if (position >= input.Length || Unsafe.Add(ref source, position) != '}')
             return -1;
         position++;
-        target = Row.ContainerRow(start, position - start, true, width, width >> 1);
+        target = new Row(template.Offset + start - template.Start,
+            ((uint)RowKind.Object << 29) | (uint)(position - start), template.Number);
         return position;
+    }
+
+    /// <summary>Packs eight checked positions for a recurring small object into its header.</summary>
+    /// <param name="input">The UTF-8 source.</param>
+    /// <param name="rows">The completed index.</param>
+    /// <param name="first">The object row.</param>
+    /// <param name="record">The original header for a small recurring object.</param>
+    /// <param name="decoded">Text for escaped keys.</param>
+    /// <returns>A header with the same width and count and last-occurrence hints.</returns>
+    private static Row PrepareKeyMap(ReadOnlySpan<byte> input, Row[] rows, int first,
+        Row record, DecodedBuffer decoded)
+    {
+        // The low byte of the count word is enough for a small object.
+        // Use the remaining 24 bits for eight positions near its start.
+        // An out-of-range occurrence clears its slot to preserve last wins.
+        uint slots = 0;
+        int end = first + record.Width;
+        for (int i = first + 1; i < end; i = Next(rows, i + 1))
+        {
+            Row key = rows[i];
+            var text = key.IsEscapedString ? decoded.Buffer.AsSpan(key.DecodedStart, key.DecodedLength)
+                : input.Slice(key.Offset + 1, key.Length - 2);
+            if (text.IsEmpty)
+                continue;
+            int shift = ((text.Length + text[0]) & 7) * 3;
+            uint relative = (uint)(i - first);
+            slots = (slots & ~(7u << shift)) | ((relative <= 7 ? relative : 0) << shift);
+        }
+        return new Row(record.Offset | (1 << 30), record.Meta,
+            ((ulong)slots << 40) | record.Number);
     }
 
     /// <summary>Copies a validated subtree after a complete byte comparison.</summary>

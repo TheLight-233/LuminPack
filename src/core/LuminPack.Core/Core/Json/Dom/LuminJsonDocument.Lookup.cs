@@ -95,12 +95,19 @@ public sealed partial class LuminJsonDocument
     internal LuminJsonElement ArrayItem(int parent, int index)
     {
         Row link = Container(parent, LuminJsonValueKind.Array);
-        int count = link.ChildCount;
+        int count = link.UnpackedCount;
         if ((uint)index >= (uint)count)
             LuminPackExceptionHelper.ThrowArgumentOutOfRangeException(nameof(index));
         int first = parent + 1;
         if (link.Width == count + 1 || index == 0)
             return new LuminJsonElement(this, first + index);
+        if (index <= 3)
+        {
+            var rows = Rows;
+            for (int i = 0; i < index; i++)
+                first += rows[first].Step;
+            return new LuminJsonElement(this, first);
+        }
         return ArrayItemSlow(parent, first, count, index, parent + link.Width);
     }
 
@@ -157,45 +164,70 @@ public sealed partial class LuminJsonDocument
     internal int FindIndex<T>(int index, ReadOnlySpan<T> name) where T : unmanaged
     {
         Row[] rows = Rows;
-        if ((uint)index >= (uint)rows.Length)
-            LuminPackExceptionHelper.ThrowSpanOutOfRange(index);
-        ref Row first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
-        ref Row token = ref Unsafe.Add(ref first, index);
-        if (!token.Container || !token.IsObject)
+        ref readonly Row token = ref rows[index];
+        if (!token.IsObject)
             LuminPackExceptionHelper.ThrowInvalidOperationException("Expected a JSON object.");
-        Row link = token;
-        if (Utf8 == (typeof(T) == typeof(byte)))
+        if (typeof(T) == typeof(byte) && Utf8 && name.Length <= 8)
         {
             var bytes = MemoryMarshal.AsBytes(name);
-            if (typeof(T) == typeof(byte) && bytes.Length <= 16)
+            if (index == 0)
             {
-                int count = link.ChildCount;
-                if (count == 0)
-                    return -1;
-                if (count < IndexThreshold)
+                int last = Volatile.Read(ref RootCursor(bytes.Length));
+                if (last != 0)
                 {
-                    if (index == 0)
-                    {
-                        int last = Volatile.Read(ref RootCursor(bytes.Length));
-                        if (last != 0)
-                        {
-                            ref readonly Row key = ref rows[last];
-                            if (key.Meta == (uint)bytes.Length + 2 && PlainTextEquals(in key, bytes))
-                                return last + 1;
-                        }
-                    }
-                    ref byte src = ref MemoryMarshal.GetReference(Bytes);
-                    int match = SearchUtf8(index, link, ref first, rows, ref src, bytes);
-                    if (index == 0 && (uint)(match - 1) <= byte.MaxValue)
-                        Volatile.Write(ref RootCursor(bytes.Length), (byte)(match - 1));
-                    return match;
+                    ref readonly Row key = ref rows[last];
+                    if (key.Meta == (uint)bytes.Length + 2 && PlainTextEquals(in key, bytes))
+                        return last + 1;
                 }
             }
-            return SearchRow(index, link, ref first, rows, bytes, typeof(T) == typeof(byte) ? 0 : 1);
+            else if (token.HasKeyMap && !bytes.IsEmpty)
+            {
+                int shift = ((bytes.Length + MemoryMarshal.GetReference(bytes)) & 7) * 3;
+                int relative = (int)((token.Number >> (40 + shift)) & 7);
+                if (relative != 0)
+                {
+                    ref readonly Row key = ref rows[index + relative];
+                    if (key.Meta == (uint)bytes.Length + 2 && PlainTextEquals(in key, bytes))
+                        return index + relative + 1;
+                }
+            }
+            else if (!token.HasKeyMap && token.UnpackedCount < IndexThreshold && token.Width == 2 * token.UnpackedCount + 1)
+            {
+                // Scan small flat objects in reverse to preserve last wins.
+                // A literal u8 query lets the JIT specialize the word comparison.
+                for (int i = index + token.Width - 2; i > index; i -= 2)
+                {
+                    ref readonly Row key = ref rows[i];
+                    if (key.Meta == (uint)bytes.Length + 2 ? PlainTextEquals(in key, bytes)
+                        : key.IsEscapedString && MatchesEscapedUtf8(in key, bytes))
+                        return i + 1;
+                }
+                return -1;
+            }
         }
-        return typeof(T) == typeof(char) && name.Length <= 32
-            ? FindShortName(index, link, MemoryMarshal.Cast<T, char>(name))
-            : TranscodeQuery(index, link, name);
+        return FindUncached(index, token, rows, name);
+    }
+
+    /// <summary>Resolves cross-encoding, wide and mixed lookups and publishes verified root hints.</summary>
+    /// <typeparam name="T">The query code unit.</typeparam>
+    /// <param name="index">A validated object index.</param>
+    /// <param name="token">The object header.</param>
+    /// <param name="rows">The live document index.</param>
+    /// <param name="name">The decoded name.</param>
+    /// <returns>The selected value row or minus one.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int FindUncached<T>(int index, Row token, Row[] rows, ReadOnlySpan<T> name) where T : unmanaged
+    {
+        if (Utf8 != (typeof(T) == typeof(byte)))
+            return typeof(T) == typeof(char) && name.Length <= 32
+                ? FindShortName(index, token, MemoryMarshal.Cast<T, char>(name))
+                : TranscodeQuery(index, token, name);
+        ref Row first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
+        int match = SearchRow(index, token, ref first, rows, MemoryMarshal.AsBytes(name), typeof(T) == typeof(byte) ? 0 : 1);
+        if (typeof(T) == typeof(byte) && index == 0 && name.Length <= 8 &&
+            token.ChildCount < IndexThreshold && (uint)(match - 1) <= byte.MaxValue)
+            Volatile.Write(ref RootCursor(name.Length), (byte)(match - 1));
+        return match;
     }
 
     /// <summary>Checks a plain UTF-8 string after an exact header and byte length match.</summary>
@@ -205,7 +237,7 @@ public sealed partial class LuminJsonDocument
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool PlainTextEquals(in Row row, ReadOnlySpan<byte> query)
     {
-        if (row.Number != 0 && (uint)(query.Length - 4) <= 4)
+        if ((uint)(query.Length - 4) <= 4)
             return row.Number == ShortTextWords(ref MemoryMarshal.GetReference(query), query.Length);
         return Bytes.Slice(row.Offset + 1, query.Length).SequenceEqual(query);
     }
@@ -517,7 +549,7 @@ public sealed partial class LuminJsonDocument
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool MatchesEscapedUtf8(in Row row, ReadOnlySpan<byte> name) =>
         row.DecodedLength == name.Length &&
-        PlainEquals(ref LuminPackMarshal.GetNotNullArrayReference(_decoded.Buffer!), row.DecodedStart, name);
+        _decoded.Buffer.AsSpan(row.DecodedStart, name.Length).SequenceEqual(name);
 
     /// <summary>Scans UTF-16 property names including escaped text.</summary>
     /// <param name="index">The object row.</param>

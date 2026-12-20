@@ -51,6 +51,20 @@ A read-only document supports simultaneous readers. Finish all reads before call
 
 Parsing validates a single complete value, including separators, escapes, UTF-8, UTF-16 surrogate pairs and finite number range. The default maximum nesting depth is 1024. Pass `maxDepth` to choose a bound. A nonpositive value disables the depth bound. Enforce a suitable input size limit before parsing external data. See [input safety](security.md).
 
+### Parse successive UTF-8 messages
+
+Use `LuminJsonParser` in a sequential consumer to reuse the index and decoded text storage. Every call to `ParseBorrowed` invalidates earlier elements, properties, enumerators and borrowed spans, even when the new parse fails. Keep the input alive and unchanged until the next call or disposal. Finish reading first, and call `Clone()` on any subtree that must survive. Give each concurrent consumer its own parser.
+
+```csharp
+using var parser = new LuminJsonParser();
+foreach (ReadOnlyMemory<byte> message in messages)
+{
+    var root = parser.ParseBorrowed(message);
+    if (root.TryGetProperty("id"u8, out var id) && id.TryGetInt32(out int number))
+        Console.WriteLine(number);
+}
+```
+
 ## Read scalars with uncertain types
 
 Both `LuminJsonElement` and `LuminJsonNode` provide `TryGetInt32`, `TryGetUInt32`, `TryGetInt64`, `TryGetUInt64`, `TryGetSingle`, `TryGetDouble`, `TryGetDecimal`, `TryGetBoolean` and `TryGetString`. Each takes an `out` parameter of the corresponding type. A missing element, JSON null, a different kind or an out-of-range number returns `false` and the default value. Access after document disposal still throws `ObjectDisposedException`.

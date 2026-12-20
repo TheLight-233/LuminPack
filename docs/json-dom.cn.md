@@ -51,6 +51,20 @@ UTF-8 文档在建立索引时解码带转义的属性名和字符串值。未�
 
 解析会校验单个完整的 JSON 值，包括分隔符、转义、UTF-8、UTF-16 代理对和数字的有限范围。默认最大嵌套深度为 1024，可以通过 `maxDepth` 指定。非正数关闭深度限制。处理外部数据时还应在解析前限制输入大小，详见[输入安全](security.cn.md)。
 
+### 连续解析 UTF-8 消息
+
+同一个消费循环可以用 `LuminJsonParser` 复用文档索引和转义缓冲区。每次调用 `ParseBorrowed` 都会让上一份结果的元素、属性、枚举器和借用的跨度失效，即使新输入解析失败也是如此。在下一次调用或释放前完成读取，保持输入有效且不变。要保留子树，请先调用 `Clone()`。每个并发消费者需要独立的解析器。
+
+```csharp
+using var parser = new LuminJsonParser();
+foreach (ReadOnlyMemory<byte> message in messages)
+{
+    var root = parser.ParseBorrowed(message);
+    if (root.TryGetProperty("id"u8, out var id) && id.TryGetInt32(out int number))
+        Console.WriteLine(number);
+}
+```
+
 ## 读取类型不确定的标量
 
 `LuminJsonElement` 和 `LuminJsonNode` 都提供 `TryGetInt32`、`TryGetUInt32`、`TryGetInt64`、`TryGetUInt64`、`TryGetSingle`、`TryGetDouble`、`TryGetDecimal`、`TryGetBoolean` 和 `TryGetString`。每个方法都用对应类型的 `out` 参数返回结果。元素缺失、显式 `null`、类型不符或数值越界时，方法返回 `false`，结果为默认值。文档释放后再读取仍抛出 `ObjectDisposedException`。

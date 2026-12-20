@@ -29,7 +29,8 @@ public sealed partial class LuminJsonDocument : IDisposable
     // MIT, docs/yyjson-LICENSE.txt), every value occupies one 16-byte slot.
     // A container stores its direct count and relative subtree width together
     // in the payload. Source positions stay in the original encoding units.
-    // Moving a complete subtree only requires rebasing its source positions.
+    // Repeated object headers can also carry a small key map in the high
+    // bits of their count word. Offset bit 30 distinguishes those headers.
     internal readonly struct Row
     {
         private const uint LengthMask = (1u << 29) - 1;
@@ -51,7 +52,8 @@ public sealed partial class LuminJsonDocument : IDisposable
         }
 
         internal bool Container => Offset < 0;
-        internal int Start => Offset & int.MaxValue;
+        internal int Start => Offset & MaxLength;
+        internal bool HasKeyMap => (Offset & (1 << 30)) != 0;
         internal RowKind Kind => (RowKind)(Meta >> 29);
         internal int Length => (int)(Meta & LengthMask);
         internal bool IsObject => Kind == RowKind.Object;
@@ -59,7 +61,8 @@ public sealed partial class LuminJsonDocument : IDisposable
         internal bool IsNumber => (uint)(Kind - RowKind.IntegerPositive) <= (uint)(RowKind.Floating - RowKind.IntegerPositive);
         internal bool IsFloating => Kind == RowKind.Floating;
         internal bool IsNegative => Kind == RowKind.IntegerNegative;
-        internal int ChildCount => (int)(Number >> 32);
+        internal int UnpackedCount => (int)(Number >> 32);
+        internal int ChildCount => HasKeyMap ? (byte)(Number >> 32) : UnpackedCount;
         internal int Width => (int)(uint)Number;
         internal int DecodedStart => (int)(Number >> 32);
         internal int DecodedLength => (int)(uint)Number;

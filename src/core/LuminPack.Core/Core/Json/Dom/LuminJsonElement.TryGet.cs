@@ -28,7 +28,7 @@ public readonly partial struct LuminJsonElement
     {
         get
         {
-            var doc = _document;
+            var doc = Owner;
             if (doc is null)
                 return LuminJsonNumberKind.Undefined;
             uint kind = doc.RowAtValidated(Index).Meta >> 29;
@@ -83,7 +83,7 @@ public readonly partial struct LuminJsonElement
     public bool TryGetInt32(out int value)
     {
         value = 0;
-        var doc = _document;
+        var doc = Owner;
         if (doc is null)
             return false;
         ref readonly Row row = ref doc.RowAtValidated(Index);
@@ -110,7 +110,7 @@ public readonly partial struct LuminJsonElement
     public bool TryGetUInt32(out uint value)
     {
         value = 0;
-        var doc = _document;
+        var doc = Owner;
         if (doc is null)
             return false;
         ref readonly Row row = ref doc.RowAtValidated(Index);
@@ -132,7 +132,7 @@ public readonly partial struct LuminJsonElement
     public bool TryGetInt64(out long value)
     {
         value = 0;
-        var doc = _document;
+        var doc = Owner;
         if (doc is null)
             return false;
         ref readonly Row row = ref doc.RowAtValidated(Index);
@@ -159,7 +159,7 @@ public readonly partial struct LuminJsonElement
     public bool TryGetUInt64(out ulong value)
     {
         value = 0;
-        var doc = _document;
+        var doc = Owner;
         if (doc is null)
             return false;
         ref readonly Row row = ref doc.RowAtValidated(Index);
@@ -181,7 +181,7 @@ public readonly partial struct LuminJsonElement
     public bool TryGetSingle(out float value)
     {
         value = 0;
-        var doc = _document;
+        var doc = Owner;
         if (doc is null)
             return false;
         ref readonly Row row = ref doc.RowAtValidated(Index);
@@ -209,7 +209,7 @@ public readonly partial struct LuminJsonElement
     public bool TryGetDouble(out double value)
     {
         value = 0;
-        var doc = _document;
+        var doc = Owner;
         if (doc is null)
             return false;
         ref readonly Row row = ref doc.RowAtValidated(Index);
@@ -240,7 +240,7 @@ public readonly partial struct LuminJsonElement
     public bool TryGetDecimal(out decimal value)
     {
         value = 0;
-        var doc = _document;
+        var doc = Owner;
         if (doc is null)
             return false;
         ref readonly Row row = ref doc.RowAtValidated(Index);
