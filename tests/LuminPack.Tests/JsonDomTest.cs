@@ -289,6 +289,125 @@ public sealed class JsonDomTest
         }
     }
 
+    /// <summary>Checks that a scalar patch preserves its raw surroundings and the enclosing writer's state.</summary>
+    /// <param name="utf8">Selects the source encoding.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SinglePatchPreservesSourceAndWriter(bool utf8)
+    {
+        const string json = "{ \"a\":-0.0e+2, \"items\" : [ 0, { \"id\":1, \"i\\u0064\" : 4, " +
+            "\"text\":\"\u65e5\u672c\u8a9e\" } ], \"end\":\"\\t\" }";
+        var tree = utf8 ? LuminJsonNode.Parse(Encoding.UTF8.GetBytes(json)) : LuminJsonNode.Parse(json);
+        tree["items"][1]["id"] = -1234;
+        string expected = json.Replace(" : 4,", " : -1234,");
+        Assert.Equal(expected, tree.ToJsonString());
+        Assert.Equal(Encoding.UTF8.GetBytes(expected), tree.ToUtf8Bytes());
+
+        var output = new ArrayBufferWriter<byte>();
+        var writer = new LuminPackJsonWriter(output, null!, 5);
+        writer.WriteArrayStart<LuminPackUtf8LengthOptions>();
+        writer.Write<LuminPackUtf8LengthOptions>(1);
+        tree.WriteTo<LuminPackUtf8LengthOptions>(ref writer);
+        Assert.Equal(1, writer.Depth);
+        Assert.False(writer.IsFirstElement);
+        writer.Write<LuminPackUtf8LengthOptions>(2);
+        writer.WriteArrayEnd<LuminPackUtf8LengthOptions>();
+        writer.FlushToBufferWriter();
+        Assert.Equal("[1," + expected + ",2]", Encoding.UTF8.GetString(output.WrittenSpan));
+
+        tree["items"][1]["id"] = null;
+        Assert.Equal(json.Replace(" : 4,", " : null,"), tree.ToJsonString());
+    }
+
+    /// <summary>Checks last-match lookup and original key spelling across sparse and dense edits.</summary>
+    /// <param name="visitOther">Whether to materialize a second slot before expansion.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SparseNameHintKeepsDuplicateOrderAndEscapedSpelling(bool visitOther)
+    {
+        var duplicates = LuminJsonNode.Parse("""{"na\u006de":0,"name":1,"n\u0061me":2}""").AsObject();
+        var iterator = duplicates.GetEnumerator();
+        Assert.True(iterator.MoveNext());
+        Assert.Equal(0, iterator.Current.Value.GetInt32());
+        Assert.Equal(2, duplicates["name"].GetInt32());
+        duplicates["name"] = 3;
+        Assert.Equal("""{"na\u006de":0,"name":1,"n\u0061me":3}""", duplicates.ToJsonString());
+
+        var tree = LuminJsonNode.Parse("""{"n\u0061me":1, "a":2}""").AsObject();
+        var first = tree["name"];
+        Assert.Same(first, tree[new string("name".ToCharArray())]);
+        tree["name"] = 4;
+        Assert.Null(first.Parent);
+        Assert.Equal("""{"n\u0061me":4, "a":2}""", tree.ToJsonString());
+        if (visitOther)
+            Assert.Equal(2, tree["a"].GetInt32());
+        tree.Add("b", 3);
+        Assert.Equal("""{"n\u0061me":4,"a":2,"b":3}""", tree.ToJsonString());
+        Assert.True(tree.Remove("name"));
+        Assert.Equal("""{"a":2,"b":3}""", tree.ToJsonString());
+    }
+
+    /// <summary>Checks a graft with the same row index but a different source document.</summary>
+    [Fact]
+    public void GraftedPatchKeepsItsOwnSourceWindow()
+    {
+        var owner = LuminJsonNode.Parse("""{ "old" : { "wrong" : 0 } }""");
+        var donor = LuminJsonNode.Parse("""{"new":{"right":1,"tail":-0.00}}""").AsObject();
+        var child = donor["new"];
+        Assert.True(donor.Remove("new"));
+        child["right"] = 23;
+        owner["old"] = child;
+        Assert.Equal("""{ "old" : {"right":23,"tail":-0.00} }""", owner.ToJsonString());
+    }
+
+    /// <summary>Checks sparse path validation when the output requests more space.</summary>
+    /// <param name="replace">Whether the callback edits or only visits another property.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SinglePatchDetectsOutputMutation(bool replace)
+    {
+        string json = "{\"prefix\":\"" + new string('x', 4096) + "\",\"nested\":{\"value\":1},\"other\":false}";
+        var tree = LuminJsonNode.Parse(Encoding.UTF8.GetBytes(json));
+        tree["nested"]["value"] = 2;
+        var output = new MutatingOutput(() =>
+        {
+            if (replace)
+                tree["nested"]["value"] = 3;
+            else
+                _ = tree["other"];
+        });
+        Assert.Throws<InvalidOperationException>(() => tree.WriteTo(output));
+    }
+
+    /// <summary>Changes an active tree once, on the first committed output chunk.</summary>
+    private sealed class MutatingOutput : IBufferWriter<byte>
+    {
+        private readonly ArrayBufferWriter<byte> _output = new(256);
+        private Action? _change;
+
+        /// <summary>Captures the edit until the first output chunk.</summary>
+        /// <param name="change">Action to run while writing the tree.</param>
+        internal MutatingOutput(Action change) => _change = change;
+
+        /// <inheritdoc/>
+        public void Advance(int count)
+        {
+            _output.Advance(count);
+            var change = _change;
+            _change = null;
+            change?.Invoke();
+        }
+
+        /// <inheritdoc/>
+        public Memory<byte> GetMemory(int sizeHint = 0) => _output.GetMemory(sizeHint);
+
+        /// <inheritdoc/>
+        public Span<byte> GetSpan(int sizeHint = 0) => _output.GetSpan(sizeHint);
+    }
+
     /// <summary>Checks exact patches, sparse and dense edits, ordering, cycle rejection and independent snapshots.</summary>
     /// <param name="utf8">Selects the source encoding.</param>
     [Theory]

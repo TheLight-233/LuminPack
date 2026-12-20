@@ -18,7 +18,7 @@ public abstract class LuminJsonContainer : LuminJsonNode
 
         /// <summary>Records an original child, an edited child or a new entry.</summary>
         /// <param name="row">Original value row, or minus one for a new entry.</param>
-        /// <param name="key">The decoded key of an inserted property.</param>
+        /// <param name="key">An inserted key or a verified name hint for a single sparse child.</param>
         /// <param name="node">A materialized child, when available.</param>
         internal Slot(int row, string? key, LuminJsonNode? node)
         {
@@ -86,7 +86,9 @@ public abstract class LuminJsonContainer : LuminJsonNode
         if (slots is null)
         {
             slots = new Slot[4];
-            LuminPackMarshal.GetNotNullArrayReference(slots) = _single;
+            // Only new entries carry a key once the single sparse slot is gone.
+            LuminPackMarshal.GetNotNullArrayReference(slots) = !Expanded && _single.Key is not null
+                ? new Slot(_single.Row, null, _single.Node) : _single;
             _single = default;
             _slots = slots;
         }
@@ -151,6 +153,9 @@ public abstract class LuminJsonContainer : LuminJsonNode
     {
         if (Expanded)
             return;
+        // Expanded source entries write the original name, including escapes.
+        if (_single.Key is not null)
+            _single = new Slot(_single.Row, null, _single.Node);
         int count = Count;
         int skipName = this is LuminJsonObject ? 1 : 0;
         int next = Source.Index + 2 + skipName;
@@ -183,7 +188,25 @@ public abstract class LuminJsonContainer : LuminJsonNode
         if (name is null)
             LuminPackExceptionHelper.ThrowArgumentNullException(nameof(name));
         if (!Expanded)
-            return Source.Document.FindIndex(Source.Index, name.AsSpan());
+        {
+            if (SlotCount == 1 && _single.Key == name)
+                return _single.Row;
+            int row = Source.Document.FindIndex(Source.Index, name.AsSpan());
+            // Enumeration can materialize an earlier duplicate. Remember the
+            // name only after lookup has verified the last matching row.
+            if (SlotCount == 1 && row == _single.Row && name.Length <= 32)
+                _single = new Slot(row, name, _single.Node);
+            return row;
+        }
+        return FindExpandedName(name);
+    }
+
+    /// <summary>Finds a decoded name among an expanded object's direct children.</summary>
+    /// <param name="name">The decoded name.</param>
+    /// <returns>The last matching slot or minus one.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int FindExpandedName(string name)
+    {
         if (SlotCount >= 32)
         {
             if (_names is null)
@@ -225,6 +248,8 @@ public abstract class LuminJsonContainer : LuminJsonNode
     /// <returns>The live child.</returns>
     internal LuminJsonNode Child(int position)
     {
+        if (!Expanded && SlotCount == 1 && _single.Row == position)
+            return _single.Node!;
         int index = Expanded ? position : SparseIndex(position);
         if (index >= 0 && SlotAt(index).Node is { } existing)
             return existing;

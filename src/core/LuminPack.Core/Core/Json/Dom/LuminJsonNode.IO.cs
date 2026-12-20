@@ -99,6 +99,56 @@ public abstract partial class LuminJsonNode
     {
         private Frame _first;
     }
+
+    /// <summary>Combines unchanged ranges around a single scalar edit in one source document.</summary>
+    /// <typeparam name="TOptions">The active document profile.</typeparam>
+    /// <param name="writer">The destination writer.</param>
+    /// <param name="root">The first edited container.</param>
+    /// <param name="path">Local frames for validating the path across output callbacks.</param>
+    /// <returns>True after writing the patch, or false without changing the writer.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryWriteSinglePatch<TOptions>(ref LuminPackJsonWriter writer, LuminJsonContainer root,
+        scoped Span<Frame> path) where TOptions : struct, ILuminPackOptions
+    {
+        var current = root;
+        for (int i = 0; i < path.Length; i++)
+        {
+            if (current.Expanded || current.SlotCount != 1)
+                return false;
+            ref readonly var slot = ref current.SlotAt(0);
+            var node = slot.Node!;
+            if (!node.Changed)
+                return false;
+            path[i] = new Frame(current);
+            if (node is LuminJsonValue scalar)
+            {
+                var source = root.Source;
+                var doc = source.Document;
+                var outer = doc.At(source.Index);
+                var previous = doc.At(slot.Row);
+                writer.BeginDocumentPatch<TOptions>();
+                writer.WriteDocumentSlice<TOptions>(doc, outer.Start, previous.Start - outer.Start);
+                writer.Depth += i;
+                writer.IsFirstElement = true;
+                scalar.WriteScalar<TOptions>(ref writer);
+                for (int j = i; j >= 0; j--)
+                    path[j].CheckUnchanged();
+                int after = previous.Start + previous.Length;
+                writer.WriteDocumentSlice<TOptions>(doc, after, outer.Start + outer.Length - after);
+                writer.Depth -= i + 1;
+                writer.IsFirstElement = false;
+                for (int j = i; j >= 0; j--)
+                    path[j].CheckUnchanged();
+                return true;
+            }
+            // A container grafted from another tree, or moved within this tree,
+            // needs its own source offsets and the normal traversal.
+            if (node.Source.Index != slot.Row || node.Source.Document != root.Source.Document)
+                return false;
+            current = (LuminJsonContainer)node;
+        }
+        return false;
+    }
 #endif
 
     /// <summary>Walks only edited containers, with bounded call stack even for deeply nested changes.</summary>
@@ -112,6 +162,8 @@ public abstract partial class LuminJsonNode
 #if NET8_0_OR_GREATER
         LocalFrames local = default;
         scoped Span<Frame> stack = local;
+        if (TryWriteSinglePatch<TOptions>(ref writer, root, stack))
+            return;
 #else
         Span<Frame> stack = default;
 #endif
@@ -159,6 +211,15 @@ public abstract partial class LuminJsonNode
         private int _index;
         private int _offset;
 
+        /// <summary>Checks both structural edits and newly materialized sparse slots.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal readonly void CheckUnchanged()
+        {
+            _container.CheckVersion(_version);
+            if (_container.SlotCount != _count)
+                LuminPackExceptionHelper.ThrowInvalidOperationException("JSON children changed during writing.");
+        }
+
         /// <summary>Captures the original slot order before any output callbacks.</summary>
         /// <param name="container">A changed object or array.</param>
         internal Frame(LuminJsonContainer container)
@@ -197,9 +258,7 @@ public abstract partial class LuminJsonNode
             var source = _container.Source;
             while (true)
             {
-                _container.CheckVersion(_version);
-                if (_container.SlotCount != _count)
-                    LuminPackExceptionHelper.ThrowInvalidOperationException("JSON children changed during writing.");
+                CheckUnchanged();
                 if (_index == _count)
                     break;
                 var slot = _container.SlotAt(_index++);
