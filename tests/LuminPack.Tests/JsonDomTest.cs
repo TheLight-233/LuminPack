@@ -637,6 +637,64 @@ public sealed class JsonDomTest
         Assert.True(clone["data"][0].ValueEquals("🙂"u8));
     }
 
+    /// <summary>Compares direct numeric traversal with scalar conversions and lifetime checks.</summary>
+    /// <param name="utf8">Selects the source encoding.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NumericArrayCursorsPreserveConversions(bool utf8)
+    {
+        const string json = "[[-2147483648,-1,-0,0,2147483647],[1.25,0,-0,-0.0,1e200,-1.5,18446744073709551615],[],[1.0],[2147483648],[true],[{}]]";
+        using var doc = utf8 ? LuminJsonDocument.Parse(Encoding.UTF8.GetBytes(json)) : LuminJsonDocument.Parse(json);
+        var root = doc.RootElement;
+        var ints = root[0].EnumerateInt32Array();
+        Assert.Throws<InvalidOperationException>(() => ints.Current);
+        Assert.True(ints.MoveNext());
+        var copy = ints;
+        Assert.Equal(int.MinValue, copy.Current);
+        int i = 0;
+        do
+        {
+            Assert.Equal(root[0][i++].GetInt32(), ints.Current);
+        } while (ints.MoveNext());
+        Assert.Equal(5, i);
+        Assert.False(ints.MoveNext());
+        Assert.Throws<InvalidOperationException>(() => ints.Current);
+        Assert.Equal(int.MinValue, copy.Current);
+        i = 0;
+        foreach (double value in root[1].EnumerateDoubleArray())
+            Assert.Equal(BitConverter.DoubleToInt64Bits(root[1][i++].GetDouble()), BitConverter.DoubleToInt64Bits(value));
+        Assert.Equal(7, i);
+        Assert.False(root[2].EnumerateDoubleArray().MoveNext());
+        Assert.False(root[2].EnumerateInt32Array().MoveNext());
+        Assert.Throws<FormatException>(() => root[3].EnumerateInt32Array().MoveNext());
+        Assert.Throws<FormatException>(() => root[4].EnumerateInt32Array().MoveNext());
+        Assert.Throws<InvalidOperationException>(() => root[5].EnumerateDoubleArray().MoveNext());
+        Assert.Throws<InvalidOperationException>(() => root[6].EnumerateInt32Array().MoveNext());
+        Assert.Throws<InvalidOperationException>(() => root.EnumerateDoubleArray());
+        Assert.Throws<InvalidOperationException>(() => root[0][0].EnumerateInt32Array());
+        Assert.False(default(LuminJsonElement.NumberEnumerator<double>).MoveNext());
+        doc.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => copy.MoveNext());
+        Assert.Throws<ObjectDisposedException>(() => copy.Current);
+    }
+
+    /// <summary>Rejects numeric iterators from both successful and failed previous generations.</summary>
+    [Fact]
+    public void NumericArrayCursorsTrackParserLifetime()
+    {
+        using var parser = new LuminJsonParser();
+        var cursor = parser.ParseBorrowed("[1,2]"u8.ToArray()).EnumerateInt32Array();
+        Assert.True(cursor.MoveNext());
+        var next = parser.ParseBorrowed("[1.0,2.0]"u8.ToArray()).EnumerateDoubleArray();
+        Assert.Throws<ObjectDisposedException>(() => cursor.Current);
+        Assert.Throws<ObjectDisposedException>(() => cursor.MoveNext());
+        Assert.True(next.MoveNext());
+        Assert.Throws<FormatException>(() => parser.ParseBorrowed("[1,"u8.ToArray()));
+        Assert.Throws<ObjectDisposedException>(() => next.Current);
+        Assert.Throws<ObjectDisposedException>(() => next.MoveNext());
+    }
+
     /// <summary>Ensures no view can dereference a later generation of a sequential parser.</summary>
     [Fact]
     public void ReusableParserInvalidatesViewsOnSuccessFailureAndDisposal()

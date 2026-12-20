@@ -48,6 +48,8 @@ For ordinary types marked with `[LuminPackPoolRent]`, even the APIs without `ref
 
 Use `LuminJsonDocument.Parse` for a disposable, read-only document over a string, a character span, UTF-8 bytes or a segmented UTF-8 sequence. Byte input is copied unless you explicitly borrow stable `ReadOnlyMemory<byte>` with `ParseBorrowed`. The default depth limit is 1024. The root, subtrees, iterators and spans share the document lifetime. `element.Clone()` and `LuminJsonElement.Parse` return independently owned elements.
 
+For flat arrays of known numbers, use `element.EnumerateInt32Array()` or `element.EnumerateDoubleArray()` in a `foreach` loop. These iterators apply the scalar getter rules and share the element lifetime. For heterogeneous arrays, use `EnumerateArray()` with per-item `TryGet` calls.
+
 For sequential UTF-8 messages use `using var parser = new LuminJsonParser();` and `var root = parser.ParseBorrowed(message);`. Use one parser per consumer. Finish reading and clone retained subtrees before the next call. A failed parse also invalidates earlier views and spans.
 
 To replace a value on UTF-8 output use `root.WriteTo(output, new LuminJsonEdit(target, 17))`. Multiple edits must be disjoint and in document order. The original tree stays unchanged. Use `LuminJsonNode` when you need to insert or remove properties or array items.

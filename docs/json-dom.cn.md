@@ -65,6 +65,17 @@ foreach (ReadOnlyMemory<byte> message in messages)
 }
 ```
 
+## 遍历数值数组
+
+已知一维数组中的元素都是数字时，可以直接使用 `EnumerateInt32Array()` 或 `EnumerateDoubleArray()`。它们按输入顺序读取，不会创建临时数值数组。每项的转换规则与 `GetInt32()` 或 `GetDouble()` 一致。遇到非数值、超出范围的整数或嵌套容器时，遍历会抛出异常。类型不确定时，使用 `EnumerateArray()` 和各元素的 `TryGet` 方法。
+
+```csharp
+using var doc = LuminJsonDocument.Parse("[1.5,2,-3.25]"u8);
+double total = 0;
+foreach (double value in doc.RootElement.EnumerateDoubleArray())
+    total += value;
+```
+
 ## 读取类型不确定的标量
 
 `LuminJsonElement` 和 `LuminJsonNode` 都提供 `TryGetInt32`、`TryGetUInt32`、`TryGetInt64`、`TryGetUInt64`、`TryGetSingle`、`TryGetDouble`、`TryGetDecimal`、`TryGetBoolean` 和 `TryGetString`。每个方法都用对应类型的 `out` 参数返回结果。元素缺失、显式 `null`、类型不符或数值越界时，方法返回 `false`，结果为默认值。文档释放后再读取仍抛出 `ObjectDisposedException`。

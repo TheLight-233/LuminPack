@@ -44,9 +44,9 @@ public readonly partial struct LuminJsonElement
         private readonly LuminJsonDocument _document;
         private readonly uint _version;
         private readonly int _end;
-        private int _next;
-        // Children begin after a one-row header, so row zero means unpositioned.
+        private int _nextMixed;
         private int _current;
+        private bool _positioned;
 
         /// <summary>Starts immediately after the container header.</summary>
         /// <param name="document">The document owner.</param>
@@ -57,11 +57,12 @@ public readonly partial struct LuminJsonElement
         {
             _document = document;
             _version = document.Version;
-            _next = index + 1;
+            _nextMixed = index + 1;
             // A complemented end denotes a mixed array whose subtrees must be skipped.
             int end = index + link.Width;
             _end = link.Width == link.UnpackedCount + 1 ? end : ~end;
-            _current = 0;
+            _current = index;
+            _positioned = false;
         }
 
         /// <summary>Gets the current item.</summary>
@@ -70,7 +71,7 @@ public readonly partial struct LuminJsonElement
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
-                if (_current == 0)
+                if (!_positioned)
                     LuminPackExceptionHelper.ThrowInvalidOperationException("The enumerator is not positioned on a value.");
                 _document.EnsureVersion(_version);
                 _ = _document.Rows;
@@ -97,17 +98,20 @@ public readonly partial struct LuminJsonElement
                 return false;
             _document.EnsureVersion(_version);
             var rows = _document.Rows;
-            int next = _next;
+            int next = _current + 1;
             if (next < _end)
-                _next = next + 1;
-            else if (next < ~_end)
-                _next = LuminJsonDocument.Next(rows, next);
+                _current = next;
+            else if (_nextMixed < ~_end)
+            {
+                _current = _nextMixed;
+                _nextMixed = LuminJsonDocument.Next(rows, _current);
+            }
             else
             {
-                _current = 0;
+                _positioned = false;
                 return false;
             }
-            _current = next;
+            _positioned = true;
             return true;
         }
     }

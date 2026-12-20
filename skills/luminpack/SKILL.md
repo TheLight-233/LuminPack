@@ -114,6 +114,8 @@ IDE quick actions are bundled in `LuminPack.Generator`, which comes automaticall
 
 With Core and Next from source, use [the JSON DOM](../../docs/json-dom.md) for a variable subtree or an unknown schema. Keep fixed models on the generated typed path. Use `using var doc = LuminJsonDocument.Parse(input)` for reads. For UTF-8 memory that stays alive and unchanged until disposal, `ParseBorrowed` avoids copying. Use `TryGetStringUtf8` for a borrowed decoded span, even for escaped UTF-8 strings. Clone any element that escapes the document lifetime. For edits use `LuminJsonNode.Parse` or `element.ToNode()`.
 
+For flat arrays of known numbers, use `element.EnumerateInt32Array()` or `element.EnumerateDoubleArray()` in a `foreach` loop. These iterators apply the scalar getter rules and share the element lifetime. For heterogeneous arrays, use `EnumerateArray()` with per-item `TryGet` calls.
+
 For sequential UTF-8 messages use `using var parser = new LuminJsonParser();` and `var root = parser.ParseBorrowed(message);`. Use one parser per consumer. Finish reading and clone retained subtrees before the next call. A failed parse also invalidates earlier views and spans.
 
 To replace a value on UTF-8 output use `root.WriteTo(output, new LuminJsonEdit(target, 17))`. Multiple edits must be disjoint and in document order. The original tree stays unchanged. Use `LuminJsonNode` when you need to insert or remove properties or array items.

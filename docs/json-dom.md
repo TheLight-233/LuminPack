@@ -65,6 +65,17 @@ foreach (ReadOnlyMemory<byte> message in messages)
 }
 ```
 
+## Walk numeric arrays
+
+For a flat array of known numbers, use `EnumerateInt32Array()` or `EnumerateDoubleArray()` to read values in source order without building a temporary array. Each item follows the conversion rules of `GetInt32()` or `GetDouble()`. Non-numeric items, out-of-range integer conversions and nested containers cause an exception. For uncertain types, use `EnumerateArray()` with the element's `TryGet` methods.
+
+```csharp
+using var doc = LuminJsonDocument.Parse("[1.5,2,-3.25]"u8);
+double total = 0;
+foreach (double value in doc.RootElement.EnumerateDoubleArray())
+    total += value;
+```
+
 ## Read scalars with uncertain types
 
 Both `LuminJsonElement` and `LuminJsonNode` provide `TryGetInt32`, `TryGetUInt32`, `TryGetInt64`, `TryGetUInt64`, `TryGetSingle`, `TryGetDouble`, `TryGetDecimal`, `TryGetBoolean` and `TryGetString`. Each takes an `out` parameter of the corresponding type. A missing element, JSON null, a different kind or an out-of-range number returns `false` and the default value. Access after document disposal still throws `ObjectDisposedException`.

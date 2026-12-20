@@ -313,6 +313,15 @@ public readonly partial struct LuminJsonElement
     {
         var doc = Document;
         ref readonly Row row = ref doc.RowAtValidated(Index);
+        return AsInt32(in row);
+    }
+
+    /// <summary>Reads a numeric row with the corresponding element conversion rules.</summary>
+    /// <param name="row">The currently validated row.</param>
+    /// <returns>The converted number.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int AsInt32(in Row row)
+    {
         uint kind = row.Meta >> 29;
         ulong magnitude = row.Number;
         if (kind == (uint)RowKind.IntegerPositive && magnitude <= int.MaxValue)
@@ -350,6 +359,15 @@ public readonly partial struct LuminJsonElement
     {
         var doc = Document;
         ref readonly Row row = ref doc.RowAtValidated(Index);
+        return AsDouble(in row);
+    }
+
+    /// <summary>Reads a numeric row with the corresponding element conversion rules.</summary>
+    /// <param name="row">The currently validated row.</param>
+    /// <returns>The converted number.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double AsDouble(in Row row)
+    {
         uint kind = row.Meta >> 29;
         if (kind == (uint)RowKind.Floating)
             return BitConverter.Int64BitsToDouble(unchecked((long)row.Number));
