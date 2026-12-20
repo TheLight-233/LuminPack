@@ -72,11 +72,9 @@ public sealed partial class LuminJsonDocument
             ReleaseTables();
         _recent = 0;
         _rootKey0 = _rootKey1 = _rootKey2 = 0;
-        if (_decoded.Used != 0)
-        {
-            _decoded.Buffer.AsSpan(0, _decoded.Used).Clear();
-            _decoded.Used = 0;
-        }
+        var decoded = new DecodedBuffer { Buffer = DecodedBytes };
+        if (_decodedLength != 0)
+            decoded.Buffer.AsSpan(0, _decodedLength).Clear();
         Row[] rows = Rows;
         bool complete = false;
         try
@@ -84,7 +82,7 @@ public sealed partial class LuminJsonDocument
             if ((uint)input.Length > Row.MaxLength)
                 LuminPackExceptionHelper.ThrowFormatException("JSON document exceeds the supported input length.");
             var span = input.Span;
-            ParseValueUtf8(span, ref rows, maxDepth, 0, ref _decoded);
+            ParseValueUtf8(span, ref rows, maxDepth, 0, ref decoded);
             ref Row root = ref LuminPackMarshal.GetNotNullArrayReference(rows);
             int end = root.Start + root.Length;
             if (end < span.Length && HeadUtf8(ref MemoryMarshal.GetReference(span), span.Length, ref end) != -1)
@@ -100,9 +98,11 @@ public sealed partial class LuminJsonDocument
             if (!complete)
             {
                 _utf8 = default;
-                if (_decoded.Buffer is not null)
-                    _decoded.Release(failed: true);
+                if (decoded.Buffer is not null)
+                    decoded.Release(failed: true);
             }
+            _textStorage = decoded.Buffer;
+            _decodedLength = decoded.Used;
         }
     }
 }

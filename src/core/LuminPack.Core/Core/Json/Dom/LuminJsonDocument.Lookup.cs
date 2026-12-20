@@ -549,7 +549,7 @@ public sealed partial class LuminJsonDocument
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool MatchesEscapedUtf8(in Row row, ReadOnlySpan<byte> name) =>
         row.DecodedLength == name.Length &&
-        _decoded.Buffer.AsSpan(row.DecodedStart, name.Length).SequenceEqual(name);
+        DecodedBytes.AsSpan(row.DecodedStart, name.Length).SequenceEqual(name);
 
     /// <summary>Scans UTF-16 property names including escaped text.</summary>
     /// <param name="index">The object row.</param>
@@ -722,7 +722,7 @@ public sealed partial class LuminJsonDocument
     /// <returns>The unquoted bytes owned or borrowed by this document.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal ReadOnlySpan<byte> StringUtf8(Row row) => row.IsEscapedString
-        ? _decoded.Buffer.AsSpan(row.DecodedStart, row.DecodedLength)
+        ? DecodedBytes.AsSpan(row.DecodedStart, row.DecodedLength)
         : Bytes.Slice(row.Offset + 1, row.Length - 2);
 
     /// <summary>Creates a managed string from a name or string value.</summary>

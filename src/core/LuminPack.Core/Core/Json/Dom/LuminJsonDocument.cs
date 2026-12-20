@@ -95,9 +95,13 @@ public sealed partial class LuminJsonDocument : IDisposable
     }
 
     private Row[]? _rows;
-    private DecodedBuffer _decoded;
     private ReadOnlyMemory<byte> _utf8;
-    private string? _text;
+    // A validated input always has at least one code unit. Only a UTF-16
+    // document owns a string and only a UTF-8 document has decoded bytes.
+    private object? _textStorage;
+    private int _decodedLength;
+    // Called for escaped UTF-8 tokens and reusable UTF-8 storage only.
+    private byte[]? DecodedBytes => Unsafe.As<byte[]>(_textStorage);
     // Only a detached document is unreachable through a public IDisposable owner.
     // Sharing its root on Clone is safe even after a generated field has been replaced.
     private enum Storage : byte { Detached, ManagedDocument, RentedIndex, RentedInputAndIndex }
@@ -116,9 +120,9 @@ public sealed partial class LuminJsonDocument : IDisposable
     {
         _rows = rows;
         _utf8 = utf8;
-        _text = text;
+        _textStorage = (object?)text ?? decoded.Buffer;
         _storage = storage;
-        _decoded = decoded;
+        _decodedLength = decoded.Used;
     }
 
     /// <summary>Gets the single top-level JSON value.</summary>
@@ -258,10 +262,11 @@ public sealed partial class LuminJsonDocument : IDisposable
         }
         // Repeated records may share immutable decoded text. The clone takes
         // only the strings it needs, independent of their original order.
-        DecodedBuffer decoded = decodedLength == 0 ? default : _decoded.CopyRows(copy, decodedLength);
-        return _text is null
+        DecodedBuffer decoded = decodedLength == 0 ? default :
+            new DecodedBuffer { Buffer = DecodedBytes }.CopyRows(copy, decodedLength);
+        return Utf8
             ? new LuminJsonDocument(copy, _utf8.Slice(start, root.Length).ToArray(), null, Storage.Detached, decoded).RootElement
-            : new LuminJsonDocument(copy, default, _text.Substring(start, root.Length), Storage.Detached).RootElement;
+            : new LuminJsonDocument(copy, default, ((string)_textStorage!).Substring(start, root.Length), Storage.Detached).RootElement;
     }
 
     internal Row[] Rows
@@ -288,16 +293,16 @@ public sealed partial class LuminJsonDocument : IDisposable
         return ref Unsafe.Add(ref LuminPackMarshal.GetNotNullArrayReference(rows), index);
     }
 
-    internal bool Utf8 => _text is null;
+    internal bool Utf8 => !_utf8.IsEmpty;
     internal ReadOnlySpan<byte> Bytes => _utf8.Span;
-    internal ReadOnlySpan<char> Text => _text.AsSpan();
+    internal ReadOnlySpan<char> Text => (_textStorage as string).AsSpan();
 
     /// <summary>Reuses the immutable source string when a token covers it completely.</summary>
     /// <param name="row">A token row from the live document.</param>
     /// <returns>The original spelling of the token.</returns>
-    internal string RawText(Row row) => _text is null
+    internal string RawText(Row row) => Utf8
         ? Core.LuminPackJsonReader.CreateUtf8String(Bytes.Slice(row.Start, row.Length))
-        : _text.Substring(row.Start, row.Length);
+        : ((string)_textStorage!).Substring(row.Start, row.Length);
 
     /// <summary>Finds the next sibling in constant time, including across a nested subtree.</summary>
     /// <param name="rows">The live index.</param>
@@ -325,14 +330,12 @@ public sealed partial class LuminJsonDocument : IDisposable
             ReturnInput();
         if (_firstTable is not null)
             ReleaseTables();
-        if (_decoded.Buffer is not null)
+        if (_textStorage is not null)
         {
-            if (Pooled)
-                _decoded.Release();
-            else
-                _decoded = default;
+            if (Utf8 && Pooled)
+                ReturnBytes(DecodedBytes!, _decodedLength);
+            _textStorage = null;
         }
-        _text = null;
         _utf8 = default;
     }
 
