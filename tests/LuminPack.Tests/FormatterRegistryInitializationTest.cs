@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Diagnostics;
 using System.Reflection;
 using LuminPack.Code;
 using LuminPack.Option;
@@ -69,32 +68,7 @@ public sealed class FormatterRegistryInitializationTest
     [Fact]
     public void ConcurrentInitializationAndPublicationRemainConsistent()
     {
-        // The SDK host can be x64 even when VSTest runs a self-contained x86 assembly.
-        // Use this assembly's apphost so the worker retains the tested architecture.
-        string assemblyPath = typeof(FormatterRegistryInitializationTest).Assembly.Location;
-        string appHost = Path.ChangeExtension(assemblyPath, OperatingSystem.IsWindows() ? ".exe" : null);
-        Assert.True(File.Exists(appHost), "The isolated registry worker apphost is missing: " + appHost);
-        var start = new ProcessStartInfo(appHost)
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-        start.ArgumentList.Add("--registry-initialization-worker");
-        using var worker = Process.Start(start)!;
-        var output = worker.StandardOutput.ReadToEndAsync();
-        var error = worker.StandardError.ReadToEndAsync();
-        // Allow for apphost startup and the worker's independent, bounded synchronization waits.
-        bool finished = worker.WaitForExit(120_000);
-        if (!finished)
-        {
-            worker.Kill(entireProcessTree: true);
-            worker.WaitForExit();
-        }
-        string diagnostics = output.GetAwaiter().GetResult() + error.GetAwaiter().GetResult();
-        Assert.True(finished, "The isolated registry initialization worker did not complete. " + diagnostics);
-        Assert.True(worker.ExitCode == 0, "Worker exit code " + worker.ExitCode + ": " + diagnostics);
+        TestWorker.Run("--registry-initialization-worker");
     }
 
     /// <summary>Coordinates the first lookup and registration for one fresh closed profile.</summary>

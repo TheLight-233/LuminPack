@@ -1125,7 +1125,27 @@ public sealed class JsonDomTest
 
     /// <summary>Checks scalar conversions and measures steady-state access after warming the escape and index leases.</summary>
     [Fact]
-    public void WarmAccessDoesNotAllocate()
+    public void WarmAccessDoesNotAllocate() => TestWorker.Run("--dom-warm");
+
+    /// <summary>Runs one allocation check without test host activity or shared pool pressure.</summary>
+    /// <param name="args">The command supplied to the test apphost.</param>
+    /// <returns>True for a recognized DOM worker command.</returns>
+    internal static bool RunAllocationWorker(string[] args)
+    {
+        if (args.Length != 1)
+            return false;
+        switch (args[0])
+        {
+            case "--dom-warm": MeasureWarmAccess(); break;
+            case "--dom-utf8": MeasureFailedReads(true); break;
+            case "--dom-utf16": MeasureFailedReads(false); break;
+            default: return false;
+        }
+        return true;
+    }
+
+    /// <summary>Warms and measures DOM access in the isolated worker.</summary>
+    private static void MeasureWarmAccess()
     {
         using var document = LuminJsonDocument.Parse("""{"a":[1,2,3],"b":"\u0041"}"""u8);
         var root = document.RootElement;
@@ -1369,15 +1389,13 @@ public sealed class JsonDomTest
 
     /// <summary>Measures mismatched types, numeric overflows and canonical edited values after warmup.</summary>
     /// <param name="utf8">Selects byte input when true.</param>
-    /// <returns>The isolated allocation check.</returns>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public Task FailedTryReadsDoNotAllocate(bool utf8) =>
-        Task.Factory.StartNew(() => MeasureFailedReads(utf8), CancellationToken.None,
-            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+    public void FailedTryReadsDoNotAllocate(bool utf8) =>
+        TestWorker.Run(utf8 ? "--dom-utf8" : "--dom-utf16");
 
-    /// <summary>Keeps setup, warmup and the exact allocation check together on a dedicated thread.</summary>
+    /// <summary>Measures failed reads after warming the selected encoding.</summary>
     /// <param name="utf8">Selects the document encoding.</param>
     private static void MeasureFailedReads(bool utf8)
     {

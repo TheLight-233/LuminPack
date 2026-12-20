@@ -226,6 +226,8 @@ namespace LuminPackUnitTest
         /// <param name="args">The args used by this operation.</param>
         static void Main(string[] args)
         {
+            if (JsonDomTest.RunAllocationWorker(args))
+                return;
             if (args.Contains("--registry-initialization-worker", StringComparer.Ordinal))
             {
                 Environment.Exit(FormatterRegistryInitializationTest.RunWorker());
