@@ -49,6 +49,33 @@ for (int n = 0; n < 128; n++)
     flags[n] = 128;
     Check(!LuminPackInputPolicy.AreCanonicalBooleans(flags));
 
+    if (n is >= 8 and <= 32 && Simd128.CanNarrowJson)
+    {
+        var output = new byte[n];
+        Check(ShortAsciiTranscoder.TryEncode(prefix, output, true));
+        Check(output.AsSpan().SequenceEqual(Encoding.ASCII.GetBytes(prefix)));
+        foreach (char invalid in "\n\"\\\u00FF\u8000")
+        {
+            output.AsSpan().Fill(0xaa);
+            Check(!ShortAsciiTranscoder.TryEncode(prefix[..^1] + invalid, output, true));
+            Check(output.AsSpan().IndexOfAnyExcept((byte)0xaa) < 0);
+        }
+    }
+
+    if (n > 0)
+    {
+        foreach (char ch in "x\u4E2D")
+        {
+            string record = new string(ch, n);
+            byte[] payload = Encoding.UTF8.GetBytes(record);
+            byte[] encoded = new byte[n * 3];
+            Check(StringSerializer.EncodeUtf8Record(record, encoded, out int size) == System.Buffers.OperationStatus.Done);
+            Check(encoded.AsSpan(0, size).SequenceEqual(payload));
+            Check(StringSerializer.MatchesUtf8Record(payload, record));
+            Check(StringSerializer.DeserializeUtf8(ref payload[0], payload.Length, n) == record);
+        }
+    }
+
     if (Simd128.CanShuffle && n >= 8)
     {
         string text = new string('\u4E2D', n);
@@ -61,6 +88,14 @@ for (int n = 0; n < 128; n++)
         Check(Utf8Runs.DecodeTriples(input, decoded) < n);
     }
 }
+
+string array = "[" + string.Join(",", System.Linq.Enumerable.Repeat("\"a\\\"b,{}[]\"", 129)) + "]";
+ReadOnlySpan<byte> array8 = Encoding.UTF8.GetBytes(array);
+ReadOnlySpan<byte> array16 = Encoding.Unicode.GetBytes(array);
+var scan8 = new LuminPackJsonReader(ref array8, null!);
+var scan16 = new LuminPackJsonReader(ref array16, null!);
+Check(scan8.Read<LuminPackUtf8LengthOptions>() && scan8.GetArrayLengthHint<LuminPackUtf8LengthOptions>() == 129);
+Check(scan16.Read<LuminPackUtf16LengthOptions>() && scan16.GetArrayLengthHint<LuminPackUtf16LengthOptions>() == 129);
 
 var guid = Guid.Parse("00112233-4455-6677-8899-aabbccddeeff");
 ReadOnlySpan<byte> narrowGuid = Encoding.UTF8.GetBytes("\"" + guid + "\"");

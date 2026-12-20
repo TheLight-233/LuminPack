@@ -246,7 +246,7 @@ namespace LuminPack.Burst
         }
     }
     /// <summary>Maps ARM64 narrowing and table lookup operations used by Core.</summary>
-    internal static class AdvSimd
+    internal static partial class AdvSimd
     {
         internal static bool IsSupported => Arm.Neon.IsNeonSupported;
         /// <summary>Narrows unsigned code units to bytes, saturating values above 255.</summary>
@@ -266,7 +266,7 @@ namespace LuminPack.Burst
         }
 
         /// <summary>Exposes the exact 64-bit Neon execution requirement.</summary>
-        internal static unsafe class Arm64
+        internal static unsafe partial class Arm64
         {
             internal static bool IsSupported => sizeof(void*) == 8 && Arm.Neon.IsNeonSupported;
             /// <summary>Selects in-range table bytes and zeroes all other indices.</summary><param name="source">Table.</param><param name="indices">Selectors.</param><returns>The selected bytes.</returns>

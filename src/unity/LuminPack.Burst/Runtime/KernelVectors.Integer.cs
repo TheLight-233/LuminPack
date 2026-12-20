@@ -114,6 +114,18 @@ namespace LuminPack.Burst
                     return new Vector128<T> { Value = X86.Sse2.sll_epi16(value.Value, new v128((ulong)(count & 15), 0UL)) };
                 if (sizeof(T) == 4)
                     return new Vector128<T> { Value = X86.Sse2.sll_epi32(value.Value, new v128((ulong)(count & 31), 0UL)) };
+                if (sizeof(T) == 8)
+                    return new Vector128<T> { Value = X86.Sse2.sll_epi64(value.Value, new v128((ulong)(count & 63), 0UL)) };
+            }
+            if (Arm.Neon.IsNeonSupported)
+            {
+                int amount = (count & (sizeof(T) * 8 - 1));
+                if (sizeof(T) == 2)
+                    return new Vector128<T> { Value = Arm.Neon.vshlq_u16(value.Value, new v128((short)amount)) };
+                if (sizeof(T) == 4)
+                    return new Vector128<T> { Value = Arm.Neon.vshlq_u32(value.Value, new v128(amount)) };
+                if (sizeof(T) == 8)
+                    return new Vector128<T> { Value = Arm.Neon.vshlq_u64(value.Value, new v128((long)amount)) };
             }
             v128 result = default;
             for (int i = 0; i < 16; i += sizeof(T))
@@ -130,6 +142,18 @@ namespace LuminPack.Burst
                     return new Vector128<T> { Value = X86.Sse2.srl_epi16(value.Value, new v128((ulong)(count & 15), 0UL)) };
                 if (sizeof(T) == 4)
                     return new Vector128<T> { Value = X86.Sse2.srl_epi32(value.Value, new v128((ulong)(count & 31), 0UL)) };
+                if (sizeof(T) == 8)
+                    return new Vector128<T> { Value = X86.Sse2.srl_epi64(value.Value, new v128((ulong)(count & 63), 0UL)) };
+            }
+            if (Arm.Neon.IsNeonSupported)
+            {
+                int amount = -(count & (sizeof(T) * 8 - 1));
+                if (sizeof(T) == 2)
+                    return new Vector128<T> { Value = Arm.Neon.vshlq_u16(value.Value, new v128((short)amount)) };
+                if (sizeof(T) == 4)
+                    return new Vector128<T> { Value = Arm.Neon.vshlq_u32(value.Value, new v128(amount)) };
+                if (sizeof(T) == 8)
+                    return new Vector128<T> { Value = Arm.Neon.vshlq_u64(value.Value, new v128((long)amount)) };
             }
             v128 result = default;
             for (int i = 0; i < 16; i += sizeof(T))
@@ -186,6 +210,8 @@ namespace LuminPack.Burst
                     return new Vector128<T> { Value = Arm.Neon.vceqq_u8(left.Value, right.Value) };
                 if (sizeof(T) == 2)
                     return new Vector128<T> { Value = Arm.Neon.vceqq_u16(left.Value, right.Value) };
+                if (sizeof(T) == 4)
+                    return new Vector128<T> { Value = Arm.Neon.vceqq_u32(left.Value, right.Value) };
             }
             v128 result = default;
             for (int i = 0; i < 16; i += sizeof(T))
@@ -229,6 +255,8 @@ namespace LuminPack.Burst
                     return new Vector128<T> { Value = Arm.Neon.vcltq_u8(left.Value, right.Value) };
                 if (sizeof(T) == 2)
                     return new Vector128<T> { Value = Arm.Neon.vcltq_u16(left.Value, right.Value) };
+                if (sizeof(T) == 4)
+                    return new Vector128<T> { Value = Arm.Neon.vcltq_u32(left.Value, right.Value) };
             }
             v128 result = default;
             for (int i = 0; i < 16; i += sizeof(T))
@@ -484,6 +512,8 @@ namespace LuminPack.Burst
                     return new Vector256<T> { Value = X86.Avx2.mm256_srl_epi16(value.Value, new v128((ulong)(count & 15), 0UL)) };
                 if (sizeof(T) == 4)
                     return new Vector256<T> { Value = X86.Avx2.mm256_srl_epi32(value.Value, new v128((ulong)(count & 31), 0UL)) };
+                if (sizeof(T) == 8)
+                    return new Vector256<T> { Value = X86.Avx2.mm256_srl_epi64(value.Value, new v128((ulong)(count & 63), 0UL)) };
             }
             v256 result = default;
             for (int i = 0; i < 32; i += sizeof(T))
@@ -733,7 +763,7 @@ namespace LuminPack.Burst
             return new Vector256<ushort> { Value = result }; }
     }
     /// <summary>Represents the bounded four-word load used by Core's 32-bit short ASCII branch.</summary>
-    internal unsafe struct Vector64<T> where T : unmanaged { internal ulong Value; }
+    internal unsafe partial struct Vector64<T> where T : unmanaged { internal ulong Value; }
     /// <summary>Loads the bounded four-word 32-bit primitive.</summary>
     internal static unsafe class Vector64
     {

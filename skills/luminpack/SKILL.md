@@ -231,7 +231,9 @@ For ordinary objects with `[LuminPackPoolRent]`, binary and JSON reads without `
 
 `LuminPackJsonReader.GetArrayLengthHint<TOptions>()` reads a structural count after `ArrayStart`, returning -1 when unavailable. `GetArrayCapacityHint<TOptions>(minimum)` and `GetEntryArrayCapacityHint<TOptions>()` return nonnegative capacity hints. They do not validate syntax or replace ordinary reads and bounds checks; preserve growth fallback. Entry hints require scalar/string/null pair members. Core and optional Burst share the scanner. Burst ABI 4 adds these optional slots while accepting older tables. See [native kernel contracts](../../docs/burst-hooks.md).
 
-The optional Burst ABI 6 JSON literal scanners run automatically on eligible `netstandard2.1` reader and writer windows of at least 128 bytes. Keep using ordinary JSON APIs. Core handles validation and escaping, and falls back when a slot is absent or declines.
+The optional Burst ABI 6 and later JSON literal scanners run automatically on eligible `netstandard2.1` reader and writer windows of at least 128 bytes. Keep using ordinary JSON APIs. Core handles validation and escaping, and falls back when a slot is absent or declines.
+
+Burst ABI 7 also accelerates grouped Unicode escapes, dashed GUIDs, read-only Boolean checks, BigInteger magnitudes and long XXH3 inputs. Keep Core and the projected Burst package in sync. Older tables retain their supported slots. Modern .NET browser-wasm uses Core’s Vector128 and PackedSimd dispatch directly. Unity WebGL keeps the portable implementation.
 
 The optional Burst ABI 5 Boolean kernel accelerates checked binary `bool[]` and `List<bool>` reads on `netstandard2.1` with at least 128 bytes of payload. Ordinary serializer calls use it automatically when the Unity Burst backend registers a supported kernel. Older tables and unavailable SIMD use the Core fallback.
 

@@ -8,7 +8,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 /// <summary>Projects Core text traversal into Burst while mapping unsupported platform primitives to Core's portable fallback.</summary>
-internal static class CoreTextProjection
+internal static partial class CoreTextProjection
 {
     private static readonly CSharpParseOptions Modern = new(LanguageVersion.Preview, preprocessorSymbols: ["NET8_0_OR_GREATER", "NET6_0_OR_GREATER"]);
     private static readonly CSharpParseOptions Portable = new(LanguageVersion.Preview);
@@ -45,7 +45,7 @@ internal static class CoreTextProjection
         string fallbackText = Rewrite(fallback).Replace("TranscodeToUtf8(", "CoreTextAlgorithms.TranscodeToUtf8Scalar(", StringComparison.Ordinal);
         output.AppendLine(fallbackText);
         output.AppendLine("    }");
-        foreach (var item in new[] { ("Internal/ShortAsciiTranscoder.cs", "CoreShortAscii", new[] { "TryEncode", "TryEncodeMedium", "NeedsJsonEscape" }), ("Internal/Utf8Latin1Transcoder.cs", "CoreLatinUtf8", new[] { "CreateShuffleMasks", "EncodePrefix", "StoreLane" }), ("Internal/Utf8TwoByteComparer.cs", "CoreTwoByteComparer", new[] { "Matches" }) })
+        foreach (var item in new[] { ("Internal/ShortAsciiTranscoder.cs", "CoreShortAscii", new[] { "TryEncode", "TryEncodeMedium", "TryEncodeJsonArm64", "NeedsJsonEscape" }), ("Internal/Utf8Latin1Transcoder.cs", "CoreLatinUtf8", new[] { "CreateShuffleMasks", "EncodePrefix", "StoreLane" }), ("Internal/Utf8TwoByteComparer.cs", "CoreTwoByteComparer", new[] { "Matches" }) })
         {
             var syntax = Read(coreRoot, item.Item1, Modern);
             AppendOrigin(output, coreRoot, item.Item1);
@@ -77,7 +77,7 @@ internal static class CoreTextProjection
         AppendOrigin(output, coreRoot, "Core/Json/LuminPackJsonReader.Capacity.cs");
         output.AppendLine("internal static unsafe class CoreJsonCapacity");
         output.AppendLine("{");
-        var capacityNames = new HashSet<string> { "ScanHintByte", "ScanHintChar", "RemoveEscapedQuotes", "ExactZero64", "ExactZero32", "PackByte64", "PackChar64", "PackByte32", "PackChar32", "CountHintBits", "HintTrailingZero", "FindHintByte", "FindHintChar" };
+        var capacityNames = new HashSet<string> { "ScanHintArm64", "NarrowHintCharsArm64", "MatchHintArm64", "ScanHintByte", "ScanHintChar", "RemoveEscapedQuotes", "ExactZero64", "ExactZero32", "PackByte64", "PackChar64", "PackByte32", "PackChar32", "CountHintBits", "HintTrailingZero", "FindHintByte", "FindHintChar" };
         foreach (var method in Read(coreRoot, "Core/Json/LuminPackJsonReader.Capacity.cs", Modern).DescendantNodes().OfType<MethodDeclarationSyntax>().Where(m => capacityNames.Contains(m.Identifier.ValueText)))
             AppendMethod(output, method);
         // Burst has no mapped polynomial-multiply primitive; project Core's exact portable parity fallback.
@@ -89,6 +89,7 @@ internal static class CoreTextProjection
         AppendMethod(output, Read(coreRoot, "Core/Json/LuminPackJsonStringScan.cs", Modern).DescendantNodes()
             .OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "LiteralLength"));
         output.AppendLine("}");
+        AppendSimd(output, coreRoot);
         AppendCrypto(output, coreRoot);
         AppendLayout(output, coreRoot);
         AppendLatin1Records(output, coreRoot);
@@ -384,12 +385,6 @@ internal static class CoreTextProjection
         public override SyntaxNode? VisitIfStatement(IfStatementSyntax node)
         {
             string condition = node.Condition.ToString();
-            // Use Core's vector fallbacks for JSON saturating narrows and four-register
-            // mask reductions until Burst maps those primitives. Keep ARM64 table lookups.
-            if (condition.Contains("AdvSimd.Arm64.IsSupported", StringComparison.Ordinal) &&
-                node.Statement.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>().Any(call =>
-                    call.Expression.ToString() is "AdvSimd.ExtractNarrowingSaturateUnsignedUpper" or "TryEncodeJsonArm64" or "ScanHintArm64"))
-                return node.Else is null ? null : Visit(node.Else.Statement);
             if (condition.Contains("Avx512", StringComparison.Ordinal))
                 return node.Else is null ? SyntaxFactory.EmptyStatement() : Visit(node.Else.Statement);
             return base.VisitIfStatement(node);

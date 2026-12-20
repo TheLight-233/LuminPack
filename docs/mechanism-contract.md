@@ -294,6 +294,7 @@ The history of individual approvals lives in Git. When this document, the code a
 - The `LuminPackBurst` hook table exists only for `netstandard2.1` and follows the [hook ABI](burst-hooks.md). Null slots keep the Core implementation. Burst code is projected from Core sources, never maintained as a second algorithm.
 - **Burst Boolean transfer.** ABI version five can dispatch already validated Boolean payloads of at least 128 bytes on netstandard2.1. The native loop is projected from the existing fused copy and validation method. It preserves the copied bytes, canonicality result, bounded tail and exact-alias behavior. Older tables, short inputs and unavailable SIMD keep the managed fallback.
 - **Burst JSON string scans.** ABI version six supports read-only UTF-8 and UTF-16 scans on netstandard2.1 for complete windows of at least 128 bytes. The kernel locates the first quote, backslash or control unit. Core owns validation, cursor movement and output. Older registrations, missing slots and declined scans retain the managed fallback.
+- **Burst text and storage.** ABI version seven supports groups of four Unicode escapes, dashed GUIDs, read-only Boolean checks, integer magnitudes and long-input XXH3 accumulation. Core keeps bounds, cursor movement, error handling and the final hash merge. Legacy tables, overlapping escape buffers and unavailable instructions retain portable execution.
 
 ## 3. Safety rules
 

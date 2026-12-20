@@ -254,7 +254,7 @@ namespace LuminPack.Core
                     commas = Vector256.ExtractMostSignificantBits(Vector256.Equals(v, Vector256.Create((byte)',')));
                     width = 32;
                 }
-                else if ((Sse2.IsSupported || AdvSimd.IsSupported) && remaining >= 16)
+                else if (Vector128.IsHardwareAccelerated && remaining >= 16)
                 {
                     var v = Vector128.LoadUnsafe(ref Unsafe.As<byte, byte>(ref MemoryMarshal.GetReference(input)), (nuint)offset);
                     var folded = v | Vector128.Create((byte)32);
@@ -528,7 +528,7 @@ namespace LuminPack.Core
                     commas = Vector256.ExtractMostSignificantBits(Vector256.Equals(v, Vector256.Create((ushort)',')));
                     width = 16;
                 }
-                else if ((Sse2.IsSupported || AdvSimd.IsSupported) && remaining >= 8)
+                else if (Vector128.IsHardwareAccelerated && remaining >= 8)
                 {
                     var v = Vector128.LoadUnsafe(ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(input)), (nuint)offset);
                     var folded = v | Vector128.Create((ushort)32);
@@ -972,7 +972,7 @@ namespace LuminPack.Core
                     mask = Vector256.ExtractMostSignificantBits(Vector256.Equals(v, Vector256.Create((byte)'"')) | Vector256.Equals(v, Vector256.Create((byte)'\\')));
                     width = 32;
                 }
-                else if ((Sse2.IsSupported || AdvSimd.IsSupported) && remaining >= 16)
+                else if (Vector128.IsHardwareAccelerated && remaining >= 16)
                 {
                     var v = Vector128.LoadUnsafe(ref Unsafe.As<byte, byte>(ref MemoryMarshal.GetReference(input)), (nuint)i);
                     mask = Vector128.ExtractMostSignificantBits(Vector128.Equals(v, Vector128.Create((byte)'"')) | Vector128.Equals(v, Vector128.Create((byte)'\\')));
@@ -1020,7 +1020,7 @@ namespace LuminPack.Core
                     mask = Vector256.ExtractMostSignificantBits(Vector256.Equals(v, Vector256.Create((ushort)'"')) | Vector256.Equals(v, Vector256.Create((ushort)'\\')));
                     width = 16;
                 }
-                else if ((Sse2.IsSupported || AdvSimd.IsSupported) && remaining >= 8)
+                else if (Vector128.IsHardwareAccelerated && remaining >= 8)
                 {
                     var v = Vector128.LoadUnsafe(ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(input)), (nuint)i);
                     mask = Vector128.ExtractMostSignificantBits(Vector128.Equals(v, Vector128.Create((ushort)'"')) | Vector128.Equals(v, Vector128.Create((ushort)'\\')));

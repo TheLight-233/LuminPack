@@ -16,6 +16,9 @@ internal static class Simd128
     /// <summary>Whether the runtime supports byte table lookup with a high-bit zero selector.</summary>
     internal static bool CanShuffle => Ssse3.IsSupported || AdvSimd.Arm64.IsSupported || IsWasm;
 
+    /// <summary>Whether the short JSON path can use signed-to-unsigned saturation.</summary>
+    internal static bool CanNarrowJson => AdvSimd.Arm64.IsSupported || IsWasm;
+
     /// <summary>Whether byte shuffles are available for text kernels with bounded vector loads.</summary>
     internal static bool CanShuffleText => IsWasm || (IntPtr.Size == 8 && CanShuffle);
 

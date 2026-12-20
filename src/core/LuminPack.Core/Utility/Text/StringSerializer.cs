@@ -637,7 +637,7 @@ public static partial class StringSerializer
                         return shortString;
                 }
 
-                if ((Vector256.IsHardwareAccelerated || (Vector128.IsHardwareAccelerated && IntPtr.Size == 8)) && length > 32)
+                if ((Vector256.IsHardwareAccelerated || (Vector128.IsHardwareAccelerated && (IntPtr.Size == 8 || Simd128.IsWasm))) && length > 32)
                 {
                     // An equal byte/char count is ASCII or malformed. Validate while widening; the unpublished
                     // string is discarded when the validating decoder must report malformed input.
@@ -844,10 +844,10 @@ public static partial class StringSerializer
     private static bool IsUniformUtf8Run(Vector128<ushort> chars, bool latin)
     {
         if (latin)
-            return Sse2.MoveMask(Sse2.And(Sse2.CompareGreaterThan(chars.AsInt16(), Vector128.Create((short)127)), Sse2.CompareGreaterThan(Vector128.Create((short)2048), chars.AsInt16())).AsByte()) == 0xFFFF;
+            return !Vector128.GreaterThanAny(chars - Vector128.Create((ushort)128), Vector128.Create((ushort)0x77f));
         var high = chars & Vector128.Create((ushort)0xF800);
         var invalid = Vector128.Equals(high, Vector128<ushort>.Zero) | Vector128.Equals(high, Vector128.Create((ushort)0xD800));
-        return Sse2.MoveMask(invalid.AsByte()) == 0;
+        return invalid == Vector128<ushort>.Zero;
     }
 
 #endif

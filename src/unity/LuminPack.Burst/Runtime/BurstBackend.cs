@@ -96,6 +96,7 @@ namespace LuminPack.Burst
                     var boolean = BurstCompiler.CompileFunctionPointer<BooleanFunction>(BooleanRoot);
                     if (boolean.IsCreated)
                         _table.CopyBooleans = (delegate* unmanaged[Cdecl]<byte*, byte*, int, int>)(void*)boolean.Value;
+                    CompileSimdKernels(ref _table);
                     Capabilities = available;
                     _compiled = true;
                 }

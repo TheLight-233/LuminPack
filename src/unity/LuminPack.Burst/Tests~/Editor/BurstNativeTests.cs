@@ -36,6 +36,16 @@ public unsafe class BurstNativeTests
             LuminPack.Burst.Tests.JsonLiteralKernelContract.Verify(
                 BurstCompiler.CompileFunctionPointer<BurstBackend.JsonLiteral8Function>(BurstKernels.JsonLiteralUtf8).Invoke,
                 BurstCompiler.CompileFunctionPointer<BurstBackend.JsonLiteral16Function>(BurstKernels.JsonLiteralUtf16).Invoke);
+            LuminPack.Burst.Tests.SimdKernelContract.VerifyHash();
+            LuminPack.Burst.Tests.SimdKernelContract.VerifyJson(
+                BurstCompiler.CompileFunctionPointer<BurstBackend.JsonUnicodeFunction>(BurstKernels.JsonUnicode).Invoke,
+                BurstCompiler.CompileFunctionPointer<BurstBackend.JsonGuidFunction>(BurstKernels.JsonGuid).Invoke,
+                (BurstBackend.Capabilities & 8) != 0);
+            LuminPack.Burst.Tests.SimdKernelContract.VerifyStorage(
+                BurstCompiler.CompileFunctionPointer<BurstBackend.ValidateBooleansFunction>(BurstKernels.ValidateBooleans).Invoke,
+                BurstCompiler.CompileFunctionPointer<BurstBackend.IsZeroMagnitudeFunction>(BurstKernels.IsZeroMagnitude).Invoke,
+                BurstCompiler.CompileFunctionPointer<BurstBackend.ComplementMagnitudeFunction>(BurstKernels.ComplementMagnitude).Invoke,
+                accelerated: true);
             LuminPack.Burst.Tests.BooleanKernelContract.Verify(
                 BurstCompiler.CompileFunctionPointer<BurstBackend.BooleanFunction>(BurstKernels.CopyBooleans).Invoke, accelerated: true);
             LuminPack.Burst.Tests.PortableLayoutContract.Verify((probe.Invoke() & 6) != 0);

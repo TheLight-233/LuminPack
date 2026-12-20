@@ -15,7 +15,7 @@ namespace LuminPack.Core;
 public static unsafe partial class LuminPackBurst
 {
     /// <summary>The supported native kernel table ABI.</summary>
-    public const uint AbiVersion = 6;
+    public const uint AbiVersion = 7;
 
     /// <summary>A copied table of optional Cdecl kernels; a null field leaves that operation on its existing path.</summary>
     /// <remarks>Pointers receive pinned, complete caller-owned ranges and must never retain them or throw across the ABI.</remarks>
@@ -84,6 +84,19 @@ public static unsafe partial class LuminPackBurst
         /// <summary>Returns the first quote, backslash or control unit, the unit count if clean, or minus one to decline.</summary>
         public delegate* unmanaged[Cdecl]<char*, int, int> JsonLiteralUtf16;
 
+        /// <summary>Decodes complete groups of four Unicode escapes. Consumed units, or zero without writes when declined.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, int, byte*, int, int, int*, int> JsonUnicode;
+        /// <summary>Parses one dashed GUID into sixteen little-endian storage bytes. One for success or zero without writes.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, int, int, byte*, int> JsonGuid;
+        /// <summary>Checks canonical Boolean storage without copying. One for valid, zero for invalid or minus one to decline.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, int, int> ValidateBooleans;
+        /// <summary>Checks whether all integer magnitude bytes are zero. One for zero, zero for nonzero or minus one to decline.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, int, int> IsZeroMagnitude;
+        /// <summary>Complements a complete integer magnitude after the carry has cleared. One for success or zero without writes.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, byte*, int, int> ComplementMagnitude;
+        /// <summary>Updates eight XXH3 lanes for a complete long input and the standard 192-byte secret.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, uint, byte*, ulong*, int> XxHash3Accumulate;
+
     }
 
     private sealed class Registration
@@ -126,6 +139,15 @@ public static unsafe partial class LuminPackBurst
         {
             kernels.JsonLiteralUtf8 = null;
             kernels.JsonLiteralUtf16 = null;
+        }
+        if (kernels.Version < 7)
+        {
+            kernels.JsonUnicode = null;
+            kernels.JsonGuid = null;
+            kernels.ValidateBooleans = null;
+            kernels.IsZeroMagnitude = null;
+            kernels.ComplementMagnitude = null;
+            kernels.XxHash3Accumulate = null;
         }
         Volatile.Write(ref _registration, new Registration(kernels));
     }

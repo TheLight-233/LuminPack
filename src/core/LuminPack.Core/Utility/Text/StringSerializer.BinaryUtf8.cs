@@ -108,8 +108,7 @@ public static partial class StringSerializer
     }
 
     /// <summary>Whether the native byte layout and shuffle instructions support bounded UTF-8 runs.</summary>
-    private static bool UseUtf8Runs => IntPtr.Size == 8 && BitConverter.IsLittleEndian &&
-        (AdvSimd.Arm64.IsSupported || Ssse3.IsSupported);
+    private static bool UseUtf8Runs => BitConverter.IsLittleEndian && Simd128.CanShuffleText;
 
     /// <summary>Uses the recorded expansion and lead as hints for dense text.</summary>
     /// <param name="lead">The first byte of a nonempty payload.</param>

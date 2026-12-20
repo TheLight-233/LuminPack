@@ -515,7 +515,7 @@ internal static void XorKeystream(byte* dst, byte* src, byte* key, int length)
             Unsafe.Add(ref d, unchecked((nint)(uint)(i))) = (byte)(Unsafe.Add(ref s, unchecked((nint)(uint)(i))) ^ Unsafe.Add(ref k, unchecked((nint)(uint)(i))));
     }
 }
-// Core source SHA256: Security/LuminPackInputPolicy.cs BC64F0CB25DD11C7146E1C842ECCE646B7AECA3BA01D2023CCAC19E02E61BED4
+// Core source SHA256: Security/LuminPackInputPolicy.cs 3061D12D6F74ECBE8664D74F9901EECEF9030E5382FB0515496B92156B2D664A
 /// <summary>Copies Boolean storage and reports whether every byte is zero or one.</summary>
 /// <param name = "source">The first input byte, validated for <paramref name = "length"/> bytes.</param>
 /// <param name = "destination">The first destination byte, owning <paramref name = "length"/> bytes.</param>

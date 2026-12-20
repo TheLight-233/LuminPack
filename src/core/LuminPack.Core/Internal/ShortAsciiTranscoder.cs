@@ -56,12 +56,11 @@ internal static class ShortAsciiTranscoder
 
         var first = Vector128.LoadUnsafe(ref input);
         var last = Vector128.LoadUnsafe(ref input, (nuint)(length - 8));
-        if (escapeJson && AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+        if (escapeJson && Simd128.CanNarrowJson && BitConverter.IsLittleEndian)
         {
             // As in the larger blocks, signed saturation folds non-ASCII and control
             // detection into one comparison. Check the entire value before either store.
-            var packed = AdvSimd.ExtractNarrowingSaturateUnsignedUpper(
-                AdvSimd.ExtractNarrowingSaturateUnsignedLower(first.AsInt16()), last.AsInt16());
+            var packed = Simd128.NarrowUnsigned(first.AsInt16(), last.AsInt16());
             var stop = Vector128.LessThan(packed.AsSByte(), Vector128.Create((sbyte)32)).AsByte() |
                 Vector128.Equals(packed, Vector128.Create((byte)'"')) | Vector128.Equals(packed, Vector128.Create((byte)'\\'));
             if (stop != Vector128<byte>.Zero)
@@ -100,11 +99,9 @@ internal static class ShortAsciiTranscoder
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool TryEncodeJsonArm64(ref short input, ref byte output, nuint distance)
     {
-        // SQXTUN maps non-ASCII characters to zero or a negative signed byte.
-        var start = AdvSimd.ExtractNarrowingSaturateUnsignedUpper(
-            AdvSimd.ExtractNarrowingSaturateUnsignedLower(Vector128.LoadUnsafe(ref input)), Vector128.LoadUnsafe(ref input, 8));
-        var end = AdvSimd.ExtractNarrowingSaturateUnsignedUpper(
-            AdvSimd.ExtractNarrowingSaturateUnsignedLower(Vector128.LoadUnsafe(ref input, distance)), Vector128.LoadUnsafe(ref input, distance + 8));
+        // Saturating narrowing maps non-ASCII characters to zero or a negative signed byte.
+        var start = Simd128.NarrowUnsigned(Vector128.LoadUnsafe(ref input), Vector128.LoadUnsafe(ref input, 8));
+        var end = Simd128.NarrowUnsigned(Vector128.LoadUnsafe(ref input, distance), Vector128.LoadUnsafe(ref input, distance + 8));
         var special = Vector128.LessThan(Vector128.Min(start.AsSByte(), end.AsSByte()), Vector128.Create((sbyte)32)).AsByte() |
             Vector128.Equals(start, Vector128.Create((byte)'"')) | Vector128.Equals(end, Vector128.Create((byte)'"')) |
             Vector128.Equals(start, Vector128.Create((byte)'\\')) | Vector128.Equals(end, Vector128.Create((byte)'\\'));
@@ -123,7 +120,7 @@ internal static class ShortAsciiTranscoder
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool TryEncodeMedium(ReadOnlySpan<char> source, Span<byte> destination, bool escapeJson)
     {
-        if (escapeJson && AdvSimd.Arm64.IsSupported)
+        if (escapeJson && Simd128.CanNarrowJson)
             return TryEncodeJsonArm64(ref Unsafe.As<char, short>(ref MemoryMarshal.GetReference(source)),
                 ref MemoryMarshal.GetReference(destination), (nuint)(source.Length - 16));
         if (!Vector256.IsHardwareAccelerated)

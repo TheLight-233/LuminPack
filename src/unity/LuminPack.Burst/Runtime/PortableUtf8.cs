@@ -11,10 +11,12 @@ namespace LuminPack.Burst
         /// <summary>Decodes through Core's portable status and replacement implementation.</summary><param name="source">Input.</param><param name="destination">Output.</param><param name="bytesRead">Consumed bytes.</param><param name="charsWritten">Produced characters.</param><param name="replaceInvalidSequences">Replacement policy.</param><param name="isFinalBlock">Final block policy.</param><returns>The operation status.</returns>
         internal static unsafe OperationStatus ToUtf16(ReadOnlySpan<byte> source, Span<char> destination, out int bytesRead, out int charsWritten, bool replaceInvalidSequences = true, bool isFinalBlock = true)
         {
-            if (BitConverter.IsLittleEndian && Vector256.IsHardwareAccelerated && source.Length > 32 && destination.Length >= source.Length && source[0] < 128)
+            if (BitConverter.IsLittleEndian && Vector128.IsHardwareAccelerated && source.Length > 32 && destination.Length >= source.Length && source[0] < 128)
             {
                 fixed (byte* input = source) fixed (char* output = destination)
-                    if (CoreTextAlgorithms.TryWidenAscii(ref *input, source.Length, ref *(ushort*)output))
+                    if (Vector256.IsHardwareAccelerated
+                        ? CoreTextAlgorithms.TryWidenAscii(ref *input, source.Length, ref *(ushort*)output)
+                        : CoreSimd.WidenAscii(ref *input, ref *(ushort*)output, source.Length, true))
                     {
                         bytesRead = charsWritten = source.Length;
                         return OperationStatus.Done; }

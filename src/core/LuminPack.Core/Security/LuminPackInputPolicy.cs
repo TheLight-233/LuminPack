@@ -410,6 +410,9 @@ public static partial class LuminPackInputPolicy
             any |= Vector128.LoadUnsafe(ref first, last);
             return Vector128.EqualsAll(any & Vector128.Create((byte)0xFE), Vector128<byte>.Zero);
         }
+#else
+        if (length >= 128 && LuminPackBurst.TryCheckBytes(bytes, false, out bool valid))
+            return valid;
 #endif
         if (length >= 8)
         {

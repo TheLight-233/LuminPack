@@ -504,7 +504,6 @@ public ref partial struct LuminPackJsonReader
             scan += 2;
             if (escape == 'u')
             {
-#if NET8_0_OR_GREATER
                 if (CanDecodeUnicodeRun && length - scan >= 22 &&
                     Unsafe.ReadUnaligned<ushort>(ref Unsafe.Add(ref source, scan + 16)) == 0x755C)
                 {
@@ -516,7 +515,6 @@ public ref partial struct LuminPackJsonReader
                         continue;
                     }
                 }
-#endif
                 int code = ParseHex4(tail, scan);
                 scan += 4;
                 if ((uint)(code - 0xd800) <= 0x7ff)

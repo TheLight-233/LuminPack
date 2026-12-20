@@ -10,7 +10,7 @@ namespace LuminPack.Burst
     public static unsafe partial class BurstKernels
     {
         /// <summary>Identifies native compiled instruction families.</summary>
-        /// <returns>SSE2 bit 1, AVX2 bit 2, ARM64 Neon bit 4, or zero in portable managed execution.</returns>
+        /// <returns>SSE2 bit 1, AVX2 bit 2, ARM64 Neon bit 4, byte shuffle bit 8, or zero in portable managed execution.</returns>
         [BurstCompile(CompileSynchronously = true)]
         [MonoPInvokeCallback(typeof(BurstBackend.CapabilityFunction))]
         public static int Capabilities()
@@ -22,6 +22,8 @@ namespace LuminPack.Burst
                 value |= 2;
             if (Arm.Neon.IsNeonSupported)
                 value |= 4;
+            if (Simd128.CanShuffle)
+                value |= 8;
             return value;
         }
 

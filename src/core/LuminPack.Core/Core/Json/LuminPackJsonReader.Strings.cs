@@ -132,6 +132,12 @@ namespace LuminPack.Core
                         return timestamp;
                     }
 #else
+                    if (typeof(T) == typeof(Guid) && typeof(TOptions) == typeof(LuminPackUtf8LengthOptions) &&
+                        LuminPackBurst.TryJsonGuid(utf8, 1, out Guid fastGuid))
+                    {
+                        CompleteValue();
+                        return Unsafe.As<Guid, T>(ref fastGuid);
+                    }
                     const int DashedGuidLength = 36;
                     if (typeof(T) == typeof(Guid) && utf8.Length == DashedGuidLength &&
                         Utf8Parser.TryParse(utf8, out Guid guid, out int consumed) && consumed == utf8.Length)
@@ -170,6 +176,13 @@ namespace LuminPack.Core
                 }
                 if (typeof(T) == typeof(Guid) && typeof(TOptions) == typeof(LuminPackUtf16LengthOptions) &&
                     TryParseDashedGuid(token, out Guid identifier))
+                {
+                    CompleteValue();
+                    return Unsafe.As<Guid, T>(ref identifier);
+                }
+#else
+                if (typeof(T) == typeof(Guid) && typeof(TOptions) == typeof(LuminPackUtf16LengthOptions) &&
+                    token.Length == 36 && LuminPackBurst.TryJsonGuid(MemoryMarshal.AsBytes(token), 2, out Guid identifier))
                 {
                     CompleteValue();
                     return Unsafe.As<Guid, T>(ref identifier);
@@ -1192,7 +1205,6 @@ namespace LuminPack.Core
                 {
                     case (byte)'u':
                     {
-#if NET8_0_OR_GREATER
                         if (CanDecodeUnicodeRun && source.Length - sourceIndex >= 22 &&
                             source[sourceIndex + 16] == '\\' && source[sourceIndex + 17] == 'u')
                         {
@@ -1204,7 +1216,6 @@ namespace LuminPack.Core
                                 break;
                             }
                         }
-#endif
                         int scalar = ParseHex4(source, sourceIndex);
                         sourceIndex += 4;
                         if ((uint)(scalar - 0xD800) <= 0x3FFu)
@@ -1297,7 +1308,6 @@ namespace LuminPack.Core
                 {
                     case 'u':
                     {
-#if NET8_0_OR_GREATER
                         if (CanDecodeUnicodeRun && source.Length - sourceIndex >= 22 &&
                             source[sourceIndex + 16] == '\\' && source[sourceIndex + 17] == 'u')
                         {
@@ -1309,7 +1319,6 @@ namespace LuminPack.Core
                                 break;
                             }
                         }
-#endif
                         int codeUnit = ParseHex4(source, sourceIndex);
                         sourceIndex += 4;
                         if ((uint)(codeUnit - 0xD800) <= 0x3FFu)

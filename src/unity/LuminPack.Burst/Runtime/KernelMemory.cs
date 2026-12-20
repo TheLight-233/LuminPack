@@ -1,5 +1,6 @@
 #if LUMINPACK_BURST
 using System;
+using System.Runtime.CompilerServices;
 using LuminPack.Code;
 using Unity.Burst;
 using Unity.Collections.LowLevel.Unsafe;
@@ -9,6 +10,13 @@ namespace LuminPack.Burst
     /// <summary>Maps Core's primitive memory operations to Burst-supported operations without owning traversal policy.</summary>
     internal static unsafe class KernelMemory
     {
+        /// <summary>Loads a complete unaligned word for a byte-order-independent mask.</summary>
+        /// <typeparam name="T">The word type.</typeparam><param name="source">At least one complete word.</param>
+        /// <returns>The native word bits.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static T ReadWord<T>(ReadOnlySpan<byte> source) where T : unmanaged =>
+            ReadUnaligned<T>(ref System.Runtime.InteropServices.MemoryMarshal.GetReference(source));
+
         internal static bool Is64Bit => sizeof(void*) == 8;
         /// <summary>Gets a primitive unmanaged storage width.</summary>
         /// <typeparam name="T">The storage type.</typeparam><returns>Its native byte width.</returns>

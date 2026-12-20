@@ -280,7 +280,10 @@ internal static class XxHash3Algorithm
         ref byte secret = ref LongSecret.Bytes[0];
         Span<ulong> accumulators = stackalloc ulong[AccumulatorCount];
         InitializeAccumulators(accumulators);
-        HashInternalLoop(accumulators, ref source, length, ref secret);
+#if NETSTANDARD2_1 && !LUMINPACK_XXHASH3_SCALAR
+        if (!Core.LuminPackBurst.TryAccumulateXxHash3(ref source, length, ref secret, accumulators))
+#endif
+            HashInternalLoop(accumulators, ref source, length, ref secret);
         return MergeAccumulators(accumulators, ref Unsafe.Add(ref secret, 11), length * Prime64_1);
     }
 

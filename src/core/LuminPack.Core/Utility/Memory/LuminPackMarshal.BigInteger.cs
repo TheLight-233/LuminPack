@@ -98,6 +98,11 @@ public static partial class LuminPackMarshal
                     break;
                 }
             }
+#if NETSTANDARD2_1
+            if (length - 1 - index >= 128 && Core.LuminPackBurst.TryComplementMagnitude(
+                source.Slice(index, length - 1 - index), magnitude.Slice(index, length - 1 - index)))
+                index = length - 1;
+#endif
             // Keep vector registers out of the constructor's frame. The outlined helper clears their upper halves
             // before returning on x64 AVX paths, avoiding a vector transition at the subsequent BCL constructor call.
             if (IntPtr.Size == 8 && Vector.IsHardwareAccelerated && length - 1 - index >= Vector<byte>.Count)
@@ -123,6 +128,10 @@ public static partial class LuminPackMarshal
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool IsZeroBigIntegerMagnitude(ReadOnlySpan<byte> source)
     {
+#if NETSTANDARD2_1
+        if (source.Length >= 128 && Core.LuminPackBurst.TryCheckBytes(source, true, out bool zero))
+            return zero;
+#endif
         ref byte input = ref MemoryMarshal.GetReference(source);
         int index = 0;
         if (IntPtr.Size == 8 && Vector.IsHardwareAccelerated)
