@@ -74,5 +74,45 @@ public static unsafe partial class LuminPackBurst
         char stop = source[count];
         return stop < 32 || stop == '"' || stop == '\\' ? count : -1;
     }
+
+    /// <summary>Scans a complete DOM literal window and checks the native stop and high-byte flag.</summary>
+    /// <param name="source">Remaining bytes after a validated prefix.</param>
+    /// <param name="high">Whether the scanned prefix may contain non-ASCII bytes.</param>
+    /// <returns>The first stop, minus one for no stop, or minus two for managed scanning.</returns>
+    internal static int ScanDocumentUtf8(ReadOnlySpan<byte> source, out bool high)
+    {
+        high = false;
+        var registration = Volatile.Read(ref _registration);
+        if (registration is null || registration.Table.JsonDocumentUtf8 == null)
+            return -2;
+        int flag = -1, stop;
+        fixed (byte* input = source)
+            stop = registration.Table.JsonDocumentUtf8(input, source.Length, &flag);
+        if ((uint)flag > 1 || (stop != -1 && (uint)stop >= (uint)source.Length))
+            return -2;
+        if (stop >= 0 && source[stop] >= 32 && source[stop] is not (34 or 92))
+            return -2;
+        high = flag != 0;
+        return stop;
+    }
+
+    /// <summary>Compares two complete literal windows without changing the DOM cursor.</summary>
+    /// <param name="source">First validated source unit.</param><param name="query">First query unit.</param>
+    /// <param name="length">Common readable length.</param>
+    /// <returns>The prefix length, minus one for mismatch, or minus two for managed comparison.</returns>
+    internal static int MatchDocumentUtf16(ref char source, ref char query, int length)
+    {
+        var registration = Volatile.Read(ref _registration);
+        if (registration is null || registration.Table.JsonMatchUtf16 == null)
+            return -2;
+        fixed (char* input = &source)
+        fixed (char* expected = &query)
+        {
+            int count = registration.Table.JsonMatchUtf16(input, expected, length);
+            if (count == -1 || count == length)
+                return count;
+            return (uint)count < (uint)length && input[count] == '\\' ? count : -2;
+        }
+    }
 }
 #endif

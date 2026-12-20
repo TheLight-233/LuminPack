@@ -7,6 +7,9 @@ namespace LuminPack.Burst
     /// <summary>Maps Core byte primitives to the instruction families exposed by the Burst target.</summary>
     internal static partial class Simd128
     {
+        /// <summary>Whether the compiled target has a hardware vector for bounded text scans.</summary>
+        internal static bool CanScanText => Vector128.IsHardwareAccelerated;
+
         /// <summary>Whether a byte table lookup with a high-bit zero selector is available.</summary>
         internal static bool CanShuffle => Ssse3.IsSupported || AdvSimd.Arm64.IsSupported;
 

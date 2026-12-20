@@ -15,7 +15,7 @@ namespace LuminPack.Core;
 public static unsafe partial class LuminPackBurst
 {
     /// <summary>The supported native kernel table ABI.</summary>
-    public const uint AbiVersion = 7;
+    public const uint AbiVersion = 8;
 
     /// <summary>A copied table of optional Cdecl kernels; a null field leaves that operation on its existing path.</summary>
     /// <remarks>Pointers receive pinned, complete caller-owned ranges and must never retain them or throw across the ABI.</remarks>
@@ -96,6 +96,10 @@ public static unsafe partial class LuminPackBurst
         public delegate* unmanaged[Cdecl]<byte*, byte*, int, int> ComplementMagnitude;
         /// <summary>Updates eight XXH3 lanes for a complete long input and the standard 192-byte secret.</summary>
         public delegate* unmanaged[Cdecl]<byte*, uint, byte*, ulong*, int> XxHash3Accumulate;
+        /// <summary>Scans a UTF-8 DOM literal, reporting possible non-ASCII input. Minus one means no stop, minus two declines.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, int, int*, int> JsonDocumentUtf8;
+        /// <summary>Compares a UTF-16 literal prefix up to a backslash. Minus one indicates a mismatch, minus two declines.</summary>
+        public delegate* unmanaged[Cdecl]<char*, char*, int, int> JsonMatchUtf16;
 
     }
 
@@ -148,6 +152,11 @@ public static unsafe partial class LuminPackBurst
             kernels.IsZeroMagnitude = null;
             kernels.ComplementMagnitude = null;
             kernels.XxHash3Accumulate = null;
+        }
+        if (kernels.Version < 8)
+        {
+            kernels.JsonDocumentUtf8 = null;
+            kernels.JsonMatchUtf16 = null;
         }
         Volatile.Write(ref _registration, new Registration(kernels));
     }

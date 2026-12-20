@@ -1036,11 +1036,69 @@ public static partial class LuminPackMarshal
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool MemoryCompare(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b)
     {
-#if NET8_0_OR_GREATER
-        if (IntPtr.Size == 8 && Vector256.IsHardwareAccelerated && !Vector512.IsHardwareAccelerated && a.Length >= 256)
-            return a.Length == b.Length && EqualBlocks(ref MemoryMarshal.GetReference(a), ref MemoryMarshal.GetReference(b), (nuint)a.Length);
+        if (a.Length != b.Length)
+            return false;
+#if NETSTANDARD2_1
+        if (a.Length >= 256 && LuminPackBurst.TryEqual(a, b, out bool equal))
+            return equal;
 #endif
-        return a.SequenceEqual(b);
+        return CompareBytes(a, b);
+    }
+
+    /// <summary>Compares equal-length ranges using bounded vector groups or native words.</summary>
+    /// <param name="a">First input.</param><param name="b">Second input of the same size.</param>
+    /// <returns>Whether all bytes match.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool CompareBytes(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b)
+    {
+        ref byte left = ref MemoryMarshal.GetReference(a);
+        ref byte right = ref MemoryMarshal.GetReference(b);
+        int i = 0;
+#if NET8_0_OR_GREATER
+        if (Vector256.IsHardwareAccelerated && !Vector512.IsHardwareAccelerated && a.Length >= 256)
+            return EqualBlocks(ref left, ref right, (nuint)a.Length);
+        if (Vector512.IsHardwareAccelerated)
+        {
+            while (i <= a.Length - Vector512<byte>.Count)
+            {
+                if (!Vector512.EqualsAll(Vector512.LoadUnsafe(ref left, (nuint)i), Vector512.LoadUnsafe(ref right, (nuint)i)))
+                    return false;
+                i += Vector512<byte>.Count;
+            }
+        }
+        if (Vector256.IsHardwareAccelerated)
+        {
+            while (i <= a.Length - Vector256<byte>.Count)
+            {
+                if (!Vector256.EqualsAll(Vector256.LoadUnsafe(ref left, (nuint)i), Vector256.LoadUnsafe(ref right, (nuint)i)))
+                    return false;
+                i += Vector256<byte>.Count;
+            }
+        }
+        if (Vector128.IsHardwareAccelerated)
+        {
+            while (i <= a.Length - Vector128<byte>.Count)
+            {
+                if (!Vector128.EqualsAll(Vector128.LoadUnsafe(ref left, (nuint)i), Vector128.LoadUnsafe(ref right, (nuint)i)))
+                    return false;
+                i += Vector128<byte>.Count;
+            }
+        }
+#endif
+        while (i <= a.Length - IntPtr.Size)
+        {
+            if (Unsafe.ReadUnaligned<nuint>(ref Unsafe.Add(ref left, i)) !=
+                Unsafe.ReadUnaligned<nuint>(ref Unsafe.Add(ref right, i)))
+                return false;
+            i += IntPtr.Size;
+        }
+        while (i < a.Length)
+        {
+            if (Unsafe.Add(ref left, i) != Unsafe.Add(ref right, i))
+                return false;
+            i++;
+        }
+        return true;
     }
 
 #if NET8_0_OR_GREATER

@@ -292,9 +292,11 @@
 
 - Core 不引用 `LuminPack.Unity` 和 `LuminPack.Burst`。
 - `LuminPackBurst` Hook 表只存在于 `netstandard2.1`，遵循 [Hook ABI](burst-hooks.cn.md)。空槽位保留 Core 的实现。Burst 代码从 Core 源码投影生成，绝不另外维护第二套算法。
-- **Burst Boolean 传输。** ABI 版本 5 可在 netstandard2.1 上分派已经校验且至少有 128 字节的 Boolean 负载。原生循环从现有融合复制与校验方法投影生成，保留目标字节、规范性检查结果、有界尾部和完全原位行为。旧版表、短输入和不可用的 SIMD 沿用托管回退。
+- **Burst Boolean 传输。** ABI 版本 5 可在 netstandard2.1 上分派已经校验且至少有 128 字节的 Boolean 负载。原生循环从现有融合复制与校验方法投影生成，保留目标字节、规范性检查结果、有界尾部和完全原位行为。旧版表和短输入沿用托管回退。无向量指令的原生目标保留相同的整字和标量路径。
 - **Burst JSON 字符串扫描。** ABI 版本 6 在 netstandard2.1 上支持只读 UTF-8 和 UTF-16 字符串扫描。只有完整窗口达到 128 字节才分派。后端返回第一个双引号、反斜杠或控制单元的位置。Core 仍负责校验、游标移动和写入。旧版注册表和缺失或拒绝的槽位沿用托管回退。
 - **Burst 文本与存储。** ABI 版本 7 可处理四个连续 Unicode 转义、带连字符的 GUID、只读 Boolean 校验、整数绝对值与长输入 XXH3 累加。Core 保留输入边界、游标、错误处理和哈希最终合并。旧表、重叠的转义缓冲区或不支持的指令回退到原实现。混合 UTF-8 解码只在未发布的字符串内使用临时向量写入，并在返回前检查精确长度。
+
+- **Burst DOM 与相等比较。** ABI 版本 8 在至少 128 字节的固定窗口上支持 UTF-8 文档扫描和 UTF-16 字面量比较。读取器保留 UTF-8 校验、转义解码与游标更新。长度相同且至少 256 字节的普通字节比较可使用原有相等比较槽位。认证标签保留独立比较路径。
 
 ## 3. 安全规则
 
@@ -308,7 +310,7 @@
 
 ## 4. SIMD
 
-在 .NET browser-wasm 上，通用 Vector128 运算由运行时选择是否加速。共享的 Simd128 映射层通过 PackedSimd 检查字节重排与饱和窄化指令是否可用。Unity WebGL 保留托管回退。安装 Node 和 wasm-tools-net10 后，执行 `dotnet build tests/LuminPack.Tests.Wasm -c Release -p:RunWasmContracts=true`，再加上 `-p:WasmEnableSIMD=false` 重跑，分别验证两种运行时配置。
+在 .NET browser-wasm 上，通用 Vector128 运算由运行时选择是否加速。共享的 Simd128 映射层通过 PackedSimd 检查字节重排与饱和窄化指令是否可用。Unity WebGL 和 32 位播放器与其他目标共用 Burst 编译探针。值 16 表示原生执行 Core 的整字和标量回退。托管回调返回零。安装 Node 和 wasm-tools-net10 后，执行 `dotnet build tests/LuminPack.Tests.Wasm -c Release -p:RunWasmContracts=true`，再加上 `-p:WasmEnableSIMD=false` 重跑，分别验证两种运行时配置。
 
 - 每次 SIMD 改动都要审查标量、128 位、256 位、512 位和 ARM64 路径。
 - 每个特定指令集的操作都用其精确所需的特性来保护。向量宽度偏好不等于硬件支持。

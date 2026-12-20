@@ -76,7 +76,7 @@ for (int n = 0; n < 128; n++)
     flags[n] = 128;
     Check(!LuminPackInputPolicy.AreCanonicalBooleans(flags));
 
-    if (n is >= 8 and <= 32 && Simd128.CanNarrowJson)
+    if (n is >= 4 and <= 32)
     {
         var output = new byte[n];
         Check(ShortAsciiTranscoder.TryEncode(prefix, output, true));

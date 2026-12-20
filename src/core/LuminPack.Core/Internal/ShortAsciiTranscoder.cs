@@ -8,10 +8,10 @@ using LuminPack.Utility;
 namespace LuminPack.Internal;
 
 /// <summary>Provides short ascii transcoder functionality.</summary>
-internal static class ShortAsciiTranscoder
+internal static partial class ShortAsciiTranscoder
 {
-    /// <summary>Gets whether the existing short vector path is available.</summary>
-    internal static bool IsSupported => Vector128.IsHardwareAccelerated;
+    /// <summary>Gets whether the short ASCII path is available.</summary>
+    internal static bool IsSupported => Vector128.IsHardwareAccelerated || BitConverter.IsLittleEndian;
 
     // Two overlapping loads/stores cover 4..32 characters without touching bytes
     // outside either span. Check the entire input before writing anything.
@@ -24,7 +24,9 @@ internal static class ShortAsciiTranscoder
     internal static bool TryEncode(ReadOnlySpan<char> source, Span<byte> destination, bool escapeJson)
     {
         int length = source.Length;
-        if (!Vector128.IsHardwareAccelerated || (uint)(length - 4) > 28 || destination.Length < length)
+        if (!Vector128.IsHardwareAccelerated)
+            return TryEncodeWords(source, destination, escapeJson);
+        if ((uint)(length - 4) > 28 || destination.Length < length)
             return false;
 
         // Non-ASCII names commonly start with a non-ASCII character. Avoid two
@@ -124,7 +126,7 @@ internal static class ShortAsciiTranscoder
             return TryEncodeJsonArm64(ref Unsafe.As<char, short>(ref MemoryMarshal.GetReference(source)),
                 ref MemoryMarshal.GetReference(destination), (nuint)(source.Length - 16));
         if (!Vector256.IsHardwareAccelerated)
-            return false;
+            return TryEncodeWords(source, destination, escapeJson);
 
         ref ushort input = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(source));
         var first = Vector256.LoadUnsafe(ref input);

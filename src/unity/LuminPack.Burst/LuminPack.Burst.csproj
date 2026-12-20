@@ -14,6 +14,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Runtime/**/*.cs" />
+    <InternalsVisibleTo Include="LuminPack.Burst.Tests" />
     <Reference Include="LuminPack.Core"><HintPath>$(LuminPackCorePath)</HintPath><Private>false</Private></Reference>
     <Reference Include="Unity.Burst"><HintPath>$(UnityBurstAssemblyPath)</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(UnityManagedPath)/UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>

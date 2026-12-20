@@ -292,9 +292,11 @@ The history of individual approvals lives in Git. When this document, the code a
 
 - Core references neither `LuminPack.Unity` nor `LuminPack.Burst`.
 - The `LuminPackBurst` hook table exists only for `netstandard2.1` and follows the [hook ABI](burst-hooks.md). Null slots keep the Core implementation. Burst code is projected from Core sources, never maintained as a second algorithm.
-- **Burst Boolean transfer.** ABI version five can dispatch already validated Boolean payloads of at least 128 bytes on netstandard2.1. The native loop is projected from the existing fused copy and validation method. It preserves the copied bytes, canonicality result, bounded tail and exact-alias behavior. Older tables, short inputs and unavailable SIMD keep the managed fallback.
+- **Burst Boolean transfer.** ABI version five can dispatch already validated Boolean payloads of at least 128 bytes on netstandard2.1. The native loop is projected from the existing fused copy and validation method. It preserves the copied bytes, canonicality result, bounded tail and exact-alias behavior. Older tables and short inputs keep the managed fallback. Native targets without vectors retain the same word and scalar paths.
 - **Burst JSON string scans.** ABI version six supports read-only UTF-8 and UTF-16 scans on netstandard2.1 for complete windows of at least 128 bytes. The kernel locates the first quote, backslash or control unit. Core owns validation, cursor movement and output. Older registrations, missing slots and declined scans retain the managed fallback.
 - **Burst text and storage.** ABI version seven supports groups of four Unicode escapes, dashed GUIDs, read-only Boolean checks, integer magnitudes and long-input XXH3 accumulation. Core keeps bounds, cursor movement, error handling and the final hash merge. Legacy tables, overlapping escape buffers and unavailable instructions retain portable execution. Mixed UTF-8 decoding uses temporary vector stores only inside unpublished strings and checks the exact length before returning.
+
+- **Burst DOM and equality.** ABI version eight adds UTF-8 document scanning and UTF-16 literal comparison over pinned windows of at least 128 bytes. The reader retains UTF-8 validation, escape decoding and cursor updates. Byte comparisons of equal-length windows of at least 256 bytes may use the existing ordinary equality slot. Authentication tags keep their separate comparison.
 
 ## 3. Safety rules
 
@@ -308,7 +310,7 @@ The history of individual approvals lives in Git. When this document, the code a
 
 ## 4. SIMD
 
-On .NET browser-wasm, portable Vector128 operations follow runtime acceleration. The shared Simd128 mapping checks PackedSimd for byte shuffles and saturating narrows. Unity WebGL retains its managed fallback. With Node and wasm-tools-net10 installed, run `dotnet build tests/LuminPack.Tests.Wasm -c Release -p:RunWasmContracts=true` and repeat with `-p:WasmEnableSIMD=false` to check both runtime configurations.
+On .NET browser-wasm, portable Vector128 operations follow runtime acceleration. The shared Simd128 mapping checks PackedSimd for byte shuffles and saturating narrows. Unity WebGL and 32-bit players use the same compiled Burst probe as other targets. Probe value 16 selects native execution with Core word and scalar fallbacks. A managed callback returns zero. With Node and wasm-tools-net10 installed, run `dotnet build tests/LuminPack.Tests.Wasm -c Release -p:RunWasmContracts=true` and repeat with `-p:WasmEnableSIMD=false` to check both runtime configurations.
 
 - Review scalar, 128-bit, 256-bit, 512-bit and ARM64 execution for every SIMD change.
 - Guard every ISA-specific operation by its exact required features. Width preference is not hardware support.

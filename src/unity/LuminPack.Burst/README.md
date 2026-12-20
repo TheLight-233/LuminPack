@@ -4,7 +4,7 @@
 
 **Burst-compiled SIMD kernels for LuminPack in Unity**
 
-![Optional](https://img.shields.io/badge/module-optional-8B5CF6?style=flat-square) ![Burst 1.8](https://img.shields.io/badge/Burst-1.8-000000?style=flat-square&logo=unity&logoColor=white) ![ABI v7](https://img.shields.io/badge/kernel%20ABI-v7-F97316?style=flat-square) ![x64 | ARM64](https://img.shields.io/badge/arch-x64%20%7C%20ARM64-2EA043?style=flat-square) ![Source only](https://img.shields.io/badge/NuGet-source%20only-lightgrey?style=flat-square)
+![Optional](https://img.shields.io/badge/module-optional-8B5CF6?style=flat-square) ![Burst 1.8](https://img.shields.io/badge/Burst-1.8-000000?style=flat-square&logo=unity&logoColor=white) ![ABI v8](https://img.shields.io/badge/kernel%20ABI-v8-F97316?style=flat-square) ![32-bit | 64-bit](https://img.shields.io/badge/arch-32%20%7C%2064%20bit-2EA043?style=flat-square) ![Source only](https://img.shields.io/badge/NuGet-source%20only-lightgrey?style=flat-square)
 
 **English** · [简体中文](../../../docs/modules/LuminPack.Burst.cn.md)
 
@@ -16,7 +16,7 @@ Part of [LuminPack](../../../README.md) · [Unity guide](../../../docs/unity.md)
 
 ---
 
-Optional Burst 1.8 backend for version 7 of the netstandard2.1 `LuminPack.Core.LuminPackBurst` ABI. It references Core, `Unity.Burst` and `UnityEngine.CoreModule`; Core and LuminPack.Unity do not reference it. Modern .NET builds keep using their own native SIMD.
+Optional Burst 1.8 backend for version 8 of the netstandard2.1 `LuminPack.Core.LuminPackBurst` ABI. It references Core, `Unity.Burst` and `UnityEngine.CoreModule`; Core and LuminPack.Unity do not reference it. Modern .NET builds keep using their own native SIMD.
 
 ## 🚀 Quick start
 
@@ -28,8 +28,8 @@ bool installed = BurstBackend.TryRegister();
 
 - `Register()` has a `BeforeSceneLoad` runtime hook, and its declaring class carries the IL2CPP eager-construction attribute.
 - Manual `TryRegister()` is still available; it returns `false` without replacing an existing Core table.
-- Disabled Burst, WebGL and a probe that reports no compiled SIMD all keep Core's paths.
-- Compilation finishes before a table is published, so a failure can never publish partial entries.
+- All targets use a compiled Burst probe. Disabled Burst and managed callbacks leave Core in control.
+- The backend publishes all available slots together after compilation. Missing slots retain Core fallbacks. Compilation exceptions prevent publication.
 
 ## 🧮 Kernels
 
@@ -42,7 +42,7 @@ The backend publishes the ABI slots available on the current platform.
 | Compact Latin1 | classification · narrowing · widening · equality |
 | Layout | prefix conversion · precomputed layout prefixes |
 | Cipher | ChaCha20 block generation |
-| JSON | UTF-8 and UTF-16 array capacity hints, literal scans, Unicode escape groups and dashed GUIDs |
+| JSON | UTF-8 and UTF-16 array capacity hints, literal scans, Unicode escape groups, dashed GUIDs, UTF-8 DOM scans and UTF-16 escaped name matching |
 | Booleans | Fused Boolean byte copy and validation, read-only validation |
 | Integers | BigInteger magnitude zero checks and bitwise complement |
 | Name hashing | XXH3 accumulation for long inputs |
@@ -61,7 +61,7 @@ The kernels are compiled from an **automatic projection of existing Core methods
 
 **Matching and XOR** keep Core's exact vector thresholds and scalar tails. Periodic expansion keeps Core's fill/non-overlap/overlap branches and its eight-byte remainder path.
 
-**Text.** UTF codecs keep replacement behavior, streaming status and consumed/produced counts. ASCII keeps Core's eligibility rules and validates before writing. Native text entry points represent UTF-16 code units as `ushort*`, because Burst 1.8 rejects `char*` external functions; table publication uses Core's unchanged, binary-equivalent pointer signatures. Ordinary equality maps the platform memory-compare primitive, while authentication-tag comparison stays on Core's original constant-time path.
+**Text.** UTF codecs keep replacement behavior, streaming status and consumed/produced counts. ASCII keeps Core's eligibility rules and validates before writing. Native text entry points represent UTF-16 code units as `ushort*`, because Burst 1.8 rejects `char*` external functions; table publication uses Core's unchanged, binary-equivalent pointer signatures. Ordinary byte comparison shares Core's vector, native-word and scalar loops. Authentication tags keep the original constant-time comparison.
 
 **Compact Latin1.** The default UTF-16 profile's compact Latin1 records use dedicated classification, narrowing, widening and reuse-comparison slots. They keep complete code units and the existing compact/raw record headers. Missing slots keep Core's portable path. UTF-8 slots serve their own encoding; choose the encoding for the application's data contract and use the same profile on both sides of a comparison.
 
@@ -76,11 +76,14 @@ The kernels are compiled from an **automatic projection of existing Core methods
 | Platform | Path |
 | --- | --- |
 | x64 with AVX2 / SSE2 | Up to 256-bit blocks (the widest Burst 1.8 exposes) |
-| x64 with AVX-512 | Supported 256/128-bit blocks with exact tails — no unsupported 512-bit operation is invented |
+| x64 with AVX-512 | Supported 256/128-bit instructions on Burst 1.8 |
 | ARM64 | Neon |
-| ARM32, x86, disabled backends | Core's paths |
+| ARM32, x86, WebGL | Compiled target features, with Core's SWAR and scalar paths when vectors are unavailable |
+| Burst disabled or uncompiled | Managed Core implementation |
 
-Managed Burst intrinsic feature properties report `false`, so a compiled capability probe prevents managed scalar callbacks from being registered as native SIMD. A probe is feature evidence — not a correctness or speed measurement.
+The `Capabilities` bits 1, 2, 4 and 8 denote SSE2, AVX2, Neon and byte shuffle. Value 16 denotes native compilation without mapped SIMD instructions. A managed probe returns zero. WebGL still requires a Unity toolchain capable of producing native Burst function pointers.
+
+Core owns traversal, width selection, SWAR and tails. Burst 1.8 represents 512-bit operations as two 256-bit halves and reports native 512-bit acceleration as unavailable. Keep version-specific instruction API differences in the mapping layer.
 
 ## 🔄 Lifetime
 
@@ -121,3 +124,9 @@ The manual **Unity extensions** workflow uses prelicensed Windows x64 and macOS 
 ---
 
 These kernels implement LuminPack's independently defined ABI. API conventions follow [Unity's official function-pointer documentation](https://docs.unity.cn/Packages/com.unity.burst%401.8/manual/csharp-function-pointers.html).
+
+Use Node to check a linked scalar Wasm32 module and its symbol list from the Burst command-line compiler.
+
+```sh
+node src/unity/LuminPack.Burst/Tests~/wasm-kernels.mjs path/to/probe.wasm path/to/probe.txt
+```

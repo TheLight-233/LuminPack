@@ -4,7 +4,7 @@
 
 `LuminPack.Core.LuminPackBurst` 只在 `NETSTANDARD2_1` 下编译。新版 .NET 资产既没有这张表，也没有对应的调用点检查，保留原生 SIMD 派发。Core 不依赖 Unity/Burst，也不会自动安装任何后端。可选的 `LuminPack.Burst` 扩展导入 Unity 后，会在场景加载前注册其可用的后端。
 
-设置 `KernelTable.Version = LuminPackBurst.AbiVersion`，填入支持的 Cdecl 指针，其余槽位保持 null，然后调用 `Register`。ABI 版本 7 包含 Unicode 转义组、带连字符的 GUID、只读 Boolean 校验、整数绝对值处理和长输入 XXH3 累加。版本 6 新增两个只读 JSON 字符串扫描槽位。版本 5 新增融合 Boolean 字节复制校验槽位。版本 4 保留 UTF-8/UTF-16 JSON 结构容量扫描槽位。版本 3 注册保留紧凑 Latin-1 和预规划布局槽位；版本 2 保留原有槽位。旧版本注册会禁用其版本之后新增的槽位。不要把这个托管结构当作无版本的原生内存块传递。没有兼容后端的平台不注册这张表。缺失的槽位保留原有的标量/平台路径。布局转换返回 0 时，剩余工作交给原有的逐字段代码。
+设置 `KernelTable.Version = LuminPackBurst.AbiVersion`，填入支持的 Cdecl 指针，其余槽位保持 null，然后调用 `Register`。ABI 版本 8 包含 DOM 扫描和字面量比较。版本 7 包含 Unicode 转义组、带连字符的 GUID、只读 Boolean 校验、整数绝对值处理和长输入 XXH3 累加。版本 6 新增两个只读 JSON 字符串扫描槽位。版本 5 新增融合 Boolean 字节复制校验槽位。版本 4 保留 UTF-8/UTF-16 JSON 结构容量扫描槽位。版本 3 注册保留紧凑 Latin-1 和预规划布局槽位；版本 2 保留原有槽位。旧版本注册会禁用其版本之后新增的槽位。不要把这个托管结构当作无版本的原生内存块传递。没有兼容后端的平台不注册这张表。缺失的槽位保留原有的标量/平台路径。布局转换返回 0 时，剩余工作交给原有的逐字段代码。
 
 注册会复制并原子地发布一个不可变的表快照。之后修改调用方的表不会产生影响。每次调用都会捕获自己的快照。`Clear()` 停止后续发布；它不会等待正在进行的调用结束，也不会卸载原生代码。在捕获的调用结束之前，原生代码以及任何委托/编译器所有者都必须保持存活。卸载或替换请使用应用控制的静止点。内核不得保留指针、调用托管回调、跨 ABI 抛出异常，或递归调用自己的派发器。
 
@@ -35,6 +35,8 @@
 | `CopyBooleans` | `byte* source, byte* destination, int length -> int`。Core 只分派已经校验且至少有 128 字节的区间。内核复制所有字节。每个字节为 0 或 1 时返回 1，存在大于 1 的字节时返回 0。回退时先返回 -1，不写入目标。支持完全原位操作，部分重叠由 Core 在调用前处理。 |
 | `JsonLiteralUtf8` | `byte* source, int bytes -> int`。返回第一个双引号、反斜杠或小于 0x20 的字节的下标。全部为普通内容时返回字节数，拒绝处理时返回 -1。 |
 | `JsonLiteralUtf16` | `char* source, int characters -> int`。返回值按完整 UTF-16 码元计数。Burst 使用等价的 `ushort*` 签名。 |
+| `JsonDocumentUtf8` | `byte* source, int bytes, int* high -> int`。返回首个引号、反斜杠或控制字节的位置，无停止符返回 -1，拒绝返回 -2。可能含有非 ASCII 字节时写入 1，否则写入 0。 |
+| `JsonMatchUtf16` | `char* source, char* query, int units -> int`。两个窗口都包含指定数量的码元。返回首个反斜杠的位置或完整匹配长度，不匹配返回 -1，拒绝返回 -2。 |
 | `JsonUnicode` | `byte* input, int length, byte* output, int capacity, int step, int* written -> int`。step 为 1 或 2，长度、容量、返回值和写入量均使用相应的 UTF-8 或 UTF-16 码元。每次验证四个转义，共 24 个输入码元。输出不可重叠，每组预留 12 字节或 4 个 UTF-16 码元。只提交完整组，遇到无效组时停止。拒绝时不写入输出，返回值和写入量均为 0。 |
 | `JsonGuid` | `byte* input, int length, int step, byte* output -> int`。解析 36 个 UTF-8 或 UTF-16 码元。成功时写入 16 个小端 GUID 字节并返回 1，失败时不写入并返回 0。 |
 | `ValidateBooleans` | `byte* input, int length -> int`。只读检查全部字节是否为 0 或 1。是则返回 1，否则返回 0，拒绝时返回 -1。 |

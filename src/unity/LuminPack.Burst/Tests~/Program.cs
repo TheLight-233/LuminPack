@@ -9,13 +9,15 @@ unsafe
         Console.WriteLine("Passed portable JSON sizing contracts: " + cases + "; native execution is not established.");
         return;
     }
+    LuminPack.Burst.Tests.WideVectorContract.Verify();
     LuminPack.Burst.Tests.JsonCapacityKernelContract.Verify(BurstKernels.JsonArrayHintUtf8, BurstKernels.JsonArrayHintUtf16);
+    LuminPack.Burst.Tests.DocumentKernelContract.Verify(BurstKernels.JsonDocumentUtf8, BurstKernels.JsonMatchUtf16);
     LuminPack.Burst.Tests.JsonLiteralKernelContract.Verify(BurstKernels.JsonLiteralUtf8, BurstKernels.JsonLiteralUtf16);
     LuminPack.Burst.Tests.SimdKernelContract.VerifyHash();
     LuminPack.Burst.Tests.SimdKernelContract.VerifyMixed(BurstKernels.Utf8Encode, BurstKernels.Utf8Decode);
     LuminPack.Burst.Tests.SimdKernelContract.VerifyJson(BurstKernels.JsonUnicode, BurstKernels.JsonGuid, false);
-    LuminPack.Burst.Tests.SimdKernelContract.VerifyStorage(BurstKernels.ValidateBooleans, BurstKernels.IsZeroMagnitude, BurstKernels.ComplementMagnitude, false);
-    LuminPack.Burst.Tests.BooleanKernelContract.Verify(BurstKernels.CopyBooleans, accelerated: false);
+    LuminPack.Burst.Tests.SimdKernelContract.VerifyStorage(BurstKernels.ValidateBooleans, BurstKernels.IsZeroMagnitude, BurstKernels.ComplementMagnitude);
+    LuminPack.Burst.Tests.BooleanKernelContract.Verify(BurstKernels.CopyBooleans);
     KernelContract.Verify(BurstKernels.Copy, BurstKernels.CountMatch,
         BurstKernels.Xor, BurstKernels.CopyMatch);
     LuminPack.Burst.Tests.TextKernelContract.Verify(BurstKernels.Utf8Encode, BurstKernels.Utf8Decode,

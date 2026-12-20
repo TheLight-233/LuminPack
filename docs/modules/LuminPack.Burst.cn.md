@@ -4,7 +4,7 @@
 
 **为 Unity 中的 LuminPack 提供 Burst 编译的 SIMD 内核**
 
-![Optional](https://img.shields.io/badge/module-optional-8B5CF6?style=flat-square) ![Burst 1.8](https://img.shields.io/badge/Burst-1.8-000000?style=flat-square&logo=unity&logoColor=white) ![ABI v7](https://img.shields.io/badge/kernel%20ABI-v7-F97316?style=flat-square) ![x64 | ARM64](https://img.shields.io/badge/arch-x64%20%7C%20ARM64-2EA043?style=flat-square) ![Source only](https://img.shields.io/badge/NuGet-source%20only-lightgrey?style=flat-square)
+![Optional](https://img.shields.io/badge/module-optional-8B5CF6?style=flat-square) ![Burst 1.8](https://img.shields.io/badge/Burst-1.8-000000?style=flat-square&logo=unity&logoColor=white) ![ABI v8](https://img.shields.io/badge/kernel%20ABI-v8-F97316?style=flat-square) ![32-bit | 64-bit](https://img.shields.io/badge/arch-32%20%7C%2064%20bit-2EA043?style=flat-square) ![Source only](https://img.shields.io/badge/NuGet-source%20only-lightgrey?style=flat-square)
 
 [English](../../src/unity/LuminPack.Burst/README.md) · **简体中文**
 
@@ -16,7 +16,7 @@
 
 ---
 
-可选的 Burst 1.8 后端，实现 netstandard2.1 `LuminPack.Core.LuminPackBurst` ABI 的第 7 版。它引用 Core、`Unity.Burst` 和 `UnityEngine.CoreModule`；Core 与 LuminPack.Unity 都不引用它。现代 .NET 构建继续使用自己的原生 SIMD。
+可选的 Burst 1.8 后端，实现 netstandard2.1 `LuminPack.Core.LuminPackBurst` ABI 的第 8 版。它引用 Core、`Unity.Burst` 和 `UnityEngine.CoreModule`；Core 与 LuminPack.Unity 都不引用它。现代 .NET 构建继续使用自己的原生 SIMD。
 
 ## 🚀 快速开始
 
@@ -28,8 +28,8 @@ bool installed = BurstBackend.TryRegister();
 
 - `Register()` 带有 `BeforeSceneLoad` 运行时钩子，其声明类带有 IL2CPP 预先构造特性。
 - 仍然可以手动调用 `TryRegister()`；若已存在 Core 表，它返回 `false` 且不会替换。
-- 禁用 Burst、WebGL 以及探针报告没有编译出 SIMD 的情况，都会保留 Core 的路径。
-- 编译完成后才会发布表，因此失败绝不会发布不完整的条目。
+- 所有目标均通过 Burst 探针判断可用性。禁用 Burst 或只得到托管回调时保留 Core 路径。
+- 编译完成后一次性发布可用槽位，缺失的函数指针保留 Core 回退。编译抛出异常时不发布。
 
 ## 🧮 内核
 
@@ -42,7 +42,7 @@ bool installed = BurstBackend.TryRegister();
 | 紧凑 Latin1 | 分类 · 窄化 · 宽化 · 相等比较 |
 | 布局 | 前缀转换 · 预计算的布局前缀 |
 | 密码 | ChaCha20 块生成 |
-| JSON | UTF-8 和 UTF-16 数组容量提示，以及只读字符串扫描、成组 Unicode 转义解码和带连字符的 GUID 解析 |
+| JSON | UTF-8 和 UTF-16 数组容量提示，以及只读字符串扫描、成组 Unicode 转义解码、带连字符的 GUID 解析、DOM UTF-8 扫描及 UTF-16 转义名称匹配 |
 | Boolean | Boolean 字节融合复制校验、只读校验 |
 | 整数 | BigInteger 绝对值全零检查和按位取反 |
 | 名称哈希 | XXH3 长输入累加 |
@@ -61,7 +61,7 @@ bool installed = BurstBackend.TryRegister();
 
 **匹配与 XOR** 保留 Core 精确的向量阈值和标量尾部。周期性扩展保留 Core 的填充/不重叠/重叠分支以及 8 字节余数路径。
 
-**文本。** UTF 编解码器保留替换行为、流式状态以及消费/产出计数。ASCII 保留 Core 的适用条件，并在写入之前先校验。由于 Burst 1.8 拒绝 `char*` 外部函数，原生文本入口把 UTF-16 码元表示为 `ushort*`；表的发布使用 Core 未改动且二进制等价的指针签名。普通相等比较映射到平台的内存比较原语，而认证标签比较仍走 Core 原有的常数时间路径。
+**文本。** UTF 编解码器保留替换行为、流式状态以及消费/产出计数。ASCII 保留 Core 的适用条件，并在写入之前先校验。由于 Burst 1.8 拒绝 `char*` 外部函数，原生文本入口把 UTF-16 码元表示为 `ushort*`；表的发布使用 Core 未改动且二进制等价的指针签名。普通字节比较复用 Core 的向量、原生字宽和标量循环。认证标签比较仍走 Core 原有的常数时间路径。
 
 **紧凑 Latin1。** 默认 UTF-16 配置下的紧凑 Latin1 记录使用专门的分类、窄化、宽化和复用比较槽位。它们保留完整的码元以及现有的紧凑/原始记录头。缺失的槽位保留 Core 的可移植路径。UTF-8 槽位只服务于自己的编码；请根据应用的数据契约选择编码，并在比较的两端使用相同的配置。
 
@@ -76,11 +76,14 @@ bool installed = BurstBackend.TryRegister();
 | 平台 | 路径 |
 | --- | --- |
 | 带 AVX2 / SSE2 的 x64 | 最多 256 位块（Burst 1.8 暴露的最大宽度） |
-| 带 AVX-512 的 x64 | 使用受支持的 256/128 位块和精确尾部——不会臆造不受支持的 512 位操作 |
+| 带 AVX-512 的 x64 | Burst 1.8 可用的 256/128 位指令 |
 | ARM64 | Neon |
-| ARM32、x86、已禁用的后端 | Core 的路径 |
+| ARM32、x86、WebGL | 由 Burst 实际编译出的指令决定，缺少向量指令时使用 Core 的 SWAR 和标量路径 |
+| Burst 禁用或未编译 | Core 托管实现 |
 
-托管 Burst 内在函数的特性属性会报告 `false`，因此需要一个编译后的能力探针，防止把托管标量回调注册成原生 SIMD。探针只是特性证据——不是正确性或速度的测量。
+`Capabilities` 的位值 1、2、4、8 分别代表 SSE2、AVX2、Neon 和字节重排。值 16 表示已编译且没有映射的 SIMD 指令，值 0 表示托管探针。WebGL 仍需 Unity 工具链支持 Burst 原生函数指针。
+
+Core 决定算法、向量宽度分支、SWAR 和尾部处理。Burst 1.8 的映射用两个 256 位半区表达 512 位操作，原生 512 位加速标志保持关闭。条件编译只负责适配不同的指令 API。
 
 ## 🔄 生命周期
 
@@ -121,3 +124,9 @@ dotnet build src/unity/LuminPack.Burst/LuminPack.Burst.csproj -c Release `
 ---
 
 这些内核实现的是 LuminPack 独立定义的 ABI。API 约定遵循 [Unity 官方的函数指针文档](https://docs.unity.cn/Packages/com.unity.burst%401.8/manual/csharp-function-pointers.html)。
+
+可用 Node 检查 Burst 命令行编译器输出的无 SIMD Wasm32 模块和符号表。
+
+```sh
+node src/unity/LuminPack.Burst/Tests~/wasm-kernels.mjs path/to/probe.wasm path/to/probe.txt
+```

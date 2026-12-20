@@ -24,20 +24,18 @@ namespace LuminPack.Burst
         private static readonly NarrowLatin1Function Latin1NarrowRoot = BurstKernels.NarrowLatin1;
         private static readonly WidenLatin1Function Latin1WidenRoot = BurstKernels.WidenLatin1;
         private static readonly Latin1EqualFunction Latin1EqualRoot = BurstKernels.Latin1Equal;
-        /// <summary>Compiles compact-record kernels before publishing the complete table.</summary><param name="table">Unpublished table.</param><returns>Whether all pointers exist.</returns>
+        /// <summary>Compiles compact-record kernels before publishing the complete table.</summary><param name="table">Unpublished table.</param><returns>Whether any function pointer was created.</returns>
         private static bool CompileLatin1Kernels(ref LuminPackBurst.KernelTable table)
         {
             var check = BurstCompiler.CompileFunctionPointer<IsLatin1Function>(Latin1CheckRoot);
             var narrow = BurstCompiler.CompileFunctionPointer<NarrowLatin1Function>(Latin1NarrowRoot);
             var widen = BurstCompiler.CompileFunctionPointer<WidenLatin1Function>(Latin1WidenRoot);
             var equal = BurstCompiler.CompileFunctionPointer<Latin1EqualFunction>(Latin1EqualRoot);
-            if (!check.IsCreated || !narrow.IsCreated || !widen.IsCreated || !equal.IsCreated)
-                return false;
             table.IsLatin1 = (delegate* unmanaged[Cdecl]<char*, int, int>)(void*)check.Value;
             table.NarrowLatin1 = (delegate* unmanaged[Cdecl]<char*, byte*, int, int>)(void*)narrow.Value;
             table.WidenLatin1 = (delegate* unmanaged[Cdecl]<byte*, char*, int, void>)(void*)widen.Value;
             table.Latin1Equal = (delegate* unmanaged[Cdecl]<byte*, char*, int, int>)(void*)equal.Value;
-            return true;
+            return check.IsCreated || narrow.IsCreated || widen.IsCreated || equal.IsCreated;
         }
     }
     public static unsafe partial class BurstKernels

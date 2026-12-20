@@ -49,6 +49,11 @@ namespace LuminPack.Burst
         {
             fixed (byte* a = &start) fixed (byte* b = &end)
                 return (nint)(b - a); }
+        /// <summary>Checks byte reference identity within pinned inputs.</summary>
+        /// <param name="left">First address.</param><param name="right">Second address.</param>
+        /// <returns>Whether both references name the same byte.</returns>
+        internal static bool AreSame(ref byte left, ref byte right) => ByteOffset(ref left, ref right) == 0;
+
         /// <summary>Compares two addresses.</summary>
         /// <param name="left">First.</param><param name="right">Second.</param><returns>Whether left is after right.</returns>
         internal static bool IsAddressGreaterThan(ref byte left, ref byte right) => ByteOffset(ref right, ref left) > 0;

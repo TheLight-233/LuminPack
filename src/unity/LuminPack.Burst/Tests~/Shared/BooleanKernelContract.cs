@@ -7,8 +7,7 @@ namespace LuminPack.Burst.Tests
     {
         /// <summary>Checks every byte position through all vector tails, including unaligned and exact-alias ranges.</summary>
         /// <param name="copy">The complete Boolean transfer.</param>
-        /// <param name="accelerated">Whether a compiled SIMD backend is present.</param>
-        public static void Verify(BurstBackend.BooleanFunction copy, bool accelerated)
+        public static void Verify(BurstBackend.BooleanFunction copy)
         {
             for (int length = 0; length <= 257; length++)
             {
@@ -19,7 +18,7 @@ namespace LuminPack.Burst.Tests
                     input[1 + i] = (byte)(i % 2);
                 fixed (byte* source = input, destination = output)
                 {
-                    bool available = accelerated && length >= 16;
+                    bool available = length >= 16;
                     Check(copy(source + 1, destination + 3, length) == (available ? 1 : -1), "Boolean result or decline");
                     if (available)
                     {

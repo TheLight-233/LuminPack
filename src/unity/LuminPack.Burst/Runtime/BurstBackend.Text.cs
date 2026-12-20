@@ -21,7 +21,7 @@ namespace LuminPack.Burst
         private static readonly Utf8DecodeFunction DecodeRoot = BurstKernels.Utf8Decode;
         private static readonly Utf8EqualFunction TextEqualRoot = BurstKernels.Utf8Equal;
         private static readonly AsciiEncodeFunction AsciiRoot = BurstKernels.AsciiEncode;
-        /// <summary>Compiles every text pointer before the registration table is published.</summary><param name="table">The unpublished table.</param><returns>Whether all pointers were created.</returns>
+        /// <summary>Compiles every text pointer before the registration table is published.</summary><param name="table">The unpublished table.</param><returns>Whether any function pointer was created.</returns>
         private static bool CompileTextKernels(ref LuminPackBurst.KernelTable table)
         {
             var equal = BurstCompiler.CompileFunctionPointer<EqualFunction>(EqualRoot);
@@ -29,14 +29,12 @@ namespace LuminPack.Burst
             var decode = BurstCompiler.CompileFunctionPointer<Utf8DecodeFunction>(DecodeRoot);
             var textEqual = BurstCompiler.CompileFunctionPointer<Utf8EqualFunction>(TextEqualRoot);
             var ascii = BurstCompiler.CompileFunctionPointer<AsciiEncodeFunction>(AsciiRoot);
-            if (!equal.IsCreated || !encode.IsCreated || !decode.IsCreated || !textEqual.IsCreated || !ascii.IsCreated)
-                return false;
             table.Equal = (delegate* unmanaged[Cdecl]<byte*, byte*, uint, int>)(void*)equal.Value;
             table.Utf8Encode = (delegate* unmanaged[Cdecl]<char*, int, byte*, int, int*, int*, uint, int>)(void*)encode.Value;
             table.Utf8Decode = (delegate* unmanaged[Cdecl]<byte*, int, char*, int, int*, int*, uint, int>)(void*)decode.Value;
             table.Utf8Equal = (delegate* unmanaged[Cdecl]<byte*, int, char*, int, int>)(void*)textEqual.Value;
             table.AsciiEncode = (delegate* unmanaged[Cdecl]<char*, int, byte*, uint, int>)(void*)ascii.Value;
-            return true;
+            return equal.IsCreated || encode.IsCreated || decode.IsCreated || textEqual.IsCreated || ascii.IsCreated;
         }
     }
 }

@@ -13,6 +13,9 @@ namespace LuminPack.Burst
             return *(T*)&bits;
         }
 
+        /// <summary>Views all eight bytes as one mask.</summary><returns>The original bits.</returns>
+        internal Vector64<ulong> AsUInt64() => new Vector64<ulong> { Value = Value };
+
         /// <summary>Views the low half as signed bytes.</summary><returns>The same bits.</returns>
         internal Vector64<sbyte> AsSByte() => new Vector64<sbyte> { Value = Value };
     }

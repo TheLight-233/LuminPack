@@ -66,26 +66,22 @@ namespace LuminPack.Burst
 
         /// <summary>Attaches the available text and storage kernels before publication.</summary>
         /// <param name="table">The unpublished table.</param>
-        private static void CompileSimdKernels(ref LuminPackBurst.KernelTable table)
+        /// <returns>Whether any function pointer was created.</returns>
+        private static bool CompileSimdKernels(ref LuminPackBurst.KernelTable table)
         {
             var hash = BurstCompiler.CompileFunctionPointer<XxHash3Function>(XxHash3Root);
-            if (hash.IsCreated)
-                table.XxHash3Accumulate = (delegate* unmanaged[Cdecl]<byte*, uint, byte*, ulong*, int>)(void*)hash.Value;
+            table.XxHash3Accumulate = (delegate* unmanaged[Cdecl]<byte*, uint, byte*, ulong*, int>)(void*)hash.Value;
             var jsonUnicode = BurstCompiler.CompileFunctionPointer<JsonUnicodeFunction>(JsonUnicodeRoot);
-            if (jsonUnicode.IsCreated)
-                table.JsonUnicode = (delegate* unmanaged[Cdecl]<byte*, int, byte*, int, int, int*, int>)(void*)jsonUnicode.Value;
+            table.JsonUnicode = (delegate* unmanaged[Cdecl]<byte*, int, byte*, int, int, int*, int>)(void*)jsonUnicode.Value;
             var jsonGuid = BurstCompiler.CompileFunctionPointer<JsonGuidFunction>(JsonGuidRoot);
-            if (jsonGuid.IsCreated)
-                table.JsonGuid = (delegate* unmanaged[Cdecl]<byte*, int, int, byte*, int>)(void*)jsonGuid.Value;
+            table.JsonGuid = (delegate* unmanaged[Cdecl]<byte*, int, int, byte*, int>)(void*)jsonGuid.Value;
             var validateBooleans = BurstCompiler.CompileFunctionPointer<ValidateBooleansFunction>(ValidateBooleansRoot);
-            if (validateBooleans.IsCreated)
-                table.ValidateBooleans = (delegate* unmanaged[Cdecl]<byte*, int, int>)(void*)validateBooleans.Value;
+            table.ValidateBooleans = (delegate* unmanaged[Cdecl]<byte*, int, int>)(void*)validateBooleans.Value;
             var isZeroMagnitude = BurstCompiler.CompileFunctionPointer<IsZeroMagnitudeFunction>(IsZeroMagnitudeRoot);
-            if (isZeroMagnitude.IsCreated)
-                table.IsZeroMagnitude = (delegate* unmanaged[Cdecl]<byte*, int, int>)(void*)isZeroMagnitude.Value;
+            table.IsZeroMagnitude = (delegate* unmanaged[Cdecl]<byte*, int, int>)(void*)isZeroMagnitude.Value;
             var complementMagnitude = BurstCompiler.CompileFunctionPointer<ComplementMagnitudeFunction>(ComplementMagnitudeRoot);
-            if (complementMagnitude.IsCreated)
-                table.ComplementMagnitude = (delegate* unmanaged[Cdecl]<byte*, byte*, int, int>)(void*)complementMagnitude.Value;
+            table.ComplementMagnitude = (delegate* unmanaged[Cdecl]<byte*, byte*, int, int>)(void*)complementMagnitude.Value;
+            return hash.IsCreated || jsonUnicode.IsCreated || jsonGuid.IsCreated || validateBooleans.IsCreated || isZeroMagnitude.IsCreated || complementMagnitude.IsCreated;
         }
     }
 
@@ -166,7 +162,7 @@ namespace LuminPack.Burst
         [MonoPInvokeCallback(typeof(BurstBackend.ValidateBooleansFunction))]
         public static int ValidateBooleans(byte* input, int length)
         {
-            if (length < 16 || !Vector128.IsHardwareAccelerated)
+            if (length < 16)
                 return -1;
             return CoreSimd.AreCanonicalBooleans(new ReadOnlySpan<byte>(input, length)) ? 1 : 0;
         }
@@ -179,7 +175,7 @@ namespace LuminPack.Burst
         [MonoPInvokeCallback(typeof(BurstBackend.IsZeroMagnitudeFunction))]
         public static int IsZeroMagnitude(byte* input, int length)
         {
-            if (length < 32 || (length & 3) != 0 || !Vector128.IsHardwareAccelerated)
+            if (length < 32 || (length & 3) != 0)
                 return -1;
             return CoreSimd.IsZeroBigIntegerMagnitude(new ReadOnlySpan<byte>(input, length)) ? 1 : 0;
         }
@@ -193,7 +189,7 @@ namespace LuminPack.Burst
         [MonoPInvokeCallback(typeof(BurstBackend.ComplementMagnitudeFunction))]
         public static int ComplementMagnitude(byte* input, byte* output, int length)
         {
-            if (length < 16 || (length & 3) != 0 || !Vector128.IsHardwareAccelerated)
+            if (length < 16 || (length & 3) != 0)
                 return 0;
             CoreSimd.ComplementBigIntegerMagnitude(ref *input, ref *output, length);
             return 1;

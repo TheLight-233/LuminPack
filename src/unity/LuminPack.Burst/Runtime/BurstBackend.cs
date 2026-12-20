@@ -11,8 +11,8 @@ namespace LuminPack.Burst
     [global::Unity.IL2CPP.CompilerServices.Il2CppEagerStaticClassConstruction]
     public static unsafe partial class BurstBackend
     {
-        /// <summary>Returns a compiled CPU capability mask.</summary>
-        /// <returns>The available SIMD families.</returns>
+        /// <summary>Returns the compiled backend capability mask.</summary>
+        /// <returns>The available SIMD families or the native word fallback bit.</returns>
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate int CapabilityFunction();
         /// <summary>Copies exact non-overlapping bytes.</summary>
@@ -44,24 +44,21 @@ namespace LuminPack.Burst
         private static LuminPackBurst.KernelTable _table;
         private static bool _compiled;
 
-        /// <summary>Gets the SIMD capability mask from the compiled native probe.</summary>
+        /// <summary>Gets the compiled capability mask. Bit 16 marks native execution without vector instructions.</summary>
         public static int Capabilities { get; private set; }
 
         /// <summary>Registers available Burst kernels before scene loading, retaining Core when compilation is disabled or unsupported.</summary>
         [UnityEngine.RuntimeInitializeOnLoadMethod(UnityEngine.RuntimeInitializeLoadType.BeforeSceneLoad)]
         public static void Register() => TryRegister();
 
-        /// <summary>Compiles kernels synchronously and installs a complete table only when actual SIMD code is available.</summary>
+        /// <summary>Publishes available kernels after Burst has confirmed native execution.</summary>
         /// <returns>False without registration when Burst is disabled, unsupported, or another backend is already published.</returns>
         /// <remarks>Call at a controlled initialization boundary. Compilation errors propagate before any Core registration changes.</remarks>
         public static bool TryRegister()
         {
             lock (Sync)
             {
-#if UNITY_WEBGL
-                return false;
-#else
-                if (sizeof(void*) != 8 || !BurstCompiler.IsEnabled || LuminPackBurst.IsRegistered)
+                if (LuminPackBurst.IsRegistered || !BurstCompiler.IsEnabled)
                     return false;
                 if (!_compiled)
                 {
@@ -75,9 +72,7 @@ namespace LuminPack.Burst
                     var match = BurstCompiler.CompileFunctionPointer<CountMatchFunction>(MatchRoot);
                     var xor = BurstCompiler.CompileFunctionPointer<XorFunction>(XorRoot);
                     var expand = BurstCompiler.CompileFunctionPointer<CopyMatchFunction>(ExpandRoot);
-                    if (!copy.IsCreated || !match.IsCreated || !xor.IsCreated || !expand.IsCreated)
-                        return false;
-                    _table = new LuminPackBurst.KernelTable
+                    var table = new LuminPackBurst.KernelTable
                     {
                         Version = LuminPackBurst.AbiVersion,
                         Copy = (delegate* unmanaged[Cdecl]<byte*, byte*, uint, int>)(void*)copy.Value,
@@ -85,24 +80,25 @@ namespace LuminPack.Burst
                         Xor = (delegate* unmanaged[Cdecl]<byte*, byte*, byte*, uint, void>)(void*)xor.Value,
                         CopyMatch = (delegate* unmanaged[Cdecl]<byte*, uint, uint, void>)(void*)expand.Value
                     };
-                    if (!CompileTextKernels(ref _table))
-                        return false;
-                    if (!CompileLayoutAndCrypto(ref _table))
-                        return false;
-                    if (!CompileLatin1Kernels(ref _table))
-                        return false;
-                    if (!CompileJsonKernels(ref _table))
-                        return false;
+                    // Uncreated function pointers have a zero Value. A missing slot must
+                    // leave its own Core fallback available without disabling other slots.
+                    bool any = copy.IsCreated || match.IsCreated || xor.IsCreated || expand.IsCreated;
+                    any |= CompileTextKernels(ref table);
+                    any |= CompileLayoutAndCrypto(ref table);
+                    any |= CompileLatin1Kernels(ref table);
+                    any |= CompileJsonKernels(ref table);
                     var boolean = BurstCompiler.CompileFunctionPointer<BooleanFunction>(BooleanRoot);
-                    if (boolean.IsCreated)
-                        _table.CopyBooleans = (delegate* unmanaged[Cdecl]<byte*, byte*, int, int>)(void*)boolean.Value;
-                    CompileSimdKernels(ref _table);
+                    table.CopyBooleans = (delegate* unmanaged[Cdecl]<byte*, byte*, int, int>)(void*)boolean.Value;
+                    any |= boolean.IsCreated;
+                    any |= CompileSimdKernels(ref table);
+                    if (!any)
+                        return false;
+                    _table = table;
                     Capabilities = available;
                     _compiled = true;
                 }
                 LuminPackBurst.Register(_table);
                 return true;
-#endif
             }
         }
     }

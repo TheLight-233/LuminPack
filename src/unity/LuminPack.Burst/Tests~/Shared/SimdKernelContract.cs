@@ -75,9 +75,9 @@ namespace LuminPack.Burst.Tests
 
         /// <summary>Checks unaligned complete storage and bounded tails.</summary>
         /// <param name="validate">Canonical Boolean check.</param><param name="zero">Zero check.</param>
-        /// <param name="invert">Magnitude complement.</param><param name="accelerated">Whether vector operations are available.</param>
+        /// <param name="invert">Magnitude complement.</param>
         public static void VerifyStorage(BurstBackend.ValidateBooleansFunction validate, BurstBackend.IsZeroMagnitudeFunction zero,
-            BurstBackend.ComplementMagnitudeFunction invert, bool accelerated)
+            BurstBackend.ComplementMagnitudeFunction invert)
         {
             for (int n = 0; n <= 513; n++)
             {
@@ -86,7 +86,7 @@ namespace LuminPack.Burst.Tests
                 output.AsSpan().Fill(0xcc);
                 fixed (byte* source = input, target = output)
                 {
-                    bool check = accelerated && n >= 16;
+                    bool check = n >= 16;
                     bool words = check && n % 4 == 0;
                     Check(validate(source + 1, n) == (check ? 1 : -1));
                     Check(zero(source + 1, n) == (words && n >= 32 ? 1 : -1));

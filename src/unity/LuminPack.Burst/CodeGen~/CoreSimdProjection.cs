@@ -13,6 +13,7 @@ internal static partial class CoreTextProjection
     private static bool AppendSimd(StringBuilder output, string root)
     {
         output.AppendLine("internal static unsafe class CoreSimd\n{");
+        AppendVerbatim(output, root, "Internal/Utf8Runs.Prefix.cs", "EncodePrefix", "DecodePrefix", "MatchPrefix");
         Project("Internal/Utf8Runs.cs", "WidenAscii", "DecodeTriples", "EncodeTriples", "DecodeSupplementary",
             "PackSupplementary", "MatchSupplementaryPrefix", "EncodeSupplementary");
         if (!AppendUtf8Masks(output, root))

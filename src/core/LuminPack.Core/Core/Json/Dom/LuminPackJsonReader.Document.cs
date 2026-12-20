@@ -343,6 +343,14 @@ public ref partial struct LuminPackJsonReader
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int ScanDocumentStringUtf8(ReadOnlySpan<byte> tail, int offset, out bool high)
     {
+#if NETSTANDARD2_1
+        if (tail.Length - offset >= 128)
+        {
+            int native = LuminPackBurst.ScanDocumentUtf8(tail.Slice(offset), out high);
+            if (native != -2)
+                return native == -1 ? -1 : offset + native;
+        }
+#endif
         ref byte first = ref MemoryMarshal.GetReference(tail);
         int length = tail.Length;
         int i = offset;
@@ -869,6 +877,14 @@ public ref partial struct LuminPackJsonReader
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int MatchDocumentLiteralUtf16(ref char source, ref char query, int length)
     {
+#if NETSTANDARD2_1
+        if (length >= 64)
+        {
+            int native = LuminPackBurst.MatchDocumentUtf16(ref source, ref query, length);
+            if (native != -2)
+                return native;
+        }
+#endif
         int i = 0;
 #if NET8_0_OR_GREATER
         if (Internal.Simd128.CanScanText && BitConverter.IsLittleEndian)
@@ -893,41 +909,34 @@ public ref partial struct LuminPackJsonReader
                 }
                 i += 8;
             }
-            if (IntPtr.Size == 8)
-            {
-                const ulong High = 0x8000800080008000UL;
-                const ulong Ones = 0x0001000100010001UL;
-                const ulong Low7 = 0x7fff7fff7fff7fffUL;
-                while (i <= length - 4)
-                {
-                    ulong left = Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<char, byte>(ref Unsafe.Add(ref source, i)));
-                    ulong right = Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<char, byte>(ref Unsafe.Add(ref query, i)));
-                    ulong diff = left ^ right;
-                    ulong slashes = left ^ 0x005c005c005c005cUL;
-                    ulong stop = ((((diff & Low7) + Low7) | diff) | ((slashes - Ones) & ~slashes)) & High;
-                    if (stop != 0)
-                    {
-                        int index = BitOperations.TrailingZeroCount(stop) >> 4;
-                        return Unsafe.Add(ref source, i + index) == '\\' ? i + index : -1;
-                    }
-                    i += 4;
-                }
-                if (i < length && length >= 4)
-                {
-                    int start = length - 4;
-                    ulong left = Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<char, byte>(ref Unsafe.Add(ref source, start)));
-                    ulong right = Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<char, byte>(ref Unsafe.Add(ref query, start)));
-                    ulong diff = left ^ right;
-                    ulong slashes = left ^ 0x005c005c005c005cUL;
-                    ulong stop = ((((diff & Low7) + Low7) | diff) | ((slashes - Ones) & ~slashes)) & High;
-                    if (stop == 0)
-                        return length;
-                    int index = start + (BitOperations.TrailingZeroCount(stop) >> 4);
-                    return Unsafe.Add(ref source, index) == '\\' ? index : -1;
-                }
-            }
         }
 #endif
+        // One native word covers two or four UTF-16 units. A borrow may
+        // mark later lanes, so inspect only the first mismatch or escape.
+        int width = IntPtr.Size / sizeof(char);
+        nuint ones = unchecked((nuint)0x0001000100010001UL);
+        nuint high = ones << 15;
+        nuint low = ~high;
+        while (i <= length - width)
+        {
+            nuint left = Unsafe.ReadUnaligned<nuint>(ref Unsafe.As<char, byte>(ref Unsafe.Add(ref source, i)));
+            nuint right = Unsafe.ReadUnaligned<nuint>(ref Unsafe.As<char, byte>(ref Unsafe.Add(ref query, i)));
+            nuint diff = left ^ right;
+            nuint slashes = left ^ (ones * 92);
+            nuint stop = unchecked(((((diff & low) + low) | diff) | ((slashes - ones) & ~slashes)) & high);
+            if (stop != 0)
+            {
+#if NET8_0_OR_GREATER
+                if (BitConverter.IsLittleEndian)
+                {
+                    int index = i + (BitOperations.TrailingZeroCount(stop) >> 4);
+                    return Unsafe.Add(ref source, index) == '\\' ? index : -1;
+                }
+#endif
+                break;
+            }
+            i += width;
+        }
         while (i < length)
         {
             char unit = Unsafe.Add(ref source, i);

@@ -865,7 +865,7 @@ public static partial class StringSerializer
 #if NETSTANDARD2_1
         if (LuminPackBurst.TryEncodeUtf8(source, destination, replaceInvalidSequences, isFinalBlock, out charsRead, out bytesWritten, out OperationStatus nativeStatus))
             return nativeStatus;
-        if (LuminPackBurst.TryAsciiEncode(source, destination, escapeJson: false))
+        if (global::LuminPack.Internal.ShortAsciiTranscoder.TryEncode(source, destination, escapeJson: false))
         {
             charsRead = bytesWritten = source.Length;
             return OperationStatus.Done;

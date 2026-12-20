@@ -1203,7 +1203,7 @@ namespace LuminPack.Core
             where TOptions : struct, ILuminPackOptions
         {
 #if NETSTANDARD2_1
-            if (global::LuminPack.Core.LuminPackBurst.HasAsciiEncode)
+            if ((uint)(value.Length - 4) <= 28 || global::LuminPack.Core.LuminPackBurst.HasAsciiEncode)
             {
                 EnsureCapacity(value.Length);
                 if (global::LuminPack.Internal.ShortAsciiTranscoder.TryEncode(value, Buffer.Slice(Position), escapeJson: true))

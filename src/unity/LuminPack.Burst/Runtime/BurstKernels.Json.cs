@@ -39,6 +39,34 @@ namespace LuminPack.Burst
         public static int JsonLiteralUtf16(ushort* input, int length) =>
             length < 0 || (input == null && length != 0) ? -1 :
                 CoreJsonString.LiteralLength<ushort>(new ReadOnlySpan<ushort>(input, length), 34, 92, 32);
+
+        /// <summary>Runs the Core DOM scanner over a complete remaining string window.</summary>
+        /// <param name="input">Source bytes.</param><param name="length">Byte count.</param>
+        /// <param name="high">Receives possible non-ASCII input.</param><returns>Stop offset or negative status.</returns>
+        [BurstCompile(CompileSynchronously = true)]
+        [MonoPInvokeCallback(typeof(BurstBackend.Document8Function))]
+        public static int JsonDocumentUtf8(byte* input, int length, int* high)
+        {
+            if (length < 0 || high == null || (length != 0 && input == null))
+                return -2;
+            int stop = CoreDocument.ScanDocumentStringUtf8(new ReadOnlySpan<byte>(input, length), 0, out bool nonAscii);
+            *high = nonAscii ? 1 : 0;
+            return stop;
+        }
+
+        /// <summary>Matches a UTF-16 literal up to the first backslash or mismatch.</summary>
+        /// <param name="input">Source units.</param><param name="query">Query units.</param>
+        /// <param name="length">Shared readable length.</param><returns>Prefix length or negative status.</returns>
+        [BurstCompile(CompileSynchronously = true)]
+        [MonoPInvokeCallback(typeof(BurstBackend.Match16Function))]
+        public static int JsonMatchUtf16(ushort* input, ushort* query, int length)
+        {
+            if (length == 0)
+                return 0;
+            if (length < 0 || input == null || query == null)
+                return -2;
+            return CoreDocument.MatchDocumentLiteralUtf16(ref *(char*)input, ref *(char*)query, length);
+        }
     }
 }
 #endif

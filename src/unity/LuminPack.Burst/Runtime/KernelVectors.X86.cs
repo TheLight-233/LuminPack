@@ -6,6 +6,12 @@ namespace LuminPack.Burst
     /// <summary>Maps exact Sse2 integer primitives used by Core text and cryptography algorithms.</summary>
     internal static unsafe partial class Sse2
     {
+        /// <summary>Reports 64-bit SSE2 only when the target supports both prerequisites.</summary>
+        internal static class X64
+        {
+            internal static bool IsSupported => sizeof(void*) == 8 && X86.Sse2.IsSse2Supported;
+        }
+
         /// <summary>Loads a complete unaligned vector.</summary><param name="source">Input.</param><returns>The loaded vector.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static Vector128<uint> LoadVector128(uint* source) => Vector128.Load(source);

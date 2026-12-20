@@ -18,18 +18,16 @@ namespace LuminPack.Burst
         private static readonly LayoutFunction LayoutRoot = BurstKernels.Layout;
         private static readonly ChaCha20Function ChaChaRoot = BurstKernels.ChaCha20;
         private static readonly LayoutPlannedFunction PlannedRoot = BurstKernels.LayoutPlanned;
-        /// <summary>Compiles layout and cipher pointers before publishing the table.</summary><param name="table">Unpublished table.</param><returns>Whether both pointers exist.</returns>
+        /// <summary>Compiles layout and cipher pointers before publishing the table.</summary><param name="table">Unpublished table.</param><returns>Whether any function pointer was created.</returns>
         private static bool CompileLayoutAndCrypto(ref LuminPackBurst.KernelTable table)
         {
             var layout = BurstCompiler.CompileFunctionPointer<LayoutFunction>(LayoutRoot);
             var cipher = BurstCompiler.CompileFunctionPointer<ChaCha20Function>(ChaChaRoot);
             var planned = BurstCompiler.CompileFunctionPointer<LayoutPlannedFunction>(PlannedRoot);
-            if (!layout.IsCreated || !cipher.IsCreated || !planned.IsCreated)
-                return false;
             table.Layout = (delegate* unmanaged[Cdecl]<byte*, byte*, int, int, int, int*, int*, int, int>)(void*)layout.Value;
             table.ChaCha20 = (delegate* unmanaged[Cdecl]<uint*, byte*, int, void>)(void*)cipher.Value;
             table.LayoutPlanned = (delegate* unmanaged[Cdecl]<byte*, byte*, int, global::LuminPack.Utility.LuminLayoutPlan*, int>)(void*)planned.Value;
-            return true;
+            return layout.IsCreated || cipher.IsCreated || planned.IsCreated;
         }
     }
     public static unsafe partial class BurstKernels

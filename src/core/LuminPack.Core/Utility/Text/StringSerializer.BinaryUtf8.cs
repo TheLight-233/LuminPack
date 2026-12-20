@@ -99,7 +99,7 @@ public static partial class StringSerializer
 #endif
         if (payload[0] >= 0xf0 && payload.Length == text.Length * 2L)
         {
-            int matched = Utf8Runs.MatchSupplementaryPrefix(payload, text);
+            int matched = Utf8Runs.MatchPrefix(payload, text);
             if (matched < 0 || matched == text.Length)
                 return matched == text.Length;
             return CompareUtf8Run(payload.Slice(2 * matched), text.AsSpan(matched));
@@ -206,26 +206,7 @@ public static partial class StringSerializer
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static OperationStatus WriteUtf8Run(ReadOnlySpan<char> value, Span<byte> destination, out int written)
     {
-        int count;
-        if (AdvSimd.Arm64.IsSupported && value[0] < 0x800)
-        {
-            count = value[0] >= 128 ? Utf8Runs.EncodePairs(value, ref MemoryMarshal.GetReference(destination)) : 0;
-            written = 2 * count;
-            if (count == 0 && value.Length >= 16)
-                count = Utf8Runs.EncodeShortWidthsArm64(value, ref MemoryMarshal.GetReference(destination), out written);
-        }
-        else if (char.IsHighSurrogate(value[0]))
-        {
-            count = Utf8Runs.EncodeSupplementary(value, ref MemoryMarshal.GetReference(destination));
-            written = count * 2;
-        }
-        else
-        {
-            count = Utf8Runs.EncodeTriples(value, ref MemoryMarshal.GetReference(destination));
-            written = count * 3;
-        }
-        if (AdvSimd.Arm64.IsSupported && count <= value.Length - 8)
-            Utf8Runs.EncodeMixedArm64(value, ref MemoryMarshal.GetReference(destination), ref count, ref written);
+        int count = Utf8Runs.EncodePrefix(value, destination, out written);
         if (count == value.Length)
             return OperationStatus.Done;
         var status = Utf8.FromUtf16(value.Slice(count), destination.Slice(written), out _, out int tail, replaceInvalidSequences: false);
@@ -242,40 +223,7 @@ public static partial class StringSerializer
     {
         string value = FastString.Allocate(characters);
         var chars = MemoryMarshal.CreateSpan(ref Unsafe.AsRef(in value.GetPinnableReference()), characters);
-        int prefix;
-        int consumed;
-        if (AdvSimd.Arm64.IsSupported && bytes[0] < 0xe0)
-        {
-            prefix = 0;
-            consumed = 0;
-            if (bytes.Length == 2L * characters && bytes[0] >= 0xc2)
-            {
-                prefix = Utf8Runs.DecodePairs(bytes, chars);
-                consumed = 2 * prefix;
-            }
-            if (bytes.Length < 2L * characters)
-                Utf8Runs.DecodeShortWidthsArm64(bytes, chars, ref consumed, ref prefix);
-        }
-        else if (bytes[0] >= 0xf0)
-        {
-            prefix = Utf8Runs.DecodeSupplementary(bytes, chars);
-            consumed = 2 * prefix;
-        }
-        else
-        {
-#if NET9_0_OR_GREATER
-            if (AdvSimd.Arm64.IsSupported && characters >= 16 && bytes.Length >= 48)
-                prefix = Utf8Runs.DecodeTriplesArm64(bytes, chars);
-            else
-#endif
-                prefix = Utf8Runs.DecodeTriples(bytes, chars);
-            consumed = 3 * prefix;
-        }
-
-        // Amortize the mixed-width tables across two blocks. A short tail
-        // returns to the strict platform decoder on a scalar boundary.
-        if (AdvSimd.Arm64.IsSupported && prefix <= characters - 24 && consumed <= bytes.Length - 32)
-            Utf8Runs.DecodeMixedArm64(bytes, chars, ref consumed, ref prefix);
+        int prefix = Utf8Runs.DecodePrefix(bytes, chars, true, out int consumed);
         if (prefix != characters || consumed != bytes.Length)
         {
             // An all-ASCII suffix can follow a full-width name or identifier.

@@ -19,7 +19,7 @@ namespace LuminPack.Burst
 
     public static unsafe partial class BurstKernels
     {
-        /// <summary>Executes Core's fused Boolean transfer on the supported SIMD width.</summary>
+        /// <summary>Executes Core's fused Boolean transfer with its vector, native-word and scalar paths.</summary>
         /// <param name="input">The first byte of the validated input.</param>
         /// <param name="output">The start of the complete writable range.</param>
         /// <param name="length">The number of bytes to transfer.</param>
@@ -28,7 +28,7 @@ namespace LuminPack.Burst
         [MonoPInvokeCallback(typeof(BurstBackend.BooleanFunction))]
         public static int CopyBooleans(byte* input, byte* output, int length)
         {
-            if (length < 16 || !Vector128.IsHardwareAccelerated && !Vector256.IsHardwareAccelerated)
+            if (length < 16)
                 return -1;
             return CoreAlgorithms.CopyBooleans(ref *input, ref *output, length) ? 1 : 0;
         }

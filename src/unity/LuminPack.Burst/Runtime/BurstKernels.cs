@@ -10,11 +10,13 @@ namespace LuminPack.Burst
     public static unsafe partial class BurstKernels
     {
         /// <summary>Identifies native compiled instruction families.</summary>
-        /// <returns>SSE2 bit 1, AVX2 bit 2, ARM64 Neon bit 4, byte shuffle bit 8, or zero in portable managed execution.</returns>
+        /// <returns>SSE2 bit 1, AVX2 bit 2, Neon bit 4, byte shuffle bit 8, native word fallback bit 16, or zero in managed execution.</returns>
         [BurstCompile(CompileSynchronously = true)]
         [MonoPInvokeCallback(typeof(BurstBackend.CapabilityFunction))]
         public static int Capabilities()
         {
+            // A Burst target can have no mapped SIMD instructions. Only a
+            // managed callback must decline registration in that case.
             int value = 0;
             if (X86.Sse2.IsSse2Supported)
                 value |= 1;
@@ -24,8 +26,18 @@ namespace LuminPack.Burst
                 value |= 4;
             if (Simd128.CanShuffle)
                 value |= 8;
+            if (value == 0)
+            {
+                value = 16;
+                RejectManagedProbe(ref value);
+            }
             return value;
         }
+
+        /// <summary>Distinguishes Burst-compiled scalar code from a managed delegate fallback.</summary>
+        /// <param name="value">Probe result reset only outside Burst.</param>
+        [BurstDiscard]
+        private static void RejectManagedProbe(ref int value) => value = 0;
 
         /// <summary>Executes Core's eligible short-copy algorithm, declining into Core's native copy otherwise.</summary>
         /// <param name="destination">Complete output.</param><param name="source">Complete input.</param><param name="count">Bytes.</param>

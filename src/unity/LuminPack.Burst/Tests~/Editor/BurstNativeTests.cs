@@ -28,11 +28,14 @@ public unsafe class BurstNativeTests
     {
         if (!BurstCompiler.IsEnabled) Assert.Ignore("Burst compilation is disabled; no native coverage is established.");
         var probe = BurstCompiler.CompileFunctionPointer<BurstBackend.CapabilityFunction>(BurstKernels.Capabilities);
-        Assert.That(probe.Invoke(), Is.Not.Zero, "A native SIMD-capable Burst runner is required.");
+        Assert.That(probe.Invoke(), Is.Not.Zero, "A native Burst runner is required.");
         LuminPack.Core.LuminPackBurst.Clear();
         Assert.That(BurstBackend.TryRegister(), Is.True);
         try
         {
+            LuminPack.Burst.Tests.DocumentKernelContract.Verify(
+                BurstCompiler.CompileFunctionPointer<BurstBackend.Document8Function>(BurstKernels.JsonDocumentUtf8).Invoke,
+                BurstCompiler.CompileFunctionPointer<BurstBackend.Match16Function>(BurstKernels.JsonMatchUtf16).Invoke);
             LuminPack.Burst.Tests.JsonLiteralKernelContract.Verify(
                 BurstCompiler.CompileFunctionPointer<BurstBackend.JsonLiteral8Function>(BurstKernels.JsonLiteralUtf8).Invoke,
                 BurstCompiler.CompileFunctionPointer<BurstBackend.JsonLiteral16Function>(BurstKernels.JsonLiteralUtf16).Invoke);
@@ -47,10 +50,9 @@ public unsafe class BurstNativeTests
             LuminPack.Burst.Tests.SimdKernelContract.VerifyStorage(
                 BurstCompiler.CompileFunctionPointer<BurstBackend.ValidateBooleansFunction>(BurstKernels.ValidateBooleans).Invoke,
                 BurstCompiler.CompileFunctionPointer<BurstBackend.IsZeroMagnitudeFunction>(BurstKernels.IsZeroMagnitude).Invoke,
-                BurstCompiler.CompileFunctionPointer<BurstBackend.ComplementMagnitudeFunction>(BurstKernels.ComplementMagnitude).Invoke,
-                accelerated: true);
+                BurstCompiler.CompileFunctionPointer<BurstBackend.ComplementMagnitudeFunction>(BurstKernels.ComplementMagnitude).Invoke);
             LuminPack.Burst.Tests.BooleanKernelContract.Verify(
-                BurstCompiler.CompileFunctionPointer<BurstBackend.BooleanFunction>(BurstKernels.CopyBooleans).Invoke, accelerated: true);
+                BurstCompiler.CompileFunctionPointer<BurstBackend.BooleanFunction>(BurstKernels.CopyBooleans).Invoke);
             LuminPack.Burst.Tests.PortableLayoutContract.Verify((probe.Invoke() & 6) != 0);
             KernelContract.Verify(
                 BurstCompiler.CompileFunctionPointer<BurstBackend.CopyFunction>(BurstKernels.Copy).Invoke,
