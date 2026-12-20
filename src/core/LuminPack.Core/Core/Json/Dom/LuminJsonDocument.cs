@@ -25,13 +25,11 @@ public sealed partial class LuminJsonDocument : IDisposable
         Object = 7
     }
 
-    // A scalar or property name occupies one sixteen-byte row: a packed offset,
-    // a three-bit kind plus length header and an eight-byte payload. Numbers
-    // store their decoded value. UTF-8 strings may retain a short plain body
-    // or up to two escaped Unicode scalars and their offset. The original source
-    // window remains available for raw text and emission.
-    // A container adds one continuation row with the exclusive subtree end and
-    // immediate child count. Offsets and lengths use the original encoding units.
+    // Like yyjson_val and unsafe_yyjson_get_next (yyjson 0.13.0, YaoYuan,
+    // MIT, docs/yyjson-LICENSE.txt), every value occupies one 16-byte slot.
+    // A container stores its direct count and relative subtree width together
+    // in the payload. Source positions stay in the original encoding units.
+    // Moving a complete subtree only requires rebasing its source positions.
     internal readonly struct Row
     {
         private const uint LengthMask = (1u << 29) - 1;
@@ -42,9 +40,9 @@ public sealed partial class LuminJsonDocument : IDisposable
         internal readonly ulong Number;
 
         /// <summary>Creates a row from packed metadata and its kind-specific payload.</summary>
-        /// <param name="offset">Offset, complemented for containers, or the next sibling index.</param>
-        /// <param name="meta">Packed kind and length, or the continuation child count.</param>
-        /// <param name="number">Decoded number, optional string data or parser state.</param>
+        /// <param name="offset">Source offset with its sign bit set for containers.</param>
+        /// <param name="meta">Packed kind and length, or the open frame parent.</param>
+        /// <param name="number">Scalar payload, container bounds or parser state.</param>
         internal Row(int offset, uint meta, ulong number = 0)
         {
             Offset = offset;
@@ -53,7 +51,7 @@ public sealed partial class LuminJsonDocument : IDisposable
         }
 
         internal bool Container => Offset < 0;
-        internal int Start => Offset < 0 ? ~Offset : Offset;
+        internal int Start => Offset & int.MaxValue;
         internal RowKind Kind => (RowKind)(Meta >> 29);
         internal int Length => (int)(Meta & LengthMask);
         internal bool IsObject => Kind == RowKind.Object;
@@ -61,7 +59,11 @@ public sealed partial class LuminJsonDocument : IDisposable
         internal bool IsNumber => (uint)(Kind - RowKind.IntegerPositive) <= (uint)(RowKind.Floating - RowKind.IntegerPositive);
         internal bool IsFloating => Kind == RowKind.Floating;
         internal bool IsNegative => Kind == RowKind.IntegerNegative;
-        internal int ChildCount => (int)(Meta & 0x7FFFFFFFu);
+        internal int ChildCount => (int)(Number >> 32);
+        internal int Width => (int)(uint)Number;
+        internal int DecodedStart => (int)(Number >> 32);
+        internal int DecodedLength => (int)(uint)Number;
+        internal int Step => Container ? Width : 1;
 
         /// <summary>Creates a scalar token row with its kind and decoded payload.</summary>
         /// <param name="start">First source code unit of the token.</param>
@@ -77,18 +79,16 @@ public sealed partial class LuminJsonDocument : IDisposable
         /// <param name="start">First source code unit of the container.</param>
         /// <param name="length">Complete container span including brackets or braces.</param>
         /// <param name="isObject">Whether the container is an object rather than an array.</param>
+        /// <param name="width">Rows from the header through the last descendant, inclusive.</param>
+        /// <param name="count">Immediate array items or object properties.</param>
         /// <returns>The initialized container row.</returns>
-        internal static Row ContainerRow(int start, int length, bool isObject) =>
-            new(~start, ((uint)(isObject ? RowKind.Object : RowKind.Array) << 29) | (uint)length);
-
-        /// <summary>Creates the continuation row holding the subtree end and child count.</summary>
-        /// <param name="next">First row index after the container subtree.</param>
-        /// <param name="count">Number of immediate children.</param>
-        /// <returns>The initialized continuation row.</returns>
-        internal static Row Link(int next, int count) => new(next, (uint)count);
+        internal static Row ContainerRow(int start, int length, bool isObject, int width, int count) =>
+            new(start | int.MinValue, ((uint)(isObject ? RowKind.Object : RowKind.Array) << 29) | (uint)length,
+                ((ulong)(uint)count << 32) | (uint)width);
     }
 
     private Row[]? _rows;
+    private DecodedBuffer _decoded;
     private ReadOnlyMemory<byte> _utf8;
     private string? _text;
     // Only a detached document is unreachable through a public IDisposable owner.
@@ -103,13 +103,15 @@ public sealed partial class LuminJsonDocument : IDisposable
     /// <param name="utf8">The UTF-8 window, empty for character input.</param>
     /// <param name="text">The source string for UTF-16 input.</param>
     /// <param name="storage">The ownership and lifetime of the source and metadata.</param>
+    /// <param name="decoded">Packed text for escaped UTF-8 strings, empty for all other input.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private LuminJsonDocument(Row[] rows, ReadOnlyMemory<byte> utf8, string? text, Storage storage)
+    private LuminJsonDocument(Row[] rows, ReadOnlyMemory<byte> utf8, string? text, Storage storage, DecodedBuffer decoded = default)
     {
         _rows = rows;
         _utf8 = utf8;
         _text = text;
         _storage = storage;
+        _decoded = decoded;
     }
 
     /// <summary>Gets the single top-level JSON value.</summary>
@@ -131,7 +133,7 @@ public sealed partial class LuminJsonDocument : IDisposable
     {
         if (json is null)
             LuminPackExceptionHelper.ThrowArgumentNullException(nameof(json));
-        return new LuminJsonDocument(Index(json.AsSpan(), maxDepth, true), default, json, Storage.RentedIndex);
+        return new LuminJsonDocument(Index(json.AsSpan(), maxDepth, true, out _), default, json, Storage.RentedIndex);
     }
 
     /// <summary>Copies a character window into an immutable string and parses it.</summary>
@@ -182,7 +184,7 @@ public sealed partial class LuminJsonDocument : IDisposable
     /// <returns>A document owning only its index.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static LuminJsonDocument ParseBorrowed(ReadOnlyMemory<byte> utf8Json, int maxDepth = 1024) =>
-        new(Index(utf8Json.Span, maxDepth, true), utf8Json, null, Storage.RentedIndex);
+        new(Index(utf8Json.Span, maxDepth, true, out var decoded), utf8Json, null, Storage.RentedIndex, decoded);
 
     /// <summary>Transfers an initialized byte rental to a document only after successful validation.</summary>
     /// <param name="bytes">The private lease.</param>
@@ -195,7 +197,8 @@ public sealed partial class LuminJsonDocument : IDisposable
         try
         {
             var memory = new ReadOnlyMemory<byte>(bytes, 0, length);
-            result = new LuminJsonDocument(Index(memory.Span, maxDepth, true), memory, null, Storage.RentedInputAndIndex);
+            result = new LuminJsonDocument(Index(memory.Span, maxDepth, true, out var decoded),
+                memory, null, Storage.RentedInputAndIndex, decoded);
             return result;
         }
         finally
@@ -213,7 +216,7 @@ public sealed partial class LuminJsonDocument : IDisposable
     {
         if (json is null)
             LuminPackExceptionHelper.ThrowArgumentNullException(nameof(json));
-        return new LuminJsonDocument(Index(json.AsSpan(), maxDepth, false), default, json, Storage.Detached).RootElement;
+        return new LuminJsonDocument(Index(json.AsSpan(), maxDepth, false, out _), default, json, Storage.Detached).RootElement;
     }
 
     /// <summary>Builds an independently retained element from private UTF-8 bytes.</summary>
@@ -221,7 +224,8 @@ public sealed partial class LuminJsonDocument : IDisposable
     /// <param name="maxDepth">The document depth limit.</param>
     /// <returns>The root of a managed, non-pooled document.</returns>
     internal static LuminJsonElement Own(byte[] json, int maxDepth) =>
-        new LuminJsonDocument(Index<byte>(json, maxDepth, false), json, null, Storage.Detached).RootElement;
+        new LuminJsonDocument(Index<byte>(json, maxDepth, false, out var decoded),
+            json, null, Storage.Detached, decoded).RootElement;
 
     /// <summary>Copies exactly one subtree and rebases its existing index without parsing again.</summary>
     /// <param name="index">The selected token row.</param>
@@ -237,22 +241,19 @@ public sealed partial class LuminJsonDocument : IDisposable
         var copy = new Row[count];
         ref Row destination = ref LuminPackMarshal.GetNotNullArrayReference(copy);
         int start = root.Start;
+        int decodedLength = 0;
         for (int i = 0; i < copy.Length; i++)
         {
             Row row = Unsafe.Add(ref original, i);
-            if (!row.Container)
-            {
-                Unsafe.Add(ref destination, i) = new Row(row.Start - start, row.Meta, row.Number);
-                continue;
-            }
-            Unsafe.Add(ref destination, i) = new Row(~(row.Start - start), row.Meta);
-            if (++i >= count)
-                LuminPackExceptionHelper.ThrowSpanOutOfRange(i);
-            Row link = Unsafe.Add(ref original, i);
-            Unsafe.Add(ref destination, i) = Row.Link(link.Offset - index, link.ChildCount);
+            if (row.IsEscapedString && Utf8)
+                decodedLength += row.DecodedLength;
+            Unsafe.Add(ref destination, i) = new Row(row.Offset - start, row.Meta, row.Number);
         }
+        // Repeated records may share immutable decoded text. The clone takes
+        // only the strings it needs, independent of their original order.
+        DecodedBuffer decoded = decodedLength == 0 ? default : _decoded.CopyRows(copy, decodedLength);
         return _text is null
-            ? new LuminJsonDocument(copy, _utf8.Slice(start, root.Length).ToArray(), null, Storage.Detached).RootElement
+            ? new LuminJsonDocument(copy, _utf8.Slice(start, root.Length).ToArray(), null, Storage.Detached, decoded).RootElement
             : new LuminJsonDocument(copy, default, _text.Substring(start, root.Length), Storage.Detached).RootElement;
     }
 
@@ -301,11 +302,7 @@ public sealed partial class LuminJsonDocument : IDisposable
         if ((uint)index >= (uint)rows.Length)
             LuminPackExceptionHelper.ThrowSpanOutOfRange(index);
         ref Row row = ref Unsafe.Add(ref LuminPackMarshal.GetNotNullArrayReference(rows), index);
-        if (!row.Container)
-            return index + 1;
-        if (index >= rows.Length - 1)
-            LuminPackExceptionHelper.ThrowSpanOutOfRange(index + 1);
-        return Unsafe.Add(ref row, 1).Offset;
+        return index + row.Step;
     }
 
     /// <summary>Releases private storage. All readers must be finished before disposal.</summary>
@@ -321,6 +318,13 @@ public sealed partial class LuminJsonDocument : IDisposable
             ReturnInput();
         if (_firstTable is not null)
             ReleaseTables();
+        if (_decoded.Buffer is not null)
+        {
+            if (Pooled)
+                _decoded.Release();
+            else
+                _decoded = default;
+        }
         _text = null;
         _utf8 = default;
     }

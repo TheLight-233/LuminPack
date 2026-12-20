@@ -3,7 +3,7 @@ using LuminPack.Code;
 
 namespace LuminPack;
 
-/// <summary>A JSON property with an on-demand decoded name and a borrowed value.</summary>
+/// <summary>A JSON property with an indexed name and a borrowed value.</summary>
 public readonly struct LuminJsonProperty
 {
     private readonly LuminJsonDocument _document;
@@ -46,20 +46,21 @@ public readonly partial struct LuminJsonElement
         private readonly LuminJsonDocument _document;
         private readonly int _end;
         private int _next;
-        // Children begin after a two-row header, so row zero means unpositioned.
+        // Children begin after a one-row header, so row zero means unpositioned.
         private int _current;
 
         /// <summary>Starts immediately after the container header.</summary>
         /// <param name="document">The document owner.</param>
         /// <param name="index">The container row.</param>
-        /// <param name="link">The exclusive subtree end and direct count.</param>
+        /// <param name="link">The array header with its width and count.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal ArrayEnumerator(LuminJsonDocument document, int index, LuminJsonDocument.Row link)
         {
             _document = document;
-            _next = index + 2;
+            _next = index + 1;
             // A complemented end denotes a mixed array whose subtrees must be skipped.
-            _end = link.Offset - _next == link.ChildCount ? link.Offset : ~link.Offset;
+            int end = index + link.Width;
+            _end = link.Width == link.ChildCount + 1 ? end : ~end;
             _current = 0;
         }
 
@@ -125,7 +126,7 @@ public readonly partial struct LuminJsonElement
         {
             _document = document;
             _end = end;
-            _next = index + 2;
+            _next = index + 1;
             _current = -1;
         }
 

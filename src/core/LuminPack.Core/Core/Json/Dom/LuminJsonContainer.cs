@@ -106,7 +106,7 @@ public abstract class LuminJsonContainer : LuminJsonNode
     }
 
     /// <summary>Gets the number of direct children, retaining duplicate property names.</summary>
-    public int Count => Expanded ? SlotCount : Source.Document.At(Source.Index + 1).ChildCount;
+    public int Count => Expanded ? SlotCount : Source.Document.At(Source.Index).ChildCount;
 
     /// <summary>Removes all children and detaches any materialized nodes.</summary>
     public void Clear()
@@ -158,7 +158,7 @@ public abstract class LuminJsonContainer : LuminJsonNode
             _single = new Slot(_single.Row, null, _single.Node);
         int count = Count;
         int skipName = this is LuminJsonObject ? 1 : 0;
-        int next = Source.Index + 2 + skipName;
+        int next = Source.Index + 1 + skipName;
         if (count > 1)
         {
             var rows = Source.Document.Rows;

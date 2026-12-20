@@ -112,7 +112,7 @@ IDE quick actions are bundled in `LuminPack.Generator`, which comes automaticall
 
 ## Dynamic JSON
 
-With Core and Next from source, use [the JSON DOM](../../docs/json-dom.md) for a variable subtree or an unknown schema. Keep fixed models on the generated typed path. Use `using var doc = LuminJsonDocument.Parse(input)` for reads. For UTF-8 memory that stays alive and unchanged until disposal, `ParseBorrowed` avoids copying. Clone any element that escapes the document lifetime. For edits use `LuminJsonNode.Parse` or `element.ToNode()`.
+With Core and Next from source, use [the JSON DOM](../../docs/json-dom.md) for a variable subtree or an unknown schema. Keep fixed models on the generated typed path. Use `using var doc = LuminJsonDocument.Parse(input)` for reads. For UTF-8 memory that stays alive and unchanged until disposal, `ParseBorrowed` avoids copying. Use `TryGetStringUtf8` for a borrowed decoded span, even for escaped UTF-8 strings. Clone any element that escapes the document lifetime. For edits use `LuminJsonNode.Parse` or `element.ToNode()`.
 
 For dynamic scalar values on elements or nodes, use the matching `TryGet` method, such as `TryGetInt64(out long id)`. Check `NumberKind` only if the JSON numeric category matters. Keep `ValueKind` for distinguishing a missing property from an explicit null.
 

@@ -29,6 +29,8 @@ LuminJsonElement saved = document.RootElement.GetPointer("/items/1").Clone();
 
 元素是指向原始输入和索引的值类型视图。调用 `GetArrayLength()` 和 `GetPropertyCount()` 可以直接得到数组长度和属性数目。顺序访问用 `EnumerateArray()` 或 `EnumerateObject()`，两者都提供结构体 `foreach` 枚举器。对象属性提供 `Name`、`NameElement`、`NameEquals` 和 `Value`。
 
+UTF-8 文档在建立索引时解码带转义的属性名和字符串值。未转义的文本直接引用输入，带转义的文本使用文档持有的共享缓冲区。两种情况都保留原始 JSON，借用的输入不会被改写。
+
 解析并建立索引时会直接解码数字：整数节点保存无符号绝对值和符号，其他数字节点保存双精度值，因此标量读取不会再次解析原文本。原文读取、克隆和未修改内容的编辑仍使用原始拼写。浮点节点的单精度和 decimal 转换会使用原始文本，以保持舍入规则和精度。输入超过 536,870,911 个编码单元时以 `FormatException` 拒绝。
 
 属性名按解码后的文本做区分大小写的序号比较。枚举保留原有顺序和重复键，按名称查找返回最后一个匹配项。键不存在时，`TryGetProperty` 返回 false，输出元素为 `Undefined`。显式 `null` 的种类是 `LuminJsonValueKind.Null`，此时 `GetString()` 返回 null。按错误的种类读取会抛出异常。处理混合数据时可先查看 `ValueKind`。
@@ -79,7 +81,7 @@ JSON 的 `false` 和空字符串都能成功读取。`TryGetString(out string? v
 ## 避免临时字符串
 
 - UTF-8 输入优先用 `GetProperty("id"u8)`，UTF-16 输入优先用 `GetProperty("id")`。两者都接受 Span。`NameEquals` 和 `ValueEquals` 比较解码后的文本。
-- 对于编码匹配且没有转义的字符串，`TryGetStringUtf8` 和 `TryGetStringUtf16` 可以借用去掉引号后的内容。`CopyString(Span<byte>)` 和 `CopyString(Span<char>)` 将解码或转码后的内容写到足够大的目标缓冲区，返回写入的字节数或字符数。
+- 对于 UTF-8 输入，`TryGetStringUtf8` 可以借用任何字符串解码后去掉引号的字节，包括空字符串和带转义的字符串。对于 UTF-16 输入，`TryGetStringUtf16` 可以借用没有转义的字符串。`CopyString(Span<byte>)` 和 `CopyString(Span<char>)` 将内容复制或转码到足够大的目标缓冲区，并返回写入的单元数。
 - `GetRawUtf8()` 和 `GetRawUtf16()` 按文档原编码借用原始值，保留引号、转义和内部空白。`GetRawText()` 和 `ToUtf8Bytes()` 返回独立结果。文档最外层的前后空白不包含在内。
 - 数字可以用 `GetInt32`、`GetUInt32`、`GetInt64`、`GetUInt64`、`GetSingle`、`GetDouble` 和 `GetDecimal` 读取。整数要求原文符合整数语法且数值没有越界。读取十进制数时直接使用原始数字。
 - `WriteTo(IBufferWriter<byte>)` 输出 UTF-8。在已有 JSON 写入器中使用 `WriteTo<TOptions>(ref writer)`，传入外层文档的配置，由写入器维护编码和分隔符。

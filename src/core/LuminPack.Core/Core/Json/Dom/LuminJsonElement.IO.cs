@@ -57,8 +57,8 @@ public sealed partial class LuminJsonDocument
             raw = reader.Buffer.Slice(start, reader.Position - start);
         }
         int limit = default(TOptions).MaxJsonDepth;
-        Row[] rows = width == 1 ? Index(raw, limit, false, parentDepth)
-            : Index(MemoryMarshal.Cast<byte, char>(raw), limit, false, parentDepth);
+        Row[] rows = width == 1 ? Index(raw, limit, false, out var decoded, parentDepth)
+            : Index(MemoryMarshal.Cast<byte, char>(raw), limit, false, out decoded, parentDepth);
         int length = LuminPackMarshal.GetNotNullArrayReference(rows).Length * width;
         if (parentDepth >= 0)
             reader.FinishDocumentValue<TOptions>(length - consumed * width, consumed == 1);
@@ -66,7 +66,7 @@ public sealed partial class LuminJsonDocument
             reader.CompleteValue();
         Storage storage = detached ? Storage.Detached : Storage.ManagedDocument;
         raw = raw.Slice(0, length);
-        return width == 1 ? new LuminJsonDocument(rows, raw.ToArray(), null, storage)
+        return width == 1 ? new LuminJsonDocument(rows, raw.ToArray(), null, storage, decoded)
             : new LuminJsonDocument(rows, default, new string(MemoryMarshal.Cast<byte, char>(raw)), storage);
     }
 }

@@ -29,6 +29,8 @@ LuminJsonElement saved = document.RootElement.GetPointer("/items/1").Clone();
 
 Each element is a value-type view over the original input and an index. Array length and property count are available through `GetArrayLength()` and `GetPropertyCount()`. Use `EnumerateArray()` or `EnumerateObject()` for one pass. Their `foreach` enumerators are structs. A property exposes `Name`, `NameElement`, `NameEquals` and `Value`.
 
+The UTF-8 parser decodes escaped property names and string values as it builds the index. Plain text refers to the original input. Escaped text uses a shared buffer owned by the document. Both forms retain the original JSON spelling and leave borrowed input unchanged.
+
 Numbers are decoded while the document is indexed: integer tokens keep their unsigned magnitude and sign, and other numeric tokens keep their double value, so scalar reads do not parse the source token again. Raw text, cloning and unchanged edits still come from the original spelling. Single-precision and decimal reads of a floating token use the original token to preserve its rounding and scale. Inputs larger than 536,870,911 code units are rejected with `FormatException`.
 
 Property names use ordinal comparison after escape decoding. Enumeration preserves order and duplicate names. A lookup selects the last match. A missing key makes `TryGetProperty` return false with an undefined element. An explicit `null` produces `LuminJsonValueKind.Null` and `GetString()` returns null. Access with the wrong kind throws. Use `ValueKind` before reading mixed data.
@@ -79,7 +81,7 @@ Use `NumberKind` when the distinction between integer and floating syntax matter
 ## Avoid intermediate strings
 
 - Prefer `GetProperty("id"u8)` on UTF-8 input and `GetProperty("id")` on UTF-16 input. Both accept spans. `NameEquals` and `ValueEquals` compare decoded content.
-- `TryGetStringUtf8` and `TryGetStringUtf16` borrow an unquoted span when the token is an unescaped string in the requested encoding. `CopyString(Span<byte>)` and `CopyString(Span<char>)` decode or transcode into a sufficiently large destination and return the number of units written.
+- For UTF-8 input, `TryGetStringUtf8` borrows the decoded, unquoted bytes of any string, including empty and escaped strings. For UTF-16 input, `TryGetStringUtf16` borrows unescaped strings. `CopyString(Span<byte>)` and `CopyString(Span<char>)` copy or transcode into a sufficiently large destination and return the number of units written.
 - `GetRawUtf8()` and `GetRawUtf16()` borrow the original token in the document's encoding, including quotes, escapes and internal whitespace. `GetRawText()` and `ToUtf8Bytes()` return independent results. Surrounding document whitespace is excluded.
 - Read numbers with `GetInt32`, `GetUInt32`, `GetInt64`, `GetUInt64`, `GetSingle`, `GetDouble` or `GetDecimal`. Integer access requires integer syntax and a value in range. Decimal access reads the original digits.
 - `WriteTo(IBufferWriter<byte>)` emits a UTF-8 value. Inside an existing JSON writer, use `WriteTo<TOptions>(ref writer)` with the enclosing profile so the writer maintains encoding and separators.

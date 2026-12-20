@@ -17,13 +17,15 @@ public sealed partial class LuminJsonDocument
     /// <param name="rows">The growable metadata lease.</param>
     /// <param name="maxDepth">The configured nesting limit.</param>
     /// <param name="depth">The validated depth outside this value.</param>
+    /// <param name="decoded">Packed string storage acquired only on the first escape.</param>
     /// <returns>The initialized row count.</returns>
 #if NET8_0_OR_GREATER
     // Keep the byte loop optimized once. Inlining it into each caller gives
     // the same token loop conflicting profiles and code layouts.
     [MethodImpl(MethodImplOptions.AggressiveOptimization | MethodImplOptions.NoInlining)]
 #endif
-    private static int ParseValueUtf8(ReadOnlySpan<byte> input, ref Row[] rows, int maxDepth, int depth)
+    private static int ParseValueUtf8(ReadOnlySpan<byte> input, ref Row[] rows, int maxDepth, int depth,
+        ref DecodedBuffer decoded)
     {
         ref Row first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
         ref byte source = ref MemoryMarshal.GetReference(input);
@@ -39,7 +41,7 @@ public sealed partial class LuminJsonDocument
         goto Value;
 
     ArrayValue:
-        if (used + 3 > rows.Length)
+        if (used == rows.Length)
         {
             Grow(ref rows, used, length, position);
             first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
@@ -51,15 +53,15 @@ public sealed partial class LuminJsonDocument
         // MIT, docs/yyjson-LICENSE.txt), count object members at the key.
         // Nested values save this count and resume at ObjectValueEnd.
         container += 2;
-        // Reserve a possible property row and both rows of a container together.
-        if (used + 3 > rows.Length)
+        // Reserve one key and its value together.
+        if (used + 2 > rows.Length)
         {
             Grow(ref rows, used, length, position);
             first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
         }
         if (head != '"')
             InvalidJson(position, "Expected a quoted property name");
-        Unsafe.Add(ref first, used++) = StringRowUtf8(ref source, length, ref position, isKey: true);
+        Unsafe.Add(ref first, used++) = StringRowUtf8(ref source, length, ref position, ref decoded, isKey: true);
         if (position <= length - 2 && Unsafe.Add(ref source, position) == ':')
         {
             head = Unsafe.Add(ref source, ++position);
@@ -82,7 +84,7 @@ public sealed partial class LuminJsonDocument
         int start = position;
         if (head == '"')
         {
-            Unsafe.Add(ref first, used++) = StringRowUtf8(ref source, length, ref position, isKey: false);
+            Unsafe.Add(ref first, used++) = StringRowUtf8(ref source, length, ref position, ref decoded, isKey: false);
         }
         else if ((uint)(head - '0') <= 9 || head == '-')
         {
@@ -160,7 +162,7 @@ public sealed partial class LuminJsonDocument
             NumberInlineDone:
                 if ((container & 1) != 0)
                     goto ObjectValueEnd;
-                if (parent < 0 || used + 3 > rows.Length ||
+                if (parent < 0 || used == rows.Length ||
                     position > length - 2 || Unsafe.Add(ref source, position) != ',')
                     break;
                 head = Unsafe.Add(ref source, position + 1);
@@ -195,9 +197,8 @@ public sealed partial class LuminJsonDocument
             // offset stores the start, meta the parent index and the numeric
             // payload keeps the enclosing packed child count and object bit.
             bool objectOpen = head == '{';
-            Unsafe.Add(ref first, used) = new Row(~start, (uint)parent, (uint)container);
-            parent = used;
-            used += 2;
+            Unsafe.Add(ref first, used) = new Row(start | int.MinValue, (uint)parent, (uint)container);
+            parent = used++;
             container = objectOpen ? 1 : 0;
             head = HeadUtf8(ref source, length, ref position);
             if (head == (objectOpen ? '}' : ']'))
@@ -278,8 +279,20 @@ public sealed partial class LuminJsonDocument
         int openParent = (int)open.Meta;
         int savedContainer = (int)(uint)open.Number;
         bool closingObject = (container & 1) != 0;
-        Unsafe.Add(ref first, parent) = Row.ContainerRow(openStart, position - openStart, closingObject);
-        Unsafe.Add(ref first, parent + 1) = Row.Link(used, container >> 1);
+        int width = used - parent;
+        int size = position - openStart;
+        Unsafe.Add(ref first, parent) = Row.ContainerRow(openStart, size, closingObject, width, container >> 1);
+        // Only try the first record of an array. A mismatch in a heterogeneous
+        // sequence therefore cannot restart a speculative scan for each sibling.
+        if (savedContainer == 0 && openParent >= 0 && width >= 4 && size >= 32 && position < length &&
+            Unsafe.Add(ref source, position) == ',')
+        {
+            ulong run = ParseRecordRun(input, rows, parent, openStart, size, width, ref decoded);
+            int copies = (int)(uint)run;
+            used += copies * width;
+            position = (int)(run >> 32);
+            savedContainer += copies * 2;
+        }
         parent = openParent;
         container = savedContainer;
         depthLimit -= 1;
@@ -327,7 +340,7 @@ public sealed partial class LuminJsonDocument
                 head == '-' ? RowKind.IntegerNegative : RowKind.IntegerPositive;
             Unsafe.Add(ref first, used++) = Row.Token(start, position - start, kind, number);
             // Return to the main array loop for growth before the next value.
-            if (used + 3 > rows.Length || position > length - 2 || Unsafe.Add(ref source, position) != ',')
+            if (used == rows.Length || position > length - 2 || Unsafe.Add(ref source, position) != ',')
                 break;
             head = Unsafe.Add(ref source, position + 1);
             if ((uint)(head - '0') > 9 && head != '-')
@@ -392,14 +405,15 @@ public sealed partial class LuminJsonDocument
         return position;
     }
 
-    /// <summary>Records a quoted UTF-8 token and an optional escape hint without allocating decoded text.</summary>
+    /// <summary>Retains unescaped slices and decodes other UTF-8 strings once into the document buffer.</summary>
     /// <param name="source">The start of the bounded source window.</param>
     /// <param name="length">The bounded source length.</param>
     /// <param name="position">The opening quote on entry and the next byte on success.</param>
+    /// <param name="decoded">The packed decoded text.</param>
     /// <param name="isKey">Whether the token is a property name.</param>
     /// <returns>The new token row.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Row StringRowUtf8(ref byte source, int length, ref int position, bool isKey)
+    private static Row StringRowUtf8(ref byte source, int length, ref int position, ref DecodedBuffer decoded, bool isKey)
     {
         int start = position;
         var tail = MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref source, start + 1), length - start - 1);
@@ -416,17 +430,18 @@ public sealed partial class LuminJsonDocument
                 : 0;
             return Row.Token(start, shortLength, RowKind.PlainString, data);
         }
-        if (shortLength < 0)
-        {
-            int escaped = -LuminPackJsonReader.EscapedDocumentStringSizeUtf8(tail, ~shortLength, true, out ulong hint);
-            position = start + escaped;
-            return Row.Token(start, escaped, RowKind.EscapedString, hint);
-        }
-#endif
+        int size = shortLength != 0 ? shortLength : LuminPackJsonReader.DocumentStringSize(tail);
+#else
         int size = LuminPackJsonReader.DocumentStringSize(tail);
-        int fullLength = size < 0 ? -size : size;
-        position = start + fullLength;
-        return Row.Token(start, fullLength, size < 0 ? RowKind.EscapedString : RowKind.PlainString);
+#endif
+        if (size > 0)
+        {
+            position = start + size;
+            return Row.Token(start, size, RowKind.PlainString);
+        }
+        Row row = LuminPackJsonReader.DecodeDocumentString(tail, ~size, start, ref decoded);
+        position = start + row.Length;
+        return row;
     }
 
     /// <summary>Reads a short signed decimal exponent following its exponent marker.</summary>

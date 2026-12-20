@@ -72,7 +72,7 @@ public sealed class LuminJsonArray : LuminJsonContainer, IEnumerable<LuminJsonNo
             _owner = owner;
             _version = owner.Version;
             _index = -1;
-            _next = owner.Source.Index + 2;
+            _next = owner.Source.Index + 1;
             Current = default!;
         }
 
@@ -103,7 +103,7 @@ public sealed class LuminJsonArray : LuminJsonContainer, IEnumerable<LuminJsonNo
         {
             _owner.CheckVersion(_version);
             _index = -1;
-            _next = _owner.Source.Index + 2;
+            _next = _owner.Source.Index + 1;
             Current = default!;
         }
 

@@ -18,10 +18,13 @@ public sealed partial class LuminJsonDocument
     /// <param name="input">The complete document.</param>
     /// <param name="maxDepth">Maximum nesting, with nonpositive values unbounded.</param>
     /// <param name="pooled">Whether the result may retain its working array.</param>
+    /// <param name="decoded">The packed decoded UTF-8 text, empty when no escape occurred.</param>
     /// <param name="parentDepth">The number of enclosing containers for a selected reader value, or minus one for a document.</param>
     /// <returns>The completed index.</returns>
-    private static Row[] Index<T>(ReadOnlySpan<T> input, int maxDepth, bool pooled, int parentDepth = -1) where T : unmanaged
+    private static Row[] Index<T>(ReadOnlySpan<T> input, int maxDepth, bool pooled,
+        out DecodedBuffer decoded, int parentDepth = -1) where T : unmanaged
     {
+        decoded = default;
         ReadOnlySpan<T> full = input;
         if ((uint)input.Length > Row.MaxLength)
         {
@@ -43,11 +46,12 @@ public sealed partial class LuminJsonDocument
             initial = 3;
         Row[] rows = ArrayPool<Row>.Shared.Rent(initial);
         bool keep = false;
+        DecodedBuffer scratch = default;
         try
         {
             int startDepth = Math.Max(0, parentDepth);
             int count = typeof(T) == typeof(byte)
-                ? ParseValueUtf8(MemoryMarshal.AsBytes(input), ref rows, maxDepth, startDepth)
+                ? ParseValueUtf8(MemoryMarshal.AsBytes(input), ref rows, maxDepth, startDepth, ref scratch)
                 : ParseValue(input, ref rows, maxDepth, startDepth);
             Row root = LuminPackMarshal.GetNotNullArrayReference(rows);
             int end = root.Start + root.Length;
@@ -64,15 +68,22 @@ public sealed partial class LuminJsonDocument
             {
                 var owned = LuminPackMarshal.AllocateUninitializedArray<Row>(count);
                 rows.AsSpan(0, count).CopyTo(owned);
+                if (scratch.Buffer is not null)
+                    decoded = scratch.Copy(0, scratch.Used);
                 return owned;
             }
+            decoded = scratch;
             keep = true;
             return rows;
         }
         finally
         {
             if (!keep)
+            {
                 ArrayPool<Row>.Shared.Return(rows);
+                if (scratch.Buffer is not null)
+                    scratch.Release(failed: decoded.Buffer is null);
+            }
         }
     }
 
@@ -100,10 +111,8 @@ public sealed partial class LuminJsonDocument
             for (int i = start; i < end; i++)
             {
                 int unit = Unit(ref source, i);
-                if (unit is ',' or ':')
+                if (unit is ',' or ':' or '{' or '[')
                     proxies++;
-                else if (unit is '{' or '[')
-                    proxies += 2;
             }
         }
         long estimate = proxies * length / (WindowLength * WindowCount) + 1;
@@ -130,18 +139,18 @@ public sealed partial class LuminJsonDocument
         int position = 0;
         int used = 0;
         int parent = -1;
-        int capacity = rows.Length - 3;
+        int capacity = rows.Length - 2;
         int children = 0;
         bool inObject = false;
         int head = Head(ref source, input.Length, ref position);
 
         while (true)
         {
-            // Reserve a possible property row and both rows of a container together.
+            // Reserve one key and its value together.
             if (used > capacity)
             {
                 Grow(ref rows, used, input.Length, position);
-                capacity = rows.Length - 3;
+                capacity = rows.Length - 2;
                 first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
             }
             if (inObject)
@@ -214,12 +223,10 @@ public sealed partial class LuminJsonDocument
             {
                 position++;
                 LuminPackJsonPolicy.CheckDepth(++depth, maxDepth);
-                // Save the enclosing frame in the slots that will hold the extent
-                // and count. A resize can move these rows without fixing pointers.
-                Unsafe.Add(ref first, used) = new Row(~start, (uint)parent);
-                Unsafe.Add(ref first, used + 1) = new Row(children, inObject ? 1u : 0u);
-                parent = used;
-                used += 2;
+                // An unfinished header holds the enclosing frame until close.
+                Unsafe.Add(ref first, used) = new Row(start | int.MinValue, (uint)parent,
+                    ((ulong)(uint)children << 32) | (inObject ? 1u : 0u));
+                parent = used++;
                 children = 0;
                 inObject = head == '{';
                 head = Head(ref source, input.Length, ref position);
@@ -249,16 +256,15 @@ public sealed partial class LuminJsonDocument
                 InvalidJson(position, "Expected a comma or matching JSON container end");
 
         Close:
-            // Only an opening pair reserved above can install a parent. Neither
+            // Only a header reserved above can install a parent. Neither
             // the input nor any public API supplies metadata offsets.
             position++;
             Row open = Unsafe.Add(ref first, parent);
-            Row frame = Unsafe.Add(ref first, parent + 1);
-            Unsafe.Add(ref first, parent) = Row.ContainerRow(open.Start, position - open.Start, inObject);
-            Unsafe.Add(ref first, parent + 1) = Row.Link(used, children);
+            Unsafe.Add(ref first, parent) = Row.ContainerRow(open.Start, position - open.Start,
+                inObject, used - parent, children);
             parent = (int)open.Meta;
-            children = frame.Offset;
-            inObject = frame.Meta != 0;
+            children = open.ChildCount;
+            inObject = open.Width != 0;
             depth--;
             goto Complete;
         }
@@ -296,7 +302,7 @@ public sealed partial class LuminJsonDocument
             if (localUsed > localCapacity)
             {
                 Grow(ref rows, localUsed, input.Length, localPosition);
-                localCapacity = rows.Length - 3;
+                localCapacity = rows.Length - 2;
                 first = ref LuminPackMarshal.GetNotNullArrayReference(rows);
             }
             RowKind kind = floating ? RowKind.Floating :
@@ -382,21 +388,7 @@ public sealed partial class LuminJsonDocument
     private static Row StringRow<T>(ReadOnlySpan<T> input, ref int position) where T : unmanaged
     {
         int start = position;
-        var tail = input.Slice(start + 1);
-#if NET8_0_OR_GREATER
-        if (typeof(T) == typeof(byte))
-        {
-            int shortLength = LuminPackJsonReader.ShortDocumentString(MemoryMarshal.AsBytes(tail));
-            if (shortLength > 0)
-            {
-                position = start + shortLength;
-                return Row.Token(start, shortLength, RowKind.PlainString);
-            }
-        }
-#endif
-        int size = typeof(T) == typeof(byte)
-            ? LuminPackJsonReader.DocumentStringSize(MemoryMarshal.AsBytes(tail))
-            : LuminPackJsonReader.DocumentStringSize(MemoryMarshal.Cast<T, char>(tail));
+        int size = LuminPackJsonReader.DocumentStringSize(MemoryMarshal.Cast<T, char>(input.Slice(start + 1)));
         int length = Math.Abs(size);
         position = start + length;
         return Row.Token(start, length, size < 0 ? RowKind.EscapedString : RowKind.PlainString);
@@ -801,7 +793,7 @@ public sealed partial class LuminJsonDocument
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void Grow(ref Row[] rows, int used, int length, int position)
     {
-        int size = checked(Math.Max(used + 3, used + used / 2));
+        int size = checked(Math.Max(used + 2, used + used / 2));
         // Once the initial cap is reached, use observed row density to avoid
         // another large copy. Bound the estimate even for a dense prefix.
         if (rows.Length == 65536 && position > 0)

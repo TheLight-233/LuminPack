@@ -177,7 +177,7 @@ public readonly partial struct LuminJsonElement
     public ObjectEnumerator EnumerateObject()
     {
         var document = Document;
-        return new(document, Index, document.ContainerAtValidated(Index, LuminJsonValueKind.Object).Offset);
+        return new(document, Index, Index + document.ContainerAtValidated(Index, LuminJsonValueKind.Object).Width);
     }
 
     /// <summary>Returns the original JSON text including quotes, escapes and interior whitespace.</summary>
@@ -222,9 +222,9 @@ public readonly partial struct LuminJsonElement
         return Document.Decode(Index);
     }
 
-    /// <summary>Borrows an unquoted, unescaped UTF-8 string body until its document is disposed.</summary>
-    /// <param name="value">The original content, or an empty span on failure.</param>
-    /// <returns>True for an unescaped UTF-8 string, including an empty one.</returns>
+    /// <summary>Borrows the decoded bytes of a UTF-8 string until document disposal.</summary>
+    /// <param name="value">The decoded, unquoted content, or an empty span on failure.</param>
+    /// <returns>True for any UTF-8 string, including escaped and empty strings.</returns>
     public bool TryGetStringUtf8(out ReadOnlySpan<byte> value)
     {
         value = default;
@@ -232,12 +232,9 @@ public readonly partial struct LuminJsonElement
             return false;
         var doc = Document;
         Row row = doc.At(Index);
-        if (!doc.Utf8 || row.Kind != RowKind.PlainString || row.Length < 2)
+        if (!doc.Utf8 || row.Kind is not (RowKind.PlainString or RowKind.EscapedString))
             return false;
-        var raw = doc.Bytes.Slice(row.Offset, row.Length);
-        if (MemoryMarshal.GetReference(raw) != '"')
-            return false;
-        value = raw.Slice(1, row.Length - 2);
+        value = doc.StringUtf8(row);
         return true;
     }
 

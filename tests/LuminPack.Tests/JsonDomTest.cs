@@ -507,6 +507,114 @@ public sealed class JsonDomTest
         Assert.Equal("x\n\"", reference.RootElement.GetProperty("new")[3].GetString());
     }
 
+    /// <summary>Checks that immutable decoded text survives growth, subtree rebasing and disposal.</summary>
+    [Fact]
+    public void EscapedUtf8ArenaRetainsRawSpelling()
+    {
+        string prefix = new string('q', 70001);
+        string suffix = new string('s', 139997);
+        string raw = "\"" + prefix + "\\u0000\\uD83D\\uDE42" + suffix + "\\n\"";
+        string text = prefix + "\0\ud83d\ude42" + suffix + "\n";
+        string body = "{\"\\u0061\":" + raw + ",\"n\":\"\\t\\r\\b\\f\"}";
+        byte[] source = Encoding.UTF8.GetBytes("[\"\\u2603\"," + body + ",\"\\u2602\"]");
+        byte[] original = source.ToArray();
+        var doc = LuminJsonDocument.ParseBorrowed(source);
+        var child = doc.RootElement[1];
+        var value = child["a"];
+        Assert.True(value.TryGetStringUtf8(out var bytes));
+        Assert.True(bytes.SequenceEqual(Encoding.UTF8.GetBytes(text)));
+        Assert.Equal(raw, value.GetRawText());
+        Assert.True(child["n"].ValueEquals("\t\r\b\f"u8));
+        var name = child.EnumerateObject();
+        Assert.True(name.MoveNext());
+        Assert.True(name.Current.NameElement.TryGetStringUtf8(out var decodedName));
+        Assert.True(decodedName.SequenceEqual("a"u8));
+        var clone = child.Clone();
+        var scalar = value.Clone();
+        doc.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => value.TryGetStringUtf8(out _));
+        Assert.Equal(original, source);
+        source.AsSpan().Clear();
+        Assert.Equal(body, clone.GetRawText());
+        Assert.Equal(text, clone["a"].GetString());
+        Assert.True(scalar.ValueEquals(Encoding.UTF8.GetBytes(text)));
+        Assert.Equal(raw, scalar.GetRawText());
+    }
+
+    /// <summary>Checks mixed nested widths, duplicate decoded keys and reusing only equal record bytes.</summary>
+    [Fact]
+    public void RecordRunsKeepIndependentOffsetsAndDecodedText()
+    {
+        const string first = """{"id":1,"k":{"long":[{"v":"\uD83D\uDE42","i":2}],"a":3},"\u0061":"\u0000","a":"\t"}""";
+        const string second = """{"id":100,"k":{"long":[{"v":"\u00e9","i":2345}],"a":3},"\u0061":"\u0000","a":"\t"}""";
+        const string third = """{"id":12,"k":{"long":[{"v":"\u0061","i":2.25e+3}],"a":314},"\u0061":"\u0000","a":"\b"}""";
+        string[] records = [first, first, first, second, third, """{"other":[{},[],0]}""", second];
+        string json = "[" + string.Join(",\r\n  ", records) + "]";
+        byte[] input = Encoding.UTF8.GetBytes(json);
+        using var doc = LuminJsonDocument.ParseBorrowed(input);
+        var root = doc.RootElement;
+        Assert.Equal(records.Length, root.GetArrayLength());
+        Assert.Equal(2345, root[3]["k"]["long"][0]["i"].GetInt32());
+        Assert.Equal(2250d, root[4]["k"]["long"][0]["i"].GetDouble());
+        Assert.Equal(314, root[4]["k"]["a"].GetInt32());
+        Assert.True(root[4].GetProperty("a"u8).ValueEquals("\b"u8));
+        Assert.Equal(0, root[5]["other"][0].GetPropertyCount());
+        Assert.Equal(0, root[5]["other"][1].GetArrayLength());
+        int index = 0;
+        foreach (var record in root.EnumerateArray())
+        {
+            Assert.Equal(records[index], record.GetRawText());
+            Assert.Equal(records[index], record.Clone().GetRawText());
+            index++;
+        }
+        var copy = root.Clone();
+        var selected = root[3]["k"].Clone();
+        doc.Dispose();
+        input.AsSpan().Clear();
+        Assert.True(selected["long"][0]["v"].ValueEquals("\u00e9"u8));
+        Assert.True(copy[2]["k"]["long"][0]["v"].ValueEquals("\ud83d\ude42"u8));
+        Assert.True(copy[4]["a"].ValueEquals("\b"u8));
+        var edited = copy.ToNode();
+        edited[2]["k"]["a"] = 8;
+        records[2] = first.Replace("\"a\":3", "\"a\":8");
+        Assert.Equal("[" + string.Join(",\r\n  ", records) + "]", edited.ToJsonString());
+    }
+
+    /// <summary>Checks bailout, invalid suffixes, changed token sizes and depth limits during array indexing.</summary>
+    [Fact]
+    public void RecordRunsValidateEveryChangedTokenAndDelimiter()
+    {
+        const string flat = """{"escaped\u0020key":"\uD83D\uDE42","id":15,"value":"\t"}""";
+        const string nested = """{"a":{"s":"\u005c","n":1},"b":[true,3],"c":false}""";
+        foreach (string template in new[] { flat, nested })
+        {
+            byte[] Valid(string row) => Encoding.UTF8.GetBytes("[" + template + "," + row + "]");
+            string changed = template.Replace("15", "159").Replace(":1}", ":1234}");
+            using var grown = LuminJsonDocument.Parse(Valid(changed));
+            Assert.Equal(changed, grown.RootElement[1].GetRawText());
+            if (template == flat)
+                Assert.Equal(159, grown.RootElement[1]["id"].GetInt32());
+            else
+                Assert.Equal(1234, grown.RootElement[1]["a"]["n"].GetInt32());
+            foreach (string malformed in new[]
+            {
+                template.Substring(0, template.Length - 1), template + "x",
+                template.Replace(":", ";"), template.Replace(",", ",,"),
+                template.Replace("\\u", "\\x"), template.Replace(":1", ":01")
+            })
+                Assert.Throws<FormatException>(() => LuminJsonDocument.Parse(Valid(malformed)));
+            for (int size = 0; size < template.Length; size++)
+            {
+                string prefix = "[" + template + "," + template.Substring(0, size);
+                Assert.Throws<FormatException>(() => LuminJsonDocument.Parse(Encoding.UTF8.GetBytes(prefix)));
+            }
+        }
+        byte[] tooDeep = Encoding.UTF8.GetBytes("[" + flat + "," + flat.Replace("15", "[0]") + "]");
+        Assert.Throws<FormatException>(() => LuminJsonDocument.ParseBorrowed(tooDeep, 2));
+        using var changedDepth = LuminJsonDocument.ParseBorrowed(tooDeep, 3);
+        Assert.Equal(0, changedDepth.RootElement[1]["id"][0].GetInt32());
+    }
+
     /// <summary>Verifies raw string borrowing and decoded copies in each encoding pair.</summary>
     /// <param name="utf8">The document encoding.</param>
     [Theory]
@@ -523,7 +631,11 @@ public sealed class JsonDomTest
         Assert.Equal(!utf8, root[1].TryGetStringUtf16(out var chars));
         const string text = "\u00e9\ud83d\ude00";
         Assert.Equal(text, utf8 ? Encoding.UTF8.GetString(bytes) : new string(chars));
-        for (int i = 2; i < 5; i++)
+        Assert.Equal(utf8, root[2].TryGetStringUtf8(out var decoded));
+        if (utf8)
+            Assert.True(decoded.SequenceEqual(Encoding.UTF8.GetBytes(text)));
+        Assert.False(root[2].TryGetStringUtf16(out _));
+        for (int i = 3; i < 5; i++)
         {
             Assert.False(root[i].TryGetStringUtf8(out _));
             Assert.False(root[i].TryGetStringUtf16(out _));
