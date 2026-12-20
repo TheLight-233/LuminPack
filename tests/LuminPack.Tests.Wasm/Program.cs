@@ -25,17 +25,18 @@ Check(Simd128.CanShuffle == accelerated);
 for (int n = 0; n < 128; n++)
 {
     string prefix = new string('x', n);
-    string json = "\"" + prefix + @"\uD800\uDC00\uD83D\uDE04\u1234\u3456\u5678\u89AB\n" + "中日文\"";
-    string expected = prefix + "\uD800\uDC00\uD83D\uDE04\u1234\u3456\u5678\u89AB\n中日文";
+    string json = "\"" + prefix + @"\uD800\uDC00\uD83D\uDE04\u1234\u3456\u5678\u89AB\n" + "\u4E2D\u65E5\u6587\"";
+    string expected = prefix + "\uD800\uDC00\uD83D\uDE04\u1234\u3456\u5678\u89AB\n\u4E2D\u65E5\u6587";
     byte[] inputBytes = Encoding.UTF8.GetBytes(json);
     ReadOnlySpan<byte> bytes = inputBytes;
     ReadOnlySpan<byte> wide = Encoding.Unicode.GetBytes(json);
-    var utf8 = new LuminPackJsonReader(ref bytes, new LuminPackReaderOptionalState());
-    var utf16 = new LuminPackJsonReader(ref wide, new LuminPackReaderOptionalState());
+    using var state = new LuminPackReaderOptionalState();
+    var utf8 = new LuminPackJsonReader(ref bytes, state);
+    var utf16 = new LuminPackJsonReader(ref wide, state);
     Check(utf8.Read<Strict>() && utf16.Read<LuminPackUtf16LengthOptions>());
     Check(Encoding.UTF8.GetString(utf8.ReadStringUtf8<Strict>()) == expected);
     Check(new string(utf16.ReadStringUtf16<LuminPackUtf16LengthOptions>()) == expected);
-    var fresh = new LuminPackJsonReader(ref bytes, new LuminPackReaderOptionalState());
+    var fresh = new LuminPackJsonReader(ref bytes, state);
     Check(fresh.Read<Strict>());
     string value = null!;
     fresh.Read<Strict>(ref value);
@@ -50,7 +51,7 @@ for (int n = 0; n < 128; n++)
 
     if (Simd128.CanShuffle && n >= 8)
     {
-        string text = new string('中', n);
+        string text = new string('\u4E2D', n);
         byte[] input = Encoding.UTF8.GetBytes(text);
         var decoded = new char[n];
         Check(Utf8Runs.DecodeTriples(input, decoded) == n && new string(decoded) == text);
@@ -64,8 +65,9 @@ for (int n = 0; n < 128; n++)
 var guid = Guid.Parse("00112233-4455-6677-8899-aabbccddeeff");
 ReadOnlySpan<byte> narrowGuid = Encoding.UTF8.GetBytes("\"" + guid + "\"");
 ReadOnlySpan<byte> wideGuid = Encoding.Unicode.GetBytes("\"" + guid + "\"");
-var narrowReader = new LuminPackJsonReader(ref narrowGuid, new LuminPackReaderOptionalState());
-var wideReader = new LuminPackJsonReader(ref wideGuid, new LuminPackReaderOptionalState());
+using var guidState = new LuminPackReaderOptionalState();
+var narrowReader = new LuminPackJsonReader(ref narrowGuid, guidState);
+var wideReader = new LuminPackJsonReader(ref wideGuid, guidState);
 Check(narrowReader.Read<LuminPackUtf8LengthOptions>() && wideReader.Read<LuminPackUtf16LengthOptions>());
 Check(narrowReader.ReadQuotedScalar<Guid, LuminPackUtf8LengthOptions>() == guid);
 Check(wideReader.ReadQuotedScalar<Guid, LuminPackUtf16LengthOptions>() == guid);
