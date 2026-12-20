@@ -259,7 +259,7 @@ public sealed partial class LuminJsonDocument
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool StringEquals<T>(int index, ReadOnlySpan<T> text) where T : unmanaged
     {
-        ref readonly Row token = ref At(index);
+        ref readonly Row token = ref RowAtValidated(index);
         if (token.Kind is not (RowKind.PlainString or RowKind.EscapedString))
             LuminPackExceptionHelper.ThrowInvalidOperationException("Expected a JSON string.");
         if (Utf8 != (typeof(T) == typeof(byte)))
@@ -276,11 +276,10 @@ public sealed partial class LuminJsonDocument
                 ? PlainTextEquals(in token, MemoryMarshal.AsBytes(text))
                 : Text.Slice(token.Offset + 1, text.Length).SequenceEqual(MemoryMarshal.Cast<T, char>(text));
         }
-        if (text.Length == 0 || token.Length - 2 <= text.Length)
-            return false;
-        return typeof(T) == typeof(byte)
-            ? MatchesEscapedUtf8(in token, MemoryMarshal.AsBytes(text))
-            : MatchesEscaped(in token, MemoryMarshal.AsBytes(Text), MemoryMarshal.AsBytes(text), 1);
+        if (typeof(T) == typeof(byte))
+            return MatchesEscapedUtf8(in token, MemoryMarshal.AsBytes(text));
+        return text.Length != 0 && token.Length - 2 > text.Length &&
+            MatchesEscaped(in token, MemoryMarshal.AsBytes(Text), MemoryMarshal.AsBytes(text), 1);
     }
 
     /// <summary>Packs a short ASCII query once for direct comparison with UTF-8 names.</summary>
@@ -543,13 +542,17 @@ public sealed partial class LuminJsonDocument
     }
 
     /// <summary>Compares the validated bytes captured by the UTF-8 parser.</summary>
+    /// <remarks>The decoder checks the complete destination before publishing a row.
+    /// Copied records retain a validated range and detached clones rebase the range
+    /// into their own buffer. Only the exact, nonempty decoded length is compared.</remarks>
     /// <param name="row">A UTF-8 escape row in this document.</param>
     /// <param name="name">The decoded query.</param>
     /// <returns>Whether both decoded byte sequences match.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool MatchesEscapedUtf8(in Row row, ReadOnlySpan<byte> name) =>
         row.DecodedLength == name.Length &&
-        DecodedBytes.AsSpan(row.DecodedStart, name.Length).SequenceEqual(name);
+        MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(
+            ref LuminPackMarshal.GetNotNullArrayReference(DecodedBytes!), row.DecodedStart), name.Length).SequenceEqual(name);
 
     /// <summary>Scans UTF-16 property names including escaped text.</summary>
     /// <param name="index">The object row.</param>
