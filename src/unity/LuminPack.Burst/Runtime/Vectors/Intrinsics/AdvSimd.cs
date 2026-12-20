@@ -115,7 +115,7 @@ namespace LuminPack.Burst
         /// <summary>Exposes the exact 64-bit Neon execution requirement.</summary>
         internal static unsafe class Arm64
         {
-            internal static bool IsSupported => sizeof(void*) == 8 && Arm.Neon.IsNeonSupported;
+            internal static bool IsSupported => KernelMemory.Is64Bit && Arm.Neon.IsNeonSupported;
 
             /// <summary>Reads three interleaved vectors with exactly three bounded loads.</summary>
             /// <param name="input">Forty-eight readable bytes.</param>
@@ -150,7 +150,7 @@ namespace LuminPack.Burst
             /// <returns>Low word of the sum.</returns>
             internal static Vector64<ushort> AddAcross(Vector128<ushort> value)
             {
-                if (Arm.Neon.IsNeonSupported && sizeof(void*) == 8)
+                if (Arm.Neon.IsNeonSupported && KernelMemory.Is64Bit)
                     return new Vector64<ushort>
                     {
                         Value = Arm.Neon.vaddvq_u16(value.Value)
@@ -169,7 +169,7 @@ namespace LuminPack.Burst
             /// <returns>Low byte of the sum.</returns>
             internal static Vector64<sbyte> AddAcross(Vector64<sbyte> value)
             {
-                if (Arm.Neon.IsNeonSupported && sizeof(void*) == 8)
+                if (Arm.Neon.IsNeonSupported && KernelMemory.Is64Bit)
                     return new Vector64<sbyte>
                     {
                         Value = unchecked((byte)Arm.Neon.vaddv_s8(new v64(value.Value)))
@@ -188,7 +188,7 @@ namespace LuminPack.Burst
             /// <returns>Low byte of the sum.</returns>
             internal static Vector64<sbyte> AddAcross(Vector128<sbyte> value)
             {
-                if (Arm.Neon.IsNeonSupported && sizeof(void*) == 8)
+                if (Arm.Neon.IsNeonSupported && KernelMemory.Is64Bit)
                     return new Vector64<sbyte>
                     {
                         Value = unchecked((byte)Arm.Neon.vaddvq_s8(value.Value))
@@ -206,7 +206,7 @@ namespace LuminPack.Burst
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static Vector128<byte> AddPairwise(Vector128<byte> a, Vector128<byte> b)
             {
-                if (Arm.Neon.IsNeonSupported && sizeof(void*) == 8)
+                if (Arm.Neon.IsNeonSupported && KernelMemory.Is64Bit)
                     return new Vector128<byte>
                     {
                         Value = Arm.Neon.vpaddq_u8(a.Value, b.Value)
@@ -231,7 +231,7 @@ namespace LuminPack.Burst
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static Vector128<ushort> AddPairwise(Vector128<ushort> a, Vector128<ushort> b)
             {
-                if (Arm.Neon.IsNeonSupported && sizeof(void*) == 8)
+                if (Arm.Neon.IsNeonSupported && KernelMemory.Is64Bit)
                     return new Vector128<ushort>
                     {
                         Value = Arm.Neon.vpaddq_u16(a.Value, b.Value)
@@ -292,7 +292,7 @@ namespace LuminPack.Burst
             {
                 if (Arm.Neon.IsNeonSupported)
                 {
-                    if (sizeof(void*) == 8)
+                    if (KernelMemory.Is64Bit)
                         return new Vector128<byte>
                         {
                             Value = Arm.Neon.vqtbl1q_u8(source.Value, indices.Value)
@@ -330,7 +330,7 @@ namespace LuminPack.Burst
             private static Vector128<T> Zip<T>(Vector128<T> a, Vector128<T> b, bool high)
                 where T : unmanaged
             {
-                if (Arm.Neon.IsNeonSupported && sizeof(void*) == 8)
+                if (Arm.Neon.IsNeonSupported && KernelMemory.Is64Bit)
                 {
                     if (sizeof(T) == 1)
                         return new Vector128<T>
@@ -348,8 +348,8 @@ namespace LuminPack.Burst
                 int start = high ? 8 / sizeof(T) : 0;
                 for (int i = 0; i < 8 / sizeof(T); i++)
                 {
-                    ((T*)&result)[2 * i] = a.GetElement(start + i);
-                    ((T*)&result)[2 * i + 1] = b.GetElement(start + i);
+                    KernelMemory.WriteUnaligned((byte*)&result + 2 * i * sizeof(T), a.GetElement(start + i));
+                    KernelMemory.WriteUnaligned((byte*)&result + (2 * i + 1) * sizeof(T), b.GetElement(start + i));
                 }
 
                 return new Vector128<T>

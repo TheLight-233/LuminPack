@@ -278,7 +278,7 @@ namespace LuminPack.Burst
         /// <summary>Reports 64-bit SSE2 only when the target supports both prerequisites.</summary>
         internal static class X64
         {
-            internal static bool IsSupported => sizeof(void*) == 8 && X86.Sse2.IsSse2Supported;
+            internal static bool IsSupported => KernelMemory.Is64Bit && X86.Sse2.IsSse2Supported;
         }
 
         /// <summary>Multiplies signed 16-bit lanes and sums adjacent products.</summary>

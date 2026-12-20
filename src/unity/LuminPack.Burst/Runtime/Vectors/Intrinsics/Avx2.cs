@@ -214,7 +214,7 @@ namespace LuminPack.Burst
 
             v256 result = default;
             for (int i = 0; i < 4; i++)
-                ((ulong*)&result)[i] = a.GetElement((control >> (i * 2)) & 3);
+                KernelMemory.WriteUnaligned((byte*)&result + i * sizeof(ulong), a.GetElement((control >> (i * 2)) & 3));
             return new Vector256<ulong>
             {
                 Value = result

@@ -11,10 +11,10 @@ namespace LuminPack.Burst
         /// <returns>The population count.</returns>
         internal static int PopCount(ulong value)
         {
-            if (global::Unity.Burst.Intrinsics.X86.Popcnt.IsPopcntSupported)
+            if (X86.Popcnt.IsPopcntSupported)
             {
                 if (KernelMemory.Is64Bit)
-                    return global::Unity.Burst.Intrinsics.X86.Popcnt.popcnt_u64(value);
+                    return X86.Popcnt.popcnt_u64(value);
                 return PopCount((uint)value) + PopCount((uint)(value >> 32));
             }
 
@@ -28,8 +28,8 @@ namespace LuminPack.Burst
         /// <returns>The population count.</returns>
         internal static int PopCount(uint value)
         {
-            if (global::Unity.Burst.Intrinsics.X86.Popcnt.IsPopcntSupported)
-                return global::Unity.Burst.Intrinsics.X86.Popcnt.popcnt_u32(value);
+            if (X86.Popcnt.IsPopcntSupported)
+                return X86.Popcnt.popcnt_u32(value);
             value -= (value >> 1) & 0x55555555;
             value = (value & 0x33333333) + ((value >> 2) & 0x33333333);
             return (int)((((value + (value >> 4)) & 0x0F0F0F0F) * 0x01010101) >> 24);
@@ -40,8 +40,13 @@ namespace LuminPack.Burst
         /// <returns>The count including 64 for zero.</returns>
         internal static int TrailingZeroCount(ulong value)
         {
-            if (global::Unity.Burst.Intrinsics.X86.Bmi1.IsBmi1Supported)
-                return (int)global::Unity.Burst.Intrinsics.X86.Bmi1.tzcnt_u64(value);
+            if (X86.Bmi1.IsBmi1Supported)
+            {
+                if (KernelMemory.Is64Bit)
+                    return (int)X86.Bmi1.tzcnt_u64(value);
+                uint low = (uint)value;
+                return low != 0 ? (int)X86.Bmi1.tzcnt_u32(low) : 32 + (int)X86.Bmi1.tzcnt_u32((uint)(value >> 32));
+            }
             if (value == 0)
                 return 64;
             int count = 0;
@@ -57,7 +62,8 @@ namespace LuminPack.Burst
         /// <summary>Counts low zero bits.</summary>
         /// <param name="value">Input.</param>
         /// <returns>The count including 32 for zero.</returns>
-        internal static int TrailingZeroCount(uint value) => value == 0 ? 32 : TrailingZeroCount((ulong)value);
+        internal static int TrailingZeroCount(uint value) =>
+            X86.Bmi1.IsBmi1Supported ? (int)X86.Bmi1.tzcnt_u32(value) : value == 0 ? 32 : TrailingZeroCount((ulong)value);
     }
 }
 #endif

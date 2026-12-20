@@ -11,6 +11,7 @@ namespace LuminPack.Burst.Tests
         {
             if (Vector512.IsHardwareAccelerated || Avx512F.IsSupported || Avx512BW.IsSupported)
                 global::LuminPack.Code.LuminPackExceptionHelper.ThrowInvalidOperationException("Managed execution reported AVX-512 support.");
+            VerifyUnalignedLanes();
             var bytes = new byte[66];
             var output = new byte[66];
             var indices = new byte[64];
@@ -43,6 +44,38 @@ namespace LuminPack.Burst.Tests
                 var equal = Vector512.Equals(wide, Vector512.Create(words[i]));
                 if (Vector512.ExtractMostSignificantBits(equal) != (1UL << i))
                     global::LuminPack.Code.LuminPackExceptionHelper.ThrowInvalidOperationException("Invalid 512-bit word mask.");
+            }
+        }
+
+        /// <summary>Checks width selection and byte-exact reads and writes at every alignment.</summary>
+        private static unsafe void VerifyUnalignedLanes()
+        {
+            if (KernelMemory.Is64Bit != (IntPtr.Size == 8))
+                global::LuminPack.Code.LuminPackExceptionHelper.ThrowInvalidOperationException("Incorrect target pointer size.");
+            const ulong bits = 0xFA89113C50C7E604UL;
+            byte* memory = stackalloc byte[32];
+            for (int width = 1; width <= 8; width *= 2)
+            for (int offset = 1; offset <= 16; offset++)
+            {
+                new Span<byte>(memory, 32).Fill(0xCC);
+                LaneBits.Write(memory + offset, width, bits);
+                ulong mask = ulong.MaxValue >> (64 - width * 8);
+                if (LaneBits.Read(memory + offset, width) != (bits & mask))
+                    global::LuminPack.Code.LuminPackExceptionHelper.ThrowInvalidOperationException("Incorrect lane read.");
+                for (int i = 0; i < 32; i++)
+                {
+                    int index = i - offset;
+                    byte expected = (uint)index < (uint)width ? (byte)(bits >> (8 * index)) : (byte)0xCC;
+                    if (memory[i] != expected)
+                        global::LuminPack.Code.LuminPackExceptionHelper.ThrowInvalidOperationException("Unexpected lane store.");
+                }
+            }
+
+            for (int bit = 0; bit <= 64; bit++)
+            {
+                ulong value = bit == 64 ? 0 : 1UL << bit;
+                if (KernelBits.TrailingZeroCount(value) != bit || KernelBits.TrailingZeroCount((uint)value) != Math.Min(bit, 32))
+                    global::LuminPack.Code.LuminPackExceptionHelper.ThrowInvalidOperationException("Incorrect zero count.");
             }
         }
     }

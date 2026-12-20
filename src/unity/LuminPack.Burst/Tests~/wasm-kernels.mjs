@@ -99,4 +99,30 @@ for (let n = 4; n <= 32; n++) {
         view.setUint16(p + 2 * i, 65, true);
     }
 }
+// Exercise eight-byte transfers with a real 32-bit pointer width and every misalignment.
+const digits = kernel("JsonDigits"), hash = kernel("XxHash3Accumulate");
+const input = end - 2048, secret = input - 193, lanes = input - 512;
+for (let i = secret; i < end; i++) bytes[i] = (i * 109 + 71) & 255;
+for (const n of [241, 1024, 1025, 2048]) {
+    bytes.fill(0x39, lanes, lanes + 64);
+    check(hash(end - n, n, secret, lanes), 1);
+    for (let offset = 1; offset <= 8; offset++) {
+        const target = lanes + 80 + offset;
+        bytes.fill(0xcc, target - 1, target + 65);
+        bytes.fill(0x39, target, target + 64);
+        check(hash(end - n, n, secret, target), 1);
+        check(bytes[target - 1], 0xcc);
+        check(bytes[target + 64], 0xcc);
+        for (let i = 0; i < 64; i++) check(bytes[target + i], bytes[lanes + i]);
+    }
+}
+bytes.set(new TextEncoder().encode("9182736450918273"), end - 16);
+for (let offset = 1; offset <= 8; offset++) {
+    const target = flag + offset;
+    bytes.fill(0xcc, target - 1, target + 9);
+    check(digits(end - 16, 16, -1, target), 1);
+    check(view.getBigUint64(target, true), 9182736450918273n);
+    check(bytes[target - 1], 0xcc);
+    check(bytes[target + 8], 0xcc);
+}
 console.log("Passed", checks, "native Burst Wasm32 checks with capability mask", capabilities);

@@ -147,10 +147,10 @@ namespace LuminPack.Burst
             switch (operation)
             {
                 case 0:
-                    CoreCollections.CopyPackedDensePairLanes(ref *(ulong*)source, ref *(ulong*)destination, count);
+                    CoreCollections.CopyPackedDensePairLanes(ref KernelMemory.AsRef<ulong>(source), ref KernelMemory.AsRef<ulong>(destination), count);
                     break;
                 case 1:
-                    CoreCollections.ExpandPairs(ref *(ulong*)source, ref *(ulong*)destination, count);
+                    CoreCollections.ExpandPairs(ref KernelMemory.AsRef<ulong>(source), ref KernelMemory.AsRef<ulong>(destination), count);
                     break;
                 case 2:
                     CoreCollections.CopyVersionPairLanes(ref *source, ref *destination, count);
@@ -205,10 +205,16 @@ namespace LuminPack.Burst
         [MonoPInvokeCallback(typeof(BurstBackend.LayoutPlannedFunction))]
         public static int LayoutPlanned(byte* input, byte* output, int count, global::LuminPack.Utility.LuminLayoutPlan* descriptor)
         {
-            if (!global::LuminPack.Code.LuminKernelPolicy.UseNativeLayout(count))
+            if (!global::LuminPack.Code.LuminKernelPolicy.UseNativeLayout(count) || descriptor == null)
                 return 0;
             CoreLayout plan = default;
-            plan.Initialize(in *descriptor);
+            if (KernelMemory.Is64Bit && ((nuint)descriptor & 7) == 0)
+                plan.Initialize(in *descriptor);
+            else
+            {
+                var local = KernelMemory.ReadUnaligned<global::LuminPack.Utility.LuminLayoutPlan>(descriptor);
+                plan.Initialize(in local);
+            }
             return plan.Prefix(ref *input, ref *output, count);
         }
 
@@ -539,9 +545,19 @@ namespace LuminPack.Burst
         [MonoPInvokeCallback(typeof(BurstBackend.XxHash3Function))]
         public static int XxHash3Accumulate(byte* source, uint length, byte* secret, ulong* lanes)
         {
-            if (length <= 240)
+            if (length <= 240 || source == null || secret == null || lanes == null)
                 return 0;
-            CoreXxHash3.HashInternalLoop(new Span<ulong>(lanes, 8), ref *source, length, ref *secret);
+            if (KernelMemory.Is64Bit && ((nuint)lanes & 7) == 0)
+            {
+                CoreXxHash3.HashInternalLoop(new Span<ulong>(lanes, 8), ref *source, length, ref *secret);
+                return 1;
+            }
+
+            // The scalar loop indexes ulong lanes. Keep unaligned ABI storage out of that loop.
+            ulong* scratch = stackalloc ulong[8];
+            KernelMemory.CopyBlockUnaligned(ref *(byte*)scratch, ref *(byte*)lanes, 64);
+            CoreXxHash3.HashInternalLoop(new Span<ulong>(scratch, 8), ref *source, length, ref *secret);
+            KernelMemory.CopyBlockUnaligned(ref *(byte*)lanes, ref *(byte*)scratch, 64);
             return 1;
         }
 

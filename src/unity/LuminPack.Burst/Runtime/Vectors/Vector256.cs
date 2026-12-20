@@ -63,9 +63,11 @@ namespace LuminPack.Burst
                 {
                     Value = X86.Avx2.mm256_and_si256(left.Value, right.Value)
                 };
-            v256 result = default;
-            for (int i = 0; i < 4; i++)
-                ((ulong*)&result)[i] = ((ulong*)&left.Value)[i] & ((ulong*)&right.Value)[i];
+            var result = new v256(
+                left.Value.ULong0 & right.Value.ULong0,
+                left.Value.ULong1 & right.Value.ULong1,
+                left.Value.ULong2 & right.Value.ULong2,
+                left.Value.ULong3 & right.Value.ULong3);
             return new Vector256<T>
             {
                 Value = result
@@ -84,9 +86,11 @@ namespace LuminPack.Burst
                 {
                     Value = X86.Avx2.mm256_or_si256(left.Value, right.Value)
                 };
-            v256 result = default;
-            for (int i = 0; i < 4; i++)
-                ((ulong*)&result)[i] = ((ulong*)&left.Value)[i] | ((ulong*)&right.Value)[i];
+            var result = new v256(
+                left.Value.ULong0 | right.Value.ULong0,
+                left.Value.ULong1 | right.Value.ULong1,
+                left.Value.ULong2 | right.Value.ULong2,
+                left.Value.ULong3 | right.Value.ULong3);
             return new Vector256<T>
             {
                 Value = result
@@ -250,7 +254,7 @@ namespace LuminPack.Burst
         internal T GetElement(int index)
         {
             v256 copy = Value;
-            return ((T*)&copy)[index];
+            return KernelMemory.ReadUnaligned<T>((byte*)&copy + index * sizeof(T));
         }
 
         /// <summary>Gets a managed diagnostic hash.</summary>
@@ -380,11 +384,11 @@ namespace LuminPack.Burst
                 if (sizeof(T) == 4)
                     return new Vector256<T> { Value = X86.Avx.mm256_set1_epi32(*(int*)&value) };
                 if (sizeof(T) == 8)
-                    return new Vector256<T> { Value = X86.Avx.mm256_set1_epi64x(*(long*)&value) };
+                    return new Vector256<T> { Value = X86.Avx.mm256_set1_epi64x(KernelMemory.ReadUnaligned<long>(&value)) };
             }
             v256 result = default;
             for (int i = 0; i < 32 / sizeof(T); i++)
-                ((T*)&result)[i] = value;
+                KernelMemory.WriteUnaligned((byte*)&result + i * sizeof(T), value);
             return new Vector256<T>
             {
                 Value = result
@@ -554,11 +558,7 @@ namespace LuminPack.Burst
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static Vector256<ulong> Create(ulong a0, ulong a1, ulong a2, ulong a3)
         {
-            v256 result = default;
-            ((ulong*)&result)[0] = a0;
-            ((ulong*)&result)[1] = a1;
-            ((ulong*)&result)[2] = a2;
-            ((ulong*)&result)[3] = a3;
+            var result = new v256(a0, a1, a2, a3);
             return new Vector256<ulong>
             {
                 Value = result
@@ -803,10 +803,10 @@ namespace LuminPack.Burst
             if (X86.Avx2.IsAvx2Supported)
                 return X86.Avx2.mm256_movemask_epi8(X86.Avx2.mm256_cmpeq_epi8(left.Value, right.Value)) == -1;
             v256 a = left.Value, b = right.Value;
-            for (int i = 0; i < 4; i++)
-                if (((ulong*)&a)[i] != ((ulong*)&b)[i])
-                    return false;
-            return true;
+            return a.ULong0 == b.ULong0 &&
+                a.ULong1 == b.ULong1 &&
+                a.ULong2 == b.ULong2 &&
+                a.ULong3 == b.ULong3;
         }
 
         /// <summary>Extracts integer lane sign bits.</summary>
@@ -995,7 +995,7 @@ namespace LuminPack.Burst
             {
                 ulong index = indices.GetElement(i);
                 if (index < 4)
-                    ((ulong*)&result)[i] = value.GetElement((int)index);
+                    KernelMemory.WriteUnaligned((byte*)&result + i * sizeof(ulong), value.GetElement((int)index));
             }
 
             return new Vector256<ulong>

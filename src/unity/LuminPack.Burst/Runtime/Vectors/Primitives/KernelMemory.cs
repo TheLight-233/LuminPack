@@ -11,7 +11,8 @@ namespace LuminPack.Burst
     /// <summary>Maps Core's primitive memory operations to Burst-supported operations without owning traversal policy.</summary>
     internal static unsafe class KernelMemory
     {
-        internal static bool Is64Bit => sizeof(void*) == 8;
+        /// <summary>Pointer width of the compiled target, shared by the ISA and storage adapters.</summary>
+        internal static readonly bool Is64Bit = sizeof(void*) == 8;
 
         /// <summary>Reinterprets a tracked or native storage reference.</summary>
         /// <typeparam name="TFrom">Input storage.</typeparam>
@@ -19,18 +20,14 @@ namespace LuminPack.Burst
         /// <param name="value">The reference.</param>
         /// <returns>The same storage reference.</returns>
         internal static ref TTo As<TFrom, TTo>(ref TFrom value)
-            where TFrom : unmanaged where TTo : unmanaged
-        {
-            fixed (TFrom* p = &value)
-                return ref *(TTo*)p;
-        }
+            where TFrom : unmanaged where TTo : unmanaged => ref UnsafeUtility.As<TFrom, TTo>(ref value);
 
         /// <summary>Obtains a reference to a native or already pinned address.</summary>
         /// <typeparam name="T">Storage type.</typeparam>
         /// <param name="value">Address.</param>
         /// <returns>The storage reference.</returns>
         internal static ref T AsRef<T>(void* value)
-            where T : unmanaged => ref *(T*)value;
+            where T : unmanaged => ref UnsafeUtility.AsRef<T>(value);
 
         /// <summary>Adds an element offset to complete caller-owned storage.</summary>
         /// <typeparam name="T">Storage type.</typeparam>
@@ -112,13 +109,19 @@ namespace LuminPack.Burst
         /// <param name="left">First.</param>
         /// <param name="right">Second.</param>
         /// <returns>Whether left is after right.</returns>
-        internal static bool IsAddressGreaterThan(ref byte left, ref byte right) => ByteOffset(ref right, ref left) > 0;
+        internal static bool IsAddressGreaterThan(ref byte left, ref byte right) => IsAddressLessThan(ref right, ref left);
 
         /// <summary>Compares two addresses.</summary>
         /// <param name="left">First.</param>
         /// <param name="right">Second.</param>
         /// <returns>Whether left is before right.</returns>
-        internal static bool IsAddressLessThan(ref byte left, ref byte right) => ByteOffset(ref left, ref right) > 0;
+        internal static bool IsAddressLessThan(ref byte left, ref byte right)
+        {
+            // A signed byte distance can wrap for addresses in separate allocations on 32-bit.
+            fixed (byte* a = &left)
+            fixed (byte* b = &right)
+                return a < b;
+        }
 
         /// <summary>Keeps ordinary managed validation on Core's native-copy implementation.</summary>
         /// <param name="handled">Receives true.</param>
@@ -163,6 +166,9 @@ namespace LuminPack.Burst
         /// <typeparam name="T">Primitive.</typeparam>
         /// <param name="source">Input.</param>
         /// <returns>The loaded value.</returns>
+        // Keep all widths on the copy leaf. In particular an IL2CPP 32-bit target must never
+        // dereference a wide T at the caller's byte address, even in a managed fallback.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static T ReadUnaligned<T>(ref byte source)
             where T : unmanaged
         {
@@ -224,6 +230,7 @@ namespace LuminPack.Burst
         /// <typeparam name="T">Primitive.</typeparam>
         /// <param name="destination">Output.</param>
         /// <param name="value">Value.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void WriteUnaligned<T>(ref byte destination, T value)
             where T : unmanaged => CopyBlockUnaligned(ref destination, ref As<T, byte>(ref value), (uint)sizeof(T));
     }

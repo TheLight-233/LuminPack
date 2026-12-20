@@ -64,9 +64,9 @@ namespace LuminPack.Burst
                 {
                     Value = X86.Sse2.and_si128(left.Value, right.Value)
                 };
-            v128 result = default;
-            for (int i = 0; i < 2; i++)
-                ((ulong*)&result)[i] = ((ulong*)&left.Value)[i] & ((ulong*)&right.Value)[i];
+            var result = new v128(
+                left.Value.ULong0 & right.Value.ULong0,
+                left.Value.ULong1 & right.Value.ULong1);
             return new Vector128<T>
             {
                 Value = result
@@ -85,9 +85,9 @@ namespace LuminPack.Burst
                 {
                     Value = X86.Sse2.or_si128(left.Value, right.Value)
                 };
-            v128 result = default;
-            for (int i = 0; i < 2; i++)
-                ((ulong*)&result)[i] = ((ulong*)&left.Value)[i] | ((ulong*)&right.Value)[i];
+            var result = new v128(
+                left.Value.ULong0 | right.Value.ULong0,
+                left.Value.ULong1 | right.Value.ULong1);
             return new Vector128<T>
             {
                 Value = result
@@ -448,7 +448,7 @@ namespace LuminPack.Burst
         internal T GetElement(int index)
         {
             v128 copy = Value;
-            return ((T*)&copy)[index];
+            return KernelMemory.ReadUnaligned<T>((byte*)&copy + index * sizeof(T));
         }
 
         /// <summary>Gets a managed diagnostic hash.</summary>
@@ -566,7 +566,7 @@ namespace LuminPack.Burst
                 if (sizeof(T) == 4)
                     return new Vector128<T> { Value = Arm.Neon.vdupq_n_u32(*(uint*)&value) };
                 if (sizeof(T) == 8)
-                    return new Vector128<T> { Value = Arm.Neon.vdupq_n_u64(*(ulong*)&value) };
+                    return new Vector128<T> { Value = Arm.Neon.vdupq_n_u64(KernelMemory.ReadUnaligned<ulong>(&value)) };
             }
             if (X86.Sse2.IsSse2Supported)
             {
@@ -577,11 +577,11 @@ namespace LuminPack.Burst
                 if (sizeof(T) == 4)
                     return new Vector128<T> { Value = X86.Sse2.set1_epi32(*(int*)&value) };
                 if (sizeof(T) == 8)
-                    return new Vector128<T> { Value = X86.Sse2.set1_epi64x(*(long*)&value) };
+                    return new Vector128<T> { Value = X86.Sse2.set1_epi64x(KernelMemory.ReadUnaligned<long>(&value)) };
             }
             v128 result = default;
             for (int i = 0; i < 16 / sizeof(T); i++)
-                ((T*)&result)[i] = value;
+                KernelMemory.WriteUnaligned((byte*)&result + i * sizeof(T), value);
             return new Vector128<T>
             {
                 Value = result
@@ -689,9 +689,7 @@ namespace LuminPack.Burst
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static Vector128<ulong> Create(ulong a0, ulong a1)
         {
-            v128 result = default;
-            ((ulong*)&result)[0] = a0;
-            ((ulong*)&result)[1] = a1;
+            var result = new v128(a0, a1);
             return new Vector128<ulong>
             {
                 Value = result
@@ -729,7 +727,7 @@ namespace LuminPack.Burst
             where T : unmanaged
         {
             v128 result = default;
-            *(T*)&result = value;
+            KernelMemory.WriteUnaligned(&result, value);
             return new Vector128<T>
             {
                 Value = result
@@ -996,10 +994,8 @@ namespace LuminPack.Burst
             if (X86.Sse2.IsSse2Supported)
                 return X86.Sse2.movemask_epi8(X86.Sse2.cmpeq_epi8(left.Value, right.Value)) == 0xFFFF;
             v128 a = left.Value, b = right.Value;
-            for (int i = 0; i < 2; i++)
-                if (((ulong*)&a)[i] != ((ulong*)&b)[i])
-                    return false;
-            return true;
+            return a.ULong0 == b.ULong0 &&
+                a.ULong1 == b.ULong1;
         }
 
         /// <summary>Compares lanes for equality.</summary>
@@ -1236,7 +1232,7 @@ namespace LuminPack.Burst
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static Vector128<ushort> Narrow(Vector128<uint> low, Vector128<uint> high)
         {
-            if (Arm.Neon.IsNeonSupported && sizeof(void*) == 8)
+            if (Arm.Neon.IsNeonSupported && KernelMemory.Is64Bit)
                 return new Vector128<ushort>
                 {
                     Value = Arm.Neon.vuzp1q_u16(low.Value, high.Value)
@@ -1262,7 +1258,7 @@ namespace LuminPack.Burst
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static Vector128<uint> Narrow(Vector128<ulong> low, Vector128<ulong> high)
         {
-            if (Arm.Neon.IsNeonSupported && sizeof(void*) == 8)
+            if (Arm.Neon.IsNeonSupported && KernelMemory.Is64Bit)
                 return new Vector128<uint>
                 {
                     Value = Arm.Neon.vuzp1q_u32(low.Value, high.Value)
@@ -1450,7 +1446,7 @@ namespace LuminPack.Burst
         internal T ToScalar()
         {
             ulong bits = Value;
-            return *(T*)&bits;
+            return KernelMemory.ReadUnaligned<T>(&bits);
         }
     }
 

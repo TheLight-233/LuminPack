@@ -13,10 +13,10 @@ namespace LuminPack.Burst
             if (size == 1)
                 return *p;
             if (size == 2)
-                return *(ushort*)p;
+                return KernelMemory.ReadUnaligned<ushort>(p);
             if (size == 4)
-                return *(uint*)p;
-            return *(ulong*)p;
+                return KernelMemory.ReadUnaligned<uint>(p);
+            return KernelMemory.ReadUnaligned<ulong>(p);
         }
 
         /// <summary>Writes an integer lane.</summary>
@@ -28,11 +28,11 @@ namespace LuminPack.Burst
             if (size == 1)
                 *p = (byte)value;
             else if (size == 2)
-                *(ushort*)p = (ushort)value;
+                KernelMemory.WriteUnaligned(p, (ushort)value);
             else if (size == 4)
-                *(uint*)p = (uint)value;
+                KernelMemory.WriteUnaligned(p, (uint)value);
             else
-                *(ulong*)p = value;
+                KernelMemory.WriteUnaligned(p, value);
         }
     }
 }
