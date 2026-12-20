@@ -1601,7 +1601,7 @@ namespace LuminPack.Core
             bool ascii = false;
             int special = UseUtf8StringScan && (!unescape || IsBuiltInStrictJson<TOptions>())
                 ? FindUtf8StringSpecial(remaining, out ascii)
-                : remaining.IndexOfAny(NumberCharLookup.Utf8.StringSpecial);
+                : LuminPackJsonStringScan.IndexOfSpecial(remaining);
             if (special >= 0 && remaining[special] == '"')
             {
                 if (!IsBuiltInStrictJson<TOptions>() || !ascii)
@@ -1639,15 +1639,26 @@ namespace LuminPack.Core
                 hasEscape = true;
                 scan += ScanEscapedBlocks<byte>(Buffer.Slice(scan), out probeLength);
             }
-            int literalProbe = unchecked(scan + probeLength);
 #else
             const int probeLength = DenseLiteralProbe;
             bool scanWithSwar = Unsafe.SizeOf<IntPtr>() == 8 && Buffer.Length - scan >= 32;
 #endif
+            int literalProbe = unchecked(scan + probeLength);
             while (scan < Buffer.Length)
             {
 #if !NET8_0_OR_GREATER
-                if (scanWithSwar && scan + 8 <= Buffer.Length)
+                // Do not cross the native boundary for short tokens just
+                // because more JSON happens to follow the closing quote.
+                if (scan == literalProbe && Buffer.Length - scan >= 128)
+                {
+                    int length = LuminPackBurst.JsonLiteralLength(Buffer.Slice(scan));
+                    if (length > 0)
+                    {
+                        scan += length;
+                        continue;
+                    }
+                }
+                if (scanWithSwar && Buffer.Length - scan >= 8)
                 {
                     ulong eight = Unsafe.ReadUnaligned<ulong>(
                         ref Unsafe.Add(ref MemoryMarshal.GetReference(Buffer), (nint)(uint)scan));
@@ -1678,9 +1689,7 @@ namespace LuminPack.Core
                     if (scan >= Buffer.Length)
                         LuminPackExceptionHelper.ThrowFormatException("Unterminated JSON escape sequence");
                     scan++;
-#if NET8_0_OR_GREATER
                     literalProbe = unchecked(scan + probeLength);
-#endif
                 }
                 else
                 {
@@ -1843,7 +1852,7 @@ namespace LuminPack.Core
 
             int special = unescape ? -1 : FindPlainUtf16Quote<TOptions>(charSpan);
             if (special < 0)
-                special = charSpan.IndexOfAny(NumberCharLookup.Utf16.StringSpecial);
+                special = LuminPackJsonStringScan.IndexOfSpecial(charSpan);
             if (special >= 0 && charSpan[special] == '"')
             {
                 AdvanceFromPosition(start, (special + 1) * sizeof(char));
@@ -1880,10 +1889,10 @@ namespace LuminPack.Core
                 hasEscape = true;
                 scan += ScanEscapedBlocks<ushort>(Buffer.Slice(scan), out probeLength);
             }
-            int literalProbe = unchecked(scan + probeLength * sizeof(char));
 #else
             const int probeLength = DenseLiteralProbe;
 #endif
+            int literalProbe = unchecked(scan + probeLength * sizeof(char));
             while (Buffer.Length - scan >= sizeof(char))
             {
                 char c = LuminPackReader.Read<char>(ref Unsafe.Add(ref MemoryMarshal.GetReference(Buffer), (nint)(uint)(scan)));
@@ -1908,9 +1917,7 @@ namespace LuminPack.Core
                     if (Buffer.Length - scan < sizeof(char))
                         LuminPackExceptionHelper.ThrowFormatException("Unterminated JSON escape sequence");
                     scan += 2;
-#if NET8_0_OR_GREATER
                     literalProbe = unchecked(scan + probeLength * sizeof(char));
-#endif
                 }
                 else
                 {
@@ -1925,6 +1932,13 @@ namespace LuminPack.Core
                             break;
                         probeLength = NextLiteralProbe<TOptions>(special / sizeof(char));
                         scan += special;
+                    }
+#else
+                    if (scan == literalProbe && Buffer.Length - scan >= 128)
+                    {
+                        int length = LuminPackBurst.JsonLiteralLength(MemoryMarshal.Cast<byte, char>(Buffer.Slice(scan)));
+                        if (length > 0)
+                            scan += length * sizeof(char);
                     }
 #endif
                 }
@@ -2033,7 +2047,7 @@ namespace LuminPack.Core
                 offset = Vector128<byte>.Count;
             }
 
-            int next = source.Slice(offset).IndexOfAny(NumberCharLookup.Utf8.StringSpecial);
+            int next = LuminPackJsonStringScan.IndexOfSpecial(source.Slice(offset));
             return next < 0 ? -1 : offset + next;
         }
 

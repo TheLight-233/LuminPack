@@ -180,6 +180,13 @@ namespace LuminPack.Burst
                 if (sizeof(T) == 4)
                     return new Vector128<T> { Value = X86.Sse2.cmpeq_epi32(left.Value, right.Value) };
             }
+            if (Arm.Neon.IsNeonSupported)
+            {
+                if (sizeof(T) == 1)
+                    return new Vector128<T> { Value = Arm.Neon.vceqq_u8(left.Value, right.Value) };
+                if (sizeof(T) == 2)
+                    return new Vector128<T> { Value = Arm.Neon.vceqq_u16(left.Value, right.Value) };
+            }
             v128 result = default;
             for (int i = 0; i < 16; i += sizeof(T))
                 LaneBits.Write((byte*)&result + i, sizeof(T), LaneBits.Read((byte*)&left.Value + i, sizeof(T)) == LaneBits.Read((byte*)&right.Value + i, sizeof(T)) ? ulong.MaxValue : 0);
@@ -215,6 +222,13 @@ namespace LuminPack.Burst
                 {
                     var sign = Create(0x80000000u);
                     return new Vector128<T> { Value = X86.Sse2.cmpgt_epi32(X86.Sse2.xor_si128(right.Value, sign.Value), X86.Sse2.xor_si128(left.Value, sign.Value)) }; }
+            }
+            if (Arm.Neon.IsNeonSupported)
+            {
+                if (sizeof(T) == 1)
+                    return new Vector128<T> { Value = Arm.Neon.vcltq_u8(left.Value, right.Value) };
+                if (sizeof(T) == 2)
+                    return new Vector128<T> { Value = Arm.Neon.vcltq_u16(left.Value, right.Value) };
             }
             v128 result = default;
             for (int i = 0; i < 16; i += sizeof(T))

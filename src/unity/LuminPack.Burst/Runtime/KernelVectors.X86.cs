@@ -245,10 +245,26 @@ namespace LuminPack.Burst
             return new Vector128<byte> { Value = result };
         }
     }
-    /// <summary>Maps the ARM64 table lookup used by Core layout conversion.</summary>
+    /// <summary>Maps ARM64 narrowing and table lookup operations used by Core.</summary>
     internal static class AdvSimd
     {
         internal static bool IsSupported => Arm.Neon.IsNeonSupported;
+        /// <summary>Narrows unsigned code units to bytes, saturating values above 255.</summary>
+        /// <param name="value">Eight unsigned UTF-16 units.</param><returns>Eight saturated bytes.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static Vector64<byte> ExtractNarrowingSaturateLower(Vector128<ushort> value)
+        {
+            if (Arm.Neon.IsNeonSupported)
+                return new Vector64<byte> { Value = Arm.Neon.vqmovn_u16(value.Value).ULong0 };
+            ulong packed = 0;
+            for (int i = 0; i < 8; i++)
+            {
+                uint lane = value.GetElement(i);
+                packed |= (ulong)(lane < 256 ? lane : 255) << (8 * i);
+            }
+            return new Vector64<byte> { Value = packed };
+        }
+
         /// <summary>Exposes the exact 64-bit Neon execution requirement.</summary>
         internal static unsafe class Arm64
         {

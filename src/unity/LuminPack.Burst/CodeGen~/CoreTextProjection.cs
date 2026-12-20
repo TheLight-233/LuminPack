@@ -84,6 +84,11 @@ internal static class CoreTextProjection
         AppendMethod(output, Read(coreRoot, "Core/Json/LuminPackJsonReader.Capacity.cs", Portable).DescendantNodes()
             .OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "GetQuotePrefix"));
         output.AppendLine("}");
+        AppendOrigin(output, coreRoot, "Core/Json/LuminPackJsonStringScan.cs");
+        output.AppendLine("internal static unsafe class CoreJsonString\n{");
+        AppendMethod(output, Read(coreRoot, "Core/Json/LuminPackJsonStringScan.cs", Modern).DescendantNodes()
+            .OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "LiteralLength"));
+        output.AppendLine("}");
         AppendCrypto(output, coreRoot);
         AppendLayout(output, coreRoot);
         AppendLatin1Records(output, coreRoot);

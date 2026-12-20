@@ -36,5 +36,43 @@ public static unsafe partial class LuminPackBurst
 
         return count >= -1 && count <= units;
     }
+
+    /// <summary>Scans a pinned UTF-8 window for a quote, backslash or control unit.</summary>
+    /// <param name="source">Read-only input, without the opening quote.</param>
+    /// <returns>The literal prefix length, or minus one to keep the managed path.</returns>
+    internal static int JsonLiteralLength(ReadOnlySpan<byte> source)
+    {
+        if (source.Length < 128)
+            return -1;
+        var registration = Volatile.Read(ref _registration);
+        if (registration is null || registration.Table.JsonLiteralUtf8 == null)
+            return -1;
+        int count;
+        fixed (byte* input = source)
+            count = registration.Table.JsonLiteralUtf8(input, source.Length);
+        if ((uint)count >= (uint)source.Length)
+            return count == source.Length ? count : -1;
+        byte stop = source[count];
+        return stop < 32 || stop == '"' || stop == '\\' ? count : -1;
+    }
+
+    /// <summary>Scans a pinned UTF-16 window for a quote, backslash or control unit.</summary>
+    /// <param name="source">Read-only input, without the opening quote.</param>
+    /// <returns>The literal prefix length, or minus one to keep the managed path.</returns>
+    internal static int JsonLiteralLength(ReadOnlySpan<char> source)
+    {
+        if (source.Length < 64)
+            return -1;
+        var registration = Volatile.Read(ref _registration);
+        if (registration is null || registration.Table.JsonLiteralUtf16 == null)
+            return -1;
+        int count;
+        fixed (char* input = source)
+            count = registration.Table.JsonLiteralUtf16(input, source.Length);
+        if ((uint)count >= (uint)source.Length)
+            return count == source.Length ? count : -1;
+        char stop = source[count];
+        return stop < 32 || stop == '"' || stop == '\\' ? count : -1;
+    }
 }
 #endif

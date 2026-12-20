@@ -15,7 +15,7 @@ namespace LuminPack.Core;
 public static unsafe partial class LuminPackBurst
 {
     /// <summary>The supported native kernel table ABI.</summary>
-    public const uint AbiVersion = 5;
+    public const uint AbiVersion = 6;
 
     /// <summary>A copied table of optional Cdecl kernels; a null field leaves that operation on its existing path.</summary>
     /// <remarks>Pointers receive pinned, complete caller-owned ranges and must never retain them or throw across the ABI.</remarks>
@@ -79,6 +79,11 @@ public static unsafe partial class LuminPackBurst
         /// <summary>Copies and checks Boolean bytes, returning one for canonical, zero for invalid or minus one to decline before writing.</summary>
         public delegate* unmanaged[Cdecl]<byte*, byte*, int, int> CopyBooleans;
 
+        /// <summary>Returns the first quote, backslash or control byte, the byte count if clean, or minus one to decline.</summary>
+        public delegate* unmanaged[Cdecl]<byte*, int, int> JsonLiteralUtf8;
+        /// <summary>Returns the first quote, backslash or control unit, the unit count if clean, or minus one to decline.</summary>
+        public delegate* unmanaged[Cdecl]<char*, int, int> JsonLiteralUtf16;
+
     }
 
     private sealed class Registration
@@ -117,6 +122,11 @@ public static unsafe partial class LuminPackBurst
         }
         if (kernels.Version < 5)
             kernels.CopyBooleans = null;
+        if (kernels.Version < 6)
+        {
+            kernels.JsonLiteralUtf8 = null;
+            kernels.JsonLiteralUtf16 = null;
+        }
         Volatile.Write(ref _registration, new Registration(kernels));
     }
 

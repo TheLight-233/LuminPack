@@ -33,6 +33,9 @@ public unsafe class BurstNativeTests
         Assert.That(BurstBackend.TryRegister(), Is.True);
         try
         {
+            LuminPack.Burst.Tests.JsonLiteralKernelContract.Verify(
+                BurstCompiler.CompileFunctionPointer<BurstBackend.JsonLiteral8Function>(BurstKernels.JsonLiteralUtf8).Invoke,
+                BurstCompiler.CompileFunctionPointer<BurstBackend.JsonLiteral16Function>(BurstKernels.JsonLiteralUtf16).Invoke);
             LuminPack.Burst.Tests.BooleanKernelContract.Verify(
                 BurstCompiler.CompileFunctionPointer<BurstBackend.BooleanFunction>(BurstKernels.CopyBooleans).Invoke, accelerated: true);
             LuminPack.Burst.Tests.PortableLayoutContract.Verify((probe.Invoke() & 6) != 0);

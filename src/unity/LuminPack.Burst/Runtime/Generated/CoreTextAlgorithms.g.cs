@@ -1826,6 +1826,70 @@ internal static unsafe ulong GetQuotePrefix(ulong quotes, int width)
     return quotes;
 }
 }
+// Core source SHA256: Core/Json/LuminPackJsonStringScan.cs C5B5695F1235246121D3BB7277FEF2B0CD3F73C1C94B628D41F368E97EFF259F
+internal static unsafe class CoreJsonString
+{
+internal static unsafe int LiteralLength<T>(ReadOnlySpan<T> input, T quote, T slash, T space)
+    where T : unmanaged
+{
+    ref T first = ref MemoryMarshal.GetReference(input);
+    int i = 0;
+    ;
+    if (Avx2.IsSupported && Vector256.IsHardwareAccelerated)
+    {
+        while (i <= input.Length - Vector256<T>.Count)
+        {
+            var v = Vector256.LoadUnsafe(ref first, (nuint)i);
+            var mask = Vector256.Equals(v, Vector256.Create(quote)) | Vector256.Equals(v, Vector256.Create(slash)) | Vector256.LessThan(v, Vector256.Create(space));
+            uint bits = Vector256.ExtractMostSignificantBits(mask);
+            if (bits != 0)
+                return i + BitOperations.TrailingZeroCount(bits);
+            i += Vector256<T>.Count;
+        }
+    }
+
+    if (AdvSimd.Arm64.IsSupported && Unsafe.SizeOf<T>() == 2 && input.Length >= 64)
+    {
+        // The projected Burst scanner receives the whole window.
+        // Unsigned saturation keeps non-ASCII units above all three ASCII
+        // sentinels, even when their low byte happens to be a quote.
+        ref ushort chars = ref Unsafe.As<T, ushort>(ref first);
+        while (i <= input.Length - 16)
+        {
+            var lo = Vector128.LoadUnsafe(ref chars, (nuint)i);
+            var hi = Vector128.LoadUnsafe(ref chars, (nuint)(i + 8));
+            var v = Vector128.Create(AdvSimd.ExtractNarrowingSaturateLower(lo), AdvSimd.ExtractNarrowingSaturateLower(hi));
+            var mask = Vector128.Equals(v, Vector128.Create((byte)'"')) | Vector128.Equals(v, Vector128.Create((byte)'\\')) | Vector128.LessThan(v, Vector128.Create((byte)32));
+            if (!Vector128.EqualsAll(mask, Vector128<byte>.Zero))
+                return i + BitOperations.TrailingZeroCount(Vector128.ExtractMostSignificantBits(mask));
+            i += 16;
+        }
+    }
+
+    if (Vector128.IsHardwareAccelerated)
+    {
+        while (i <= input.Length - Vector128<T>.Count)
+        {
+            var v = Vector128.LoadUnsafe(ref first, (nuint)i);
+            var mask = Vector128.Equals(v, Vector128.Create(quote)) | Vector128.Equals(v, Vector128.Create(slash)) | Vector128.LessThan(v, Vector128.Create(space));
+            // Avoid reducing a clean NEON comparison mask to individual lane bits.
+            if (!Vector128.EqualsAll(mask, Vector128<T>.Zero))
+                return i + BitOperations.TrailingZeroCount(Vector128.ExtractMostSignificantBits(mask));
+            i += Vector128<T>.Count;
+        }
+    }
+
+    for (; i < input.Length; i++)
+    {
+        ref T lane = ref Unsafe.Add(ref first, i);
+        int value = Unsafe.SizeOf<T>() == 1 ? Unsafe.As<T, byte>(ref lane) : Unsafe.As<T, ushort>(ref lane);
+        if (value < 32 || value == '"' || value == '\\')
+            break;
+    }
+
+    return i;
+}
+}
 // Core source SHA256: Cryptography/ChaCha20.cs CE03D54CD1AE268B9C4952FB6BFB40FA4532AC03C3C6D85A7679257D41525A4B
 internal static unsafe class CoreChaCha20
 {
@@ -2079,7 +2143,7 @@ internal static unsafe uint ReadUnaligned(ref byte b) => Unsafe.ReadUnaligned<ui
 [MethodImpl(MethodImplOptions.AggressiveInlining)]
 internal static unsafe void WriteUnaligned(ref byte b, uint value) => Unsafe.WriteUnaligned(ref b, value);
 }
-// Core source SHA256: Utility/Layout/LuminLayout.cs 1B017836E9EB1417844F17E952C2798836590DB77B9C0F10CE4FBB2905BC6B4C
+// Core source SHA256: Utility/Layout/LuminLayout.cs 0E8FA647D230DF28010FD3F72507A7920C4F833A1BCED6F3167C818673D2A643
 internal unsafe struct CoreLayout
 {
 private int _sourceStride;
@@ -2094,6 +2158,7 @@ private int _reserve;
 private int _inputVectors, _outputVectors;
 /// <summary>Shuffle masks: output vector <c>o</c> takes input vector <c>i</c> through mask <c>o * 2 + i</c>; 0xFF selects zero.</summary>
 private Vector128<byte> _mask0, _mask1, _mask2, _mask3;
+private const int HashBufferSize = 1024;
 /// <summary>Builds Core's shuffle plan over complete native offset descriptors.</summary><param name="source">Source offsets.</param><param name="sourceStride">Input stride.</param><param name="destination">Destination offsets.</param><param name="destinationStride">Output stride.</param><param name="allowVectors">Original vector policy.</param>
 internal void Initialize(ReadOnlySpan<int> source, int sourceStride, ReadOnlySpan<int> destination, int destinationStride, bool allowVectors) {
     _sourceStride = sourceStride;

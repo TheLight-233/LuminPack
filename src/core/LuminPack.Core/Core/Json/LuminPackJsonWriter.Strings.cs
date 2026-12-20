@@ -1381,18 +1381,7 @@ namespace LuminPack.Core
                 }
             }
 #else
-            bool needsEscape = false;
-            for (int i = 0; i < value.Length; i++)
-            {
-                byte b = value[i];
-                if (b < 0x20 || b == '"' || b == '\\')
-                {
-                    needsEscape = true;
-                    break;
-                }
-            }
-
-            if (!needsEscape)
+            if (LuminPackJsonStringScan.IndexOfSpecial(value) < 0)
             {
                 EnsureCapacity(value.Length);
                 ref byte dst = ref Current;
@@ -1672,14 +1661,14 @@ namespace LuminPack.Core
 #if NET8_0_OR_GREATER
             if (value.Length >= 16)
                 return value.IndexOfAny(StringEscapeCharacters);
-#endif
             for (int index = 0; index < value.Length; index++)
                 if (value[index] < 0x20 || value[index] == '"' || value[index] == '\\')
                     return index;
             return -1;
+#else
+            return LuminPackJsonStringScan.IndexOfSpecial(value);
+#endif
         }
-
-
 
         /// <summary>Encodes a non-ASCII scalar inside a previously checked output window.</summary>
         /// <param name="destination">The first available byte.</param>
