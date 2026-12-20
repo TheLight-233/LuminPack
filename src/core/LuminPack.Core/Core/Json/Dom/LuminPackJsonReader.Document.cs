@@ -435,11 +435,17 @@ public ref partial struct LuminPackJsonReader
         return EscapedDocumentStringSizeUtf8(tail, stop, !high, out _);
     }
 
+    // A single escape carries a scalar and biased offset. With the top bit set
+    // the remaining 63 bits hold two adjacent scalars and their starting offset.
+    private const ulong EscapePairFlag = 1UL << 63;
+    private const int EscapeFieldBits = 21;
+    private const int EscapeFieldMask = (1 << EscapeFieldBits) - 1;
+
     /// <summary>Validates UTF-8 escape pairs while locating the closing quote without allocating decoded storage.</summary>
     /// <param name="tail">The source after the opening quote.</param>
     /// <param name="stop">The first backslash offset within the tail.</param>
     /// <param name="validPrefix">Whether the literal prefix before the first escape is already valid UTF-8.</param>
-    /// <param name="hint">The scalar and offset of a single Unicode escape, or zero for a general comparison.</param>
+    /// <param name="hint">The first one or two Unicode scalars and their offset, or zero for a general comparison.</param>
     /// <returns>The negated length including the quotes.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static int EscapedDocumentStringSizeUtf8(ReadOnlySpan<byte> tail, int stop, bool validPrefix, out ulong hint)
@@ -469,7 +475,7 @@ public ref partial struct LuminPackJsonReader
                 ThrowMalformedJson("Unescaped control character in JSON string");
             if (unit == '\\')
             {
-                bool firstEscape = scan == stop;
+                int start = scan;
                 scan++;
                 if (scan == length)
                     ThrowMalformedJson("Unterminated JSON escape sequence");
@@ -489,19 +495,29 @@ public ref partial struct LuminPackJsonReader
                         code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
                         scan += 6;
                     }
-                    // The otherwise unused string payload can hold the scalar and
-                    // its position. Bias the offset so a leading U+0000 is representable.
-                    // A second escape always invalidates this single-scalar shortcut.
-                    pending = firstEscape ? ((ulong)(uint)code << 32) | (uint)(stop + 1) : 0;
+                    // Bias a single offset so a leading U+0000 is representable.
+                    // A pair may be followed by any validated suffix. Keep scanning
+                    // it here, and resume the ordinary comparison after the pair.
+                    if (start == stop)
+                        pending = ((ulong)(uint)code << 32) | (uint)(stop + 1);
+                    else if (pending != 0 && (pending & EscapePairFlag) == 0)
+                    {
+                        int first = (int)(pending >> 32);
+                        pending = stop <= EscapeFieldMask && start - stop == (first < 0x10000 ? 6 : 12)
+                            ? EscapePairFlag | ((ulong)(uint)code << (2 * EscapeFieldBits)) |
+                                ((ulong)(uint)first << EscapeFieldBits) | (uint)stop
+                            : 0;
+                    }
                 }
                 else
                 {
+                    if ((pending & EscapePairFlag) == 0)
+                        pending = 0;
 #if NET8_0_OR_GREATER
                     if (IntPtr.Size == 8 && BitConverter.IsLittleEndian && scan <= length - 6 &&
                         FourSimpleEscapes(ref Unsafe.Add(ref source, scan - 2), out _))
                     {
                         scan += 6;
-                        pending = 0;
                         continue;
                     }
                     if (SingleDocumentByte((byte)escape) == 0)
@@ -510,7 +526,6 @@ public ref partial struct LuminPackJsonReader
                     if (escape is not ('"' or '\\' or '/' or 'b' or 'f' or 'n' or 'r' or 't'))
                         ThrowMalformedJson("Invalid JSON escape sequence");
 #endif
-                    pending = 0;
                 }
                 continue;
             }
@@ -734,14 +749,16 @@ public ref partial struct LuminPackJsonReader
             ? DocumentTextEqualsUtf8(MemoryMarshal.AsBytes(source), MemoryMarshal.AsBytes(query))
             : DocumentTextEqualsUtf16(MemoryMarshal.Cast<T, char>(source), MemoryMarshal.Cast<T, char>(query));
 
-    /// <summary>Compares a token with exactly one Unicode escape, retaining both literal ranges.</summary>
+    /// <summary>Compares a validated token using its cached Unicode scalars.</summary>
     /// <param name="source">The validated UTF-8 body without its quotes.</param>
     /// <param name="query">The decoded UTF-8 text to match.</param>
     /// <param name="hint">The nonzero scalar and position payload from the string scanner.</param>
-    /// <returns>Whether the literal ranges and the decoded scalar all match.</returns>
+    /// <returns>Whether the literal ranges and all decoded scalars match.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static bool MatchCachedEscape(ReadOnlySpan<byte> source, ReadOnlySpan<byte> query, ulong hint)
     {
+        if ((hint & EscapePairFlag) != 0)
+            return MatchEscapePair(source, query, hint);
         int prefix = (int)(uint)hint - 1;
         int code = (int)(hint >> 32);
         int skip = code >= 0x10000 ? 12 : 6;
@@ -758,6 +775,38 @@ public ref partial struct LuminPackJsonReader
             return false;
         return pos + suffix == query.Length &&
             (suffix == 0 || source.Slice(prefix + skip).SequenceEqual(query.Slice(pos)));
+    }
+
+    /// <summary>Matches two adjacent Unicode escapes and resumes decoding at the suffix.</summary>
+    /// <param name="source">The validated UTF-8 body without its quotes.</param>
+    /// <param name="query">The decoded UTF-8 text to match.</param>
+    /// <param name="hint">The offset and two validated Unicode scalars.</param>
+    /// <returns>Whether the prefix, both scalars and the remaining text match.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool MatchEscapePair(ReadOnlySpan<byte> source, ReadOnlySpan<byte> query, ulong hint)
+    {
+        int prefix = (int)(hint & EscapeFieldMask);
+        int first = (int)((hint >> EscapeFieldBits) & EscapeFieldMask);
+        int second = (int)((hint >> (2 * EscapeFieldBits)) & EscapeFieldMask);
+        if (query.Length - prefix < 2 || (prefix > 0 && !source.Slice(0, prefix).SequenceEqual(query.Slice(0, prefix))))
+            return false;
+        int pos = prefix;
+        if (first < 0x80)
+        {
+            if (query[pos++] != first)
+                return false;
+        }
+        else if (!MatchDocumentScalar(query, ref pos, first))
+            return false;
+        if (second < 0x80)
+        {
+            if (pos >= query.Length || query[pos++] != second)
+                return false;
+        }
+        else if (!MatchDocumentScalar(query, ref pos, second))
+            return false;
+        int offset = prefix + (first < 0x10000 ? 6 : 12) + (second < 0x10000 ? 6 : 12);
+        return offset == source.Length ? pos == query.Length : DocumentTextEqualsUtf8(source.Slice(offset), query.Slice(pos));
     }
 
 #if NET8_0_OR_GREATER

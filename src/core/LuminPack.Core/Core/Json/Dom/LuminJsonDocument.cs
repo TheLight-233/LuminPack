@@ -28,7 +28,7 @@ public sealed partial class LuminJsonDocument : IDisposable
     // A scalar or property name occupies one sixteen-byte row: a packed offset,
     // a three-bit kind plus length header and an eight-byte payload. Numbers
     // store their decoded value. UTF-8 strings may retain a short plain body
-    // or one escaped Unicode scalar and its offset. The original source
+    // or up to two escaped Unicode scalars and their offset. The original source
     // window remains available for raw text and emission.
     // A container adds one continuation row with the exclusive subtree end and
     // immediate child count. Offsets and lengths use the original encoding units.

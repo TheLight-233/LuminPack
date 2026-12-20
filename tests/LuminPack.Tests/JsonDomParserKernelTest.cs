@@ -234,14 +234,19 @@ public sealed class JsonDomParserKernelTest
             Assert.Throws<FormatException>(() => LuminJsonDocument.ParseBorrowed(quoted.AsMemory(0, i)));
     }
 
-    /// <summary>Checks the literal ranges on both sides of a Unicode escape after detaching the object.</summary>
+    /// <summary>Checks complete escaped prefixes, suffixes and isolated scalars after detaching the object.</summary>
     [Fact]
-    public void SingleUnicodeEscapeMatchesTheEntireBody()
+    public void UnicodeEscapesMatchTheEntireBody()
     {
         foreach (var (raw, decoded) in new[]
         {
             ("\\u0000", "\0"), ("\\u0041", "A"), ("\\u00e9", "\u00e9"),
-            ("\\u4E2d", "\u4e2d"), ("\\ud800\\udc00", "\ud800\udc00"), ("\\uDBFF\\uDFFF", "\udbff\udfff")
+            ("\\u4E2d", "\u4e2d"), ("\\ud800\\udc00", "\ud800\udc00"), ("\\uDBFF\\uDFFF", "\udbff\udfff"),
+            ("\\u0000\\u0000", "\0\0"), ("\\u1234\\u00e9", "\u1234\u00e9"), ("\\u0041\\u0042\\u0043", "ABC"),
+            ("\\u0041\\ud83d\\ude42\\n\\t\\b\\f", "A\U0001f642\n\t\b\f"),
+            ("\\uDBFF\\uDFFF\\u0000\\r", "\U0010ffff\0\r"),
+            ("\\ud800\\udc00\\udbff\\udfff", "\U00010000\U0010ffff"),
+            ("\\u0041x\\u0042", "AxB"), ("\\u0041\\t\\u0042", "A\tB")
         })
         {
             foreach (string prefix in new[] { "", "begin", "\u4e2d", new string('a', 40) })
@@ -260,6 +265,8 @@ public sealed class JsonDomParserKernelTest
                     Assert.True(value.ValueEquals(name));
                     Assert.Equal(name, value.GetString());
                     Assert.Equal(json, root.GetRawText());
+                    for (int size = 0; size < query.Length; size++)
+                        Assert.False(value.ValueEquals(query.AsSpan(0, size)));
                     foreach (string mismatch in new[] { prefix + "x" + suffix, name + "!", "!" + name, spelling })
                     {
                         byte[] alternative = Encoding.UTF8.GetBytes(mismatch);
@@ -276,6 +283,23 @@ public sealed class JsonDomParserKernelTest
                 }
             }
         }
+    }
+
+    /// <summary>Checks both sides of the packed offset limit and validates everything after an escape pair.</summary>
+    [Fact]
+    public void AdjacentUnicodeEscapesRespectOffsetAndSuffixBounds()
+    {
+        foreach (int length in new[] { (1 << 21) - 1, 1 << 21 })
+        {
+            string prefix = new string('p', length);
+            using var doc = Parse("\"" + prefix + "\\u0000\\u0042\\t\"", true);
+            byte[] query = Encoding.UTF8.GetBytes(prefix + "\0B\t");
+            Assert.True(doc.RootElement.ValueEquals(query));
+            query[^1] = (byte)'!';
+            Assert.False(doc.RootElement.ValueEquals(query));
+        }
+        foreach (string suffix in new[] { "\\q", "\\u00g0", "\\uD800", "\\uDC00", "\u0001" })
+            Assert.Throws<FormatException>(() => Parse("\"\\u0041\\u0042" + suffix + "\"", true));
     }
 
     /// <summary>Checks simple escape groups, interrupted runs and the invalidation of a single-escape hint.</summary>
