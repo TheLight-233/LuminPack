@@ -304,7 +304,12 @@ public readonly partial struct LuminJsonElement
             return (int)magnitude;
         if (kind == (uint)RowKind.IntegerNegative && magnitude <= 2147483648UL)
             return unchecked(-(int)magnitude);
-        return Number<int>(doc, Index);
+        // Every valid Int32 already fitted one of the two integer cases above.
+        // Other numbers are either floating tokens or outside the Int32 range.
+        if (row.IsNumber)
+            LuminPackExceptionHelper.ThrowFormatException("Invalid JSON integer");
+        LuminPackExceptionHelper.ThrowInvalidOperationException("Expected a JSON number.");
+        return default;
     }
 
     /// <summary>Reads an exact unsigned 32-bit integer.</summary>
@@ -337,7 +342,8 @@ public readonly partial struct LuminJsonElement
             return row.Number;
         if (kind == (uint)RowKind.IntegerNegative)
             return -(double)row.Number;
-        return Number<double>(doc, Index);
+        LuminPackExceptionHelper.ThrowInvalidOperationException("Expected a JSON number.");
+        return default;
     }
 
     /// <summary>Reads the original decimal token without passing through double precision.</summary>

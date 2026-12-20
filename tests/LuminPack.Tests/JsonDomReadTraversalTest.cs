@@ -49,6 +49,10 @@ public sealed class JsonDomReadTraversalTest
         }
         Assert.Throws<InvalidOperationException>(() => default(LuminJsonElement).EnumerateArray());
 
+        var uninitialized = default(LuminJsonElement.ArrayEnumerator);
+        Assert.False(uninitialized.MoveNext());
+        Assert.Throws<InvalidOperationException>(() => uninitialized.Current);
+
         var empty = root[2].EnumerateArray();
         Assert.False(empty.MoveNext());
         Assert.Throws<InvalidOperationException>(() => empty.Current);
@@ -103,6 +107,7 @@ public sealed class JsonDomReadTraversalTest
                 else
                 {
                     Assert.False(item.TryGetInt32(out _));
+                    Assert.Throws<FormatException>(() => item.GetInt32());
                 }
             }
             else
