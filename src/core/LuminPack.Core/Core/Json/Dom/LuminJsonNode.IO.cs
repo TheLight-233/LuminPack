@@ -99,6 +99,7 @@ public abstract partial class LuminJsonNode
     {
         private Frame _first;
     }
+#endif
 
     /// <summary>Combines unchanged ranges around a single scalar edit in one source document.</summary>
     /// <typeparam name="TOptions">The active document profile.</typeparam>
@@ -149,7 +150,6 @@ public abstract partial class LuminJsonNode
         }
         return false;
     }
-#endif
 
     /// <summary>Walks only edited containers, with bounded call stack even for deeply nested changes.</summary>
     /// <typeparam name="TOptions">The document profile.</typeparam>
@@ -171,6 +171,16 @@ public abstract partial class LuminJsonNode
         var frame = new Frame(root);
         try
         {
+#if NETSTANDARD2_1
+            // A nested edit already needs a traversal lease on portable targets.
+            // Capture its path before the first output callback can change a child.
+            if (!root.Expanded && root.SlotCount == 1 && root.SlotAt(0).Node is LuminJsonContainer { Changed: true })
+            {
+                stack = rental = ArrayPool<Frame>.Shared.Rent(4);
+                if (TryWriteSinglePatch<TOptions>(ref writer, root, stack.Slice(0, 4)))
+                    return;
+            }
+#endif
             frame.Begin<TOptions>(ref writer);
             while (true)
             {
