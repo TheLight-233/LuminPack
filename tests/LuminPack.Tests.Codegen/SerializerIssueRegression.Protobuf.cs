@@ -59,6 +59,21 @@ internal static partial class SerializerIssueRegression
                 [LuminPackOrder(2)] public Detail? Optional;
             }
 
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class ScalarRun
+            {
+                [LuminPackOrder(1)] public int Id { get; set; }
+                [LuminPackOrder(2)] public bool? Flag;
+                [LuminPackOrder(3)] public uint Mask;
+                [LuminPackOrder(15)] public Mode Mode;
+                [LuminPackOrder(16, ProtobufEncoding = LuminPackProtobufEncoding.Fixed)] public uint Code;
+                [LuminPackOrder(2047, ProtobufEncoding = LuminPackProtobufEncoding.ZigZag)] public int Delta;
+                [LuminPackOrder(2048)] public double X;
+                [LuminPackOrder(262144)] public float Y { get; set; }
+                [LuminPackOrder(33554432, ProtobufEncoding = LuminPackProtobufEncoding.ZigZag)] public long Z;
+                [LuminPackOrder(536870911)] public ulong Last;
+            }
+
             public enum Mode { Zero, Active }
             [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
             public struct Scalars
@@ -196,6 +211,7 @@ internal static partial class SerializerIssueRegression
                 public static void Check()
                 {
                     CheckVarints();
+                    CheckScalarRuns();
                     CheckPacked();
                     CheckIntegerRuns();
                     CheckFixedRuns();
@@ -283,6 +299,62 @@ internal static partial class SerializerIssueRegression
                         try { LuminPackSerializer.Deserialize<Limited>(Convert.FromHexString(hex)); }
                         catch (InvalidDataException) { continue; }
                         throw new Exception("accepted invalid payload " + hex);
+                    }
+                }
+
+                private static void CheckScalarRuns()
+                {
+                    Same(LuminPackSerializer.Serialize(new ScalarRun()), Array.Empty<byte>());
+                    foreach (int id in new[] { 1, 127, 128, 16383, 16384, 2097151, 2097152, int.MaxValue, int.MinValue })
+                    {
+                        var message = new ScalarRun
+                        {
+                            Id = id, Flag = false, Mask = uint.MaxValue, Mode = (Mode)(-1), Code = 0x12345678,
+                            Delta = int.MinValue, X = BitConverter.Int64BitsToDouble(0x7ff8000000000002),
+                            Y = -0f, Z = long.MinValue, Last = ulong.MaxValue
+                        };
+                        // Independent keys of all five widths, including an explicitly present false and a negative enum.
+                        var bytes = new List<byte> { 8 };
+                        AppendInteger(bytes, unchecked((ulong)id));
+                        bytes.AddRange(new byte[] { 16, 0, 24 });
+                        AppendInteger(bytes, uint.MaxValue);
+                        bytes.Add(120);
+                        AppendInteger(bytes, ulong.MaxValue);
+                        bytes.AddRange(Convert.FromHexString("850178563412F87F"));
+                        AppendInteger(bytes, uint.MaxValue);
+                        bytes.AddRange(Convert.FromHexString("818001020000000000F87F85808001000000808080808001"));
+                        AppendInteger(bytes, ulong.MaxValue);
+                        bytes.AddRange(Convert.FromHexString("F8FFFFFF0F"));
+                        AppendInteger(bytes, ulong.MaxValue);
+                        byte[] expected = bytes.ToArray();
+                        Same(LuminPackSerializer.Serialize(message), expected);
+                        Same(LuminPackSerializer.Serialize(LuminPackSerializer.Deserialize<ScalarRun>(expected)), expected);
+
+                        const int start = 3;
+                        byte[] storage = new byte[128];
+                        foreach (int length in new[] { expected.Length - 1, expected.Length, 92, 120 })
+                        {
+                            storage.AsSpan().Fill(0x55);
+                            Span<byte> window = storage.AsSpan(0, start + length);
+                            var writer = new LuminPack.Core.LuminPackWriter(ref window) { Position = start };
+                            try
+                            {
+                                LuminPackSerializer.Serialize(ref writer, in message);
+                                if (writer.Position != start + expected.Length || length < expected.Length)
+                                    throw new Exception("scalar run cursor");
+                                Same(window.Slice(start, expected.Length), expected);
+                            }
+                            catch (Exception e) when (length < expected.Length && e.GetType().Name == "LuminPackException") { }
+                            if (storage.AsSpan(0, start).ContainsAnyExcept((byte)0x55) ||
+                                storage.AsSpan(start + Math.Min(length, expected.Length)).ContainsAnyExcept((byte)0x55))
+                                throw new Exception("scalar run wrote beyond the record");
+                        }
+                        if (Allocated(() =>
+                        {
+                            Span<byte> window = storage;
+                            var writer = new LuminPack.Core.LuminPackWriter(ref window);
+                            LuminPackSerializer.Serialize(ref writer, in message);
+                        }) != 0) throw new Exception("scalar run allocated");
                     }
                 }
 
@@ -1120,6 +1192,32 @@ internal static partial class SerializerIssueRegression
                 throw new InvalidOperationException("Protobuf edits did not invalidate the generated schema.");
             retained = updated;
         }
+        const string run = """
+            using LuminPack.Attribute;
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class Sequence
+            {
+                [LuminPackOrder(1)] public int A;
+                [LuminPackOrder(2)] public uint B { get; set; }
+                [LuminPackOrder(3)] public string Text;
+                [LuminPackOrder(4)] public float X;
+                [LuminPackOrder(5)] public double Y;
+            }
+            public static class Api
+            {
+                public static byte[] Encode(Sequence input) => LuminPack.LuminPackSerializer.Serialize(input);
+            }
+            """;
+        var two = Driver().RunGenerators(Create(run));
+        static int Occurrences(GeneratorDriver driver, string code) =>
+            Files(driver).Sum(file => file.Split(code, StringSplitOptions.None).Length - 1);
+        if (Occurrences(two, "writer.RecordRoom()") != 2 || Occurrences(two, "writer.CommitRecords(ref cursor)") != 2 ||
+            Occurrences(two, ".StoreProtobufField(ref cursor") != 2)
+            throw new InvalidOperationException("Adjacent numeric fields did not share one checked window per run.");
+        var single = Create(run.Replace("public int A;", "public volatile int A;"));
+        var split = two.RunGenerators(single);
+        if (Occurrences(split, "writer.RecordRoom()") != 1 || !Files(split).SequenceEqual(Files(Driver().RunGenerators(single))))
+            throw new InvalidOperationException("A volatile member did not stop the Protobuf scalar run.");
         const string graph = declaration + """
             [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
             public sealed class Envelope { [LuminPackOrder(1)] public Packet[] Items; }

@@ -125,6 +125,49 @@ internal static partial class BinaryEmitter
             body.Add("ref var local = ref " + w.A("LuminPackMarshal") + ".As<" + model.GlobalName + ", " + model.Mirror + ">(ref value!);");
         for (int i = 0; i < model.Members.Length; i++)
         {
+            int end = i;
+            int bound = 0;
+            while (model.Net8 && end < model.Members.Length && model.Protobuf[end].CanReserve)
+            {
+                int width = ProtoScalarBound(model.Protobuf[end]);
+                if (width == 0)
+                    break;
+                bound = checked(bound + width);
+                end++;
+            }
+            if (end - i < 2)
+            {
+                WriteField(i, false);
+                continue;
+            }
+            // Only scalar loads and stores occur between the proof and the cursor publication.
+            // A short window follows the ordinary exact-width path, including growth and errors.
+            body.Add("if (global::System.BitConverter.IsLittleEndian && writer.RecordRoom() >= " + VersionNumber(bound) +
+                " && writer.Position >= 0)");
+            body.Add("{");
+            body.Add("ref byte cursor = ref writer.Cursor;");
+            for (int j = i; j < end; j++)
+                WriteField(j, true);
+            body.Add("writer.CommitRecords(ref cursor);");
+            body.Add("}");
+            string slow = "WriteScalarRun" + VersionNumber(i);
+            body.Add("else");
+            body.Add("\t" + slow + "(ref writer, value!);");
+            body.Add(w.MethodImpl("NoInlining"));
+            body.Add("static void " + slow + "(scoped ref LuminPackWriter writer, " + model.GlobalName + " value)");
+            body.Add("{");
+            if (Array.FindIndex(model.Members, i, end - i, member => member.Mirrored) >= 0)
+                body.Add("ref var local = ref " + w.A("LuminPackMarshal") + ".As<" + model.GlobalName + ", " + model.Mirror + ">(ref value!);");
+            for (int j = i; j < end; j++)
+                WriteField(j, false);
+            body.Add("}");
+            i = end - 1;
+        }
+        body.AddRange(model.WriteAfter);
+        return body;
+
+        void WriteField(int i, bool reserved)
+        {
             RenderMember member = model.Members[i];
             ProtobufField field = model.Protobuf[i];
             string item = "field" + VersionNumber(i);
@@ -132,7 +175,7 @@ internal static partial class BinaryEmitter
             if (field.Cardinality is ProtobufCardinality.Array or ProtobufCardinality.List or ProtobufCardinality.Map)
             {
                 WriteProtoCollection(body, w, model, field, item);
-                continue;
+                return;
             }
             string condition = field.Cardinality switch
             {
@@ -152,12 +195,92 @@ internal static partial class BinaryEmitter
             if (condition != null)
                 body.Add("if (" + condition + ")");
             body.Add("{");
-            WriteProtoValue(body, field.Kind, field.Type, field.Cardinality == ProtobufCardinality.Nullable ? item + ".Value" : item, field.Number);
+            string data = field.Cardinality == ProtobufCardinality.Nullable ? item + ".Value" : item;
+            if (reserved)
+                StoreProtoScalar(body, w, field, data);
+            else
+                WriteProtoValue(body, field.Kind, field.Type, data, field.Number);
             body.Add("}");
         }
-        body.AddRange(model.WriteAfter);
-        return body;
     }
+
+    /// <summary>Encodes the leading bytes of a multi-byte key at generation time.</summary>
+    /// <param name="field">The numbered field contract.</param>
+    /// <param name="prefix">The leading continuation bytes as a little-endian word.</param>
+    /// <param name="last">The final key byte to combine with the scalar.</param>
+    /// <returns>The number of key bytes preceding the final byte.</returns>
+    private static int ProtoTagPrefix(ProtobufField field, out uint prefix, out uint last)
+    {
+        last = (field.Number << 3) | ProtoWire(field.Kind);
+        prefix = 0;
+        int count = 0;
+        while (last >= 128)
+        {
+            prefix |= (128u | (last & 127u)) << (8 * count++);
+            last >>= 7;
+        }
+        return count;
+    }
+
+    /// <summary>Bounds the complete scalar record, including every byte of its key.</summary>
+    /// <param name="field">A scalar field eligible for a shared reservation.</param>
+    /// <returns>The maximum key and value width in bytes, or zero for an unsupported encoding.</returns>
+    private static int ProtoScalarBound(ProtobufField field)
+    {
+        int width = field.Kind switch
+        {
+            ProtobufKind.Bool => 1,
+            ProtobufKind.Fixed32 or ProtobufKind.Float => 4,
+            ProtobufKind.Fixed64 or ProtobufKind.Double => 8,
+            ProtobufKind.UInt32 or ProtobufKind.SInt32 => 5,
+            // Negative int32 and enum values are sign-extended to ten bytes.
+            ProtobufKind.Int32 or ProtobufKind.Int64 or ProtobufKind.UInt64 or ProtobufKind.SInt64 or ProtobufKind.Enum => 10,
+            _ => 0,
+        };
+        return width == 0 ? 0 : ProtoTagPrefix(field, out _, out _) + 1 + width;
+    }
+
+    /// <summary>Writes one present scalar inside a reserved little-endian run.</summary>
+    /// <param name="body">The receiving statements.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="field">The checked scalar contract.</param>
+    /// <param name="value">The captured value expression.</param>
+    private static void StoreProtoScalar(List<string> body, CodeWriter w, ProtobufField field, string value)
+    {
+        int count = ProtoTagPrefix(field, out uint prefix, out uint last);
+        string owner = w.A("LuminPackWriter");
+        string write = "cursor = ref " + owner + ".WriteReserved(ref cursor, ";
+        if (count == 4)
+            body.Add(write + prefix.ToString(CultureInfo.InvariantCulture) + "u);");
+        else
+        {
+            if (count >= 2)
+                body.Add(write + "(ushort)" + VersionNumber((int)(prefix & 65535)) + ");");
+            if ((count & 1) != 0)
+                body.Add(write + "(byte)" + VersionNumber((int)(prefix >> (8 * (count - 1)))) + ");");
+        }
+        string tag = VersionNumber((int)last);
+        if (ProtoWire(field.Kind) is 1 or 5)
+        {
+            body.Add(write + "(byte)" + tag + ");");
+            body.Add(write + value + ");");
+        }
+        else
+            body.Add("cursor = ref " + owner + ".StoreProtobufField(ref cursor, " + tag + ", " +
+                ProtoVarintBits(field.Kind, value) + ");");
+    }
+
+    /// <summary>Applies the same scalar conversion in reserved runs and individually checked writes.</summary>
+    /// <param name="kind">The integer or Boolean encoding.</param>
+    /// <param name="value">The captured member expression.</param>
+    /// <returns>An expression for the unsigned wire bits.</returns>
+    private static string ProtoVarintBits(ProtobufKind kind, string value) => kind switch
+    {
+        ProtobufKind.Bool => value + " ? 1u : 0u",
+        ProtobufKind.SInt32 => "unchecked((uint)((" + value + " << 1) ^ (" + value + " >> 31)))",
+        ProtobufKind.SInt64 => "unchecked((ulong)((" + value + " << 1) ^ (" + value + " >> 63)))",
+        _ => "unchecked((ulong)" + value + ")",
+    };
 
     /// <summary>Uses checked collection storage when elements cannot call user code during iteration.</summary>
     /// <param name="body">The receiving statements.</param>
@@ -333,10 +456,7 @@ internal static partial class BinaryEmitter
             ProtobufKind.Double => "Fixed64(" + tag + "unchecked((ulong)global::System.BitConverter.DoubleToInt64Bits(" + value + ")))",
             ProtobufKind.Fixed32 => "Fixed32(" + tag + "unchecked((uint)" + value + "))",
             ProtobufKind.Fixed64 => "Fixed64(" + tag + "unchecked((ulong)" + value + "))",
-            ProtobufKind.Bool => varint + value + " ? 1u : 0u)",
-            ProtobufKind.SInt32 => varint + "unchecked((uint)((" + value + " << 1) ^ (" + value + " >> 31))))",
-            ProtobufKind.SInt64 => varint + "unchecked((ulong)((" + value + " << 1) ^ (" + value + " >> 63))))",
-            _ => varint + "unchecked((ulong)" + value + "))",
+            _ => varint + ProtoVarintBits(kind, value) + ")",
         };
         body.Add("writer.WriteProtobuf" + operation + ";");
     }

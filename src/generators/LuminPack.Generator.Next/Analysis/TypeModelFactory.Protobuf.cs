@@ -148,9 +148,30 @@ internal static partial class TypeModelFactory
                     kind == ProtobufKind.Struct && !item.IsUnmanagedType &&
                     cardinality is ProtobufCardinality.Singular or ProtobufCardinality.Nullable,
                     packable && packed != false && kind is ProtobufKind.Int32 or ProtobufKind.UInt32 or ProtobufKind.SInt32 &&
-                    (_typedPackedWriter ??= TypedPackedWriterAvailable())));
+                    (_typedPackedWriter ??= TypedPackedWriterAvailable()),
+                    (cardinality is ProtobufCardinality.Singular or ProtobufCardinality.Nullable) &&
+                    member is not IFieldSymbol { IsVolatile: true } &&
+                    kind is not (ProtobufKind.Invalid or ProtobufKind.String or ProtobufKind.Bytes or ProtobufKind.Message or ProtobufKind.Struct) &&
+                    (_reservedProtobufWriter ??= ReservedProtobufWriterAvailable())));
             }
             return fields.OrderBy(field => field.Number).ToArray();
+        }
+
+        private bool? _reservedProtobufWriter;
+
+        /// <summary>Checks the reserved varint helper before emitting calls into an optional Core surface.</summary>
+        /// <returns>Whether the writer accepts a cursor, one-byte tag and unsigned integer bits.</returns>
+        private bool ReservedProtobufWriterAvailable()
+        {
+            var writer = _compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackWriter");
+            return writer is { DeclaredAccessibility: Accessibility.Public } &&
+                writer.GetMembers("StoreProtobufField").OfType<IMethodSymbol>().Any(method =>
+                    method.IsStatic && method.Arity == 0 && method.DeclaredAccessibility == Accessibility.Public &&
+                    method.ReturnsByRef && !method.ReturnsByRefReadonly && method.ReturnType.SpecialType == SpecialType.System_Byte &&
+                    method.Parameters.Length == 3 && method.Parameters[0].RefKind == RefKind.Ref &&
+                    method.Parameters[0].Type.SpecialType == SpecialType.System_Byte && method.Parameters[1].RefKind == RefKind.None &&
+                    method.Parameters[1].Type.SpecialType == SpecialType.System_Byte && method.Parameters[2].RefKind == RefKind.None &&
+                    method.Parameters[2].Type.SpecialType == SpecialType.System_UInt64);
         }
 
         private bool? _typedPackedWriter;

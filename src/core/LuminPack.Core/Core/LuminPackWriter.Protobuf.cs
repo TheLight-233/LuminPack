@@ -62,6 +62,51 @@ public ref partial struct LuminPackWriter
         WriteProtobufMultibyte(value, tag);
     }
 
+    /// <summary>Stores the final tag byte and its varint in already reserved room.</summary>
+    /// <param name="cursor">Space for the key and the declared integer type's largest encoding.</param>
+    /// <param name="tag">The last byte of the generated field key.</param>
+    /// <param name="value">The integer bits, sign-extended for negative int32 values.</param>
+    /// <returns>The next position in the checked record window.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ref byte StoreProtobufField(ref byte cursor, byte tag, ulong value)
+    {
+        if (BitConverter.IsLittleEndian && value < 128)
+            return ref WriteReserved(ref cursor, (ushort)(tag | (uint)value << 8));
+        if (BitConverter.IsLittleEndian && value < 16384)
+        {
+            cursor = tag;
+            ushort two = (ushort)((value & 127) | 128 | ((value << 1) & 0x7f00));
+            return ref WriteReserved(ref Unsafe.Add(ref cursor, 1), two);
+        }
+        if (BitConverter.IsLittleEndian && value < 1u << 21)
+            return ref WriteReserved(ref cursor, ProtobufShortWord(tag, (uint)value));
+        cursor = tag;
+        return ref StoreWideProtobufValue(ref Unsafe.Add(ref cursor, 1), value);
+    }
+
+    /// <summary>Stores the longer varints of a reserved scalar run.</summary>
+    /// <param name="cursor">Space for every remaining group at the current position.</param>
+    /// <param name="value">An unsigned integer or sign-extended int32.</param>
+    /// <returns>The position following the varint.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static ref byte StoreWideProtobufValue(ref byte cursor, ulong value)
+    {
+        if (BitConverter.IsLittleEndian && (value is >= (1UL << 28) and < (1UL << 35) ||
+            value >= unchecked((ulong)int.MinValue)))
+            return ref WriteProtobufWideInteger(ref cursor, unchecked((uint)value), unchecked((byte)(value >> 28)));
+        return ref StoreProtobufVarint(ref cursor, value);
+    }
+
+    /// <summary>Combines a one-byte tag and a three-byte integer in a little-endian word.</summary>
+    /// <param name="tag">The generated wire key.</param>
+    /// <param name="bits">An integer with three seven-bit groups.</param>
+    /// <returns>The combined word.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static uint ProtobufShortWord(byte tag, uint bits) =>
+        tag | 0x00808000u | ((bits << 8) & 0x7f00u) |
+        ((bits << 9) & 0x7f0000u) | ((bits << 10) & 0xff000000u);
+
     /// <summary>Reserves the exact width even for a fixed-size destination.</summary>
     /// <param name="value">An integer that needs at least three bytes.</param>
     /// <param name="tag">A one-byte field key or zero for a bare value.</param>
@@ -70,12 +115,8 @@ public ref partial struct LuminPackWriter
     {
         if (BitConverter.IsLittleEndian && tag != 0 && value < 1u << 21)
         {
-            // A short key and three varint bytes fill one native word.
-            uint bits = (uint)value;
-            uint record = tag | 0x00808000u | ((bits << 8) & 0x7f00u) |
-                ((bits << 9) & 0x7f0000u) | ((bits << 10) & 0xff000000u);
             EnsureAdditionalCapacity(sizeof(uint));
-            Write(record);
+            Write(ProtobufShortWord(tag, (uint)value));
             return;
         }
         int groups = ProtobufWidth(value);
@@ -130,8 +171,9 @@ public ref partial struct LuminPackWriter
     /// <summary>Fills a reserved base-128 prefix.</summary>
     /// <param name="destination">Storage for every seven-bit group.</param>
     /// <param name="value">The unsigned integer bits.</param>
+    /// <returns>The position after the last encoded byte.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void StoreProtobufVarint(ref byte destination, ulong value)
+    private static ref byte StoreProtobufVarint(ref byte destination, ulong value)
     {
         int index = 0;
         while (value >= 128)
@@ -140,6 +182,7 @@ public ref partial struct LuminPackWriter
             value >>= 7;
         }
         Unsafe.Add(ref destination, index) = (byte)value;
+        return ref Unsafe.Add(ref destination, index + 1);
     }
 
     /// <summary>Writes a one-byte field key and little-endian fixed32 bits with one reservation.</summary>

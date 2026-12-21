@@ -29,6 +29,8 @@ internal sealed class ProtobufField : IEquatable<ProtobufField>
     internal readonly bool SeedStruct;
     /// <summary>Whether the selected writer has the typed packed integer helper.</summary>
     internal readonly bool TypedPacked;
+    /// <summary>Whether this runtime supports writing a scalar into a reserved field run.</summary>
+    internal readonly bool CanReserve;
     internal readonly string? KeyType;
     internal readonly ProtobufKind KeyKind;
 
@@ -43,8 +45,9 @@ internal sealed class ProtobufField : IEquatable<ProtobufField>
     /// <param name="canMatch">Whether a checked read can compare this field without application code.</param>
     /// <param name="seedStruct">Whether the value type contains references eligible for reuse.</param>
     /// <param name="typedPacked">Whether to preserve the integer type for bulk varint writes.</param>
+    /// <param name="canReserve">Whether the generated writer may use a checked scalar run.</param>
     internal ProtobufField(uint number, ProtobufCardinality cardinality, string type, ProtobufKind kind, bool packed,
-        string? keyType, ProtobufKind keyKind, bool canMatch, bool seedStruct, bool typedPacked)
+        string? keyType, ProtobufKind keyKind, bool canMatch, bool seedStruct, bool typedPacked, bool canReserve)
     {
         Number = number;
         Cardinality = cardinality;
@@ -56,12 +59,13 @@ internal sealed class ProtobufField : IEquatable<ProtobufField>
         CanMatch = canMatch;
         SeedStruct = canMatch && seedStruct;
         TypedPacked = typedPacked;
+        CanReserve = canReserve;
     }
 
     /// <inheritdoc/>
     public bool Equals(ProtobufField? other) => other != null && Number == other.Number && Cardinality == other.Cardinality &&
         Type == other.Type && Kind == other.Kind && Packed == other.Packed && KeyType == other.KeyType && KeyKind == other.KeyKind &&
-        CanMatch == other.CanMatch && SeedStruct == other.SeedStruct && TypedPacked == other.TypedPacked;
+        CanMatch == other.CanMatch && SeedStruct == other.SeedStruct && TypedPacked == other.TypedPacked && CanReserve == other.CanReserve;
 
     /// <inheritdoc/>
     public override bool Equals(object? obj) => Equals(obj as ProtobufField);
