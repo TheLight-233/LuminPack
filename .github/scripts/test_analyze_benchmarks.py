@@ -38,6 +38,27 @@ class BenchmarkAnalysisTests(unittest.TestCase):
         self.assertIn("| ParseLookup | SystemTextJsonParseLookup | 2.0000 |", report)
         self.assertNotIn("| Lookup | SystemTextJsonParseLookup |", report)
 
+    def test_dom_variants_share_category_baselines(self):
+        """Report each variant alongside the ordinary method without crossing jobs."""
+        variants = (("IndexedEdit", "Edit"), ("ReuseMessages", "Messages"),
+                    ("TypedInt32", "WalkInt32"), ("TypedDouble", "WalkDouble"))
+        cases = {}
+        for variant, category in variants:
+            for method, ns in (("LuminPack" + variant, 2), ("LuminPack" + category, 4),
+                               ("SystemTextJson" + category, 8)):
+                cases[("Bench.JsonDomBenchmark", "FullOpts", "", method)] = {
+                    "launches": {1: [ns], 2: [ns]}, "allocated": "0"}
+        report, warnings = summarize(cases, 1.1)
+        self.assertEqual(warnings, [])
+        for variant, category in variants:
+            self.assertIn(f"| {variant} | SystemTextJson{category} | 0.2500 |", report)
+            self.assertIn(f"| {category} | SystemTextJson{category} | 0.5000 |", report)
+
+        cases[("Bench.JsonDomBenchmark", "TieredPGO", "", "LuminPackIndexedEdit")] = {
+            "launches": {1: [2]}, "allocated": "0"}
+        with self.assertRaisesRegex(ValueError, "Missing DOM baseline SystemTextJsonEdit"):
+            summarize(cases, 1.1)
+
     def test_single_process_is_inconclusive(self):
         """Repeated samples in one process do not establish cross-process stability."""
         cases = {("Fixture", "Job", "", "LuminPackDeserialize"): {"launches": {1: [1, 1, 1]}, "allocated": "32"}}

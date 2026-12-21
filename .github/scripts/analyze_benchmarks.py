@@ -45,10 +45,22 @@ def read_measurements(paths):
 def reference_pairs(fixture, methods):
     """Match each DOM operation exactly and retain the serialization suites' naming conventions."""
     if fixture.split(".")[-1] == "JsonDomBenchmark":
-        # ParseLookup includes parsing, while Lookup uses a retained document.
-        operations = {name.removeprefix("LuminPack").removeprefix("SystemTextJson") for name in methods}
-        for operation in sorted(operations):
-            yield operation, "LuminPack" + operation, "SystemTextJson" + operation
+        # The measurements CSV omits BenchmarkCategory. These variants share a baseline
+        # with another LuminPack method but need distinct labels in the ratio table.
+        categories = {
+            "IndexedEdit": "Edit",
+            "ReuseMessages": "Messages",
+            "TypedInt32": "WalkInt32",
+            "TypedDouble": "WalkDouble",
+        }
+        for lumin in sorted(methods):
+            if not lumin.startswith("LuminPack"):
+                continue
+            operation = lumin.removeprefix("LuminPack")
+            reference = "SystemTextJson" + categories.get(operation, operation)
+            if reference not in methods:
+                raise ValueError(f"Missing DOM baseline {reference} for {lumin}")
+            yield operation, lumin, reference
         return
 
     for operation in ("Serialize", "Deserialize"):
