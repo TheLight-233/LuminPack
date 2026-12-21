@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Text;
 using LuminPack.Code;
+using LuminPack.Internal;
 
 namespace LuminPack.Core;
 
@@ -48,6 +49,18 @@ public ref partial struct LuminPackWriter
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void WriteProtobufMultibyte(ulong value, byte tag)
     {
+        if (value < 16384)
+        {
+            int count = tag == 0 ? 2 : 3;
+            EnsureAdditionalCapacity(count);
+            ref byte first = ref Current;
+            if (tag != 0)
+                first = tag;
+            Unsafe.Add(ref first, count - 2) = unchecked((byte)(value | 128));
+            Unsafe.Add(ref first, count - 1) = (byte)(value >> 7);
+            AdvanceProven(count);
+            return;
+        }
         int width = ProtobufWidth(value) + (tag == 0 ? 0 : 1);
         Span<byte> block = Reserve(Position, width);
         if (tag != 0)
@@ -124,6 +137,19 @@ public ref partial struct LuminPackWriter
     [EditorBrowsable(EditorBrowsableState.Never)]
     public void WriteProtobufString(string value)
     {
+#if NET8_0_OR_GREATER
+        if ((uint)(value.Length - 4) <= 28 && ShortAsciiTranscoder.IsSupported)
+        {
+            int size = value.Length + 1;
+            EnsureAdditionalCapacity(size);
+            if (ShortAsciiTranscoder.TryEncode(value, Buffer.Slice(Position + 1, value.Length), escapeJson: false))
+            {
+                Current = (byte)value.Length;
+                AdvanceProven(size);
+                return;
+            }
+        }
+#endif
         int length = Encoding.UTF8.GetByteCount(value);
         WriteProtobufVarint((uint)length);
         Encoding.UTF8.GetBytes(value.AsSpan(), Reserve(Position, length));

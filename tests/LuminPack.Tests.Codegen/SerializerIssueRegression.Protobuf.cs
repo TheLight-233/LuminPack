@@ -92,12 +92,25 @@ internal static partial class SerializerIssueRegression
                 [LuminPackOrder(2, ProtobufEncoding = LuminPackProtobufEncoding.Fixed)] public long[] Offsets;
             }
 
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf, MaxCollectionLength = 128)]
+            public sealed class Packed
+            {
+                [LuminPackOrder(1)] public uint[] Counts;
+                [LuminPackOrder(2, ProtobufEncoding = LuminPackProtobufEncoding.ZigZag)] public int[] Deltas;
+                [LuminPackOrder(3)] public List<int> Ids;
+                [LuminPackOrder(4)] public List<float> Points;
+                [LuminPackOrder(5, ProtobufEncoding = LuminPackProtobufEncoding.Fixed)] public List<long> Times;
+            }
+
             [LuminPackable] public sealed class DefaultRecord { [LuminPackOrder(0)] public int Id; }
 
             public static class Entry
             {
                 public static void Check()
                 {
+                    CheckVarints();
+                    CheckPacked();
+                    CheckText();
                     var value = new Message
                     {
                         Id = 150, Text = "é", Delta = -2, Optional = 0, Values = new() { 0, 127, 128, 300 },
@@ -173,6 +186,117 @@ internal static partial class SerializerIssueRegression
                         try { LuminPackSerializer.Deserialize<Limited>(Convert.FromHexString(hex)); }
                         catch (InvalidDataException) { continue; }
                         throw new Exception("accepted invalid payload " + hex);
+                    }
+                }
+
+                private static void CheckVarints()
+                {
+                    for (int bit = 0; bit < 64; bit++)
+                    foreach (ulong value in new[] { (1UL << bit) - 1, 1UL << bit, ulong.MaxValue << bit })
+                    {
+                        var expected = new List<byte>();
+                        ulong rest = value;
+                        while (rest >= 128)
+                        {
+                            expected.Add((byte)(128 | (rest & 127)));
+                            rest >>= 7;
+                        }
+                        expected.Add((byte)rest);
+                        var storage = new byte[expected.Count + 2];
+                        storage[0] = storage[storage.Length - 1] = 0x55;
+                        Span<byte> destination = storage.AsSpan(1, expected.Count);
+                        var writer = new LuminPack.Core.LuminPackWriter(ref destination);
+                        writer.WriteProtobufVarint(value);
+                        if (storage[0] != 0x55 || storage[storage.Length - 1] != 0x55 || writer.Position != expected.Count)
+                            throw new Exception("varint bounds");
+                        Same(destination, expected.ToArray());
+                        var reader = new LuminPack.Core.LuminPackProtobufReader(storage.AsSpan(1), 0, 0, 1);
+                        if (reader.ReadVarint() != value || reader.ReadVarint() != 0x55 || !reader.End)
+                            throw new Exception("varint width " + bit);
+                        for (int cut = 0; cut < expected.Count; cut++)
+                        {
+                            var shortReader = new LuminPack.Core.LuminPackProtobufReader(destination.Slice(0, cut), 0, 0, 1);
+                            try { shortReader.ReadVarint(); }
+                            catch (InvalidDataException) { continue; }
+                            throw new Exception("truncated varint");
+                        }
+                    }
+                }
+
+                private static void CheckPacked()
+                {
+                    for (int length = 0; length <= 128; length++)
+                    {
+                        var value = new Packed { Counts = new uint[length], Deltas = new int[length], Ids = new() };
+                        var wire = new List<byte>();
+                        for (int field = 1; field <= 3 && length != 0; field++)
+                        {
+                            wire.Add((byte)(field * 8 + 2));
+                            wire.Add((byte)length);
+                            if (length == 128) wire.Add(1);
+                            for (int i = 0; i < length; i++)
+                            {
+                                int bits = (i * 73 + 127) & 127;
+                                wire.Add((byte)bits);
+                                if (field == 1) value.Counts[i] = (uint)bits;
+                                if (field == 2) value.Deltas[i] = (bits & 1) == 0 ? bits / 2 : -1 - bits / 2;
+                                if (field == 3) value.Ids.Add(bits);
+                            }
+                        }
+                        Same(LuminPackSerializer.Serialize(value), wire.ToArray());
+                        var copy = LuminPackSerializer.Deserialize<Packed>(wire.ToArray());
+                        if (!copy.Counts.AsSpan().SequenceEqual(value.Counts) || !copy.Deltas.AsSpan().SequenceEqual(value.Deltas) ||
+                            !copy.Ids.ToArray().AsSpan().SequenceEqual(value.Ids.ToArray()))
+                            throw new Exception("integer segment length " + length);
+                    }
+
+                    var fixedBytes = Convert.FromHexString("2208000000800100C07F2A10FFFFFFFFFFFFFFFF0000000000000080");
+                    var fixedCopy = LuminPackSerializer.Deserialize<Packed>(fixedBytes);
+                    if (fixedCopy.Points.Count != 2 || fixedCopy.Times[1] != long.MinValue)
+                        throw new Exception("fixed lists");
+                    Same(LuminPackSerializer.Serialize(fixedCopy), fixedBytes);
+                    var split = LuminPackSerializer.Deserialize<Packed>(Convert.FromHexString(
+                        "0A10000102030405060708090A0B0C0D0E0F0880010A02000122040000803F2500000040220400004040"));
+                    if (split.Counts.Length != 19 || split.Counts[15] != 15 || split.Counts[16] != 128 ||
+                        split.Counts[18] != 1 || !split.Points.ToArray().AsSpan().SequenceEqual(new[] { 1f, 2f, 3f }))
+                        throw new Exception("packed and expanded segments");
+                    var mixed = new Packed { Counts = new uint[128], Deltas = new int[128], Ids = new() };
+                    for (int i = 0; i < 128; i++)
+                    {
+                        mixed.Counts[i] = i == 127 ? uint.MaxValue : (uint)i;
+                        mixed.Deltas[i] = i == 32 ? int.MinValue : i - 63;
+                        mixed.Ids.Add(i % 7 == 0 ? -1 : i);
+                    }
+                    var result = LuminPackSerializer.Deserialize<Packed>(LuminPackSerializer.Serialize(mixed));
+                    if (!result.Counts.AsSpan().SequenceEqual(mixed.Counts) || !result.Deltas.AsSpan().SequenceEqual(mixed.Deltas) ||
+                        !result.Ids.ToArray().AsSpan().SequenceEqual(mixed.Ids.ToArray()))
+                        throw new Exception("mixed integer widths");
+                    foreach (string invalid in new[] { "2203000000", "2A0700000000000000", "0A10" + new string('0', 30) + "80",
+                        "1A10FFFFFFFFFFFFFFFFFF02000000000000", "0A8101" + new string('0', 258),
+                        "128001" + new string('0', 256) + "1000", "228404" + new string('0', 1032) })
+                    {
+                        try { LuminPackSerializer.Deserialize<Packed>(Convert.FromHexString(invalid)); }
+                        catch (InvalidDataException) { continue; }
+                        throw new Exception("invalid packed segment " + invalid);
+                    }
+                }
+
+                private static void CheckText()
+                {
+                    for (int size = 1; size <= 34; size++)
+                    foreach (string suffix in new[] { "a", "\0", "é", "🌠" })
+                    {
+                        string text = new string('x', size - 1) + suffix;
+                        var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+                        var wire = new List<byte> { 18, (byte)bytes.Length };
+                        wire.AddRange(bytes);
+                        Same(LuminPackSerializer.Serialize(new Child { Name = text }), wire.ToArray());
+                        if (LuminPackSerializer.Deserialize<Child>(wire.ToArray()).Name != text)
+                            throw new Exception("UTF-8 length " + size);
+                        wire[wire.Count - 1] = 255;
+                        try { LuminPackSerializer.Deserialize<Child>(wire.ToArray()); }
+                        catch (InvalidDataException) { continue; }
+                        throw new Exception("invalid UTF-8 suffix");
                     }
                 }
 

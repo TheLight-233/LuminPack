@@ -1,15 +1,18 @@
 using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using LuminPack.Code;
+using LuminPack.Internal;
 using LuminPack.Security;
+using LuminPack.Utility;
 
 namespace LuminPack.Core;
 
 /// <summary>Reads one bounded Protobuf message or packed field for a generated formatter.</summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
-public ref struct LuminPackProtobufReader
+public ref partial struct LuminPackProtobufReader
 {
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private ReadOnlySpan<byte> _remaining;
@@ -73,6 +76,34 @@ public ref struct LuminPackProtobufReader
     private ulong ReadMultibyte()
     {
         ReadOnlySpan<byte> source = _remaining;
+        if (source.Length >= 2 && source[1] < 128)
+        {
+            _remaining = source.Slice(2);
+            return (uint)(source[0] & 127) | (uint)source[1] << 7;
+        }
+        if (source.Length >= 5)
+        {
+            uint head = BinaryPrimitives.ReadUInt32LittleEndian(source);
+            if ((head & 0x80808080u) == 0x80808080u)
+            {
+                // Four continuation bytes carry 28 data bits. Keep all seven bits of byte five
+                // because this reader also handles lengths, tags and unsigned 64-bit values.
+                ulong word = (head & 0x7fu) | ((head >> 1) & 0x3f80u) | ((head >> 2) & 0x1fc000u) |
+                    ((head >> 3) & 0xfe00000u) | ((ulong)(source[4] & 127) << 28);
+                if (source[4] < 128)
+                {
+                    _remaining = source.Slice(5);
+                    return word;
+                }
+                // The sign extension of a negative int32 is always four FF bytes and a final 01.
+                if (source.Length >= 10 && BinaryPrimitives.ReadUInt32LittleEndian(source.Slice(5)) == uint.MaxValue &&
+                    source[9] == 1)
+                {
+                    _remaining = source.Slice(10);
+                    return word | (ulong.MaxValue << 35);
+                }
+            }
+        }
         ulong value = 0;
         for (int i = 0; i < source.Length && i < 10; i++)
         {
@@ -123,9 +154,30 @@ public ref struct LuminPackProtobufReader
     public string ReadString()
     {
         ReadOnlySpan<byte> bytes = Take(ReadVarint());
+#if NET8_0_OR_GREATER
+        if (BitConverter.IsLittleEndian && System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated &&
+            (uint)(bytes.Length - 4) <= 28 && bytes.Length <= _stringLimit && bytes[0] < 128)
+        {
+            ref byte source = ref MemoryMarshal.GetReference(bytes);
+            string? ascii = bytes.Length <= 16
+                ? StringSerializer.ReadShortAsciiString(ref source, bytes.Length)
+                : ShortAsciiTranscoder.TryDecodeMedium(ref source, bytes.Length);
+            if (ascii != null)
+                return ascii;
+        }
+#endif
+        return DecodeString(bytes, _stringLimit);
+    }
+
+    /// <summary>Validates UTF-8 and enforces the UTF-16 limit before publishing a string.</summary>
+    /// <param name="bytes">The delimited field bytes.</param>
+    /// <param name="limit">Maximum UTF-16 character count.</param>
+    /// <returns>The decoded string.</returns>
+    private static string DecodeString(ReadOnlySpan<byte> bytes, int limit)
+    {
         try
         {
-            if (bytes.Length > _stringLimit && Utf8.GetCharCount(bytes) > _stringLimit)
+            if (bytes.Length > limit && Utf8.GetCharCount(bytes) > limit)
                 LuminPackExceptionHelper.ThrowInvalidDataException("Protobuf string length exceeded.");
             return Utf8.GetString(bytes);
         }

@@ -74,11 +74,22 @@ internal static partial class BinaryEmitter
     /// <returns>The owner prefix.</returns>
     private static string ProtoOwner(string type) => "LuminRoots_" + ReadableTypeName.Of(GeneratedNames.PayloadKey(type)) + ".";
 
-    /// <summary>Identifies arrays whose little-endian storage is exactly a packed scalar segment.</summary>
+    /// <summary>Identifies arrays and lists with a direct packed segment path on this target.</summary>
+    /// <param name="model">The target framework and message contract.</param>
+    /// <param name="field">The repeated scalar field.</param>
+    /// <returns>Whether to emit a block path in addition to the portable loop.</returns>
+    private static bool ProtoBlock(PayloadRenderModel model, ProtobufField field) =>
+        field.Cardinality is ProtobufCardinality.Array or ProtobufCardinality.List &&
+        (ProtoWire(field.Kind) is 1 or 5
+            ? model.Net8 || field.Cardinality == ProtobufCardinality.Array
+            : model.Net8 && field.Kind is ProtobufKind.Int32 or ProtobufKind.UInt32 or ProtobufKind.SInt32);
+
+    /// <summary>Identifies arrays that can read the first segment into their final storage.</summary>
+    /// <param name="model">The target framework and message contract.</param>
     /// <param name="field">The explicit field contract.</param>
-    /// <returns>Whether a checked block copy is available.</returns>
-    private static bool ProtoFixedArray(ProtobufField field) =>
-        field.Cardinality == ProtobufCardinality.Array && ProtoWire(field.Kind) is 1 or 5;
+    /// <returns>Whether a deferred accumulator is needed for further occurrences.</returns>
+    private static bool ProtoBlockArray(PayloadRenderModel model, ProtobufField field) =>
+        field.Cardinality == ProtobufCardinality.Array && ProtoBlock(model, field);
 
     /// <summary>Emits direct scalar writes, repeated loops, and length-delimited child calls.</summary>
     /// <param name="model">The message contract.</param>
@@ -112,22 +123,31 @@ internal static partial class BinaryEmitter
                 string count = field.Cardinality == ProtobufCardinality.Array ? ".Length" : ".Count";
                 body.Add("if (" + item + " is not null && " + item + count + " != 0)");
                 body.Add("{");
-                bool bulk = field.Packed && ProtoFixedArray(field);
+                if (field.Packed)
+                    body.Add("writer.WriteProtobufVarint(" + ProtoTag(field.Number, 2) + ");");
+                bool bulk = field.Packed && ProtoBlock(model, field);
                 if (bulk)
                 {
-                    body.Add("if (global::System.BitConverter.IsLittleEndian)");
-                    body.Add("{");
-                    body.Add("writer.WriteProtobufVarint(" + ProtoTag(field.Number, 2) + ");");
-                    body.Add("writer.WriteProtobufBytes(global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(" + item + ".AsSpan()));");
-                    body.Add("}");
-                    body.Add("else");
+                    string span = field.Cardinality == ProtobufCardinality.List
+                        ? w.A("LuminPackMarshal") + ".GetListSpan(" + item + ")" : item + ".AsSpan()";
+                    if (ProtoWire(field.Kind) == 0)
+                    {
+                        if (field.Kind == ProtobufKind.UInt32)
+                            span = "global::System.Runtime.InteropServices.MemoryMarshal.Cast<uint, int>(" + span + ")";
+                        body.Add("if (!writer.TryWriteProtobufPacked32(" + span + ", " + (field.Kind == ProtobufKind.SInt32 ? "true" : "false") + "))");
+                    }
+                    else
+                    {
+                        body.Add("if (global::System.BitConverter.IsLittleEndian)");
+                        body.Add("{");
+                        body.Add("writer.WriteProtobufBytes(global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(" + span + "));");
+                        body.Add("}");
+                        body.Add("else");
+                    }
                     body.Add("{");
                 }
                 if (field.Packed)
-                {
-                    body.Add("writer.WriteProtobufVarint(" + ProtoTag(field.Number, 2) + ");");
                     body.Add("int packed = writer.BeginProtobufLength();");
-                }
                 body.Add("foreach (var element in " + item + ")");
                 body.Add("{");
                 if (field.Kind is ProtobufKind.Message or ProtobufKind.String or ProtobufKind.Bytes)
@@ -250,7 +270,7 @@ internal static partial class BinaryEmitter
                 case ProtobufCardinality.List:
                     type = "global::System.Collections.Generic.List<" + type + ">";
                     initial = "new " + type + "()";
-                    if (ProtoFixedArray(field))
+                    if (ProtoBlockArray(model, field))
                     {
                         body.Add(field.Type + "[]? " + name + "Block = null;");
                         type += "?";
@@ -288,7 +308,7 @@ internal static partial class BinaryEmitter
                 RenderMember member = model.Members[i];
                 string source = (member.Mirrored ? "seed." : "value!.") + member.Name;
                 string target = "field" + VersionNumber(i);
-                if (ProtoFixedArray(model.Protobuf[i]))
+                if (ProtoBlockArray(model, model.Protobuf[i]))
                     body.Add(target + "Block = " + source + ";");
                 else if (model.Protobuf[i].Cardinality == ProtobufCardinality.Array)
                     body.Add("if (" + source + " is not null) " + target + ".AddRange(" + source + ");");
@@ -315,19 +335,34 @@ internal static partial class BinaryEmitter
             {
                 body.Add("case " + ProtoTag(field.Number, 2) + ":");
                 body.Add("{");
-                if (ProtoFixedArray(field))
+                bool array = field.Cardinality == ProtobufCardinality.Array;
+                string first = array ? target + " is null && " + target + "Block is null" : target + ".Count == 0";
+                if (wire is 1 or 5 && ProtoBlock(model, field))
                 {
-                    string width = wire == 5 ? "4" : "8";
-                    body.Add("if (global::System.BitConverter.IsLittleEndian && " + target + " is null && " + target + "Block is null)");
+                    body.Add("if (global::System.BitConverter.IsLittleEndian && " + first + ")");
                     body.Add("{");
-                    body.Add("var block = message.ReadPackedBytes(" + width + ");");
-                    body.Add(target + "Block = new " + field.Type + "[block.Length / " + width + "];");
-                    body.Add("block.CopyTo(global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(" + target + "Block.AsSpan()));");
+                    if (array)
+                    {
+                        string width = wire == 5 ? "4" : "8";
+                        body.Add("var block = message.ReadPackedBytes(" + width + ");");
+                        body.Add(target + "Block = new " + field.Type + "[block.Length / " + width + "];");
+                        body.Add("block.CopyTo(global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(" + target + "Block.AsSpan()));");
+                    }
+                    else
+                        body.Add("message.ReadPackedFixedList(" + target + ");");
                     body.Add("break;");
                     body.Add("}");
-                    PrepareProtoSegments(body, field, target);
                 }
                 body.Add("var packed = message.ReadBlock(true);");
+                if (wire == 0 && ProtoBlock(model, field))
+                {
+                    string store = array ? "null, out " + target + "Block" : target + ", out _";
+                    body.Add("if (" + first + " && packed.TryReadPacked32<" + field.Type + ">(" + store + ", " +
+                        (field.Kind == ProtobufKind.SInt32 ? "true" : "false") + "))");
+                    body.Add("\tbreak;");
+                }
+                if (ProtoBlockArray(model, field))
+                    PrepareProtoSegments(body, field, target);
                 body.Add("while (!packed.End)");
                 body.Add("{");
                 body.Add("message.CheckAppend(" + target + ".Count);");
@@ -342,7 +377,7 @@ internal static partial class BinaryEmitter
                 ReadProtoMap(body, field, target);
             else if (repeated)
             {
-                if (ProtoFixedArray(field))
+                if (ProtoBlockArray(model, field))
                     PrepareProtoSegments(body, field, target);
                 body.Add("message.CheckAppend(" + target + ".Count);");
                 if (field.Kind is ProtobufKind.Message or ProtobufKind.Struct)
