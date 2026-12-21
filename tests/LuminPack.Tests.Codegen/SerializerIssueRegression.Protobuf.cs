@@ -268,6 +268,32 @@ internal static partial class SerializerIssueRegression
                         if (keyed[0] != 0x55 || keyed[^1] != 0x55 || tagged.Position != expected.Count)
                             throw new Exception("tagged varint bounds");
                     }
+                    for (int width = 1; width <= 10; width++)
+                    {
+                        // Protobuf also accepts longer encodings of small positive lengths.
+                        var data = new byte[width + 2];
+                        data.AsSpan(0, width).Fill(0x80);
+                        data[0] = 0x81;
+                        data[width - 1] &= 0x7f;
+                        data[width] = 42;
+                        data[width + 1] = 55;
+                        var blocks = new LuminPack.Core.LuminPackProtobufReader(data, 1, 1, 2);
+                        var inner = blocks.ReadBlock();
+                        if (inner.ReadVarint() != 42 || !inner.End || blocks.ReadVarint() != 55 || !blocks.End)
+                            throw new Exception("bounded length prefix " + width);
+                        var shortBlock = new LuminPack.Core.LuminPackProtobufReader(data.AsSpan(0, width), 1, 1, 2);
+                        try { shortBlock.ReadBlock(); }
+                        catch (InvalidDataException) { continue; }
+                        throw new Exception("missing block payload " + width);
+                    }
+                    foreach (byte last in new byte[] { 2, 127, 128, 255 })
+                    {
+                        byte[] invalid = { 0x81, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, last, 0 };
+                        var overflow = new LuminPack.Core.LuminPackProtobufReader(invalid, 1, 1, 2);
+                        try { overflow.ReadVarint(); }
+                        catch (InvalidDataException) { continue; }
+                        throw new Exception("overflowing final group " + last);
+                    }
                     Same(LuminPackSerializer.Serialize(new Message { Id = 0x1abcde, Text = "" }), Convert.FromHexString("08DEF96A"));
                 }
 

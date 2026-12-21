@@ -79,6 +79,12 @@ public ref partial struct LuminPackProtobufReader
             _remaining = LuminPackMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref first, 1), source.Length - 1);
             return value;
         }
+        if (source.Length >= 2 && Unsafe.Add(ref first, 1) < 128)
+        {
+            uint result = (uint)(first & 127) | (uint)Unsafe.Add(ref first, 1) << 7;
+            _remaining = LuminPackMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref first, 2), source.Length - 2);
+            return result;
+        }
         return ReadMultibyte();
     }
 
@@ -88,11 +94,8 @@ public ref partial struct LuminPackProtobufReader
     {
         ReadOnlySpan<byte> source = _remaining;
         ref byte first = ref MemoryMarshal.GetReference(source);
-        if (source.Length >= 2 && Unsafe.Add(ref first, 1) < 128)
-        {
-            _remaining = source.Slice(2);
-            return (uint)(first & 127) | (uint)Unsafe.Add(ref first, 1) << 7;
-        }
+        int start = 0;
+        ulong value = 0;
         if (source.Length >= 5)
         {
             uint head = LuminPackReader.Read<uint>(ref first);
@@ -116,10 +119,12 @@ public ref partial struct LuminPackProtobufReader
                     _remaining = source.Slice(10);
                     return word | (ulong.MaxValue << 35);
                 }
+                // The first five continuation bytes are already checked and decoded.
+                value = word;
+                start = 5;
             }
         }
-        ulong value = 0;
-        for (int i = 0; i < source.Length && i < 10; i++)
+        for (int i = start; i < source.Length && i < 10; i++)
         {
             byte current = Unsafe.Add(ref first, i);
             if (i == 9 && current > 1)
@@ -239,7 +244,29 @@ public ref partial struct LuminPackProtobufReader
     /// <summary>Bounds a child message or packed sequence to its own length prefix.</summary>
     /// <param name="packed">A packed scalar sequence does not increase message depth.</param>
     /// <returns>An isolated cursor sharing the root limits.</returns>
-    public LuminPackProtobufReader ReadBlock(bool packed = false) =>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public LuminPackProtobufReader ReadBlock(bool packed = false)
+    {
+        ReadOnlySpan<byte> source = _remaining;
+        ref byte first = ref MemoryMarshal.GetReference(source);
+        if (!source.IsEmpty)
+        {
+            int size = first;
+            if (size < 128 && size < source.Length)
+            {
+                _remaining = LuminPackMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref first, size + 1), source.Length - size - 1);
+                return new LuminPackProtobufReader(LuminPackMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref first, 1), size),
+                    _collectionLimit, _stringLimit, packed ? _depth : _depth - 1);
+            }
+        }
+        return ReadLongBlock(packed);
+    }
+
+    /// <summary>Validates a variable-width length prefix and the complete block.</summary>
+    /// <param name="packed">Whether the field preserves the current nesting depth.</param>
+    /// <returns>A checked child cursor.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private LuminPackProtobufReader ReadLongBlock(bool packed) =>
         new(Take(ReadVarint()), _collectionLimit, _stringLimit, packed ? _depth : _depth - 1);
 
     /// <summary>Skips an unknown field, including a legacy group with matching end tag.</summary>
@@ -287,8 +314,8 @@ public ref partial struct LuminPackProtobufReader
     {
         if (length > (uint)_remaining.Length)
             LuminPackExceptionHelper.ThrowInvalidDataException("Truncated Protobuf field.");
-        ReadOnlySpan<byte> result = _remaining.Slice(0, (int)length);
-        _remaining = _remaining.Slice((int)length);
-        return result;
+        ref byte first = ref MemoryMarshal.GetReference(_remaining);
+        _remaining = LuminPackMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref first, (int)length), _remaining.Length - (int)length);
+        return LuminPackMarshal.CreateReadOnlySpan(ref first, (int)length);
     }
 }
