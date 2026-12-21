@@ -2,9 +2,7 @@ using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Text;
 using LuminPack.Code;
-using LuminPack.Internal;
 using LuminPack.Security;
 using LuminPack.Utility;
 
@@ -14,7 +12,6 @@ namespace LuminPack.Core;
 [EditorBrowsable(EditorBrowsableState.Never)]
 public ref partial struct LuminPackProtobufReader
 {
-    private static readonly UTF8Encoding Utf8 = new(false, true);
     private ReadOnlySpan<byte> _remaining;
     private readonly int _collectionLimit;
     private readonly int _stringLimit;
@@ -46,6 +43,18 @@ public ref partial struct LuminPackProtobufReader
             LuminPackExceptionHelper.ThrowInvalidDataException("Protobuf collection length exceeded.");
     }
 
+    /// <summary>Checks a map insertion without probing for existing keys below the limit.</summary>
+    /// <typeparam name="TKey">The map key type.</typeparam>
+    /// <typeparam name="TValue">The map value type.</typeparam>
+    /// <param name="map">The staged map.</param>
+    /// <param name="key">The decoded key. A duplicate replaces its value even at the limit.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public readonly void CheckMapAppend<TKey, TValue>(Dictionary<TKey, TValue> map, TKey key) where TKey : notnull
+    {
+        if (map.Count >= _collectionLimit && !map.ContainsKey(key))
+            LuminPackExceptionHelper.ThrowInvalidDataException("Protobuf collection length exceeded.");
+    }
+
     /// <summary>Validates a field key before generated dispatch.</summary>
     /// <returns>The field number shifted left three bits, combined with its wire type.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -63,10 +72,12 @@ public ref partial struct LuminPackProtobufReader
     public ulong ReadVarint()
     {
         ReadOnlySpan<byte> source = _remaining;
-        if (!source.IsEmpty && source[0] < 128)
+        ref byte first = ref MemoryMarshal.GetReference(source);
+        if (!source.IsEmpty && first < 128)
         {
-            _remaining = source.Slice(1);
-            return source[0];
+            byte value = first;
+            _remaining = LuminPackMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref first, 1), source.Length - 1);
+            return value;
         }
         return ReadMultibyte();
     }
@@ -76,28 +87,31 @@ public ref partial struct LuminPackProtobufReader
     private ulong ReadMultibyte()
     {
         ReadOnlySpan<byte> source = _remaining;
-        if (source.Length >= 2 && source[1] < 128)
+        ref byte first = ref MemoryMarshal.GetReference(source);
+        if (source.Length >= 2 && Unsafe.Add(ref first, 1) < 128)
         {
             _remaining = source.Slice(2);
-            return (uint)(source[0] & 127) | (uint)source[1] << 7;
+            return (uint)(first & 127) | (uint)Unsafe.Add(ref first, 1) << 7;
         }
         if (source.Length >= 5)
         {
-            uint head = BinaryPrimitives.ReadUInt32LittleEndian(source);
+            uint head = LuminPackReader.Read<uint>(ref first);
+            if (!BitConverter.IsLittleEndian)
+                head = BinaryPrimitives.ReverseEndianness(head);
             if ((head & 0x80808080u) == 0x80808080u)
             {
                 // Four continuation bytes carry 28 data bits. Keep all seven bits of byte five
                 // because this reader also handles lengths, tags and unsigned 64-bit values.
                 ulong word = (head & 0x7fu) | ((head >> 1) & 0x3f80u) | ((head >> 2) & 0x1fc000u) |
-                    ((head >> 3) & 0xfe00000u) | ((ulong)(source[4] & 127) << 28);
-                if (source[4] < 128)
+                    ((head >> 3) & 0xfe00000u) | ((ulong)(Unsafe.Add(ref first, 4) & 127) << 28);
+                if (Unsafe.Add(ref first, 4) < 128)
                 {
                     _remaining = source.Slice(5);
                     return word;
                 }
                 // The sign extension of a negative int32 is always four FF bytes and a final 01.
-                if (source.Length >= 10 && BinaryPrimitives.ReadUInt32LittleEndian(source.Slice(5)) == uint.MaxValue &&
-                    source[9] == 1)
+                if (source.Length >= 10 && LuminPackReader.Read<uint>(ref Unsafe.Add(ref first, 5)) == uint.MaxValue &&
+                    Unsafe.Add(ref first, 9) == 1)
                 {
                     _remaining = source.Slice(10);
                     return word | (ulong.MaxValue << 35);
@@ -107,7 +121,7 @@ public ref partial struct LuminPackProtobufReader
         ulong value = 0;
         for (int i = 0; i < source.Length && i < 10; i++)
         {
-            byte current = source[i];
+            byte current = Unsafe.Add(ref first, i);
             if (i == 9 && current > 1)
                 break;
             value |= (ulong)(current & 127) << (i * 7);
@@ -139,62 +153,75 @@ public ref partial struct LuminPackProtobufReader
 
     /// <summary>Reads a complete little-endian fixed32 field.</summary>
     /// <returns>The field bits.</returns>
-    public uint ReadFixed32() => BinaryPrimitives.ReadUInt32LittleEndian(Take(4));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public uint ReadFixed32()
+    {
+        uint bits = LuminPackReader.Read<uint>(ref MemoryMarshal.GetReference(Take(sizeof(uint))));
+        return BitConverter.IsLittleEndian ? bits : BinaryPrimitives.ReverseEndianness(bits);
+    }
 
-    /// <summary>Reads a complete little-endian fixed64 field as two words.</summary>
+    /// <summary>Reads a complete little-endian fixed64 field.</summary>
     /// <returns>The field bits.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ulong ReadFixed64()
     {
-        ReadOnlySpan<byte> bytes = Take(8);
-        return BinaryPrimitives.ReadUInt32LittleEndian(bytes) | ((ulong)BinaryPrimitives.ReadUInt32LittleEndian(bytes.Slice(4)) << 32);
+        ulong bits = LuminPackReader.Read<ulong>(ref MemoryMarshal.GetReference(Take(sizeof(ulong))));
+        return BitConverter.IsLittleEndian ? bits : BinaryPrimitives.ReverseEndianness(bits);
     }
 
     /// <summary>Decodes a complete UTF-8 string within its character limit.</summary>
     /// <returns>The validated string.</returns>
-    public string ReadString()
+    public string ReadString() => ReadString(null);
+
+    /// <summary>Reuses an immutable string only when its canonical bytes match the checked field.</summary>
+    /// <param name="previous">An existing string, if available.</param>
+    /// <returns>The decoded or retained string.</returns>
+    public string ReadString(string? previous)
     {
         ReadOnlySpan<byte> bytes = Take(ReadVarint());
-#if NET8_0_OR_GREATER
-        if (BitConverter.IsLittleEndian && System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated &&
-            (uint)(bytes.Length - 4) <= 28 && bytes.Length <= _stringLimit && bytes[0] < 128)
+        if (bytes.IsEmpty)
+            return string.Empty;
+        if (previous != null && previous.Length <= _stringLimit && previous.Length <= bytes.Length &&
+            StringSerializer.MatchesUtf8Record(bytes, previous))
+            return previous;
+        ref byte source = ref MemoryMarshal.GetReference(bytes);
+        if (bytes.Length <= _stringLimit)
         {
-            ref byte source = ref MemoryMarshal.GetReference(bytes);
-            string? ascii = bytes.Length <= 16
-                ? StringSerializer.ReadShortAsciiString(ref source, bytes.Length)
-                : ShortAsciiTranscoder.TryDecodeMedium(ref source, bytes.Length);
-            if (ascii != null)
+#if NET8_0_OR_GREATER
+            if (StringSerializer.TryReadShortAsciiString(ref source, bytes.Length) is { } ascii)
+#else
+            if (StringSerializer.TryDecodeShortAscii(ref source, bytes.Length) is { } ascii)
+#endif
                 return ascii;
         }
-#endif
-        return DecodeString(bytes, _stringLimit);
-    }
-
-    /// <summary>Validates UTF-8 and enforces the UTF-16 limit before publishing a string.</summary>
-    /// <param name="bytes">The delimited field bytes.</param>
-    /// <param name="limit">Maximum UTF-16 character count.</param>
-    /// <returns>The decoded string.</returns>
-    private static string DecodeString(ReadOnlySpan<byte> bytes, int limit)
-    {
-        try
-        {
-            if (bytes.Length > limit && Utf8.GetCharCount(bytes) > limit)
-                LuminPackExceptionHelper.ThrowInvalidDataException("Protobuf string length exceeded.");
-            return Utf8.GetString(bytes);
-        }
-        catch (DecoderFallbackException)
-        {
+        // Unlike the native UTF-8 record, Protobuf carries no UTF-16 count.
+        if (!StringSerializer.TryGetStrictUtf8CharacterCount(bytes, out int count))
             LuminPackExceptionHelper.ThrowInvalidDataException("Invalid UTF-8 in Protobuf string.");
-            return string.Empty;
-        }
+        if (count > _stringLimit)
+            LuminPackExceptionHelper.ThrowInvalidDataException("Protobuf string length exceeded.");
+#if NET8_0_OR_GREATER
+        if (count == bytes.Length && count > 32 && System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated && IntPtr.Size == 8)
+            return StringSerializer.ReadValidatedAscii(ref source, count);
+#endif
+        return StringSerializer.DeserializeUtf8(ref source, bytes.Length, count);
     }
 
     /// <summary>Copies a complete, length-checked bytes field.</summary>
     /// <returns>The field contents.</returns>
-    public byte[] ReadBytes()
+    public byte[] ReadBytes() => ReadBytes(null);
+
+    /// <summary>Retains matching bytes without modifying storage visible to the caller during decoding.</summary>
+    /// <param name="previous">The prior field, if any.</param>
+    /// <returns>A retained field or a copy independent of the input.</returns>
+    public byte[] ReadBytes(byte[]? previous)
     {
         ReadOnlySpan<byte> bytes = Take(ReadVarint());
         LuminPackInputPolicy.CheckCollectionLength(bytes.Length, _collectionLimit);
-        return bytes.ToArray();
+        if (bytes.IsEmpty)
+            return Array.Empty<byte>();
+        if (previous != null && bytes.SequenceEqual(previous) && !bytes.Overlaps(previous))
+            return previous;
+        return CopyPackedStorage<byte>(bytes, null)!;
     }
 
     /// <summary>Validates a complete fixed-width packed segment before allocating its destination.</summary>

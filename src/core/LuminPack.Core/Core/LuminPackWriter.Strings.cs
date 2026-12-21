@@ -2165,9 +2165,14 @@ namespace LuminPack.Core
         /// <param name="header">The length header, or minus one for null.</param>
         /// <returns>One through five bytes.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int VarIntHeaderLength(int header)
+        internal static int VarIntHeaderLength(int header) => UnsignedHeaderLength(unchecked((uint)header + 1));
+
+        /// <summary>Counts the base-128 groups in an unsigned header before any format-specific bias.</summary>
+        /// <param name="value">The unsigned wire value.</param>
+        /// <returns>One through five bytes.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int UnsignedHeaderLength(uint value)
         {
-            uint value = unchecked((uint)header + 1);
             return value < 128 ? 1 : value < 16384 ? 2 : value < 2097152 ? 3 : value < 268435456 ? 4 : 5;
         }
 
@@ -2177,9 +2182,16 @@ namespace LuminPack.Core
         /// <param name="header">The length header, or minus one for null.</param>
         /// <returns>The written byte count.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int WriteVarIntHeader(Span<byte> destination, int header)
+        private static int WriteVarIntHeader(Span<byte> destination, int header) =>
+            WriteUnsignedHeader(destination, unchecked((uint)header + 1));
+
+        /// <summary>Writes the unsigned base-128 groups shared by length-prefixed records.</summary>
+        /// <param name="destination">Room for the complete header.</param>
+        /// <param name="value">The unsigned wire value.</param>
+        /// <returns>The written byte count.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int WriteUnsignedHeader(Span<byte> destination, uint value)
         {
-            uint value = unchecked((uint)header + 1);
             if (value < 128)
             {
                 destination[0] = (byte)value;

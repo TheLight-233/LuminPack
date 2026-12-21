@@ -200,21 +200,8 @@ namespace LuminPack.Core
         {
 #if NET8_0_OR_GREATER
             ref var spanRef = ref Unsafe.Add(ref MemoryMarshal.GetReference(buffer), (nint)(uint)index);
-            if ((uint)(length - 1) <= 2)
-            {
-                var tinyAscii = StringSerializer.ReadTinyAsciiString(ref spanRef, length);
-                if (tinyAscii is not null)
-                    return tinyAscii;
-            }
-            if (BitConverter.IsLittleEndian && Vector128.IsHardwareAccelerated &&
-                (uint)(length - 4) <= 28 && spanRef < 0x80)
-            {
-                string? ascii = length <= 16
-                    ? StringSerializer.ReadShortAsciiString(ref spanRef, length)
-                    : ShortAsciiTranscoder.TryDecodeMedium(ref spanRef, length);
-                if (ascii is not null)
-                    return ascii;
-            }
+            if (StringSerializer.TryReadShortAsciiString(ref spanRef, length) is { } ascii)
+                return ascii;
 #else
             ref var spanRef = ref Unsafe.Add(ref Unsafe.AsRef<byte>(MemoryMarshal.GetReference(buffer)), (nint)(uint)index);
 #endif

@@ -46,6 +46,12 @@ public static class Example
 
 The example emits `08 96 01 18 03 28 00`. Field 5 is present with value zero. Assigning `null` omits that field. A receiver may send fields in any order. Compare decoded values across implementations because [Protobuf serialization is not canonical](https://protobuf.dev/programming-guides/serialization-not-canonical/).
 
+## Reusing output and field storage
+
+`Serialize(value)` returns an owned `byte[]`. To avoid allocating a result array for every message, [reuse a buffer](getting-started.md#reusing-a-buffer) and call `LuminPackSerializer.Serialize(value, output)`. Consume `output.GetSpan()` before calling `output.Reset()` for the next independent message. The span borrows the writer's storage. Keep the writer alive and unchanged until the consumer finishes. Initial setup, capacity growth and user callbacks can allocate.
+
+`LuminPackSerializer.Deserialize(bytes, ref value)` can retain matching strings, byte arrays and packed numeric or Boolean fields. A changed field or additional segment can require new storage. Missing fields still take their Protobuf defaults.
+
 ## Field contracts
 
 In this mode `LuminPackOrder(n)` means exactly field number `n`. Use unique numbers from 1 to 536870911, excluding 19000 through 19999. Keep gaps and never reuse deleted numbers. Missing or conflicting numbers and unsupported contracts produce `LuminPack126`. Member names do not appear on the wire.

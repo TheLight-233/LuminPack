@@ -80,6 +80,24 @@ internal static partial class SerializerIssueRegression
                 [LuminPackOrder(2)] public Limited Next;
                 [LuminPackOrder(3)] public string Name;
                 [LuminPackOrder(4)] public byte[] Data;
+                [LuminPackOrder(5)] public Dictionary<int, int> Map;
+            }
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf, MaxCollectionLength = 4)]
+            public sealed class Segments
+            {
+                [LuminPackOrder(1)] public long[] Numbers;
+                [LuminPackOrder(2)] public bool[] Bits;
+                [LuminPackOrder(3)] public List<bool> Flags;
+                [LuminPackOrder(4)] public List<string> Names;
+                [LuminPackOrder(5)] public string[] Labels;
+                [LuminPackOrder(6)] public Mode[] Modes;
+            }
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class IntegerMap
+            {
+                [LuminPackOrder(1)] public Dictionary<int, int> Entries;
             }
 
             [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
@@ -111,6 +129,11 @@ internal static partial class SerializerIssueRegression
                     CheckVarints();
                     CheckPacked();
                     CheckText();
+                    CheckWindows();
+                    CheckSegments();
+                    CheckMaps();
+                    CheckAllocations();
+                    CheckPackedReuse();
                     var value = new Message
                     {
                         Id = 150, Text = "é", Delta = -2, Optional = 0, Values = new() { 0, 127, 128, 300 },
@@ -271,8 +294,20 @@ internal static partial class SerializerIssueRegression
                     if (!result.Counts.AsSpan().SequenceEqual(mixed.Counts) || !result.Deltas.AsSpan().SequenceEqual(mixed.Deltas) ||
                         !result.Ids.ToArray().AsSpan().SequenceEqual(mixed.Ids.ToArray()))
                         throw new Exception("mixed integer widths");
+                    // Exercise empty, full and partial vector runs around the few wider values.
+                    var sparse = new Packed { Counts = new uint[128], Deltas = new int[128] };
+                    foreach (int index in new[] { 0, 1, 17, 50, 115, 127 })
+                    {
+                        sparse.Counts[index] = (uint)(128 + index);
+                        sparse.Deltas[index] = -200 - index;
+                    }
+                    var expanded = LuminPackSerializer.Deserialize<Packed>(LuminPackSerializer.Serialize(sparse));
+                    if (!expanded.Counts.AsSpan().SequenceEqual(sparse.Counts) ||
+                        !expanded.Deltas.AsSpan().SequenceEqual(sparse.Deltas))
+                        throw new Exception("packed runs separated by wider values");
                     foreach (string invalid in new[] { "2203000000", "2A0700000000000000", "0A10" + new string('0', 30) + "80",
                         "1A10FFFFFFFFFFFFFFFFFF02000000000000", "0A8101" + new string('0', 258),
+                        "0A7200FFFFFFFFFFFFFFFFFF02" + new string('0', 206),
                         "128001" + new string('0', 256) + "1000", "228404" + new string('0', 1032) })
                     {
                         try { LuminPackSerializer.Deserialize<Packed>(Convert.FromHexString(invalid)); }
@@ -300,6 +335,250 @@ internal static partial class SerializerIssueRegression
                     }
                 }
 
+                private static void CheckWindows()
+                {
+                    foreach (string text in new[] { new string('x', 127), new string('x', 128), new string('\u5B57', 42) + "a",
+                        new string('\u5B57', 43), new string('\u5B57', 5461), new string('\u5B57', 5461) + "a", new string('x', 16384),
+                        new string('é', 128), "a\uD800b", "\uDC00", new string('x', 63) + "\uD800🚀", new string('\uD800', 8192),
+                        "A📦-text-\u5B57-emoji" + new string('b', 103), "A📦" + new string('\u5B57', 103),
+                        "text\uD800with more letters" + new string('a', 53) })
+                    {
+                        // Use an independent replacement encoder for both valid and malformed UTF-16.
+                        byte[] encoded = System.Text.Encoding.UTF8.GetBytes(text);
+                        var wire = new List<byte> { 18 };
+                        int length = encoded.Length;
+                        while (length >= 128)
+                        {
+                            wire.Add((byte)((length & 127) | 128));
+                            length >>= 7;
+                        }
+                        wire.Add((byte)length);
+                        wire.AddRange(encoded);
+                        var value = new Child { Name = text };
+                        var expected = wire.ToArray();
+                        Same(LuminPackSerializer.Serialize(value), expected);
+                        var copy = LuminPackSerializer.Deserialize<Child>(expected);
+                        if (copy.Name != System.Text.Encoding.UTF8.GetString(encoded))
+                            throw new Exception("UTF-8 replacement or prefix expansion");
+                        for (int cut = 0; cut <= 1; cut++)
+                        {
+                            var storage = new byte[expected.Length + 2];
+                            int size = expected.Length - cut;
+                            storage[0] = storage[size + 1] = 0x55;
+                            Span<byte> window = storage.AsSpan(1, size);
+                            var writer = new LuminPack.Core.LuminPackWriter(ref window);
+                            bool rejected = false;
+                            try { LuminPackSerializer.Serialize(ref writer, in value); }
+                            catch (Exception ex) when (cut != 0 && ex.GetType().Name == "LuminPackException") { rejected = true; }
+                            if (rejected != (cut != 0) || storage[0] != 0x55 || storage[size + 1] != 0x55)
+                                throw new Exception("UTF-8 window bounds");
+                            if (!rejected)
+                            {
+                                if (writer.Position != size) throw new Exception("UTF-8 cursor");
+                                Same(window, expected);
+                            }
+                        }
+                    }
+                    foreach (int size in new[] { 0, 1, 8, 15, 31, 32, 64, 127, 128, 512 })
+                    {
+                        var storage = new byte[size + 8];
+                        for (int i = 0; i < storage.Length; i++) storage[i] = (byte)i;
+                        Span<byte> window = storage.AsSpan(1);
+                        byte[] expected = window.Slice(0, size).ToArray();
+                        var writer = new LuminPack.Core.LuminPackWriter(ref window);
+                        writer.WriteProtobufBytes(window.Slice(0, size));
+                        var reader = new LuminPack.Core.LuminPackProtobufReader(window.Slice(0, writer.Position), size, 0, 1);
+                        Same(reader.ReadBytes(), expected);
+                        if (!reader.End) throw new Exception("overlapping bytes field");
+                    }
+                    using var owner = new LuminBufferWriter(true);
+                    var growing = new LuminPack.Core.LuminPackWriter(owner);
+                    growing.EnsureAdditionalCapacity(512);
+                    int count = growing.Buffer.Length * 3 / 4;
+                    for (int i = 0; i < count; i++) growing.Buffer[i] = (byte)i;
+                    byte[] original = growing.Buffer.Slice(0, count).ToArray();
+                    growing.Advance(count);
+                    growing.WriteProtobufBytes(growing.Buffer.Slice(0, count));
+                    var moved = new LuminPack.Core.LuminPackProtobufReader(
+                        growing.Buffer.Slice(count, growing.Position - count), count, 0, 1);
+                    Same(moved.ReadBytes(), original);
+                    if (!moved.End) throw new Exception("relocated bytes field");
+                }
+
+                private static void CheckSegments()
+                {
+                    var mixed = Convert.FromHexString("0A0301960112030002011A0300800108032201612A016130010A000A0104" +
+                        "2201622A0010002A016232020001");
+                    var result = LuminPackSerializer.Deserialize<Segments>(mixed);
+                    if (!result.Numbers.AsSpan().SequenceEqual(new long[] { 1, 150, 3, 4 }) ||
+                        !result.Bits.AsSpan().SequenceEqual(new[] { false, true, true, false }) ||
+                        result.Flags.Count != 2 || result.Flags[0] || !result.Flags[1] ||
+                        result.Names.Count != 2 || result.Names[1] != "b" ||
+                        !result.Labels.AsSpan().SequenceEqual(new[] { "a", "", "b" }) ||
+                        !result.Modes.AsSpan().SequenceEqual(new[] { Mode.Active, Mode.Zero, Mode.Active }))
+                        throw new Exception("expanded, packed and interleaved fields");
+                    Same(LuminPackSerializer.Serialize(result), Convert.FromHexString(
+                        "0A0501960103041204000101001A0200012201612201622A01612A002A01623203010001"));
+                    foreach (string hex in new[] { "0A050101010101", "08010A000A0401010101", "100110011203010101",
+                        "12050001000001", "1A050001000001", "2A0022002A002A0022002A002A00", "320180", "0A01010A0180" })
+                    {
+                        try { LuminPackSerializer.Deserialize<Segments>(Convert.FromHexString(hex)); }
+                        catch (InvalidDataException) { continue; }
+                        throw new Exception("accepted invalid repeated field " + hex);
+                    }
+                    const string map = "2A04080110012A04080210022A0408011003";
+                    var limited = LuminPackSerializer.Deserialize<Limited>(Convert.FromHexString(map));
+                    if (limited.Map.Count != 2 || limited.Map[1] != 3) throw new Exception("duplicate map key at limit");
+                    try { LuminPackSerializer.Deserialize<Limited>(Convert.FromHexString(map + "2A020803")); }
+                    catch (InvalidDataException) { return; }
+                    throw new Exception("map limit");
+                }
+
+                private static void CheckMaps()
+                {
+                    var unique = Convert.FromHexString("4A050A016110014A050A016210024A050A016310034A050A01641004");
+                    var repeated = Convert.FromHexString("4A050A016110014A050A016110024A050A016310034A050A01611004");
+                    var map = LuminPackSerializer.Deserialize<Message>(repeated).Scores;
+                    if (map.Count != 2 || map["a"] != 4 || map["c"] != 3)
+                        throw new Exception("map replay overwrote a later key");
+                    if (Allocated(() => GC.KeepAlive(LuminPackSerializer.Deserialize<Message>(repeated))) !=
+                        Allocated(() => GC.KeepAlive(LuminPackSerializer.Deserialize<Message>(unique))))
+                        throw new Exception("duplicate map entries rebuilt a second dictionary");
+                    var defaults = LuminPackSerializer.Deserialize<Message>(Convert.FromHexString("4A004A02100508014A030A0161"));
+                    if (defaults.Id != 1 || defaults.Scores.Count != 2 || defaults.Scores[""] != 5 || defaults.Scores["a"] != 0)
+                        throw new Exception("omitted or interleaved map fields");
+
+                    // Build a chain long enough to make the native bucket builder decline.
+                    var source = new IntegerMap { Entries = new() };
+                    int stride = source.Entries.EnsureCapacity(128);
+                    for (int i = 0; i < 128; i++) source.Entries.Add(i * stride, i);
+                    var copy = LuminPackSerializer.Deserialize<IntegerMap>(LuminPackSerializer.Serialize(source));
+                    if (copy.Entries.Count != 128) throw new Exception("collision fallback count");
+                    for (int i = 0; i < 128; i++)
+                        if (copy.Entries[i * stride] != i) throw new Exception("collision fallback value");
+                }
+
+                private static void CheckAllocations()
+                {
+                    var value = new Message
+                    {
+                        Id = -1, Text = "a\uD800b", Data = new byte[145], Note = new string('\u5B57', 63),
+                        Child = new Child { Name = "🔋" }, Children = new[] { new Child { Name = "item" },
+                            new Child { Name = new string('a', 512) }, new Child { Name = "A📦-text-emoji" + new string('b', 64) } },
+                        Expanded = new[] { 1, 128, -1, int.MinValue }, Scores = new() { ["x"] = 1, ["y"] = -1, ["z"] = 2 }
+                    };
+                    for (int i = 0; i < 65; i++) value.Values.Add((uint)i);
+                    using var buffer = new LuminBufferWriter(true);
+                    using var stream = new MemoryStream();
+                    var output = new ArrayBufferWriter<byte>();
+                    IBufferWriter<byte> sink = output;
+                    for (int pass = 0; pass < 2; pass++)
+                    {
+                        if (pass == 1)
+                        {
+                            value.Scores.Remove("y");
+                            value.Values.Add(uint.MaxValue);
+                            value.Text = new string('\uD800', 128);
+                        }
+                        byte[] expected = LuminPackSerializer.Serialize(value);
+                        var storage = new byte[expected.Length];
+                        long allocation = Allocated(() => GC.KeepAlive(AllocateResult(expected.Length)));
+                        long returned = Allocated(() => GC.KeepAlive(LuminPackSerializer.Serialize(value)));
+                        if (allocation <= 0 || returned != allocation)
+                            throw new Exception("additional byte[] serialization allocation " + (returned - allocation));
+                        long reused = Allocated(() =>
+                        {
+                            buffer.ResetWrittenCount();
+                            LuminPackSerializer.Serialize(value, buffer);
+                            output.ResetWrittenCount();
+                            LuminPackSerializer.Serialize(value, sink);
+                            Span<byte> window = storage;
+                            var writer = new LuminPack.Core.LuminPackWriter(ref window);
+                            LuminPackSerializer.Serialize(ref writer, in value);
+                            buffer.Reset();
+                            LuminPackSerializer.Serialize<Message, LuminPackUtf16LengthOptions>(value, buffer);
+                            stream.Position = 0;
+                            LuminPackSerializer.SerializeAsync(stream, value).GetAwaiter().GetResult();
+                        });
+                        if (reused != 0) throw new Exception("reused Protobuf writes allocated " + reused);
+                        Same(buffer.GetSpan(), expected);
+                        Same(output.WrittenSpan, expected);
+                        Same(storage, expected);
+                        Same(stream.GetBuffer().AsSpan(0, (int)stream.Position), expected);
+                        var map = LuminPackSerializer.Deserialize<Message>(expected).Scores;
+                        if (map.Count != value.Scores.Count || map["z"] != 2 || map.ContainsKey("y") != (pass == 0))
+                            throw new Exception("dense or sparse dictionary traversal");
+                    }
+
+                    var bytes = LuminPackSerializer.Serialize(new Message { Text = "shared \u5B57\u7B26\u4E32", Data = new byte[] { 1, 2 } });
+                    var current = LuminPackSerializer.Deserialize<Message>(bytes);
+                    var previous = current.Text;
+                    var data = current.Data;
+                    if (Allocated(() => LuminPackSerializer.Deserialize(bytes, ref current)) != 0 ||
+                        !ReferenceEquals(previous, current.Text) || !ReferenceEquals(data, current.Data))
+                        throw new Exception("unchanged string, bytes and empty containers were rebuilt");
+                    var changed = Convert.FromHexString("12017832020304");
+                    LuminPackSerializer.Deserialize(changed, ref current);
+                    if (current.Text != "x" || current.Data[1] != 4 || data[1] != 2)
+                        throw new Exception("replacement changed previously published storage");
+                }
+
+                private static void CheckPackedReuse()
+                {
+                    var value = new Packed
+                    {
+                        Counts = new uint[65], Deltas = new int[65], Ids = new(),
+                        Points = new() { -0f, BitConverter.Int32BitsToSingle(0x7FC00002) }, Times = new() { long.MinValue }
+                    };
+                    for (int i = 0; i < 65; i++)
+                    {
+                        value.Counts[i] = (uint)i;
+                        value.Deltas[i] = i - 32;
+                        value.Ids.Add(-1 - i);
+                    }
+                    byte[] wire = LuminPackSerializer.Serialize(value);
+                    var current = LuminPackSerializer.Deserialize<Packed>(wire);
+                    var counts = current.Counts;
+                    var ids = current.Ids;
+                    var points = current.Points;
+                    if (Allocated(() => LuminPackSerializer.Deserialize(wire, ref current)) != 0 ||
+                        current.Counts != counts || current.Ids != ids || current.Points != points)
+                        throw new Exception("matching packed storage allocated");
+                    var joined = new List<byte>(wire);
+                    joined.AddRange(Convert.FromHexString("182A1A011700"));
+                    bool rejected = false;
+                    try { LuminPackSerializer.Deserialize(joined.ToArray(), ref current); }
+                    catch (InvalidDataException) { rejected = true; }
+                    if (!rejected || current.Ids != ids || ids.Count != 65)
+                        throw new Exception("malformed fragment changed published storage");
+                    joined.RemoveAt(joined.Count - 1);
+                    joined.AddRange(Convert.FromHexString("080B0A010C"));
+                    LuminPackSerializer.Deserialize(joined.ToArray(), ref current);
+                    if (ids.Count != 65 || current.Ids.Count != 67 || current.Ids[65] != 42 || current.Ids[66] != 23 ||
+                        current.Counts.Length != 67 || current.Counts[66] != 12 || current.Counts == counts)
+                        throw new Exception("appending to retained segments");
+                    value.Points[0] = 0f;
+                    value.Points[1] = BitConverter.Int32BitsToSingle(0x7FC00003);
+                    value.Deltas[63]++;
+                    value.Counts[64]++;
+                    LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(value), ref current);
+                    if (current.Points == points || BitConverter.SingleToInt32Bits(current.Points[0]) != 0 ||
+                        BitConverter.SingleToInt32Bits(current.Points[1]) != 0x7FC00003 ||
+                        current.Deltas[63] != value.Deltas[63] || current.Counts[64] != value.Counts[64])
+                        throw new Exception("packed SIMD mismatch, signed zero or NaN payload");
+                }
+
+                [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+                private static byte[] AllocateResult(int length) => new byte[length];
+
+                private static long Allocated(Action action)
+                {
+                    for (int i = 0; i < 256; i++) action();
+                    long before = GC.GetAllocatedBytesForCurrentThread();
+                    for (int i = 0; i < 128; i++) action();
+                    return GC.GetAllocatedBytesForCurrentThread() - before;
+                }
+
                 private static void Same(ReadOnlySpan<byte> actual, byte[] expected)
                 {
                     if (!actual.SequenceEqual(expected))
@@ -313,7 +592,7 @@ internal static partial class SerializerIssueRegression
             assembly.GetType("Entry")!.GetMethod("Check")!.Invoke(null, null);
         }
         VerifyProtobufDiagnostics(references);
-        Console.WriteLine("Passed Protobuf wire vectors, generated entries, merge, limits and diagnostics.");
+        Console.WriteLine("Passed Protobuf wire vectors, generated entries, allocation budgets, merge, limits and diagnostics.");
     }
 
     /// <summary>Rejects ambiguous field contracts and compares edited output with a fresh driver.</summary>

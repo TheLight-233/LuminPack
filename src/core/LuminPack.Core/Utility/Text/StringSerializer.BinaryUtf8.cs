@@ -55,6 +55,39 @@ public static partial class StringSerializer
         return Serialize<LuminPackUtf8LengthOptions>(value, destination, out _, out written, replaceInvalidSequences: false);
     }
 
+    /// <summary>Encodes a complete record whose format replaces unpaired surrogates.</summary>
+    /// <param name="value">All UTF-16 units in this record.</param>
+    /// <param name="destination">The remaining bounded window.</param>
+    /// <param name="written">The encoded width on success.</param>
+    /// <returns>The status of the final block.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static OperationStatus EncodeReplacingUtf8Record(ReadOnlySpan<char> value, Span<byte> destination, out int written)
+    {
+        bool direct = value.Length < 8;
+#if NET8_0_OR_GREATER
+        // Mixed ARM64 groups can split supplementary characters. Prefer the streaming
+        // encoder for ASCII runs interleaved with surrogate pairs, keeping dense runs intact.
+        if (AdvSimd.Arm64.IsSupported && value.Length >= 48 && value[0] < 128)
+        {
+            ref ushort input = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value));
+            var a = Vector128.LoadUnsafe(ref input);
+            var b = Vector128.LoadUnsafe(ref input, 8);
+            var mask = Vector128.Create((ushort)0xf800);
+            var tag = Vector128.Create((ushort)0xd800);
+            var surrogates = Vector128.Equals(a & mask, tag) | Vector128.Equals(b & mask, tag);
+            direct = surrogates != Vector128<ushort>.Zero && Vector128.LessThanAny(b, Vector128.Create((ushort)128));
+        }
+#endif
+        if (!direct)
+        {
+            OperationStatus status = EncodeUtf8Record(value, destination, out written);
+            if (status is OperationStatus.Done or OperationStatus.DestinationTooSmall)
+                return status;
+        }
+        // Retry malformed UTF-16 without constructing an exception or an encoder fallback buffer.
+        return SerializeAsUtf8(value, destination, out _, out written);
+    }
+
     /// <summary>Compares a checked binary UTF-8 payload with an existing string.</summary>
     /// <param name="payload">The complete record payload.</param>
     /// <param name="text">The immutable string to retain when equal.</param>

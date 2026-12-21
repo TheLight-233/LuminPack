@@ -1330,9 +1330,14 @@ public static partial class LuminPackMarshal
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int CalculateStringByteCount(string s)
     {
-        if (s.Length > 5)
-            return Encoding.UTF8.GetByteCount(s);
+        return s.Length > 5 ? Encoding.UTF8.GetByteCount(s) : CountReplacingUtf8Bytes(s);
+    }
 
+    /// <summary>Counts UTF-8 bytes with one replacement for each isolated surrogate, without a fallback buffer.</summary>
+    /// <param name="s">The complete string.</param>
+    /// <returns>The byte count including replacement characters.</returns>
+    internal static int CountReplacingUtf8Bytes(string s)
+    {
         // Every code unit contributes its first byte; only non-ASCII units update the extra count.
         int total = s.Length;
         for (int index = 0; index < s.Length; index++)
@@ -1341,10 +1346,10 @@ public static partial class LuminPackMarshal
             if (c <= 0x7F)
                 continue;
             if (c <= 0x7FF)
-                total += 1;
+                total = checked(total + 1);
             else
             {
-                total += 2;
+                total = checked(total + 2);
                 // The low surrogate's first byte is already counted, so a valid pair needs no second update.
                 if (char.IsHighSurrogate(c) && index + 1 < s.Length && char.IsLowSurrogate(s[index + 1]))
                     index++;

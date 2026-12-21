@@ -46,6 +46,12 @@ public static class Example
 
 示例输出 `08 96 01 18 03 28 00`。字段 5 显式写入了零值，将它设为 `null` 会省略该字段。接收端可以按任意顺序发送字段。[Protobuf 没有唯一的规范化字节表示](https://protobuf.dev/programming-guides/serialization-not-canonical/)，跨实现验证时应比较解码结果。
 
+## 复用输出缓冲区和字段存储
+
+`Serialize(value)` 返回调用方持有的 `byte[]`。如果无需为每条消息分配结果数组，可以[复用缓冲区](getting-started.cn.md#reusing-a-buffer)，调用 `LuminPackSerializer.Serialize(value, output)`。用完 `output.GetSpan()` 中的数据后，调用 `output.Reset()` 再写下一条独立消息。该 Span 借用缓冲区的存储，使用期间请勿改写或释放缓冲区。首次初始化、扩容和业务回调仍可能产生分配。
+
+`LuminPackSerializer.Deserialize(bytes, ref value)` 可以复用内容相同的字符串、字节数组和打包的数值或布尔字段。字段内容变化或出现后续分段时，可能需要新的存储。缺失字段仍恢复为 Protobuf 默认值。
+
 ## 字段契约
 
 在此模式下，`LuminPackOrder(n)` 的 `n` 就是字段号。字段号必须唯一，范围为 1 至 536870911，排除 19000 至 19999。保留原有编号空缺，删除字段后也不要复用其编号。缺少字段号、编号冲突或契约不受支持时会报告 `LuminPack126`。线格式中不包含成员名。

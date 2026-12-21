@@ -57,14 +57,26 @@ public static partial class StringSerializer
     /// <returns>The exact UTF-16 character count.</returns>
     internal static int GetStrictUtf8CharacterCount(ReadOnlySpan<byte> source)
     {
+        if (!TryGetStrictUtf8CharacterCount(source, out int count))
+            LuminPackExceptionHelper.ThrowFailedEncoding(OperationStatus.InvalidData);
+        return count;
+    }
+
+    /// <summary>Validates a complete UTF-8 payload and counts its UTF-16 units before allocating a string.</summary>
+    /// <param name="source">The bounded payload.</param>
+    /// <param name="count">The exact character count on success.</param>
+    /// <returns>Whether the payload contains valid UTF-8.</returns>
+    internal static bool TryGetStrictUtf8CharacterCount(ReadOnlySpan<byte> source, out int count)
+    {
         try
         {
-            return StrictUtf8.GetCharCount(source);
+            count = StrictUtf8.GetCharCount(source);
+            return true;
         }
         catch (DecoderFallbackException)
         {
-            LuminPackExceptionHelper.ThrowFailedEncoding(OperationStatus.InvalidData);
-            return 0;
+            count = 0;
+            return false;
         }
     }
 
@@ -145,12 +157,36 @@ public static partial class StringSerializer
 
         for (; i < length; i++)
         {
-            LuminPackWriter.Write(ref Unsafe.Add(ref dst, (nint)(uint)((nint)(i << 1))), Unsafe.Add(ref src, (nint)(uint)((nint)i)));
+            Unsafe.Add(ref MemoryMarshal.GetReference(destination), (nint)i) = (char)Unsafe.Add(ref src, (nint)i);
         }
     }
 
-#endif
-#if NET8_0_OR_GREATER
+    /// <summary>Widens an already validated ASCII payload without a second character check.</summary>
+    /// <param name="source">The start of the checked payload.</param>
+    /// <param name="length">The checked payload length.</param>
+    /// <returns>The fully initialized string.</returns>
+    internal static string ReadValidatedAscii(ref byte source, int length)
+    {
+        string text = FastString.Allocate(length);
+        DecodeAsciiString(MemoryMarshal.CreateSpan(ref Unsafe.AsRef(in text.GetPinnableReference()), length), ref source, length);
+        return text;
+    }
+
+    /// <summary>Decodes a short ASCII payload without a separate byte-count pass.</summary>
+    /// <param name="source">The start of the checked payload.</param>
+    /// <param name="length">The exact payload length.</param>
+    /// <returns>The decoded string, or null to use the full decoder.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static string? TryReadShortAsciiString(ref byte source, int length)
+    {
+        if ((uint)(length - 1) <= 2)
+            return ReadTinyAsciiString(ref source, length);
+        if (BitConverter.IsLittleEndian && Vector128.IsHardwareAccelerated &&
+            (uint)(length - 4) <= 28 && source < 128)
+            return length <= 16 ? ReadShortAsciiString(ref source, length) : ShortAsciiTranscoder.TryDecodeMedium(ref source, length);
+        return null;
+    }
+
     /// <summary>Reads one to three ASCII bytes without pinning input or preparing a decoder callback.</summary>
     /// <param name = "source">The validated payload's first byte.</param>
     /// <param name = "length">The payload length, from one through three bytes.</param>
@@ -652,11 +688,7 @@ public static partial class StringSerializer
                 }
 
                 if (Ascii.IsValid(MemoryMarshal.CreateReadOnlySpan(ref source, length)))
-                {
-                    string ascii = FastString.Allocate(length);
-                    DecodeAsciiString(MemoryMarshal.CreateSpan(ref Unsafe.AsRef(in ascii.GetPinnableReference()), length), ref source, length);
-                    return ascii;
-                }
+                    return ReadValidatedAscii(ref source, length);
             }
             else if (UseUtf8Runs && utf16Length >= 8 && IsWideUtf8Record(source, length, utf16Length))
             {

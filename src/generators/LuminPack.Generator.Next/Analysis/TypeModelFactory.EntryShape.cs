@@ -56,7 +56,10 @@ internal static partial class TypeModelFactory
                 payload = declared.Model;
 
             if (payload?.Policy.Protobuf != null)
-                return EntryShape.Pooled;
+            {
+                // A Protobuf message owns its bounded cursor and has no native null marker or fixed root width.
+                return new EntryShape(EntryKind.Pooled, statelessRead: IsStatelessPayload(payload));
+            }
             EntryShape write = EntryWriteShape(type, member, payload);
             bool stateless = payload == null ? IsStatelessMember(member) : IsStatelessPayload(payload);
             bool nullObject = payload is RecordModel

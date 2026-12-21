@@ -1,9 +1,11 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using System.Text;
+using System.Runtime.InteropServices;
 using LuminPack.Code;
 using LuminPack.Internal;
+using LuminPack.Utility;
 
 namespace LuminPack.Core;
 
@@ -61,14 +63,29 @@ public ref partial struct LuminPackWriter
             AdvanceProven(count);
             return;
         }
-        int width = ProtobufWidth(value) + (tag == 0 ? 0 : 1);
-        Span<byte> block = Reserve(Position, width);
+        int groups = ProtobufWidth(value);
+        int width = groups + (tag == 0 ? 0 : 1);
+        EnsureAdditionalCapacity(width);
+        ref byte cursor = ref Current;
         if (tag != 0)
+            cursor = ref WriteReserved(ref cursor, tag);
+        if (BitConverter.IsLittleEndian && (groups == 5 || value >= unchecked((ulong)int.MinValue)))
         {
-            block[0] = tag;
-            block = block.Slice(1);
+            // The first four continuation groups carry the low 28 bits. For a negative
+            // int32 the remaining bits after group five are always sign extension.
+            uint low = unchecked((uint)value);
+            uint head = 0x80808080u | (low & 127u) | ((low << 1) & 0x7f00u) |
+                ((low << 2) & 0x7f0000u) | ((low << 3) & 0x7f000000u);
+            cursor = ref WriteReserved(ref cursor, head);
+            cursor = unchecked((byte)(value >> 28));
+            if (groups == 10)
+            {
+                Write(ref Unsafe.Add(ref cursor, 1), uint.MaxValue);
+                Unsafe.Add(ref cursor, 5) = 1;
+            }
         }
-        StoreProtobufVarint(block, value);
+        else
+            StoreProtobufVarint(ref cursor, value);
         AdvanceProven(width);
     }
 
@@ -91,35 +108,35 @@ public ref partial struct LuminPackWriter
     /// <param name="destination">Storage for every seven-bit group.</param>
     /// <param name="value">The unsigned integer bits.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void StoreProtobufVarint(Span<byte> destination, ulong value)
+    private static void StoreProtobufVarint(ref byte destination, ulong value)
     {
         int index = 0;
         while (value >= 128)
         {
-            destination[index++] = unchecked((byte)(value | 128));
+            Unsafe.Add(ref destination, index++) = unchecked((byte)(value | 128));
             value >>= 7;
         }
-        destination[index] = (byte)value;
+        Unsafe.Add(ref destination, index) = (byte)value;
     }
 
     /// <summary>Writes little-endian fixed32, sfixed32 or float bits.</summary>
     /// <param name="value">The field bits.</param>
     [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteProtobufFixed32(uint value)
     {
-        BinaryPrimitives.WriteUInt32LittleEndian(Reserve(Position, 4), value);
-        AdvanceProven(4);
+        EnsureAdditionalCapacity(sizeof(uint));
+        Write(BitConverter.IsLittleEndian ? value : BinaryPrimitives.ReverseEndianness(value));
     }
 
     /// <summary>Writes little-endian fixed64, sfixed64 or double bits.</summary>
     /// <param name="value">The field bits.</param>
     [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteProtobufFixed64(ulong value)
     {
-        Span<byte> bytes = Reserve(Position, 8);
-        BinaryPrimitives.WriteUInt32LittleEndian(bytes, unchecked((uint)value));
-        BinaryPrimitives.WriteUInt32LittleEndian(bytes.Slice(4), (uint)(value >> 32));
-        AdvanceProven(8);
+        EnsureAdditionalCapacity(sizeof(ulong));
+        Write(BitConverter.IsLittleEndian ? value : BinaryPrimitives.ReverseEndianness(value));
     }
 
     /// <summary>Writes a Protobuf bytes value including its byte count.</summary>
@@ -127,9 +144,29 @@ public ref partial struct LuminPackWriter
     [EditorBrowsable(EditorBrowsableState.Never)]
     public void WriteProtobufBytes(scoped ReadOnlySpan<byte> value)
     {
-        WriteProtobufVarint((uint)value.Length);
-        value.CopyTo(Reserve(Position, value.Length));
-        AdvanceProven(value.Length);
+        int prefix = UnsignedHeaderLength((uint)value.Length);
+        int width = checked(prefix + value.Length);
+        int start = Position;
+        if ((ulong)(uint)start + (uint)width > (uint)_buffer.Length)
+        {
+            // An input obtained from the same writer must follow its storage when growth returns the old array.
+            bool owned = _buffer.Overlaps(value, out int offset) && offset >= 0 && value.Length <= _buffer.Length - offset;
+            EnsureAdditionalCapacity(width);
+            if (owned)
+                value = _buffer.Slice(offset, value.Length);
+        }
+        Span<byte> record = _buffer.Slice(start);
+        if (!value.IsEmpty)
+        {
+            Span<byte> payload = record.Slice(prefix, value.Length);
+            if (value.Overlaps(payload))
+                value.CopyTo(payload);
+            else
+                LuminPackMarshal.CopyCollectionPayload(ref MemoryMarshal.GetReference(payload),
+                    ref MemoryMarshal.GetReference(value), (uint)value.Length);
+        }
+        WriteUnsignedHeader(record, (uint)value.Length);
+        AdvanceProven(width);
     }
 
     /// <summary>Writes one Protobuf string with a UTF-8 byte count.</summary>
@@ -137,23 +174,83 @@ public ref partial struct LuminPackWriter
     [EditorBrowsable(EditorBrowsableState.Never)]
     public void WriteProtobufString(string value)
     {
-#if NET8_0_OR_GREATER
-        if ((uint)(value.Length - 4) <= 28 && ShortAsciiTranscoder.IsSupported)
+        int length = value.Length;
+        if ((uint)(length - 4) <= 28 && ShortAsciiTranscoder.IsSupported && value[0] < 128)
         {
-            int size = value.Length + 1;
-            EnsureAdditionalCapacity(size);
-            if (ShortAsciiTranscoder.TryEncode(value, Buffer.Slice(Position + 1, value.Length), escapeJson: false))
+            EnsureAdditionalCapacity(length + 1);
+            if (ShortAsciiTranscoder.TryEncode(value, _buffer.Slice(Position + 1, length), escapeJson: false))
             {
-                Current = (byte)value.Length;
-                AdvanceProven(size);
+                Current = (byte)length;
+                AdvanceProven(length + 1);
                 return;
             }
         }
-#endif
-        int length = Encoding.UTF8.GetByteCount(value);
-        WriteProtobufVarint((uint)length);
-        Encoding.UTF8.GetBytes(value.AsSpan(), Reserve(Position, length));
-        AdvanceProven(length);
+        WriteProtobufUtf8(value);
+    }
+
+    /// <summary>Encodes a length-prefixed UTF-8 payload in place, including exact caller-owned windows.</summary>
+    /// <param name="value">The complete field value.</param>
+    private void WriteProtobufUtf8(string value)
+    {
+        // UTF-8 needs at least one byte per UTF-16 unit. Reserve the minimum prefix so
+        // a caller-provided span of exactly the encoded size always works.
+        int length = value.Length;
+        int prefix = UnsignedHeaderLength((uint)length);
+        int start = Position;
+        if ((ulong)(uint)start + (uint)length + (uint)prefix > (uint)_buffer.Length)
+        {
+            WriteSizedProtobufUtf8(value);
+            return;
+        }
+        Span<byte> payload = _buffer.Slice(start + prefix);
+        OperationStatus status = StringSerializer.EncodeReplacingUtf8Record(value, payload, out int written);
+        if (status == OperationStatus.DestinationTooSmall)
+        {
+            WriteSizedProtobufUtf8(value);
+            return;
+        }
+        if (status != OperationStatus.Done)
+            LuminPackExceptionHelper.ThrowFailedEncoding(status);
+        if (written < 128)
+        {
+            Current = (byte)written;
+            AdvanceProven(written + 1);
+            return;
+        }
+        int width = UnsignedHeaderLength((uint)written);
+        AdvanceProven(prefix + written);
+        if (width != prefix)
+            ExpandProtobufLength(start, prefix, width, written);
+        WriteUnsignedHeader(_buffer.Slice(start), (uint)written);
+    }
+
+    /// <summary>Sizes an exhausted window once to grow directly to the complete UTF-8 field.</summary>
+    /// <param name="value">The complete field value.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void WriteSizedProtobufUtf8(string value)
+    {
+        int count = LuminPackMarshal.CountReplacingUtf8Bytes(value);
+        int prefix = UnsignedHeaderLength((uint)count);
+        Span<byte> record = Reserve(Position, checked(prefix + count));
+        var status = StringSerializer.SerializeAsUtf8(value, record.Slice(prefix), out _, out int written);
+        if (status != OperationStatus.Done || written != count)
+            LuminPackExceptionHelper.ThrowFailedEncoding(status);
+        WriteUnsignedHeader(record, (uint)count);
+        AdvanceProven(prefix + count);
+    }
+
+    /// <summary>Moves a committed field only when its length crosses a base-128 boundary.</summary>
+    /// <param name="start">The absolute prefix offset.</param>
+    /// <param name="prefix">The initially reserved prefix width.</param>
+    /// <param name="width">The required prefix width.</param>
+    /// <param name="length">The committed payload length.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ExpandProtobufLength(int start, int prefix, int width, int length)
+    {
+        EnsureAdditionalCapacity(width - prefix);
+        // Growth can replace the backing array. Reacquire both overlapping windows.
+        _buffer.Slice(start + prefix, length).CopyTo(_buffer.Slice(start + width));
+        AdvanceProven(width - prefix);
     }
 
     /// <summary>Starts a length-delimited field after its tag without measuring the nested message twice.</summary>
@@ -180,11 +277,8 @@ public ref partial struct LuminPackWriter
             Buffer[offset] = (byte)length;
             return;
         }
-        int width = ProtobufWidth((uint)length);
-        EnsureAdditionalCapacity(width - 1);
-        Span<byte> block = Buffer.Slice(offset, checked(width + length));
-        block.Slice(1, length).CopyTo(block.Slice(width));
-        StoreProtobufVarint(block, (uint)length);
-        AdvanceProven(width - 1);
+        int width = UnsignedHeaderLength((uint)length);
+        ExpandProtobufLength(offset, 1, width, length);
+        WriteUnsignedHeader(_buffer.Slice(offset), (uint)length);
     }
 }

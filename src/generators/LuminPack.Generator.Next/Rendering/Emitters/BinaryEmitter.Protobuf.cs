@@ -80,16 +80,9 @@ internal static partial class BinaryEmitter
     /// <returns>Whether to emit a block path in addition to the portable loop.</returns>
     private static bool ProtoBlock(PayloadRenderModel model, ProtobufField field) =>
         field.Cardinality is ProtobufCardinality.Array or ProtobufCardinality.List &&
-        (ProtoWire(field.Kind) is 1 or 5
+        (ProtoWire(field.Kind) is 1 or 5 || field.Kind == ProtobufKind.Bool
             ? model.Net8 || field.Cardinality == ProtobufCardinality.Array
             : model.Net8 && field.Kind is ProtobufKind.Int32 or ProtobufKind.UInt32 or ProtobufKind.SInt32);
-
-    /// <summary>Identifies arrays that can read the first segment into their final storage.</summary>
-    /// <param name="model">The target framework and message contract.</param>
-    /// <param name="field">The explicit field contract.</param>
-    /// <returns>Whether a deferred accumulator is needed for further occurrences.</returns>
-    private static bool ProtoBlockArray(PayloadRenderModel model, ProtobufField field) =>
-        field.Cardinality == ProtobufCardinality.Array && ProtoBlock(model, field);
 
     /// <summary>Emits direct scalar writes, repeated loops, and length-delimited child calls.</summary>
     /// <param name="model">The message contract.</param>
@@ -120,58 +113,7 @@ internal static partial class BinaryEmitter
             body.Add("var " + item + " = " + (member.Mirrored ? "local." : "value!.") + member.Name + ";");
             if (field.Cardinality is ProtobufCardinality.Array or ProtobufCardinality.List or ProtobufCardinality.Map)
             {
-                string count = field.Cardinality == ProtobufCardinality.Array ? ".Length" : ".Count";
-                body.Add("if (" + item + " is not null && " + item + count + " != 0)");
-                body.Add("{");
-                if (field.Packed)
-                    body.Add("writer.WriteProtobufVarint(" + ProtoTag(field.Number, 2) + ");");
-                bool bulk = field.Packed && ProtoBlock(model, field);
-                if (bulk)
-                {
-                    string span = field.Cardinality == ProtobufCardinality.List
-                        ? w.A("LuminPackMarshal") + ".GetListSpan(" + item + ")" : item + ".AsSpan()";
-                    if (ProtoWire(field.Kind) == 0)
-                    {
-                        if (field.Kind == ProtobufKind.UInt32)
-                            span = "global::System.Runtime.InteropServices.MemoryMarshal.Cast<uint, int>(" + span + ")";
-                        body.Add("if (!writer.TryWriteProtobufPacked32(" + span + ", " + (field.Kind == ProtobufKind.SInt32 ? "true" : "false") + "))");
-                    }
-                    else
-                    {
-                        body.Add("if (global::System.BitConverter.IsLittleEndian)");
-                        body.Add("{");
-                        body.Add("writer.WriteProtobufBytes(global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(" + span + "));");
-                        body.Add("}");
-                        body.Add("else");
-                    }
-                    body.Add("{");
-                }
-                if (field.Packed)
-                    body.Add("int packed = writer.BeginProtobufLength();");
-                body.Add("foreach (var element in " + item + ")");
-                body.Add("{");
-                if (field.Kind is ProtobufKind.Message or ProtobufKind.String or ProtobufKind.Bytes)
-                {
-                    string element = field.Cardinality == ProtobufCardinality.Map ? "element.Value" : "element";
-                    body.Add("if (" + element + " is null)");
-                    body.Add("\t" + w.A("LuminPackExceptionHelper") + ".ThrowArgumentException(\"A Protobuf collection cannot contain null.\");");
-                }
-                if (field.Cardinality == ProtobufCardinality.Map)
-                {
-                    body.Add("writer.WriteProtobufVarint(" + ProtoTag(field.Number, 2) + ");");
-                    body.Add("int entry = writer.BeginProtobufLength();");
-                    WriteProtoValue(body, field.KeyKind, field.KeyType, "element.Key", 1);
-                    WriteProtoValue(body, field.Kind, field.Type, "element.Value", 2);
-                    body.Add("writer.EndProtobufLength(entry);");
-                }
-                else
-                    WriteProtoValue(body, field.Kind, field.Type, "element", field.Packed ? 0 : field.Number);
-                body.Add("}");
-                if (field.Packed)
-                    body.Add("writer.EndProtobufLength(packed);");
-                if (bulk)
-                    body.Add("}");
-                body.Add("}");
+                WriteProtoCollection(body, w, model, field, item);
                 continue;
             }
             string condition = field.Cardinality switch
@@ -197,6 +139,123 @@ internal static partial class BinaryEmitter
         }
         body.AddRange(model.WriteAfter);
         return body;
+    }
+
+    /// <summary>Uses checked collection storage when elements cannot call user code during iteration.</summary>
+    /// <param name="body">The receiving statements.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="model">The target framework and message contract.</param>
+    /// <param name="field">The repeated field contract.</param>
+    /// <param name="item">The captured collection.</param>
+    private static void WriteProtoCollection(List<string> body, CodeWriter w, PayloadRenderModel model,
+        ProtobufField field, string item)
+    {
+        string count = field.Cardinality == ProtobufCardinality.Array ? ".Length" : ".Count";
+        body.Add("if (" + item + " is not null && " + item + count + " != 0)");
+        body.Add("{");
+        bool scalar = field.Kind is not (ProtobufKind.Message or ProtobufKind.Struct);
+        if (field.Cardinality == ProtobufCardinality.Map)
+        {
+            if (scalar)
+            {
+                body.Add("int count = " + item + ".Count;");
+                body.Add("if (" + w.A("LuminPackMarshal") + ".TryGetDenseDictionaryView(" + item + ", out var view) &&");
+                body.Add("\tview._count == count && view._freeCount == 0 && view._entries is { } entries && entries.Length >= count)");
+                body.Add("{");
+                body.Add("int version = view._version;");
+                body.Add("ref var first = ref " + w.A("LuminPackMarshal") + ".GetNotNullArrayReference(entries);");
+                body.Add("for (int i = 0; i < count; i++)");
+                body.Add("{");
+                body.Add("ref var element = ref " + w.A("Unsafe") + ".Add(ref first, i);");
+                WriteProtoEntry(body, w, field);
+                body.Add("}");
+                body.Add("if (view._version != version || view._count != count || view._freeCount != 0)");
+                body.Add("\t" + w.A("LuminPackExceptionHelper") + ".ThrowCollectionModifiedDuringSerialization();");
+                body.Add("}");
+                body.Add("else");
+                body.Add("\tWriteSparse(ref writer, " + item + ");");
+                body.Add(w.MethodImpl("NoInlining"));
+                body.Add("static void WriteSparse(ref " + w.A("LuminPackWriter") + " writer, global::System.Collections.Generic.Dictionary<" +
+                    field.KeyType + ", " + field.Type + "> source)");
+                body.Add("{");
+            }
+            body.Add("foreach (var element in " + (scalar ? "source" : item) + ")");
+            body.Add("{");
+            WriteProtoEntry(body, w, field);
+            body.Add("}");
+            if (scalar)
+                body.Add("}");
+            body.Add("}");
+            return;
+        }
+
+        bool listSpan = model.Net8 && scalar && field.Cardinality == ProtobufCardinality.List;
+        if (listSpan)
+            body.Add("var elements = " + w.A("LuminPackMarshal") + ".GetListSpan(" + item + ");");
+        if (field.Packed)
+            body.Add("writer.WriteProtobufVarint(" + ProtoTag(field.Number, 2) + ");");
+        bool bulk = field.Packed && ProtoBlock(model, field);
+        if (bulk)
+        {
+            string span = listSpan ? "elements" : item + ".AsSpan()";
+            if (field.Kind == ProtobufKind.Bool)
+                body.Add("if (!writer.TryWriteProtobufBooleans(" + span + "))");
+            else if (ProtoWire(field.Kind) == 0)
+            {
+                if (field.Kind == ProtobufKind.UInt32)
+                    span = "global::System.Runtime.InteropServices.MemoryMarshal.Cast<uint, int>(" + span + ")";
+                body.Add("if (!writer.TryWriteProtobufPacked32(" + span + ", " + (field.Kind == ProtobufKind.SInt32 ? "true" : "false") + "))");
+            }
+            else
+            {
+                body.Add("if (global::System.BitConverter.IsLittleEndian)");
+                body.Add("{");
+                body.Add("writer.WriteProtobufBytes(global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(" + span + "));");
+                body.Add("}");
+                body.Add("else");
+            }
+            body.Add("{");
+        }
+        if (field.Packed)
+            body.Add("int packed = writer.BeginProtobufLength();");
+        body.Add("foreach (var element in " + (listSpan ? "elements" : item) + ")");
+        body.Add("{");
+        CheckProtoElement(body, w, field, "element");
+        WriteProtoValue(body, field.Kind, field.Type, "element", field.Packed ? 0 : field.Number);
+        body.Add("}");
+        if (field.Packed)
+            body.Add("writer.EndProtobufLength(packed);");
+        if (bulk)
+            body.Add("}");
+        body.Add("}");
+    }
+
+    /// <summary>Rejects null elements before emitting any part of an element.</summary>
+    /// <param name="body">The receiving statements.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="field">The repeated field contract.</param>
+    /// <param name="value">The element expression.</param>
+    private static void CheckProtoElement(List<string> body, CodeWriter w, ProtobufField field, string value)
+    {
+        if (field.Kind is ProtobufKind.Message or ProtobufKind.String or ProtobufKind.Bytes)
+        {
+            body.Add("if (" + value + " is null)");
+            body.Add("\t" + w.A("LuminPackExceptionHelper") + ".ThrowArgumentException(\"A Protobuf collection cannot contain null.\");");
+        }
+    }
+
+    /// <summary>Emits the synthetic entry message shared by dense and enumerated map writes.</summary>
+    /// <param name="body">The receiving statements.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="field">The map contract.</param>
+    private static void WriteProtoEntry(List<string> body, CodeWriter w, ProtobufField field)
+    {
+        CheckProtoElement(body, w, field, "element.Value");
+        body.Add("writer.WriteProtobufVarint(" + ProtoTag(field.Number, 2) + ");");
+        body.Add("int entry = writer.BeginProtobufLength();");
+        WriteProtoValue(body, field.KeyKind, field.KeyType, "element.Key", 1);
+        WriteProtoValue(body, field.Kind, field.Type, "element.Value", 2);
+        body.Add("writer.EndProtobufLength(entry);");
     }
 
     /// <summary>Writes an explicitly present value, including default values inside packed blocks and maps.</summary>
@@ -267,22 +326,17 @@ internal static partial class BinaryEmitter
             switch (field.Cardinality)
             {
                 case ProtobufCardinality.Array:
-                case ProtobufCardinality.List:
-                    type = "global::System.Collections.Generic.List<" + type + ">";
-                    initial = "new " + type + "()";
-                    if (ProtoBlockArray(model, field))
-                    {
-                        body.Add(field.Type + "[]? " + name + "Block = null;");
-                        type += "?";
-                        initial = "null";
-                        temps[i] = "(" + name + "?.ToArray() ?? " + name + "Block ?? global::System.Array.Empty<" + field.Type + ">())";
-                    }
-                    else if (field.Cardinality == ProtobufCardinality.Array)
-                        temps[i] += ".ToArray()";
+                    type += "[]?";
+                    initial = "null";
+                    body.Add("int " + name + "Count = 0;");
+                    temps[i] = "(" + name + " ?? global::System.Array.Empty<" + field.Type + ">())";
                     break;
+                case ProtobufCardinality.List:
                 case ProtobufCardinality.Map:
-                    type = "global::System.Collections.Generic.Dictionary<" + field.KeyType + ", " + type + ">";
-                    initial = "new " + type + "()";
+                    if (model.Net8 && field.Cardinality == ProtobufCardinality.List && ProtoWire(field.Kind) != 2)
+                        body.Add("bool " + name + "Retained = false;");
+                    type = ProtoContainerType(field) + "?";
+                    initial = "null";
                     break;
                 case ProtobufCardinality.Optional:
                 case ProtobufCardinality.Nullable:
@@ -308,10 +362,11 @@ internal static partial class BinaryEmitter
                 RenderMember member = model.Members[i];
                 string source = (member.Mirrored ? "seed." : "value!.") + member.Name;
                 string target = "field" + VersionNumber(i);
-                if (ProtoBlockArray(model, model.Protobuf[i]))
-                    body.Add(target + "Block = " + source + ";");
-                else if (model.Protobuf[i].Cardinality == ProtobufCardinality.Array)
-                    body.Add("if (" + source + " is not null) " + target + ".AddRange(" + source + ");");
+                if (model.Protobuf[i].Cardinality == ProtobufCardinality.Array)
+                {
+                    body.Add(target + " = " + source + ";");
+                    body.Add(target + "Count = " + target + "?.Length ?? 0;");
+                }
                 else if (model.Protobuf[i].Cardinality is ProtobufCardinality.Map or ProtobufCardinality.List ||
                     model.Protobuf[i].Cardinality == ProtobufCardinality.Singular && model.Protobuf[i].Kind is ProtobufKind.String or ProtobufKind.Bytes)
                     body.Add(target + " = " + source + " ?? " + target + ";");
@@ -332,62 +387,30 @@ internal static partial class BinaryEmitter
             uint wire = ProtoWire(field.Kind);
             bool repeated = field.Cardinality is ProtobufCardinality.Array or ProtobufCardinality.List;
             if (repeated && wire != 2)
-            {
-                body.Add("case " + ProtoTag(field.Number, 2) + ":");
-                body.Add("{");
-                bool array = field.Cardinality == ProtobufCardinality.Array;
-                string first = array ? target + " is null && " + target + "Block is null" : target + ".Count == 0";
-                if (wire is 1 or 5 && ProtoBlock(model, field))
-                {
-                    body.Add("if (global::System.BitConverter.IsLittleEndian && " + first + ")");
-                    body.Add("{");
-                    if (array)
-                    {
-                        string width = wire == 5 ? "4" : "8";
-                        body.Add("var block = message.ReadPackedBytes(" + width + ");");
-                        body.Add(target + "Block = new " + field.Type + "[block.Length / " + width + "];");
-                        body.Add("block.CopyTo(global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(" + target + "Block.AsSpan()));");
-                    }
-                    else
-                        body.Add("message.ReadPackedFixedList(" + target + ");");
-                    body.Add("break;");
-                    body.Add("}");
-                }
-                body.Add("var packed = message.ReadBlock(true);");
-                if (wire == 0 && ProtoBlock(model, field))
-                {
-                    string store = array ? "null, out " + target + "Block" : target + ", out _";
-                    body.Add("if (" + first + " && packed.TryReadPacked32<" + field.Type + ">(" + store + ", " +
-                        (field.Kind == ProtobufKind.SInt32 ? "true" : "false") + "))");
-                    body.Add("\tbreak;");
-                }
-                if (ProtoBlockArray(model, field))
-                    PrepareProtoSegments(body, field, target);
-                body.Add("while (!packed.End)");
-                body.Add("{");
-                body.Add("message.CheckAppend(" + target + ".Count);");
-                body.Add(target + ".Add(" + ReadProtoScalar(field.Kind, field.Type, "packed") + ");");
-                body.Add("}");
-                body.Add("break;");
-                body.Add("}");
-            }
+                ReadProtoPacked(body, w, model, i, target, wire);
             body.Add("case " + ProtoTag(field.Number, field.Cardinality == ProtobufCardinality.Map ? 2 : wire) + ":");
             body.Add("{");
             if (field.Cardinality == ProtobufCardinality.Map)
-                ReadProtoMap(body, field, target);
+                ReadProtoMap(body, w, model, field, target);
             else if (repeated)
             {
-                if (ProtoBlockArray(model, field))
-                    PrepareProtoSegments(body, field, target);
-                body.Add("message.CheckAppend(" + target + ".Count);");
+                if (field.Cardinality == ProtobufCardinality.Array)
+                    PrepareProtoArray(body, field, target, wire);
+                else
+                {
+                    if (model.Net8 && wire != 2)
+                        DetachProtoList(body, field, target);
+                    body.Add(target + " ??= new " + ProtoContainerType(field) + "(message.CountConsecutive(tag));");
+                    body.Add("message.CheckAppend(" + target + ".Count);");
+                }
+                string element = ReadProtoScalar(field.Kind, field.Type, "message");
                 if (field.Kind is ProtobufKind.Message or ProtobufKind.Struct)
                 {
                     body.Add(field.Type + (field.Kind == ProtobufKind.Message ? "?" : "") + " element = default;");
                     body.Add(ProtoOwner(field.Type) + "ReadProtobuf(message.ReadBlock(), ref element, false);");
-                    body.Add(target + ".Add(element!);");
+                    element = "element!";
                 }
-                else
-                    body.Add(target + ".Add(" + ReadProtoScalar(field.Kind, field.Type, "message") + ");");
+                body.Add(ProtoAppend(field, target, element));
             }
             else if (field.Kind == ProtobufKind.Struct && field.Cardinality == ProtobufCardinality.Nullable)
             {
@@ -397,6 +420,8 @@ internal static partial class BinaryEmitter
             }
             else if (field.Kind is ProtobufKind.Message or ProtobufKind.Struct)
                 body.Add(ProtoOwner(field.Type) + "ReadProtobuf(message.ReadBlock(), ref " + target + ", true);");
+            else if (field.Kind is ProtobufKind.String or ProtobufKind.Bytes)
+                body.Add(target + " = message.Read" + field.Kind + "(" + PreviousProtoMember(model, w, i) + ");");
             else
                 body.Add(target + " = " + ReadProtoScalar(field.Kind, field.Type, "message") + ";");
             body.Add("break;");
@@ -405,25 +430,224 @@ internal static partial class BinaryEmitter
         body.Add("default: message.Skip(tag); break;");
         body.Add("}");
         body.Add("}");
+        for (int i = 0; i < temps.Length; i++)
+        {
+            ProtobufField field = model.Protobuf[i];
+            string target = "field" + VersionNumber(i);
+            if (field.Cardinality == ProtobufCardinality.Array)
+            {
+                // Never publish an unfilled tail if the input changed during a child callback.
+                body.Add("if (" + target + " is not null && " + target + "Count != " + target + ".Length)");
+                body.Add("\t" + w.A("LuminPackExceptionHelper") + ".ThrowInvalidDataException(\"Incomplete Protobuf array.\");");
+            }
+            else if (field.Cardinality is ProtobufCardinality.List or ProtobufCardinality.Map)
+            {
+                string existing = "empty" + VersionNumber(i);
+                string comparer = field.Cardinality == ProtobufCardinality.Map
+                    ? " && global::System.Object.ReferenceEquals(" + existing + ".Comparer, global::System.Collections.Generic.EqualityComparer<" + field.KeyType + ">.Default)"
+                    : "";
+                body.Add(target + " ??= (" + PreviousProtoMember(model, w, i) + ") is { Count: 0 } " + existing +
+                    comparer + " ? " + existing + " : new " + ProtoContainerType(field) + "();");
+            }
+        }
         AddVersionPublication(model, body, temps, registered: false, prepareReceiver: prepare);
         foreach (string callback in model.ReadAfter)
             body.Add(CallbackReceiver(callback, model.IsStruct ? "value" : "completedInstance"));
         return body;
     }
 
-    /// <summary>Promotes the first packed array to an accumulator only when another segment follows.</summary>
+    /// <summary>Reads prior storage through the same auto-property mirror as the writer.</summary>
+    /// <param name="model">The message contract.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="index">The field's declaration index.</param>
+    /// <returns>The previous field, or null for a missing receiver.</returns>
+    private static string PreviousProtoMember(PayloadRenderModel model, CodeWriter w, int index)
+    {
+        RenderMember member = model.Members[index];
+        string source = member.Mirrored
+            ? w.A("LuminPackMarshal") + ".As<" + model.GlobalName + ", " + model.Mirror + ">(ref value!)."
+            : "value!.";
+        return (model.IsStruct ? "" : "value is null ? null : ") + source + member.Name;
+    }
+
+    /// <summary>Names a concrete mutable accumulator.</summary>
+    /// <param name="field">The repeated or map contract.</param>
+    /// <returns>The fully qualified generic type.</returns>
+    private static string ProtoContainerType(ProtobufField field) => "global::System.Collections.Generic." +
+        (field.Cardinality == ProtobufCardinality.List ? "List<" : "Dictionary<" + field.KeyType + ", ") + field.Type + ">";
+
+    /// <summary>Allocates an expanded array on the first field or when another segment follows.</summary>
     /// <param name="body">The receiving statements.</param>
     /// <param name="field">The array contract.</param>
-    /// <param name="target">The accumulator name.</param>
-    private static void PrepareProtoSegments(List<string> body, ProtobufField field, string target) =>
-        body.Add(target + " ??= new global::System.Collections.Generic.List<" + field.Type + ">(" +
-            target + "Block ?? global::System.Array.Empty<" + field.Type + ">());");
+    /// <param name="target">The staged field.</param>
+    /// <param name="wire">The unpacked wire type.</param>
+    private static void PrepareProtoArray(List<string> body, ProtobufField field, string target, uint wire)
+    {
+        body.Add("if (" + target + " is null || " + target + "Count == " + target + ".Length)");
+        body.Add("\t" + target + " = message.GrowRepeatedArray<" + field.Type + ">(" + target + ", tag, " + VersionNumber((int)wire) + ");");
+    }
 
-    /// <summary>Reads a synthetic map entry and applies the last value for a duplicate key.</summary>
+    /// <summary>Stores one decoded value in its staged array or list.</summary>
+    /// <param name="field">The repeated contract.</param>
+    /// <param name="target">The staged field.</param>
+    /// <param name="value">The decoded element.</param>
+    /// <returns>The append statement.</returns>
+    private static string ProtoAppend(ProtobufField field, string target, string value) =>
+        field.Cardinality == ProtobufCardinality.Array ? target + "[" + target + "Count++] = " + value + ";" :
+            target + ".Add(" + value + ");";
+
+    /// <summary>Stages an append to retained list storage without modifying a published instance.</summary>
     /// <param name="body">The receiving statements.</param>
+    /// <param name="field">The repeated scalar contract.</param>
+    /// <param name="target">The staged list.</param>
+    private static void DetachProtoList(List<string> body, ProtobufField field, string target)
+    {
+        body.Add("if (" + target + "Retained)");
+        body.Add("{");
+        body.Add(target + " = new " + ProtoContainerType(field) + "(" + target + "!);");
+        body.Add(target + "Retained = false;");
+        body.Add("}");
+    }
+
+    /// <summary>Decodes a packed segment directly into its final array or pre-sized list.</summary>
+    /// <param name="body">The receiving statements.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="model">The message contract.</param>
+    /// <param name="index">The repeated field's declaration index.</param>
+    /// <param name="target">The staged field.</param>
+    /// <param name="wire">The unpacked wire type.</param>
+    private static void ReadProtoPacked(List<string> body, CodeWriter w, PayloadRenderModel model,
+        int index, string target, uint wire)
+    {
+        ProtobufField field = model.Protobuf[index];
+        body.Add("case " + ProtoTag(field.Number, 2) + ":");
+        body.Add("{");
+        bool array = field.Cardinality == ProtobufCardinality.Array;
+        if (array || model.Net8)
+        {
+            string span = array ? "previous" : w.A("LuminPackMarshal") + ".GetListSpan(previous)";
+            body.Add("if (" + target + " is null && !merge && (" + PreviousProtoMember(model, w, index) + ") is { } previous &&");
+            body.Add("\tmessage.TryRetainPacked<" + field.Type + ">(" + span + ", " + (wire == 0 ? "false" : "true") + ", " +
+                (field.Kind == ProtobufKind.SInt32 || field.Kind == ProtobufKind.SInt64 ? "true" : "false") + "))");
+            body.Add("{");
+            body.Add(target + " = previous;");
+            body.Add(target + (array ? "Count = previous.Length;" : "Retained = true;"));
+            body.Add("break;");
+            body.Add("}");
+            if (!array)
+                DetachProtoList(body, field, target);
+        }
+        if (!array)
+            body.Add(target + " ??= new " + ProtoContainerType(field) + "();");
+        string first = array ? target + " is null" : target + ".Count == 0";
+        if (wire is 1 or 5 && ProtoBlock(model, field))
+        {
+            body.Add("if (global::System.BitConverter.IsLittleEndian && " + first + ")");
+            body.Add("{");
+            if (array)
+            {
+                body.Add(target + " = message.ReadPackedFixedArray<" + field.Type + ">();");
+                body.Add(target + "Count = " + target + ".Length;");
+            }
+            else
+                body.Add("message.ReadPackedFixedList(" + target + ");");
+            body.Add("break;");
+            body.Add("}");
+        }
+        if (array)
+        {
+            body.Add("if (" + target + " is not null && " + target + "Count == " + target + ".Length)");
+            body.Add("\t" + target + " = message.GrowRepeatedArray(" + target + ", tag, " + VersionNumber((int)wire) + ");");
+        }
+        body.Add("var packed = message.ReadBlock(true);");
+        body.Add("if (packed.End) break;");
+        if (wire == 0 && ProtoBlock(model, field))
+        {
+            string store = array ? "null, out " + target : target + ", out _";
+            string operation = field.Kind == ProtobufKind.Bool ? "TryReadPackedBooleans(" + store + ")" :
+                "TryReadPacked32<" + field.Type + ">(" + store + ", " + (field.Kind == ProtobufKind.SInt32 ? "true" : "false") + ")";
+            body.Add("if (" + first + " && packed." + operation + ")");
+            body.Add("{");
+            if (array)
+                body.Add(target + "Count = " + target + "!.Length;");
+            body.Add("break;");
+            body.Add("}");
+        }
+        string count = "packed.CountPackedElements(" + (wire == 0 ? "0" : wire == 5 ? "4" : "8") + ")";
+        if (array)
+            body.Add(target + " ??= " + w.A("LuminPackMarshal") + ".AllocateUninitializedArray<" + field.Type + ">(" + count + ");");
+        else
+        {
+            body.Add("if (" + target + ".Capacity == 0)");
+            body.Add("\t" + target + ".Capacity = " + count + ";");
+        }
+        body.Add("while (!packed.End)");
+        body.Add("{");
+        if (!array)
+            body.Add("message.CheckAppend(" + target + ".Count);");
+        body.Add(ProtoAppend(field, target, ReadProtoScalar(field.Kind, field.Type, "packed")));
+        body.Add("}");
+        body.Add("break;");
+        body.Add("}");
+    }
+
+    /// <summary>Populates fresh dictionary storage for the first run, then appends through the indexer.</summary>
+    /// <param name="body">The receiving statements.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="model">The target framework and message contract.</param>
     /// <param name="field">The map's value and key contracts.</param>
     /// <param name="target">The staged dictionary.</param>
-    private static void ReadProtoMap(List<string> body, ProtobufField field, string target)
+    private static void ReadProtoMap(List<string> body, CodeWriter w, PayloadRenderModel model, ProtobufField field, string target)
+    {
+        // As with JSON, cap speculative capacity because every key in a long run could be the same.
+        body.Add("if (" + target + " is null)");
+        body.Add("{");
+        body.Add("int count = message.CountConsecutive(tag, 1536);");
+        body.Add(target + " = new " + ProtoContainerType(field) + "(count);");
+        if (model.Net8 && field.Kind is not (ProtobufKind.Message or ProtobufKind.Struct))
+        {
+            body.Add("if (count > 1 && " + w.A("LuminPackMarshal") + ".TryGetDenseDictionaryView(" + target + ", out var view) &&");
+            body.Add("\tview._entries is { } entries && entries.Length >= count)");
+            body.Add("{");
+            body.Add("ref var first = ref " + w.A("LuminPackMarshal") + ".GetNotNullArrayReference(entries);");
+            body.Add("for (int i = 0; i < count; i++)");
+            body.Add("{");
+            body.Add("if (i != 0 && message.ReadTag() != tag)");
+            body.Add("\t" + w.A("LuminPackExceptionHelper") + ".ThrowInvalidDataException(\"Invalid Protobuf map run.\");");
+            ReadProtoMapEntry(body, field);
+            body.Add("ref var slot = ref " + w.A("Unsafe") + ".Add(ref first, i);");
+            body.Add("slot.Key = key;");
+            body.Add("slot.Value = item;");
+            body.Add("}");
+            body.Add("if (!" + w.A("LuminPackMarshal") + ".TryRebuildFreshDictionaryBuckets(view, count))");
+            body.Add("{");
+            // Buckets can be partial on collision or duplicate. Count is still zero. An indexer
+            // insertion can only write at or before its source slot, so later pairs stay intact.
+            body.Add("view._buckets.AsSpan().Clear();");
+            body.Add("for (int i = 0; i < count; i++)");
+            body.Add("\t" + target + "[entries[i].Key] = entries[i].Value!;");
+            body.Add("entries.AsSpan(" + target + ".Count, count - " + target + ".Count).Clear();");
+            body.Add("}");
+            body.Add("break;");
+            body.Add("}");
+        }
+        body.Add("}");
+        body.Add("{");
+        ReadProtoMapEntry(body, field);
+        body.Add("message.CheckMapAppend(" + target + ", key);");
+        if (field.Kind == ProtobufKind.Message)
+        {
+            body.Add("if (item is null)");
+            body.Add("\t" + ProtoOwner(field.Type) + "ReadProtobuf(default, ref item, false);");
+        }
+        body.Add(target + "[key] = item!;");
+        body.Add("}");
+    }
+
+    /// <summary>Decodes one entry, including omitted keys and values, in its bounded message.</summary>
+    /// <param name="body">The receiving statements.</param>
+    /// <param name="field">The map's value and key contracts.</param>
+    private static void ReadProtoMapEntry(List<string> body, ProtobufField field)
     {
         body.Add("var entry = message.ReadBlock();");
         body.Add(field.KeyType + " key = " + ProtoDefault(field.KeyKind) + ";");
@@ -441,14 +665,6 @@ internal static partial class BinaryEmitter
         body.Add("else");
         body.Add("\tentry.Skip(part);");
         body.Add("}");
-        body.Add("if (!" + target + ".ContainsKey(key))");
-        body.Add("\tmessage.CheckAppend(" + target + ".Count);");
-        if (field.Kind == ProtobufKind.Message)
-        {
-            body.Add("if (item is null)");
-            body.Add("\t" + ProtoOwner(field.Type) + "ReadProtobuf(default, ref item, false);");
-        }
-        body.Add(target + "[key] = item!;");
     }
 
     /// <summary>Spells a proto3 implicit default for a fresh field.</summary>
