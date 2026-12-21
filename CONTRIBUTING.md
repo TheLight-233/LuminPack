@@ -86,6 +86,15 @@ dotnet run --project benchmarks/LuminPack.Benchmark -c Release -- --verify-fixtu
 
 `LUMINPACK_BENCHMARK_SATORI` selects the measured runtime: `1` or `only` measures only the Satori GC runtime prepared by `eng/SatoriCompiler`, `both` adds `TieredPGO-Satori` and `FullOpts-Satori` jobs next to the stock jobs, and `off` keeps the stock runtime. The host keeps using the installed SDK; each measured process launches its apphost against the private .NET 11 framework, and the run fails if Satori GC is not active. `--verify-runtime` prints the current process runtime, server-GC state and Satori-GC state.
 
+The [Protobuf workload comparison](benchmarks/LuminPack.ProtobufBenchmark) runs the 12 seeded Nino `WorkloadTest` fixtures through native LuminPack, `GeneratorType.Protobuf` and protoc-generated Google.Protobuf. The build derives a benchmark-only schema and ordinary C# messages in the intermediate directory. The schema uses concrete variants for polymorphic slots, IDs for shared cards and alliances, binary dates, GUID bytes and integer cents. The two Protobuf readers consume the same input. Schema conversion happens outside timing.
+
+`Write` retains output storage, `Fresh` creates a new root and `Reuse` retains the root for snapshots and idle saves. Profile and idle reads use the previous version. Each round rotates the order and reports elapsed nanoseconds and allocated bytes per call. Pass a previous build directory after the round count to include the earlier wire implementation in the same process.
+
+```bash
+dotnet run --project benchmarks/LuminPack.ProtobufBenchmark -c Release -- --verify
+dotnet run --project benchmarks/LuminPack.ProtobufBenchmark -c Release --no-build -- 24 > workloads.csv
+```
+
 The independent [serialization matrix](benchmarks/LuminPack.MatrixBenchmark) exercises framework types, model graphs and 51 collection families. Binary compares with MemoryPack and Nino, including Nino's official immutable collection formatters; JSON compares with System.Text.Json using source-generated metadata. Write returns a new byte array or string, Fresh reads into an empty target and Reuse reads into an existing target; System.Text.Json has no root Reuse operation. The report lists unsupported operations and operations that fail round-trip validation, and each reference has its own ratios from valid pairs in the same process. To validate a scenario locally, pass the format, scenario, round count and JSONL output path; zero rounds only validates.
 
 ```bash

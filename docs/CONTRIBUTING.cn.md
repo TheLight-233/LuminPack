@@ -86,6 +86,15 @@ dotnet run --project benchmarks/LuminPack.Benchmark -c Release -- --verify-fixtu
 
 `LUMINPACK_BENCHMARK_SATORI` 选择被测运行时：`1` 或 `only` 只测 `eng/SatoriCompiler` 准备的 Satori GC 运行时，`both` 在 stock 任务旁增加 `TieredPGO-Satori` 和 `FullOpts-Satori`，`off` 保持 stock。宿主仍使用已安装的 SDK；被测进程通过 apphost 加载私有的 .NET 11 框架，若 Satori GC 未生效则本次运行失败。`--verify-runtime` 输出当前进程的运行时、服务器 GC 和 Satori GC 状态。
 
+[Protobuf 工作负载对比](../benchmarks/LuminPack.ProtobufBenchmark)使用 Nino `WorkloadTest` 的 12 组固定种子数据，比较 LuminPack 原生格式、`GeneratorType.Protobuf` 和 protoc 生成的 Google.Protobuf。构建时在中间目录生成基准专用的协议和普通 C# 模型。多态字段按具体类型区分，共享卡牌和联盟通过 ID 引用，日期存二进制值，GUID 存字节，金额用整数分。两套 Protobuf 读取同一份输入，模型转换在计时前完成。
+
+`Write` 复用输出缓冲区，`Fresh` 新建根对象，`Reuse` 在快照和放置游戏存档中复用根对象。用户资料和存档读取上一版数据。各轮交替执行顺序，按每次调用记录纳秒和分配字节数。轮数后可追加旧版构建目录，在同一进程内对比优化前的 Protobuf 实现。
+
+```bash
+dotnet run --project benchmarks/LuminPack.ProtobufBenchmark -c Release -- --verify
+dotnet run --project benchmarks/LuminPack.ProtobufBenchmark -c Release --no-build -- 24 > workloads.csv
+```
+
 独立的[序列化矩阵](../benchmarks/LuminPack.MatrixBenchmark)覆盖框架类型、模型图和 51 类集合。二进制对照 MemoryPack 和 Nino（包括 Nino 官方的不可变集合格式化器），JSON 对照使用源生成元数据的 System.Text.Json。Write 返回新的字节数组或字符串，Fresh 读入空目标，Reuse 读入已有目标；System.Text.Json 没有根对象 Reuse 操作。报告列出不支持和未通过往返校验的操作，并按对照库分别计算同一进程内有效配对的比值。本地校验某个场景时，传入格式、场景、轮数和 JSONL 输出路径；轮数为零时只做校验。
 
 ```bash
