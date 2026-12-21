@@ -224,9 +224,11 @@ internal static partial class BinaryEmitter
                 body.Add("if (" + (probeList ? "!" + probe + " || " : "") + "!writer.TryWriteProtobufBooleans(" + span + "))");
             else if (ProtoWire(field.Kind) == 0)
             {
-                if (field.Kind == ProtobufKind.UInt32)
+                string typeArgument = field.TypedPacked ? "<" + field.Type + ">" : "";
+                if (!field.TypedPacked && field.Kind == ProtobufKind.UInt32)
                     span = "global::System.Runtime.InteropServices.MemoryMarshal.Cast<uint, int>(" + span + ")";
-                body.Add("if (!writer.TryWriteProtobufPacked32(" + span + ", " + (field.Kind == ProtobufKind.SInt32 ? "true" : "false") + "))");
+                body.Add("if (!writer.TryWriteProtobufPacked32" + typeArgument + "(" + span + ", " +
+                    (field.Kind == ProtobufKind.SInt32 ? "true" : "false") + "))");
             }
             else
             {

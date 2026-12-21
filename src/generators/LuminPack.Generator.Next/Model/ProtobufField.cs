@@ -27,6 +27,8 @@ internal sealed class ProtobufField : IEquatable<ProtobufField>
     internal readonly bool CanMatch;
     /// <summary>Whether a single embedded value type can supply previously published references.</summary>
     internal readonly bool SeedStruct;
+    /// <summary>Whether the selected writer has the typed packed integer helper.</summary>
+    internal readonly bool TypedPacked;
     internal readonly string? KeyType;
     internal readonly ProtobufKind KeyKind;
 
@@ -40,8 +42,9 @@ internal sealed class ProtobufField : IEquatable<ProtobufField>
     /// <param name="keyKind">The map key encoding.</param>
     /// <param name="canMatch">Whether a checked read can compare this field without application code.</param>
     /// <param name="seedStruct">Whether the value type contains references eligible for reuse.</param>
+    /// <param name="typedPacked">Whether to preserve the integer type for bulk varint writes.</param>
     internal ProtobufField(uint number, ProtobufCardinality cardinality, string type, ProtobufKind kind, bool packed,
-        string? keyType, ProtobufKind keyKind, bool canMatch, bool seedStruct)
+        string? keyType, ProtobufKind keyKind, bool canMatch, bool seedStruct, bool typedPacked)
     {
         Number = number;
         Cardinality = cardinality;
@@ -52,12 +55,13 @@ internal sealed class ProtobufField : IEquatable<ProtobufField>
         KeyKind = keyKind;
         CanMatch = canMatch;
         SeedStruct = canMatch && seedStruct;
+        TypedPacked = typedPacked;
     }
 
     /// <inheritdoc/>
     public bool Equals(ProtobufField? other) => other != null && Number == other.Number && Cardinality == other.Cardinality &&
         Type == other.Type && Kind == other.Kind && Packed == other.Packed && KeyType == other.KeyType && KeyKind == other.KeyKind &&
-        CanMatch == other.CanMatch && SeedStruct == other.SeedStruct;
+        CanMatch == other.CanMatch && SeedStruct == other.SeedStruct && TypedPacked == other.TypedPacked;
 
     /// <inheritdoc/>
     public override bool Equals(object? obj) => Equals(obj as ProtobufField);

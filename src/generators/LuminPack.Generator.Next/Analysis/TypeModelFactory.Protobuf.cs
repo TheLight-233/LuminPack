@@ -146,9 +146,28 @@ internal static partial class TypeModelFactory
                     match && member is not IFieldSymbol { IsVolatile: true } &&
                     (kind is not (ProtobufKind.Message or ProtobufKind.Struct) || PlainProtobufMessage((INamedTypeSymbol)item)),
                     kind == ProtobufKind.Struct && !item.IsUnmanagedType &&
-                    cardinality is ProtobufCardinality.Singular or ProtobufCardinality.Nullable));
+                    cardinality is ProtobufCardinality.Singular or ProtobufCardinality.Nullable,
+                    packable && packed != false && kind is ProtobufKind.Int32 or ProtobufKind.UInt32 or ProtobufKind.SInt32 &&
+                    (_typedPackedWriter ??= TypedPackedWriterAvailable())));
             }
             return fields.OrderBy(field => field.Number).ToArray();
+        }
+
+        private bool? _typedPackedWriter;
+
+        /// <summary>Checks the optional typed helper without requiring older runtimes to expose it.</summary>
+        /// <returns>Whether the writer accepts a typed span and the ZigZag flag.</returns>
+        private bool TypedPackedWriterAvailable()
+        {
+            var writer = _compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackWriter");
+            var span = _compilation.GetTypeByMetadataName("System.ReadOnlySpan`1");
+            return writer is { DeclaredAccessibility: Accessibility.Public } && span != null &&
+                writer.GetMembers("TryWriteProtobufPacked32").OfType<IMethodSymbol>().Any(method =>
+                    !method.IsStatic && method.Arity == 1 && method.DeclaredAccessibility == Accessibility.Public &&
+                    !method.ReturnsByRef && !method.ReturnsByRefReadonly && method.ReturnType.SpecialType == SpecialType.System_Boolean &&
+                    method.Parameters.Length == 2 && method.Parameters[0].RefKind == RefKind.None &&
+                    SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, span.Construct(method.TypeParameters[0])) &&
+                    method.Parameters[1].RefKind == RefKind.None && method.Parameters[1].Type.SpecialType == SpecialType.System_Boolean);
         }
 
         private bool? _canMatchProtobuf;

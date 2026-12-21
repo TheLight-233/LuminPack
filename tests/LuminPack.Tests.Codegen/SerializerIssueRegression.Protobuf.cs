@@ -197,6 +197,7 @@ internal static partial class SerializerIssueRegression
                 {
                     CheckVarints();
                     CheckPacked();
+                    CheckIntegerRuns();
                     CheckFixedRuns();
                     CheckText();
                     CheckWindows();
@@ -291,13 +292,7 @@ internal static partial class SerializerIssueRegression
                     foreach (ulong value in new[] { (1UL << bit) - 1, 1UL << bit, ulong.MaxValue << bit })
                     {
                         var expected = new List<byte>();
-                        ulong rest = value;
-                        while (rest >= 128)
-                        {
-                            expected.Add((byte)(128 | (rest & 127)));
-                            rest >>= 7;
-                        }
-                        expected.Add((byte)rest);
+                        AppendInteger(expected, value);
                         var storage = new byte[expected.Count + 2];
                         storage[0] = storage[storage.Length - 1] = 0x55;
                         Span<byte> destination = storage.AsSpan(1, expected.Count);
@@ -353,6 +348,111 @@ internal static partial class SerializerIssueRegression
                         throw new Exception("overflowing final group " + last);
                     }
                     Same(LuminPackSerializer.Serialize(new Message { Id = 0x1abcde, Text = "" }), Convert.FromHexString("08DEF96A"));
+                }
+
+                private static void AppendInteger(List<byte> bytes, ulong value)
+                {
+                    while (value >= 128)
+                    {
+                        bytes.Add((byte)(128 | (value & 127)));
+                        value >>= 7;
+                    }
+                    bytes.Add((byte)value);
+                }
+
+                private static void CheckIntegerRuns()
+                {
+                    int[] mixed = { 0, 128, 127, 16383, 16384, 1 << 21, 1 << 28, int.MaxValue, -1, int.MinValue };
+                    foreach (int count in new[] { 15, 16, 17, 23, 31, 32, 33, 63, 64, 65, 127, 128 })
+                    for (int mode = 0; mode < 5; mode++)
+                    {
+                        var value = new Packed { Counts = new uint[count], Deltas = new int[count], Ids = new() };
+                        var wire = new List<byte>();
+                        for (int field = 1; field <= 3; field++)
+                        {
+                            var body = new List<byte>();
+                            for (int i = 0; i < count; i++)
+                            {
+                                int word = mode == 3 ? mixed[i % mixed.Length] : (i & 1) == 0 ? 128 : 16383;
+                                if (mode == 2 && i == count - 2) word = 1;
+                                if (mode == 2 && i == count - 1) word = 16384;
+                                if (field == 1)
+                                    AppendInteger(body, value.Counts[i] = unchecked((uint)word));
+                                else if (field == 2)
+                                {
+                                    int n = mode switch
+                                    {
+                                        0 => word / 2,
+                                        1 => -1 - word / 2,
+                                        4 => (i & 1) == 0 ? -8192 : 64,
+                                        _ => word
+                                    };
+                                    value.Deltas[i] = n;
+                                    AppendInteger(body, n < 0 ? (ulong)(-2L * n - 1) : (ulong)(2L * n));
+                                }
+                                else
+                                {
+                                    value.Ids.Add(word);
+                                    AppendInteger(body, unchecked((ulong)word));
+                                }
+                            }
+                            wire.Add((byte)(field * 8 + 2));
+                            AppendInteger(wire, (uint)body.Count);
+                            wire.AddRange(body);
+                        }
+                        var expected = wire.ToArray();
+                        Same(LuminPackSerializer.Serialize(value), expected);
+                        var copy = LuminPackSerializer.Deserialize<Packed>(expected);
+                        if (!value.Counts.AsSpan().SequenceEqual(copy.Counts) || !value.Deltas.AsSpan().SequenceEqual(copy.Deltas) ||
+                            !value.Ids.ToArray().AsSpan().SequenceEqual(copy.Ids.ToArray()))
+                            throw new Exception("packed integer widening");
+                        byte[] storage = new byte[32 * count + 32];
+                        foreach (int size in new[] { expected.Length - 1, expected.Length, storage.Length - 2 })
+                        {
+                            storage.AsSpan().Fill(0x55);
+                            Span<byte> window = storage.AsSpan(1, size);
+                            var writer = new LuminPack.Core.LuminPackWriter(ref window);
+                            try
+                            {
+                                LuminPackSerializer.Serialize(ref writer, in value);
+                                if (size < expected.Length || writer.Position != expected.Length)
+                                    throw new Exception("packed integer cursor");
+                                Same(window.Slice(0, writer.Position), expected);
+                            }
+                            catch (Exception e) when (size < expected.Length && e.GetType().Name == "LuminPackException") { }
+                            if (storage[0] != 0x55 || storage.AsSpan(Math.Min(size, expected.Length) + 1).ContainsAnyExcept((byte)0x55))
+                                throw new Exception("packed integer write outside the record");
+                        }
+                        if (count == 65 && Allocated(() =>
+                        {
+                            Span<byte> window = storage;
+                            var writer = new LuminPack.Core.LuminPackWriter(ref window);
+                            LuminPackSerializer.Serialize(ref writer, in value);
+                            LuminPackSerializer.Deserialize(expected, ref copy);
+                        }) != 0) throw new Exception("packed integer reuse allocated");
+                    }
+
+                    Span<byte> overlap = new byte[192];
+                    var output = new LuminPack.Core.LuminPackWriter(ref overlap);
+                    var words = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, int>(overlap.Slice(0, 64));
+                    foreach (int sample in new[] { 0, 128, -1 })
+                    {
+                        words.Fill(sample);
+                        if (output.TryWriteProtobufPacked32<int>(words, false) || output.Position != 0 || words.ContainsAnyExcept(sample))
+                            throw new Exception("overlapping packed storage was modified");
+                    }
+
+                    // The average is two bytes per element, but a run after the first vector overflows.
+                    var bad = new byte[54];
+                    bad[0] = 10;
+                    bad[1] = 52;
+                    for (int i = 2; i < 34; i += 2) bad[i] = 128;
+                    bad.AsSpan(34, 10).Fill(0xff);
+                    var previous = new Packed { Counts = new uint[26] };
+                    var counts = previous.Counts;
+                    try { LuminPackSerializer.Deserialize(bad, ref previous); }
+                    catch (InvalidDataException) { if (previous.Counts == counts) return; }
+                    throw new Exception("malformed mixed-width run retained or published");
                 }
 
                 private static void CheckPacked()

@@ -24,6 +24,14 @@ public ref partial struct LuminPackWriter
             AdvanceProven(1);
             return;
         }
+        if (value < 16384)
+        {
+            EnsureAdditionalCapacity(2);
+            Current = unchecked((byte)(value | 128));
+            Unsafe.Add(ref Current, 1) = (byte)(value >> 7);
+            AdvanceProven(2);
+            return;
+        }
         WriteProtobufMultibyte(value, 0);
     }
 
@@ -42,27 +50,24 @@ public ref partial struct LuminPackWriter
             AdvanceProven(2);
             return;
         }
+        if (value < 16384)
+        {
+            EnsureAdditionalCapacity(3);
+            Current = tag;
+            Unsafe.Add(ref Current, 1) = unchecked((byte)(value | 128));
+            Unsafe.Add(ref Current, 2) = (byte)(value >> 7);
+            AdvanceProven(3);
+            return;
+        }
         WriteProtobufMultibyte(value, tag);
     }
 
     /// <summary>Reserves the exact width even for a fixed-size destination.</summary>
-    /// <param name="value">An integer that needs at least two bytes.</param>
+    /// <param name="value">An integer that needs at least three bytes.</param>
     /// <param name="tag">A one-byte field key or zero for a bare value.</param>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void WriteProtobufMultibyte(ulong value, byte tag)
     {
-        if (value < 16384)
-        {
-            int count = tag == 0 ? 2 : 3;
-            EnsureAdditionalCapacity(count);
-            ref byte first = ref Current;
-            if (tag != 0)
-                first = tag;
-            Unsafe.Add(ref first, count - 2) = unchecked((byte)(value | 128));
-            Unsafe.Add(ref first, count - 1) = (byte)(value >> 7);
-            AdvanceProven(count);
-            return;
-        }
         if (BitConverter.IsLittleEndian && tag != 0 && value < 1u << 21)
         {
             // A short key and three varint bytes fill one native word.
@@ -81,22 +86,30 @@ public ref partial struct LuminPackWriter
             cursor = ref WriteReserved(ref cursor, tag);
         if (BitConverter.IsLittleEndian && (groups == 5 || value >= unchecked((ulong)int.MinValue)))
         {
-            // The first four continuation groups carry the low 28 bits. For a negative
-            // int32 the remaining bits after group five are always sign extension.
-            uint low = unchecked((uint)value);
-            uint head = 0x80808080u | (low & 127u) | ((low << 1) & 0x7f00u) |
-                ((low << 2) & 0x7f0000u) | ((low << 3) & 0x7f000000u);
-            cursor = ref WriteReserved(ref cursor, head);
-            cursor = unchecked((byte)(value >> 28));
-            if (groups == 10)
-            {
-                Write(ref Unsafe.Add(ref cursor, 1), uint.MaxValue);
-                Unsafe.Add(ref cursor, 5) = 1;
-            }
+            WriteProtobufWideInteger(ref cursor, unchecked((uint)value), unchecked((byte)(value >> 28)));
         }
         else
             StoreProtobufVarint(ref cursor, value);
         AdvanceProven(width);
+    }
+
+    /// <summary>Stores five little-endian varint bytes or a sign-extended negative int32.</summary>
+    /// <param name="cursor">Space for the complete encoded integer.</param>
+    /// <param name="low">The source of the low 28 payload bits.</param>
+    /// <param name="tail">The fifth byte, with a continuation bit only for sign extension.</param>
+    /// <returns>The position following the integer.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ref byte WriteProtobufWideInteger(ref byte cursor, uint low, byte tail)
+    {
+        uint head = 0x80808080u | (low & 127u) | ((low << 1) & 0x7f00u) |
+            ((low << 2) & 0x7f0000u) | ((low << 3) & 0x7f000000u);
+        cursor = ref WriteReserved(ref cursor, head);
+        cursor = tail;
+        if (tail < 128)
+            return ref Unsafe.Add(ref cursor, 1);
+        Write(ref Unsafe.Add(ref cursor, 1), uint.MaxValue);
+        Unsafe.Add(ref cursor, 5) = 1;
+        return ref Unsafe.Add(ref cursor, 6);
     }
 
     /// <summary>Counts seven-bit groups, including the last group.</summary>

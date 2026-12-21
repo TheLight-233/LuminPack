@@ -117,7 +117,24 @@ public ref partial struct LuminPackWriter
         return true;
     }
 
-    /// <summary>Emits a packed payload directly when every 32-bit value takes one byte.</summary>
+    /// <summary>Preserves int32 sign extension when writing mixed-width packed integers.</summary>
+    /// <typeparam name="T">The original int32 or uint32 storage.</typeparam>
+    /// <param name="values">The array or list storage.</param>
+    /// <param name="zigZag">Whether signed values use sint32.</param>
+    /// <returns>False without writing when a generated scalar loop is required.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public bool TryWriteProtobufPacked32<T>(scoped ReadOnlySpan<T> values, bool zigZag) where T : unmanaged
+    {
+#if NET8_0_OR_GREATER
+        if (typeof(T) != typeof(int) && (typeof(T) != typeof(uint) || zigZag))
+            return false;
+        return TryWriteProtobufIntegers(MemoryMarshal.Cast<T, int>(values), zigZag, true, typeof(T) == typeof(int) && !zigZag);
+#else
+        return false;
+#endif
+    }
+
+    /// <summary>Emits a packed payload directly when all 32-bit values take one byte or all take two.</summary>
     /// <param name="values">The storage of the int32, uint32 or sint32 field.</param>
     /// <param name="zigZag">Whether the field uses sint32.</param>
     /// <returns>False without advancing if any value needs the general varint writer.</returns>
@@ -125,8 +142,26 @@ public ref partial struct LuminPackWriter
     public bool TryWriteProtobufPacked32(scoped ReadOnlySpan<int> values, bool zigZag)
     {
 #if NET8_0_OR_GREATER
-        if (values.Length < 16 || (zigZag ? values.ContainsAnyExceptInRange(-64, 63) : values.ContainsAnyExceptInRange(0, 127)))
+        return TryWriteProtobufIntegers(values, zigZag, false, false);
+#else
+        return false;
+#endif
+    }
+
+#if NET8_0_OR_GREATER
+    /// <summary>Selects a checked bulk writer for the packed integer run.</summary>
+    /// <param name="values">The original 32-bit words.</param>
+    /// <param name="zigZag">Whether signed values use sint32.</param>
+    /// <param name="typed">Whether the generated call distinguishes int32 and uint32.</param>
+    /// <param name="signed">Whether high-bit words require ten bytes.</param>
+    /// <returns>True after writing the length and every integer.</returns>
+    private bool TryWriteProtobufIntegers(scoped ReadOnlySpan<int> values, bool zigZag, bool typed, bool signed)
+    {
+        if (values.Length < 16 || values.Length > int.MaxValue / sizeof(int) ||
+            _buffer.Overlaps(MemoryMarshal.AsBytes(values)))
             return false;
+        if (zigZag ? values.ContainsAnyExceptInRange(-64, 63) : values.ContainsAnyExceptInRange(0, 127))
+            return TryWriteProtobufPairs(values, zigZag) || typed && TryWriteProtobufMixed(values, zigZag, signed);
 
         WriteProtobufVarint((uint)values.Length);
         EnsureAdditionalCapacity(values.Length);
@@ -156,10 +191,95 @@ public ref partial struct LuminPackWriter
         }
         AdvanceProven(values.Length);
         return true;
-#else
-        return false;
-#endif
     }
+
+    /// <summary>Encodes uniform two-byte varints as a length and a contiguous run of little-endian words.</summary>
+    /// <param name="values">At least sixteen 32-bit integers.</param>
+    /// <param name="zigZag">Whether the field uses sint32.</param>
+    /// <returns>False without touching the writer for mixed widths or unsupported storage.</returns>
+    private bool TryWriteProtobufPairs(scoped ReadOnlySpan<int> values, bool zigZag)
+    {
+        if (!BitConverter.IsLittleEndian)
+            return false;
+        // One range test covers runs with a common sign. For a mixed sign run both
+        // intervals must exclude all one-byte values, including -64 and 63.
+        int low = !zigZag ? 128 : values[0] < 0 ? -8192 : 64;
+        int high = !zigZag ? 16383 : values[0] < 0 ? -65 : 8191;
+        if (values[0] < low || values[0] > high)
+            return false;
+        if (values.ContainsAnyExceptInRange(low, high) &&
+            (!zigZag || values.ContainsAnyExceptInRange(-8192, 8191) || values.ContainsAnyInRange(-64, 63)))
+            return false;
+
+        int length = values.Length * 2;
+        WriteProtobufVarint((uint)length);
+        EnsureAdditionalCapacity(length);
+        ref byte output = ref Current;
+        ref int input = ref MemoryMarshal.GetReference(values);
+        int i = 0;
+        if (IntPtr.Size == 8 && Vector.IsHardwareAccelerated)
+        {
+            int width = Vector<int>.Count;
+            for (; i <= values.Length - Vector<short>.Count; i += Vector<short>.Count)
+            {
+                var a = Vector.LoadUnsafe(ref input, (nuint)i);
+                var b = Vector.LoadUnsafe(ref input, (nuint)(i + width));
+                var packed = Vector.Narrow(a, b);
+                if (zigZag)
+                    packed = (packed << 1) ^ (packed >> 15);
+                var pairs = (packed & new Vector<short>(127)) | new Vector<short>(128) |
+                    ((packed << 1) & new Vector<short>(0x7f00));
+                Vector.AsVectorByte(pairs).StoreUnsafe(ref output, (nuint)(i * 2));
+            }
+        }
+        for (; i < values.Length; i++)
+        {
+            int value = Unsafe.Add(ref input, i);
+            if (zigZag)
+                value = (value << 1) ^ (value >> 31);
+            ushort pair = (ushort)((value & 127) | 128 | ((value << 1) & 0x7f00));
+            Write(ref Unsafe.Add(ref output, i * 2), in pair);
+        }
+        AdvanceProven(length);
+        return true;
+    }
+
+    /// <summary>Writes variable-width groups into one bounded region without intermediate buffers.</summary>
+    /// <param name="values">The non-overlapping array or list storage.</param>
+    /// <param name="zigZag">Whether values use sint32.</param>
+    /// <param name="signed">Whether to sign-extend negative int32 values.</param>
+    /// <returns>False for unsupported byte order or insufficient room for the worst-case width.</returns>
+    private bool TryWriteProtobufMixed(scoped ReadOnlySpan<int> values, bool zigZag, bool signed)
+    {
+        // Preserve exact caller-owned windows. An insufficient upper bound selects
+        // the generated scalar loop, which reserves just the actual encoded width.
+        int offset = Position;
+        if (!BitConverter.IsLittleEndian || (uint)offset > (uint)_buffer.Length ||
+            RecordDistance() < 5L + (signed ? 10L : 5L) * values.Length)
+            return false;
+        ref byte cursor = ref Unsafe.Add(ref Current, 1);
+        foreach (int item in values)
+        {
+            uint value = unchecked((uint)(zigZag ? (item << 1) ^ (item >> 31) : item));
+            if (value >= 1u << 28)
+            {
+                byte tail = signed ? unchecked((byte)(item >> 28)) : (byte)(value >> 28);
+                cursor = ref WriteProtobufWideInteger(ref cursor, value, tail);
+                continue;
+            }
+            while (value >= 128)
+            {
+                cursor = unchecked((byte)(value | 128));
+                cursor = ref Unsafe.Add(ref cursor, 1);
+                value >>= 7;
+            }
+            cursor = ref WriteReserved(ref cursor, (byte)value);
+        }
+        CommitRecords(ref cursor);
+        EndProtobufLength(offset);
+        return true;
+    }
+#endif
 }
 
 public ref partial struct LuminPackProtobufReader
@@ -216,7 +336,12 @@ public ref partial struct LuminPackProtobufReader
     {
         if (Unsafe.SizeOf<T>() == 4)
         {
-            foreach (int item in MemoryMarshal.Cast<T, int>(previous))
+            var values = MemoryMarshal.Cast<T, int>(previous);
+#if NET8_0_OR_GREATER
+            if (TryExpandProtobufPairs(packed._remaining, default, values, zigZag))
+                return true;
+#endif
+            foreach (int item in values)
                 if (packed.End || item != (zigZag ? packed.ReadZigZag32() : unchecked((int)packed.ReadVarint())))
                     return false;
         }
@@ -448,7 +573,7 @@ public ref partial struct LuminPackProtobufReader
         // seven out of eight elements are guaranteed to be single-byte values.
         else if (Vector.IsHardwareAccelerated && source.Length - count <= count / 8)
             DecodeSparsePacked32(this, values, zigZag);
-        else
+        else if (!TryExpandProtobufPairs(source, values, default, zigZag))
         {
             for (int index = 0; index < count; index++)
                 values[index] = zigZag ? ReadZigZag32() : unchecked((int)ReadVarint());
@@ -464,6 +589,64 @@ public ref partial struct LuminPackProtobufReader
     }
 
 #if NET8_0_OR_GREATER
+    /// <summary>Checks each pair of continuation bits before widening two-byte varints.</summary>
+    /// <param name="source">A bounded packed segment.</param>
+    /// <param name="destination">The private output, or empty when matching previous storage.</param>
+    /// <param name="previous">The previous field, or empty when decoding.</param>
+    /// <param name="zigZag">Whether these values use sint32.</param>
+    /// <returns>False to reprocess the complete segment with the checked general decoder.</returns>
+    private static bool TryExpandProtobufPairs(ReadOnlySpan<byte> source, Span<int> destination,
+        ReadOnlySpan<int> previous, bool zigZag)
+    {
+        bool compare = !previous.IsEmpty;
+        int count = compare ? previous.Length : destination.Length;
+        if (count < 16 || source.Length != (uint)count * 2 || !BitConverter.IsLittleEndian ||
+            IntPtr.Size != 8 || !Vector.IsHardwareAccelerated)
+            return false;
+
+        ref int expected = ref MemoryMarshal.GetReference(previous);
+        ref int output = ref MemoryMarshal.GetReference(destination);
+        ref byte input = ref MemoryMarshal.GetReference(source);
+        int width = Vector<int>.Count;
+        int i = 0;
+        for (; i <= count - Vector<short>.Count; i += Vector<short>.Count)
+        {
+            var pairs = Vector.AsVectorInt16(Vector.LoadUnsafe(ref input, (nuint)(i * 2)));
+            if (!Vector.EqualsAll(pairs & new Vector<short>(unchecked((short)0x8080)), new Vector<short>(128)))
+                return false;
+            var words = (pairs & new Vector<short>(127)) | ((pairs >> 1) & new Vector<short>(0x3f80));
+            if (zigZag)
+                words = (words >> 1) ^ -(words & Vector<short>.One);
+            Vector.Widen(words, out var a, out var b);
+            if (compare)
+            {
+                if (!Vector.EqualsAll(a, Vector.LoadUnsafe(ref expected, (nuint)i)) ||
+                    !Vector.EqualsAll(b, Vector.LoadUnsafe(ref expected, (nuint)(i + width))))
+                    return false;
+            }
+            else
+            {
+                a.StoreUnsafe(ref output, (nuint)i);
+                b.StoreUnsafe(ref output, (nuint)(i + width));
+            }
+        }
+        for (; i < count; i++)
+        {
+            int low = Unsafe.Add(ref input, i * 2);
+            int high = Unsafe.Add(ref input, i * 2 + 1);
+            if (low < 128 || high >= 128)
+                return false;
+            int value = (low & 127) | (high << 7);
+            if (zigZag)
+                value = (value >> 1) ^ -(value & 1);
+            if (!compare)
+                Unsafe.Add(ref output, i) = value;
+            else if (Unsafe.Add(ref expected, i) != value)
+                return false;
+        }
+        return true;
+    }
+
     /// <summary>Expands single-byte runs between sparse continuation bytes.</summary>
     /// <param name="packed">The complete checked segment.</param>
     /// <param name="values">One element per terminating byte.</param>
