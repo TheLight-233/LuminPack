@@ -337,6 +337,16 @@ public ref partial struct LuminPackProtobufReader
     [EditorBrowsable(EditorBrowsableState.Never)]
     public readonly T[] GrowRepeatedArray<T>(T[]? previous, uint tag, uint wire)
     {
+        // A grouped run of strings, bytes or messages shares the checked list sizing path.
+        // A later occurrence still uses the fragment scan below to avoid repeated growth.
+        if (wire == 2 && previous == null && tag < 128)
+        {
+            int length = CountConsecutive(tag);
+            // A capped hint cannot prove that the run fits. Keep the validating scan
+            // for the limit boundary and for a tag with no following length.
+            if (length > 0 && length < _collectionLimit)
+                return LuminPackMarshal.AllocateUninitializedArray<T>(length);
+        }
         int count = previous?.Length ?? 0;
         var scan = this;
         uint field = tag & ~7u;

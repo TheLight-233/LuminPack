@@ -266,11 +266,22 @@ internal static partial class BinaryEmitter
     private static void WriteProtoEntry(List<string> body, CodeWriter w, ProtobufField field)
     {
         CheckProtoElement(body, w, field, "element.Value");
-        body.Add("writer.WriteProtobufVarint(" + ProtoTag(field.Number, 2) + ");");
-        body.Add("int entry = writer.BeginProtobufLength();");
+        BeginProtoMessage(body, field.Number, "entry");
         WriteProtoValue(body, field.KeyKind, field.KeyType, "element.Key", 1);
         WriteProtoValue(body, field.Kind, field.Type, "element.Value", 2);
         body.Add("writer.EndProtobufLength(entry);");
+    }
+
+    /// <summary>Reserves a nested length together with its key when the key fits a byte.</summary>
+    /// <param name="body">The receiving statements.</param>
+    /// <param name="number">The field number of the message or map.</param>
+    /// <param name="local">The generated length offset variable.</param>
+    private static void BeginProtoMessage(List<string> body, uint number, string local)
+    {
+        if (number >= 16)
+            body.Add("writer.WriteProtobufVarint(" + ProtoTag(number, 2) + ");");
+        string tag = number is > 0 and < 16 ? VersionNumber((int)(number << 3) | 2) : "";
+        body.Add("int " + local + " = writer.BeginProtobufLength(" + tag + ");");
     }
 
     /// <summary>Writes an explicitly present value, including default values inside packed blocks and maps.</summary>
@@ -281,22 +292,22 @@ internal static partial class BinaryEmitter
     /// <param name="number">The field number, or zero inside a packed block.</param>
     private static void WriteProtoValue(List<string> body, ProtobufKind kind, string type, string value, uint number)
     {
-        uint wire = ProtoWire(kind);
-        bool paired = number is > 0 and < 16 && (wire != 2 || kind == ProtobufKind.Bytes);
-        if (number != 0 && !paired)
-            body.Add("writer.WriteProtobufVarint(" + ProtoTag(number, wire) + ");");
         if (kind is ProtobufKind.Message or ProtobufKind.Struct)
         {
-            body.Add("int child = writer.BeginProtobufLength();");
+            BeginProtoMessage(body, number, "child");
             body.Add(ProtoOwner(type) + "WriteProtobuf(ref writer, " + value + ");");
             body.Add("writer.EndProtobufLength(child);");
             return;
         }
+        uint wire = ProtoWire(kind);
+        bool paired = number is > 0 and < 16;
+        if (number != 0 && !paired)
+            body.Add("writer.WriteProtobufVarint(" + ProtoTag(number, wire) + ");");
         string tag = paired ? VersionNumber((int)((number << 3) | wire)) + ", " : "";
         string varint = paired ? "Field(" + tag : "Varint(";
         string operation = kind switch
         {
-            ProtobufKind.String => "String(" + value + ")",
+            ProtobufKind.String => "String(" + tag + value + ")",
             ProtobufKind.Bytes => "Bytes(" + tag + value + ")",
             ProtobufKind.Float => "Fixed32(" + tag + "unchecked((uint)global::System.BitConverter.SingleToInt32Bits(" + value + ")))",
             ProtobufKind.Double => "Fixed64(" + tag + "unchecked((ulong)global::System.BitConverter.DoubleToInt64Bits(" + value + ")))",

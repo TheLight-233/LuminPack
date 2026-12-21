@@ -63,6 +63,16 @@ public ref partial struct LuminPackWriter
             AdvanceProven(count);
             return;
         }
+        if (BitConverter.IsLittleEndian && tag != 0 && value < 1u << 21)
+        {
+            // A short key and three varint bytes fill one native word.
+            uint bits = (uint)value;
+            uint record = tag | 0x00808000u | ((bits << 8) & 0x7f00u) |
+                ((bits << 9) & 0x7f0000u) | ((bits << 10) & 0xff000000u);
+            EnsureAdditionalCapacity(sizeof(uint));
+            Write(record);
+            return;
+        }
         int groups = ProtobufWidth(value);
         int width = groups + (tag == 0 ? 0 : 1);
         EnsureAdditionalCapacity(width);
@@ -204,19 +214,30 @@ public ref partial struct LuminPackWriter
     /// <summary>Writes one Protobuf string with a UTF-8 byte count.</summary>
     /// <param name="value">The non-null field value.</param>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public void WriteProtobufString(string value)
+    public void WriteProtobufString(string value) => WriteProtobufString(0, value);
+
+    /// <summary>Reserves a short ASCII record together with its field key.</summary>
+    /// <param name="tag">The one-byte field key or zero when already written.</param>
+    /// <param name="value">The non-null field value.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public void WriteProtobufString(byte tag, string value)
     {
         int length = value.Length;
         if ((uint)(length - 4) <= 28 && ShortAsciiTranscoder.IsSupported && value[0] < 128)
         {
-            EnsureAdditionalCapacity(length + 1);
-            if (ShortAsciiTranscoder.TryEncode(value, _buffer.Slice(Position + 1, length), escapeJson: false))
+            int prefix = tag == 0 ? 1 : 2;
+            EnsureAdditionalCapacity(length + prefix);
+            if (ShortAsciiTranscoder.TryEncode(value, _buffer.Slice(Position + prefix, length), escapeJson: false))
             {
-                Current = (byte)length;
-                AdvanceProven(length + 1);
+                if (tag != 0)
+                    Current = tag;
+                Unsafe.Add(ref Current, prefix - 1) = (byte)length;
+                AdvanceProven(length + prefix);
                 return;
             }
         }
+        if (tag != 0)
+            WriteProtobufVarint(tag);
         WriteProtobufUtf8(value);
     }
 
@@ -288,6 +309,7 @@ public ref partial struct LuminPackWriter
     /// <summary>Starts a length-delimited field after its tag without measuring the nested message twice.</summary>
     /// <returns>The offset to pass to <see cref="EndProtobufLength"/> after writing the body.</returns>
     [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int BeginProtobufLength()
     {
         int offset = Position;
@@ -295,9 +317,22 @@ public ref partial struct LuminPackWriter
         return offset;
     }
 
-    /// <summary>Backpatches a minimal varint length, moving the body only for a multi-byte length.</summary>
-    /// <param name="offset">The prefix offset returned by <see cref="BeginProtobufLength"/>.</param>
+    /// <summary>Reserves a one-byte key and length together for a nested message or map entry.</summary>
+    /// <param name="tag">The length-delimited key for a field numbered 1 through 15.</param>
+    /// <returns>The length position to pass to <see cref="EndProtobufLength"/>.</returns>
     [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int BeginProtobufLength(byte tag)
+    {
+        int offset = Position + 1;
+        WriteProtobufField(tag, 0);
+        return offset;
+    }
+
+    /// <summary>Backpatches a minimal varint length, moving the body only for a multi-byte length.</summary>
+    /// <param name="offset">The prefix offset returned by <see cref="BeginProtobufLength()"/>.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void EndProtobufLength(int offset)
     {
         int end = Position;
@@ -306,9 +341,18 @@ public ref partial struct LuminPackWriter
         int length = end - offset - 1;
         if (length < 128)
         {
-            Buffer[offset] = (byte)length;
+            _buffer[offset] = (byte)length;
             return;
         }
+        FinishLongProtobufLength(offset, length);
+    }
+
+    /// <summary>Expands a nested length which cannot fit its initial byte.</summary>
+    /// <param name="offset">The committed prefix location.</param>
+    /// <param name="length">The completed payload width.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void FinishLongProtobufLength(int offset, int length)
+    {
         int width = UnsignedHeaderLength((uint)length);
         ExpandProtobufLength(offset, 1, width, length);
         WriteUnsignedHeader(_buffer.Slice(offset), (uint)length);

@@ -258,7 +258,17 @@ internal static partial class SerializerIssueRegression
                             catch (InvalidDataException) { continue; }
                             throw new Exception("truncated varint");
                         }
+                        expected.Insert(0, 120);
+                        var keyed = new byte[expected.Count + 2];
+                        keyed[0] = keyed[^1] = 0x55;
+                        Span<byte> exact = keyed.AsSpan(1, expected.Count);
+                        var tagged = new LuminPack.Core.LuminPackWriter(ref exact);
+                        tagged.WriteProtobufField(120, value);
+                        Same(exact, expected.ToArray());
+                        if (keyed[0] != 0x55 || keyed[^1] != 0x55 || tagged.Position != expected.Count)
+                            throw new Exception("tagged varint bounds");
                     }
+                    Same(LuminPackSerializer.Serialize(new Message { Id = 0x1abcde, Text = "" }), Convert.FromHexString("08DEF96A"));
                 }
 
                 private static void CheckPacked()
@@ -432,7 +442,8 @@ internal static partial class SerializerIssueRegression
 
                 private static void CheckWindows()
                 {
-                    foreach (string text in new[] { new string('x', 127), new string('x', 128), new string('\u5B57', 42) + "a",
+                    foreach (string text in new[] { "abc", "abcd", "abcé", new string('x', 32), new string('x', 33),
+                        new string('x', 127), new string('x', 128), new string('\u5B57', 42) + "a",
                         new string('\u5B57', 43), new string('\u5B57', 5461), new string('\u5B57', 5461) + "a", new string('x', 16384),
                         new string('é', 128), "a\uD800b", "\uDC00", new string('x', 63) + "\uD800🚀", new string('\uD800', 8192),
                         "A📦-text-\u5B57-emoji" + new string('b', 103), "A📦" + new string('\u5B57', 103),
@@ -522,7 +533,8 @@ internal static partial class SerializerIssueRegression
                     Same(LuminPackSerializer.Serialize(result), Convert.FromHexString(
                         "0A0501960103041204000101001A0200012201612201622A01612A002A01623203010001"));
                     foreach (string hex in new[] { "0A050101010101", "08010A000A0401010101", "100110011203010101",
-                        "12050001000001", "1A050001000001", "2A0022002A002A0022002A002A00", "320180", "0A01010A0180" })
+                        "12050001000001", "1A050001000001", "2A0022002A002A0022002A002A00", "320180", "0A01010A0180",
+                        "2A", "2A002A", "2A002A81", "2A002A0201", "2A002A002A002A002A00" })
                     {
                         try { LuminPackSerializer.Deserialize<Segments>(Convert.FromHexString(hex)); }
                         catch (InvalidDataException) { continue; }
