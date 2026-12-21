@@ -313,7 +313,7 @@ internal static partial class TypeModelFactory
             if (type is not INamedTypeSymbol named)
                 return false;
             PayloadGeneration generation = SelectedGeneration(named);
-            return generation is PayloadGeneration.Custom or PayloadGeneration.LegacyManual ||
+            return generation is PayloadGeneration.Custom or PayloadGeneration.LegacyManual or PayloadGeneration.Protobuf ||
                 generation == PayloadGeneration.Version && TargetedOptionValue(named, "GeneratorType") != null ||
                 named.TypeArguments.Any(item => ContainsNonRawContract(item, visited)) ||
                 named.TypeKind == TypeKind.Struct && named.GetMembers().OfType<IFieldSymbol>()

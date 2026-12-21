@@ -20,14 +20,15 @@ public partial class Player
 
 Union roots and their cases, together with every containing type, must be `partial` so that virtual dispatch can be generated (diagnostic `LuminPack035`). Declaring other types `partial` is recommended.
 
-A struct or record struct that contains no references (a C# unmanaged type) is copied directly from memory. See [32/64-bit struct layouts](options.md#struct-layout) for the storage choices of such structs.
+In Default mode, a struct or record struct that contains no references (a C# unmanaged type) is copied directly from memory. See [32/64-bit struct layouts](options.md#struct-layout) for the storage choices of such structs.
 
 Set `GeneratorType` in `[LuminPackOption]` to select the representation of a `[LuminPackable]` type.
 
 | Mode | Use |
 | --- | --- |
-| `Default` (default) | Positional members. The fastest and most compact form; use it for stable models. |
+| `Default` (default) | Positional members with no per-field tags. Use it for stable models. |
 | `Version` | Members identified by name; fields can be added, removed, reordered and renamed. See [Version tolerance](versioning.md). |
+| `Protobuf` | Read and write [Protobuf messages](protobuf.md) using explicit `LuminPackOrder` field numbers. |
 | `Custom` | Your own static read/write methods. See [Custom formatters](custom-formatters.md). |
 
 For shared objects and cycles, set `[LuminPackOption(TrackReferences = true)]` on a class in `Default` or `Version` mode. See [reference tracking](versioning.md#reference-tracking).
@@ -40,7 +41,7 @@ By default, public instance fields and public auto-properties (including those w
 | --- | --- |
 | `[LuminPackIgnore]` | Excludes a public member. |
 | `[LuminPackInclude]` | Includes a private or protected field or property. |
-| `[LuminPackOrder(n)]` | Sets the write order. It never changes the CLR layout. |
+| `[LuminPackOrder(n)]` | Sets the write order. In Protobuf mode, `n` is the required field number. The CLR layout stays unchanged. |
 | `[LuminPackableObject]` | Calls the member type's own complete formatter instead of inlining its members. Use it for `Custom` and other specialized members. |
 | `[LuminPackCompress]` | Compresses a supported unmanaged array or span member with LuminPack LZ. |
 | `[LuminPackDelegate]`, `[LuminPackStaticDelegate]`, `[LuminPackSingletonDelegate]` | Routes one member through your own method on an instance, a static type, or a singleton. |

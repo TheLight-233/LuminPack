@@ -30,14 +30,14 @@ internal static partial class BinaryEmitter
     /// <returns>True when the write root is generic over the operation profile.</returns>
     private static bool HasWriteProfile(PayloadRenderModel model) =>
         !(model.DeclaredProfile != null && model.MemberWrite) &&
-        (model.SequenceBase != null || model.CollectionBase != null || model.Version != null || model.ProfilePayload || model.InlineArray);
+        (model.Protobuf != null || model.SequenceBase != null || model.CollectionBase != null || model.Version != null || model.ProfilePayload || model.InlineArray);
 
     /// <summary>Determines whether the generated binary read root takes a profile type parameter.</summary>
     /// <param name="model">The payload being read.</param>
     /// <returns>True when the read root is generic over the operation profile.</returns>
     internal static bool HasReadProfile(PayloadRenderModel model) =>
         !(model.DeclaredProfile != null && model.MemberWrite) &&
-        (model.SequenceBase != null || model.CollectionBase != null || model.Version != null || model.ProfilePayload || model.InlineArray || model.InlineList ||
+        (model.Protobuf != null || model.SequenceBase != null || model.CollectionBase != null || model.Version != null || model.ProfilePayload || model.InlineArray || model.InlineList ||
             model.Members.Any(member => member.Kind is not (RenderMemberKind.Fixed or RenderMemberKind.Object)));
 
     /// <summary>Identifies plain text records whose object marker can also clear a reused collection slot.</summary>
@@ -518,6 +518,12 @@ internal static partial class BinaryEmitter
                 return;
             }
             w.Suppressed = !writes;
+            if (model.Protobuf != null)
+            {
+                EmitProtobufRoots(model, w, writes, reads);
+                w.Close();
+                return;
+            }
             if (writes && CanReserveFixedObject(model))
             {
                 w.Line(inline);

@@ -6,6 +6,8 @@ Binary and JSON are two separate protocols. Never pass `Serialize` output to `De
 
 ## Binary
 
+The layouts below describe the native LuminPack protocol. [`GeneratorType.Protobuf`](protobuf.md) reads and writes a single Protobuf message at the root.
+
 All values are little-endian.
 
 Binary `float` and `double` preserve their IEEE 754 bits in storage. On Windows x86, returning a standalone floating-point value through the CLR calling convention can quiet a signaling NaN. Use `LuminPackSerializer.Deserialize(bytes, ref value)` when the signaling bit must survive a binary round trip.

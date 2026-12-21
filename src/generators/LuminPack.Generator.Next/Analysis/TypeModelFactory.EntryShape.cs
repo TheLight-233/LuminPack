@@ -55,6 +55,8 @@ internal static partial class TypeModelFactory
                 Create(named, depth: 0) is { IsComplete: true } declared)
                 payload = declared.Model;
 
+            if (payload?.Policy.Protobuf != null)
+                return EntryShape.Pooled;
             EntryShape write = EntryWriteShape(type, member, payload);
             bool stateless = payload == null ? IsStatelessMember(member) : IsStatelessPayload(payload);
             bool nullObject = payload is RecordModel

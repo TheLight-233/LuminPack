@@ -237,7 +237,8 @@ internal static partial class NextPipeline
             {
                 bound.Add(call.Call);
                 foreach (DiagnosticInfo diagnostic in call.Call.Binding.Diagnostics)
-                    if ((callDiagnostics ??= new HashSet<DiagnosticInfo>()).Add(diagnostic))
+                    if ((!call.Call.Json || diagnostic.Id != DiagnosticDescriptors.InvalidProtobuf.Id) &&
+                        (callDiagnostics ??= new HashSet<DiagnosticInfo>()).Add(diagnostic))
                         diagnostics.Add(diagnostic);
             }
         }

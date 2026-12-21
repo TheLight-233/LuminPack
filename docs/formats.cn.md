@@ -6,6 +6,8 @@
 
 ## 二进制
 
+以下布局描述 LuminPack 自有格式。选择 [`GeneratorType.Protobuf`](protobuf.cn.md) 时，根输入和输出是一条独立的 Protobuf 消息。
+
 所有值都是小端序。
 
 二进制 `float` 和 `double` 保留存储中的 IEEE 754 位模式。在 Windows x86 上，CLR 按值返回独立的浮点数时，可能把信号 NaN 转为静默 NaN。需要在二进制往返中保留信号位时，请用 `LuminPackSerializer.Deserialize(bytes, ref value)`。

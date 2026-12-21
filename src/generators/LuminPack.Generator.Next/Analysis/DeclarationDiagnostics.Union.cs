@@ -212,6 +212,8 @@ internal static partial class TypeModelFactory
             foreach (UnionCaseDeclaration item in cases)
             {
                 INamedTypeSymbol member = item.Type;
+                if (SelectedGeneration(member) == PayloadGeneration.Protobuf)
+                    diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, type, type.Name, "a Protobuf message cannot be a LuminPack Union case.");
                 if (item.Automatic)
                     diagnostics.Add(DiagnosticDescriptors.UnionMemberAutoDiscovered, member, member.Name, type.Name,
                         item.Tag.ToString(CultureInfo.InvariantCulture));

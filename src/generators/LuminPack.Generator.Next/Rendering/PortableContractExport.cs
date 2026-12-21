@@ -36,7 +36,8 @@ internal static class PortableContractExport
         IEnumerable<(string Id, string Type, bool Reference, bool Json)> custom, WirePolicy assemblyPolicy,
         CancellationToken cancellationToken)
     {
-        TypeModel[] declarations = roots.ToArray();
+        // This manifest describes LuminPack framing only. Never advertise a Protobuf message as a positional record.
+        TypeModel[] declarations = roots.Where(model => model.Policy.Protobuf == null).ToArray();
         var contracts = new SortedDictionary<string, TypeModel>(StringComparer.Ordinal);
         foreach (TypeModel model in declarations)
             contracts[model.Identity.MetadataName] = model;
@@ -98,7 +99,7 @@ internal static class PortableContractExport
     private static void Add(IDictionary<string, TypeModel> contracts, TypeModel? model, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (model == null || contracts.ContainsKey(model.Identity.MetadataName))
+        if (model == null || model.Policy.Protobuf != null || contracts.ContainsKey(model.Identity.MetadataName))
             return;
         contracts.Add(model.Identity.MetadataName, model);
         AddDependencies(contracts, model, cancellationToken);

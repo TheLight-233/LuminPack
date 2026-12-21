@@ -438,6 +438,18 @@ internal static partial class TypeModelFactory
             string[] constraints = TypeConstraints(symbol);
             PayloadKind kind = Kind(symbol);
             WirePolicy policy = TypePolicy(symbol);
+            if (generatorType == PayloadGeneration.Protobuf)
+            {
+                var diagnostics = new DeclarationDiagnosticBag();
+                var fields = ProtobufSchema(symbol, Levels(symbol).SelectMany(OrderedStorageMembers)
+                    .Where(member => TryStorage(member, out _)), ref diagnostics);
+                if (diagnostics.ToArray().Length != 0)
+                {
+                    issues.Add("invalid Protobuf message");
+                    return null;
+                }
+                policy = new WirePolicy(policy.Input, policy.Strings, null, false, policy.Declared, policy.Limits, fields);
+            }
             // An explicit hostile-input declaration rejects input-selected shapes in both directions; the implicit default keeps
             // them working with checked reads.
             if (policy.Input == InputPolicy.Untrusted && policy.Limits.Explicit &&
@@ -536,16 +548,16 @@ internal static partial class TypeModelFactory
                         sequenceBase == null && callbacks == null && rent == null && !members.Any(member => member is ScalarMember { Volatile: true });
                     // The fast bound uses the object's profile. An independently scoped codec can require a larger
                     // reservation even when the caller selected UTF-16 length framing for the containing record.
-                    bool proven = !policy.TrackReferences && !versioned && directFields && !members.Any(member => member.Mirrored) &&
+                    bool proven = policy.Protobuf == null && !policy.TrackReferences && !versioned && directFields && !members.Any(member => member.Mirrored) &&
                         policy.Bound == null && Options.Net8 && Options.Unsafe && !Options.Unity && members.Length != 0 &&
                         members.Any(member => member is TextMember) && members.All(member => member is ScalarMember ||
                             member is TextMember && (!member.Policy.Declared || policy.Declared && member.Policy.Strings.Equals(policy.Strings)));
                     bool implicitConstruction = rent == null && HasImplicitInstanceConstruction(symbol);
                     return new RecordModel(identity, accessibility, members, policy, constraints, versioned,
-                        fixedUnionCase: !versioned && members.All(member => member is ScalarMember) && IsFixedUnionCase(symbol),
+                        fixedUnionCase: policy.Protobuf == null && !versioned && members.All(member => member is ScalarMember) && IsFixedUnionCase(symbol),
                         derived, proven, !includeCollectionBase && !policy.TrackReferences && RecordWidthSupported(symbol),
                         // A pooled read rents its instance, so it never assigns a fresh result directly.
-                        implicitConstruction && members.Length != 0 && !members.Any(member => member.Mirrored),
+                        policy.Protobuf == null && implicitConstruction && members.Length != 0 && !members.Any(member => member.Mirrored),
                         mirror, mirrorFields, mirrorOffsets, mirrorLayout, version,
                         constructor, callbacks, rent, (mirror != null || versioned) ? CaptureMirrors(symbol, identity, issues) : Array.Empty<StorageMirrorModel>(),
                         // A declared depth limit counts nesting only on recursive records, including a trusted record read under

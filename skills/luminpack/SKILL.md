@@ -81,6 +81,10 @@ For repository builds using Next, `-p:LuminPackReportGeneratorOutput=true -p:Emi
 
 The `LuminPack` NuGet package loads the model-based `LuminPack.SourceGenerator.dll` analyzer automatically. Rider can show all generated files under one `LuminPack.SourceGenerator.LuminPackSourceGenerator` node. See [Next generator](../../docs/generator-next.md) for the installation check and output paths.
 
+## Protobuf messages
+
+To keep an existing proto3 endpoint, select `[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]` on each message. Use `[LuminPackOrder(1)]` for field 1 and keep all original numbers. Match `sint32` and `sint64` with `ProtobufEncoding = LuminPackProtobufEncoding.ZigZag` on the order attribute, and fixed-width integers with `LuminPackProtobufEncoding.Fixed`. Use nullable scalars for explicit presence. Pass exactly one message to the existing `Serialize` and `Deserialize` APIs. Preserve transport framing separately. Unknown fields are discarded and `oneof` needs application handling. Check the [field mappings and limits](../../docs/protobuf.md) before switching a model.
+
 ## Quick start
 
 ```csharp

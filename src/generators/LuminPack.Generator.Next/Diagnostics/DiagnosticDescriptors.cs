@@ -51,6 +51,10 @@ internal static class DiagnosticDescriptors
         "LuminPack125", "Imported storage name cannot be represented in C#",
         "Imported type '{0}' contains storage named {1}, which cannot be represented by a C# identifier.");
 
+    /// <summary>Rejects Protobuf contracts that cannot produce a compatible message.</summary>
+    public static readonly DiagnosticDescriptor InvalidProtobuf = Error(
+        "LuminPack126", "Invalid Protobuf contract", "Invalid Protobuf declaration '{0}': {1}");
+
     /// <summary>Rejects storage without a fixed architecture-independent field representation.</summary>
     public static readonly DiagnosticDescriptor UnsupportedPortableStorage = Error(
         "LuminPack111", "Unsupported portable struct storage",
@@ -384,6 +388,7 @@ internal static class DiagnosticDescriptors
         [UnnameableReferencedStorage.Id] = UnnameableReferencedStorage,
         [UnsupportedPortableStorage.Id] = UnsupportedPortableStorage,
         [InvalidCompiledOption.Id] = InvalidCompiledOption,
+        [InvalidProtobuf.Id] = InvalidProtobuf,
         [InvalidBoundedSize.Id] = InvalidBoundedSize,
         [StaticClass.Id] = StaticClass,
         [FieldMustBeLuminPackable.Id] = FieldMustBeLuminPackable,

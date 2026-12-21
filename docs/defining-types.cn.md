@@ -20,14 +20,15 @@ public partial class Player
 
 Union 的根类型、它的所有 case 以及外层包含类型都必须声明为 `partial`，生成器才能生成虚方法派发（否则报 `LuminPack035`）。其他类型也建议声明为 `partial`。
 
-不含引用字段的 struct 或 record struct（C# 非托管类型）直接按内存复制。这类结构体的存储方式见 [32/64 位结构体布局](options.cn.md#struct-layout)。
+在默认模式下，不含引用字段的 struct 或 record struct（C# 非托管类型）直接按内存复制。这类结构体的存储方式见 [32/64 位结构体布局](options.cn.md#struct-layout)。
 
 在 `[LuminPackOption]` 中设置 `GeneratorType`，以选择 `[LuminPackable]` 类型的数据表示。
 
 | 模式 | 用途 |
 | --- | --- |
-| `Default`（默认） | 按位置写成员，最快、最紧凑，适合结构稳定的模型。 |
+| `Default`（默认） | 按位置写成员，省去每个字段的标签，适合结构稳定的模型。 |
 | `Version` | 按名称识别成员，可以增删、重排、重命名字段。见[版本容忍](versioning.cn.md)。 |
+| `Protobuf` | 用 `LuminPackOrder` 显式指定字段号，直接读写 [Protobuf 消息](protobuf.cn.md)。 |
 | `Custom` | 使用你手写的静态读写方法。见[自定义格式化器](custom-formatters.cn.md)。 |
 
 如果需要共享对象与循环，可在使用 `Default` 或 `Version` 的类上设置 `[LuminPackOption(TrackReferences = true)]`。见[引用跟踪](versioning.cn.md#reference-tracking)。
@@ -40,7 +41,7 @@ Union 的根类型、它的所有 case 以及外层包含类型都必须声明�
 | --- | --- |
 | `[LuminPackIgnore]` | 排除一个公共成员。 |
 | `[LuminPackInclude]` | 纳入 private 或 protected 的字段、属性。 |
-| `[LuminPackOrder(n)]` | 指定写入顺序，不改变 CLR 内存布局。 |
+| `[LuminPackOrder(n)]` | 指定写入顺序。在 Protobuf 模式下，`n` 是必填的字段号。CLR 内存布局保持不变。 |
 | `[LuminPackableObject]` | 调用成员类型自己的完整格式化器，而不是把它的成员内联展开。用于 `Custom` 等专用类型的成员。 |
 | `[LuminPackCompress]` | 用 LuminPack LZ 压缩支持的非托管数组或 span 成员。 |
 | `[LuminPackDelegate]`、`[LuminPackStaticDelegate]`、`[LuminPackSingletonDelegate]` | 把单个成员交给你自己的方法处理，方法可以在实例、静态类型或单例上。 |

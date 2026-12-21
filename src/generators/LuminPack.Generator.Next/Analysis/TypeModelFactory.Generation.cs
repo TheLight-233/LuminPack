@@ -13,6 +13,7 @@ internal static partial class TypeModelFactory
         LegacyTrackedVersion = 2,
         LegacyManual = 3,
         Custom = 4,
+        Protobuf = 5,
     }
 
     /// <summary>Checks for a declared or inherited LuminPackable marker.</summary>
@@ -69,7 +70,7 @@ internal static partial class TypeModelFactory
         if (symbol is not INamedTypeSymbol type || !assemblyMarker && !IsPackable(type))
             return "GeneratorType applies only to LuminPackable type declarations.";
         if (argument.Value is not byte value || !IsCurrentGenerationMode(value))
-            return "Select GeneratorType.Default, GeneratorType.Version or GeneratorType.Custom.";
+            return "Select GeneratorType.Default, GeneratorType.Version, GeneratorType.Custom or GeneratorType.Protobuf.";
         if (value == (byte)PayloadGeneration.Version && (type.IsAbstract || HasAttribute(type, UnionAttribute)))
             return "Version applies to record declarations. Set it on individual Union cases.";
         return null;
@@ -79,5 +80,5 @@ internal static partial class TypeModelFactory
     /// <param name="value">The declared enum constant.</param>
     /// <returns>Whether the value selects a current mode.</returns>
     private static bool IsCurrentGenerationMode(byte value) =>
-        (PayloadGeneration)value is PayloadGeneration.Default or PayloadGeneration.Version or PayloadGeneration.Custom;
+        (PayloadGeneration)value is PayloadGeneration.Default or PayloadGeneration.Version or PayloadGeneration.Custom or PayloadGeneration.Protobuf;
 }

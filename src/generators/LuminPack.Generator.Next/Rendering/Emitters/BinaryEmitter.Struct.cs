@@ -24,8 +24,8 @@ internal static partial class BinaryEmitter
     {
         bool writes = (operations & GeneratedOperations.BinaryWrite) != 0, reads = (operations & GeneratedOperations.BinaryRead) != 0;
         var members = model.Members;
-        bool genericWrite = model.Version != null || model.ProfilePayload || model.InlineArray;
-        bool genericRead = model.Version != null || model.ProfilePayload || model.InlineArray || model.InlineList ||
+        bool genericWrite = model.Protobuf != null || model.Version != null || model.ProfilePayload || model.InlineArray;
+        bool genericRead = model.Protobuf != null || model.Version != null || model.ProfilePayload || model.InlineArray || model.InlineList ||
             members.Any(member => member.Kind is not (RenderMemberKind.Fixed or RenderMemberKind.Object));
         bool typedFreshRead = CanReturnFreshStruct(model);
         string type = model.GlobalName, readable = model.Readable, container = "LuminRoots_" + readable;
@@ -85,34 +85,39 @@ internal static partial class BinaryEmitter
         w.Blank();
         w.Line("internal static partial class " + container);
         w.Open();
-        w.Suppressed = !writes;
-        var write = WriteRecord(union: false);
-        Method(w, write, "RootWrite", genericWrite, RootArguments(genericWrite), ConstraintLine(genericWrite),
-            "(scoped ref " + writer + " writer, scoped in " + type + " input)", WriteHint(model, write, union: false, inline));
-        w.Blank();
-        w.Suppressed = !reads;
-        Method(w, ReadBody(union: false), "RootRead", genericRead, RootArguments(genericRead), ConstraintLine(genericRead),
-            "(scoped ref " + reader + " reader, scoped ref " + type + " value)", ReadHint(model, inline));
-        if (typedFreshRead)
+        if (model.Protobuf != null)
+            EmitProtobufRoots(model, w, writes, reads);
+        else
         {
-            var fresh = new List<string>();
-            AddFreshStructFields(fresh, model, w, seedExisting: false);
-            fresh.Add("return result;");
+            w.Suppressed = !writes;
+            var write = WriteRecord(union: false);
+            Method(w, write, "RootWrite", genericWrite, RootArguments(genericWrite), ConstraintLine(genericWrite),
+                "(scoped ref " + writer + " writer, scoped in " + type + " input)", WriteHint(model, write, union: false, inline));
             w.Blank();
-            Method(w, fresh, "RootReadFresh", true, RootArguments(true), ConstraintLine(true),
-                "(scoped ref " + reader + " reader)", inline, returnType: type);
+            w.Suppressed = !reads;
+            Method(w, ReadBody(union: false), "RootRead", genericRead, RootArguments(genericRead), ConstraintLine(genericRead),
+                "(scoped ref " + reader + " reader, scoped ref " + type + " value)", ReadHint(model, inline));
+            if (typedFreshRead)
+            {
+                var fresh = new List<string>();
+                AddFreshStructFields(fresh, model, w, seedExisting: false);
+                fresh.Add("return result;");
+                w.Blank();
+                Method(w, fresh, "RootReadFresh", true, RootArguments(true), ConstraintLine(true),
+                    "(scoped ref " + reader + " reader)", inline, returnType: type);
+            }
+            w.Blank();
+            w.Suppressed = !writes;
+            var unionBody = model.Version == null ? WriteRecord(union: true) :
+                new List<string> { writeRoot + "(ref writer, in input);" };
+            Method(w, unionBody, "RootWriteUnion", genericWrite, RootArguments(genericWrite), ConstraintLine(genericWrite),
+                "(scoped ref " + writer + " writer, scoped in " + type + " input)", WriteHint(model, unionBody, union: true, inline));
+            w.Blank();
+            w.Suppressed = !reads;
+            Method(w, model.Version == null ? ReadBody(union: true) :
+                new List<string> { readRoot + "(ref reader, ref value);" }, "RootReadUnion", genericRead, RootArguments(genericRead), ConstraintLine(genericRead),
+                "(scoped ref " + reader + " reader, scoped ref " + type + " value)", ReadHint(model, inline));
         }
-        w.Blank();
-        w.Suppressed = !writes;
-        var unionBody = model.Version == null ? WriteRecord(union: true) :
-            new List<string> { writeRoot + "(ref writer, in input);" };
-        Method(w, unionBody, "RootWriteUnion", genericWrite, RootArguments(genericWrite), ConstraintLine(genericWrite),
-            "(scoped ref " + writer + " writer, scoped in " + type + " input)", WriteHint(model, unionBody, union: true, inline));
-        w.Blank();
-        w.Suppressed = !reads;
-        Method(w, model.Version == null ? ReadBody(union: true) :
-            new List<string> { readRoot + "(ref reader, ref value);" }, "RootReadUnion", genericRead, RootArguments(genericRead), ConstraintLine(genericRead),
-            "(scoped ref " + reader + " reader, scoped ref " + type + " value)", ReadHint(model, inline));
         w.Suppressed = false;
         w.Close();
 
@@ -329,7 +334,7 @@ internal static partial class BinaryEmitter
     /// <param name="model">The managed struct's payload render.</param>
     /// <returns>Whether the field reads can run without access to an existing value.</returns>
     internal static bool CanReturnFreshStruct(PayloadRenderModel model) =>
-        model.ManagedStruct && model.Net8 && model.Mirror == null && model.Version == null &&
+        model.ManagedStruct && model.Protobuf == null && model.Net8 && model.Mirror == null && model.Version == null &&
         model.ConstructorArguments == null && model.Rent == null && !model.HasCallbacks && !model.Recursive &&
         model.Rejection == null && model.Redirect == null && model.Limits?.Bounded != true &&
         model.TypeParameters.Length == 0 && DirectInlining.Read(model, 0) &&

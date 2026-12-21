@@ -291,6 +291,8 @@ internal static class SerializerCallAnalysis
             }
             Diagnostics.DiagnosticInfo[] diagnostics = _hasExternalMarkers
                 ? TypeModelFactory.MissingCallStorage(payload, _compilation) : Array.Empty<Diagnostics.DiagnosticInfo>();
+            if (TypeModelFactory.ProtobufContainer(payload, _compilation, _options) is { } container)
+                diagnostics = [.. diagnostics, container];
             if (root == null && TypeModelFactory.UnsupportedPackedCallStorage(payload, _compilation, _options) is { } unsupported)
                 diagnostics = [.. diagnostics, unsupported];
             return new PayloadBinding(spelling, root, definition, typeArguments, TypeModelFactory.EntryShapeOf(payload, _compilation, _options),

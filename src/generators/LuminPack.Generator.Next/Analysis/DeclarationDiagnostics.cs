@@ -110,6 +110,9 @@ internal static partial class TypeModelFactory
                 }
                 members.Add(member);
                 ITypeSymbol memberType = StorageType(member);
+                if (mode != PayloadGeneration.Protobuf && ProtobufElement(memberType) != null)
+                    diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, member, member.Name,
+                        "a Protobuf member requires a containing Protobuf message with a field number.");
                 bool ownFormatter = HasAttribute(member, PackableObjectAttribute);
                 if (memberType.IsRefLikeType)
                     diagnostics.Add(DiagnosticDescriptors.MemberIsRefStruct, member, type.Name, member.Name, memberType.ToDisplayString());
@@ -124,7 +127,9 @@ internal static partial class TypeModelFactory
                     diagnostics.Add(DiagnosticDescriptors.ManagedArrayDataCompress, member, type.Name, member.Name,
                         memberType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
             }
-            if (members.Count > 249)
+            if (mode == PayloadGeneration.Protobuf)
+                ProtobufSchema(type, members, ref diagnostics);
+            else if (members.Count > 249)
                 diagnostics.Add(DiagnosticDescriptors.MembersCountOver250, type, type.Name, members.Count.ToString(CultureInfo.InvariantCulture));
             ValidateVersionNames(type, members, mode == PayloadGeneration.LegacyTrackedVersion ? PayloadGeneration.Version : mode, ref diagnostics);
             if (TracksTypeReferences(type))

@@ -1,0 +1,58 @@
+using System;
+
+namespace LuminPack.SourceGenerator.Next.Model;
+
+/// <summary>The Protobuf scalar or nested message selected for one field.</summary>
+internal enum ProtobufKind
+{
+    Invalid, Int32, UInt32, Int64, UInt64, Bool, Enum, Float, Double, String, Bytes, Message, Struct,
+    SInt32, SInt64, Fixed32, Fixed64,
+}
+
+/// <summary>How the field is collected or tracks presence.</summary>
+internal enum ProtobufCardinality
+{
+    Singular, Nullable, Optional, List, Array, Map,
+}
+
+/// <summary>One normalized field in number order. The CLR spelling retains enum and nested message identities.</summary>
+internal sealed class ProtobufField : IEquatable<ProtobufField>
+{
+    internal readonly uint Number;
+    internal readonly ProtobufCardinality Cardinality;
+    internal readonly string Type;
+    internal readonly ProtobufKind Kind;
+    internal readonly bool Packed;
+    internal readonly string? KeyType;
+    internal readonly ProtobufKind KeyKind;
+
+    /// <summary>Captures the field's complete wire and storage identity.</summary>
+    /// <param name="number">The explicit field number.</param>
+    /// <param name="cardinality">The collection or presence contract.</param>
+    /// <param name="type">The CLR value type.</param>
+    /// <param name="kind">The element encoding.</param>
+    /// <param name="packed">Whether to use packed output.</param>
+    /// <param name="keyType">The CLR map key type.</param>
+    /// <param name="keyKind">The map key encoding.</param>
+    internal ProtobufField(uint number, ProtobufCardinality cardinality, string type, ProtobufKind kind, bool packed,
+        string? keyType, ProtobufKind keyKind)
+    {
+        Number = number;
+        Cardinality = cardinality;
+        Type = type;
+        Kind = kind;
+        Packed = packed;
+        KeyType = keyType;
+        KeyKind = keyKind;
+    }
+
+    /// <inheritdoc/>
+    public bool Equals(ProtobufField? other) => other != null && Number == other.Number && Cardinality == other.Cardinality &&
+        Type == other.Type && Kind == other.Kind && Packed == other.Packed && KeyType == other.KeyType && KeyKind == other.KeyKind;
+
+    /// <inheritdoc/>
+    public override bool Equals(object? obj) => Equals(obj as ProtobufField);
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => (int)Number;
+}

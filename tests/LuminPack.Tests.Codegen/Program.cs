@@ -9,6 +9,11 @@ try
         .Split(Path.PathSeparator)
         .Select(path => MetadataReference.CreateFromFile(path))
         .ToArray();
+    if (args is ["--verify-protobuf"])
+    {
+        SerializerIssueRegression.RunProtobuf(references);
+        return 0;
+    }
     if (args is ["--verify-closed-union-cases"])
     {
         SerializerIssueRegression.RunUnion(references);
@@ -545,6 +550,7 @@ try
     SerializerRootApiRegression.Run(references);
     SerializerAdvancingApiRegression.Run(references);
     SerializerAssemblyPackableRegression.Run(references);
+    SerializerIssueRegression.RunProtobuf(references);
     SerializerAssemblyOptionsRegression.Run(references);
     SerializerGenericOverloadRegression.Run(references);
     SerializerFormatterDispatchRegression.Run(references);

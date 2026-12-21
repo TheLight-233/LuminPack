@@ -15,4 +15,20 @@ public enum GeneratorType : byte
     /// generator automatically registers them on first use of the serializer.
     /// </summary>
     Custom = 4,
+
+    /// <summary>Uses a Protobuf message with explicit field numbers for binary operations.</summary>
+    Protobuf = 5,
+}
+
+/// <summary>Selects the Protobuf encoding of an integer field or repeated integer element.</summary>
+public enum LuminPackProtobufEncoding : byte
+{
+    /// <summary>Uses the Protobuf default for the CLR type, including int32 and int64 for signed integers.</summary>
+    Default = 0,
+
+    /// <summary>Uses sint32 or sint64.</summary>
+    ZigZag = 1,
+
+    /// <summary>Uses fixed32, fixed64, sfixed32 or sfixed64.</summary>
+    Fixed = 2,
 }

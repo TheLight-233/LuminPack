@@ -27,7 +27,7 @@ public partial class Message
 
 | 属性 | 默认值 | 含义 |
 | --- | --- | --- |
-| `GeneratorType` | `Default` | 为单个 `[LuminPackable]` 类型选择 `Default`、`Version` 或 `Custom`。见[定义类型](defining-types.cn.md)。 |
+| `GeneratorType` | `Default` | 为单个 `[LuminPackable]` 类型选择 `Default`、`Version`、`Custom` 或 [`Protobuf`](protobuf.cn.md)。见[定义类型](defining-types.cn.md)。 |
 | `IncludeDerivedTypes` | `false` | 在带标记的类上启用，让源码中的派生类自动进入生成范围。见 [Union 根类型](polymorphism.cn.md#union-根类型)。 |
 | `StringEncoding` | `UTF16` | 二进制字符串编码，可按成员设置。对 JSON 而言是整份文档的编码，由根类型决定。 |
 | `StringRecording` | `Length` | 固定宽度长度头、可选的 `VarInt` 长度头，或 `Token`。Token 拒绝写入含 U+0000 的字符串，`null` 和 `""` 都读成 `""`。 |

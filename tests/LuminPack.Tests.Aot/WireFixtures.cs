@@ -255,6 +255,8 @@ internal static partial class WireFixtures
         Put(directory, "short-unicode", new[] { "\u4E2D\u6587", "\u73A9\u5BB6_00001_\uD83D\uDE00", "A\0B\u007fC", "\u00E9clair" }, Utf8Length);
         Put(directory, "dictionary", new Dictionary<string, int> { ["one"] = 1, ["\u4E2D\u6587"] = 2 });
 #if LUMINPACK_NEXT_WIRE
+        File.WriteAllBytes(Path.Combine(directory, "protobuf-move.bin"), LuminPackSerializer.Serialize(
+            new WireProtobufMove { EntityId = 150, Tick = 42, Dx = -9, Dy = int.MinValue, Facing = 0, Moving = true }));
         File.WriteAllBytes(Path.Combine(directory, "dictionary-string.json"), JsonDictionaryBytes());
         File.WriteAllText(Path.Combine(directory, "dictionary-integer.json"),
             LuminPackSerializer.SerializeJson(new Dictionary<int, bool> { [5] = true, [-7] = false }));
@@ -301,6 +303,8 @@ internal static partial class WireFixtures
     internal static void Verify(string directory)
     {
 #if LUMINPACK_NEXT_WIRE
+        var move = LuminPackSerializer.Deserialize<WireProtobufMove>(File.ReadAllBytes(Path.Combine(directory, "protobuf-move.bin")));
+        Check(move is { EntityId: 150, Tick: 42, Dx: -9, Dy: int.MinValue, Facing: 0, Moving: true }, "protobuf-move.bin");
         VerifyBagFixtures(directory);
         VerifyStackFixtures(directory);
         VerifyJsonDictionary(directory);
@@ -615,6 +619,24 @@ public struct WireStats
 }
 
 #if LUMINPACK_NEXT_WIRE
+/// <summary>Matches the proto3 Move fixture independently encoded with Google.Protobuf.</summary>
+[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+public sealed class WireProtobufMove
+{
+    /// <summary>The uint32 entity key.</summary>
+    [LuminPackOrder(1)] public uint EntityId { get; set; }
+    /// <summary>The uint32 simulation tick.</summary>
+    [LuminPackOrder(2)] public uint Tick;
+    /// <summary>The sint32 horizontal offset.</summary>
+    [LuminPackOrder(3, ProtobufEncoding = LuminPackProtobufEncoding.ZigZag)] public int Dx;
+    /// <summary>The sint32 vertical offset.</summary>
+    [LuminPackOrder(4, ProtobufEncoding = LuminPackProtobufEncoding.ZigZag)] public int Dy;
+    /// <summary>The optional int32 direction, including an explicit zero.</summary>
+    [LuminPackOrder(5)] public int? Facing;
+    /// <summary>The Boolean movement flag.</summary>
+    [LuminPackOrder(6)] public bool Moving;
+}
+
 /// <summary>Exercises framework JSON shapes inside an ordinary generated record.</summary>
 [LuminPackable]
 public sealed class JsonFrameworkShapes

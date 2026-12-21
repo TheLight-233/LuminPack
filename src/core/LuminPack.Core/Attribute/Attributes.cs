@@ -61,12 +61,21 @@ public sealed class LuminPackableAttribute : System.Attribute
     }
 }
 
-/// <summary>Provides lumin pack order attribute functionality.</summary>
+/// <summary>Sets the member order, or its explicit field number in Protobuf mode.</summary>
 [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property, AllowMultiple = false, Inherited = false)]
 public sealed class LuminPackOrderAttribute : System.Attribute
 {
     /// <summary>Gets or sets the order.</summary>
     public uint Order { get; set; }
+
+    /// <summary>Gets or sets the integer encoding in a Protobuf message.</summary>
+    public LuminPackProtobufEncoding ProtobufEncoding { get; set; }
+
+    /// <summary>Gets or sets whether to pack repeated Protobuf scalar fields when writing.</summary>
+    public bool ProtobufPacked { get; set; } = true;
+
+    /// <summary>Gets or sets explicit presence for nullable Protobuf string and byte array fields.</summary>
+    public bool ProtobufOptional { get; set; }
 
     /// <summary>Initializes a new instance of <c>LuminPackOrderAttribute</c>.</summary>
     /// <param name="order">The order used by this operation.</param>
@@ -369,7 +378,7 @@ public sealed class LuminPackOptionAttribute : System.Attribute
     public bool SingleImplementation { get; set; }
 
     /// <summary>Gets or sets whether this class preserves shared references and cycles.</summary>
-    /// <remarks>Applies only to the annotated class and works with either generated binary record format.</remarks>
+    /// <remarks>Applies only to the annotated class and works with Default and Version records.</remarks>
     public bool TrackReferences { get; set; }
 
     /// <summary>Gets or sets whether Next reuses existing slots when reading a binary rank-two array of this class.</summary>

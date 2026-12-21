@@ -79,7 +79,7 @@ internal static class RenderModelFactory
         // its storage through the mirror, so neither write is its original record body. A callback keeps both out, as the
         // legacy model does.
         bool proven = model is RecordModel { Proven: true } && !hasCallbacks;
-        bool memberWrite = !model.Policy.TrackReferences && !hasCallbacks && !model.Members.Any(member => member.Mirrored) &&
+        bool memberWrite = model.Policy.Protobuf == null && !model.Policy.TrackReferences && !hasCallbacks && !model.Members.Any(member => member.Mirrored) &&
             model is RecordModel { Versioned: false, Derived: false } && model.Policy.Bound == null &&
             model.Members.Length != 0 && model.Members.Any(member => member is TextMember) &&
             model.Members.All(member => member is ScalarMember or TextMember);
@@ -94,7 +94,7 @@ internal static class RenderModelFactory
             uniqueEntries: options.Interceptors, members, proven, mirror: mirror!, mirrorFields: record?.MirrorFields ?? structure?.MirrorFields ?? null!,
             derived: model is RecordModel { Derived: true },
             isStruct, view: view!, viewElided, fixedUnionCase: record?.FixedUnionCase ?? false,
-            measureRecord: model is not RecordModel { SequenceBase: not null } && members.All(item => item.IsFixed) && model switch
+            measureRecord: model.Policy.Protobuf == null && model is not RecordModel { SequenceBase: not null } && members.All(item => item.IsFixed) && model switch
             {
                 StructModel structModel => structModel.RecordWidth,
                 RecordModel recordModel => recordModel.RecordWidth,
@@ -121,7 +121,7 @@ internal static class RenderModelFactory
             generatedPropertyHeads: model.Policy.TrackReferences && options.GeneratedJsonPropertyWriter && options.CSharpVersion >= 1100,
             sequenceBase: record?.SequenceBase!, sequenceElement: record?.SequenceElement!, scalarHeader: record?.ScalarHeader ?? false,
             stringPairs: !json && record?.StringPairs == true, collectionBase: record?.CollectionBase?.Type!,
-            requiredConstruction: model.RequiredConstruction);
+            requiredConstruction: model.RequiredConstruction, protobuf: json ? null : model.Policy.Protobuf);
     }
 
     /// <summary>Maps a Union root when its declared profile, slots, cases and framing are the ones the direct Union emitters
@@ -474,7 +474,7 @@ internal static class RenderModelFactory
     /// <summary>Accepts the expandable element record shapes the direct emitters write in place.</summary>
     /// <param name="element">The element render model.</param>
     /// <returns>Whether the element's complete record body expands in a loop.</returns>
-    internal static bool Covered(PayloadRenderModel element) => !element.IsStruct && element.Version == null && element.CollectionBase == null &&
+    internal static bool Covered(PayloadRenderModel element) => element.Protobuf == null && !element.IsStruct && element.Version == null && element.CollectionBase == null &&
         element.ConstructorArguments == null && element.Mirror == null && !element.HasCallbacks && element.Rent == null &&
         !element.MixedRecord && element.Members.Length != 0 &&
         element.Members.All(member => !member.Mirrored && !(member.Kind == RenderMemberKind.Dictionary && member.Dictionary.Pair) &&

@@ -94,6 +94,8 @@ internal static partial class TypeModelFactory
                 ValidateCompiledOption(attribute, target, ref diagnostics, assemblyMarker: true);
                 if (SelectedGeneration(target) == PayloadGeneration.Custom)
                     ValidateCustom(target, ref diagnostics);
+                else if (SelectedGeneration(target) == PayloadGeneration.Protobuf)
+                    ProtobufSchema(target, Levels(target).SelectMany(OrderedStorageMembers).Where(m => TryStorage(m, out _)), ref diagnostics);
                 else
                     ValidatePortableStorage(target, ref diagnostics, attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation());
             }

@@ -9,7 +9,7 @@ All attributes and `GeneratorType` are in `LuminPack.Attribute`. String option e
 | `[LuminPackable]` | class, struct, record, interface | Mark a type for generation. |
 | `[assembly: LuminPackable(typeof(T))]` | assembly | Generate a type from a referenced assembly; repeatable; open generics (`typeof(G<>)`) cover the closed types used; works for Union roots. |
 | `[assembly: LuminPackOption(typeof(T), ...)]` | assembly | Configure a marked import. Type-owned settings take precedence, then exact and open target settings, then consumer assembly defaults. |
-| `[LuminPackOption(GeneratorType = ...)]` | `[LuminPackable]` type | `Default` uses the default representation. `Version` gives record members name keys. `Custom` registers the type's own static methods. |
+| `[LuminPackOption(GeneratorType = ...)]` | `[LuminPackable]` type | `Default` uses the default representation. `Version` gives record members name keys. `Custom` registers the type's own static methods. `Protobuf` selects generated Protobuf binary messages. |
 | `[LuminPackOption(IncludeDerivedTypes = true)]` | `[LuminPackable]` class | Generate source-derived classes through the inheritance chain. Each derived class selects its own options. |
 | `[LuminPackUnion(tag, typeof(Case))]` | interface, abstract class | Declare a Union case explicitly (tags 0..65535; below 250 is one byte). Cases marked `[LuminPackable]` are also collected automatically. |
 | `[LuminPackOption(WideTag = true)]` | class/interface Union root | Accept wide tags for registered cases in Next. Generated cases use type-name hashes. Declaration only. `[LuminPackWideTag]` remains compatible. |
@@ -23,7 +23,7 @@ All attributes and `GeneratorType` are in `LuminPack.Attribute`. String option e
 
 | Attribute | Behavior |
 | --- | --- |
-| `[LuminPackOrder(n)]` | Optional write order. It never changes CLR layout. |
+| `[LuminPackOrder(n)]` | Required field number in Protobuf mode, optional write order otherwise. It never changes CLR layout. See [Protobuf encodings, packing and presence](../../../docs/protobuf.md). |
 | `[LuminPackIgnore]` | Exclude a public member. |
 | `[LuminPackInclude]` | Include a private/protected field or property (works through nested levels via generated layout mirrors). |
 | `[LuminPackOldName("Name")]` | `Version` only: keep old names readable; list several in chronological order. |
