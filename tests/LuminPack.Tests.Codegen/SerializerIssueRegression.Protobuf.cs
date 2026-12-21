@@ -41,7 +41,7 @@ internal static partial class SerializerIssueRegression
             public sealed class Child
             {
                 [LuminPackOrder(1)] public int Count;
-                [LuminPackOrder(2)] public string Name;
+                [LuminPackOrder(2)] public string Name = "";
             }
 
             [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
@@ -134,6 +134,61 @@ internal static partial class SerializerIssueRegression
                 [LuminPackOrder(536870911, ProtobufPacked = false)] public float[] Last;
             }
 
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class Snapshot
+            {
+                [LuminPackOrder(1)] public long Tick;
+                [LuminPackOrder(2)] public Entity Single;
+                [LuminPackOrder(3)] public List<Entity> Items { get; set; }
+                [LuminPackOrder(4)] public Entity[] Array;
+                [LuminPackOrder(5)] public Dictionary<int, double> Weights;
+                [LuminPackOrder(16)] public Dictionary<string, Child> Owners;
+            }
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class Entity
+            {
+                [LuminPackOrder(1)] public int Id { get; set; }
+                [LuminPackOrder(2)] public List<int> Values = new();
+                [LuminPackOrder(3)] public Child Detail;
+                [LuminPackOrder(4)] public Dictionary<string, string> Labels = new();
+                [LuminPackOrder(5)] public List<string> Names = [];
+                [LuminPackOrder(6)] public byte[][] Data = Array.Empty<byte[]>();
+                [LuminPackOrder(7)] public Detail[] Records;
+                [LuminPackOrder(8)] public float? Ratio;
+                [LuminPackOrder(16)] public string[] Tags;
+            }
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf,
+                MaxCollectionLength = 2, MaxStringLength = 2, MaxDepth = 2)]
+            public sealed class Restricted
+            {
+                [LuminPackOrder(1)] public List<Entity> Items;
+                [LuminPackOrder(2)] public Dictionary<int, int> Map;
+            }
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class Observed
+            {
+                public static int Calls;
+                [LuminPackOrder(1)] public int Value;
+                [LuminPackOnDeserialized] public void Complete() => Calls++;
+            }
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class Constructed
+            {
+                public static int Calls;
+                [LuminPackOrder(1)] public int Value = ++Calls;
+            }
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class Observers
+            {
+                [LuminPackOrder(1)] public Observed Hook;
+                [LuminPackOrder(2)] public List<Constructed> Items;
+            }
+
             [LuminPackable] public sealed class DefaultRecord { [LuminPackOrder(0)] public int Id; }
 
             public static class Entry
@@ -149,6 +204,9 @@ internal static partial class SerializerIssueRegression
                     CheckMaps();
                     CheckAllocations();
                     CheckPackedReuse();
+                    CheckMessageReuse();
+                    CheckValueReuse();
+                    CheckRetentionGuards();
                     var value = new Message
                     {
                         Id = 150, Text = "é", Delta = -2, Optional = 0, Values = new() { 0, 127, 128, 300 },
@@ -419,7 +477,27 @@ internal static partial class SerializerIssueRegression
                         ends.Add((int)bytes.Length);
                         var expected = bytes.ToArray();
                         Same(LuminPackSerializer.Serialize(value), expected);
-                        Same(LuminPackSerializer.Serialize(LuminPackSerializer.Deserialize<FixedRuns>(expected)), expected);
+                        var copy = LuminPackSerializer.Deserialize<FixedRuns>(expected);
+                        Same(LuminPackSerializer.Serialize(copy), expected);
+                        if (n == 17)
+                        {
+                            var values = copy.Values;
+                            var times = copy.Times;
+                            if (Allocated(() => LuminPackSerializer.Deserialize(expected, ref copy)) != 0 ||
+                                copy.Values != values || copy.Times != times)
+                                throw new Exception("matching expanded fixed fields allocated");
+                            value.Values[16] = BitConverter.Int32BitsToSingle(0x7fc01987);
+                            value.Times[12]++;
+                            value.Tail[0] = 0f;
+                            LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(value), ref copy);
+                            if (copy.Values == values || copy.Times == times || times[12] != long.MinValue + 12 ||
+                                BitConverter.SingleToInt32Bits(copy.Values[16]) != 0x7fc01987 ||
+                                copy.Times[12] != value.Times[12] || BitConverter.SingleToInt32Bits(copy.Tail[0]) != 0)
+                                throw new Exception("expanded values lost NaN payload, signed zero or old storage");
+                            value.Values[16] = values[16];
+                            value.Times[12]--;
+                            value.Tail[0] = -0f;
+                        }
                         var storage = new byte[expected.Length + 2];
                         foreach (int end in ends)
                         {
@@ -663,6 +741,189 @@ internal static partial class SerializerIssueRegression
                         throw new Exception("replacement changed previously published storage");
                 }
 
+                private static Entity NewEntity(int id) => new()
+                {
+                    Id = id, Values = new() { 42, -1 }, Detail = new Child { Count = 4, Name = "é" },
+                    Labels = new() { [""] = "", ["k"] = "v" }, Names = new() { "a", "🦊" },
+                    Data = new[] { new byte[] { 4, 5 }, Array.Empty<byte>() }, Ratio = -0f,
+                    Records = new[] { new Detail { Key = "s", Content = new byte[] { 2 }, Value = 12 } },
+                    Tags = new[] { "alpha", "beta" }
+                };
+
+                private static void CheckMessageReuse()
+                {
+                    var source = new Snapshot
+                    {
+                        Tick = 1, Single = NewEntity(1), Items = new() { NewEntity(2), NewEntity(3), NewEntity(4) },
+                        Array = new[] { NewEntity(5), NewEntity(6) },
+                        Weights = new() { [0] = -0d, [2] = BitConverter.Int64BitsToDouble(0x7FF8000000000002) },
+                        Owners = new() { ["a"] = new Child { Count = 2, Name = "A" } }
+                    };
+                    byte[] first = LuminPackSerializer.Serialize(source);
+                    var current = LuminPackSerializer.Deserialize<Snapshot>(first);
+                    var old = current.Single;
+                    var list = current.Items;
+                    var array = current.Array;
+                    var weights = current.Weights;
+                    var owners = current.Owners;
+                    source.Tick++;
+                    byte[] second = LuminPackSerializer.Serialize(source);
+                    if (Allocated(() =>
+                    {
+                        LuminPackSerializer.Deserialize(first, ref current);
+                        LuminPackSerializer.Deserialize(second, ref current);
+                    }) != 0 || current.Tick != 2 || current.Single != old || current.Items != list || current.Array != array ||
+                        current.Weights != weights || current.Owners != owners)
+                        throw new Exception("matching message, map or repeated field allocated");
+
+                    // A tag with no length must not be mistaken for an empty run, even with a nonempty previous value.
+                    foreach (string hex in new[] { "1A", "22", "1A80", "220100", "12032A01FF", "1203088180" })
+                    {
+                        var truncated = Convert.FromHexString(hex);
+                        try { LuminPackSerializer.Deserialize(truncated, ref current); }
+                        catch (InvalidDataException) { Same(LuminPackSerializer.Serialize(current), second); continue; }
+                        throw new Exception("retained a malformed field " + hex);
+                    }
+
+                    source.Single.Id++;
+                    source.Items[1].Id++;
+                    source.Array[1].Ratio = 0f;
+                    source.Weights[0] = 0d;
+                    source.Weights[2] = BitConverter.Int64BitsToDouble(0x7FF8000000000003);
+                    byte[] changed = LuminPackSerializer.Serialize(source);
+                    LuminPackSerializer.Deserialize(changed, ref current);
+                    Same(LuminPackSerializer.Serialize(current), changed);
+                    if (old.Id != 1 || current.Single == old || current.Single.Data != old.Data ||
+                        current.Single.Names != old.Names || current.Single.Records != old.Records ||
+                        list[1].Id != 3 || current.Items == list || current.Items[1] == list[1] ||
+                        current.Items[0] != list[0] || current.Items[2] != list[2] || current.Items[1].Detail != list[1].Detail ||
+                        current.Array == array || current.Array[0] != array[0] || current.Array[1] == array[1] ||
+                        BitConverter.SingleToInt32Bits(array[1].Ratio.Value) != int.MinValue || current.Weights == weights ||
+                        BitConverter.DoubleToInt64Bits(weights[0]) != long.MinValue ||
+                        BitConverter.DoubleToInt64Bits(weights[2]) != 0x7FF8000000000002)
+                        throw new Exception("changed messages, prior aliases or floating-point bits");
+
+                    CheckRetainedMerges(current, changed);
+                }
+
+                private static void CheckRetainedMerges(Snapshot current, byte[] first)
+                {
+                    var single = current.Single;
+                    var items = current.Items;
+                    var oldArray = current.Array;
+                    var weights = current.Weights;
+                    var extra = new Snapshot
+                    {
+                        Single = new Entity
+                        {
+                            Values = new() { 9 }, Labels = new() { ["k"] = "last" }, Names = new() { "more" },
+                            Detail = new Child { Count = 9 }, Data = new[] { new byte[] { 1 } }
+                        },
+                        Items = new() { new Entity { Id = 7 } }, Array = new[] { new Entity { Id = 8 } },
+                        Weights = new() { [0] = 12 }
+                    };
+                    var wire = new List<byte>(first);
+                    wire.AddRange(LuminPackSerializer.Serialize(extra));
+                    wire.Add(0);
+                    bool rejected = false;
+                    try { LuminPackSerializer.Deserialize(wire.ToArray(), ref current); }
+                    catch (InvalidDataException) { rejected = true; }
+                    if (!rejected || single != current.Single || items != current.Items || oldArray != current.Array || weights != current.Weights)
+                        throw new Exception("partial merge publication");
+                    Same(LuminPackSerializer.Serialize(current), first);
+                    wire.RemoveAt(wire.Count - 1);
+                    LuminPackSerializer.Deserialize(wire.ToArray(), ref current);
+                    if (current.Single.Values.Count != 3 || current.Single.Values[2] != 9 || current.Single.Detail.Name != "é" ||
+                        current.Single.Detail.Count != 9 || current.Single.Names.Count != 3 || current.Single.Labels["k"] != "last" ||
+                        current.Single.Data.Length != 3 || current.Items.Count != 4 || current.Array.Length != 3 || current.Weights[0] != 12 ||
+                        single.Values.Count != 2 || single.Names.Count != 2 || single.Detail.Count != 4 || single.Labels["k"] != "v" ||
+                        single.Data.Length != 2 || items.Count != 3 || oldArray.Length != 2 || weights[0] != 0)
+                        throw new Exception("merged into previously published storage");
+                }
+
+                private static void CheckRetentionGuards()
+                {
+                    var hooks = Convert.FromHexString("0A02080112020802");
+                    var observed = LuminPackSerializer.Deserialize<Observers>(hooks);
+                    Observed.Calls = Constructed.Calls = 0;
+                    LuminPackSerializer.Deserialize(hooks, ref observed);
+                    if (Observed.Calls != 1 || Constructed.Calls != 1)
+                        throw new Exception("retention skipped callback or initializer");
+
+                    var limited = new Restricted { Map = new() { [1] = 0, [2] = 0, [3] = 0 } };
+                    LuminPackSerializer.Deserialize(Convert.FromHexString("1202080112020802120408021009"), ref limited);
+                    if (limited.Map.Count != 2 || limited.Map[2] != 9)
+                        throw new Exception("duplicate key rejected at limit");
+                    var previous = limited.Map;
+                    bool rejected = false;
+                    try { LuminPackSerializer.Deserialize(Convert.FromHexString("1202080112040802100912020803"), ref limited); }
+                    catch (InvalidDataException) { rejected = true; }
+                    if (!rejected || limited.Map != previous || previous.Count != 2)
+                        throw new Exception("map limit or publication");
+
+                    foreach (var items in new List<Entity>[]
+                    {
+                        new() { new Entity(), new Entity(), new Entity() },
+                        new() { new Entity { Names = new() { "abc" } } },
+                        new() { new Entity { Detail = new Child { Count = 2 } } },
+                    })
+                    {
+                        for (int i = 0; i < items.Count; i++)
+                            items[i] = LuminPackSerializer.Deserialize<Entity>(LuminPackSerializer.Serialize(items[i]));
+                        var unrestricted = new Restricted { Items = items };
+                        var bytes = LuminPackSerializer.Serialize(unrestricted);
+                        try { LuminPackSerializer.Deserialize(bytes, ref unrestricted); }
+                        catch (InvalidDataException) { if (items == unrestricted.Items) continue; }
+                        throw new Exception("matching field bypassed a limit");
+                    }
+                }
+
+                private static void CheckValueReuse()
+                {
+                    var source = new Record
+                    {
+                        Detail = new Detail { Key = "\u96ea", Content = new byte[] { 2 }, Value = 99 },
+                        Optional = new Detail { Key = "label", Content = new byte[] { 3 }, Value = 122 }
+                    };
+                    byte[] wire = LuminPackSerializer.Serialize(source);
+                    var record = LuminPackSerializer.Deserialize<Record>(wire);
+                    var detail = record.Detail;
+                    var optional = record.Optional.Value;
+                    if (Allocated(() => LuminPackSerializer.Deserialize(wire, ref record)) != 0 ||
+                        !ReferenceEquals(record.Detail.Key, detail.Key) || record.Detail.Content != detail.Content ||
+                        !ReferenceEquals(record.Optional.Value.Key, optional.Key) || record.Optional.Value.Content != optional.Content)
+                        throw new Exception("managed value fields were rebuilt");
+                    var segments = new List<byte>(wire);
+                    segments.AddRange(Convert.FromHexString("0A02780512027806"));
+                    LuminPackSerializer.Deserialize(segments.ToArray(), ref record);
+                    if (record.Detail.Value != 5 || record.Optional.Value.Value != 6 ||
+                        record.Detail.Content != detail.Content || record.Optional.Value.Content != optional.Content)
+                        throw new Exception("managed value merge lost a previous fragment");
+                    LuminPackSerializer.Deserialize(Convert.FromHexString("0A001200"), ref record);
+                    if (record.Detail.Key != "" || record.Detail.Content.Length != 0 || record.Detail.Value != 0 ||
+                        record.Optional.Value.Content.Length != 0 || record.Optional.Value.Value != 0)
+                        throw new Exception("managed value retained missing fields");
+
+                    var message = new Message { Expanded = new[] { 0, -1, 128, int.MinValue } };
+                    byte[] expanded = LuminPackSerializer.Serialize(message);
+                    var current = LuminPackSerializer.Deserialize<Message>(expanded);
+                    var numbers = current.Expanded;
+                    if (Allocated(() => LuminPackSerializer.Deserialize(expanded, ref current)) != 0 || current.Expanded != numbers)
+                        throw new Exception("matching expanded integers allocated");
+                    var joined = new List<byte>(expanded);
+                    joined.AddRange(Convert.FromHexString("08035A010958"));
+                    bool rejected = false;
+                    try { LuminPackSerializer.Deserialize(joined.ToArray(), ref current); }
+                    catch (InvalidDataException) { rejected = true; }
+                    if (!rejected || current.Expanded != numbers || current.Id != 0)
+                        throw new Exception("malformed expanded integer updated published storage");
+                    joined.Add(10);
+                    LuminPackSerializer.Deserialize(joined.ToArray(), ref current);
+                    if (current.Id != 3 || numbers.Length != 4 || current.Expanded.Length != 6 ||
+                        current.Expanded[4] != 9 || current.Expanded[5] != 10)
+                        throw new Exception("mixed expanded and packed segments after retention");
+                }
+
                 private static void CheckPackedReuse()
                 {
                     var value = new Packed
@@ -759,6 +1020,20 @@ internal static partial class SerializerIssueRegression
                 throw new InvalidOperationException("Protobuf edits did not invalidate the generated schema.");
             retained = updated;
         }
+        const string graph = declaration + """
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class Envelope { [LuminPackOrder(1)] public Packet[] Items; }
+            public static class Api
+            {
+                public static Envelope Decode(byte[] input) => LuminPack.LuminPackSerializer.Deserialize<Envelope>(input);
+            }
+            """;
+        var plain = Driver().RunGenerators(Create(graph));
+        var observed = Create(graph.Replace("int Id;", "int Id = System.Environment.TickCount;"));
+        var refreshed = plain.RunGenerators(observed);
+        if (!Files(plain).Any(file => file.Contains("ReadRun(")) || Files(refreshed).Any(file => file.Contains("ReadRun(")) ||
+            !Files(refreshed).SequenceEqual(Files(Driver().RunGenerators(observed))))
+            throw new InvalidOperationException("The parent retained a child with an observable initializer after an edit.");
         var mixed = retained.RunGenerators(Create(declaration + """
             [LuminPackable] public sealed class Mixed { public Packet Payload; }
             public static class Usage

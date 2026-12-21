@@ -3,6 +3,8 @@ using System.Linq;
 using LuminPack.SourceGenerator.Next.Diagnostics;
 using LuminPack.SourceGenerator.Next.Model;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace LuminPack.SourceGenerator.Next.Analysis;
 
@@ -57,6 +59,7 @@ internal static partial class TypeModelFactory
                 TypeSwitch(type, "IncludeDerivedTypes"))
                 diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, type, type.Name,
                     "use a concrete non-generic message without inheritance, Union, reference tracking or LuminPackBounded.");
+            bool match = (_canMatchProtobuf ??= ProtobufMatchingAvailable()) && !Callbacks(type) && !Rent(type);
             var fields = new List<ProtobufField>();
             var numbers = new HashSet<uint>();
             foreach (ISymbol member in members)
@@ -139,9 +142,114 @@ internal static partial class TypeModelFactory
                     cardinality = ProtobufCardinality.Optional;
                 }
                 fields.Add(new ProtobufField(number, cardinality, item.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-                    kind, packed ?? packable, key?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), keyKind));
+                    kind, packed ?? packable, key?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), keyKind,
+                    match && member is not IFieldSymbol { IsVolatile: true } &&
+                    (kind is not (ProtobufKind.Message or ProtobufKind.Struct) || PlainProtobufMessage((INamedTypeSymbol)item)),
+                    kind == ProtobufKind.Struct && !item.IsUnmanagedType &&
+                    cardinality is ProtobufCardinality.Singular or ProtobufCardinality.Nullable));
             }
             return fields.OrderBy(field => field.Number).ToArray();
+        }
+
+        private bool? _canMatchProtobuf;
+
+        /// <summary>Checks the complete optional reader surface used by generated comparisons.</summary>
+        /// <returns>Whether the selected Core exposes the tag, string and byte checks.</returns>
+        private bool ProtobufMatchingAvailable()
+        {
+            INamedTypeSymbol? reader = _compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackProtobufReader");
+            return reader is { DeclaredAccessibility: Accessibility.Public } &&
+                Check("TryReadTag", _compilation.GetSpecialType(SpecialType.System_UInt32)) &&
+                Check("MatchesString", _compilation.GetSpecialType(SpecialType.System_String)) &&
+                Check("MatchesBytes", _compilation.CreateArrayTypeSymbol(_compilation.GetSpecialType(SpecialType.System_Byte)));
+
+            bool Check(string name, ITypeSymbol argument) => reader!.GetMembers(name).OfType<IMethodSymbol>().Any(method =>
+                !method.IsStatic && method.Arity == 0 && method.DeclaredAccessibility == Accessibility.Public &&
+                !method.ReturnsByRef && !method.ReturnsByRefReadonly && method.ReturnType.SpecialType == SpecialType.System_Boolean &&
+                method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, argument));
+        }
+
+        private Dictionary<INamedTypeSymbol, bool>? _plainProtobufMessages;
+
+        /// <summary>Proves the entire nested declaration before borrowing a published object graph.</summary>
+        /// <param name="type">The class or struct reached through a Protobuf field.</param>
+        /// <returns>False for recursive paths, including indirect recursion through collection elements.</returns>
+        private bool PlainProtobufMessage(INamedTypeSymbol type)
+        {
+            lock (_gate)
+            {
+                _plainProtobufMessages ??= new Dictionary<INamedTypeSymbol, bool>(SymbolEqualityComparer.Default);
+                if (_plainProtobufMessages.TryGetValue(type, out bool plain))
+                    return plain;
+                // A repeated visit before completing this graph is a cycle. Keep the ordinary checked reader.
+                _plainProtobufMessages.Add(type, false);
+                return _plainProtobufMessages[type] = HasPlainProtobufStorage(type);
+            }
+        }
+
+        /// <summary>Excludes observable construction, callbacks and non-serialized state from message retention.</summary>
+        /// <param name="type">The nested Protobuf type.</param>
+        /// <returns>Whether its storage can be compared without running application code.</returns>
+        private bool HasPlainProtobufStorage(INamedTypeSymbol type)
+        {
+            if (IsRecord(type) || type.InstanceConstructors.Any(ctor => !ctor.IsImplicitlyDeclared) ||
+                Callbacks(type) || Rent(type))
+                return false;
+            foreach (ISymbol member in type.GetMembers())
+            {
+                if (member is IMethodSymbol { MethodKind: MethodKind.Destructor } or IEventSymbol { IsStatic: false })
+                    return false;
+                if (member is not IFieldSymbol { IsStatic: false } field)
+                    continue;
+                ISymbol storage = field.AssociatedSymbol ?? field;
+                if (field.IsVolatile || !TryStorage(storage, out _) || HasObservableProtobufInitializer(storage, field.Type) ||
+                    ProtobufElement(field.Type) is { } child && !PlainProtobufMessage(child))
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>Allows literals and empty framework storage, excluding observable initialization.</summary>
+        /// <param name="member">A serialized field or auto-property.</param>
+        /// <param name="type">The declared storage type before any application conversion.</param>
+        /// <returns>Whether its initializer could execute application code.</returns>
+        private bool HasObservableProtobufInitializer(ISymbol member, ITypeSymbol type)
+        {
+            foreach (SyntaxReference reference in member.DeclaringSyntaxReferences)
+            {
+                ExpressionSyntax? initializer = reference.GetSyntax() switch
+                {
+                    VariableDeclaratorSyntax field => field.Initializer?.Value,
+                    PropertyDeclarationSyntax property => property.Initializer?.Value,
+                    _ => null,
+                };
+                if (initializer is PostfixUnaryExpressionSyntax postfix && postfix.IsKind(SyntaxKind.SuppressNullableWarningExpression))
+                    initializer = postfix.Operand;
+                if (initializer == null || initializer.IsKind(SyntaxKind.NullLiteralExpression) ||
+                    initializer.IsKind(SyntaxKind.DefaultLiteralExpression) ||
+                    initializer is LiteralExpressionSyntax && type.SpecialType != SpecialType.None)
+                    continue;
+                if (type.SpecialType == SpecialType.System_String &&
+                    initializer is MemberAccessExpressionSyntax { Expression: PredefinedTypeSyntax keyword, Name.Identifier.ValueText: "Empty" } &&
+                    keyword.Keyword.IsKind(SyntaxKind.StringKeyword))
+                    continue;
+                bool collection = type is INamedTypeSymbol named && (IsFrameworkCollection(named, "System.Collections.Generic.List`1") ||
+                    IsFrameworkCollection(named, "System.Collections.Generic.Dictionary`2"));
+                if (collection && initializer is BaseObjectCreationExpressionSyntax { ArgumentList.Arguments.Count: 0, Initializer: null } &&
+                    SymbolEqualityComparer.Default.Equals(type, BindingSemanticModel.For(_compilation, reference.SyntaxTree).GetTypeInfo(initializer).Type))
+                    continue;
+                if (type is IArrayTypeSymbol && initializer is InvocationExpressionSyntax { ArgumentList.Arguments.Count: 0 } &&
+                    BindingSemanticModel.For(_compilation, reference.SyntaxTree).GetSymbolInfo(initializer).Symbol is IMethodSymbol
+                        { IsStatic: true, Name: "Empty", ContainingType.SpecialType: SpecialType.System_Array })
+                    continue;
+                // The Roslyn 3.8 host has no CollectionExpressionSyntax. Accept only an empty pair of brackets.
+                if ((collection || type is IArrayTypeSymbol) && initializer.GetFirstToken().IsKind(SyntaxKind.OpenBracketToken) &&
+                    initializer.GetLastToken().IsKind(SyntaxKind.CloseBracketToken) && !initializer.ChildNodes().Any())
+                    continue;
+                return true;
+            }
+            return false;
         }
 
         /// <summary>Resolves the natural proto3 scalar type without inferring a contract from object storage.</summary>

@@ -50,7 +50,9 @@ The example emits `08 96 01 18 03 28 00`. Field 5 is present with value zero. As
 
 `Serialize(value)` returns an owned `byte[]`. To avoid allocating a result array for every message, [reuse a buffer](getting-started.md#reusing-a-buffer) and call `LuminPackSerializer.Serialize(value, output)`. Consume `output.GetSpan()` before calling `output.Reset()` for the next independent message. The span borrows the writer's storage. Keep the writer alive and unchanged until the consumer finishes. Initial setup, capacity growth and user callbacks can allocate.
 
-`LuminPackSerializer.Deserialize(bytes, ref value)` can retain matching strings, byte arrays and packed numeric or Boolean fields. A changed field or additional segment can require new storage. Missing fields still take their Protobuf defaults.
+`LuminPackSerializer.Deserialize(bytes, ref value)` can retain matching strings, byte arrays and packed numeric or Boolean fields. On .NET 8 and later it can also keep unchanged embedded messages, references inside value types, unpacked numeric and Boolean collections, repeated messages, strings and byte arrays, and maps with matching entries in iteration order. For example, updating the tick in a snapshot can keep the entity list. Changing one entity can replace the list and that entity while retaining its unchanged neighbors.
+
+Reuse is an optimization. It checks the incoming fields on each read and can share unchanged objects with earlier references. Treat those objects as shared while you hold both results. Use a fresh read for an independent graph. Nested types with callbacks, custom construction, pool rentals or recursive storage keep their ordinary reads. Reordered fields, additional segments and changed values may need new storage. Missing fields still take their Protobuf defaults.
 
 ## Field contracts
 

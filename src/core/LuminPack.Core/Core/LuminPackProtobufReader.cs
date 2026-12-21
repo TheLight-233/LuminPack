@@ -66,6 +66,30 @@ public ref partial struct LuminPackProtobufReader
         return (uint)tag;
     }
 
+    /// <summary>Consumes an expected generated key, leaving a different field untouched.</summary>
+    /// <param name="tag">The already validated field number and wire type from the schema.</param>
+    /// <returns>Whether the next tag matched.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryReadTag(uint tag)
+    {
+        ReadOnlySpan<byte> source = _remaining;
+        if (source.IsEmpty || tag < 8 || (tag & 7) > 5)
+            return false;
+        if (tag >= 128)
+        {
+            var scan = this;
+            if (scan.ReadTag() != tag)
+                return false;
+            _remaining = scan._remaining;
+            return true;
+        }
+        ref byte first = ref MemoryMarshal.GetReference(source);
+        if (first != tag)
+            return false;
+        _remaining = LuminPackMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref first, 1), source.Length - 1);
+        return true;
+    }
+
     /// <summary>Reads up to ten base-128 bytes, rejecting truncation and overflow.</summary>
     /// <returns>The unsigned bits of the integer.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -209,6 +233,25 @@ public ref partial struct LuminPackProtobufReader
             return StringSerializer.ReadValidatedAscii(ref source, count);
 #endif
         return StringSerializer.DeserializeUtf8(ref source, bytes.Length, count);
+    }
+
+    /// <summary>Compares one length-delimited field on a private matching cursor.</summary>
+    /// <param name="value">The previous string to retain.</param>
+    /// <returns>Whether the field contains the same valid UTF-8 text within the configured limit.</returns>
+    public bool MatchesString(string? value)
+    {
+        var bytes = Take(ReadVarint());
+        return value != null && value.Length <= _stringLimit && value.Length <= bytes.Length &&
+            StringSerializer.MatchesUtf8Record(bytes, value);
+    }
+
+    /// <summary>Compares a length-delimited byte array on a private matching cursor.</summary>
+    /// <param name="value">The previous byte array to retain.</param>
+    /// <returns>Whether the bytes are equal, independent of the payload and within the configured limit.</returns>
+    public bool MatchesBytes(byte[]? value)
+    {
+        var bytes = Take(ReadVarint());
+        return value != null && bytes.Length <= _collectionLimit && bytes.SequenceEqual(value) && !bytes.Overlaps(value);
     }
 
     /// <summary>Copies a complete, length-checked bytes field.</summary>

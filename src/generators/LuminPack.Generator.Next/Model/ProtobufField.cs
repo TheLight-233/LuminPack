@@ -23,6 +23,10 @@ internal sealed class ProtobufField : IEquatable<ProtobufField>
     internal readonly string Type;
     internal readonly ProtobufKind Kind;
     internal readonly bool Packed;
+    /// <summary>Whether the field can be matched on a private cursor without observable construction.</summary>
+    internal readonly bool CanMatch;
+    /// <summary>Whether a single embedded value type can supply previously published references.</summary>
+    internal readonly bool SeedStruct;
     internal readonly string? KeyType;
     internal readonly ProtobufKind KeyKind;
 
@@ -34,8 +38,10 @@ internal sealed class ProtobufField : IEquatable<ProtobufField>
     /// <param name="packed">Whether to use packed output.</param>
     /// <param name="keyType">The CLR map key type.</param>
     /// <param name="keyKind">The map key encoding.</param>
+    /// <param name="canMatch">Whether a checked read can compare this field without application code.</param>
+    /// <param name="seedStruct">Whether the value type contains references eligible for reuse.</param>
     internal ProtobufField(uint number, ProtobufCardinality cardinality, string type, ProtobufKind kind, bool packed,
-        string? keyType, ProtobufKind keyKind)
+        string? keyType, ProtobufKind keyKind, bool canMatch, bool seedStruct)
     {
         Number = number;
         Cardinality = cardinality;
@@ -44,11 +50,14 @@ internal sealed class ProtobufField : IEquatable<ProtobufField>
         Packed = packed;
         KeyType = keyType;
         KeyKind = keyKind;
+        CanMatch = canMatch;
+        SeedStruct = canMatch && seedStruct;
     }
 
     /// <inheritdoc/>
     public bool Equals(ProtobufField? other) => other != null && Number == other.Number && Cardinality == other.Cardinality &&
-        Type == other.Type && Kind == other.Kind && Packed == other.Packed && KeyType == other.KeyType && KeyKind == other.KeyKind;
+        Type == other.Type && Kind == other.Kind && Packed == other.Packed && KeyType == other.KeyType && KeyKind == other.KeyKind &&
+        CanMatch == other.CanMatch && SeedStruct == other.SeedStruct;
 
     /// <inheritdoc/>
     public override bool Equals(object? obj) => Equals(obj as ProtobufField);

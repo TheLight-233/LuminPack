@@ -50,7 +50,9 @@ public static class Example
 
 `Serialize(value)` 返回调用方持有的 `byte[]`。如果无需为每条消息分配结果数组，可以[复用缓冲区](getting-started.cn.md#reusing-a-buffer)，调用 `LuminPackSerializer.Serialize(value, output)`。用完 `output.GetSpan()` 中的数据后，调用 `output.Reset()` 再写下一条独立消息。该 Span 借用缓冲区的存储，使用期间请勿改写或释放缓冲区。首次初始化、扩容和业务回调仍可能产生分配。
 
-`LuminPackSerializer.Deserialize(bytes, ref value)` 可以复用内容相同的字符串、字节数组和打包的数值或布尔字段。字段内容变化或出现后续分段时，可能需要新的存储。缺失字段仍恢复为 Protobuf 默认值。
+`LuminPackSerializer.Deserialize(bytes, ref value)` 可以复用内容相同的字符串、字节数组和打包的数值或布尔字段。在 .NET 8 及以上版本，还可以复用未变化的嵌套消息、值类型中的引用、非打包的数值或布尔集合，以及由消息、字符串或字节数组组成的重复字段。map 在条目和遍历顺序均相同时也可以复用。例如，快照只更新帧号时可以保留实体列表。若仅一个实体变化，可以替换列表和该实体，同时保留其他未变化的实体。
+
+每次读取都会检查输入字段。未变化的对象可能与之前保存的引用共享，若需要独立的对象图，请使用新建读取。带回调、自定义构造、池租用或递归存储的嵌套类型仍走常规读取路径。字段乱序、出现后续分段或内容变化时，可能需要新的存储。缺失字段仍恢复为 Protobuf 默认值。
 
 ## 字段契约
 

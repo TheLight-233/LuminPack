@@ -85,7 +85,7 @@ The `LuminPack` NuGet package loads the model-based `LuminPack.SourceGenerator.d
 
 To keep an existing proto3 endpoint, select `[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]` on each message. Use `[LuminPackOrder(1)]` for field 1 and keep all original numbers. Match `sint32` and `sint64` with `ProtobufEncoding = LuminPackProtobufEncoding.ZigZag` on the order attribute, and fixed-width integers with `LuminPackProtobufEncoding.Fixed`. Use nullable scalars for explicit presence. Pass exactly one message to the existing `Serialize` and `Deserialize` APIs. Preserve transport framing separately. Unknown fields are discarded and `oneof` needs application handling. Check the [field mappings and limits](../../docs/protobuf.md) before switching a model.
 
-For frequent Protobuf writes, reuse a `LuminBufferWriter` with `Serialize(value, output)`. Consume the borrowed bytes before calling `output.Reset()` for the next message. The `byte[]` overload allocates the returned array. A `ref` read can reuse unchanged strings, bytes and packed scalar storage. Changed collections and nested messages can still allocate.
+For frequent Protobuf writes, reuse a `LuminBufferWriter` with `Serialize(value, output)`. Consume the borrowed bytes before calling `output.Reset()` for the next message. The `byte[]` overload allocates the returned array. A `ref` read can reuse unchanged strings, bytes and packed scalar storage. On .NET 8 and later it can also retain matching plain messages, repeated elements and maps in matching order. Unchanged children may remain shared with previous references. Use a fresh read when independent ownership matters. Changed fields and duplicate segments can allocate.
 
 ## Quick start
 

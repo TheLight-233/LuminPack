@@ -46,8 +46,26 @@ internal static partial class BinaryEmitter
             Method(w, body, "RootRead", true, "<TLuminProfile>", constraint, read, inline);
             Method(w, new List<string> { "RootRead<TLuminProfile>(ref reader, ref value);" },
                 "RootReadUnion", true, "<TLuminProfile>", constraint, read, inline);
+            if (model.Net8)
+            {
+                for (int i = 0; i < model.Protobuf.Length; i++)
+                {
+                    ProtobufField field = model.Protobuf[i];
+                    if (field.Cardinality == ProtobufCardinality.Map && field.CanMatch)
+                        Method(w, MatchProtoMapBody(field), "MatchesMap" + VersionNumber(i), false, "", "",
+                            "(ref " + ProtoReader + " message, " + ProtoContainerType(field) + " previous, bool readFirstTag)", null, "bool");
+                }
+                Method(w, MatchProtobufBody(model, w), "MatchesProtobuf", false, "", "",
+                    "(" + ProtoReader + " message, " + type + " value)", null, "bool");
+            }
+            // An ordinary call may publish into value. A detached call borrows value only to compare
+            // fields and must create a private receiver before publishing any changed members.
+            string parameters = "(" + ProtoReader + " message, scoped ref " + type + " value, bool merge";
+            if (model.Net8)
+                Method(w, new List<string> { "ReadProtobuf(message, ref value, merge, false);" },
+                    "ReadProtobuf", false, "", "", parameters + ")", inline);
             Method(w, ProtobufReadBody(model, w), "ReadProtobuf", false, "", "",
-                "(" + ProtoReader + " message, scoped ref " + type + " value, bool merge)", null);
+                parameters + (model.Net8 ? ", bool detach)" : ")"), null);
         }
         w.Suppressed = false;
     }
@@ -330,6 +348,8 @@ internal static partial class BinaryEmitter
         var body = new List<string>();
         if (model.Recursive || model.IsStruct && model.Protobuf.Any(field => field.Kind is ProtobufKind.Struct or ProtobufKind.Message))
             body.Add(w.A("LuminPackExceptionHelper") + ".EnsureSufficientStack();");
+        if (model.Net8 && !model.IsStruct && !ProtoStagedComparison(model))
+            body.Add("if (detach && !merge && MatchesProtobuf(message, value)) return;");
         body.AddRange(model.ReadBefore);
         bool prepare = !model.IsStruct && model.ConstructorArguments == null && model.Rent == null &&
             Array.Exists(model.ReadBefore, IsInstanceCallback);
@@ -343,6 +363,11 @@ internal static partial class BinaryEmitter
             body.Add("}");
         }
 
+        // The first occurrence may borrow a previous child. A later occurrence must merge the staged
+        // child, which can still share mutable descendants with the original receiver.
+        if (model.Net8 && model.Protobuf.Any(f => f.SeedStruct || f.CanMatch && f.Kind == ProtobufKind.Message &&
+            f.Cardinality == ProtobufCardinality.Singular))
+            body.Add("bool borrowChildren = merge ? detach : " + (model.IsStruct ? "true" : "value is not null") + ";");
         string[] temps = new string[model.Protobuf.Length];
         for (int i = 0; i < temps.Length; i++)
         {
@@ -361,8 +386,6 @@ internal static partial class BinaryEmitter
                     break;
                 case ProtobufCardinality.List:
                 case ProtobufCardinality.Map:
-                    if (model.Net8 && field.Cardinality == ProtobufCardinality.List && ProtoWire(field.Kind) != 2)
-                        body.Add("bool " + name + "Retained = false;");
                     type = ProtoContainerType(field) + "?";
                     initial = "null";
                     break;
@@ -376,6 +399,10 @@ internal static partial class BinaryEmitter
                         type += "?";
                     break;
             }
+            if (model.Net8 && TrackProtoStorage(field))
+                body.Add("bool " + name + "Retained = false;");
+            if (model.Net8 && field.SeedStruct && field.Cardinality == ProtobufCardinality.Singular)
+                body.Add("bool " + name + "Seen = false;");
             body.Add(type + " " + name + " = " + initial + ";");
         }
         if (temps.Length > 0)
@@ -390,13 +417,16 @@ internal static partial class BinaryEmitter
                 RenderMember member = model.Members[i];
                 string source = (member.Mirrored ? "seed." : "value!.") + member.Name;
                 string target = "field" + VersionNumber(i);
-                if (model.Protobuf[i].Cardinality == ProtobufCardinality.Array)
+                ProtobufField field = model.Protobuf[i];
+                if (model.Net8 && TrackProtoStorage(field))
+                    body.Add(target + "Retained = detach;");
+                if (field.Cardinality == ProtobufCardinality.Array)
                 {
                     body.Add(target + " = " + source + ";");
                     body.Add(target + "Count = " + target + "?.Length ?? 0;");
                 }
-                else if (model.Protobuf[i].Cardinality is ProtobufCardinality.Map or ProtobufCardinality.List ||
-                    model.Protobuf[i].Cardinality == ProtobufCardinality.Singular && model.Protobuf[i].Kind is ProtobufKind.String or ProtobufKind.Bytes)
+                else if (field.Cardinality is ProtobufCardinality.Map or ProtobufCardinality.List ||
+                    field.Cardinality == ProtobufCardinality.Singular && field.Kind is ProtobufKind.String or ProtobufKind.Bytes)
                     body.Add(target + " = " + source + " ?? " + target + ";");
                 else
                     body.Add(target + " = " + source + "!;");
@@ -419,16 +449,35 @@ internal static partial class BinaryEmitter
             body.Add("case " + ProtoTag(field.Number, field.Cardinality == ProtobufCardinality.Map ? 2 : wire) + ":");
             body.Add("{");
             if (field.Cardinality == ProtobufCardinality.Map)
+            {
+                if (model.Net8 && field.CanMatch)
+                {
+                    body.Add("if (" + target + " is null && !merge && (" + PreviousProtoMember(model, w, i) +
+                        ") is { Count: > 0 } previous && MatchesMap" + VersionNumber(i) + "(ref message, previous, false))");
+                    body.Add("{");
+                    body.Add(target + " = previous;");
+                    body.Add(target + "Retained = true;");
+                    body.Add("break;");
+                    body.Add("}");
+                    DetachProtoCollection(body, field, target);
+                }
                 ReadProtoMap(body, w, model, field, target);
+            }
             else if (repeated)
             {
+                bool retain = model.Net8 && field.CanMatch && !field.Packed;
+                if (retain)
+                    RetainProtoElements(body, model, w, i, target);
                 if (field.Cardinality == ProtobufCardinality.Array)
                     PrepareProtoArray(body, field, target, wire);
                 else
                 {
-                    if (model.Net8 && wire != 2)
-                        DetachProtoList(body, field, target);
-                    body.Add(target + " ??= new " + ProtoContainerType(field) + "(message.CountConsecutive(tag));");
+                    if (model.Net8 && TrackProtoStorage(field))
+                        DetachProtoCollection(body, field, target);
+                    if (retain && wire == 2)
+                        ReadFreshProtoList(body, w, field, target);
+                    else
+                        body.Add(target + " ??= new " + ProtoContainerType(field) + "(message.CountConsecutive(tag));");
                     body.Add("message.CheckAppend(" + target + ".Count);");
                 }
                 string element = ReadProtoScalar(field.Kind, field.Type, "message");
@@ -440,14 +489,31 @@ internal static partial class BinaryEmitter
                 }
                 body.Add(ProtoAppend(field, target, element));
             }
+            else if (model.Net8 && (field.SeedStruct || field.CanMatch && field.Kind == ProtobufKind.Message))
+            {
+                bool nullable = field.Cardinality == ProtobufCardinality.Nullable;
+                string absent = field.Kind == ProtobufKind.Message || nullable ? target + " is null" : "!" + target + "Seen";
+                body.Add("bool prior = borrowChildren && !merge && " + absent + ";");
+                body.Add("if (prior) " + target + " = " + PreviousProtoMember(model, w, i, knownReceiver: true) + ";");
+                if (nullable)
+                    body.Add("var child = " + target + ".GetValueOrDefault();");
+                else if (field.SeedStruct)
+                    body.Add(target + "Seen = true;");
+                body.Add(ProtoOwner(field.Type) + "ReadProtobuf(message.ReadBlock(), ref " +
+                    (nullable ? "child" : target) + ", !prior, borrowChildren);");
+                if (nullable)
+                    body.Add(target + " = child;");
+            }
             else if (field.Kind == ProtobufKind.Struct && field.Cardinality == ProtobufCardinality.Nullable)
             {
                 body.Add("var child = " + target + ".GetValueOrDefault();");
-                body.Add(ProtoOwner(field.Type) + "ReadProtobuf(message.ReadBlock(), ref child, " + target + ".HasValue);");
+                body.Add(ProtoOwner(field.Type) + "ReadProtobuf(message.ReadBlock(), ref child, " + target + ".HasValue" +
+                    (model.Net8 && field.CanMatch ? ", merge && detach" : "") + ");");
                 body.Add(target + " = child;");
             }
             else if (field.Kind is ProtobufKind.Message or ProtobufKind.Struct)
-                body.Add(ProtoOwner(field.Type) + "ReadProtobuf(message.ReadBlock(), ref " + target + ", true);");
+                body.Add(ProtoOwner(field.Type) + "ReadProtobuf(message.ReadBlock(), ref " + target + ", true" +
+                    (model.Net8 && field.CanMatch ? ", merge && detach" : "") + ");");
             else if (field.Kind is ProtobufKind.String or ProtobufKind.Bytes)
                 body.Add(target + " = message.Read" + field.Kind + "(" + PreviousProtoMember(model, w, i) + ");");
             else
@@ -478,6 +544,10 @@ internal static partial class BinaryEmitter
                     comparer + " ? " + existing + " : new " + ProtoContainerType(field) + "();");
             }
         }
+        if (ProtoStagedComparison(model))
+            CompareStagedProtobuf(body, model, w);
+        if (model.Net8 && !model.IsStruct)
+            body.Add("if (detach) value = null;");
         AddVersionPublication(model, body, temps, registered: false, prepareReceiver: prepare);
         foreach (string callback in model.ReadAfter)
             body.Add(CallbackReceiver(callback, model.IsStruct ? "value" : "completedInstance"));
@@ -488,14 +558,15 @@ internal static partial class BinaryEmitter
     /// <param name="model">The message contract.</param>
     /// <param name="w">The source writer.</param>
     /// <param name="index">The field's declaration index.</param>
+    /// <param name="knownReceiver">Whether an enclosing guard already proved the receiver exists.</param>
     /// <returns>The previous field, or null for a missing receiver.</returns>
-    private static string PreviousProtoMember(PayloadRenderModel model, CodeWriter w, int index)
+    private static string PreviousProtoMember(PayloadRenderModel model, CodeWriter w, int index, bool knownReceiver = false)
     {
         RenderMember member = model.Members[index];
         string source = member.Mirrored
             ? w.A("LuminPackMarshal") + ".As<" + model.GlobalName + ", " + model.Mirror + ">(ref value!)."
             : "value!.";
-        return (model.IsStruct ? "" : "value is null ? null : ") + source + member.Name;
+        return (model.IsStruct || knownReceiver ? "" : "value is null ? null : ") + source + member.Name;
     }
 
     /// <summary>Names a concrete mutable accumulator.</summary>
@@ -524,13 +595,13 @@ internal static partial class BinaryEmitter
         field.Cardinality == ProtobufCardinality.Array ? target + "[" + target + "Count++] = " + value + ";" :
             target + ".Add(" + value + ");";
 
-    /// <summary>Stages an append to retained list storage without modifying a published instance.</summary>
+    /// <summary>Stages an append to retained collection storage without modifying a published instance.</summary>
     /// <param name="body">The receiving statements.</param>
-    /// <param name="field">The repeated scalar contract.</param>
-    /// <param name="target">The staged list.</param>
-    private static void DetachProtoList(List<string> body, ProtobufField field, string target)
+    /// <param name="field">The repeated or map contract.</param>
+    /// <param name="target">The staged collection.</param>
+    private static void DetachProtoCollection(List<string> body, ProtobufField field, string target)
     {
-        body.Add("if (" + target + "Retained)");
+        body.Add("if (" + target + "Retained && " + target + " is not null)");
         body.Add("{");
         body.Add(target + " = new " + ProtoContainerType(field) + "(" + target + "!);");
         body.Add(target + "Retained = false;");
@@ -563,7 +634,7 @@ internal static partial class BinaryEmitter
             body.Add("break;");
             body.Add("}");
             if (!array)
-                DetachProtoList(body, field, target);
+                DetachProtoCollection(body, field, target);
         }
         if (!array)
             body.Add(target + " ??= new " + ProtoContainerType(field) + "();");
