@@ -165,6 +165,26 @@ public static partial class LuminPackMarshal
         }
     }
 
+    /// <summary>Exposes the active elements when the runtime supplies a span or the list layout is known.</summary>
+    /// <typeparam name="T">The element type.</typeparam>
+    /// <param name="list">The source list.</param>
+    /// <param name="values">The active storage, or an empty span if the layout is unavailable.</param>
+    /// <returns>Whether the caller can use the contiguous storage instead of enumerating the list.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool TryGetListSpan<T>(List<T> list, out ReadOnlySpan<T> values) where T : unmanaged
+    {
+#if !NET8_0_OR_GREATER
+        if (LuminCollectionLayouts.ListLayout.Items < 0 || LuminCollectionLayouts.ListLayout.Size < 0)
+        {
+            values = default;
+            return false;
+        }
+#endif
+        values = GetListSpan(list);
+        return true;
+    }
+
     /// <summary>Obtains the list span for the supplied input.</summary>
     /// <param name="list">The list used by this operation.</param>
     /// <typeparam name="T">The type represented by <c>T</c>.</typeparam>

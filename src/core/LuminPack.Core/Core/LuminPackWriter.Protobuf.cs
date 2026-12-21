@@ -119,6 +119,17 @@ public ref partial struct LuminPackWriter
         Unsafe.Add(ref destination, index) = (byte)value;
     }
 
+    /// <summary>Writes a one-byte field key and little-endian fixed32 bits with one reservation.</summary>
+    /// <param name="tag">The generated wire key for a field numbered 1 through 15.</param>
+    /// <param name="value">The field bits.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void WriteProtobufFixed32(byte tag, uint value)
+    {
+        EnsureAdditionalCapacity(1 + sizeof(uint));
+        WriteObjectHeader(tag, BitConverter.IsLittleEndian ? value : BinaryPrimitives.ReverseEndianness(value));
+    }
+
     /// <summary>Writes little-endian fixed32, sfixed32 or float bits.</summary>
     /// <param name="value">The field bits.</param>
     [EditorBrowsable(EditorBrowsableState.Never)]
@@ -127,6 +138,17 @@ public ref partial struct LuminPackWriter
     {
         EnsureAdditionalCapacity(sizeof(uint));
         Write(BitConverter.IsLittleEndian ? value : BinaryPrimitives.ReverseEndianness(value));
+    }
+
+    /// <summary>Writes a one-byte field key and little-endian fixed64 bits with one reservation.</summary>
+    /// <param name="tag">The generated wire key for a field numbered 1 through 15.</param>
+    /// <param name="value">The field bits.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void WriteProtobufFixed64(byte tag, ulong value)
+    {
+        EnsureAdditionalCapacity(1 + sizeof(ulong));
+        WriteObjectHeader(tag, BitConverter.IsLittleEndian ? value : BinaryPrimitives.ReverseEndianness(value));
     }
 
     /// <summary>Writes little-endian fixed64, sfixed64 or double bits.</summary>
@@ -142,9 +164,17 @@ public ref partial struct LuminPackWriter
     /// <summary>Writes a Protobuf bytes value including its byte count.</summary>
     /// <param name="value">The bytes in this field.</param>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public void WriteProtobufBytes(scoped ReadOnlySpan<byte> value)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void WriteProtobufBytes(scoped ReadOnlySpan<byte> value) => WriteProtobufBytes(0, value);
+
+    /// <summary>Reserves a short key, length and raw payload together, moving aliased input before writing the prefix.</summary>
+    /// <param name="tag">A one-byte wire key or zero for an untagged payload.</param>
+    /// <param name="value">The bytes or packed storage in wire order.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public void WriteProtobufBytes(byte tag, scoped ReadOnlySpan<byte> value)
     {
-        int prefix = UnsignedHeaderLength((uint)value.Length);
+        int keyLength = tag == 0 ? 0 : 1;
+        int prefix = keyLength + UnsignedHeaderLength((uint)value.Length);
         int width = checked(prefix + value.Length);
         int start = Position;
         if ((ulong)(uint)start + (uint)width > (uint)_buffer.Length)
@@ -165,7 +195,9 @@ public ref partial struct LuminPackWriter
                 LuminPackMarshal.CopyCollectionPayload(ref MemoryMarshal.GetReference(payload),
                     ref MemoryMarshal.GetReference(value), (uint)value.Length);
         }
-        WriteUnsignedHeader(record, (uint)value.Length);
+        if (tag != 0)
+            record[0] = tag;
+        WriteUnsignedHeader(record.Slice(keyLength), (uint)value.Length);
         AdvanceProven(width);
     }
 

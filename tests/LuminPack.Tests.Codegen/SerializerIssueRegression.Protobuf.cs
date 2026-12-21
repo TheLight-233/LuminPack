@@ -120,6 +120,20 @@ internal static partial class SerializerIssueRegression
                 [LuminPackOrder(5, ProtobufEncoding = LuminPackProtobufEncoding.Fixed)] public List<long> Times;
             }
 
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class FixedRuns
+            {
+                [LuminPackOrder(1)] public float Scalar;
+                [LuminPackOrder(2)] public double? Present;
+                [LuminPackOrder(3, ProtobufPacked = false)] public float[] Values;
+                [LuminPackOrder(15, ProtobufPacked = false, ProtobufEncoding = LuminPackProtobufEncoding.Fixed)] public List<long> Times;
+                [LuminPackOrder(16, ProtobufPacked = false)] public double[] Weights;
+                [LuminPackOrder(2047, ProtobufPacked = false, ProtobufEncoding = LuminPackProtobufEncoding.Fixed)] public List<uint> Ids;
+                [LuminPackOrder(2048, ProtobufPacked = false)] public float[] Tail;
+                [LuminPackOrder(262144, ProtobufPacked = false)] public double[] Wide;
+                [LuminPackOrder(536870911, ProtobufPacked = false)] public float[] Last;
+            }
+
             [LuminPackable] public sealed class DefaultRecord { [LuminPackOrder(0)] public int Id; }
 
             public static class Entry
@@ -128,6 +142,7 @@ internal static partial class SerializerIssueRegression
                 {
                     CheckVarints();
                     CheckPacked();
+                    CheckFixedRuns();
                     CheckText();
                     CheckWindows();
                     CheckSegments();
@@ -316,6 +331,86 @@ internal static partial class SerializerIssueRegression
                     }
                 }
 
+                private static void CheckFixedRuns()
+                {
+                    Same(LuminPackSerializer.Serialize(new FixedRuns()), Array.Empty<byte>());
+                    for (int n = 0; n <= 33; n++)
+                    {
+                        var value = new FixedRuns
+                        {
+                            Scalar = -0f, Present = 0d, Values = new float[n], Times = new(), Weights = new double[n],
+                            Ids = new(), Tail = new[] { -0f, 0f }, Wide = new[] { -0d, 0d }, Last = new[] { 0f, -0f }
+                        };
+                        // Independent little-endian records for all five key widths, including NaN payloads.
+                        using var bytes = new MemoryStream();
+                        using var wire = new BinaryWriter(bytes);
+                        wire.Write(Convert.FromHexString("0D00000080110000000000000000"));
+                        var ends = new List<int> { 5, 14 };
+                        for (int i = 0; i < n; i++)
+                        {
+                            int bits = 0x7fc01234 + i;
+                            value.Values[i] = BitConverter.Int32BitsToSingle(bits);
+                            wire.Write((byte)0x1d);
+                            wire.Write(bits);
+                        }
+                        ends.Add((int)bytes.Length);
+                        for (int i = 0; i < n; i++)
+                        {
+                            value.Times.Add(long.MinValue + i);
+                            wire.Write((byte)0x79);
+                            wire.Write(value.Times[i]);
+                        }
+                        ends.Add((int)bytes.Length);
+                        for (int i = 0; i < n; i++)
+                        {
+                            value.Weights[i] = i * -1.125;
+                            wire.Write((ushort)0x0181);
+                            wire.Write(value.Weights[i]);
+                        }
+                        ends.Add((int)bytes.Length);
+                        for (int i = 0; i < n; i++)
+                        {
+                            value.Ids.Add(0xfedcba98u - (uint)i);
+                            wire.Write((ushort)0x7ffd);
+                            wire.Write(value.Ids[i]);
+                        }
+                        ends.Add((int)bytes.Length);
+                        wire.Write(Convert.FromHexString("8580010000008085800100000000"));
+                        ends.Add((int)bytes.Length);
+                        wire.Write(Convert.FromHexString("818080010000000000000080818080010000000000000000"));
+                        ends.Add((int)bytes.Length);
+                        wire.Write(Convert.FromHexString("FDFFFFFF0F00000000FDFFFFFF0F00000080"));
+                        ends.Add((int)bytes.Length);
+                        var expected = bytes.ToArray();
+                        Same(LuminPackSerializer.Serialize(value), expected);
+                        Same(LuminPackSerializer.Serialize(LuminPackSerializer.Deserialize<FixedRuns>(expected)), expected);
+                        var storage = new byte[expected.Length + 2];
+                        foreach (int end in ends)
+                        {
+                            storage.AsSpan().Fill(0x55);
+                            Span<byte> window = storage.AsSpan(1, end - 1);
+                            var writer = new LuminPack.Core.LuminPackWriter(ref window);
+                            try
+                            {
+                                LuminPackSerializer.Serialize(ref writer, in value);
+                                throw new Exception("accepted short fixed-width window");
+                            }
+                            catch (Exception ex) when (ex.GetType().Name == "LuminPackException") { }
+                            if (storage[0] != 0x55 || storage.AsSpan(end).ContainsAnyExcept((byte)0x55))
+                                throw new Exception("fixed-width write outside the window");
+                        }
+                        if (Allocated(() =>
+                        {
+                            Span<byte> window = storage.AsSpan(1, expected.Length);
+                            var writer = new LuminPack.Core.LuminPackWriter(ref window);
+                            LuminPackSerializer.Serialize(ref writer, in value);
+                            if (writer.Position != expected.Length) throw new Exception("fixed-width cursor");
+                        }) != 0) throw new Exception("fixed-width writes allocated");
+                        if (storage[0] != 0x55 || storage[^1] != 0x55) throw new Exception("exact fixed-width window");
+                        Same(storage.AsSpan(1, expected.Length), expected);
+                    }
+                }
+
                 private static void CheckText()
                 {
                     for (int size = 1; size <= 34; size++)
@@ -390,6 +485,13 @@ internal static partial class SerializerIssueRegression
                         var reader = new LuminPack.Core.LuminPackProtobufReader(window.Slice(0, writer.Position), size, 0, 1);
                         Same(reader.ReadBytes(), expected);
                         if (!reader.End) throw new Exception("overlapping bytes field");
+                        expected.CopyTo(window);
+                        writer = new LuminPack.Core.LuminPackWriter(ref window);
+                        writer.WriteProtobufBytes(10, window.Slice(0, size));
+                        if (window[0] != 10) throw new Exception("short bytes key");
+                        reader = new LuminPack.Core.LuminPackProtobufReader(window.Slice(1, writer.Position - 1), size, 0, 1);
+                        Same(reader.ReadBytes(), expected);
+                        if (!reader.End) throw new Exception("overlapping tagged bytes field");
                     }
                     using var owner = new LuminBufferWriter(true);
                     var growing = new LuminPack.Core.LuminPackWriter(owner);

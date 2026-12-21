@@ -192,14 +192,18 @@ internal static partial class BinaryEmitter
         bool listSpan = model.Net8 && scalar && field.Cardinality == ProtobufCardinality.List;
         if (listSpan)
             body.Add("var elements = " + w.A("LuminPackMarshal") + ".GetListSpan(" + item + ");");
-        if (field.Packed)
+        bool fixedWidth = ProtoWire(field.Kind) is 1 or 5;
+        bool taggedBlock = field.Packed && fixedWidth && field.Number < 16;
+        if (field.Packed && !taggedBlock)
             body.Add("writer.WriteProtobufVarint(" + ProtoTag(field.Number, 2) + ");");
-        bool bulk = field.Packed && ProtoBlock(model, field);
+        bool bulk = fixedWidth || field.Packed && (field.Kind == ProtobufKind.Bool || ProtoBlock(model, field));
         if (bulk)
         {
-            string span = listSpan ? "elements" : item + ".AsSpan()";
+            bool probeList = !model.Net8 && field.Cardinality == ProtobufCardinality.List;
+            string span = listSpan || probeList ? "elements" : item + ".AsSpan()";
+            string probe = probeList ? w.A("LuminPackMarshal") + ".TryGetListSpan(" + item + ", out var elements)" : "";
             if (field.Kind == ProtobufKind.Bool)
-                body.Add("if (!writer.TryWriteProtobufBooleans(" + span + "))");
+                body.Add("if (" + (probeList ? "!" + probe + " || " : "") + "!writer.TryWriteProtobufBooleans(" + span + "))");
             else if (ProtoWire(field.Kind) == 0)
             {
                 if (field.Kind == ProtobufKind.UInt32)
@@ -208,14 +212,25 @@ internal static partial class BinaryEmitter
             }
             else
             {
-                body.Add("if (global::System.BitConverter.IsLittleEndian)");
+                body.Add("if (global::System.BitConverter.IsLittleEndian" + (probeList ? " && " + probe : "") + ")");
                 body.Add("{");
-                body.Add("writer.WriteProtobufBytes(global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(" + span + "));");
+                if (!field.Packed)
+                {
+                    string key = ProtoTag(field.Number, ProtoWire(field.Kind));
+                    body.Add("writer.WriteProtobufExpanded<" + field.Type + ">(" + key + ", " + span + ");");
+                }
+                else
+                {
+                    string tag = taggedBlock ? VersionNumber((int)(field.Number << 3) | 2) + ", " : "";
+                    body.Add("writer.WriteProtobufBytes(" + tag + "global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(" + span + "));");
+                }
                 body.Add("}");
                 body.Add("else");
             }
             body.Add("{");
         }
+        if (taggedBlock)
+            body.Add("writer.WriteProtobufVarint(" + ProtoTag(field.Number, 2) + ");");
         if (field.Packed)
             body.Add("int packed = writer.BeginProtobufLength();");
         body.Add("foreach (var element in " + (listSpan ? "elements" : item) + ")");
@@ -266,9 +281,10 @@ internal static partial class BinaryEmitter
     /// <param name="number">The field number, or zero inside a packed block.</param>
     private static void WriteProtoValue(List<string> body, ProtobufKind kind, string type, string value, uint number)
     {
-        bool paired = number is > 0 and < 16 && ProtoWire(kind) == 0;
+        uint wire = ProtoWire(kind);
+        bool paired = number is > 0 and < 16 && (wire != 2 || kind == ProtobufKind.Bytes);
         if (number != 0 && !paired)
-            body.Add("writer.WriteProtobufVarint(" + ProtoTag(number, ProtoWire(kind)) + ");");
+            body.Add("writer.WriteProtobufVarint(" + ProtoTag(number, wire) + ");");
         if (kind is ProtobufKind.Message or ProtobufKind.Struct)
         {
             body.Add("int child = writer.BeginProtobufLength();");
@@ -276,15 +292,16 @@ internal static partial class BinaryEmitter
             body.Add("writer.EndProtobufLength(child);");
             return;
         }
-        string varint = paired ? "Field(" + VersionNumber((int)number << 3) + ", " : "Varint(";
+        string tag = paired ? VersionNumber((int)((number << 3) | wire)) + ", " : "";
+        string varint = paired ? "Field(" + tag : "Varint(";
         string operation = kind switch
         {
             ProtobufKind.String => "String(" + value + ")",
-            ProtobufKind.Bytes => "Bytes(" + value + ")",
-            ProtobufKind.Float => "Fixed32(unchecked((uint)global::System.BitConverter.SingleToInt32Bits(" + value + ")))",
-            ProtobufKind.Double => "Fixed64(unchecked((ulong)global::System.BitConverter.DoubleToInt64Bits(" + value + ")))",
-            ProtobufKind.Fixed32 => "Fixed32(unchecked((uint)" + value + "))",
-            ProtobufKind.Fixed64 => "Fixed64(unchecked((ulong)" + value + "))",
+            ProtobufKind.Bytes => "Bytes(" + tag + value + ")",
+            ProtobufKind.Float => "Fixed32(" + tag + "unchecked((uint)global::System.BitConverter.SingleToInt32Bits(" + value + ")))",
+            ProtobufKind.Double => "Fixed64(" + tag + "unchecked((ulong)global::System.BitConverter.DoubleToInt64Bits(" + value + ")))",
+            ProtobufKind.Fixed32 => "Fixed32(" + tag + "unchecked((uint)" + value + "))",
+            ProtobufKind.Fixed64 => "Fixed64(" + tag + "unchecked((ulong)" + value + "))",
             ProtobufKind.Bool => varint + value + " ? 1u : 0u)",
             ProtobufKind.SInt32 => varint + "unchecked((uint)((" + value + " << 1) ^ (" + value + " >> 31))))",
             ProtobufKind.SInt64 => varint + "unchecked((ulong)((" + value + " << 1) ^ (" + value + " >> 63))))",

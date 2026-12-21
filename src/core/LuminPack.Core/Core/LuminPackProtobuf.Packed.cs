@@ -2,6 +2,10 @@ using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+#if NET8_0_OR_GREATER
+using System.Runtime.Intrinsics;
+using LuminPack.Internal;
+#endif
 using LuminPack.Code;
 using LuminPack.Security;
 
@@ -9,6 +13,97 @@ namespace LuminPack.Core;
 
 public ref partial struct LuminPackWriter
 {
+    /// <summary>Interleaves a constant key and fixed-width values in one reserved region on little-endian hosts.</summary>
+    /// <typeparam name="T">The fixed-width scalar whose storage matches the wire.</typeparam>
+    /// <param name="key">The field number and wire type before base-128 encoding.</param>
+    /// <param name="values">The contiguous array or list storage.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void WriteProtobufExpanded<T>(uint key, scoped ReadOnlySpan<T> values) where T : unmanaged
+    {
+        // Generated keys are constants. Keep the width decision outside the element loop.
+        if (key < 128)
+            WriteProtobufShortRun((byte)key, values);
+        else if (key < 16384)
+            WriteProtobufShortRun((ushort)((key & 127) | 128 | ((key >> 7) << 8)), values);
+        else
+            WriteProtobufWideRun(key, values);
+    }
+
+    /// <summary>Encodes a three- through five-byte key once for the whole run.</summary>
+    /// <typeparam name="T">The fixed-width scalar.</typeparam>
+    /// <param name="key">The unencoded field key.</param>
+    /// <param name="values">The contiguous values.</param>
+    private void WriteProtobufWideRun<T>(uint key, scoped ReadOnlySpan<T> values) where T : unmanaged
+    {
+        int width = ProtobufWidth(key);
+        EnsureAdditionalCapacity(checked(values.Length * (width + Unsafe.SizeOf<T>())));
+        ulong tag = 0;
+        StoreProtobufVarint(ref Unsafe.As<ulong, byte>(ref tag), key);
+        uint low = unchecked((uint)tag);
+        ref byte cursor = ref Current;
+        foreach (ref readonly T value in values)
+        {
+            // For a three-byte key the following value overwrites byte four inside the same record.
+            Write(ref cursor, in low);
+            if (width == 5)
+                Unsafe.Add(ref cursor, 4) = (byte)(tag >> 32);
+            cursor = ref WriteReserved(ref Unsafe.Add(ref cursor, width), in value);
+        }
+        CommitRecords(ref cursor);
+    }
+
+    /// <summary>Inserts a short key using a byte shuffle where supported, with bounded scalar tails.</summary>
+    /// <typeparam name="TTag">The byte or ushort containing the key in wire order.</typeparam>
+    /// <typeparam name="T">The fixed-width scalar.</typeparam>
+    /// <param name="tag">The pre-encoded key.</param>
+    /// <param name="values">The contiguous values.</param>
+    private void WriteProtobufShortRun<TTag, T>(TTag tag, scoped ReadOnlySpan<T> values)
+        where TTag : unmanaged where T : unmanaged
+    {
+        EnsureAdditionalCapacity(checked(values.Length * (Unsafe.SizeOf<TTag>() + Unsafe.SizeOf<T>())));
+        ref byte cursor = ref Current;
+        int i = 0;
+        ref T first = ref MemoryMarshal.GetReference(values);
+#if NET8_0_OR_GREATER
+        if (IntPtr.Size == 8 && Simd128.CanShuffle && values.Length >= 8 &&
+            Unsafe.SizeOf<T>() is 4 or 8)
+        {
+            // Shuffle a full input vector, leaving zero lanes for the repeated key. The last scalar
+            // completes the run, overlapping only identical bytes in the vector store.
+            const byte X = 0xff;
+            bool narrow = Unsafe.SizeOf<TTag>() == 1;
+            bool words = Unsafe.SizeOf<T>() == 4;
+            var mask = words
+                ? narrow ? Vector128.Create(X, 0, 1, 2, 3, X, 4, 5, 6, 7, X, 8, 9, 10, 11, X)
+                         : Vector128.Create(X, X, 0, 1, 2, 3, X, X, 4, 5, 6, 7, X, X, 8, 9)
+                : narrow ? Vector128.Create(X, 0, 1, 2, 3, 4, 5, 6, 7, X, 8, 9, 10, 11, 12, 13)
+                         : Vector128.Create(X, X, 0, 1, 2, 3, 4, 5, 6, 7, X, X, 8, 9, 10, 11);
+            var keys = (narrow ? Vector128.Create(Unsafe.As<TTag, byte>(ref tag))
+                               : Vector128.Create(Unsafe.As<TTag, ushort>(ref tag)).AsByte()) &
+                       Vector128.Equals(mask, Vector128.Create(X));
+            // Three six-byte records fit with a final word store. The fourth input lane
+            // must still be readable and is consumed by the next iteration or scalar tail.
+            int lanes = words ? (narrow ? 4 : 3) : 2;
+            int stride = lanes * (Unsafe.SizeOf<TTag>() + Unsafe.SizeOf<T>());
+            for (; i <= values.Length - Vector128<byte>.Count / Unsafe.SizeOf<T>(); i += lanes)
+            {
+                var block = Vector128.LoadUnsafe(ref Unsafe.As<T, byte>(ref Unsafe.Add(ref first, i)));
+                T last = Unsafe.Add(ref first, i + lanes - 1);
+                (Simd128.Shuffle(block, mask) | keys).StoreUnsafe(ref cursor);
+                Write(ref Unsafe.Add(ref cursor, stride - Unsafe.SizeOf<T>()), in last);
+                cursor = ref Unsafe.Add(ref cursor, stride);
+            }
+        }
+#endif
+        for (; i < values.Length; i++)
+        {
+            cursor = ref WriteReserved(ref cursor, in tag);
+            cursor = ref WriteReserved(ref cursor, in Unsafe.Add(ref first, i));
+        }
+        CommitRecords(ref cursor);
+    }
+
     /// <summary>Copies Boolean storage when every byte is already a canonical Protobuf varint.</summary>
     /// <param name="values">The list or array storage.</param>
     /// <returns>False without advancing when scalar normalization is required.</returns>
