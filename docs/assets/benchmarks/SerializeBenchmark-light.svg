@@ -1,40 +1,59 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="950" height="276" viewBox="0 0 950 276" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif">
-<rect x="0.5" y="0.5" width="949" height="275" rx="10" fill="#FFFFFF" stroke="#D0D7DE"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="982" height="398" viewBox="0 0 982 398" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif">
+<rect x="0.5" y="0.5" width="981" height="397" rx="10" fill="#FFFFFF" stroke="#D0D7DE"/>
 <text x="20" y="34" font-size="18" font-weight="600" fill="#1F2328">Game save (nested collections)</text>
-<text x="930" y="34" font-size="12" text-anchor="end" fill="#59636E">mean time per operation · lower is better</text>
-<text x="20" y="66" font-size="14" font-weight="600" fill="#1F2328">Serialize</text>
+<text x="962" y="34" font-size="12" text-anchor="end" fill="#59636E">mean time per operation · lower is better</text>
+<path d="M20 237H962" stroke="#D0D7DE"/>
+<text x="20" y="66" font-size="14" font-weight="600" fill="#1F2328">Serialize · Native formats</text>
 <text x="20" y="95.7" font-size="13" font-weight="700" fill="#1F2328">LuminPack</text>
-<rect x="148" y="78" width="216" height="26" rx="5" fill="#EAEEF2"/>
-<rect x="148" y="78" width="23.8" height="26" rx="5" fill="#8B5CF6"/>
-<text x="372" y="95.7" font-size="12" font-weight="700" fill="#1F2328">1.69 μs</text>
+<rect x="170" y="78" width="182" height="26" rx="5" fill="#EAEEF2"/>
+<rect x="170" y="78" width="45.1" height="26" rx="5" fill="#8B5CF6"/>
+<text x="360" y="95.7" font-size="12" font-weight="700" fill="#1F2328">1.41 μs</text>
 <text x="20" y="133.7" font-size="13" font-weight="400" fill="#1F2328">Nino</text>
-<rect x="148" y="116" width="216" height="26" rx="5" fill="#EAEEF2"/>
-<rect x="148" y="116" width="39.6" height="26" rx="5" fill="#EC4899"/>
-<text x="372" y="133.7" font-size="12" font-weight="400" fill="#1F2328">2.81 μs  (1.66x)</text>
+<rect x="170" y="116" width="182" height="26" rx="5" fill="#EAEEF2"/>
+<rect x="170" y="116" width="60.4" height="26" rx="5" fill="#EC4899"/>
+<text x="360" y="133.7" font-size="12" font-weight="400" fill="#1F2328">1.89 μs  (1.34x)</text>
 <text x="20" y="171.7" font-size="13" font-weight="400" fill="#1F2328">MemoryPack</text>
-<rect x="148" y="154" width="216" height="26" rx="5" fill="#EAEEF2"/>
-<rect x="148" y="154" width="95.3" height="26" rx="5" fill="#3B82F6"/>
-<text x="372" y="171.7" font-size="12" font-weight="400" fill="#1F2328">6.75 μs  (4.00x)</text>
+<rect x="170" y="154" width="182" height="26" rx="5" fill="#EAEEF2"/>
+<rect x="170" y="154" width="177.6" height="26" rx="5" fill="#3B82F6"/>
+<text x="360" y="171.7" font-size="12" font-weight="400" fill="#1F2328">5.55 μs  (3.94x)</text>
 <text x="20" y="209.7" font-size="13" font-weight="400" fill="#1F2328">MessagePack</text>
-<rect x="148" y="192" width="216" height="26" rx="5" fill="#EAEEF2"/>
-<rect x="148" y="192" width="216.0" height="26" rx="5" fill="#F59E0B"/>
-<text x="372" y="209.7" font-size="12" font-weight="400" fill="#1F2328">15.29 μs  (9.07x)</text>
-<text x="490" y="66" font-size="14" font-weight="600" fill="#1F2328">Deserialize</text>
-<text x="490" y="95.7" font-size="13" font-weight="700" fill="#1F2328">LuminPack</text>
-<rect x="618" y="78" width="216" height="26" rx="5" fill="#EAEEF2"/>
-<rect x="618" y="78" width="66.4" height="26" rx="5" fill="#8B5CF6"/>
-<text x="842" y="95.7" font-size="12" font-weight="700" fill="#1F2328">9.38 μs</text>
-<text x="490" y="133.7" font-size="13" font-weight="400" fill="#1F2328">Nino</text>
-<rect x="618" y="116" width="216" height="26" rx="5" fill="#EAEEF2"/>
-<rect x="618" y="116" width="71.3" height="26" rx="5" fill="#EC4899"/>
-<text x="842" y="133.7" font-size="12" font-weight="400" fill="#1F2328">10.07 μs  (1.07x)</text>
-<text x="490" y="171.7" font-size="13" font-weight="400" fill="#1F2328">MemoryPack</text>
-<rect x="618" y="154" width="216" height="26" rx="5" fill="#EAEEF2"/>
-<rect x="618" y="154" width="95.3" height="26" rx="5" fill="#3B82F6"/>
-<text x="842" y="171.7" font-size="12" font-weight="400" fill="#1F2328">13.45 μs  (1.43x)</text>
-<text x="490" y="209.7" font-size="13" font-weight="400" fill="#1F2328">MessagePack</text>
-<rect x="618" y="192" width="216" height="26" rx="5" fill="#EAEEF2"/>
-<rect x="618" y="192" width="216.0" height="26" rx="5" fill="#F59E0B"/>
-<text x="842" y="209.7" font-size="12" font-weight="400" fill="#1F2328">30.50 μs  (3.25x)</text>
-<text x="20" y="260" font-size="11" fill="#59636E">Ratios are relative to LuminPack in the same panel. BenchmarkDotNet, same machine and run.</text>
+<rect x="170" y="192" width="182" height="26" rx="5" fill="#EAEEF2"/>
+<rect x="170" y="192" width="182.0" height="26" rx="5" fill="#F59E0B"/>
+<text x="360" y="209.7" font-size="12" font-weight="400" fill="#1F2328">5.68 μs  (4.04x)</text>
+<text x="506" y="66" font-size="14" font-weight="600" fill="#1F2328">Deserialize · Native formats</text>
+<text x="506" y="95.7" font-size="13" font-weight="700" fill="#1F2328">LuminPack</text>
+<rect x="656" y="78" width="182" height="26" rx="5" fill="#EAEEF2"/>
+<rect x="656" y="78" width="76.6" height="26" rx="5" fill="#8B5CF6"/>
+<text x="846" y="95.7" font-size="12" font-weight="700" fill="#1F2328">7.50 μs</text>
+<text x="506" y="133.7" font-size="13" font-weight="400" fill="#1F2328">Nino</text>
+<rect x="656" y="116" width="182" height="26" rx="5" fill="#EAEEF2"/>
+<rect x="656" y="116" width="90.9" height="26" rx="5" fill="#EC4899"/>
+<text x="846" y="133.7" font-size="12" font-weight="400" fill="#1F2328">8.89 μs  (1.19x)</text>
+<text x="506" y="171.7" font-size="13" font-weight="400" fill="#1F2328">MemoryPack</text>
+<rect x="656" y="154" width="182" height="26" rx="5" fill="#EAEEF2"/>
+<rect x="656" y="154" width="116.0" height="26" rx="5" fill="#3B82F6"/>
+<text x="846" y="171.7" font-size="12" font-weight="400" fill="#1F2328">11.35 μs  (1.51x)</text>
+<text x="506" y="209.7" font-size="13" font-weight="400" fill="#1F2328">MessagePack</text>
+<rect x="656" y="192" width="182" height="26" rx="5" fill="#EAEEF2"/>
+<rect x="656" y="192" width="182.0" height="26" rx="5" fill="#F59E0B"/>
+<text x="846" y="209.7" font-size="12" font-weight="400" fill="#1F2328">17.82 μs  (2.38x)</text>
+<text x="20" y="264" font-size="14" font-weight="600" fill="#1F2328">Serialize · Protobuf</text>
+<text x="20" y="293.7" font-size="13" font-weight="700" fill="#1F2328">LuminPack Protobuf</text>
+<rect x="170" y="276" width="182" height="26" rx="5" fill="#EAEEF2"/>
+<rect x="170" y="276" width="14.9" height="26" rx="5" fill="#0891B2"/>
+<text x="360" y="293.7" font-size="12" font-weight="700" fill="#1F2328">4.62 μs</text>
+<text x="20" y="331.7" font-size="13" font-weight="400" fill="#1F2328">protobuf-net</text>
+<rect x="170" y="314" width="182" height="26" rx="5" fill="#EAEEF2"/>
+<rect x="170" y="314" width="182.0" height="26" rx="5" fill="#65A30D"/>
+<text x="360" y="331.7" font-size="12" font-weight="400" fill="#1F2328">56.42 μs  (12.20x)</text>
+<text x="506" y="264" font-size="14" font-weight="600" fill="#1F2328">Deserialize · Protobuf</text>
+<text x="506" y="293.7" font-size="13" font-weight="700" fill="#1F2328">LuminPack Protobuf</text>
+<rect x="656" y="276" width="182" height="26" rx="5" fill="#EAEEF2"/>
+<rect x="656" y="276" width="73.7" height="26" rx="5" fill="#0891B2"/>
+<text x="846" y="293.7" font-size="12" font-weight="700" fill="#1F2328">20.18 μs</text>
+<text x="506" y="331.7" font-size="13" font-weight="400" fill="#1F2328">protobuf-net</text>
+<rect x="656" y="314" width="182" height="26" rx="5" fill="#EAEEF2"/>
+<rect x="656" y="314" width="182.0" height="26" rx="5" fill="#65A30D"/>
+<text x="846" y="331.7" font-size="12" font-weight="400" fill="#1F2328">49.83 μs  (2.47x)</text>
+<text x="20" y="382" font-size="11" fill="#59636E">Each panel has its own scale. Multipliers compare each time with the first row of that panel.</text>
 </svg>

@@ -4,10 +4,11 @@
     "ConcreteCalls": 1232,
     "Format": "binary",
     "Scene": "changing",
-    "Runtime": ".NET 10.0.16",
+    "Runtime": ".NET 11.0.0-ci",
     "Architecture": "X64",
     "OS": "Ubuntu 26.04.1 LTS",
     "ServerGC": true,
+    "SatoriGC": true,
     "ProcessorCount": 4,
     "Rounds": 9,
     "TieredCompilation": "0",
@@ -15,11 +16,11 @@
     "WarmupMinCalls": 256,
     "WarmupMinMilliseconds": 15,
     "References": {
-      "MemoryPack": "1.21.4+0f2fe0827907940768293b7bb81b9605a7d8cba8",
+      "MemoryPack": "1.22.0+239ffa0df2f7ccad63d276457557b49e88acae4b",
       "Nino": "4.0.0-rc.10+076ec8135012586b72d73bf2b57cfe67e6e9c8d6"
     }
   },
-  "cpu": "AMD EPYC 9V74 80-Core Processor",
+  "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
   "groups": [
     {
       "format": "binary",
@@ -27,8 +28,8 @@
       "reference": "MemoryPack",
       "operation": "write",
       "pairs": 150,
-      "arithmetic_mean_ratio": 0.3935,
-      "faster_pairs": 150
+      "arithmetic_mean_ratio": 0.4494,
+      "faster_pairs": 146
     },
     {
       "format": "binary",
@@ -36,8 +37,8 @@
       "reference": "MemoryPack",
       "operation": "fresh",
       "pairs": 150,
-      "arithmetic_mean_ratio": 0.4537,
-      "faster_pairs": 147
+      "arithmetic_mean_ratio": 0.5155,
+      "faster_pairs": 144
     },
     {
       "format": "binary",
@@ -45,8 +46,8 @@
       "reference": "MemoryPack",
       "operation": "reuse",
       "pairs": 150,
-      "arithmetic_mean_ratio": 0.3046,
-      "faster_pairs": 150
+      "arithmetic_mean_ratio": 0.3138,
+      "faster_pairs": 148
     },
     {
       "format": "binary",
@@ -54,8 +55,8 @@
       "reference": "MemoryPack",
       "operation": "all",
       "pairs": 450,
-      "arithmetic_mean_ratio": 0.3839,
-      "faster_pairs": 447
+      "arithmetic_mean_ratio": 0.4262,
+      "faster_pairs": 438
     },
     {
       "format": "binary",
@@ -63,7 +64,7 @@
       "reference": "MemoryPack",
       "operation": "write",
       "pairs": 147,
-      "arithmetic_mean_ratio": 0.257,
+      "arithmetic_mean_ratio": 0.2624,
       "faster_pairs": 147
     },
     {
@@ -72,7 +73,7 @@
       "reference": "MemoryPack",
       "operation": "fresh",
       "pairs": 147,
-      "arithmetic_mean_ratio": 0.491,
+      "arithmetic_mean_ratio": 0.5209,
       "faster_pairs": 146
     },
     {
@@ -81,7 +82,7 @@
       "reference": "MemoryPack",
       "operation": "reuse",
       "pairs": 147,
-      "arithmetic_mean_ratio": 0.3429,
+      "arithmetic_mean_ratio": 0.3455,
       "faster_pairs": 147
     },
     {
@@ -90,7 +91,7 @@
       "reference": "MemoryPack",
       "operation": "all",
       "pairs": 441,
-      "arithmetic_mean_ratio": 0.3637,
+      "arithmetic_mean_ratio": 0.3763,
       "faster_pairs": 440
     },
     {
@@ -99,7 +100,7 @@
       "reference": "MemoryPack",
       "operation": "write",
       "pairs": 147,
-      "arithmetic_mean_ratio": 0.2204,
+      "arithmetic_mean_ratio": 0.2472,
       "faster_pairs": 147
     },
     {
@@ -108,8 +109,8 @@
       "reference": "MemoryPack",
       "operation": "fresh",
       "pairs": 147,
-      "arithmetic_mean_ratio": 0.4034,
-      "faster_pairs": 146
+      "arithmetic_mean_ratio": 0.4342,
+      "faster_pairs": 147
     },
     {
       "format": "binary",
@@ -117,7 +118,7 @@
       "reference": "MemoryPack",
       "operation": "reuse",
       "pairs": 147,
-      "arithmetic_mean_ratio": 0.2311,
+      "arithmetic_mean_ratio": 0.2145,
       "faster_pairs": 147
     },
     {
@@ -126,8 +127,8 @@
       "reference": "MemoryPack",
       "operation": "all",
       "pairs": 441,
-      "arithmetic_mean_ratio": 0.285,
-      "faster_pairs": 440
+      "arithmetic_mean_ratio": 0.2986,
+      "faster_pairs": 441
     },
     {
       "format": "binary",
@@ -135,8 +136,8 @@
       "reference": "MemoryPack",
       "operation": "write",
       "pairs": 147,
-      "arithmetic_mean_ratio": 0.3807,
-      "faster_pairs": 147
+      "arithmetic_mean_ratio": 0.2575,
+      "faster_pairs": 146
     },
     {
       "format": "binary",
@@ -144,26 +145,26 @@
       "reference": "MemoryPack",
       "operation": "fresh",
       "pairs": 147,
-      "arithmetic_mean_ratio": 0.4214,
+      "arithmetic_mean_ratio": 0.453,
+      "faster_pairs": 140
+    },
+    {
+      "format": "binary",
+      "scenario": "large",
+      "reference": "MemoryPack",
+      "operation": "reuse",
+      "pairs": 147,
+      "arithmetic_mean_ratio": 0.2258,
       "faster_pairs": 145
     },
     {
       "format": "binary",
       "scenario": "large",
       "reference": "MemoryPack",
-      "operation": "reuse",
-      "pairs": 147,
-      "arithmetic_mean_ratio": 0.2422,
-      "faster_pairs": 147
-    },
-    {
-      "format": "binary",
-      "scenario": "large",
-      "reference": "MemoryPack",
       "operation": "all",
       "pairs": 441,
-      "arithmetic_mean_ratio": 0.3481,
-      "faster_pairs": 439
+      "arithmetic_mean_ratio": 0.3121,
+      "faster_pairs": 431
     },
     {
       "format": "binary",
@@ -171,7 +172,7 @@
       "reference": "MemoryPack",
       "operation": "write",
       "pairs": 147,
-      "arithmetic_mean_ratio": 0.2188,
+      "arithmetic_mean_ratio": 0.2551,
       "faster_pairs": 147
     },
     {
@@ -180,7 +181,7 @@
       "reference": "MemoryPack",
       "operation": "fresh",
       "pairs": 147,
-      "arithmetic_mean_ratio": 0.4475,
+      "arithmetic_mean_ratio": 0.4981,
       "faster_pairs": 147
     },
     {
@@ -189,7 +190,7 @@
       "reference": "MemoryPack",
       "operation": "reuse",
       "pairs": 147,
-      "arithmetic_mean_ratio": 0.3537,
+      "arithmetic_mean_ratio": 0.3701,
       "faster_pairs": 147
     },
     {
@@ -198,7 +199,7 @@
       "reference": "MemoryPack",
       "operation": "all",
       "pairs": 441,
-      "arithmetic_mean_ratio": 0.34,
+      "arithmetic_mean_ratio": 0.3744,
       "faster_pairs": 441
     },
     {
@@ -207,8 +208,8 @@
       "reference": "MemoryPack",
       "operation": "write",
       "pairs": 738,
-      "arithmetic_mean_ratio": 0.2945,
-      "faster_pairs": 738
+      "arithmetic_mean_ratio": 0.295,
+      "faster_pairs": 733
     },
     {
       "format": "binary",
@@ -216,8 +217,8 @@
       "reference": "MemoryPack",
       "operation": "fresh",
       "pairs": 738,
-      "arithmetic_mean_ratio": 0.4434,
-      "faster_pairs": 731
+      "arithmetic_mean_ratio": 0.4845,
+      "faster_pairs": 724
     },
     {
       "format": "binary",
@@ -225,8 +226,8 @@
       "reference": "MemoryPack",
       "operation": "reuse",
       "pairs": 738,
-      "arithmetic_mean_ratio": 0.2949,
-      "faster_pairs": 738
+      "arithmetic_mean_ratio": 0.294,
+      "faster_pairs": 734
     },
     {
       "format": "binary",
@@ -234,8 +235,8 @@
       "reference": "MemoryPack",
       "operation": "all",
       "pairs": 2214,
-      "arithmetic_mean_ratio": 0.3443,
-      "faster_pairs": 2207
+      "arithmetic_mean_ratio": 0.3578,
+      "faster_pairs": 2191
     },
     {
       "format": "binary",
@@ -243,8 +244,8 @@
       "reference": "Nino",
       "operation": "write",
       "pairs": 146,
-      "arithmetic_mean_ratio": 0.7822,
-      "faster_pairs": 142
+      "arithmetic_mean_ratio": 0.819,
+      "faster_pairs": 133
     },
     {
       "format": "binary",
@@ -252,8 +253,8 @@
       "reference": "Nino",
       "operation": "fresh",
       "pairs": 146,
-      "arithmetic_mean_ratio": 0.7972,
-      "faster_pairs": 129
+      "arithmetic_mean_ratio": 0.8149,
+      "faster_pairs": 117
     },
     {
       "format": "binary",
@@ -261,8 +262,8 @@
       "reference": "Nino",
       "operation": "reuse",
       "pairs": 146,
-      "arithmetic_mean_ratio": 0.6201,
-      "faster_pairs": 139
+      "arithmetic_mean_ratio": 0.6499,
+      "faster_pairs": 122
     },
     {
       "format": "binary",
@@ -270,89 +271,89 @@
       "reference": "Nino",
       "operation": "all",
       "pairs": 438,
-      "arithmetic_mean_ratio": 0.7332,
-      "faster_pairs": 410
-    },
-    {
-      "format": "binary",
-      "scenario": "small",
-      "reference": "Nino",
-      "operation": "write",
-      "pairs": 132,
-      "arithmetic_mean_ratio": 0.7618,
-      "faster_pairs": 120
-    },
-    {
-      "format": "binary",
-      "scenario": "small",
-      "reference": "Nino",
-      "operation": "fresh",
-      "pairs": 132,
-      "arithmetic_mean_ratio": 0.8209,
-      "faster_pairs": 119
-    },
-    {
-      "format": "binary",
-      "scenario": "small",
-      "reference": "Nino",
-      "operation": "reuse",
-      "pairs": 132,
-      "arithmetic_mean_ratio": 0.6021,
-      "faster_pairs": 128
-    },
-    {
-      "format": "binary",
-      "scenario": "small",
-      "reference": "Nino",
-      "operation": "all",
-      "pairs": 396,
-      "arithmetic_mean_ratio": 0.7283,
-      "faster_pairs": 367
-    },
-    {
-      "format": "binary",
-      "scenario": "regular",
-      "reference": "Nino",
-      "operation": "write",
-      "pairs": 132,
-      "arithmetic_mean_ratio": 0.6995,
-      "faster_pairs": 130
-    },
-    {
-      "format": "binary",
-      "scenario": "regular",
-      "reference": "Nino",
-      "operation": "fresh",
-      "pairs": 132,
-      "arithmetic_mean_ratio": 0.7746,
-      "faster_pairs": 114
-    },
-    {
-      "format": "binary",
-      "scenario": "regular",
-      "reference": "Nino",
-      "operation": "reuse",
-      "pairs": 132,
-      "arithmetic_mean_ratio": 0.5142,
-      "faster_pairs": 128
-    },
-    {
-      "format": "binary",
-      "scenario": "regular",
-      "reference": "Nino",
-      "operation": "all",
-      "pairs": 396,
-      "arithmetic_mean_ratio": 0.6628,
+      "arithmetic_mean_ratio": 0.7613,
       "faster_pairs": 372
     },
     {
       "format": "binary",
+      "scenario": "small",
+      "reference": "Nino",
+      "operation": "write",
+      "pairs": 132,
+      "arithmetic_mean_ratio": 0.6985,
+      "faster_pairs": 122
+    },
+    {
+      "format": "binary",
+      "scenario": "small",
+      "reference": "Nino",
+      "operation": "fresh",
+      "pairs": 132,
+      "arithmetic_mean_ratio": 0.7926,
+      "faster_pairs": 126
+    },
+    {
+      "format": "binary",
+      "scenario": "small",
+      "reference": "Nino",
+      "operation": "reuse",
+      "pairs": 132,
+      "arithmetic_mean_ratio": 0.5948,
+      "faster_pairs": 128
+    },
+    {
+      "format": "binary",
+      "scenario": "small",
+      "reference": "Nino",
+      "operation": "all",
+      "pairs": 396,
+      "arithmetic_mean_ratio": 0.6953,
+      "faster_pairs": 376
+    },
+    {
+      "format": "binary",
+      "scenario": "regular",
+      "reference": "Nino",
+      "operation": "write",
+      "pairs": 132,
+      "arithmetic_mean_ratio": 0.7414,
+      "faster_pairs": 127
+    },
+    {
+      "format": "binary",
+      "scenario": "regular",
+      "reference": "Nino",
+      "operation": "fresh",
+      "pairs": 132,
+      "arithmetic_mean_ratio": 0.7789,
+      "faster_pairs": 118
+    },
+    {
+      "format": "binary",
+      "scenario": "regular",
+      "reference": "Nino",
+      "operation": "reuse",
+      "pairs": 132,
+      "arithmetic_mean_ratio": 0.4814,
+      "faster_pairs": 126
+    },
+    {
+      "format": "binary",
+      "scenario": "regular",
+      "reference": "Nino",
+      "operation": "all",
+      "pairs": 396,
+      "arithmetic_mean_ratio": 0.6672,
+      "faster_pairs": 371
+    },
+    {
+      "format": "binary",
       "scenario": "large",
       "reference": "Nino",
       "operation": "write",
       "pairs": 132,
-      "arithmetic_mean_ratio": 0.8948,
-      "faster_pairs": 93
+      "arithmetic_mean_ratio": 0.712,
+      "faster_pairs": 127
     },
     {
       "format": "binary",
@@ -360,7 +361,7 @@
       "reference": "Nino",
       "operation": "fresh",
       "pairs": 132,
-      "arithmetic_mean_ratio": 0.7941,
+      "arithmetic_mean_ratio": 0.7916,
       "faster_pairs": 110
     },
     {
@@ -369,8 +370,8 @@
       "reference": "Nino",
       "operation": "reuse",
       "pairs": 132,
-      "arithmetic_mean_ratio": 0.5186,
-      "faster_pairs": 119
+      "arithmetic_mean_ratio": 0.4795,
+      "faster_pairs": 124
     },
     {
       "format": "binary",
@@ -378,8 +379,8 @@
       "reference": "Nino",
       "operation": "all",
       "pairs": 396,
-      "arithmetic_mean_ratio": 0.7358,
-      "faster_pairs": 322
+      "arithmetic_mean_ratio": 0.6611,
+      "faster_pairs": 361
     },
     {
       "format": "binary",
@@ -387,8 +388,8 @@
       "reference": "Nino",
       "operation": "write",
       "pairs": 132,
-      "arithmetic_mean_ratio": 0.7007,
-      "faster_pairs": 130
+      "arithmetic_mean_ratio": 0.7473,
+      "faster_pairs": 126
     },
     {
       "format": "binary",
@@ -396,8 +397,8 @@
       "reference": "Nino",
       "operation": "fresh",
       "pairs": 132,
-      "arithmetic_mean_ratio": 0.824,
-      "faster_pairs": 119
+      "arithmetic_mean_ratio": 0.8424,
+      "faster_pairs": 117
     },
     {
       "format": "binary",
@@ -405,8 +406,8 @@
       "reference": "Nino",
       "operation": "reuse",
       "pairs": 132,
-      "arithmetic_mean_ratio": 0.6831,
-      "faster_pairs": 120
+      "arithmetic_mean_ratio": 0.6783,
+      "faster_pairs": 122
     },
     {
       "format": "binary",
@@ -414,8 +415,8 @@
       "reference": "Nino",
       "operation": "all",
       "pairs": 396,
-      "arithmetic_mean_ratio": 0.7359,
-      "faster_pairs": 369
+      "arithmetic_mean_ratio": 0.756,
+      "faster_pairs": 365
     },
     {
       "format": "binary",
@@ -423,8 +424,8 @@
       "reference": "Nino",
       "operation": "write",
       "pairs": 674,
-      "arithmetic_mean_ratio": 0.7681,
-      "faster_pairs": 615
+      "arithmetic_mean_ratio": 0.7452,
+      "faster_pairs": 635
     },
     {
       "format": "binary",
@@ -432,8 +433,8 @@
       "reference": "Nino",
       "operation": "fresh",
       "pairs": 674,
-      "arithmetic_mean_ratio": 0.802,
-      "faster_pairs": 591
+      "arithmetic_mean_ratio": 0.8043,
+      "faster_pairs": 588
     },
     {
       "format": "binary",
@@ -441,8 +442,8 @@
       "reference": "Nino",
       "operation": "reuse",
       "pairs": 674,
-      "arithmetic_mean_ratio": 0.5883,
-      "faster_pairs": 634
+      "arithmetic_mean_ratio": 0.5783,
+      "faster_pairs": 622
     },
     {
       "format": "binary",
@@ -450,8 +451,8 @@
       "reference": "Nino",
       "operation": "all",
       "pairs": 2022,
-      "arithmetic_mean_ratio": 0.7195,
-      "faster_pairs": 1840
+      "arithmetic_mean_ratio": 0.7093,
+      "faster_pairs": 1845
     },
     {
       "format": "json",
@@ -459,7 +460,7 @@
       "reference": "System.Text.Json",
       "operation": "write",
       "pairs": 121,
-      "arithmetic_mean_ratio": 0.2825,
+      "arithmetic_mean_ratio": 0.2867,
       "faster_pairs": 121
     },
     {
@@ -468,7 +469,7 @@
       "reference": "System.Text.Json",
       "operation": "fresh",
       "pairs": 121,
-      "arithmetic_mean_ratio": 0.2833,
+      "arithmetic_mean_ratio": 0.2936,
       "faster_pairs": 121
     },
     {
@@ -477,7 +478,7 @@
       "reference": "System.Text.Json",
       "operation": "all",
       "pairs": 242,
-      "arithmetic_mean_ratio": 0.2829,
+      "arithmetic_mean_ratio": 0.2901,
       "faster_pairs": 242
     },
     {
@@ -486,7 +487,7 @@
       "reference": "System.Text.Json",
       "operation": "write",
       "pairs": 105,
-      "arithmetic_mean_ratio": 0.256,
+      "arithmetic_mean_ratio": 0.2732,
       "faster_pairs": 105
     },
     {
@@ -495,7 +496,7 @@
       "reference": "System.Text.Json",
       "operation": "fresh",
       "pairs": 105,
-      "arithmetic_mean_ratio": 0.2727,
+      "arithmetic_mean_ratio": 0.3189,
       "faster_pairs": 105
     },
     {
@@ -504,7 +505,7 @@
       "reference": "System.Text.Json",
       "operation": "all",
       "pairs": 210,
-      "arithmetic_mean_ratio": 0.2644,
+      "arithmetic_mean_ratio": 0.296,
       "faster_pairs": 210
     },
     {
@@ -513,7 +514,7 @@
       "reference": "System.Text.Json",
       "operation": "write",
       "pairs": 105,
-      "arithmetic_mean_ratio": 0.3002,
+      "arithmetic_mean_ratio": 0.3126,
       "faster_pairs": 105
     },
     {
@@ -522,7 +523,7 @@
       "reference": "System.Text.Json",
       "operation": "fresh",
       "pairs": 105,
-      "arithmetic_mean_ratio": 0.2445,
+      "arithmetic_mean_ratio": 0.2702,
       "faster_pairs": 105
     },
     {
@@ -531,7 +532,7 @@
       "reference": "System.Text.Json",
       "operation": "all",
       "pairs": 210,
-      "arithmetic_mean_ratio": 0.2724,
+      "arithmetic_mean_ratio": 0.2914,
       "faster_pairs": 210
     },
     {
@@ -540,7 +541,7 @@
       "reference": "System.Text.Json",
       "operation": "write",
       "pairs": 105,
-      "arithmetic_mean_ratio": 0.4415,
+      "arithmetic_mean_ratio": 0.3155,
       "faster_pairs": 105
     },
     {
@@ -549,8 +550,8 @@
       "reference": "System.Text.Json",
       "operation": "fresh",
       "pairs": 105,
-      "arithmetic_mean_ratio": 0.2832,
-      "faster_pairs": 104
+      "arithmetic_mean_ratio": 0.2775,
+      "faster_pairs": 105
     },
     {
       "format": "json",
@@ -558,8 +559,8 @@
       "reference": "System.Text.Json",
       "operation": "all",
       "pairs": 210,
-      "arithmetic_mean_ratio": 0.3624,
-      "faster_pairs": 209
+      "arithmetic_mean_ratio": 0.2965,
+      "faster_pairs": 210
     },
     {
       "format": "json",
@@ -567,7 +568,7 @@
       "reference": "System.Text.Json",
       "operation": "write",
       "pairs": 105,
-      "arithmetic_mean_ratio": 0.3139,
+      "arithmetic_mean_ratio": 0.32,
       "faster_pairs": 105
     },
     {
@@ -576,7 +577,7 @@
       "reference": "System.Text.Json",
       "operation": "fresh",
       "pairs": 105,
-      "arithmetic_mean_ratio": 0.2795,
+      "arithmetic_mean_ratio": 0.2979,
       "faster_pairs": 105
     },
     {
@@ -585,7 +586,7 @@
       "reference": "System.Text.Json",
       "operation": "all",
       "pairs": 210,
-      "arithmetic_mean_ratio": 0.2967,
+      "arithmetic_mean_ratio": 0.309,
       "faster_pairs": 210
     },
     {
@@ -594,7 +595,7 @@
       "reference": "System.Text.Json",
       "operation": "write",
       "pairs": 541,
-      "arithmetic_mean_ratio": 0.3177,
+      "arithmetic_mean_ratio": 0.3012,
       "faster_pairs": 541
     },
     {
@@ -603,8 +604,8 @@
       "reference": "System.Text.Json",
       "operation": "fresh",
       "pairs": 541,
-      "arithmetic_mean_ratio": 0.273,
-      "faster_pairs": 540
+      "arithmetic_mean_ratio": 0.2917,
+      "faster_pairs": 541
     },
     {
       "format": "json",
@@ -612,8 +613,8 @@
       "reference": "System.Text.Json",
       "operation": "all",
       "pairs": 1082,
-      "arithmetic_mean_ratio": 0.2954,
-      "faster_pairs": 1081
+      "arithmetic_mean_ratio": 0.2964,
+      "faster_pairs": 1082
     }
   ]
 }

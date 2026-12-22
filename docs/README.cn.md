@@ -277,21 +277,21 @@ public partial class Room
   <img alt="游戏存档基准" src="assets/benchmarks/SerializeBenchmark-light.svg" width="100%">
 </picture>
 
-四张 .NET 条形图中的倍数均为 **对照库耗时 ÷ LuminPack 耗时**。[CI 运行记录 #101](https://github.com/TheLight-233/LuminPack/actions/runs/50052752864) · `cb92c3e` · Linux x64 · Intel Xeon Platinum 8573C
+每组条形图使用独立刻度，倍数为 **对照库耗时 ÷ 该组首行耗时**。Protobuf 组比较 LuminPack Protobuf 和 protobuf-net。两者写入时都复用缓冲区，三组模型的输出逐字节一致。[CI #118](https://github.com/TheLight-233/LuminPack/actions/runs/50967669925) · `598f3943` · Linux x64 · AMD EPYC 9V45
 
 <details>
 <summary><b>🔬 测试环境与复现方法</b></summary>
 
 | 测试环境 | |
 | --- | --- |
-| 运行环境 | GitHub Actions `ubuntu-latest`，[CI 工作流](../.github/workflows/ci.yml)的 `Benchmark (linux-x64)` 任务 |
-| CPU | Intel Xeon Platinum 8573C · 2 核 / 4 线程 |
+| 运行环境 | GitHub Actions `ubuntu-latest`，[CI 工作流](../.github/workflows/ci.yml)的 `Benchmark (linux-x64, main)` 任务 |
+| CPU | AMD EPYC 9V45 · 2 核 / 4 线程 |
 | 系统 | Ubuntu 26.04.1 LTS |
-| 测量进程 | .NET 11.0.0 + Satori GC（Server GC）· X64 RyuJIT x86-64-v4（AVX-512） |
+| 测量进程 | .NET 11.0.0-ci + Satori GC（Server GC）· X64 RyuJIT x86-64-v4（AVX-512） |
 | BenchmarkDotNet 宿主 | .NET 10.0.16 |
-| 工具 | BenchmarkDotNet 0.15.6 · .NET SDK 11.0.101 |
-| 参数 | `TieredPGO-Satori` 任务（启用分层编译与动态 PGO）· 3 个进程 × 15 次迭代，8–30 次预热，保留离群值 |
-| 对照库 | Nino 4.0.0-rc.10 · MemoryPack 1.21.4 · MessagePack 3.1.12 · System.Text.Json（运行时自带）· Newtonsoft.Json 13.0.4 · RE:Dox（CAPCOM.REDox 1.0.0） |
+| 工具 | BenchmarkDotNet 0.15.8 · .NET SDK 11.0.101 |
+| 参数 | `TieredPGO-Satori` · 3 个进程，每个进程预热 8–30 次、测量 15 次，单次目标 250 毫秒，保留离群值 |
+| 对照库 | Nino 4.0.0-rc.10 · MemoryPack 1.22.0 · MessagePack 4.1.1 · protobuf-net 3.4.68 · System.Text.Json（运行时自带）· Newtonsoft.Json 13.0.4 · RE:Dox（CAPCOM.REDox 1.0.14） |
 
 [本地运行命令](CONTRIBUTING.cn.md#基准测试) · [原始图表数据](assets/benchmarks/summary.json)
 
@@ -332,15 +332,15 @@ public partial class Room
 <details>
 <summary><b>🖥️ 三台主机的耗时比</b></summary>
 
-下表取同一主机、同一 `TieredPGO-Satori` 任务中 **LuminPack 耗时 ÷ 对照库耗时** 的算术平均值。每个二进制库对比三种模型的读写，共 6 项。每个 JSON 库对比游戏存档的读写，共 2 项。数值小于 1 表示 LuminPack 耗时更短。
+下表按主机列出 `TieredPGO-Satori` 下 **LuminPack 耗时 ÷ 对照库耗时** 的算术平均值，越低越好。protobuf-net 列使用 LuminPack Protobuf，其他二进制列使用 LuminPack 原生格式。每个二进制库对比三种模型的读写，共 6 项。每个 JSON 库对比游戏存档的读写，共 2 项。
 
-| 主机 | Nino | MemoryPack | MessagePack | System.Text.Json | Newtonsoft.Json | RE:Dox |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Linux x64 · Intel Xeon Platinum 8573C | 0.73 | 0.41 | 0.11 | 0.50 | 0.20 | 0.32 |
-| Linux Arm64 · Neoverse-N2 | 0.68 | 0.32 | 0.09 | 0.55 | 0.21 | 0.32 |
-| macOS x64 · Intel Core i7-8700B | 0.73 | 0.40 | 0.09 | 0.59 | 0.22 | 0.31 |
+| 主机 | Nino | MemoryPack | MessagePack | protobuf-net | System.Text.Json | Newtonsoft.Json | RE:Dox |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Linux x64 · AMD EPYC 9V45 | 0.76 | 0.38 | 0.19 | 0.20 | 0.43 | 0.17 | 0.28 |
+| Linux Arm64 · Neoverse-N2 | 0.69 | 0.33 | 0.18 | 0.16 | 0.45 | 0.17 | 0.29 |
+| macOS x64 · Intel Core i7-8700B | 0.76 | 0.41 | 0.17 | 0.16 | 0.37 | 0.15 | 0.28 |
 
-每台主机各测 32 项。进程间平均耗时相差超过 10% 的测试，macOS 有 11 项，Linux Arm64 有 1 项，Linux x64 有 0 项。解读 macOS 上的小幅差异时需留意这一波动。
+每台主机各测 44 项。进程均值相差超过 10% 的测试在 macOS 上有 21 项，在 Linux x64 上有 2 项，在 Linux Arm64 上有 0 项。解读 macOS 上的小幅差异时需留意这一波动。
 
 </details>
 
@@ -354,7 +354,7 @@ public partial class Room
   <img alt="序列化矩阵" src="assets/benchmarks/matrix-light.svg" width="100%">
 </picture>
 
-[矩阵数据](assets/benchmarks/matrix-summary.json)来自同一次 CI 运行中的另一台 `ubuntu-latest` 主机（AMD EPYC 9V74，.NET 10.0.16，Server GC，关闭分层编译）。3 个进程各跑 9 轮，每轮打乱各库的执行顺序。对照库自身往返校验失败的样本不参与配对（各场景合计 MemoryPack 28 项、Nino 92 项、System.Text.Json 225 项）。System.Text.Json 没有根对象复用操作。
+[矩阵数据](assets/benchmarks/matrix-summary.json)来自同一次 CI 运行中的另一台 `ubuntu-latest` 主机（Intel Xeon Platinum 8573C，.NET 11.0.0-ci，Satori GC，关闭分层编译）。3 个进程各跑 9 轮，每轮打乱各库的执行顺序。对照库自身往返校验失败的样本不参与配对（各场景合计 MemoryPack 28 项、Nino 92 项、System.Text.Json 225 项）。System.Text.Json 没有根对象复用操作。
 
 </details>
 
@@ -374,7 +374,7 @@ public partial class Room
 
 <!-- portable-benchmark-charts:start -->
 
-数据来自 [CI 运行](https://github.com/TheLight-233/LuminPack/actions/runs/50052752864)（提交 `cb92c3ecc4a8`）。耗时越低越好。
+数据来自 [CI 运行](https://github.com/TheLight-233/LuminPack/actions/runs/50967669925)（提交 `598f39437999`）。耗时越低越好。
 
 #### C++
 

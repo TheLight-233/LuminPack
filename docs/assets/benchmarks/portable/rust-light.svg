@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="974" height="1076" viewBox="0 0 974 1076" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" role="img" aria-labelledby="chart-title chart-description">
   <title id="chart-title">Rust serialization benchmarks</title>
-  <desc id="chart-description">GitHub Actions run #50052752864 · GitHub Actions Ubuntu x64. https://github.com/TheLight-233/LuminPack/actions/runs/50052752864</desc>
+  <desc id="chart-description">GitHub Actions run #50967669925 · GitHub Actions Ubuntu x64. https://github.com/TheLight-233/LuminPack/actions/runs/50967669925</desc>
   <rect x="0.5" y="0.5" width="973" height="1075" rx="10" fill="#FFFFFF" stroke="#D0D7DE" />
   <text x="24" y="32" font-size="19" font-weight="600" fill="#1F2328">Rust serialization benchmarks</text>
-  <text x="24" y="54" font-size="12" fill="#59636E">GitHub Actions run #50052752864 · GitHub Actions Ubuntu x64</text>
+  <text x="24" y="54" font-size="12" fill="#59636E">GitHub Actions run #50967669925 · GitHub Actions Ubuntu x64</text>
   <svg width="950" height="276" viewBox="0 0 950 276" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" x="12" y="76">
     <rect x="0.5" y="0.5" width="949" height="275" rx="10" fill="#FFFFFF" stroke="#D0D7DE" />
     <text x="20" y="34" font-size="18" font-weight="600" fill="#1F2328">SimpleClass · Binary</text>
@@ -11,45 +11,45 @@
     <text x="20" y="66" font-size="14" font-weight="600" fill="#1F2328">Serialize</text>
     <text x="20" y="95.7" font-size="13" font-weight="700" fill="#1F2328">LuminPack</text>
     <rect x="148" y="78" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="148" y="78" width="36.8" height="26" rx="5" fill="#8B5CF6" />
-    <path d="M183.9 94v6 m0 -3H185.4 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="95.7" font-size="12" font-weight="700" fill="#1F2328">752.9 ns</text>
+    <rect x="148" y="78" width="40.9" height="26" rx="5" fill="#8B5CF6" />
+    <path d="M187.2 94v6 m0 -3H190.4 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="95.7" font-size="12" font-weight="700" fill="#1F2328">631.1 ns</text>
     <text x="20" y="133.7" font-size="13" font-weight="400" fill="#1F2328">bincode</text>
     <rect x="148" y="116" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="148" y="116" width="50.3" height="26" rx="5" fill="#EC4899" />
-    <path d="M197.6 132v6 m0 -3H200.7 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="133.7" font-size="12" font-weight="400" fill="#1F2328">1.03 μs  (0.73x)</text>
+    <rect x="148" y="116" width="68.1" height="26" rx="5" fill="#0891B2" />
+    <path d="M214.7 132v6 m0 -3H218.5 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="133.7" font-size="12" font-weight="400" fill="#1F2328">1.05 μs  (0.60x)</text>
     <text x="20" y="171.7" font-size="13" font-weight="400" fill="#1F2328">Postcard</text>
     <rect x="148" y="154" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="148" y="154" width="71.6" height="26" rx="5" fill="#3B82F6" />
-    <path d="M219.3 170v6 m0 -3H223.3 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="171.7" font-size="12" font-weight="400" fill="#1F2328">1.47 μs  (0.51x)</text>
+    <rect x="148" y="154" width="77.6" height="26" rx="5" fill="#65A30D" />
+    <path d="M224.9 170v6 m0 -3H226.5 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="171.7" font-size="12" font-weight="400" fill="#1F2328">1.20 μs  (0.52x)</text>
     <text x="20" y="209.7" font-size="13" font-weight="400" fill="#1F2328">rmp-serde</text>
     <rect x="148" y="192" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="148" y="192" width="211.2" height="26" rx="5" fill="#F59E0B" />
-    <path d="M353.0 208v6 m0 -3H364.0 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="209.7" font-size="12" font-weight="400" fill="#1F2328">4.32 μs  (0.17x)</text>
+    <rect x="148" y="192" width="209.6" height="26" rx="5" fill="#EC4899" />
+    <path d="M351.8 208v6 m0 -3H364.0 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="209.7" font-size="12" font-weight="400" fill="#1F2328">3.23 μs  (0.20x)</text>
     <text x="490" y="66" font-size="14" font-weight="600" fill="#1F2328">Deserialize</text>
     <text x="490" y="95.7" font-size="13" font-weight="700" fill="#1F2328">LuminPack</text>
     <rect x="618" y="78" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="618" y="78" width="41.6" height="26" rx="5" fill="#8B5CF6" />
-    <path d="M658.8 94v6 m0 -3H660.9 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="95.7" font-size="12" font-weight="700" fill="#1F2328">776.4 ns</text>
+    <rect x="618" y="78" width="50.7" height="26" rx="5" fill="#8B5CF6" />
+    <path d="M667.8 94v6 m0 -3H670.0 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="95.7" font-size="12" font-weight="700" fill="#1F2328">618.3 ns</text>
     <text x="490" y="133.7" font-size="13" font-weight="400" fill="#1F2328">bincode</text>
     <rect x="618" y="116" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="618" y="116" width="94.8" height="26" rx="5" fill="#EC4899" />
-    <path d="M712.5 132v6 m0 -3H717.1 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="133.7" font-size="12" font-weight="400" fill="#1F2328">1.77 μs  (0.44x)</text>
+    <rect x="618" y="116" width="117.8" height="26" rx="5" fill="#0891B2" />
+    <path d="M735.3 132v6 m0 -3H736.1 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="133.7" font-size="12" font-weight="400" fill="#1F2328">1.44 μs  (0.43x)</text>
     <text x="490" y="171.7" font-size="13" font-weight="400" fill="#1F2328">Postcard</text>
     <rect x="618" y="154" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="618" y="154" width="124.6" height="26" rx="5" fill="#3B82F6" />
-    <path d="M742.4 170v6 m0 -3H747.4 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="171.7" font-size="12" font-weight="400" fill="#1F2328">2.32 μs  (0.33x)</text>
+    <rect x="618" y="154" width="150.9" height="26" rx="5" fill="#65A30D" />
+    <path d="M768.4 170v6 m0 -3H769.1 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="171.7" font-size="12" font-weight="400" fill="#1F2328">1.84 μs  (0.34x)</text>
     <text x="490" y="209.7" font-size="13" font-weight="400" fill="#1F2328">rmp-serde</text>
     <rect x="618" y="192" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="618" y="192" width="212.8" height="26" rx="5" fill="#F59E0B" />
-    <path d="M828.6 208v6 m0 -3H834.0 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="209.7" font-size="12" font-weight="400" fill="#1F2328">3.97 μs  (0.20x)</text>
+    <rect x="618" y="192" width="214.7" height="26" rx="5" fill="#EC4899" />
+    <path d="M832.2 208v6 m0 -3H834.0 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="209.7" font-size="12" font-weight="400" fill="#1F2328">2.62 μs  (0.24x)</text>
     <text x="20" y="260" font-size="11" fill="#59636E">Whiskers show min–max. Ratios are LuminPack time ÷ library time in paired samples.</text>
   </svg>
   <svg width="950" height="200" viewBox="0 0 950 200" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" x="12" y="364">
@@ -59,25 +59,25 @@
     <text x="20" y="66" font-size="14" font-weight="600" fill="#1F2328">Serialize</text>
     <text x="20" y="95.7" font-size="13" font-weight="700" fill="#1F2328">LuminPack</text>
     <rect x="148" y="78" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="148" y="78" width="110.1" height="26" rx="5" fill="#8B5CF6" />
-    <path d="M254.7 94v6 m0 -3H259.3 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="95.7" font-size="12" font-weight="700" fill="#1F2328">8.52 μs</text>
+    <rect x="148" y="78" width="104.6" height="26" rx="5" fill="#8B5CF6" />
+    <path d="M252.3 94v6 m0 -3H254.3 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="95.7" font-size="12" font-weight="700" fill="#1F2328">5.28 μs</text>
     <text x="20" y="133.7" font-size="13" font-weight="400" fill="#1F2328">serde_json</text>
     <rect x="148" y="116" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="148" y="116" width="207.6" height="26" rx="5" fill="#10B981" />
-    <path d="M353.9 132v6 m0 -3H364.0 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="133.7" font-size="12" font-weight="400" fill="#1F2328">16.06 μs  (0.53x)</text>
+    <rect x="148" y="116" width="214.4" height="26" rx="5" fill="#3B82F6" />
+    <path d="M360.7 132v6 m0 -3H364.0 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="133.7" font-size="12" font-weight="400" fill="#1F2328">10.82 μs  (0.49x)</text>
     <text x="490" y="66" font-size="14" font-weight="600" fill="#1F2328">Deserialize</text>
     <text x="490" y="95.7" font-size="13" font-weight="700" fill="#1F2328">LuminPack</text>
     <rect x="618" y="78" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="618" y="78" width="158.0" height="26" rx="5" fill="#8B5CF6" />
-    <path d="M774.7 94v6 m0 -3H777.9 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="95.7" font-size="12" font-weight="700" fill="#1F2328">12.78 μs</text>
+    <rect x="618" y="78" width="161.7" height="26" rx="5" fill="#8B5CF6" />
+    <path d="M778.9 94v6 m0 -3H780.4 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="95.7" font-size="12" font-weight="700" fill="#1F2328">9.63 μs</text>
     <text x="490" y="133.7" font-size="13" font-weight="400" fill="#1F2328">serde_json</text>
     <rect x="618" y="116" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="618" y="116" width="205.0" height="26" rx="5" fill="#10B981" />
-    <path d="M821.5 132v6 m0 -3H834.0 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="133.7" font-size="12" font-weight="400" fill="#1F2328">16.58 μs  (0.77x)</text>
+    <rect x="618" y="116" width="215.2" height="26" rx="5" fill="#3B82F6" />
+    <path d="M832.2 132v6 m0 -3H834.0 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="133.7" font-size="12" font-weight="400" fill="#1F2328">12.83 μs  (0.75x)</text>
     <text x="20" y="184" font-size="11" fill="#59636E">Whiskers show min–max. Ratios are LuminPack time ÷ library time in paired samples.</text>
   </svg>
   <svg width="950" height="276" viewBox="0 0 950 276" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" x="12" y="576">
@@ -87,45 +87,45 @@
     <text x="20" y="66" font-size="14" font-weight="600" fill="#1F2328">Serialize</text>
     <text x="20" y="95.7" font-size="13" font-weight="700" fill="#1F2328">LuminPack</text>
     <rect x="148" y="78" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="148" y="78" width="66.0" height="26" rx="5" fill="#8B5CF6" />
-    <path d="M213.6 94v6 m0 -3H218.6 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="95.7" font-size="12" font-weight="700" fill="#1F2328">7.21 μs</text>
+    <rect x="148" y="78" width="71.4" height="26" rx="5" fill="#8B5CF6" />
+    <path d="M219.1 94v6 m0 -3H219.9 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="95.7" font-size="12" font-weight="700" fill="#1F2328">5.43 μs</text>
     <text x="20" y="133.7" font-size="13" font-weight="400" fill="#1F2328">bincode</text>
     <rect x="148" y="116" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="148" y="116" width="98.0" height="26" rx="5" fill="#EC4899" />
-    <path d="M242.4 132v6 m0 -3H249.1 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="133.7" font-size="12" font-weight="400" fill="#1F2328">10.70 μs  (0.68x)</text>
+    <rect x="148" y="116" width="107.6" height="26" rx="5" fill="#0891B2" />
+    <path d="M252.4 132v6 m0 -3H256.7 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="133.7" font-size="12" font-weight="400" fill="#1F2328">8.18 μs  (0.66x)</text>
     <text x="20" y="171.7" font-size="13" font-weight="400" fill="#1F2328">Postcard</text>
     <rect x="148" y="154" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="148" y="154" width="88.8" height="26" rx="5" fill="#3B82F6" />
-    <path d="M236.5 170v6 m0 -3H238.1 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="171.7" font-size="12" font-weight="400" fill="#1F2328">9.70 μs  (0.75x)</text>
+    <rect x="148" y="154" width="92.3" height="26" rx="5" fill="#65A30D" />
+    <path d="M240.1 170v6 m0 -3H242.0 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="171.7" font-size="12" font-weight="400" fill="#1F2328">7.02 μs  (0.77x)</text>
     <text x="20" y="209.7" font-size="13" font-weight="400" fill="#1F2328">rmp-serde</text>
     <rect x="148" y="192" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="148" y="192" width="213.8" height="26" rx="5" fill="#F59E0B" />
-    <path d="M361.4 208v6 m0 -3H364.0 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="209.7" font-size="12" font-weight="400" fill="#1F2328">23.35 μs  (0.31x)</text>
+    <rect x="148" y="192" width="214.8" height="26" rx="5" fill="#EC4899" />
+    <path d="M362.4 208v6 m0 -3H364.0 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="209.7" font-size="12" font-weight="400" fill="#1F2328">16.34 μs  (0.33x)</text>
     <text x="490" y="66" font-size="14" font-weight="600" fill="#1F2328">Deserialize</text>
     <text x="490" y="95.7" font-size="13" font-weight="700" fill="#1F2328">LuminPack</text>
     <rect x="618" y="78" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="618" y="78" width="127.0" height="26" rx="5" fill="#8B5CF6" />
-    <path d="M744.6 94v6 m0 -3H746.3 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="95.7" font-size="12" font-weight="700" fill="#1F2328">26.00 μs</text>
+    <rect x="618" y="78" width="129.0" height="26" rx="5" fill="#8B5CF6" />
+    <path d="M746.8 94v6 m0 -3H748.1 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="95.7" font-size="12" font-weight="700" fill="#1F2328">19.60 μs</text>
     <text x="490" y="133.7" font-size="13" font-weight="400" fill="#1F2328">bincode</text>
     <rect x="618" y="116" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="618" y="116" width="168.1" height="26" rx="5" fill="#EC4899" />
-    <path d="M785.8 132v6 m0 -3H787.5 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="133.7" font-size="12" font-weight="400" fill="#1F2328">34.41 μs  (0.76x)</text>
+    <rect x="618" y="116" width="178.5" height="26" rx="5" fill="#0891B2" />
+    <path d="M795.4 132v6 m0 -3H818.9 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="133.7" font-size="12" font-weight="400" fill="#1F2328">27.12 μs  (0.72x)</text>
     <text x="490" y="171.7" font-size="13" font-weight="400" fill="#1F2328">Postcard</text>
     <rect x="618" y="154" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="618" y="154" width="138.2" height="26" rx="5" fill="#3B82F6" />
-    <path d="M755.5 170v6 m0 -3H757.4 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="171.7" font-size="12" font-weight="400" fill="#1F2328">28.28 μs  (0.92x)</text>
+    <rect x="618" y="154" width="150.9" height="26" rx="5" fill="#65A30D" />
+    <path d="M768.0 170v6 m0 -3H769.6 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="171.7" font-size="12" font-weight="400" fill="#1F2328">22.92 μs  (0.86x)</text>
     <text x="490" y="209.7" font-size="13" font-weight="400" fill="#1F2328">rmp-serde</text>
     <rect x="618" y="192" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="618" y="192" width="209.3" height="26" rx="5" fill="#F59E0B" />
-    <path d="M826.3 208v6 m0 -3H834.0 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="209.7" font-size="12" font-weight="400" fill="#1F2328">42.84 μs  (0.61x)</text>
+    <rect x="618" y="192" width="214.4" height="26" rx="5" fill="#EC4899" />
+    <path d="M831.4 208v6 m0 -3H834.0 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="209.7" font-size="12" font-weight="400" fill="#1F2328">32.58 μs  (0.60x)</text>
     <text x="20" y="260" font-size="11" fill="#59636E">Whiskers show min–max. Ratios are LuminPack time ÷ library time in paired samples.</text>
   </svg>
   <svg width="950" height="200" viewBox="0 0 950 200" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" x="12" y="864">
@@ -135,25 +135,25 @@
     <text x="20" y="66" font-size="14" font-weight="600" fill="#1F2328">Serialize</text>
     <text x="20" y="95.7" font-size="13" font-weight="700" fill="#1F2328">LuminPack</text>
     <rect x="148" y="78" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="148" y="78" width="210.1" height="26" rx="5" fill="#8B5CF6" />
-    <path d="M356.0 94v6 m0 -3H364.0 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="95.7" font-size="12" font-weight="700" fill="#1F2328">67.99 μs</text>
+    <rect x="148" y="78" width="212.5" height="26" rx="5" fill="#8B5CF6" />
+    <path d="M358.7 94v6 m0 -3H364.0 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="95.7" font-size="12" font-weight="700" fill="#1F2328">50.37 μs</text>
     <text x="20" y="133.7" font-size="13" font-weight="400" fill="#1F2328">serde_json</text>
     <rect x="148" y="116" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="148" y="116" width="132.9" height="26" rx="5" fill="#10B981" />
-    <path d="M280.0 132v6 m0 -3H281.9 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="133.7" font-size="12" font-weight="400" fill="#1F2328">42.99 μs  (1.58x)</text>
+    <rect x="148" y="116" width="143.9" height="26" rx="5" fill="#3B82F6" />
+    <path d="M291.1 132v6 m0 -3H292.4 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="133.7" font-size="12" font-weight="400" fill="#1F2328">34.11 μs  (1.47x)</text>
     <text x="490" y="66" font-size="14" font-weight="600" fill="#1F2328">Deserialize</text>
     <text x="490" y="95.7" font-size="13" font-weight="700" fill="#1F2328">LuminPack</text>
     <rect x="618" y="78" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="618" y="78" width="204.2" height="26" rx="5" fill="#8B5CF6" />
-    <path d="M820.1 94v6 m0 -3H825.9 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="95.7" font-size="12" font-weight="700" fill="#1F2328">127.12 μs</text>
+    <rect x="618" y="78" width="200.9" height="26" rx="5" fill="#8B5CF6" />
+    <path d="M817.8 94v6 m0 -3H824.3 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="95.7" font-size="12" font-weight="700" fill="#1F2328">94.80 μs</text>
     <text x="490" y="133.7" font-size="13" font-weight="400" fill="#1F2328">serde_json</text>
     <rect x="618" y="116" width="216" height="26" rx="5" fill="#EAEEF2" />
-    <rect x="618" y="116" width="212.8" height="26" rx="5" fill="#10B981" />
-    <path d="M826.3 132v6 m0 -3H834.0 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="133.7" font-size="12" font-weight="400" fill="#1F2328">132.49 μs  (0.96x)</text>
+    <rect x="618" y="116" width="211.2" height="26" rx="5" fill="#3B82F6" />
+    <path d="M828.1 132v6 m0 -3H834.0 m0 -3v6" fill="none" stroke="#1F2328" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="133.7" font-size="12" font-weight="400" fill="#1F2328">99.66 μs  (0.95x)</text>
     <text x="20" y="184" font-size="11" fill="#59636E">Whiskers show min–max. Ratios are LuminPack time ÷ library time in paired samples.</text>
   </svg>
 </svg>

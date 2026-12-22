@@ -277,21 +277,21 @@ The program prints `True`. Following both exits returns to the same room instanc
   <img alt="Game save benchmark" src="docs/assets/benchmarks/SerializeBenchmark-light.svg" width="100%">
 </picture>
 
-The four .NET bar charts show **reference time ÷ LuminPack time**. [CI run #101](https://github.com/TheLight-233/LuminPack/actions/runs/50052752864) · `cb92c3e` · Linux x64 · Intel Xeon Platinum 8573C
+Each panel has its own scale. Multipliers show **library time ÷ first-row time**. The Protobuf panels compare LuminPack Protobuf with protobuf-net using identical wire bytes and reusable output buffers. [CI run #118](https://github.com/TheLight-233/LuminPack/actions/runs/50967669925) · `598f3943` · Linux x64 · AMD EPYC 9V45
 
 <details>
 <summary><b>🔬 Environment and reproduction</b></summary>
 
 | Test machine | |
 | --- | --- |
-| Runner | GitHub Actions `ubuntu-latest`, `Benchmark (linux-x64)` job of the [CI workflow](.github/workflows/ci.yml) |
-| CPU | Intel Xeon Platinum 8573C · 2 cores / 4 threads |
+| Runner | GitHub Actions `ubuntu-latest`, `Benchmark (linux-x64, main)` job of the [CI workflow](.github/workflows/ci.yml) |
+| CPU | AMD EPYC 9V45 · 2 cores / 4 threads |
 | OS | Ubuntu 26.04.1 LTS |
-| Benchmark runtime | .NET 11.0.0 with Satori GC (Server GC) · X64 RyuJIT x86-64-v4 (AVX-512) |
+| Benchmark runtime | .NET 11.0.0-ci with Satori GC (Server GC) · X64 RyuJIT x86-64-v4 (AVX-512) |
 | BenchmarkDotNet host | .NET 10.0.16 |
-| Tooling | BenchmarkDotNet 0.15.6 · .NET SDK 11.0.101 |
-| Settings | `TieredPGO-Satori` job (tiered compilation and dynamic PGO) · 3 processes × 15 iterations, 8–30 warmups, outliers kept |
-| Libraries | Nino 4.0.0-rc.10 · MemoryPack 1.21.4 · MessagePack 3.1.12 · System.Text.Json (in-box) · Newtonsoft.Json 13.0.4 · RE:Dox (CAPCOM.REDox 1.0.0) |
+| Tooling | BenchmarkDotNet 0.15.8 · .NET SDK 11.0.101 |
+| Settings | `TieredPGO-Satori` · 3 processes, 8–30 warmups and 15 measurements per process, 250 ms target per iteration, outliers kept |
+| Libraries | Nino 4.0.0-rc.10 · MemoryPack 1.22.0 · MessagePack 4.1.1 · protobuf-net 3.4.68 · System.Text.Json (in-box) · Newtonsoft.Json 13.0.4 · RE:Dox (CAPCOM.REDox 1.0.14) |
 
 [Run locally](CONTRIBUTING.md#benchmarks) · [Chart data](docs/assets/benchmarks/summary.json)
 
@@ -332,15 +332,15 @@ The same game save as JSON text, against .NET JSON libraries (System.Text.Json w
 <details>
 <summary><b>🖥️ Ratios across three hosts</b></summary>
 
-Each cell averages **LuminPack time ÷ reference time** on one host using `TieredPGO-Satori`. We compare reads and writes for three binary models (six operations) and one JSON game save (two operations). Below 1 means LuminPack took less time.
+Each cell is the arithmetic mean of **LuminPack time ÷ reference time** on one host with `TieredPGO-Satori`. Lower is better. The protobuf-net column uses LuminPack Protobuf. The other binary columns use native LuminPack. Binary comparisons cover reads and writes for three models (six operations). JSON comparisons cover one game save (two operations).
 
-| Host | Nino | MemoryPack | MessagePack | System.Text.Json | Newtonsoft.Json | RE:Dox |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Linux x64 · Intel Xeon Platinum 8573C | 0.73 | 0.41 | 0.11 | 0.50 | 0.20 | 0.32 |
-| Linux Arm64 · Neoverse-N2 | 0.68 | 0.32 | 0.09 | 0.55 | 0.21 | 0.32 |
-| macOS x64 · Intel Core i7-8700B | 0.73 | 0.40 | 0.09 | 0.59 | 0.22 | 0.31 |
+| Host | Nino | MemoryPack | MessagePack | protobuf-net | System.Text.Json | Newtonsoft.Json | RE:Dox |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Linux x64 · AMD EPYC 9V45 | 0.76 | 0.38 | 0.19 | 0.20 | 0.43 | 0.17 | 0.28 |
+| Linux Arm64 · Neoverse-N2 | 0.69 | 0.33 | 0.18 | 0.16 | 0.45 | 0.17 | 0.29 |
+| macOS x64 · Intel Core i7-8700B | 0.76 | 0.41 | 0.17 | 0.16 | 0.37 | 0.15 | 0.28 |
 
-Process means varied by more than 10% in 11 of 32 benchmarks on macOS, one on Linux Arm64 and none on Linux x64. Treat small differences on macOS with caution.
+Process means varied by more than 10% in 21 of 44 benchmarks on macOS, two on Linux x64 and none on Linux Arm64. Treat small differences on macOS with caution.
 
 </details>
 
@@ -354,7 +354,7 @@ The matrix compares LuminPack with MemoryPack, Nino and System.Text.Json across 
   <img alt="Serialization matrix" src="docs/assets/benchmarks/matrix-light.svg" width="100%">
 </picture>
 
-The [matrix data](docs/assets/benchmarks/matrix-summary.json) comes from a separate `ubuntu-latest` runner in the same run (AMD EPYC 9V74, .NET 10.0.16, Server GC, tiered compilation off). Each of the three processes ran nine rounds, shuffling the library order each round. Pairs exclude failed round-trip checks (MemoryPack 28, Nino 92 and System.Text.Json 225 across the scenarios). System.Text.Json has no root reuse operation.
+The [matrix data](docs/assets/benchmarks/matrix-summary.json) comes from a separate `ubuntu-latest` runner in the same run (Intel Xeon Platinum 8573C, .NET 11.0.0-ci, Satori GC, tiered compilation off). Each of the three processes ran nine rounds, shuffling the library order each round. Pairs exclude failed round-trip checks (MemoryPack 28, Nino 92 and System.Text.Json 225 across the scenarios). System.Text.Json has no root reuse operation.
 
 </details>
 
@@ -374,7 +374,7 @@ Each language uses the same `SimpleClass` and `CharacterSaveData` models for def
 
 <!-- portable-benchmark-charts:start -->
 
-Measured in [CI](https://github.com/TheLight-233/LuminPack/actions/runs/50052752864) (commit `cb92c3ecc4a8`). Lower time is better.
+Measured in [CI](https://github.com/TheLight-233/LuminPack/actions/runs/50967669925) (commit `598f39437999`). Lower time is better.
 
 #### C++
 

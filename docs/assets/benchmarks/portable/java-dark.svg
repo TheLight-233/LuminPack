@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="974" height="1304" viewBox="0 0 974 1304" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" role="img" aria-labelledby="chart-title chart-description">
   <title id="chart-title">Java serialization benchmarks</title>
-  <desc id="chart-description">GitHub Actions run #50052752864 · GitHub Actions Ubuntu x64. https://github.com/TheLight-233/LuminPack/actions/runs/50052752864</desc>
+  <desc id="chart-description">GitHub Actions run #50967669925 · GitHub Actions Ubuntu x64. https://github.com/TheLight-233/LuminPack/actions/runs/50967669925</desc>
   <rect x="0.5" y="0.5" width="973" height="1303" rx="10" fill="#0D1117" stroke="#30363D" />
   <text x="24" y="32" font-size="19" font-weight="600" fill="#E6EDF3">Java serialization benchmarks</text>
-  <text x="24" y="54" font-size="12" fill="#9198A1">GitHub Actions run #50052752864 · GitHub Actions Ubuntu x64</text>
+  <text x="24" y="54" font-size="12" fill="#9198A1">GitHub Actions run #50967669925 · GitHub Actions Ubuntu x64</text>
   <svg width="950" height="314" viewBox="0 0 950 314" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" x="12" y="76">
     <rect x="0.5" y="0.5" width="949" height="313" rx="10" fill="#0D1117" stroke="#30363D" />
     <text x="20" y="34" font-size="18" font-weight="600" fill="#E6EDF3">SimpleClass · Binary</text>
@@ -11,55 +11,55 @@
     <text x="20" y="66" font-size="14" font-weight="600" fill="#E6EDF3">Serialize</text>
     <text x="20" y="95.7" font-size="13" font-weight="700" fill="#E6EDF3">LuminPack</text>
     <rect x="148" y="78" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="148" y="78" width="27.2" height="26" rx="5" fill="#8B5CF6" />
-    <path d="M175.0 94v6 m0 -3H175.4 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="95.7" font-size="12" font-weight="700" fill="#E6EDF3">3.28 μs</text>
+    <rect x="148" y="78" width="27.6" height="26" rx="5" fill="#8B5CF6" />
+    <path d="M175.3 94v6 m0 -3H175.8 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="95.7" font-size="12" font-weight="700" fill="#E6EDF3">3.01 μs</text>
     <text x="20" y="133.7" font-size="13" font-weight="400" fill="#E6EDF3">Fastjson2 JSONB</text>
     <rect x="148" y="116" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="148" y="116" width="77.9" height="26" rx="5" fill="#3B82F6" />
-    <path d="M224.9 132v6 m0 -3H229.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="133.7" font-size="12" font-weight="400" fill="#E6EDF3">9.40 μs  (0.35x)</text>
+    <rect x="148" y="116" width="80.1" height="26" rx="5" fill="#65A30D" />
+    <path d="M226.1 132v6 m0 -3H230.6 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="133.7" font-size="12" font-weight="400" fill="#E6EDF3">8.76 μs  (0.34x)</text>
     <text x="20" y="171.7" font-size="13" font-weight="400" fill="#E6EDF3">Jackson CBOR</text>
     <rect x="148" y="154" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="148" y="154" width="104.6" height="26" rx="5" fill="#EF4444" />
-    <path d="M251.8 170v6 m0 -3H256.4 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="171.7" font-size="12" font-weight="400" fill="#E6EDF3">12.62 μs  (0.26x)</text>
+    <rect x="148" y="154" width="107.1" height="26" rx="5" fill="#F59E0B" />
+    <path d="M253.3 170v6 m0 -3H258.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="171.7" font-size="12" font-weight="400" fill="#E6EDF3">11.71 μs  (0.26x)</text>
     <text x="20" y="209.7" font-size="13" font-weight="400" fill="#E6EDF3">Kryo</text>
     <rect x="148" y="192" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="148" y="192" width="183.4" height="26" rx="5" fill="#64748B" />
-    <path d="M329.3 208v6 m0 -3H334.1 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="209.7" font-size="12" font-weight="400" fill="#E6EDF3">22.13 μs  (0.15x)</text>
+    <rect x="148" y="192" width="184.0" height="26" rx="5" fill="#10B981" />
+    <path d="M330.1 208v6 m0 -3H334.7 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="209.7" font-size="12" font-weight="400" fill="#E6EDF3">20.12 μs  (0.15x)</text>
     <text x="20" y="247.7" font-size="13" font-weight="400" fill="#E6EDF3">MessagePack</text>
     <rect x="148" y="230" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="148" y="230" width="213.9" height="26" rx="5" fill="#EC4899" />
-    <path d="M360.2 246v6 m0 -3H364.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="247.7" font-size="12" font-weight="400" fill="#E6EDF3">25.82 μs  (0.13x)</text>
+    <rect x="148" y="230" width="214.5" height="26" rx="5" fill="#EF4444" />
+    <path d="M358.6 246v6 m0 -3H364.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="247.7" font-size="12" font-weight="400" fill="#E6EDF3">23.46 μs  (0.13x)</text>
     <text x="490" y="66" font-size="14" font-weight="600" fill="#E6EDF3">Deserialize</text>
     <text x="490" y="95.7" font-size="13" font-weight="700" fill="#E6EDF3">LuminPack</text>
     <rect x="618" y="78" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="618" y="78" width="22.0" height="26" rx="5" fill="#8B5CF6" />
-    <path d="M639.9 94v6 m0 -3H640.8 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="95.7" font-size="12" font-weight="700" fill="#E6EDF3">3.65 μs</text>
+    <rect x="618" y="78" width="21.7" height="26" rx="5" fill="#8B5CF6" />
+    <path d="M639.2 94v6 m0 -3H640.3 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="95.7" font-size="12" font-weight="700" fill="#E6EDF3">3.63 μs</text>
     <text x="490" y="133.7" font-size="13" font-weight="400" fill="#E6EDF3">Fastjson2 JSONB</text>
     <rect x="618" y="116" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="618" y="116" width="77.8" height="26" rx="5" fill="#3B82F6" />
-    <path d="M690.5 132v6 m0 -3H701.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="133.7" font-size="12" font-weight="400" fill="#E6EDF3">12.90 μs  (0.29x)</text>
+    <rect x="618" y="116" width="67.7" height="26" rx="5" fill="#65A30D" />
+    <path d="M683.9 132v6 m0 -3H686.4 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="133.7" font-size="12" font-weight="400" fill="#E6EDF3">11.31 μs  (0.32x)</text>
     <text x="490" y="171.7" font-size="13" font-weight="400" fill="#E6EDF3">Jackson CBOR</text>
     <rect x="618" y="154" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="618" y="154" width="167.4" height="26" rx="5" fill="#EF4444" />
-    <path d="M784.1 170v6 m0 -3H785.9 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="171.7" font-size="12" font-weight="400" fill="#E6EDF3">27.77 μs  (0.13x)</text>
+    <rect x="618" y="154" width="163.3" height="26" rx="5" fill="#F59E0B" />
+    <path d="M775.5 170v6 m0 -3H786.6 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="171.7" font-size="12" font-weight="400" fill="#E6EDF3">27.28 μs  (0.13x)</text>
     <text x="490" y="209.7" font-size="13" font-weight="400" fill="#E6EDF3">Kryo</text>
     <rect x="618" y="192" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="618" y="192" width="155.7" height="26" rx="5" fill="#64748B" />
-    <path d="M771.8 208v6 m0 -3H775.1 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="209.7" font-size="12" font-weight="400" fill="#E6EDF3">25.82 μs  (0.14x)</text>
+    <rect x="618" y="192" width="147.3" height="26" rx="5" fill="#10B981" />
+    <path d="M762.6 208v6 m0 -3H772.7 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="209.7" font-size="12" font-weight="400" fill="#E6EDF3">24.61 μs  (0.15x)</text>
     <text x="490" y="247.7" font-size="13" font-weight="400" fill="#E6EDF3">MessagePack</text>
     <rect x="618" y="230" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="618" y="230" width="213.5" height="26" rx="5" fill="#EC4899" />
-    <path d="M830.8 246v6 m0 -3H834.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="247.7" font-size="12" font-weight="400" fill="#E6EDF3">35.42 μs  (0.10x)</text>
+    <rect x="618" y="230" width="207.0" height="26" rx="5" fill="#EF4444" />
+    <path d="M822.6 246v6 m0 -3H834.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="247.7" font-size="12" font-weight="400" fill="#E6EDF3">34.58 μs  (0.10x)</text>
     <text x="20" y="298" font-size="11" fill="#9198A1">Whiskers show min–max. Ratios are LuminPack time ÷ library time in paired samples.</text>
   </svg>
   <svg width="950" height="276" viewBox="0 0 950 276" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" x="12" y="402">
@@ -69,45 +69,45 @@
     <text x="20" y="66" font-size="14" font-weight="600" fill="#E6EDF3">Serialize</text>
     <text x="20" y="95.7" font-size="13" font-weight="700" fill="#E6EDF3">LuminPack</text>
     <rect x="148" y="78" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="148" y="78" width="24.4" height="26" rx="5" fill="#8B5CF6" />
-    <path d="M172.2 94v6 m0 -3H174.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="95.7" font-size="12" font-weight="700" fill="#E6EDF3">9.43 μs</text>
+    <rect x="148" y="78" width="24.0" height="26" rx="5" fill="#8B5CF6" />
+    <path d="M171.7 94v6 m0 -3H172.7 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="95.7" font-size="12" font-weight="700" fill="#E6EDF3">9.27 μs</text>
     <text x="20" y="133.7" font-size="13" font-weight="400" fill="#E6EDF3">Fastjson2</text>
     <rect x="148" y="116" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="148" y="116" width="35.1" height="26" rx="5" fill="#EC4899" />
-    <path d="M182.7 132v6 m0 -3H183.5 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="133.7" font-size="12" font-weight="400" fill="#E6EDF3">13.58 μs  (0.70x)</text>
+    <rect x="148" y="116" width="33.9" height="26" rx="5" fill="#0891B2" />
+    <path d="M181.0 132v6 m0 -3H183.1 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="133.7" font-size="12" font-weight="400" fill="#E6EDF3">13.10 μs  (0.72x)</text>
     <text x="20" y="171.7" font-size="13" font-weight="400" fill="#E6EDF3">Gson</text>
     <rect x="148" y="154" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="148" y="154" width="208.5" height="26" rx="5" fill="#F59E0B" />
-    <path d="M345.3 170v6 m0 -3H364.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="171.7" font-size="12" font-weight="400" fill="#E6EDF3">80.67 μs  (0.12x)</text>
+    <rect x="148" y="154" width="212.2" height="26" rx="5" fill="#EC4899" />
+    <path d="M357.6 170v6 m0 -3H364.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="171.7" font-size="12" font-weight="400" fill="#E6EDF3">81.98 μs  (0.11x)</text>
     <text x="20" y="209.7" font-size="13" font-weight="400" fill="#E6EDF3">Jackson</text>
     <rect x="148" y="192" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="148" y="192" width="39.5" height="26" rx="5" fill="#10B981" />
-    <path d="M187.1 208v6 m0 -3H189.2 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="209.7" font-size="12" font-weight="400" fill="#E6EDF3">15.30 μs  (0.62x)</text>
+    <rect x="148" y="192" width="36.9" height="26" rx="5" fill="#3B82F6" />
+    <path d="M184.0 208v6 m0 -3H185.4 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="209.7" font-size="12" font-weight="400" fill="#E6EDF3">14.28 μs  (0.65x)</text>
     <text x="490" y="66" font-size="14" font-weight="600" fill="#E6EDF3">Deserialize</text>
     <text x="490" y="95.7" font-size="13" font-weight="700" fill="#E6EDF3">LuminPack</text>
     <rect x="618" y="78" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="618" y="78" width="104.7" height="26" rx="5" fill="#8B5CF6" />
-    <path d="M721.9 94v6 m0 -3H723.8 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="95.7" font-size="12" font-weight="700" fill="#E6EDF3">24.30 μs</text>
+    <rect x="618" y="78" width="98.3" height="26" rx="5" fill="#8B5CF6" />
+    <path d="M713.8 94v6 m0 -3H718.4 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="95.7" font-size="12" font-weight="700" fill="#E6EDF3">23.95 μs</text>
     <text x="490" y="133.7" font-size="13" font-weight="400" fill="#E6EDF3">Fastjson2</text>
     <rect x="618" y="116" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="618" y="116" width="95.1" height="26" rx="5" fill="#EC4899" />
-    <path d="M712.7 132v6 m0 -3H714.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="133.7" font-size="12" font-weight="400" fill="#E6EDF3">22.07 μs  (1.10x)</text>
+    <rect x="618" y="116" width="89.4" height="26" rx="5" fill="#0891B2" />
+    <path d="M704.4 132v6 m0 -3H709.2 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="133.7" font-size="12" font-weight="400" fill="#E6EDF3">21.80 μs  (1.10x)</text>
     <text x="490" y="171.7" font-size="13" font-weight="400" fill="#E6EDF3">Gson</text>
     <rect x="618" y="154" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="618" y="154" width="210.3" height="26" rx="5" fill="#F59E0B" />
-    <path d="M827.1 170v6 m0 -3H834.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="171.7" font-size="12" font-weight="400" fill="#E6EDF3">48.79 μs  (0.50x)</text>
+    <rect x="618" y="154" width="211.4" height="26" rx="5" fill="#EC4899" />
+    <path d="M823.0 170v6 m0 -3H834.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="171.7" font-size="12" font-weight="400" fill="#E6EDF3">51.54 μs  (0.46x)</text>
     <text x="490" y="209.7" font-size="13" font-weight="400" fill="#E6EDF3">Jackson</text>
     <rect x="618" y="192" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="618" y="192" width="135.3" height="26" rx="5" fill="#10B981" />
-    <path d="M752.4 208v6 m0 -3H755.6 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="209.7" font-size="12" font-weight="400" fill="#E6EDF3">31.40 μs  (0.77x)</text>
+    <rect x="618" y="192" width="127.5" height="26" rx="5" fill="#3B82F6" />
+    <path d="M743.2 208v6 m0 -3H747.6 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="209.7" font-size="12" font-weight="400" fill="#E6EDF3">31.07 μs  (0.78x)</text>
     <text x="20" y="260" font-size="11" fill="#9198A1">Whiskers show min–max. Ratios are LuminPack time ÷ library time in paired samples.</text>
   </svg>
   <svg width="950" height="314" viewBox="0 0 950 314" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" x="12" y="690">
@@ -117,55 +117,55 @@
     <text x="20" y="66" font-size="14" font-weight="600" fill="#E6EDF3">Serialize</text>
     <text x="20" y="95.7" font-size="13" font-weight="700" fill="#E6EDF3">LuminPack</text>
     <rect x="148" y="78" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="148" y="78" width="71.5" height="26" rx="5" fill="#8B5CF6" />
-    <path d="M219.0 94v6 m0 -3H220.5 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="95.7" font-size="12" font-weight="700" fill="#E6EDF3">41.96 μs</text>
+    <rect x="148" y="78" width="69.7" height="26" rx="5" fill="#8B5CF6" />
+    <path d="M216.7 94v6 m0 -3H219.2 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="95.7" font-size="12" font-weight="700" fill="#E6EDF3">41.50 μs</text>
     <text x="20" y="133.7" font-size="13" font-weight="400" fill="#E6EDF3">Fastjson2 JSONB</text>
     <rect x="148" y="116" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="148" y="116" width="79.8" height="26" rx="5" fill="#3B82F6" />
-    <path d="M226.0 132v6 m0 -3H229.2 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="133.7" font-size="12" font-weight="400" fill="#E6EDF3">46.85 μs  (0.90x)</text>
+    <rect x="148" y="116" width="74.6" height="26" rx="5" fill="#65A30D" />
+    <path d="M221.0 132v6 m0 -3H224.7 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="133.7" font-size="12" font-weight="400" fill="#E6EDF3">44.39 μs  (0.93x)</text>
     <text x="20" y="171.7" font-size="13" font-weight="400" fill="#E6EDF3">Jackson CBOR</text>
     <rect x="148" y="154" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="148" y="154" width="162.4" height="26" rx="5" fill="#EF4444" />
-    <path d="M307.9 170v6 m0 -3H317.1 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="171.7" font-size="12" font-weight="400" fill="#E6EDF3">95.36 μs  (0.44x)</text>
+    <rect x="148" y="154" width="163.0" height="26" rx="5" fill="#F59E0B" />
+    <path d="M307.6 170v6 m0 -3H314.6 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="171.7" font-size="12" font-weight="400" fill="#E6EDF3">97.01 μs  (0.43x)</text>
     <text x="20" y="209.7" font-size="13" font-weight="400" fill="#E6EDF3">Kryo</text>
     <rect x="148" y="192" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="148" y="192" width="184.7" height="26" rx="5" fill="#64748B" />
-    <path d="M331.2 208v6 m0 -3H336.1 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="209.7" font-size="12" font-weight="400" fill="#E6EDF3">108.41 μs  (0.39x)</text>
+    <rect x="148" y="192" width="176.0" height="26" rx="5" fill="#10B981" />
+    <path d="M321.1 208v6 m0 -3H327.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="209.7" font-size="12" font-weight="400" fill="#E6EDF3">104.76 μs  (0.39x)</text>
     <text x="20" y="247.7" font-size="13" font-weight="400" fill="#E6EDF3">MessagePack</text>
     <rect x="148" y="230" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="148" y="230" width="213.0" height="26" rx="5" fill="#EC4899" />
-    <path d="M357.4 246v6 m0 -3H364.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="247.7" font-size="12" font-weight="400" fill="#E6EDF3">125.06 μs  (0.34x)</text>
+    <rect x="148" y="230" width="206.7" height="26" rx="5" fill="#EF4444" />
+    <path d="M348.7 246v6 m0 -3H364.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="247.7" font-size="12" font-weight="400" fill="#E6EDF3">123.05 μs  (0.34x)</text>
     <text x="490" y="66" font-size="14" font-weight="600" fill="#E6EDF3">Deserialize</text>
     <text x="490" y="95.7" font-size="13" font-weight="700" fill="#E6EDF3">LuminPack</text>
     <rect x="618" y="78" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="618" y="78" width="56.2" height="26" rx="5" fill="#8B5CF6" />
-    <path d="M673.7 94v6 m0 -3H675.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="95.7" font-size="12" font-weight="700" fill="#E6EDF3">43.01 μs</text>
+    <rect x="618" y="78" width="58.9" height="26" rx="5" fill="#8B5CF6" />
+    <path d="M675.7 94v6 m0 -3H681.1 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="95.7" font-size="12" font-weight="700" fill="#E6EDF3">43.74 μs</text>
     <text x="490" y="133.7" font-size="13" font-weight="400" fill="#E6EDF3">Fastjson2 JSONB</text>
     <rect x="618" y="116" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="618" y="116" width="89.7" height="26" rx="5" fill="#3B82F6" />
-    <path d="M707.4 132v6 m0 -3H712.9 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="133.7" font-size="12" font-weight="400" fill="#E6EDF3">68.64 μs  (0.63x)</text>
+    <rect x="618" y="116" width="87.8" height="26" rx="5" fill="#65A30D" />
+    <path d="M704.8 132v6 m0 -3H706.3 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="133.7" font-size="12" font-weight="400" fill="#E6EDF3">65.22 μs  (0.67x)</text>
     <text x="490" y="171.7" font-size="13" font-weight="400" fill="#E6EDF3">Jackson CBOR</text>
     <rect x="618" y="154" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="618" y="154" width="166.9" height="26" rx="5" fill="#EF4444" />
-    <path d="M781.6 170v6 m0 -3H788.7 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="171.7" font-size="12" font-weight="400" fill="#E6EDF3">127.74 μs  (0.34x)</text>
+    <rect x="618" y="154" width="165.9" height="26" rx="5" fill="#F59E0B" />
+    <path d="M779.0 170v6 m0 -3H787.3 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="171.7" font-size="12" font-weight="400" fill="#E6EDF3">123.22 μs  (0.36x)</text>
     <text x="490" y="209.7" font-size="13" font-weight="400" fill="#E6EDF3">Kryo</text>
     <rect x="618" y="192" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="618" y="192" width="149.0" height="26" rx="5" fill="#64748B" />
-    <path d="M766.1 208v6 m0 -3H767.8 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="209.7" font-size="12" font-weight="400" fill="#E6EDF3">114.02 μs  (0.38x)</text>
+    <rect x="618" y="192" width="151.3" height="26" rx="5" fill="#10B981" />
+    <path d="M767.9 208v6 m0 -3H772.8 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="209.7" font-size="12" font-weight="400" fill="#E6EDF3">112.33 μs  (0.39x)</text>
     <text x="490" y="247.7" font-size="13" font-weight="400" fill="#E6EDF3">MessagePack</text>
     <rect x="618" y="230" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="618" y="230" width="203.7" height="26" rx="5" fill="#EC4899" />
-    <path d="M820.8 246v6 m0 -3H834.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="247.7" font-size="12" font-weight="400" fill="#E6EDF3">155.89 μs  (0.27x)</text>
+    <rect x="618" y="230" width="214.1" height="26" rx="5" fill="#EF4444" />
+    <path d="M826.9 246v6 m0 -3H834.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="247.7" font-size="12" font-weight="400" fill="#E6EDF3">159.02 μs  (0.27x)</text>
     <text x="20" y="298" font-size="11" fill="#9198A1">Whiskers show min–max. Ratios are LuminPack time ÷ library time in paired samples.</text>
   </svg>
   <svg width="950" height="276" viewBox="0 0 950 276" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" x="12" y="1016">
@@ -175,45 +175,45 @@
     <text x="20" y="66" font-size="14" font-weight="600" fill="#E6EDF3">Serialize</text>
     <text x="20" y="95.7" font-size="13" font-weight="700" fill="#E6EDF3">LuminPack</text>
     <rect x="148" y="78" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="148" y="78" width="39.9" height="26" rx="5" fill="#8B5CF6" />
-    <path d="M187.6 94v6 m0 -3H188.2 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="95.7" font-size="12" font-weight="700" fill="#E6EDF3">58.05 μs</text>
+    <rect x="148" y="78" width="41.7" height="26" rx="5" fill="#8B5CF6" />
+    <path d="M189.2 94v6 m0 -3H190.6 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="95.7" font-size="12" font-weight="700" fill="#E6EDF3">62.12 μs</text>
     <text x="20" y="133.7" font-size="13" font-weight="400" fill="#E6EDF3">Fastjson2</text>
     <rect x="148" y="116" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="148" y="116" width="44.9" height="26" rx="5" fill="#EC4899" />
-    <path d="M192.7 132v6 m0 -3H193.3 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="133.7" font-size="12" font-weight="400" fill="#E6EDF3">65.39 μs  (0.89x)</text>
+    <rect x="148" y="116" width="44.0" height="26" rx="5" fill="#0891B2" />
+    <path d="M190.4 132v6 m0 -3H194.1 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="133.7" font-size="12" font-weight="400" fill="#E6EDF3">65.53 μs  (0.95x)</text>
     <text x="20" y="171.7" font-size="13" font-weight="400" fill="#E6EDF3">Gson</text>
     <rect x="148" y="154" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="148" y="154" width="202.4" height="26" rx="5" fill="#F59E0B" />
-    <path d="M343.2 170v6 m0 -3H364.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="171.7" font-size="12" font-weight="400" fill="#E6EDF3">294.72 μs  (0.20x)</text>
+    <rect x="148" y="154" width="203.9" height="26" rx="5" fill="#EC4899" />
+    <path d="M341.2 170v6 m0 -3H364.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="171.7" font-size="12" font-weight="400" fill="#E6EDF3">303.47 μs  (0.21x)</text>
     <text x="20" y="209.7" font-size="13" font-weight="400" fill="#E6EDF3">Jackson</text>
     <rect x="148" y="192" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="148" y="192" width="82.3" height="26" rx="5" fill="#10B981" />
-    <path d="M229.7 208v6 m0 -3H231.8 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="372" y="209.7" font-size="12" font-weight="400" fill="#E6EDF3">119.85 μs  (0.49x)</text>
+    <rect x="148" y="192" width="81.0" height="26" rx="5" fill="#3B82F6" />
+    <path d="M227.5 208v6 m0 -3H230.6 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="372" y="209.7" font-size="12" font-weight="400" fill="#E6EDF3">120.59 μs  (0.52x)</text>
     <text x="490" y="66" font-size="14" font-weight="600" fill="#E6EDF3">Deserialize</text>
     <text x="490" y="95.7" font-size="13" font-weight="700" fill="#E6EDF3">LuminPack</text>
     <rect x="618" y="78" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="618" y="78" width="96.4" height="26" rx="5" fill="#8B5CF6" />
-    <path d="M714.0 94v6 m0 -3H715.4 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="95.7" font-size="12" font-weight="700" fill="#E6EDF3">107.20 μs</text>
+    <rect x="618" y="78" width="95.4" height="26" rx="5" fill="#8B5CF6" />
+    <path d="M709.6 94v6 m0 -3H716.9 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="95.7" font-size="12" font-weight="700" fill="#E6EDF3">111.21 μs</text>
     <text x="490" y="133.7" font-size="13" font-weight="400" fill="#E6EDF3">Fastjson2</text>
     <rect x="618" y="116" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="618" y="116" width="97.7" height="26" rx="5" fill="#EC4899" />
-    <path d="M715.0 132v6 m0 -3H717.5 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="133.7" font-size="12" font-weight="400" fill="#E6EDF3">108.65 μs  (0.99x)</text>
+    <rect x="618" y="116" width="96.9" height="26" rx="5" fill="#0891B2" />
+    <path d="M712.5 132v6 m0 -3H717.8 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="133.7" font-size="12" font-weight="400" fill="#E6EDF3">112.88 μs  (0.99x)</text>
     <text x="490" y="171.7" font-size="13" font-weight="400" fill="#E6EDF3">Gson</text>
     <rect x="618" y="154" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="618" y="154" width="214.9" height="26" rx="5" fill="#F59E0B" />
-    <path d="M830.3 170v6 m0 -3H834.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="171.7" font-size="12" font-weight="400" fill="#E6EDF3">239.03 μs  (0.45x)</text>
+    <rect x="618" y="154" width="209.4" height="26" rx="5" fill="#EC4899" />
+    <path d="M822.2 170v6 m0 -3H834.0 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="171.7" font-size="12" font-weight="400" fill="#E6EDF3">244.06 μs  (0.46x)</text>
     <text x="490" y="209.7" font-size="13" font-weight="400" fill="#E6EDF3">Jackson</text>
     <rect x="618" y="192" width="216" height="26" rx="5" fill="#21262D" />
-    <rect x="618" y="192" width="139.7" height="26" rx="5" fill="#10B981" />
-    <path d="M754.5 208v6 m0 -3H761.5 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
-    <text x="842" y="209.7" font-size="12" font-weight="400" fill="#E6EDF3">155.35 μs  (0.69x)</text>
+    <rect x="618" y="192" width="136.0" height="26" rx="5" fill="#3B82F6" />
+    <path d="M749.9 208v6 m0 -3H756.5 m0 -3v6" fill="none" stroke="#E6EDF3" stroke-opacity="0.8" stroke-width="1.2" />
+    <text x="842" y="209.7" font-size="12" font-weight="400" fill="#E6EDF3">158.53 μs  (0.71x)</text>
     <text x="20" y="260" font-size="11" fill="#9198A1">Whiskers show min–max. Ratios are LuminPack time ÷ library time in paired samples.</text>
   </svg>
 </svg>

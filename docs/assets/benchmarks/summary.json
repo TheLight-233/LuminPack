@@ -1,9 +1,9 @@
 {
   "environment": {
     "BenchmarkDotNetCaption": "BenchmarkDotNet",
-    "BenchmarkDotNetVersion": "0.15.6",
+    "BenchmarkDotNetVersion": "0.15.8",
     "OsVersion": "Linux Ubuntu 26.04.1 LTS (Resolute Raccoon)",
-    "ProcessorName": "INTEL XEON PLATINUM 8573C",
+    "ProcessorName": "AMD EPYC 9V45",
     "PhysicalProcessorCount": 1,
     "PhysicalCoreCount": 2,
     "LogicalCoreCount": 4,
@@ -24,53 +24,89 @@
       "Serialize": [
         {
           "library": "LuminPack",
-          "mean": "31.9 ns",
+          "mean": "29.6 ns",
+          "baseline": "LuminPack",
           "ratio": 1.0,
           "allocated": "0 B"
         },
         {
           "library": "Nino",
-          "mean": "69.7 ns",
-          "ratio": 2.18,
+          "mean": "71.2 ns",
+          "baseline": "LuminPack",
+          "ratio": 2.41,
           "allocated": "0 B"
         },
         {
           "library": "MemoryPack",
-          "mean": "374.2 ns",
-          "ratio": 11.73,
+          "mean": "327.2 ns",
+          "baseline": "LuminPack",
+          "ratio": 11.06,
           "allocated": "0 B"
         },
         {
           "library": "MessagePack",
-          "mean": "1.74 μs",
-          "ratio": 54.51,
+          "mean": "592.3 ns",
+          "baseline": "LuminPack",
+          "ratio": 20.02,
           "allocated": "0 B"
+        },
+        {
+          "library": "LuminPack Protobuf",
+          "mean": "687.1 ns",
+          "baseline": "LuminPack Protobuf",
+          "ratio": 1.0,
+          "allocated": "0 B"
+        },
+        {
+          "library": "protobuf-net",
+          "mean": "14.34 μs",
+          "baseline": "LuminPack Protobuf",
+          "ratio": 20.87,
+          "allocated": "2.53 KB"
         }
       ],
       "Deserialize": [
         {
           "library": "LuminPack",
-          "mean": "316.1 ns",
+          "mean": "216.1 ns",
+          "baseline": "LuminPack",
           "ratio": 1.0,
           "allocated": "2.98 KB"
         },
         {
           "library": "Nino",
-          "mean": "378.3 ns",
-          "ratio": 1.2,
+          "mean": "283.5 ns",
+          "baseline": "LuminPack",
+          "ratio": 1.31,
           "allocated": "2.98 KB"
         },
         {
           "library": "MemoryPack",
-          "mean": "489.7 ns",
-          "ratio": 1.55,
+          "mean": "394.7 ns",
+          "baseline": "LuminPack",
+          "ratio": 1.83,
           "allocated": "2.98 KB"
         },
         {
           "library": "MessagePack",
-          "mean": "4.34 μs",
-          "ratio": 13.72,
+          "mean": "1.71 μs",
+          "baseline": "LuminPack",
+          "ratio": 7.91,
           "allocated": "2.98 KB"
+        },
+        {
+          "library": "LuminPack Protobuf",
+          "mean": "2.34 μs",
+          "baseline": "LuminPack Protobuf",
+          "ratio": 1.0,
+          "allocated": "2.98 KB"
+        },
+        {
+          "library": "protobuf-net",
+          "mean": "8.76 μs",
+          "baseline": "LuminPack Protobuf",
+          "ratio": 3.75,
+          "allocated": "3.35 KB"
         }
       ]
     },
@@ -78,53 +114,89 @@
       "Serialize": [
         {
           "library": "LuminPack",
-          "mean": "1.69 μs",
+          "mean": "1.41 μs",
+          "baseline": "LuminPack",
           "ratio": 1.0,
           "allocated": "0 B"
         },
         {
           "library": "Nino",
-          "mean": "2.81 μs",
-          "ratio": 1.66,
+          "mean": "1.89 μs",
+          "baseline": "LuminPack",
+          "ratio": 1.34,
           "allocated": "0 B"
         },
         {
           "library": "MemoryPack",
-          "mean": "6.75 μs",
-          "ratio": 4.0,
+          "mean": "5.55 μs",
+          "baseline": "LuminPack",
+          "ratio": 3.94,
           "allocated": "0 B"
         },
         {
           "library": "MessagePack",
-          "mean": "15.29 μs",
-          "ratio": 9.07,
+          "mean": "5.68 μs",
+          "baseline": "LuminPack",
+          "ratio": 4.04,
           "allocated": "0 B"
+        },
+        {
+          "library": "LuminPack Protobuf",
+          "mean": "4.62 μs",
+          "baseline": "LuminPack Protobuf",
+          "ratio": 1.0,
+          "allocated": "0 B"
+        },
+        {
+          "library": "protobuf-net",
+          "mean": "56.42 μs",
+          "baseline": "LuminPack Protobuf",
+          "ratio": 12.2,
+          "allocated": "27.90 KB"
         }
       ],
       "Deserialize": [
         {
           "library": "LuminPack",
-          "mean": "9.38 μs",
+          "mean": "7.50 μs",
+          "baseline": "LuminPack",
           "ratio": 1.0,
-          "allocated": "39.07 KB"
+          "allocated": "39.08 KB"
         },
         {
           "library": "Nino",
-          "mean": "10.07 μs",
-          "ratio": 1.07,
-          "allocated": "39.07 KB"
+          "mean": "8.89 μs",
+          "baseline": "LuminPack",
+          "ratio": 1.19,
+          "allocated": "39.08 KB"
         },
         {
           "library": "MemoryPack",
-          "mean": "13.45 μs",
-          "ratio": 1.43,
-          "allocated": "39.07 KB"
+          "mean": "11.35 μs",
+          "baseline": "LuminPack",
+          "ratio": 1.51,
+          "allocated": "39.08 KB"
         },
         {
           "library": "MessagePack",
-          "mean": "30.50 μs",
-          "ratio": 3.25,
-          "allocated": "39.07 KB"
+          "mean": "17.82 μs",
+          "baseline": "LuminPack",
+          "ratio": 2.38,
+          "allocated": "39.08 KB"
+        },
+        {
+          "library": "LuminPack Protobuf",
+          "mean": "20.18 μs",
+          "baseline": "LuminPack Protobuf",
+          "ratio": 1.0,
+          "allocated": "38.96 KB"
+        },
+        {
+          "library": "protobuf-net",
+          "mean": "49.83 μs",
+          "baseline": "LuminPack Protobuf",
+          "ratio": 2.47,
+          "allocated": "50.86 KB"
         }
       ]
     },
@@ -132,53 +204,89 @@
       "Serialize": [
         {
           "library": "LuminPack",
-          "mean": "2.61 μs",
+          "mean": "2.90 μs",
+          "baseline": "LuminPack",
           "ratio": 1.0,
           "allocated": "0 B"
         },
         {
           "library": "Nino",
-          "mean": "4.30 μs",
-          "ratio": 1.64,
+          "mean": "3.18 μs",
+          "baseline": "LuminPack",
+          "ratio": 1.1,
           "allocated": "0 B"
         },
         {
           "library": "MemoryPack",
-          "mean": "18.72 μs",
-          "ratio": 7.16,
+          "mean": "17.28 μs",
+          "baseline": "LuminPack",
+          "ratio": 5.96,
           "allocated": "0 B"
         },
         {
           "library": "MessagePack",
-          "mean": "85.48 μs",
-          "ratio": 32.69,
+          "mean": "24.08 μs",
+          "baseline": "LuminPack",
+          "ratio": 8.31,
           "allocated": "0 B"
+        },
+        {
+          "library": "LuminPack Protobuf",
+          "mean": "28.38 μs",
+          "baseline": "LuminPack Protobuf",
+          "ratio": 1.0,
+          "allocated": "0 B"
+        },
+        {
+          "library": "protobuf-net",
+          "mean": "598.46 μs",
+          "baseline": "LuminPack Protobuf",
+          "ratio": 21.09,
+          "allocated": "270.62 KB"
         }
       ],
       "Deserialize": [
         {
           "library": "LuminPack",
-          "mean": "16.03 μs",
+          "mean": "10.87 μs",
+          "baseline": "LuminPack",
           "ratio": 1.0,
           "allocated": "77.82 KB"
         },
         {
           "library": "Nino",
-          "mean": "17.42 μs",
-          "ratio": 1.09,
+          "mean": "12.43 μs",
+          "baseline": "LuminPack",
+          "ratio": 1.14,
           "allocated": "77.82 KB"
         },
         {
           "library": "MemoryPack",
-          "mean": "24.43 μs",
-          "ratio": 1.52,
+          "mean": "18.84 μs",
+          "baseline": "LuminPack",
+          "ratio": 1.73,
           "allocated": "77.82 KB"
         },
         {
           "library": "MessagePack",
-          "mean": "151.06 μs",
-          "ratio": 9.42,
-          "allocated": "81.89 KB"
+          "mean": "68.29 μs",
+          "baseline": "LuminPack",
+          "ratio": 6.28,
+          "allocated": "77.82 KB"
+        },
+        {
+          "library": "LuminPack Protobuf",
+          "mean": "105.73 μs",
+          "baseline": "LuminPack Protobuf",
+          "ratio": 1.0,
+          "allocated": "76.49 KB"
+        },
+        {
+          "library": "protobuf-net",
+          "mean": "321.03 μs",
+          "baseline": "LuminPack Protobuf",
+          "ratio": 3.04,
+          "allocated": "76.86 KB"
         }
       ]
     },
@@ -186,53 +294,61 @@
       "Serialize": [
         {
           "library": "LuminPack",
-          "mean": "27.53 μs",
+          "mean": "21.37 μs",
+          "baseline": "LuminPack",
           "ratio": 1.0,
           "allocated": "69.05 KB"
         },
         {
           "library": "System.Text.Json",
-          "mean": "69.54 μs",
-          "ratio": 2.53,
+          "mean": "55.86 μs",
+          "baseline": "LuminPack",
+          "ratio": 2.61,
           "allocated": "95.06 KB"
         },
         {
           "library": "Newtonsoft.Json",
-          "mean": "187.19 μs",
-          "ratio": 6.8,
+          "mean": "148.45 μs",
+          "baseline": "LuminPack",
+          "ratio": 6.95,
           "allocated": "299.77 KB"
         },
         {
           "library": "RE:Dox",
-          "mean": "60.14 μs",
-          "ratio": 2.18,
+          "mean": "53.21 μs",
+          "baseline": "LuminPack",
+          "ratio": 2.49,
           "allocated": "69.13 KB"
         }
       ],
       "Deserialize": [
         {
           "library": "LuminPack",
-          "mean": "71.90 μs",
+          "mean": "47.54 μs",
+          "baseline": "LuminPack",
           "ratio": 1.0,
-          "allocated": "50.98 KB"
+          "allocated": "47.13 KB"
         },
         {
           "library": "System.Text.Json",
-          "mean": "117.63 μs",
-          "ratio": 1.64,
-          "allocated": "64.33 KB"
+          "mean": "99.51 μs",
+          "baseline": "LuminPack",
+          "ratio": 2.09,
+          "allocated": "64.32 KB"
         },
         {
           "library": "Newtonsoft.Json",
-          "mean": "295.03 μs",
-          "ratio": 4.1,
+          "mean": "243.41 μs",
+          "baseline": "LuminPack",
+          "ratio": 5.12,
           "allocated": "142.62 KB"
         },
         {
           "library": "RE:Dox",
-          "mean": "384.81 μs",
-          "ratio": 5.35,
-          "allocated": "155.36 KB"
+          "mean": "306.98 μs",
+          "baseline": "LuminPack",
+          "ratio": 6.46,
+          "allocated": "155.35 KB"
         }
       ]
     }
