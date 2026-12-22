@@ -27,6 +27,12 @@ dotnet run --project tools/LuminPack.RepositoryChecks/LuminPack.RepositoryChecks
 # Generated-code contracts (SDK Roslyn); add --verify-<area> to run one area
 dotnet run --project tests/LuminPack.Tests.Codegen/LuminPack.Tests.Codegen.csproj -c Release
 
+# Protobuf binary contracts and the optional upstream conformance runner (protobuf v37.1)
+dotnet run --project tests/LuminPack.Tests.Codegen -c Release -- --verify-protobuf
+dotnet build tests/LuminPack.Tests.Protobuf -c Release
+conformance_test_runner --enforce_recommended tests/LuminPack.Tests.Protobuf/bin/Release/net11.0/LuminPack.Tests.Protobuf
+conformance_test_runner --enforce_recommended --performance tests/LuminPack.Tests.Protobuf/bin/Release/net11.0/LuminPack.Tests.Protobuf
+
 # Generator pipeline on Roslyn 4.3, then incremental invalidation
 dotnet run --project tests/LuminPack.Tests.Generator/LuminPack.Tests.Generator.csproj -c Release
 dotnet run --project tests/LuminPack.Tests.Generator/LuminPack.Tests.Generator.csproj -c Release -- --verify-incremental

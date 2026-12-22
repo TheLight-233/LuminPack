@@ -27,6 +27,12 @@ dotnet run --project tools/LuminPack.RepositoryChecks/LuminPack.RepositoryChecks
 # 生成代码契约（SDK Roslyn）；加 --verify-<area> 只跑某一类
 dotnet run --project tests/LuminPack.Tests.Codegen/LuminPack.Tests.Codegen.csproj -c Release
 
+# Protobuf 二进制契约和可选的上游一致性测试器（protobuf v37.1）
+dotnet run --project tests/LuminPack.Tests.Codegen -c Release -- --verify-protobuf
+dotnet build tests/LuminPack.Tests.Protobuf -c Release
+conformance_test_runner --enforce_recommended tests/LuminPack.Tests.Protobuf/bin/Release/net11.0/LuminPack.Tests.Protobuf
+conformance_test_runner --enforce_recommended --performance tests/LuminPack.Tests.Protobuf/bin/Release/net11.0/LuminPack.Tests.Protobuf
+
 # Roslyn 4.3 上的生成器流水线，以及增量失效
 dotnet run --project tests/LuminPack.Tests.Generator/LuminPack.Tests.Generator.csproj -c Release
 dotnet run --project tests/LuminPack.Tests.Generator/LuminPack.Tests.Generator.csproj -c Release -- --verify-incremental
