@@ -16,7 +16,7 @@ namespace LuminPack.Burst
 
     internal static unsafe class CoreStringSerializer
     {
-        // Core source SHA256: Utility/Text/StringSerializer.cs ACA7A5B9814C3AC3EB7A87D5BB52A1C9B32239D5FABA14DCEAF8F90DF691A9A7
+        // Core source SHA256: Utility/Text/StringSerializer.cs 34DA2839505B79DE375A98C3DFD4FDB4C584940D2C6A42C3A6B94094575D0DC6
         /// <summary>Performs the prefer custom simd step for the current operation.</summary>
         /// <param name="source">The input data to process.</param>
         /// <param name="destinationLength">The destination length used by this operation.</param>
@@ -1164,7 +1164,7 @@ namespace LuminPack.Burst
         private static readonly Vector256<byte> BmpS0x2 = Vector256.Create(BmpS0, BmpS0);
         private static readonly Vector256<byte> BmpS1x2 = Vector256.Create(BmpS1, BmpS1);
         private static readonly Vector256<byte> BmpS2x2 = Vector256.Create(BmpS2, BmpS2);
-        // Core source SHA256: Utility/Text/StringSerializer.BinaryUtf8.cs 1711E17045D5BCAED14DE3723EF9690411A4A44C3B3E9A1701932CCABC284F9A
+        // Core source SHA256: Utility/Text/StringSerializer.BinaryUtf8.cs 38995DAAB83C3E67C0399475A6E617C5994AB917AAF091088D400EE79BBEDB2B
         /// <summary>Whether the native byte layout and shuffle instructions support bounded UTF-8 runs.</summary>
         private static bool UseUtf8Runs => BitConverter.IsLittleEndian && Simd128.CanShuffleText;
 
