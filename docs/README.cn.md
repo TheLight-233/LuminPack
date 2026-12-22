@@ -2,9 +2,9 @@
 
 # ✨ LuminPack
 
-**面向 .NET 和 Unity 的二进制与 JSON 序列化**
+**面向 .NET 和 Unity 的高性能序列化**
 
-*为游戏存档与网络消息生成 C# 读写代码*
+*为原生二进制、Protobuf 和 JSON 生成 C# 读写代码*
 
 [![NuGet](https://img.shields.io/nuget/v/LuminPack.svg?style=flat-square&logo=nuget&label=NuGet)](https://www.nuget.org/packages/LuminPack)
 [![Downloads](https://img.shields.io/nuget/dt/LuminPack.svg?style=flat-square&logo=nuget&label=Downloads)](https://www.nuget.org/packages/LuminPack)
@@ -28,48 +28,48 @@
 <tr>
 <td width="50%" align="center" valign="middle">
 
-### ⚡ 编译期生成
+### ⚡ 六项二进制测试均最快
 
-为标有 `[LuminPackable]` 的 C# 模型生成两套读写代码，分别用于二进制和 JSON。<br>符合条件的非托管数据块可直接复制。<br><br>
-
-</td>
-<td width="50%" align="center" valign="middle">
-
-### ♻️ 对象复用
-
-用 `ref` 把下一帧数据读入已有对象。<br>列表保留容量，字典按键复用已有值，<br>减少频繁更新时的内存分配。<br><br>
-
-</td>
-</tr>
-<tr>
-<td width="50%" align="center" valign="middle">
-
-### 📝 存档兼容
-
-启用版本容忍后，字段可增删或重排。<br>重命名时标注字段的旧名称，<br>就能把旧存档中的值读入新字段。<br><br>
+在 [Linux x64 基准测试](#基准测试)中，LuminPack 原生格式读写简单对象、游戏存档和多态列表的平均耗时均为各库最低。<br><br>
 
 </td>
 <td width="50%" align="center" valign="middle">
 
-### 🔗 多态与引用
+### 🔌 兼容 Protobuf 线格式
 
-通过 Union 读写接口或基类的具体实现。<br>开启引用跟踪后，可以还原共享对象，<br>也能保留对象之间的循环关系。<br><br>
+按现有 `.proto` 在 C# 模型上标注字段号和编码，启用 [`GeneratorType.Protobuf`](protobuf.cn.md) 即可沿用原协议。客户端和服务端可以独立升级。<br><br>
 
 </td>
 </tr>
 <tr>
 <td width="50%" align="center" valign="middle">
 
-### 🎮 Unity 与 AOT
+### 🌳 强类型 JSON 与 DOM
 
-支持 Unity Mono、IL2CPP 和 NativeAOT。<br>Unity 扩展支持向量、四元数和曲线，<br>还可接入 Burst 加速批量读写。<br><br>
+用强类型 C# 模型读取消息头，用 [JSON DOM](json-dom.cn.md) 查询和编辑动态字段。还可以只将需要的子树反序列化为 C# 对象。<br><br>
 
 </td>
 <td width="50%" align="center" valign="middle">
 
-### 🌐 跨语言契约
+### ♻️ 零分配写入与对象复用
 
-从 C# 模型导出一份契约，<br>为 C++、Java、Go、TypeScript、Rust 和 Python<br>生成绑定，让各端共享数据定义。<br><br>
+复用缓冲区时，三组模型的原生二进制和 Protobuf 写入实测均为 **0 B/次**。读取时可通过 [`ref`](reuse.cn.md) 复用已有对象和集合。<br><br>
+
+</td>
+</tr>
+<tr>
+<td width="50%" align="center" valign="middle">
+
+### 🎮 Unity、Burst 与 NativeAOT
+
+生成的代码可在 Unity Mono、IL2CPP 和 NativeAOT 上运行。Unity 项目还可启用 [Burst](modules/LuminPack.Burst.cn.md) 加速批量复制和 UTF-8 转码。<br><br>
+
+</td>
+<td width="50%" align="center" valign="middle">
+
+### 🌐 一份 C# 模型，六种语言互通
+
+从 C# 模型[生成绑定](#跨语言)，让 C++、Java、Go、TypeScript、Rust 和 Python 共享同一套二进制和 JSON 格式。<br><br>
 
 </td>
 </tr>
@@ -86,6 +86,7 @@ dotnet add package LuminPack --version 2.0.0-rc.4
 [**NuGet · 2.0.0-rc.4**](https://www.nuget.org/packages/LuminPack/2.0.0-rc.4) 包含运行时、Next 生成器、IDE 快速修复与 IL 重写工具。用 IDE 安装时勾选“包括预发行版”。
 
 > **.NET** &nbsp; [项目文件与源码引用](getting-started.cn.md#安装) · 支持 .NET Standard 2.1 和 .NET 8–11<br>
+> **Protobuf 与 JSON DOM** &nbsp; [从源码引用 Core 和 Next](getting-started.cn.md#从源码引用)。<br>
 > **Unity** &nbsp; [安装与 IL2CPP](unity.cn.md) · [Unity 类型](modules/LuminPack.Unity.cn.md) · [Burst](modules/LuminPack.Burst.cn.md)
 
 <a id="快速开始"></a>
@@ -449,6 +450,7 @@ public partial class Room
 | | 指南 | 适用场景 |
 | :---: | --- | --- |
 | 🚀 | [**读写 API**](getting-started.cn.md) | 选择字节数组、缓冲区或流，按需使用异步读写。 |
+| 🔌 | [**Protobuf**](protobuf.cn.md) | 在 C# 模型上声明字段号、标量编码、字段存在性和 `oneof` 分支。 |
 | 🌳 | [**JSON DOM**](json-dom.cn.md) | 查询和编辑 JSON，保留动态字段，或将子树读成强类型模型。 |
 | 🎯 | [**定义类型**](defining-types.cn.md) | 选择要保存的字段和属性，指定构造函数与序列化回调。 |
 | 📝 | [**版本兼容**](versioning.cn.md) | 让新旧存档互读，处理字段增删、重命名和缺失值。 |

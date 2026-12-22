@@ -2,9 +2,9 @@
 
 # ✨ LuminPack
 
-**Binary and JSON serialization for .NET and Unity**
+**High-performance serialization for .NET and Unity**
 
-*Source-generated C# for games and networking*
+*Source-generated C# for native binary, Protobuf and JSON*
 
 [![NuGet](https://img.shields.io/nuget/v/LuminPack.svg?style=flat-square&logo=nuget&label=NuGet)](https://www.nuget.org/packages/LuminPack)
 [![Downloads](https://img.shields.io/nuget/dt/LuminPack.svg?style=flat-square&logo=nuget&label=Downloads)](https://www.nuget.org/packages/LuminPack)
@@ -28,48 +28,48 @@
 <tr>
 <td width="50%" align="center" valign="middle">
 
-### ⚡ Source generation
+### ⚡ Fastest in six binary benchmarks
 
-Mark a model with `[LuminPackable]` to generate binary and JSON readers and writers. The binary writer can copy eligible unmanaged blocks directly.<br><br>
-
-</td>
-<td width="50%" align="center" valign="middle">
-
-### ♻️ Object reuse
-
-Pass an existing object by `ref` to read the next frame into it. Lists can keep their capacity and dictionaries can reuse values by key.<br><br>
-
-</td>
-</tr>
-<tr>
-<td width="50%" align="center" valign="middle">
-
-### 📝 Version tolerance
-
-Add, remove or reorder fields in a versioned save. When you rename a field, declare its old name to keep reading values from earlier saves.<br><br>
+Native LuminPack had the lowest mean read and write times for simple objects, game saves and polymorphic collections in our [Linux x64 benchmarks](#benchmarks).<br><br>
 
 </td>
 <td width="50%" align="center" valign="middle">
 
-### 🔗 Object graphs
+### 🔌 Protobuf wire compatibility
 
-Use Unions to preserve concrete types behind interfaces and base classes. Reference tracking restores shared instances and cycles.<br><br>
+Match field numbers and encodings to your `.proto` in C# and select [`GeneratorType.Protobuf`](docs/protobuf.md). Keep the wire format and upgrade the client and server independently.<br><br>
 
 </td>
 </tr>
 <tr>
 <td width="50%" align="center" valign="middle">
 
-### 🎮 Unity & AOT
+### 🌳 Strongly typed JSON and DOM
 
-Target Unity Mono, IL2CPP and NativeAOT. The Unity adapter handles vectors, quaternions and curves, with optional Burst acceleration.<br><br>
+Read a message header into a C# type and keep its dynamic payload as a [JSON DOM](docs/json-dom.md). Query or edit individual fields, or deserialize just one subtree.<br><br>
 
 </td>
 <td width="50%" align="center" valign="middle">
 
-### 🌐 Shared contracts
+### ♻️ Zero-allocation writes and object reuse
 
-Export a C# contract to generate bindings for C++, Java, Go, TypeScript, Rust and Python. Clients and servers can share the same data definitions.<br><br>
+With a reusable buffer, native and Protobuf writes allocated **0 B per operation** on all three models. Pass an existing object by [`ref`](docs/reuse.md) to reuse it and its collections on reads.<br><br>
+
+</td>
+</tr>
+<tr>
+<td width="50%" align="center" valign="middle">
+
+### 🎮 Unity, Burst and NativeAOT
+
+Generated code runs on Unity Mono, IL2CPP and NativeAOT. In Unity, enable [Burst](src/unity/LuminPack.Burst/README.md) to accelerate bulk copies and UTF-8 conversion.<br><br>
+
+</td>
+<td width="50%" align="center" valign="middle">
+
+### 🌐 One C# model, six more languages
+
+[Generate bindings](#languages) for C++, Java, Go, TypeScript, Rust and Python from one C# contract. Clients and servers share the same binary and JSON formats.<br><br>
 
 </td>
 </tr>
@@ -86,6 +86,7 @@ dotnet add package LuminPack --version 2.0.0-rc.4
 [**NuGet · 2.0.0-rc.4**](https://www.nuget.org/packages/LuminPack/2.0.0-rc.4) bundles the runtime, Next generator, IDE fixes and IL rewriter. Enable **Include prerelease** in your IDE.
 
 > **.NET** &nbsp; [Project references](docs/getting-started.md#installation) · .NET Standard 2.1 and .NET 8–11<br>
+> **Protobuf and JSON DOM** &nbsp; [Reference Core and Next from source](docs/getting-started.md#from-source).<br>
 > **Unity** &nbsp; [Setup and IL2CPP](docs/unity.md) · [Unity types](src/unity/LuminPack.Unity/README.md) · [Burst](src/unity/LuminPack.Burst/README.md)
 
 <a id="quick-start"></a>
@@ -449,6 +450,7 @@ Define your model in C#, [export its contract](docs/portable-runtime.md) and gen
 | | Guide | What you can do |
 | :---: | --- | --- |
 | 🚀 | [**Reading and writing**](docs/getting-started.md) | Choose byte arrays, buffers or streams and use asynchronous I/O. |
+| 🔌 | [**Protobuf**](docs/protobuf.md) | Map field numbers, scalar encodings, presence and `oneof` cases to C# models. |
 | 🌳 | [**JSON DOM**](docs/json-dom.md) | Query and edit JSON, keep dynamic fields or read a subtree as a typed model. |
 | 🎯 | [**Defining types**](docs/defining-types.md) | Choose fields and properties, select a constructor and add callbacks. |
 | 📝 | [**Version tolerance**](docs/versioning.md) | Read older saves after adding, removing or renaming fields. |
