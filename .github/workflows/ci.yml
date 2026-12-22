@@ -62,6 +62,9 @@ jobs:
       - name: Run repository checks
         run: dotnet run --project tools/LuminPack.RepositoryChecks/LuminPack.RepositoryChecks.csproj -c Release -- .
 
+      - name: Verify Burst SIMD inventory and generated sources
+        run: dotnet run --project src/unity/LuminPack.Burst/CodeGen~/LuminPack.Burst.CodeGen.csproj -c Release -- . --verify
+
       - name: Check benchmark process analysis
         run: python3 -m unittest discover -s .github/scripts -p 'test_analyze_benchmarks.py'
 
