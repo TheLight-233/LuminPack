@@ -83,34 +83,38 @@ internal static class Program
         string name = Name(type);
         Protocol.AppendLine($"message {name} {{");
         Models.AppendLine("[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]");
-        Models.AppendLine($"public {(type.IsValueType ? "struct" : "sealed class")} {name} {{");
-        var factory = new StringBuilder($"public static {name} From({Native(type)} value) => ");
-        if (!type.IsValueType)
-            factory.Append("value is null ? null : ");
-        factory.AppendLine("new() {");
         int number = 0;
         if (type.IsAbstract)
         {
             Protocol.AppendLine("oneof variant {");
+            Models.AppendLine($"public interface {name} {{");
+            Models.AppendLine($"public static {name} From({Native(type)} value) => value switch {{");
             foreach (var derived in Contracts.Where(t => !t.IsAbstract && type.IsAssignableFrom(t)))
             {
                 string child = Name(derived);
                 Protocol.AppendLine($"{child} as_{child} = {++number};");
-                Models.AppendLine($"[LuminPackOrder({number})] public {child} As{child};");
-                factory.AppendLine($"As{child} = {child}.From(value as {Native(derived)}),");
+                Models.AppendLine($"{Native(derived)} item => {child}.From(item),");
             }
+            Models.AppendLine("null => null, _ => throw new InvalidOperationException() }; }");
             Protocol.AppendLine("}");
+            Protocol.AppendLine("}");
+            return;
         }
-        else
+
+        var roots = Contracts.Where(t => t.IsAbstract && t.IsAssignableFrom(type)).Select(Name).ToArray();
+        string implements = roots.Length == 0 ? "" : " : " + string.Join(", ", roots);
+        Models.AppendLine($"public {(type.IsValueType ? "struct" : "sealed class")} {name}{implements} {{");
+        var factory = new StringBuilder($"public static {name} From({Native(type)} value) => ");
+        if (!type.IsValueType)
+            factory.Append("value is null ? null : ");
+        factory.AppendLine("new() {");
+        foreach (var field in type.GetFields(BindingFlags.Instance | BindingFlags.Public).OrderBy(f => f.MetadataToken))
         {
-            foreach (var field in type.GetFields(BindingFlags.Instance | BindingFlags.Public).OrderBy(f => f.MetadataToken))
-            {
-                number = field.GetCustomAttribute<LuminPackOrderAttribute>() is { } tag ? (int)tag.Order + 1 : number + 1;
-                var (proto, clr, value, option) = Describe(type, field.FieldType, "value." + field.Name);
-                Protocol.AppendLine($"{proto} {field.Name} = {number};");
-                Models.AppendLine($"[LuminPackOrder({number}{option})] public {clr} {field.Name};");
-                factory.AppendLine($"{field.Name} = {value},");
-            }
+            number = field.GetCustomAttribute<LuminPackOrderAttribute>() is { } tag ? (int)tag.Order + 1 : number + 1;
+            var (proto, clr, value, option) = Describe(type, field.FieldType, "value." + field.Name);
+            Protocol.AppendLine($"{proto} {field.Name} = {number};");
+            Models.AppendLine($"[LuminPackOrder({number}{option})] public {clr} {field.Name};");
+            factory.AppendLine($"{field.Name} = {value},");
         }
         Models.Append(factory).AppendLine("};\n}");
         Protocol.AppendLine("}");

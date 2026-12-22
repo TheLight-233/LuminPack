@@ -178,6 +178,11 @@ internal sealed class Workloads : IDisposable
         if (target.IsInstanceOfType(source)) return source;
         if (source is byte[] bytes) return ByteString.CopyFrom(bytes);
         object message = Activator.CreateInstance(target)!;
+        if (target.GetProperty("As" + source.GetType().Name) is { } branch)
+        {
+            branch.SetValue(message, Project(source, branch.PropertyType));
+            return message;
+        }
         foreach (var field in source.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance))
         {
             if (field.GetValue(source) is not { } item) continue;
