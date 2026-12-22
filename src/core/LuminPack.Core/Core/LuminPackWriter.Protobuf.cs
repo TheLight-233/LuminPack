@@ -45,9 +45,8 @@ public ref partial struct LuminPackWriter
         if (value < 128)
         {
             EnsureAdditionalCapacity(2);
-            Current = tag;
-            Unsafe.Add(ref Current, 1) = (byte)value;
-            AdvanceProven(2);
+            ushort pair = BitConverter.IsLittleEndian ? (ushort)(tag | (uint)value << 8) : (ushort)((uint)tag << 8 | (uint)value);
+            CommitRecords(ref WriteReserved(ref Current, pair));
             return;
         }
         if (value < 16384)
