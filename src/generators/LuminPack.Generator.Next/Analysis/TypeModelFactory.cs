@@ -497,7 +497,7 @@ internal static partial class TypeModelFactory
                     return new UnionModel(identity, accessibility, policy, constraints, cases,
                         isInterface: symbol.TypeKind == TypeKind.Interface, wideTags: wide, unionSuffix: suffix,
                         tier: tier,
-                        cursor: fixedCases.Count != 0, readGeneric: readGeneric, chain: Chain(symbol), @namespace: NamespaceOf(symbol),
+                        cursor: fixedCases.Count != 0, readGeneric: policy.Protobuf != null || readGeneric, chain: Chain(symbol), @namespace: NamespaceOf(symbol),
                         binarySlots: UnionSlots(json: false, encoding, recording), jsonSlots: UnionSlots(json: true, encoding, 0),
                         canonical: CanonicalUnionProfiles(),
                         standardBinary: UnionProfileAlias(encoding, recording),
@@ -624,7 +624,9 @@ internal static partial class TypeModelFactory
                     issues.Add("the payload chain declares member '" + model.Name + "' more than once");
                     continue;
                 }
-                uint order = Order(member) ?? (uint)(member.DeclaringSyntaxReferences.FirstOrDefault()?.Span.Start ?? int.MaxValue);
+                uint order = Order(member) ?? (ownerPolicy.Protobuf != null && StorageType(member) is INamedTypeSymbol root && ProtobufUnion(root)
+                    ? (uint)UnionCaseDeclarations(root).Min(item => item.Tag)
+                    : (uint)(member.DeclaringSyntaxReferences.FirstOrDefault()?.Span.Start ?? int.MaxValue));
                 members.Add((model, order));
             }
             members.Sort((left, right) => left.Order.CompareTo(right.Order));
@@ -1403,7 +1405,7 @@ internal static partial class TypeModelFactory
                 }
                 string? interfaceContract = root.TypeKind == TypeKind.Interface && root.IsGenericType && root.IsDefinition
                     ? UnionRootMatch(caseType, root.OriginalDefinition)?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) : null;
-                bool ownEntry = interfaceContract != null || ReadsOwnUnionEntry(caseType);
+                bool ownEntry = interfaceContract != null || SelectedGeneration(root) == PayloadGeneration.Protobuf || ReadsOwnUnionEntry(caseType);
                 ModelResult analyzed = Analyze(caseType, 0, path);
                 TypeModel? caseModel = analyzed.Model;
                 bool caseReadGeneric = caseModel == null || NeedsReadProfile(caseModel);

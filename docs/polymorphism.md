@@ -4,6 +4,8 @@
 
 ## Union roots
 
+For Protobuf binary messages, see [message-valued oneofs](protobuf.md#message-valued-oneofs) for case numbering and framing.
+
 An interface or abstract class marked `[LuminPackable]` is a Union root. The generator collects every `[LuminPackable]` implementation in the assembly and gives each one a tag. You can also list cases explicitly with `[LuminPackUnion(tag, typeof(Case))]`.
 
 ```csharp

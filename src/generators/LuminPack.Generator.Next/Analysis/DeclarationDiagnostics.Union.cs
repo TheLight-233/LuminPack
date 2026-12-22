@@ -15,6 +15,7 @@ internal static partial class TypeModelFactory
         private readonly Dictionary<INamedTypeSymbol, UnionCaseDeclaration[]> _unionDeclarations =
             new Dictionary<INamedTypeSymbol, UnionCaseDeclaration[]>(SymbolEqualityComparer.Default);
         private INamedTypeSymbol[]? _unionCandidates;
+        private INamedTypeSymbol[]? _protobufUnionCandidates;
 
         /// <summary>Collects explicit cases and deterministic source-discovered cases once for each Union root.</summary>
         /// <param name="root">The Union root.</param>
@@ -58,8 +59,14 @@ internal static partial class TypeModelFactory
                     _unionCandidates = candidates.OrderBy(type => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), Comparer<string>.Default)
                         .ToArray();
                 }
-                int nextTag = 0;
-                foreach (INamedTypeSymbol candidate in _unionCandidates)
+                // A Protobuf field starts at one. Keep the original culture-dependent order for native Unions.
+                bool protobuf = SelectedGeneration(root) == PayloadGeneration.Protobuf;
+                int nextTag = protobuf ? 1 : 0;
+                var candidatesInOrder = protobuf
+                    ? _protobufUnionCandidates ??= _unionCandidates.OrderBy(
+                        type => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), StringComparer.Ordinal).ToArray()
+                    : _unionCandidates;
+                foreach (INamedTypeSymbol candidate in candidatesInOrder)
                 {
                     if (candidate.IsAbstract || candidate.IsStatic || !ValidDerivedCase(candidate, root.OriginalDefinition) ||
                         cases.Any(item => SymbolEqualityComparer.Default.Equals(item.Type, candidate) ||
@@ -212,7 +219,7 @@ internal static partial class TypeModelFactory
             foreach (UnionCaseDeclaration item in cases)
             {
                 INamedTypeSymbol member = item.Type;
-                if (SelectedGeneration(member) == PayloadGeneration.Protobuf)
+                if (SelectedGeneration(type) != PayloadGeneration.Protobuf && SelectedGeneration(member) == PayloadGeneration.Protobuf)
                     diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, type, type.Name, "a Protobuf message cannot be a LuminPack Union case.");
                 if (item.Automatic)
                     diagnostics.Add(DiagnosticDescriptors.UnionMemberAutoDiscovered, member, member.Name, type.Name,

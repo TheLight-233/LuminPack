@@ -28,24 +28,14 @@ internal static partial class BinaryEmitter
             w.Suppressed = false;
             Method(w, new List<string> { "WriteProtobuf(ref writer, input);" }, "RootWrite", true, "<TLuminProfile>", constraint, write, inline);
             Method(w, new List<string> { "WriteProtobuf(ref writer, input);" }, "RootWriteUnion", true, "<TLuminProfile>", constraint, write, inline);
-            Method(w, ProtobufWriteBody(model, w), "WriteProtobuf", false, "", "", write, null);
+            bool small = model.Net8 && model.IsStruct && model.Protobuf.Length is > 0 and <= 4 &&
+                !model.HasCallbacks && model.Protobuf.All(field => field.CanReserve && ProtoWire(field.Kind) is 1 or 5);
+            Method(w, ProtobufWriteBody(model, w), "WriteProtobuf", false, "", "", write, small ? inline : null);
         }
         if (reads)
         {
             w.Suppressed = false;
-            var limits = model.Limits ?? InputLimits.Unbounded;
-            var body = new List<string>
-            {
-                "var bytes = reader.Buffer.Slice(reader.Position);",
-                "global::LuminPack.Security.LuminPackInputPolicy.CheckInput(bytes.Length, " + VersionNumber(limits.Input) + ");",
-                "var message = new " + ProtoReader + "(bytes, " + VersionNumber(limits.Collection) + ", " +
-                    VersionNumber(limits.String) + ", " + VersionNumber(limits.Depth) + ");",
-                "ReadProtobuf(message, ref value, false);",
-                "reader.Advance(bytes.Length);",
-            };
-            Method(w, body, "RootRead", true, "<TLuminProfile>", constraint, read, inline);
-            Method(w, new List<string> { "RootRead<TLuminProfile>(ref reader, ref value);" },
-                "RootReadUnion", true, "<TLuminProfile>", constraint, read, inline);
+            EmitProtobufReader(model, w, read, constraint, inline);
             if (model.Net8)
             {
                 for (int i = 0; i < model.Protobuf.Length; i++)
@@ -68,6 +58,29 @@ internal static partial class BinaryEmitter
                 parameters + (model.Net8 ? ", bool detach)" : ")"), null);
         }
         w.Suppressed = false;
+    }
+
+    /// <summary>Bounds a concrete or polymorphic message by the remaining input and the root limits.</summary>
+    /// <param name="model">The declared message.</param>
+    /// <param name="w">The generated file.</param>
+    /// <param name="read">The reader parameters.</param>
+    /// <param name="constraint">The profile constraint.</param>
+    /// <param name="inline">The inline attribute.</param>
+    private static void EmitProtobufReader(PayloadRenderModel model, CodeWriter w, string read, string constraint, string inline)
+    {
+        var limits = model.Limits ?? InputLimits.Unbounded;
+        var body = new List<string>
+        {
+            "var bytes = reader.Buffer.Slice(reader.Position);",
+            "global::LuminPack.Security.LuminPackInputPolicy.CheckInput(bytes.Length, " + VersionNumber(limits.Input) + ");",
+            "var message = new " + ProtoReader + "(bytes, " + VersionNumber(limits.Collection) + ", " +
+                VersionNumber(limits.String) + ", " + VersionNumber(limits.Depth) + ");",
+            "ReadProtobuf(message, ref value, false);",
+            "reader.Advance(bytes.Length);",
+        };
+        Method(w, body, "RootRead", true, "<TLuminProfile>", constraint, read, inline);
+        Method(w, new List<string> { "RootRead<TLuminProfile>(ref reader, ref value);" },
+            "RootReadUnion", true, "<TLuminProfile>", constraint, read, inline);
     }
 
     /// <summary>Computes the constant tag spelling for a field and wire type.</summary>
@@ -196,10 +209,12 @@ internal static partial class BinaryEmitter
                 body.Add("if (" + condition + ")");
             body.Add("{");
             string data = field.Cardinality == ProtobufCardinality.Nullable ? item + ".Value" : item;
-            if (reserved)
+            if (field.Cardinality == ProtobufCardinality.Inline)
+                body.Add(ProtoOwner(field.Type) + "WriteProtobuf(ref writer, " + data + ");");
+            else if (reserved)
                 StoreProtoScalar(body, w, field, data);
             else
-                WriteProtoValue(body, field.Kind, field.Type, data, field.Number);
+                WriteProtoValue(body, field.Kind, field.Type, data, field.Number, field.OneOf);
             body.Add("}");
         }
     }
@@ -330,7 +345,7 @@ internal static partial class BinaryEmitter
             return;
         }
 
-        bool listSpan = model.Net8 && scalar && field.Cardinality == ProtobufCardinality.List;
+        bool listSpan = model.Net8 && (scalar || field.OneOf != null && field.CanMatch) && field.Cardinality == ProtobufCardinality.List;
         if (listSpan)
             body.Add("var elements = " + w.A("LuminPackMarshal") + ".GetListSpan(" + item + ");");
         bool fixedWidth = ProtoWire(field.Kind) is 1 or 5;
@@ -379,7 +394,7 @@ internal static partial class BinaryEmitter
         body.Add("foreach (var element in " + (listSpan ? "elements" : item) + ")");
         body.Add("{");
         CheckProtoElement(body, w, field, "element");
-        WriteProtoValue(body, field.Kind, field.Type, "element", field.Packed ? 0 : field.Number);
+        WriteProtoValue(body, field.Kind, field.Type, "element", field.Packed ? 0 : field.Number, field.OneOf);
         body.Add("}");
         if (field.Packed)
             body.Add("writer.EndProtobufLength(packed);");
@@ -395,7 +410,7 @@ internal static partial class BinaryEmitter
     /// <param name="value">The element expression.</param>
     private static void CheckProtoElement(List<string> body, CodeWriter w, ProtobufField field, string value)
     {
-        if (field.Kind is ProtobufKind.Message or ProtobufKind.String or ProtobufKind.Bytes)
+        if (field.OneOf == null && field.Kind is ProtobufKind.Message or ProtobufKind.String or ProtobufKind.Bytes)
         {
             body.Add("if (" + value + " is null)");
             body.Add("\t" + w.A("LuminPackExceptionHelper") + ".ThrowArgumentException(\"A Protobuf collection cannot contain null.\");");
@@ -433,8 +448,14 @@ internal static partial class BinaryEmitter
     /// <param name="type">The fully qualified element type.</param>
     /// <param name="value">The captured value expression.</param>
     /// <param name="number">The field number, or zero inside a packed block.</param>
-    private static void WriteProtoValue(List<string> body, ProtobufKind kind, string type, string value, uint number)
+    /// <param name="oneOf">The available branch tags when the field wraps a oneof.</param>
+    private static void WriteProtoValue(List<string> body, ProtobufKind kind, string type, string value, uint number, uint[] oneOf = null)
     {
+        if (number is > 0 and < 16 && oneOf is { Length: > 0 } && oneOf.All(tag => tag < 16))
+        {
+            body.Add(ProtoOwner(type) + "WriteWrappedProtobuf(ref writer, " + VersionNumber((int)(number << 3) | 2) + ", " + value + ");");
+            return;
+        }
         if (kind is ProtobufKind.Message or ProtobufKind.Struct)
         {
             BeginProtoMessage(body, number, "child");
@@ -488,7 +509,7 @@ internal static partial class BinaryEmitter
         // The first occurrence may borrow a previous child. A later occurrence must merge the staged
         // child, which can still share mutable descendants with the original receiver.
         if (model.Net8 && model.Protobuf.Any(f => f.SeedStruct || f.CanMatch && f.Kind == ProtobufKind.Message &&
-            f.Cardinality == ProtobufCardinality.Singular))
+            f.Cardinality is ProtobufCardinality.Singular or ProtobufCardinality.Inline))
             body.Add("bool borrowChildren = merge ? detach : " + (model.IsStruct ? "true" : "value is not null") + ";");
         string[] temps = new string[model.Protobuf.Length];
         for (int i = 0; i < temps.Length; i++)
@@ -564,6 +585,15 @@ internal static partial class BinaryEmitter
         {
             ProtobufField field = model.Protobuf[i];
             string target = "field" + VersionNumber(i);
+            if (field.Cardinality == ProtobufCardinality.Inline)
+            {
+                string seed = !model.Net8 ? "" : field.CanMatch
+                    ? ", merge ? null : " + PreviousProtoMember(model, w, i) + ", borrowChildren"
+                    : ", null, false";
+                foreach (uint number in field.OneOf)
+                    ReadOneOfArm(body, field.Type, number, target, seed);
+                continue;
+            }
             uint wire = ProtoWire(field.Kind);
             bool repeated = field.Cardinality is ProtobufCardinality.Array or ProtobufCardinality.List;
             if (repeated && wire != 2)

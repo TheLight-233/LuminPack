@@ -165,7 +165,7 @@ internal static class RenderModelFactory
             net8: options.Net8, utf8Literals: options.Net8 && options.CSharpVersion > 1000, version: null!,
             referencePayload: false, layoutAttribute: null!, typeParameters: model.Identity.TypeParameters,
             typeConstraints: model.Constraints, unionRoot: true, unionInterface: model.IsInterface,
-            unionSuffix: model.UnionSuffix, unionCases: cases, unionCursor: model.Cursor, unionReadGeneric: model.ReadGeneric,
+            protobuf: model.Policy.Protobuf, unionSuffix: model.UnionSuffix, unionCases: cases, unionCursor: model.Cursor, unionReadGeneric: model.ReadGeneric,
             unionChain: model.Chain, unionNamespace: model.Namespace!, unionReferenced: model.Referenced,
             unionBinarySlots: Slots(model.BinarySlots), unionJsonSlots: Slots(model.JsonSlots),
             unionCanonical: model.Canonical, unionStandardBinary: model.StandardBinary, unionStandardJson: model.StandardJson,

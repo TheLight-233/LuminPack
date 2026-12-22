@@ -101,6 +101,11 @@ internal static partial class BinaryEmitter
             ProtobufField field = model.Protobuf[i];
             string value = "field" + VersionNumber(i);
             body.Add("var " + value + " = " + (member.Mirrored ? "local." : "value!.") + member.Name + ";");
+            if (field.Cardinality == ProtobufCardinality.Inline)
+            {
+                body.Add("if (!" + ProtoOwner(field.Type) + "MatchesOneOf(ref message, " + value + ")) return false;");
+                continue;
+            }
             if (field.Cardinality == ProtobufCardinality.Map)
             {
                 body.Add("if (" + value + " is null || !MatchesMap" + VersionNumber(i) + "(ref message, " + value + ", true)) return false;");

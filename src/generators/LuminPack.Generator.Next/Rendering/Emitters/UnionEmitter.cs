@@ -61,22 +61,45 @@ internal static class UnionEmitter
         w.Open();
         Reject(model, w);
         w.Line("var value = input;");
-        w.Line("if (value is null)");
-        w.Open();
-        w.Line("writer.EnsureAdditionalCapacity(4);");
-        w.Line("writer.Write(0u);");
-        w.Line("return;");
-        w.Close();
-        w.Blank();
+        if (model.Protobuf != null)
+            w.Line("if (value is null) return;");
+        else
+        {
+            w.Line("if (value is null)");
+            w.Open();
+            w.Line("writer.EnsureAdditionalCapacity(4);");
+            w.Line("writer.Write(0u);");
+            w.Line("return;");
+            w.Close();
+            w.Blank();
+        }
         if (StaticDispatch(model))
             ExactDispatch(model, w, json: false);
         else
             w.Line(type + "." + slotPrefix + "_Compiled<" + Profile + ">(ref writer, value);");
         w.Close();
+        if (model.Protobuf != null)
+        {
+            w.Line(inline);
+            w.Line("internal static void WriteProtobuf(scoped ref " + writer + " writer, " + type + "? input) => RootWrite<" +
+                standard + ">(ref writer, input);");
+            if (StaticDispatch(model) && model.UnionCases.All(item => item.Id < 16))
+            {
+                w.Line(inline);
+                w.Line("internal static void WriteWrappedProtobuf(scoped ref " + writer + " writer, byte tag, " + type + "? value)");
+                w.Open();
+                w.Line("if (value is null) { writer.WriteProtobufField(tag, 0); return; }");
+                w.Line("int start = writer.Position;");
+                ExactDispatch(model, w, json: false, wrapped: true);
+                w.Line("writer.EndProtobufLength(start + 3);");
+                w.Line("writer.EndProtobufLength(start + 1);");
+                w.Close();
+            }
+        }
         if (StaticDispatch(model))
         {
             ExactWriters(model, w, constraints, json: false);
-            if (model.Registration)
+            if (model.Registration && model.Protobuf == null)
             {
                 w.Blank();
                 RegisteredWriter(model, w, writer, json: false);
@@ -84,19 +107,27 @@ internal static class UnionEmitter
         }
         w.Blank();
         w.Suppressed = !reads;
-        w.Line(w.Preserve);
-        var fixedReads = PlanFixedReads(model, w);
-        if (ReadKeepsInline(model, fixedReads))
-            w.Line(inline);
-        w.Line("internal static void RootRead" + (model.UnionReadGeneric ? model.TypeArguments(Profile) : model.TypeArguments()) + "(scoped ref " + reader +
-            " reader, scoped ref " + type + "? value)");
-        if (model.UnionReadGeneric)
-            w.Indented(() => w.Line(constraint));
-        else if (constraints.Length != 0)
-            w.Indented(() => w.Line(model.TypeConstraintText));
-        w.Open();
-        ReusedElementRead(model, w, fixedReads, listSlot: false);
-        w.Close();
+        if (model.Protobuf != null)
+        {
+            if (reads)
+                BinaryEmitter.EmitOneOfReader(model, w, constraint, inline);
+        }
+        else
+        {
+            w.Line(w.Preserve);
+            var fixedReads = PlanFixedReads(model, w);
+            if (ReadKeepsInline(model, fixedReads))
+                w.Line(inline);
+            w.Line("internal static void RootRead" + (model.UnionReadGeneric ? model.TypeArguments(Profile) : model.TypeArguments()) + "(scoped ref " + reader +
+                " reader, scoped ref " + type + "? value)");
+            if (model.UnionReadGeneric)
+                w.Indented(() => w.Line(constraint));
+            else if (constraints.Length != 0)
+                w.Indented(() => w.Line(model.TypeConstraintText));
+            w.Open();
+            ReusedElementRead(model, w, fixedReads, listSlot: false);
+            w.Close();
+        }
         w.Suppressed = false;
         w.Close();
         w.Blank();
@@ -1212,7 +1243,8 @@ internal static class UnionEmitter
     /// <param name="model">The normalized Union contract.</param>
     /// <param name="w">The generated source writer.</param>
     /// <param name="json">Whether this operation writes JSON.</param>
-    private static void ExactDispatch(PayloadRenderModel model, CodeWriter w, bool json)
+    /// <param name="wrapped">Whether the one-byte outer and inner message keys can share a reservation.</param>
+    private static void ExactDispatch(PayloadRenderModel model, CodeWriter w, bool json, bool wrapped = false)
     {
         string operation = json ? "WriteJsonCase" : "WriteCase";
         string arguments = model.TypeArguments(Profile);
@@ -1221,9 +1253,22 @@ internal static class UnionEmitter
         foreach (UnionRenderCase item in model.UnionCases.OrderBy(item => item.Id))
         {
             string branch = index == 0 ? "if" : "else if";
-            w.Line(branch + " (" + receiver + ".GetType() == typeof(" + item.Type + ")) { " + operation + Number(index++) + arguments + "(ref writer, value); return; }");
+            string condition = branch + " (" + receiver + ".GetType() == typeof(" + item.Type + "))";
+            if (wrapped)
+            {
+                w.Line(condition);
+                w.Open();
+                w.Line("writer.WriteProtobufFixed32(tag | " + (((item.Id << 3) | 2) << 16).ToString(CultureInfo.InvariantCulture) + "u);");
+                w.Line("LuminRoots_" + item.Readable + ".WriteProtobuf(ref writer, " + w.A("Unsafe") + ".As<" + item.Type + ">(value));");
+                w.Close();
+            }
+            else
+                w.Line(condition + " { " + operation + Number(index) + arguments + "(ref writer, value); return; }");
+            index++;
         }
-        if (model.Registration)
+        if (wrapped)
+            w.Line("else");
+        if (model.Registration && (json || model.Protobuf == null))
         {
             if (!json)
             {
@@ -1268,6 +1313,8 @@ internal static class UnionEmitter
                 : "var concreteValue = " + w.A("Unsafe") + ".As<" + item.Type + ">(value);");
             if (json || item.Definition != null)
                 GenericCaseWrite(model, item, w, json, Profile, "concreteValue");
+            else if (model.Protobuf != null)
+                BinaryEmitter.WriteOneOfArm(item, w, "concreteValue");
             else if (item.FixedCursor)
             {
                 string serializer = w.A("LuminPackSerializer");
@@ -1346,7 +1393,7 @@ internal static class UnionEmitter
         if (exact && model.TypeConstraints.Length != 0)
             w.Indented(() => w.Line(model.TypeConstraintText));
         w.Open();
-        if (model.Registration)
+        if (model.Registration && (json || model.Protobuf == null))
         {
             w.Line("if (global::LuminPack.Code.LuminPackUnionFormatter<" + model.GlobalName + ">.TryGetFormatter(((object)value).GetType(), out var registration) && registration." + operation + " != null)");
             w.Open();
@@ -1394,12 +1441,17 @@ internal static class UnionEmitter
                 w.Line(Hidden(w));
                 w.Line(prefix + operation + model.UnionSuffix + slot.Suffix + SlotArguments(slot) + "(ref " + w.A("LuminPackWriter") + " writer)");
                 w.Open();
-                w.Line("writer.EnsureAdditionalCapacity(4);");
-                w.Line("writer.Write(" + NameHash(item) + ");");
-                w.Line("var concreteValue = this;");
-                w.Line(StructCase(item)
-                    ? CaseOwner(model, item) + ".Write<" + (slot.Profile == Profile ? Profile : w.A(slot.Profile)) + ">(ref writer, in concreteValue);"
-                    : w.A("LuminPackSerializer") + ".SerializeUnion_" + item.Readable + "<" + (slot.Profile == Profile ? Profile : w.A(slot.Profile)) + ">(ref writer, concreteValue);");
+                if (model.Protobuf != null)
+                    BinaryEmitter.WriteOneOfArm(item, w, "this");
+                else
+                {
+                    w.Line("writer.EnsureAdditionalCapacity(4);");
+                    w.Line("writer.Write(" + NameHash(item) + ");");
+                    w.Line("var concreteValue = this;");
+                    w.Line(StructCase(item)
+                        ? CaseOwner(model, item) + ".Write<" + (slot.Profile == Profile ? Profile : w.A(slot.Profile)) + ">(ref writer, in concreteValue);"
+                        : w.A("LuminPackSerializer") + ".SerializeUnion_" + item.Readable + "<" + (slot.Profile == Profile ? Profile : w.A(slot.Profile)) + ">(ref writer, concreteValue);");
+                }
                 w.Close();
             }
         if (!json && model.UnionCursor)

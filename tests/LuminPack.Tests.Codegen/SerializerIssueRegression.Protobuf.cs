@@ -204,12 +204,50 @@ internal static partial class SerializerIssueRegression
                 [LuminPackOrder(2)] public List<Constructed> Items;
             }
 
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public interface ICommand { }
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            [LuminPackUnion(16, typeof(Halt))]
+            public abstract class ActionBase { }
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class Move : ActionBase, ICommand
+            {
+                [LuminPackOrder(1)] public int X;
+                [LuminPackOrder(2)] public int Y;
+                [LuminPackOrder(3)] public List<int> Steps = new();
+            }
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class Halt : ActionBase, ICommand
+            {
+                [LuminPackOrder(1)] public string Reason = "";
+            }
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class Commands
+            {
+                [LuminPackOrder(5)] public List<ICommand> Batch;
+                public ICommand Active { get; set; }
+                [LuminPackOrder(4)] public ActionBase Next;
+                [LuminPackOrder(3)] public int Tick;
+            }
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf, MaxDepth = 2)]
+            public sealed class LimitedChoice
+            {
+                public ICommand Current;
+                [LuminPackOrder(3)] public ICommand Wrapped;
+            }
+
             [LuminPackable] public sealed class DefaultRecord { [LuminPackOrder(0)] public int Id; }
 
             public static class Entry
             {
                 public static void Check()
                 {
+                    CheckOneOf();
                     CheckVarints();
                     CheckScalarRuns();
                     CheckPacked();
@@ -1144,6 +1182,71 @@ internal static partial class SerializerIssueRegression
                 [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
                 private static byte[] AllocateResult(int length) => new byte[length];
 
+                private static void CheckOneOf()
+                {
+                    // ICommand discovers Halt then Move in ordinal name order. ActionBase pins Halt at 16.
+                    Same(LuminPackSerializer.Serialize<ICommand>(new Halt()), [10, 0]);
+                    Same(LuminPackSerializer.Serialize<ActionBase>(new Halt()), [130, 1, 0]);
+                    Same(LuminPackSerializer.Serialize<ActionBase>(new Move()), [10, 0]);
+                    Same(LuminPackSerializer.Serialize(new Commands()), []);
+                    var input = new Commands
+                    {
+                        Active = new Move { X = 1, Steps = [3] }, Tick = 7, Next = new Halt(),
+                        Batch = [new Move(), new Halt(), null],
+                    };
+                    byte[] bytes = [18, 5, 8, 1, 26, 1, 3, 24, 7, 34, 3, 130, 1, 0, 42, 2, 18, 0, 42, 2, 10, 0, 42, 0];
+                    Same(LuminPackSerializer.Serialize(input), bytes);
+                    var current = LuminPackSerializer.Deserialize<Commands>(bytes);
+                    if (current.Active is not Move { X: 1, Steps: [3] } || current.Tick != 7 ||
+                        current.Next is not Halt || current.Batch is not [Move, Halt, null])
+                        throw new Exception("inline, wrapped or repeated oneof mismatch");
+                    using var output = new LuminBufferWriter(true);
+                    if (Allocated(() =>
+                    {
+                        output.ResetWrittenCount();
+                        LuminPackSerializer.Serialize(input, output);
+                        LuminPackSerializer.Deserialize(bytes, ref current);
+                    }) != 0) throw new Exception("oneof reused storage allocated");
+                    Same(output.GetSpan(), bytes);
+                    foreach (int length in new[] { 0, 123, 124, 125, 126, 127, 128, 16383, 16384 })
+                    {
+                        string text = new string('x', length);
+                        byte[] wrapped = LuminPackSerializer.Serialize(new Commands { Batch = [new Halt { Reason = text }] });
+                        if (LuminPackSerializer.Deserialize<Commands>(wrapped).Batch[0] is not Halt halt || halt.Reason != text)
+                            throw new Exception("combined oneof header did not expand its nested lengths");
+                    }
+                    var previous = (Move)current.Active;
+                    byte[] duplicate = [.. bytes, 120, 1, 18, 5, 16, 2, 26, 1, 4];
+                    LuminPackSerializer.Deserialize(duplicate, ref current);
+                    if (current.Active is not Move { X: 1, Y: 2, Steps: [3, 4] } || previous.Y != 0 || previous.Steps.Count != 1)
+                        throw new Exception("oneof duplicate did not merge privately");
+                    var saved = current.Active;
+                    try
+                    {
+                        LuminPackSerializer.Deserialize(new byte[] { 18, 2, 8, 9, 10, 1, 10 }, ref current);
+                        throw new Exception("truncated oneof accepted");
+                    }
+                    catch (InvalidDataException) { }
+                    if (current.Active != saved || saved is not Move { X: 1, Y: 2 })
+                        throw new Exception("failed oneof read mutated the published case");
+                    byte[] switched = [18, 2, 8, 1, 10, 0, 18, 2, 16, 2];
+                    if (LuminPackSerializer.Deserialize<ICommand>(switched) is not Move { X: 0, Y: 2 } ||
+                        LuminPackSerializer.Deserialize<Commands>(switched).Active is not Move { X: 0, Y: 2 } ||
+                        LuminPackSerializer.Deserialize<ICommand>(new byte[] { 18, 2, 8, 1, 8, 9, 18, 2, 16, 2 }) is not Move { X: 1, Y: 2 })
+                        throw new Exception("oneof switch, wrong wire type or merge");
+                    LuminPackSerializer.Deserialize(Array.Empty<byte>(), ref current);
+                    if (current.Active != null || current.Next != null || current.Batch.Count != 0)
+                        throw new Exception("oneof retained an absent case");
+                    if (LuminPackSerializer.Deserialize<LimitedChoice>(new byte[] { 18, 0 }).Current is not Move)
+                        throw new Exception("inline oneof added depth");
+                    try
+                    {
+                        LuminPackSerializer.Deserialize<LimitedChoice>(new byte[] { 26, 2, 18, 0 });
+                        throw new Exception("wrapped oneof skipped the depth check");
+                    }
+                    catch (InvalidDataException) { }
+                }
+
                 private static long Allocated(Action action)
                 {
                     for (int i = 0; i < 256; i++) action();
@@ -1241,6 +1344,61 @@ internal static partial class SerializerIssueRegression
             """)).GetRunResult().Diagnostics;
         if (mixed.Count(d => d.Id == "LuminPack126") != 2)
             throw new InvalidOperationException("Missing message boundary diagnostics.");
+        foreach (int count in new[] { 32, 33 })
+        {
+            string many = """
+                using LuminPack.Attribute;
+                [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+                public partial interface IWide { }
+                public static class Api
+                {
+                    public static byte[] Encode(IWide value) => LuminPack.LuminPackSerializer.Serialize(value);
+                    public static IWide Decode(byte[] bytes) => LuminPack.LuminPackSerializer.Deserialize<IWide>(bytes);
+                }
+                """ + string.Concat(Enumerable.Range(0, count).Select(i =>
+                    $"[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)] public sealed partial class C{i:D2} : IWide {{ }}"));
+            var generated = Driver().RunGenerators(Create(many));
+            var union = Files(generated).Single(file => file.Contains("ReadCase32("));
+            if (!union.Contains("switch (tag)") || union.Contains("value.GetType() == typeof(global::C31)") != (count == 32) ||
+                union.Contains("global::IWide.Write_") != (count == 33))
+                throw new InvalidOperationException("Protobuf dispatch did not follow the Union threshold.");
+        }
+        const string choices = """
+            using LuminPack.Attribute;
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public interface IChoice { }
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class Branch : IChoice { [LuminPackOrder(1)] public int Id; }
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class Parent { public IChoice Choice; [LuminPackOrder(5)] public int Tick; }
+            public static class Api
+            {
+                public static Parent Decode(byte[] input) => LuminPack.LuminPackSerializer.Deserialize<Parent>(input);
+            }
+            """;
+        var initial = Driver().RunGenerators(Create(choices));
+        var extended = Create(choices + """
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class Added : IChoice { }
+            """);
+        var added = initial.RunGenerators(extended);
+        if (Files(initial).Any(file => file.Contains("ReadCase2(")) ||
+            !Files(added).Any(file => file.Contains("ReadCase2(") && file.Contains("Tick")) ||
+            !Files(added).SequenceEqual(Files(Driver().RunGenerators(extended))))
+            throw new InvalidOperationException("A new oneof case did not refresh its enclosing reader.");
+        foreach (string invalidChoice in new[]
+        {
+            choices.Replace("Order(5)", "Order(1)"),
+            choices.Replace("public interface", "[LuminPackUnion(0, typeof(Branch))] public interface"),
+            choices.Replace("public interface", "[LuminPackUnion(19000, typeof(Branch))] public interface"),
+            choices.Replace("public interface", "[LuminPackUnion(2, typeof(Branch)), LuminPackUnion(3, typeof(Branch))] public interface"),
+            choices.Replace("public sealed class Branch", "public struct Branch"),
+            choices.ReplaceLineEndings("\n").Replace("Protobuf)]\npublic sealed class Branch", "Default)]\npublic sealed class Branch"),
+        })
+            if (!Driver().RunGenerators(Create(invalidChoice)).GetRunResult().Diagnostics.Any(d => d.Id == "LuminPack126"))
+                throw new InvalidOperationException("An invalid Protobuf oneof compiled: " + invalidChoice);
+
         const string invalid = """
             public int Missing;
             [LuminPackOrder(0)] public int Zero;

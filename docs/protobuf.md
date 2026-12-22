@@ -70,12 +70,58 @@ In this mode `LuminPackOrder(n)` means exactly field number `n`. Use unique numb
 | `repeated` | One-dimensional array or `List<T>` | Packable scalars default to packed. Set `ProtobufPacked = false` for expanded output |
 | `map<K, V>` | `Dictionary<K, V>` | Keys use the default encoding of integer, Boolean or string types. The field encoding applies to the value |
 
-The reader accepts combined packed and expanded segments. Repeated values append, duplicate map keys and singular scalars take the last value, and duplicate embedded messages merge. Absent fields reset to their protocol defaults even on a reused root. Missing implicit strings, bytes and repeated values become empty. Use non-null collection elements. On writes the binary string profile is always UTF-8 with a byte length. [Encoding guide](https://protobuf.dev/programming-guides/encoding/) · [Field presence](https://protobuf.dev/programming-guides/field_presence/)
+The reader accepts combined packed and expanded segments. Repeated values append, duplicate map keys and singular scalars take the last value, and duplicate embedded messages merge. Absent fields reset to their protocol defaults even on a reused root. Missing implicit strings, bytes and repeated values become empty. Use non-null collection elements except for empty oneof wrappers. On writes the binary string profile is always UTF-8 with a byte length. [Encoding guide](https://protobuf.dev/programming-guides/encoding/) · [Field presence](https://protobuf.dev/programming-guides/field_presence/)
+
+## Message-valued oneofs
+
+Use a [Union](polymorphism.md) interface or stateless abstract class for a [proto3 oneof](https://protobuf.dev/programming-guides/proto3/#oneof). Select Protobuf mode on the root and each concrete message class. Next discovers the cases in the assembly. No case attributes are required when the automatically assigned numbers match the schema.
+
+```proto
+message Start { int32 id = 1; }
+message Stop {}
+message Command { oneof action { Start start = 1; Stop stop = 2; } }
+message Packet {
+  oneof action { Start start = 1; Stop stop = 2; }
+  Command next = 3;
+  repeated Command history = 4;
+}
+```
+
+```csharp
+[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+public interface ICommand { }
+
+[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+public sealed class Start : ICommand
+{
+    [LuminPackOrder(1)] public int Id;
+}
+
+[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+public sealed class Stop : ICommand { }
+
+[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+public sealed class Packet
+{
+    public ICommand? Action { get; set; }
+    [LuminPackOrder(3)] public ICommand? Next;
+    [LuminPackOrder(4)] public List<ICommand?> History = new();
+}
+```
+
+- An unnumbered `Action` puts the selected case directly in `Packet`. Its case numbers must be unique across the entire message. An unset choice emits nothing. A selected empty `Stop` emits `12 00`.
+- Numbering `Next` wraps the same choice in a length-delimited `Command`. A selected `Stop` emits `1A 02 12 00`. Each `History` element has its own wrapper. Use `Serialize<ICommand>(value)` and `Deserialize<ICommand>(bytes)` for a standalone `Command`. Serializing a concrete `Start` directly emits just the `Start` body.
+- A wrapper with no known case decodes to `null`. A null choice in a repeated field writes an empty wrapper and preserves the element position. In a singular field `null` omits the wrapper. Use an explicit wrapper class with an unnumbered Union member if the distinction between absent and present-but-empty matters.
+- Repeated occurrences of the same message case merge. A different recognized case clears the previous case. Unknown fields leave the current case intact.
+
+Automatic assignment sorts fully qualified case names in ordinal order, starting at 1 and skipping explicitly assigned numbers. Adding or renaming a class can change these numbers. **For a deployed schema, pin the numbers** with attributes such as `[LuminPackUnion(7, typeof(Start))]` on the Union root. The attribute accepts a 16-bit tag. Zero and 19000 through 19999 are invalid in Protobuf mode. The writer uses exact runtime type checks up to 32 cases and virtual dispatch above 32, where participants must be `partial`. The reader switches on Protobuf field tags. The binary representation contains no native Union hash.
+
+This mapping supports concrete message classes. A scalar or enum oneof requires separate handling. Wrapping a scalar in a new message would change its wire type or payload.
 
 ## Message boundaries and compatibility
 
-- Provide exactly one message per input, including for advancing or `ref` reads. The root consumes the entire remaining input. An empty input represents the default message. A null root cannot be written. Preserve existing transport framing, including gRPC headers, outside the serializer.
-- Use concrete non-generic messages without inheritance. Mark every nested message with the same mode. Put repeated messages in a numbered field of a wrapper message. Reference tracking, Union dispatch, compression attributes and `LuminPackBounded` cannot be combined with this mode.
-- Unknown fields are skipped and discarded. A relay that must retain newer fields should keep the original bytes. There is no automatic `oneof` selection, proto2 required-field validation, extension handling or `.proto` import. Verify both directions with data from the existing endpoint.
+- Provide exactly one message per input, including for advancing or `ref` reads. The root consumes the entire remaining input. An empty input represents the default message. A concrete message root cannot be null. Preserve existing transport framing, including gRPC headers, outside the serializer.
+- Use non-generic messages. Inheritance is limited to the oneof pattern above. Mark every nested message with the same mode. Put repeated messages in a numbered field of a wrapper message. Reference tracking, compression attributes and `LuminPackBounded` cannot be combined with this mode.
+- Unknown fields are skipped and discarded. A relay that must retain newer fields should keep the original bytes. There is no proto2 required-field validation, extension handling or `.proto` import. Verify both directions with data from the existing endpoint.
 - [Input limits](security.md) on the root bound input bytes, collection counts, string lengths and message depth. The root counts as depth one. Packed segments share their field's element limit.
 - `SerializeJson` and `DeserializeJson` retain LuminPack JSON rules. The portable LuminPack binary contract exporter omits Protobuf messages. Switching an existing LuminPack model to this option changes its binary representation. Keep a separate declaration for data persisted in the original format.

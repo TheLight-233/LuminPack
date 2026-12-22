@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using LuminPack.SourceGenerator.Next.Diagnostics;
@@ -53,18 +54,53 @@ internal static partial class TypeModelFactory
         /// <returns>The number-ordered field contracts.</returns>
         private ProtobufField[] ProtobufSchema(INamedTypeSymbol type, IEnumerable<ISymbol> members, ref DeclarationDiagnosticBag diagnostics)
         {
-            if (type.IsGenericType || type.IsAbstract || type.TypeKind is not (TypeKind.Class or TypeKind.Struct) ||
-                type.BaseType is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) } ||
-                HasAttribute(type, UnionAttribute) || TracksTypeReferences(type) || HasAttribute(type, BoundedAttribute) ||
+            bool union = type.IsAbstract && type.TypeKind is TypeKind.Class or TypeKind.Interface;
+            if (type.IsGenericType || !union && type.TypeKind is not (TypeKind.Class or TypeKind.Struct) ||
+                type.BaseType is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) } parent &&
+                    (union || !ProtobufUnion(parent)) ||
+                !union && HasAttribute(type, UnionAttribute) || TracksTypeReferences(type) || HasAttribute(type, BoundedAttribute) ||
                 TypeSwitch(type, "IncludeDerivedTypes"))
                 diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, type, type.Name,
-                    "use a concrete non-generic message without inheritance, Union, reference tracking or LuminPackBounded.");
+                    "use a non-generic message or a stateless oneof root without reference tracking or LuminPackBounded.");
+            if (union)
+            {
+                UnionCaseDeclaration[] cases = UnionCaseDeclarations(type);
+                if (members.Any() || cases.Length == 0 || Callbacks(type) || Rent(type))
+                    diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, type, type.Name,
+                        "a Protobuf oneof needs at least one case and cannot declare storage, callbacks or pooling.");
+                var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+                foreach (UnionCaseDeclaration branch in cases)
+                    if (branch.Tag is 0 or >= 19000 and <= 19999 || !seen.Add(branch.Type) ||
+                        branch.Type is not { TypeKind: TypeKind.Class, IsAbstract: false } ||
+                        ProtobufScalar(branch.Type) != ProtobufKind.Message)
+                        diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, type, type.Name,
+                            "each oneof case must be a distinct concrete Protobuf class with a valid nonzero field number.");
+                bool retain = (_canMatchProtobuf ??= ProtobufMatchingAvailable()) && PlainProtobufMessage(type);
+                return cases.Select(branch => new ProtobufField((uint)branch.Tag, ProtobufCardinality.Singular,
+                    branch.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), ProtobufKind.Message, false, null,
+                    ProtobufKind.Invalid, retain, false, false, false)).OrderBy(field => field.Number).ToArray();
+            }
             bool match = (_canMatchProtobuf ??= ProtobufMatchingAvailable()) && !Callbacks(type) && !Rent(type);
             var fields = new List<ProtobufField>();
             var numbers = new HashSet<uint>();
             foreach (ISymbol member in members)
             {
-                if (Order(member) is not uint number || number is 0 or > 536870911 or >= 19000 and <= 19999)
+                if (HasAttribute(member, CompressAttribute) || HasAttribute(member, PackableObjectAttribute))
+                    diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, member, member.Name, "Protobuf fields cannot use custom framing or compression.");
+                uint? order = Order(member);
+                if (!order.HasValue && StorageType(member) is INamedTypeSymbol root && ProtobufUnion(root))
+                {
+                    uint[] tags = ProtobufCaseNumbers(root);
+                    if (tags.Length == 0 || tags.Any(tag => !numbers.Add(tag)))
+                        diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, member, member.Name,
+                            "inline oneof fields must have unique numbers in the containing message.");
+                    fields.Add(new ProtobufField(tags.FirstOrDefault(), ProtobufCardinality.Inline,
+                        root.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), ProtobufKind.Message, false, null,
+                        ProtobufKind.Invalid, match && member is not IFieldSymbol { IsVolatile: true } && PlainProtobufMessage(root),
+                        false, false, false, tags));
+                    continue;
+                }
+                if (order is not uint number || number is 0 or > 536870911 or >= 19000 and <= 19999)
                 {
                     diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, member, member.Name,
                         "specify [LuminPackOrder(n)] with a field number from 1 to 536870911, excluding 19000 through 19999.");
@@ -72,8 +108,6 @@ internal static partial class TypeModelFactory
                 }
                 if (!numbers.Add(number))
                     diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, member, member.Name, "duplicate Protobuf field number.");
-                if (HasAttribute(member, CompressAttribute) || HasAttribute(member, PackableObjectAttribute))
-                    diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, member, member.Name, "Protobuf fields cannot use custom framing or compression.");
                 int encoding = 0;
                 bool? packed = null;
                 bool optional = false;
@@ -152,10 +186,23 @@ internal static partial class TypeModelFactory
                     (cardinality is ProtobufCardinality.Singular or ProtobufCardinality.Nullable) &&
                     member is not IFieldSymbol { IsVolatile: true } &&
                     kind is not (ProtobufKind.Invalid or ProtobufKind.String or ProtobufKind.Bytes or ProtobufKind.Message or ProtobufKind.Struct) &&
-                    (_reservedProtobufWriter ??= ReservedProtobufWriterAvailable())));
+                    (_reservedProtobufWriter ??= ReservedProtobufWriterAvailable()),
+                    item is INamedTypeSymbol message && ProtobufUnion(message) ? ProtobufCaseNumbers(message) : null));
             }
             return fields.OrderBy(field => field.Number).ToArray();
         }
+
+        /// <summary>Identifies a statically generated Protobuf choice in this compilation.</summary>
+        /// <param name="type">The declared message or member type.</param>
+        /// <returns>Whether its concrete type selects a message field.</returns>
+        private bool ProtobufUnion(INamedTypeSymbol type) => type.IsAbstract && type.TypeKind is TypeKind.Class or TypeKind.Interface &&
+            ProtobufScalar(type) == ProtobufKind.Message;
+
+        /// <summary>Collects the field numbers used to validate, order and dispatch a oneof member.</summary>
+        /// <param name="root">The declared Union contract.</param>
+        /// <returns>All generated case numbers in ascending order.</returns>
+        private uint[] ProtobufCaseNumbers(INamedTypeSymbol root) =>
+            UnionCaseDeclarations(root).Select(item => (uint)item.Tag).OrderBy(tag => tag).ToArray();
 
         private bool? _reservedProtobufWriter;
 
@@ -233,6 +280,12 @@ internal static partial class TypeModelFactory
         /// <returns>Whether its storage can be compared without running application code.</returns>
         private bool HasPlainProtobufStorage(INamedTypeSymbol type)
         {
+            if (ProtobufUnion(type))
+                return UnionCaseDeclarations(type).All(branch => PlainProtobufMessage(branch.Type));
+            if (type.BaseType is { SpecialType: SpecialType.None } parent &&
+                (parent.InstanceConstructors.Any(ctor => !ctor.IsImplicitlyDeclared) ||
+                 parent.GetMembers().Any(member => member is IFieldSymbol { IsStatic: false })))
+                return false;
             if (IsRecord(type) || type.InstanceConstructors.Any(ctor => !ctor.IsImplicitlyDeclared) ||
                 Callbacks(type) || Rent(type))
                 return false;

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 namespace LuminPack.SourceGenerator.Next.Model;
 
@@ -12,7 +13,7 @@ internal enum ProtobufKind
 /// <summary>How the field is collected or tracks presence.</summary>
 internal enum ProtobufCardinality
 {
-    Singular, Nullable, Optional, List, Array, Map,
+    Singular, Nullable, Optional, List, Array, Map, Inline,
 }
 
 /// <summary>One normalized field in number order. The CLR spelling retains enum and nested message identities.</summary>
@@ -31,6 +32,8 @@ internal sealed class ProtobufField : IEquatable<ProtobufField>
     internal readonly bool TypedPacked;
     /// <summary>Whether this runtime supports writing a scalar into a reserved field run.</summary>
     internal readonly bool CanReserve;
+    /// <summary>Sorted case numbers for an inline or wrapped oneof, or null for an ordinary field.</summary>
+    internal readonly uint[]? OneOf;
     internal readonly string? KeyType;
     internal readonly ProtobufKind KeyKind;
 
@@ -46,10 +49,12 @@ internal sealed class ProtobufField : IEquatable<ProtobufField>
     /// <param name="seedStruct">Whether the value type contains references eligible for reuse.</param>
     /// <param name="typedPacked">Whether to preserve the integer type for bulk varint writes.</param>
     /// <param name="canReserve">Whether the generated writer may use a checked scalar run.</param>
+    /// <param name="oneOf">The accepted branch numbers, or null for ordinary fields.</param>
     internal ProtobufField(uint number, ProtobufCardinality cardinality, string type, ProtobufKind kind, bool packed,
-        string? keyType, ProtobufKind keyKind, bool canMatch, bool seedStruct, bool typedPacked, bool canReserve)
+        string? keyType, ProtobufKind keyKind, bool canMatch, bool seedStruct, bool typedPacked, bool canReserve, uint[]? oneOf = null)
     {
         Number = number;
+        OneOf = oneOf;
         Cardinality = cardinality;
         Type = type;
         Kind = kind;
@@ -65,6 +70,7 @@ internal sealed class ProtobufField : IEquatable<ProtobufField>
     /// <inheritdoc/>
     public bool Equals(ProtobufField? other) => other != null && Number == other.Number && Cardinality == other.Cardinality &&
         Type == other.Type && Kind == other.Kind && Packed == other.Packed && KeyType == other.KeyType && KeyKind == other.KeyKind &&
+        (ReferenceEquals(OneOf, other.OneOf) || OneOf != null && other.OneOf != null && OneOf.SequenceEqual(other.OneOf)) &&
         CanMatch == other.CanMatch && SeedStruct == other.SeedStruct && TypedPacked == other.TypedPacked && CanReserve == other.CanReserve;
 
     /// <inheritdoc/>

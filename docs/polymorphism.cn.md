@@ -4,6 +4,8 @@
 
 ## Union 根类型
 
+Protobuf 二进制消息的分支编号和分帧规则见[消息类型的 oneof](protobuf.cn.md#消息类型的-oneof)。
+
 标了 `[LuminPackable]` 的接口或抽象类就是 Union 根。生成器会收集程序集中所有标了 `[LuminPackable]` 的实现类，并给每个实现分配一个标签（tag）。也可以用 `[LuminPackUnion(tag, typeof(Case))]` 显式列出 case。
 
 ```csharp
