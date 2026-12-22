@@ -1068,6 +1068,40 @@ public sealed partial class CharacterSaveData
 [MemoryDiagnoser]
 public class SerializeBenchmark
 {
+#if LUMINPACK_GENERATOR_NEXT
+    private Wire.CharacterSaveData _protobuf;
+    private byte[] _protobufInput;
+    private byte[] _luminProtobufOutput;
+
+    /// <summary>Writes the shared Protobuf contract with the generated serializer.</summary>
+    [Benchmark, BenchmarkCategory("Serialize")]
+    public void LuminPackProtobufSerialize()
+    {
+        _luminWriter.ResetWrittenCount();
+        LuminPackSerializer.Serialize(_protobuf, _luminWriter);
+    }
+
+    /// <summary>Writes the shared Protobuf contract into a retained buffer with protobuf-net.</summary>
+    [Benchmark, BenchmarkCategory("Serialize")]
+    public void ProtobufNetSerialize()
+    {
+        _msgpackWriter.ResetWrittenCount();
+        ProtoBuf.Serializer.Serialize(_msgpackWriter, _protobuf);
+    }
+
+    /// <summary>Reads a fresh message from the protobuf-net payload.</summary>
+    /// <returns>The generated reader's result.</returns>
+    [Benchmark, BenchmarkCategory("Deserialize")]
+    public Wire.CharacterSaveData LuminPackProtobufDeserialize() =>
+        LuminPackSerializer.Deserialize<Wire.CharacterSaveData>(_protobufInput);
+
+    /// <summary>Reads a fresh message from the same payload with protobuf-net.</summary>
+    /// <returns>The protobuf-net reader's result.</returns>
+    [Benchmark, BenchmarkCategory("Deserialize")]
+    public Wire.CharacterSaveData ProtobufNetDeserialize() =>
+        ProtoBuf.Serializer.Deserialize<Wire.CharacterSaveData>(_protobufInput.AsSpan());
+#endif
+
     private CharacterSaveData _data = CharacterSaveData.Create();
 
     private LuminBufferWriter _luminWriter = LuminBufferWriterPool.Rent();
@@ -1097,6 +1131,15 @@ private MemoryPackSerializerOptions memoryPackSerializerOption = new MemoryPackS
         _memoryBuffer = MemoryPackSerializer.Serialize(_data, memoryPackSerializerOption);
         _msgpackBuffer = MessagePackSerializer.Serialize(_data);
         _ninoBuffer = NinoSerializer.Serialize(_data);
+#if LUMINPACK_GENERATOR_NEXT
+        _protobuf = Wire.CharacterSaveData.From(_data);
+        ProtobufNetSerialize();
+        _protobufInput = _msgpackWriter.WrittenSpan.ToArray();
+        LuminPackProtobufSerialize();
+        _luminProtobufOutput = _luminWriter.GetSpan().ToArray();
+        ProtobufVerification.Check(_protobufInput, _luminProtobufOutput, LuminPackProtobufDeserialize(),
+            ProtobufNetDeserialize(), static item => LuminPackSerializer.Serialize(item));
+#endif
     }
 
     /// <summary>Measures clean up for the configured benchmark input.</summary>

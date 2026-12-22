@@ -64,11 +64,44 @@ def reference_pairs(fixture, methods):
         return
 
     for operation in ("Serialize", "Deserialize"):
-        lumin = next((name for name in methods if name.startswith("LuminPack") and operation in name), None)
-        if lumin is not None:
+        native = "LuminPack" + operation
+        json_method = native + ("ToJson" if operation == "Serialize" else "FromJson")
+        if json_method in methods:
+            native = json_method
+        wire = "LuminPackProtobuf" + operation
+        reference = "ProtobufNet" + operation
+        if native in methods:
             for name in sorted(methods):
-                if not name.startswith("LuminPack") and operation in name:
-                    yield operation, lumin, name
+                if name != native and operation in name:
+                    yield operation, native, name
+        if wire in methods and reference in methods:
+            yield operation, wire, reference
+
+
+def validate_ci(cases, suite, jit):
+    """Reject missing jobs, incomplete launches and absent wire comparisons before publishing CI results."""
+    jobs = {name + "-Satori" for mode, name in (("tiered", "TieredPGO"), ("fullopts", "FullOpts"))
+            if jit in (mode, "both")}
+    fixtures = {"JsonDomBenchmark"} if suite == "dom" else {
+        "SimpleBenchmark", "SerializeBenchmark", "PolymorphismBenchmark", "JsonBenchmark"}
+    groups = defaultdict(set)
+    for (fixture, job, parameters, method), case in cases.items():
+        launches = case["launches"]
+        if set(launches) != {1, 2, 3} or any(len(samples) != 15 for samples in launches.values()):
+            raise ValueError(f"Expected 3 launches of 15 measurements for {fixture}.{method} / {job}")
+        groups[fixture.split(".")[-1], job].add(method)
+    if set(groups) != {(fixture, job) for fixture in fixtures for job in jobs}:
+        raise ValueError(f"Expected the {suite} suite on {sorted(jobs)}, found {sorted(groups)}")
+    for (fixture, job), methods in groups.items():
+        if fixture in ("JsonBenchmark", "JsonDomBenchmark"):
+            minimum = 8 if fixture == "JsonBenchmark" else 24
+            if len(methods) < minimum:
+                raise ValueError(f"Incomplete {fixture} / {job}")
+            continue
+        required = {library + operation for operation in ("Serialize", "Deserialize")
+                    for library in ("LuminPack", "MemoryPack", "MessagePack", "Nino", "LuminPackProtobuf", "ProtobufNet")}
+        if required - methods:
+            raise ValueError(f"Missing methods in {fixture} / {job}: {sorted(required - methods)}")
 
 
 def summarize(cases, max_spread):
@@ -97,13 +130,13 @@ def summarize(cases, max_spread):
     lines += ["", "## LuminPack / reference", "",
               "Ratios use the same fixture, operation, runtime, options and job. The range is the "
               "observed envelope of independent process means, not a confidence interval or paired samples.", "",
-              "| Fixture / job / parameters | Operation | Reference | Ratio | Process envelope |",
-              "| --- | --- | --- | ---: | --- |"]
+              "| Fixture / job / parameters | Numerator | Operation | Reference | Ratio | Process envelope |",
+              "| --- | --- | --- | --- | ---: | --- |"]
     for (fixture, job, parameters), methods in sorted(groups.items()):
         for operation, lumin_name, name in reference_pairs(fixture, methods):
             lumin = methods[lumin_name]
             reference = methods[name]
-            lines.append(f"| {fixture} / {job} / {parameters or '-'} | {operation} | {name} | {lumin[0] / reference[0]:.4f} | {lumin[1] / reference[2]:.4f} - {lumin[2] / reference[1]:.4f} |")
+            lines.append(f"| {fixture} / {job} / {parameters or '-'} | {lumin_name} | {operation} | {name} | {lumin[0] / reference[0]:.4f} | {lumin[1] / reference[2]:.4f} - {lumin[2] / reference[1]:.4f} |")
     return "\n".join(lines) + "\n", warnings
 
 
@@ -113,10 +146,14 @@ def main():
     parser.add_argument("artifacts", type=Path)
     parser.add_argument("--max-spread", type=float, default=1.10)
     parser.add_argument("--summary", type=Path)
+    parser.add_argument("--suite", choices=("main", "dom"), help="Require a complete CI suite")
+    parser.add_argument("--jit", choices=("tiered", "fullopts", "both"), default="both")
     args = parser.parse_args()
     if not math.isfinite(args.max_spread) or args.max_spread <= 1:
         parser.error("--max-spread must be finite and greater than one")
     cases = read_measurements(sorted(args.artifacts.rglob("*-measurements.csv")))
+    if args.suite:
+        validate_ci(cases, args.suite, args.jit)
     report, warnings = summarize(cases, args.max_spread)
     (args.artifacts / "process-stability.md").write_text(report, encoding="utf-8")
     if args.summary:

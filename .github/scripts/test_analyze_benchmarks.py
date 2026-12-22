@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from analyze_benchmarks import read_measurements, summarize
+from analyze_benchmarks import read_measurements, summarize, validate_ci
 
 
 class BenchmarkAnalysisTests(unittest.TestCase):
@@ -24,6 +24,55 @@ class BenchmarkAnalysisTests(unittest.TestCase):
         self.assertIn("2.000, 4.000", report)
         self.assertIn("| 0.7500 | 0.5000 - 1.0000 |", report)
         self.assertIn("| 2.0000 | 2.0000 - 2.0000 |", report)
+
+    def test_protobuf_ratios_have_explicit_numerators(self):
+        """The wire comparison is independent of native timings and method enumeration order."""
+        cases = {("SimpleBenchmark", "TieredPGO-Satori", "", library + operation):
+                 {"launches": {1: [ns], 2: [ns]}, "allocated": "0"}
+                 for library, ns in (("LuminPackProtobuf", 6), ("ProtobufNet", 12), ("LuminPack", 3), ("Nino", 4))
+                 for operation in ("Serialize", "Deserialize")}
+        report, _ = summarize(cases, 1.1)
+        for op in ("Serialize", "Deserialize"):
+            self.assertIn(f"| LuminPackProtobuf{op} | {op} | ProtobufNet{op} | 0.5000 |", report)
+            self.assertIn(f"| LuminPack{op} | {op} | Nino{op} | 0.7500 |", report)
+            self.assertIn(f"| LuminPack{op} | {op} | LuminPackProtobuf{op} | 0.5000 |", report)
+
+    def test_ci_requires_complete_satori_measurements(self):
+        """Local filters may select fewer methods, while CI requires both readers and writers."""
+        job = "FullOpts-Satori"
+        cases = {}
+        for fixture in ("SimpleBenchmark", "SerializeBenchmark", "PolymorphismBenchmark", "JsonBenchmark"):
+            libraries = ["LuminPack", "Nino", "MemoryPack", "MessagePack"]
+            if fixture != "JsonBenchmark":
+                libraries += ["LuminPackProtobuf", "ProtobufNet"]
+            for library in libraries:
+                for operation in ("Serialize", "Deserialize"):
+                    cases[fixture, job, "", library + operation] = {"launches": {i: [1] * 15 for i in range(1, 4)}}
+        validate_ci(cases, "main", "fullopts")
+        with self.assertRaisesRegex(ValueError, "TieredPGO-Satori"):
+            validate_ci(cases, "main", "both")
+        key = "SerializeBenchmark", job, "", "ProtobufNetDeserialize"
+        cases[key]["launches"][1].pop()
+        with self.assertRaisesRegex(ValueError, "3 launches"):
+            validate_ci(cases, "main", "fullopts")
+        del cases[key]
+        with self.assertRaisesRegex(ValueError, "ProtobufNetDeserialize"):
+            validate_ci(cases, "main", "fullopts")
+
+    def test_ci_dom_requires_the_selected_satori_jobs(self):
+        """Do not accept a fallback runtime or a missing DOM method."""
+        cases = {("JsonDomBenchmark", job, "", f"Method{i}"):
+                 {"launches": {index: [1] * 15 for index in range(1, 4)}}
+                 for job in ("FullOpts-Satori", "TieredPGO-Satori") for i in range(24)}
+        validate_ci(cases, "dom", "both")
+        key = "JsonDomBenchmark", "TieredPGO-Satori", "", "Method0"
+        cases["JsonDomBenchmark", "TieredPGO", "", "Method0"] = cases[key]
+        with self.assertRaisesRegex(ValueError, "Expected the dom suite"):
+            validate_ci(cases, "dom", "both")
+        del cases["JsonDomBenchmark", "TieredPGO", "", "Method0"]
+        del cases[key]
+        with self.assertRaisesRegex(ValueError, "Incomplete JsonDomBenchmark"):
+            validate_ci(cases, "dom", "both")
 
     def test_dom_pairs_only_matching_operations(self):
         """Keep parsing out of the repeated lookup comparison."""

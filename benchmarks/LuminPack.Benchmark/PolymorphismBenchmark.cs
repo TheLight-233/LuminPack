@@ -821,6 +821,40 @@ public interface Ifoo
 [Config(typeof(PolymorphismDisassemblyConfig))]
 public class PolymorphismBenchmark
 {
+#if LUMINPACK_GENERATOR_NEXT
+    private Wire.PolymorphismClassBase _protobuf;
+    private byte[] _protobufInput;
+    private byte[] _luminProtobufOutput;
+
+    /// <summary>Writes the shared Protobuf contract with the generated serializer.</summary>
+    [Benchmark, BenchmarkCategory("Serialize")]
+    public void LuminPackProtobufSerialize()
+    {
+        luminBufferWriter.ResetWrittenCount();
+        LuminPackSerializer.Serialize(_protobuf, luminBufferWriter);
+    }
+
+    /// <summary>Writes the shared Protobuf contract into a retained buffer with protobuf-net.</summary>
+    [Benchmark, BenchmarkCategory("Serialize")]
+    public void ProtobufNetSerialize()
+    {
+        messageArrayBufferWriter.ResetWrittenCount();
+        ProtoBuf.Serializer.Serialize(messageArrayBufferWriter, _protobuf);
+    }
+
+    /// <summary>Reads a fresh message from the protobuf-net payload.</summary>
+    /// <returns>The generated reader's result.</returns>
+    [Benchmark, BenchmarkCategory("Deserialize")]
+    public Wire.PolymorphismClassBase LuminPackProtobufDeserialize() =>
+        LuminPackSerializer.Deserialize<Wire.PolymorphismClassBase>(_protobufInput);
+
+    /// <summary>Reads a fresh message from the same payload with protobuf-net.</summary>
+    /// <returns>The protobuf-net reader's result.</returns>
+    [Benchmark, BenchmarkCategory("Deserialize")]
+    public Wire.PolymorphismClassBase ProtobufNetDeserialize() =>
+        ProtoBuf.Serializer.Deserialize<Wire.PolymorphismClassBase>(_protobufInput.AsSpan());
+#endif
+
     private PolymorphismClassBase myClass = PolymorphismClass.Create();
 
     private LuminBufferWriter luminBufferWriter = LuminBufferWriterPool.Rent();
@@ -870,6 +904,15 @@ public class PolymorphismBenchmark
         buffer2 = MemoryPackSerializer.Serialize(myClass);
         buffer3 = MessagePackSerializer.Serialize(myClass);
         buffer4 = NinoSerializer.Serialize(myClass);
+#if LUMINPACK_GENERATOR_NEXT
+        _protobuf = Wire.PolymorphismClassBase.From(myClass);
+        ProtobufNetSerialize();
+        _protobufInput = messageArrayBufferWriter.WrittenSpan.ToArray();
+        LuminPackProtobufSerialize();
+        _luminProtobufOutput = luminBufferWriter.GetSpan().ToArray();
+        ProtobufVerification.Check(_protobufInput, _luminProtobufOutput, LuminPackProtobufDeserialize(),
+            ProtobufNetDeserialize(), static item => LuminPackSerializer.Serialize(item));
+#endif
     }
 
     /// <summary>Measures clean up for the configured benchmark input.</summary>

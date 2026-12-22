@@ -2,7 +2,7 @@
 
 Usage: python benchmarks/make-charts.py <artifacts directory> <output directory> [report-github.md files...] [--job TieredPGO]
 Reads JSON or '*-report-github.md' reports and writes <suite>-light.svg, <suite>-dark.svg and summary.json.
-Only LuminPack, Nino, MemoryPack, MessagePack and the JSON libraries listed in SUITES are drawn.
+Binary reports may include the LuminPack Protobuf and protobuf-net pair.
 """
 import glob
 import argparse
@@ -10,25 +10,20 @@ import json
 import os
 from xml.sax.saxutils import escape
 
+BINARY = [("LuminPack", "LuminPack"), ("Nino", "Nino"), ("MemoryPack", "MemoryPack"),
+          ("MessagePack", "MessagePack")]
+PROTOBUF = [("LuminPack Protobuf", "LuminPackProtobuf"), ("protobuf-net", "ProtobufNet")]
+
+
+def binary_panels(libraries):
+    """Build both panels in the same order with native LuminPack first."""
+    return [(op, [(label, method + op) for label, method in libraries]) for op in ("Serialize", "Deserialize")]
+
+
 SUITES = {
-    "SimpleBenchmark": ("Simple class", [
-        ("Serialize", [("LuminPack", "LuminPackSerialize"), ("Nino", "NinoSerialize"), ("MemoryPack", "MemoryPackSerialize"),
-                       ("MessagePack", "MessagePackSerialize")]),
-        ("Deserialize", [("LuminPack", "LuminPackDeserialize"), ("Nino", "NinoDeserialize"), ("MemoryPack", "MemoryPackDeserialize"),
-                         ("MessagePack", "MessagePackDeserialize")]),
-    ]),
-    "SerializeBenchmark": ("Game save (nested collections)", [
-        ("Serialize", [("LuminPack", "LuminPackSerialize"), ("Nino", "NinoSerialize"), ("MemoryPack", "MemoryPackSerialize"),
-                       ("MessagePack", "MessagePackSerialize")]),
-        ("Deserialize", [("LuminPack", "LuminPackDeserialize"), ("Nino", "NinoDeserialize"), ("MemoryPack", "MemoryPackDeserialize"),
-                         ("MessagePack", "MessagePackDeserialize")]),
-    ]),
-    "PolymorphismBenchmark": ("Polymorphism (interfaces and abstract classes)", [
-        ("Serialize", [("LuminPack", "LuminPackSerialize"), ("Nino", "NinoSerialize"), ("MemoryPack", "MemoryPackSerialize"),
-                       ("MessagePack", "MessagePackSerialize")]),
-        ("Deserialize", [("LuminPack", "LuminPackDeserialize"), ("Nino", "NinoDeserialize"), ("MemoryPack", "MemoryPackDeserialize"),
-                         ("MessagePack", "MessagePackDeserialize")]),
-    ]),
+    "SimpleBenchmark": ("Simple class", binary_panels(BINARY + PROTOBUF)),
+    "SerializeBenchmark": ("Game save (nested collections)", binary_panels(BINARY + PROTOBUF)),
+    "PolymorphismBenchmark": ("Polymorphism (interfaces and abstract classes)", binary_panels(BINARY + PROTOBUF)),
     "JsonBenchmark": ("JSON (game save)", [
         ("Serialize", [("LuminPack", "LuminPackSerializeToJson"), ("System.Text.Json", "SystemTextJsonSerialize"),
                        ("Newtonsoft.Json", "NewtonsoftJsonSerialize"), ("RE:Dox", "ReDoXJsonSerialize")]),
@@ -37,7 +32,8 @@ SUITES = {
     ]),
 }
 
-COLORS = {"LuminPack": "#8B5CF6", "Nino": "#EC4899", "MemoryPack": "#3B82F6", "MessagePack": "#F59E0B",
+COLORS = {"LuminPack Protobuf": "#0891B2", "protobuf-net": "#65A30D",
+          "LuminPack": "#8B5CF6", "Nino": "#EC4899", "MemoryPack": "#3B82F6", "MessagePack": "#F59E0B",
           "System.Text.Json": "#10B981", "Newtonsoft.Json": "#EF4444", "RE:Dox": "#64748B"}
 
 THEMES = {
@@ -191,6 +187,10 @@ def main():
     os.makedirs(target, exist_ok=True)
     summary = {"environment": environment, "job": args.job, "suites": {}}
     for suite, (title, panels) in SUITES.items():
+        # Historical reports predate the pair. Never silently drop a partially measured comparison.
+        if suite != "JsonBenchmark" and not any(
+                key.startswith(suite + "." + prefix) for _, prefix in PROTOBUF for key in results):
+            panels = binary_panels(BINARY)
         scoped = {method: results[suite + "." + method] for _, entries in panels for _, method in entries if suite + "." + method in results}
         if len(scoped) != sum(len(entries) for _, entries in panels):
             print("skipping incomplete suite", suite)
