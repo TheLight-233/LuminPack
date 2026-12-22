@@ -5,6 +5,8 @@ using System.Linq;
 using LuminPack.Attribute;
 using LuminPack.NinoBenchmark.Workloads;
 using Nino.Core;
+using MemoryPack;
+using MessagePack;
 
 #nullable disable
 namespace LuminPack.NinoBenchmark.AppData
@@ -19,127 +21,159 @@ namespace LuminPack.NinoBenchmark.AppData
     [LuminPackUnion(0, typeof(Dog))]
     [LuminPackUnion(1, typeof(Puppy))]
     [LuminPackUnion(2, typeof(Cat))]
+    [MemoryPackable]
+    [MemoryPackUnion(1, typeof(Cat))]
+    [MemoryPackUnion(2, typeof(Dog))]
+    [MemoryPackUnion(3, typeof(Puppy))]
+    [MessagePackObject]
+    [UnionTag<Cat>(1)]
+    [UnionTag<Dog>(2)]
+    [UnionTag<Puppy>(3)]
     public abstract partial class Animal
     {
-        public string Name;
+        [Key(0)] public string Name;
     }
 
     [NinoType]
     [LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public partial class Dog : Animal
     {
-        public int Bones;
+        [Key(1)] public int Bones;
     }
 
     [NinoType]
     [LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class Puppy : Dog
     {
-        public bool Sleepy;
+        [Key(2)] public bool Sleepy;
     }
 
     [NinoType]
     [LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class Cat : Animal
     {
-        public float Lives;
+        [Key(1)] public float Lives;
     }
 
     /// <summary>A typical record: numbers, short text, a small array, a map and a subtype behind a type id.</summary>
     [NinoType]
     [LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class Player
     {
-        public long Id;
-        public string Name;
-        public int Level;
-        public double Score;
-        public bool Online;
-        public Vec3 Position;
-        public int[] Unlocked;
-        public Dictionary<string, int> Inventory;
-        public Animal Pet;
+        [Key(0)] public long Id;
+        [Key(1)] public string Name;
+        [Key(2)] public int Level;
+        [Key(3)] public double Score;
+        [Key(4)] public bool Online;
+        [Key(5)] public Vec3 Position;
+        [Key(6)] public int[] Unlocked;
+        [Key(7)] public Dictionary<string, int> Inventory;
+        [Key(8)] public Animal Pet;
     }
 
     /// <summary>Values behind a type id.</summary>
     [NinoType]
     [LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class Zoo
     {
-        public List<Animal> Animals;
+        [Key(0)] public List<Animal> Animals;
     }
 
     [NinoType]
     [LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class Order
     {
-        public int Id;
-        public string Sku;
-        public string Customer;
-        public int Quantity;
-        public double Price;
-        public bool Paid;
-        public byte Status;
+        [Key(0)] public int Id;
+        [Key(1)] public string Sku;
+        [Key(2)] public string Customer;
+        [Key(3)] public int Quantity;
+        [Key(4)] public double Price;
+        [Key(5)] public bool Paid;
+        [Key(6)] public byte Status;
     }
 
     /// <summary>A list of small records.</summary>
     [NinoType]
     [LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class OrderBook
     {
-        public List<Order> Orders;
+        [Key(0)] public List<Order> Orders;
     }
 
     /// <summary>Mostly text, some of it not Latin-1.</summary>
     [NinoType]
     [LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class Article
     {
-        public string Title;
-        public string Author;
-        public string Body;
-        public string Summary;
-        public List<string> Tags;
-        public int Views;
+        [Key(0)] public string Title;
+        [Key(1)] public string Author;
+        [Key(2)] public string Body;
+        [Key(3)] public string Summary;
+        [Key(4)] public List<string> Tags;
+        [Key(5)] public int Views;
     }
 
     /// <summary>Arrays of small structs and numbers.</summary>
     [NinoType]
     [LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class Mesh
     {
-        public string Name;
-        public Vec3[] Vertices;
-        public Vec3[] Normals;
-        public int[] Indices;
+        [Key(0)] public string Name;
+        [Key(1)] public Vec3[] Vertices;
+        [Key(2)] public Vec3[] Normals;
+        [Key(3)] public int[] Indices;
     }
 
     [NinoType]
     [LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class Samples
     {
-        public double[] Values;
-        public int[] Counts;
-        public float[] Weights;
+        [Key(0)] public double[] Values;
+        [Key(1)] public int[] Counts;
+        [Key(2)] public float[] Weights;
     }
 
     /// <summary>Maps keyed and valued by short text.</summary>
     [NinoType]
     [LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class Lookup
     {
-        public Dictionary<string, int> Counts;
-        public Dictionary<int, string> Names;
+        [Key(0)] public Dictionary<string, int> Counts;
+        [Key(1)] public Dictionary<int, string> Names;
     }
 
     [NinoType]
     [LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class Event
     {
-        public long At;
-        public long UserId;
-        public int Kind;
-        public long[] Refs;
+        [Key(0)] public long At;
+        [Key(1)] public long UserId;
+        [Key(2)] public int Kind;
+        [Key(3)] public long[] Refs;
     }
 
     /// <summary>Each scenario's values, as the TypeScript benchmark's first variant makes them.</summary>

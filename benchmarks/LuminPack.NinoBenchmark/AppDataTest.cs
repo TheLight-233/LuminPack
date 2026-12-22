@@ -10,8 +10,14 @@ namespace LuminPack.NinoBenchmark.AppData;
 /// <summary>Compares LuminPack and Nino on the same seeded AppData fixtures.</summary>
 [GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [MemoryDiagnoser]
-public class AppDataTest
+public partial class AppDataTest
 {
+    /// <summary>Encodes the shared and per-library fixtures before timing.</summary>
+    private static partial void InitializeComparison();
+    /// <summary>Allocates reusable writer storage for the additional serializers.</summary>
+    partial void SetupComparison();
+    /// <summary>Releases the additional writer storage.</summary>
+    partial void CleanupComparison();
     private NinoArrayBufferWriter _ninoBuffer;
     private LuminBufferWriter _luminPackBuffer;
 
@@ -60,6 +66,7 @@ public class AppDataTest
         LuminPackLookupsBytes = BenchmarkBuffers.Serialize(Lookups, (v, w) => LuminPackSerializer.Serialize(v, w));
         NinoEventsBytes = NinoSerializer.Serialize(Events);
         LuminPackEventsBytes = BenchmarkBuffers.Serialize(Events, (v, w) => LuminPackSerializer.Serialize(v, w));
+        InitializeComparison();
     }
 
     /// <summary>Allocates reusable writer storage for both serializers.</summary>
@@ -69,12 +76,14 @@ public class AppDataTest
         SatoriRuntime.EnsureSatoriIfRequested();
         _ninoBuffer = new NinoArrayBufferWriter(BenchmarkBuffers.Capacity);
         _luminPackBuffer = BenchmarkBuffers.Create();
+        SetupComparison();
     }
 
     /// <summary>Releases the writer storage at the end of the benchmark.</summary>
     [GlobalCleanup]
     public void Cleanup()
     {
+        CleanupComparison();
         _luminPackBuffer.Dispose();
         _ninoBuffer.Dispose();
     }

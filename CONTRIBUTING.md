@@ -82,7 +82,7 @@ What each workflow runs, and how to configure the Unity, AVX-512 and benchmark j
 
 Judge performance by LuminPack's time divided by the reference library's, from the same run on the same machine, with repeated samples, dispersion and allocations (section 5 of the [contract](docs/mechanism-contract.md)). Published numbers come from CI runs only.
 
-The [BenchmarkDotNet suites](benchmarks/LuminPack.Benchmark) compare binary serialization with Nino, MemoryPack and MessagePack, and JSON with System.Text.Json, Newtonsoft.Json and RE:Dox.
+The [BenchmarkDotNet suites](benchmarks/LuminPack.Benchmark) compare binary serialization with Nino, MemoryPack and MessagePack, and JSON with System.Text.Json, Newtonsoft.Json and RE:Dox. The [Nino benchmark](benchmarks/LuminPack.NinoBenchmark) compares Nino and native LuminPack with LuminPack `GeneratorType.Protobuf`, protobuf-net, MessagePack and MemoryPack on the Workloads and AppData fixtures.
 
 With the Next generator, the simple object, game save and polymorphism suites also compare `GeneratorType.Protobuf` with protobuf-net. A build tool derives shared C# models from the fixtures with both sets of attributes and matching field numbers for polymorphic cases. Setup converts the data and checks that both writers emit identical bytes. Timed writers reuse buffers and both readers consume the same input.
 

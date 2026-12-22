@@ -4,6 +4,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Nino.Core;
+using MemoryPack;
+using MessagePack;
 
 #nullable disable
 namespace LuminPack.NinoBenchmark.Workloads
@@ -14,68 +16,96 @@ namespace LuminPack.NinoBenchmark.Workloads
     // The client deserializes it into the snapshot it already holds.
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MemoryPackUnion(1, typeof(AnimationComponent))]
+    [MemoryPackUnion(2, typeof(BuffsComponent))]
+    [MemoryPackUnion(3, typeof(HealthComponent))]
+    [MemoryPackUnion(4, typeof(TransformComponent))]
+    [MemoryPackUnion(5, typeof(VelocityComponent))]
+    [MessagePackObject]
+    [UnionTag<AnimationComponent>(1)]
+    [UnionTag<BuffsComponent>(2)]
+    [UnionTag<HealthComponent>(3)]
+    [UnionTag<TransformComponent>(4)]
+    [UnionTag<VelocityComponent>(5)]
     public partial interface IComponent { }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class TransformComponent : IComponent
     {
-        public Vec3 Position;
-        public Quat Rotation;
+        [Key(0)] public Vec3 Position;
+        [Key(1)] public Quat Rotation;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class VelocityComponent : IComponent
     {
-        public Vec3 Linear;
-        public float Angular;
+        [Key(0)] public Vec3 Linear;
+        [Key(1)] public float Angular;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class HealthComponent : IComponent
     {
-        public int Hp;
-        public int MaxHp;
-        public int Shield;
+        [Key(0)] public int Hp;
+        [Key(1)] public int MaxHp;
+        [Key(2)] public int Shield;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public partial struct Buff
     {
-        public short Id;
-        public byte Stacks;
-        public float Remaining;
+        [Key(0)] public short Id;
+        [Key(1)] public byte Stacks;
+        [Key(2)] public float Remaining;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class BuffsComponent : IComponent
     {
-        public List<Buff> Buffs;
+        [Key(0)] public List<Buff> Buffs;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class AnimationComponent : IComponent
     {
-        public short Clip;
-        public float Time;
-        public byte Layer;
+        [Key(0)] public short Clip;
+        [Key(1)] public float Time;
+        [Key(2)] public byte Layer;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class NetEntity
     {
-        public int Id;
-        public short Archetype;
-        public bool Full;
-        public uint ChangedMask;
-        public List<IComponent> Components;
+        [Key(0)] public int Id;
+        [Key(1)] public short Archetype;
+        [Key(2)] public bool Full;
+        [Key(3)] public uint ChangedMask;
+        [Key(4)] public List<IComponent> Components;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class StateSnapshot
     {
-        public long Tick;
-        public long AckedInputTick;
-        public List<NetEntity> Entities;
+        [Key(0)] public long Tick;
+        [Key(1)] public long AckedInputTick;
+        [Key(2)] public List<NetEntity> Entities;
 
         /// <summary>Creates one tick of entity and component state.</summary>
         /// <param name="r">The seeded random number generator.</param>
@@ -109,56 +139,80 @@ namespace LuminPack.NinoBenchmark.Workloads
     // 10 frames of 8 players' input commands (an interface), the last frames repeated for loss.
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MemoryPackUnion(1, typeof(CastCommand))]
+    [MemoryPackUnion(2, typeof(MoveCommand))]
+    [MemoryPackUnion(3, typeof(StopCommand))]
+    [MemoryPackUnion(4, typeof(UseItemCommand))]
+    [MessagePackObject]
+    [UnionTag<CastCommand>(1)]
+    [UnionTag<MoveCommand>(2)]
+    [UnionTag<StopCommand>(3)]
+    [UnionTag<UseItemCommand>(4)]
     public partial interface ICommand { }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class MoveCommand : ICommand
     {
-        public short DirX;
-        public short DirY;
+        [Key(0)] public short DirX;
+        [Key(1)] public short DirY;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class CastCommand : ICommand
     {
-        public short SkillId;
-        public int TargetId;
-        public short X;
-        public short Y;
+        [Key(0)] public short SkillId;
+        [Key(1)] public int TargetId;
+        [Key(2)] public short X;
+        [Key(3)] public short Y;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class UseItemCommand : ICommand
     {
-        public int ItemId;
+        [Key(0)] public int ItemId;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class StopCommand : ICommand
     {
-        public byte Reason;
+        [Key(0)] public byte Reason;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class PlayerInput
     {
-        public byte Slot;
-        public List<ICommand> Commands;
+        [Key(0)] public byte Slot;
+        [Key(1)] public List<ICommand> Commands;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class LockstepFrame
     {
-        public int Frame;
-        public List<PlayerInput> Inputs;
+        [Key(0)] public int Frame;
+        [Key(1)] public List<PlayerInput> Inputs;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class LockstepFrames
     {
-        public int FirstFrame;
-        public uint Checksum;
-        public List<LockstepFrame> Frames;
+        [Key(0)] public int FirstFrame;
+        [Key(1)] public uint Checksum;
+        [Key(2)] public List<LockstepFrame> Frames;
 
         /// <summary>Creates the command frames sent to lockstep players.</summary>
         /// <param name="r">The seeded random number generator.</param>
@@ -188,77 +242,105 @@ namespace LuminPack.NinoBenchmark.Workloads
     // entity events through an abstract base, and the chat lines of that tick.
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MemoryPackUnion(1, typeof(BuffChanged))]
+    [MemoryPackUnion(2, typeof(EntityEnter))]
+    [MemoryPackUnion(3, typeof(EntityLeave))]
+    [MemoryPackUnion(4, typeof(EntityMove))]
+    [MemoryPackUnion(5, typeof(SkillCast))]
+    [MessagePackObject]
+    [UnionTag<BuffChanged>(1)]
+    [UnionTag<EntityEnter>(2)]
+    [UnionTag<EntityLeave>(3)]
+    [UnionTag<EntityMove>(4)]
+    [UnionTag<SkillCast>(5)]
     public abstract partial class AoiEvent
     {
-        public int EntityId;
+        [Key(0)] public int EntityId;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class EntityEnter : AoiEvent
     {
-        public short Type;
-        public string Name;
-        public Vec3 Position;
-        public int Level;
-        public int? GuildId;
-        public List<int> Equipment;
+        [Key(1)] public short Type;
+        [Key(2)] public string Name;
+        [Key(3)] public Vec3 Position;
+        [Key(4)] public int Level;
+        [Key(5)] public int? GuildId;
+        [Key(6)] public List<int> Equipment;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class EntityLeave : AoiEvent
     {
-        public byte Reason;
+        [Key(1)] public byte Reason;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class EntityMove : AoiEvent
     {
-        public Vec3 Position;
-        public Vec3 Direction;
-        public float Speed;
+        [Key(1)] public Vec3 Position;
+        [Key(2)] public Vec3 Direction;
+        [Key(3)] public float Speed;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public partial struct DamageHit
     {
-        public int TargetId;
-        public int Amount;
-        public bool Critical;
+        [Key(0)] public int TargetId;
+        [Key(1)] public int Amount;
+        [Key(2)] public bool Critical;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class SkillCast : AoiEvent
     {
-        public short SkillId;
-        public Vec3 Target;
-        public List<DamageHit> Hits;
+        [Key(1)] public short SkillId;
+        [Key(2)] public Vec3 Target;
+        [Key(3)] public List<DamageHit> Hits;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class BuffChanged : AoiEvent
     {
-        public short BuffId;
-        public byte Stacks;
-        public float Duration;
+        [Key(1)] public short BuffId;
+        [Key(2)] public byte Stacks;
+        [Key(3)] public float Duration;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class ChatMessage
     {
-        public byte Channel;
-        public long SenderId;
-        public string SenderName;
-        public string Text;
-        public DateTime SentAt;
+        [Key(0)] public byte Channel;
+        [Key(1)] public long SenderId;
+        [Key(2)] public string SenderName;
+        [Key(3)] public string Text;
+        [Key(4)] public DateTime SentAt;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class AoiUpdate
     {
-        public long ServerTick;
-        public int SceneId;
-        public List<AoiEvent> Events;
-        public List<ChatMessage> Chat;
+        [Key(0)] public long ServerTick;
+        [Key(1)] public int SceneId;
+        [Key(2)] public List<AoiEvent> Events;
+        [Key(3)] public List<ChatMessage> Chat;
 
         private static readonly string[] Lines = {"lfg dungeon, need healer", "wts epic sword 500g", "gg", "anyone for raid tonight?",
             "where is the blacksmith", "guild recruiting, pm me"};
@@ -294,73 +376,87 @@ namespace LuminPack.NinoBenchmark.Workloads
     // many. Both serializers track the shared references.
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public partial struct Tile
     {
-        public byte Terrain;
-        public byte Level;
-        public int OwnerId;
+        [Key(0)] public byte Terrain;
+        [Key(1)] public byte Level;
+        [Key(2)] public int OwnerId;
     }
 
     [NinoType(trackReferences: true)]
     [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true)]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class Alliance
     {
-        [LuminPackOrder(0)] public int Id;
-        [LuminPackOrder(1)] public string Name;
-        [LuminPackOrder(2)] public string Tag;
-        [LuminPackOrder(3)] public int Members;
-        [LuminPackOrder(4)] public long Power;
+        [LuminPackOrder(0)] [Key(0)] public int Id;
+        [LuminPackOrder(1)] [Key(1)] public string Name;
+        [LuminPackOrder(2)] [Key(2)] public string Tag;
+        [LuminPackOrder(3)] [Key(3)] public int Members;
+        [LuminPackOrder(4)] [Key(4)] public long Power;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public partial struct MapPoint
     {
-        public short X;
-        public short Y;
+        [Key(0)] public short X;
+        [Key(1)] public short Y;
     }
 
     public enum MarchKind { Attack, Gather, Reinforce, Scout }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class March
     {
-        public MarchKind Kind;
-        public DateTime Departed;
-        public DateTime Arrives;
-        public List<MapPoint> Path;
+        [Key(0)] public MarchKind Kind;
+        [Key(1)] public DateTime Departed;
+        [Key(2)] public DateTime Arrives;
+        [Key(3)] public List<MapPoint> Path;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class City
     {
-        public int Id;
-        public string Name;
-        public int OwnerId;
-        public MapPoint Position;
-        public byte Level;
-        public Dictionary<int, int> Buildings;
-        public Alliance Alliance;
+        [Key(0)] public int Id;
+        [Key(1)] public string Name;
+        [Key(2)] public int OwnerId;
+        [Key(3)] public MapPoint Position;
+        [Key(4)] public byte Level;
+        [Key(5)] public Dictionary<int, int> Buildings;
+        [Key(6)] public Alliance Alliance;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class Army
     {
-        public long Id;
-        public int OwnerId;
-        public Alliance Alliance;
-        public Dictionary<int, int> Troops;
-        public March March;
+        [Key(0)] public long Id;
+        [Key(1)] public int OwnerId;
+        [Key(2)] public Alliance Alliance;
+        [Key(3)] public Dictionary<int, int> Troops;
+        [Key(4)] public March March;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class WorldRegion
     {
-        public short RegionX;
-        public short RegionY;
-        public Tile[] Tiles;
-        public List<Alliance> Alliances;
-        public List<City> Cities;
-        public List<Army> Armies;
+        [Key(0)] public short RegionX;
+        [Key(1)] public short RegionY;
+        [Key(2)] public Tile[] Tiles;
+        [Key(3)] public List<Alliance> Alliances;
+        [Key(4)] public List<City> Cities;
+        [Key(5)] public List<Army> Armies;
 
         /// <summary>Creates a map region whose cities and armies share alliances.</summary>
         /// <param name="r">The seeded random number generator.</param>
@@ -403,96 +499,140 @@ namespace LuminPack.NinoBenchmark.Workloads
 
     [NinoType(trackReferences: true)]
     [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true)]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class CardDef
     {
-        [LuminPackOrder(0)] public int Id;
-        [LuminPackOrder(1)] public string Name;
-        [LuminPackOrder(2)] public byte Cost;
-        [LuminPackOrder(3)] public CardType Type;
-        [LuminPackOrder(4)] public short Attack;
-        [LuminPackOrder(5)] public short Health;
-        [LuminPackOrder(6)] public string Text;
+        [LuminPackOrder(0)] [Key(0)] public int Id;
+        [LuminPackOrder(1)] [Key(1)] public string Name;
+        [LuminPackOrder(2)] [Key(2)] public byte Cost;
+        [LuminPackOrder(3)] [Key(3)] public CardType Type;
+        [LuminPackOrder(4)] [Key(4)] public short Attack;
+        [LuminPackOrder(5)] [Key(5)] public short Health;
+        [LuminPackOrder(6)] [Key(6)] public string Text;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MemoryPackUnion(1, typeof(AttackAction))]
+    [MemoryPackUnion(2, typeof(DealDamage))]
+    [MemoryPackUnion(3, typeof(DrawCard))]
+    [MemoryPackUnion(4, typeof(EndTurn))]
+    [MemoryPackUnion(5, typeof(Heal))]
+    [MemoryPackUnion(6, typeof(PlayCard))]
+    [MemoryPackUnion(7, typeof(Summon))]
+    [MessagePackObject]
+    [UnionTag<AttackAction>(1)]
+    [UnionTag<DealDamage>(2)]
+    [UnionTag<DrawCard>(3)]
+    [UnionTag<EndTurn>(4)]
+    [UnionTag<Heal>(5)]
+    [UnionTag<PlayCard>(6)]
+    [UnionTag<Summon>(7)]
     public abstract partial class CardAction
     {
-        public short Turn;
-        public byte Actor;
+        [Key(0)] public short Turn;
+        [Key(1)] public byte Actor;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class PlayCard : CardAction
     {
-        public CardDef Card;
-        public byte Slot;
+        [Key(2)] public CardDef Card;
+        [Key(3)] public byte Slot;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class AttackAction : CardAction
     {
-        public int AttackerUid;
-        public int TargetUid;
-        public short Damage;
+        [Key(2)] public int AttackerUid;
+        [Key(3)] public int TargetUid;
+        [Key(4)] public short Damage;
     }
 
     /// <summary>The second level: what a spell card does, with the card that did it.</summary>
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MemoryPackUnion(1, typeof(DealDamage))]
+    [MemoryPackUnion(2, typeof(Heal))]
+    [MemoryPackUnion(3, typeof(Summon))]
+    [MessagePackObject]
+    [UnionTag<DealDamage>(1)]
+    [UnionTag<Heal>(2)]
+    [UnionTag<Summon>(3)]
     public abstract partial class SpellEffect : CardAction
     {
-        public CardDef Source;
+        [Key(2)] public CardDef Source;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class DealDamage : SpellEffect
     {
-        public List<int> Targets;
-        public short Amount;
+        [Key(3)] public List<int> Targets;
+        [Key(4)] public short Amount;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class Heal : SpellEffect
     {
-        public int Target;
-        public short Amount;
+        [Key(3)] public int Target;
+        [Key(4)] public short Amount;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class Summon : SpellEffect
     {
-        public CardDef Minion;
-        public byte Slot;
+        [Key(3)] public CardDef Minion;
+        [Key(4)] public byte Slot;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class DrawCard : CardAction
     {
-        public CardDef Card;
+        [Key(2)] public CardDef Card;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class EndTurn : CardAction
     {
-        public int Elapsed;
+        [Key(2)] public int Elapsed;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class BattlePlayer
     {
-        public long PlayerId;
-        public string Name;
-        public int Hero;
-        public List<CardDef> Deck;
-        public List<CardDef> Hand;
+        [Key(0)] public long PlayerId;
+        [Key(1)] public string Name;
+        [Key(2)] public int Hero;
+        [Key(3)] public List<CardDef> Deck;
+        [Key(4)] public List<CardDef> Hand;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class CardBattleLog
     {
-        public long BattleId;
-        public List<CardDef> Cards;
-        public List<BattlePlayer> Players;
-        public List<CardAction> Actions;
+        [Key(0)] public long BattleId;
+        [Key(1)] public List<CardDef> Cards;
+        [Key(2)] public List<BattlePlayer> Players;
+        [Key(3)] public List<CardAction> Actions;
 
         /// <summary>Creates a battle replay with shared card definitions.</summary>
         /// <param name="r">The seeded random number generator.</param>

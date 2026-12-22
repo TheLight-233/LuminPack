@@ -82,7 +82,7 @@ pwsh -File .github/scripts/fuzz.ps1
 
 性能用 LuminPack 耗时除以对照库耗时来评判，数据必须来自同一台机器的同一次运行，并包含多次采样、离散度和分配量（见[契约](mechanism-contract.cn.md)第 5 节）。公开发布的数字只来自 CI 运行。
 
-[BenchmarkDotNet 套件](../benchmarks/LuminPack.Benchmark)在二进制上对比 Nino、MemoryPack 和 MessagePack，在 JSON 上对比 System.Text.Json、Newtonsoft.Json 和 RE:Dox。
+[BenchmarkDotNet 套件](../benchmarks/LuminPack.Benchmark)在二进制上对比 Nino、MemoryPack 和 MessagePack，在 JSON 上对比 System.Text.Json、Newtonsoft.Json 和 RE:Dox。[Nino 基准](../benchmarks/LuminPack.NinoBenchmark)在 Workloads 和 AppData 夹具上对比 Nino、LuminPack 原生格式、LuminPack `GeneratorType.Protobuf`、protobuf-net、MessagePack 和 MemoryPack。
 
 使用 Next 生成器时，简单对象、游戏存档和多态三组测试还会对比 `GeneratorType.Protobuf` 和 protobuf-net。构建工具从夹具生成带有两套标记的 C# 模型，将多态分支映射到相同的字段号。准备阶段转换数据并验证两者输出逐字节相同。计时阶段两者都复用输出缓冲区，并读取同一份输入。
 

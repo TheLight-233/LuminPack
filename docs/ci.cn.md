@@ -77,9 +77,9 @@ python3 benchmarks/LuminPack.Benchmark.Portable/publish.py .tmp/portable-benchma
 
 ### Nino Workloads 和 AppData
 
-`LuminPack.NinoBenchmark` 已加入解决方案。它移植了 [Nino 基准套件](https://github.com/JasonXuDeveloper/Nino/tree/185220ad24f07a9aeff53c21c4f30a0556c17e23/runtimes/csharp/benchmarks/Nino.Benchmark)的 12 个 Workloads 场景和 8 个 AppData 场景，用于对比 LuminPack 和 Nino。每项操作都以 Nino 为基准，报告分配量和耗时比值。常规 CI 在 Linux、Windows 和 macOS 上校验夹具。手动计时任务在 Linux x64 上使用 私有 .NET 11 运行时、TieredPGO 和 Satori GC，每项操作启动三个进程。`nino-benchmark` 产物包含逐次测量的 CSV 和完整 JSON 报告。
+`LuminPack.NinoBenchmark` 已加入解决方案。它移植了 [Nino 基准套件](https://github.com/JasonXuDeveloper/Nino/tree/185220ad24f07a9aeff53c21c4f30a0556c17e23/runtimes/csharp/benchmarks/Nino.Benchmark)的 12 个 Workloads 场景和 8 个 AppData 场景，在 Nino 和 LuminPack 原生格式之外，还对比 LuminPack `GeneratorType.Protobuf`、protobuf-net、MessagePack 和 MemoryPack。每项操作都以 Nino 为基准，报告分配量和耗时比值。常规 CI 在 Linux、Windows 和 macOS 上校验夹具。手动计时任务在 Linux x64 上使用私有 .NET 11 运行时、TieredPGO 和 Satori GC，每项操作启动三个进程。`nino-benchmark` 产物包含逐次测量的 CSV 和完整 JSON 报告。
 
-两个库把相同的数据写入各自预分配且重复使用的缓冲区。每次调用都写出独立文档。LuminPack 有状态的场景会同时重置游标以及版本描述表或引用状态。反序列化读取各自的格式，仅在相同的两个场景复用读取目标。结果反映各库默认格式，包括 Nino 自适应的 Latin-1/UTF-16 字符串和 LuminPack 的 UTF-16 字符串。`payload-sizes.csv` 列出每项操作的两份负载大小，可与耗时和分配量一起解读。夹具验证检查重复写出的字节是否符合预期，以及两个缓冲区是否保有初始容量。
+构建时根据模型声明生成共享的带编号 Protobuf 契约，供 LuminPack Protobuf 和 protobuf-net 使用。两个 Protobuf 写入方使用同一投影消息，两个读取方读取同一份输入；每个 AppData 数组都包在一个消息里。MessagePack 和 MemoryPack 通过同一批夹具类型上的特性序列化原生 Nino 模型。六个序列化器都写入各自预分配且重复使用的缓冲区。每次调用都写出独立文档。LuminPack 有状态的场景会同时重置游标以及版本描述表或引用状态。反序列化读取各自的格式，仅在相同的两个场景复用读取目标。结果反映各库默认格式，包括 Nino 自适应的 Latin-1/UTF-16 字符串和 LuminPack 的 UTF-16 字符串。protobuf-net 会省略 map 中的默认键值，并把只含一个元素的 packed 重复字段写成非 packed 形式，因此其负载与 LuminPack Protobuf 可能相差几个字节。`payload-sizes.csv` 列出每项操作六种格式的负载大小，可与耗时和分配量一起解读。夹具验证检查重复写出的字节是否符合预期、解码全部负载，并要求 LuminPack 和 Nino 的缓冲区保有初始容量。
 
 ```bash
 dotnet run --project benchmarks/LuminPack.NinoBenchmark -c Release -- --verify

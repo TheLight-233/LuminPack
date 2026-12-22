@@ -5,6 +5,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Nino.Core;
+using MemoryPack;
+using MessagePack;
 
 #nullable disable
 namespace LuminPack.NinoBenchmark.Workloads
@@ -17,23 +19,25 @@ namespace LuminPack.NinoBenchmark.Workloads
 
     [NinoType(format: NinoFormat.Keyed)]
     [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class ProfileV1
     {
-        [LuminPackOrder(0)] public long Id;
-        [LuminPackOrder(1)] public string UserName;
-        [LuminPackOrder(2)] public string Email;
-        [LuminPackOrder(3)] public string DisplayName;
-        [LuminPackOrder(4)] public string AvatarUrl;
-        [LuminPackOrder(5)] public string Bio;
-        [LuminPackOrder(6)] public DateTime CreatedAt;
-        [LuminPackOrder(7)] public DateTime? LastLoginAt;
-        [LuminPackOrder(8)] public bool EmailVerified;
-        [LuminPackOrder(9)] public int? BirthYear;
-        [LuminPackOrder(10)] public string Country;
-        [LuminPackOrder(11)] public string TimeZone;
-        [LuminPackOrder(12)] public int Followers;
-        [LuminPackOrder(13)] public List<string> Roles;
-        [LuminPackOrder(14)] public Dictionary<string, string> Preferences;
+        [LuminPackOrder(0)] [Key(0)] public long Id;
+        [LuminPackOrder(1)] [Key(1)] public string UserName;
+        [LuminPackOrder(2)] [Key(2)] public string Email;
+        [LuminPackOrder(3)] [Key(3)] public string DisplayName;
+        [LuminPackOrder(4)] [Key(4)] public string AvatarUrl;
+        [LuminPackOrder(5)] [Key(5)] public string Bio;
+        [LuminPackOrder(6)] [Key(6)] public DateTime CreatedAt;
+        [LuminPackOrder(7)] [Key(7)] public DateTime? LastLoginAt;
+        [LuminPackOrder(8)] [Key(8)] public bool EmailVerified;
+        [LuminPackOrder(9)] [Key(9)] public int? BirthYear;
+        [LuminPackOrder(10)] [Key(10)] public string Country;
+        [LuminPackOrder(11)] [Key(11)] public string TimeZone;
+        [LuminPackOrder(12)] [Key(12)] public int Followers;
+        [LuminPackOrder(13)] [Key(13)] public List<string> Roles;
+        [LuminPackOrder(14)] [Key(14)] public Dictionary<string, string> Preferences;
 
         /// <summary>Creates a profile in the previous schema.</summary>
         /// <param name="r">The seeded random number generator.</param>
@@ -56,25 +60,27 @@ namespace LuminPack.NinoBenchmark.Workloads
 
     [NinoType(format: NinoFormat.Keyed)]
     [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class ProfileV2
     {
-        [LuminPackOrder(0)] public long Id;
-        [LuminPackOrder(1)] public string UserName;
-        [LuminPackOrder(2)] public string Email;
-        [LuminPackOrder(3)] public string DisplayName;
+        [LuminPackOrder(0)] [Key(0)] public long Id;
+        [LuminPackOrder(1)] [Key(1)] public string UserName;
+        [LuminPackOrder(2)] [Key(2)] public string Email;
+        [LuminPackOrder(3)] [Key(3)] public string DisplayName;
         // 4: AvatarUrl, removed.
-        [LuminPackOrder(5)] public string Bio;
-        [LuminPackOrder(6)] public DateTime CreatedAt;
-        [LuminPackOrder(7)] public DateTime? LastLoginAt;
-        [LuminPackOrder(8)] public bool EmailVerified;
-        [LuminPackOrder(9)] public int? BirthYear;
-        [LuminPackOrder(10)] public string Country;
-        [LuminPackOrder(11)] public string TimeZone;
-        [LuminPackOrder(12)] public int Followers;
-        [LuminPackOrder(13)] public List<string> Roles;
-        [LuminPackOrder(14)] public Dictionary<string, string> Preferences;
-        [LuminPackOrder(15)] public string Pronouns;
-        [LuminPackOrder(16)] public List<string> Badges;
+        [LuminPackOrder(5)] [Key(4)] public string Bio;
+        [LuminPackOrder(6)] [Key(5)] public DateTime CreatedAt;
+        [LuminPackOrder(7)] [Key(6)] public DateTime? LastLoginAt;
+        [LuminPackOrder(8)] [Key(7)] public bool EmailVerified;
+        [LuminPackOrder(9)] [Key(8)] public int? BirthYear;
+        [LuminPackOrder(10)] [Key(9)] public string Country;
+        [LuminPackOrder(11)] [Key(10)] public string TimeZone;
+        [LuminPackOrder(12)] [Key(11)] public int Followers;
+        [LuminPackOrder(13)] [Key(12)] public List<string> Roles;
+        [LuminPackOrder(14)] [Key(13)] public Dictionary<string, string> Preferences;
+        [LuminPackOrder(15)] [Key(14)] public string Pronouns;
+        [LuminPackOrder(16)] [Key(15)] public List<string> Badges;
 
         /// <summary>Creates the current profile from a previous-schema profile.</summary>
         /// <param name="v">The previous-schema value.</param>
@@ -92,38 +98,44 @@ namespace LuminPack.NinoBenchmark.Workloads
     // release (IdleSaveV1) and read by this one (IdleSaveV2 appends prestige members) into the save the game already holds.
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class Building
     {
-        public short Id;
-        public int Level;
-        public double Multiplier;
-        public DateTime? UpgradeEndsAt;
+        [Key(0)] public short Id;
+        [Key(1)] public int Level;
+        [Key(2)] public double Multiplier;
+        [Key(3)] public DateTime? UpgradeEndsAt;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class OfflineState
     {
-        public DateTime LastSeen;
-        public double RatePerSecond;
-        public double CapHours;
-        public double Pending;
+        [Key(0)] public DateTime LastSeen;
+        [Key(1)] public double RatePerSecond;
+        [Key(2)] public double CapHours;
+        [Key(3)] public double Pending;
     }
 
     [NinoType(format: NinoFormat.VersionTolerant)]
     [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class IdleSaveV1
     {
-        [LuminPackOrder(0)] public long PlayerId;
-        [LuminPackOrder(1)] public DateTime SavedAt;
-        [LuminPackOrder(2)] public double Gold;
-        [LuminPackOrder(3)] public double Gems;
-        [LuminPackOrder(4)] public double LifetimeEarnings;
-        [LuminPackOrder(5)] public Dictionary<int, double> Resources;
-        [LuminPackOrder(6)] public List<Building> Buildings;
-        [LuminPackOrder(7)] public Dictionary<int, byte> Upgrades;
-        [LuminPackOrder(8)] public OfflineState Offline;
-        [LuminPackOrder(9)] public Dictionary<int, long> Stats;
-        [LuminPackOrder(10)] public List<int> Achievements;
+        [LuminPackOrder(0)] [Key(0)] public long PlayerId;
+        [LuminPackOrder(1)] [Key(1)] public DateTime SavedAt;
+        [LuminPackOrder(2)] [Key(2)] public double Gold;
+        [LuminPackOrder(3)] [Key(3)] public double Gems;
+        [LuminPackOrder(4)] [Key(4)] public double LifetimeEarnings;
+        [LuminPackOrder(5)] [Key(5)] public Dictionary<int, double> Resources;
+        [LuminPackOrder(6)] [Key(6)] public List<Building> Buildings;
+        [LuminPackOrder(7)] [Key(7)] public Dictionary<int, byte> Upgrades;
+        [LuminPackOrder(8)] [Key(8)] public OfflineState Offline;
+        [LuminPackOrder(9)] [Key(9)] public Dictionary<int, long> Stats;
+        [LuminPackOrder(10)] [Key(10)] public List<int> Achievements;
 
         /// <summary>Creates an idle-game save in the previous schema.</summary>
         /// <param name="r">The seeded random number generator.</param>
@@ -148,21 +160,23 @@ namespace LuminPack.NinoBenchmark.Workloads
 
     [NinoType(format: NinoFormat.VersionTolerant)]
     [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)]
+    [MemoryPackable]
+    [MessagePackObject]
     public sealed partial class IdleSaveV2
     {
-        [LuminPackOrder(0)] public long PlayerId;
-        [LuminPackOrder(1)] public DateTime SavedAt;
-        [LuminPackOrder(2)] public double Gold;
-        [LuminPackOrder(3)] public double Gems;
-        [LuminPackOrder(4)] public double LifetimeEarnings;
-        [LuminPackOrder(5)] public Dictionary<int, double> Resources;
-        [LuminPackOrder(6)] public List<Building> Buildings;
-        [LuminPackOrder(7)] public Dictionary<int, byte> Upgrades;
-        [LuminPackOrder(8)] public OfflineState Offline;
-        [LuminPackOrder(9)] public Dictionary<int, long> Stats;
-        [LuminPackOrder(10)] public List<int> Achievements;
-        [LuminPackOrder(11)] public int PrestigeCount;
-        [LuminPackOrder(12)] public double PrestigeMultiplier;
+        [LuminPackOrder(0)] [Key(0)] public long PlayerId;
+        [LuminPackOrder(1)] [Key(1)] public DateTime SavedAt;
+        [LuminPackOrder(2)] [Key(2)] public double Gold;
+        [LuminPackOrder(3)] [Key(3)] public double Gems;
+        [LuminPackOrder(4)] [Key(4)] public double LifetimeEarnings;
+        [LuminPackOrder(5)] [Key(5)] public Dictionary<int, double> Resources;
+        [LuminPackOrder(6)] [Key(6)] public List<Building> Buildings;
+        [LuminPackOrder(7)] [Key(7)] public Dictionary<int, byte> Upgrades;
+        [LuminPackOrder(8)] [Key(8)] public OfflineState Offline;
+        [LuminPackOrder(9)] [Key(9)] public Dictionary<int, long> Stats;
+        [LuminPackOrder(10)] [Key(10)] public List<int> Achievements;
+        [LuminPackOrder(11)] [Key(11)] public int PrestigeCount;
+        [LuminPackOrder(12)] [Key(12)] public double PrestigeMultiplier;
 
         /// <summary>Creates the current idle-game save from a previous-schema save.</summary>
         /// <param name="v">The previous-schema value.</param>

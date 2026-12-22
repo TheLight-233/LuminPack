@@ -10,6 +10,20 @@
     <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="Contracts/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="Contracts/Contracts.csproj" OutputItemType="ContractTool"
+                      ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" />
+    <Compile Include="$(IntermediateOutputPath)ProtobufModels.g.cs" />
+    <FileWrites Include="$(IntermediateOutputPath)ProtobufModels.g.cs" />
+  </ItemGroup>
+  <Target Name="GenerateProtobufModels" BeforeTargets="CoreCompile" DependsOnTargets="ResolveProjectReferences"
+          Inputs="@(ContractTool);Contracts/Program.cs;Common.cs;StandardModels.cs;GameModels.cs;ServiceModels.cs;VersionedModels.cs;AppDataModels.cs"
+          Outputs="$(IntermediateOutputPath)ProtobufModels.g.cs">
+    <Exec Command="dotnet &quot;@(ContractTool)&quot; &quot;$(IntermediateOutputPath)ProtobufModels.g.cs&quot;" />
+  </Target>
+  <ItemGroup>
     <ProjectReference Include="../../src/core/LuminPack.Core/LuminPack.Core.csproj" />
     <ProjectReference Include="../../src/generators/LuminPack.Generator.Next/LuminPack.Generator.Next.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <AssemblyMetadata Include="LuminPack.SatoriRuntime" Value="$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)../../eng/SatoriCompiler/bin/$(Configuration)/net11.0/satori'))" />
@@ -17,6 +31,9 @@
     <Compile Include="../SatoriRuntime.cs" Link="SatoriRuntime.cs" />
     <Compile Include="../BenchmarkSampling.cs" Link="BenchmarkSampling.cs" />
     <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
+    <PackageReference Include="MemoryPack" Version="1.22.0" />
+    <PackageReference Include="MessagePack" Version="4.1.1" />
     <PackageReference Include="Nino" Version="4.0.0-rc.10" />
+    <PackageReference Include="protobuf-net" Version="3.4.68" />
   </ItemGroup>
 </Project>

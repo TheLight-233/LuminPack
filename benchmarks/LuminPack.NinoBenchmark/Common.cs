@@ -2,6 +2,8 @@
 using System;
 using LuminPack.Attribute;
 using Nino.Core;
+using MemoryPack;
+using MessagePack;
 
 #nullable disable
 namespace LuminPack.NinoBenchmark.Workloads
@@ -9,20 +11,24 @@ namespace LuminPack.NinoBenchmark.Workloads
 
     /// <summary>An engine's own vector type (game engines bring their own math types).</summary>
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public partial struct Vec3
     {
-        public float X;
-        public float Y;
-        public float Z;
+        [Key(0)] public float X;
+        [Key(1)] public float Y;
+        [Key(2)] public float Z;
     }
 
     [NinoType, LuminPackable]
+    [MemoryPackable]
+    [MessagePackObject]
     public partial struct Quat
     {
-        public float X;
-        public float Y;
-        public float Z;
-        public float W;
+        [Key(0)] public float X;
+        [Key(1)] public float Y;
+        [Key(2)] public float Z;
+        [Key(3)] public float W;
     }
 
     public static class Data
