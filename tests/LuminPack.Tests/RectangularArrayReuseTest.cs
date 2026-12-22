@@ -1,5 +1,4 @@
 #if LUMINPACK_NEXT_GENERATOR
-using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using LuminPack;
@@ -110,7 +109,7 @@ public sealed class RectangularArrayReuseTest
         var target = alias;
         byte[] bytes = LuminPackSerializer.Serialize(source);
         byte[] malformed = (byte[])bytes.Clone();
-        BinaryPrimitives.WriteInt32LittleEndian(malformed.AsSpan(9), 1);
+        WireBytes.WriteInt32LittleEndian(malformed.AsSpan(9), 1);
         Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(malformed, ref target));
         Assert.Same(alias, target);
         Assert.Equal(-1, alias[0, 0].Id);
@@ -161,14 +160,14 @@ public sealed class RectangularArrayReuseTest
         byte[] wire = LuminPackSerializer.Serialize(source);
         const int elementWidth = 2 * sizeof(int);
         Assert.Equal(headerWidth + source.Length * elementWidth, wire.Length);
-        Assert.Equal(source.Length, BinaryPrimitives.ReadInt32LittleEndian(wire.AsSpan(headerWidth - sizeof(int))));
+        Assert.Equal(source.Length, WireBytes.Read<int>(wire.AsSpan(headerWidth - sizeof(int))));
         for (int i = 0; i < source.Length; i++)
         {
             int? item = source[i / 20, i % 20];
             var element = wire.AsSpan(headerWidth + i * elementWidth, elementWidth);
             Assert.Equal(item.HasValue ? 1 : 0, element[0]);
             if (item.HasValue)
-                Assert.Equal(item.Value, BinaryPrimitives.ReadInt32LittleEndian(element.Slice(sizeof(int))));
+                Assert.Equal(item.Value, WireBytes.Read<int>(element.Slice(sizeof(int))));
         }
         int?[,]? target = null;
         Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref target));
@@ -193,7 +192,7 @@ public sealed class RectangularArrayReuseTest
         Assert.Throws<System.IO.InvalidDataException>(() => LuminPackSerializer.Deserialize(invalid, ref target));
         Assert.Same(alias, target);
 
-        BinaryPrimitives.WriteInt32LittleEndian(invalid.AsSpan(headerWidth - sizeof(int)), source.Length + 1);
+        WireBytes.WriteInt32LittleEndian(invalid.AsSpan(headerWidth - sizeof(int)), source.Length + 1);
         Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(invalid, ref target));
         Assert.Same(alias, target);
     }
@@ -239,7 +238,7 @@ public sealed class RectangularArrayReuseTest
         foreign[headerWidth] = 2;
         var first = foreign.AsSpan(headerWidth + 1, modelWidth);
         first[0] = 1;
-        BinaryPrimitives.WriteInt64LittleEndian(first.Slice(4), 2002);
+        WireBytes.Write<long>(first.Slice(4), 2002);
         first[12] = 37;
 
         TaggedNullableRectangleCell?[,]? copy = null;

@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using LuminPack;
 using LuminPack.Option;
 using Xunit;
@@ -90,7 +89,7 @@ public class CompoundStringReuseTest
         Assert.Equal(original,target);Assert.Same(original.Value,target.Value);
         bytes=LuminPackSerializer.Serialize<KeyValuePair<int, string>, LuminPackUtf16LengthOptions>(source);
         // Odd positive headers are compact Latin-1 records; a negative non-null header remains malformed.
-        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(4),-3);
+        WireBytes.Write<int>(bytes.AsSpan(4),-3);
         Assert.ThrowsAny<Exception>(()=>LuminPackSerializer.Deserialize<KeyValuePair<int, string>, LuminPackUtf16LengthOptions>(bytes,ref target));
         Assert.Equal(original,target);Assert.Same(original.Value,target.Value);
     }

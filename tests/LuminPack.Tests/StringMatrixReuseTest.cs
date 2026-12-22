@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using LuminPack;
 using LuminPack.Attribute;
 using LuminPack.Option;
@@ -129,7 +128,7 @@ public sealed class StringMatrixReuseTest
         string[,] alias = { { "a", "b" }, { "c", "d" } };
         var target = alias;
         byte[] malformed = (byte[])bytes.Clone();
-        BinaryPrimitives.WriteInt32LittleEndian(malformed.AsSpan(1), 3);
+        WireBytes.WriteInt32LittleEndian(malformed.AsSpan(1), 3);
         Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(malformed, ref target));
         Assert.Equal(new[] { "a", "b", "c", "d" }, alias.Cast<string>());
         Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref target));

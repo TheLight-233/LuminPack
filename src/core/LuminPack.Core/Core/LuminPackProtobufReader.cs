@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -134,7 +133,7 @@ public ref partial struct LuminPackProtobufReader
         {
             uint head = LuminPackReader.Read<uint>(ref first);
             if (!BitConverter.IsLittleEndian)
-                head = BinaryPrimitives.ReverseEndianness(head);
+                head = LuminPackEndian.Reverse(head);
             if ((head & 0x80808080u) == 0x80808080u)
             {
                 // Four continuation bytes carry 28 data bits. Keep all seven bits of byte five
@@ -199,7 +198,7 @@ public ref partial struct LuminPackProtobufReader
     public uint ReadFixed32()
     {
         uint bits = LuminPackReader.Read<uint>(ref MemoryMarshal.GetReference(Take(sizeof(uint))));
-        return BitConverter.IsLittleEndian ? bits : BinaryPrimitives.ReverseEndianness(bits);
+        return LuminPackEndian.LittleEndian(bits);
     }
 
     /// <summary>Reads a complete little-endian fixed64 field.</summary>
@@ -208,7 +207,7 @@ public ref partial struct LuminPackProtobufReader
     public ulong ReadFixed64()
     {
         ulong bits = LuminPackReader.Read<ulong>(ref MemoryMarshal.GetReference(Take(sizeof(ulong))));
-        return BitConverter.IsLittleEndian ? bits : BinaryPrimitives.ReverseEndianness(bits);
+        return LuminPackEndian.LittleEndian(bits);
     }
 
     /// <summary>Decodes a complete UTF-8 string within its character limit.</summary>
@@ -242,7 +241,7 @@ public ref partial struct LuminPackProtobufReader
         if (count > _stringLimit)
             LuminPackExceptionHelper.ThrowInvalidDataException("Protobuf string length exceeded.");
 #if NET8_0_OR_GREATER
-        if (count == bytes.Length && count > 32 && System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated && IntPtr.Size == 8)
+        if (count == bytes.Length && count > 32 && System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8)
             return StringSerializer.ReadValidatedAscii(ref source, count);
 #endif
         return StringSerializer.DeserializeUtf8(ref source, bytes.Length, count);

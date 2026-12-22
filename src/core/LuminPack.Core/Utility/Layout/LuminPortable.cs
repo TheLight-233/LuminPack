@@ -235,7 +235,7 @@ public static class LuminPortable<T, TLayout>
         long input = (long)count * sourceStride;
         long output = (long)count * destinationStride;
         long distance = (long)Unsafe.ByteOffset(ref source, ref destination);
-        return (IntPtr.Size == 8 || (input <= int.MaxValue && output <= int.MaxValue)) &&
+        return (Unsafe.SizeOf<IntPtr>() == 8 || (input <= int.MaxValue && output <= int.MaxValue)) &&
             (distance >= input || distance <= -output);
     }
 

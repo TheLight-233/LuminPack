@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
@@ -49,10 +48,11 @@ internal static class FrameworkRuntimeMetadata
             // Skip the first character for this definition only. Member references can share its string heap entry.
             int nameColumn = methods + (MetadataTokens.GetRowNumber(handle) - 1) * rowSize + 8;
             int renamed = MetadataTokens.GetHeapOffset(method.Name) + 1;
-            if (metadata.GetHeapSize(HeapIndex.String) > ushort.MaxValue)
-                BinaryPrimitives.WriteInt32LittleEndian(image.AsSpan(nameColumn), renamed);
-            else
-                BinaryPrimitives.WriteUInt16LittleEndian(image.AsSpan(nameColumn), checked((ushort)renamed));
+            bool wideName = metadata.GetHeapSize(HeapIndex.String) > ushort.MaxValue;
+            uint index = wideName ? checked((uint)renamed) : checked((ushort)renamed);
+            Span<byte> column = image.AsSpan(nameColumn, wideName ? sizeof(int) : sizeof(ushort));
+            for (int i = 0; i < column.Length; i++)
+                column[i] = unchecked((byte)(index >> (8 * i)));
             found.Add(name);
         }
         if (found.Count != names.Distinct(StringComparer.Ordinal).Count())

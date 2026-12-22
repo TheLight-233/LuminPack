@@ -22,7 +22,7 @@ internal static partial class ShortAsciiTranscoder
         Span<byte> buffer = stackalloc byte[32];
         ref byte packed = ref MemoryMarshal.GetReference(buffer);
         ref char first = ref MemoryMarshal.GetReference(source);
-        int width = IntPtr.Size / sizeof(char);
+        int width = Unsafe.SizeOf<IntPtr>() / sizeof(char);
         int last = length - width;
         int i = 0;
         while (true)
@@ -32,7 +32,7 @@ internal static partial class ShortAsciiTranscoder
                 (escapeJson && LuminPackJsonStringScan.StopMask<ushort>(word) != 0))
                 return false;
             nuint pairs = (word | (word >> 8)) & unchecked((nuint)0x0000ffff0000ffffUL);
-            if (IntPtr.Size == 8)
+            if (Unsafe.SizeOf<IntPtr>() == 8)
                 Unsafe.WriteUnaligned(ref Unsafe.Add(ref packed, i), (uint)(pairs | (pairs >> 16)));
             else
                 Unsafe.WriteUnaligned(ref Unsafe.Add(ref packed, i), (ushort)pairs);

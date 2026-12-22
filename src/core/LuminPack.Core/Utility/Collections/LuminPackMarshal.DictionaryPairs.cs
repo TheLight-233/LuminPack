@@ -23,7 +23,7 @@ public static partial class LuminPackMarshal
     private static int CopyVersionDensePairPrefix<TValue>(ref byte target, ref DictionaryView<int, TValue>.Entry entry,
         int count) where TValue : unmanaged
     {
-        if (IntPtr.Size != 8 || count < 16)
+        if (Unsafe.SizeOf<IntPtr>() != 8 || count < 16)
             return 0;
 
         ref byte start = ref Unsafe.As<DictionaryView<int, TValue>.Entry, byte>(ref entry);
@@ -88,7 +88,7 @@ public static partial class LuminPackMarshal
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void CopyPairWord(ref byte source, ref byte target)
     {
-        if (IntPtr.Size == 8)
+        if (Unsafe.SizeOf<IntPtr>() == 8)
             Unsafe.WriteUnaligned(ref target, Unsafe.ReadUnaligned<ulong>(ref source));
         else
             LuminPackMarshal.CopyBlockUnaligned(ref target, ref source, sizeof(ulong));

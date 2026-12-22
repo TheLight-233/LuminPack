@@ -1,5 +1,6 @@
 #if !UNITY_5_3_OR_NEWER
 using System;
+using System.Runtime.CompilerServices;
 
 namespace LuminPack.Burst.Tests
 {
@@ -92,7 +93,7 @@ namespace LuminPack.Burst.Tests
         /// <summary>Checks width selection and byte-exact reads and writes at every alignment.</summary>
         private static unsafe void VerifyUnalignedLanes()
         {
-            if (KernelMemory.Is64Bit != (IntPtr.Size == 8))
+            if (KernelMemory.Is64Bit != (Unsafe.SizeOf<IntPtr>() == 8))
                 global::LuminPack.Code.LuminPackExceptionHelper.ThrowInvalidOperationException("Incorrect target pointer size.");
             const ulong bits = 0xFA89113C50C7E604UL;
             byte* memory = stackalloc byte[32];

@@ -2,6 +2,7 @@ extern alias SaveBenchmark;
 
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using JsonPerformanceProbe;
@@ -104,7 +105,7 @@ void Pin(Process process)
 {
     if (cpu is not int index)
         return;
-    if ((uint)index >= IntPtr.Size * 8)
+    if ((uint)index >= Unsafe.SizeOf<IntPtr>() * 8)
         throw new ArgumentOutOfRangeException(nameof(cpu));
     if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
         process.ProcessorAffinity = (nint)1 << index;

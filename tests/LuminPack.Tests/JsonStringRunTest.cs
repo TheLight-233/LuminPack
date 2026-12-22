@@ -30,7 +30,7 @@ public sealed class JsonStringRunTest
             Assert.Equal(0, reader.ReadFreshStringRun<TestUtf8Length>(slots));
             Assert.Equal(0, reader.ReadFreshStringRun<TestStrictUtf16Length>(slots));
             int count = reader.ReadFreshStringRun<TestStrictUtf8Length>(slots.AsSpan(1, 2));
-            bool supported = IntPtr.Size == 8 && BitConverter.IsLittleEndian && (Sse2.IsSupported || AdvSimd.Arm64.IsSupported);
+            bool supported = Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian && (Sse2.IsSupported || AdvSimd.Arm64.IsSupported);
             Assert.Equal(!supported || length < 18 ? 0 : length < 25 ? 1 : 2, count);
             Assert.Equal(count == 2 ? 25 : count == 1 ? 7 : 1, reader.Position);
             Assert.Equal(count == 0 ? LuminPackJsonReader.JsonTokenType.String : LuminPackJsonReader.JsonTokenType.None, reader.CurrentTokenType);

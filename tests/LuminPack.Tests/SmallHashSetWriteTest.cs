@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPack.Code;
@@ -83,7 +82,7 @@ public sealed class SmallHashSetWriteTest
         Assert.True(writer.Buffer.Length > initialCapacity);
         var bytes = writer.GetSpan();
         Assert.True(bytes[..3].SequenceEqual(new byte[] { 0xAC, 0xBD, 0xCE }));
-        Assert.Equal(set.Count, BinaryPrimitives.ReadInt32LittleEndian(bytes[3..]));
+        Assert.Equal(set.Count, WireBytes.Read<int>(bytes[3..]));
         Assert.Equal(7 + set.Count * sizeof(ushort), writer.Position);
         Assert.True(MemoryMarshal.AsBytes(set.ToArray().AsSpan()).SequenceEqual(bytes[7..]));
     }
@@ -112,7 +111,7 @@ public sealed class SmallHashSetWriteTest
         int length = checked(4 + values.Length * Unsafe.SizeOf<T>());
         var bytes = Enumerable.Repeat((byte)0xAC, length + 12).ToArray();
         Assert.Equal(length, WriteInto(source, bytes, 3, length));
-        Assert.Equal(source.Count, BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(3)));
+        Assert.Equal(source.Count, WireBytes.Read<int>(bytes.AsSpan(3)));
         Assert.True(MemoryMarshal.AsBytes(values.AsSpan()).SequenceEqual(bytes.AsSpan(7, length - 4)));
         Assert.All(bytes[..3], item => Assert.Equal((byte)0xAC, item));
         Assert.All(bytes[(length + 3)..], item => Assert.Equal((byte)0xAC, item));

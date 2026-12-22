@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
 using System.Collections.ObjectModel;
+using System.Runtime.CompilerServices;
 using LuminPack;
 using LuminPack.Code;
 using Xunit;
@@ -30,7 +31,7 @@ public sealed class PriorityStringRefillTest
         Assert.Throws<InvalidOperationException>(() => other.MoveNext());
         Assert.Same(alias, queue);
         Assert.Equal(expected, queue.UnorderedItems);
-        if (IntPtr.Size == 8 && LuminPackCollectionAccess.TryGetPriorityQueueTraversal(queue, out var nodes, out _))
+        if (Unsafe.SizeOf<IntPtr>() == 8 && LuminPackCollectionAccess.TryGetPriorityQueueTraversal(queue, out var nodes, out _))
             Assert.Same(expected[18].Element, nodes[18].Element);
     }
 

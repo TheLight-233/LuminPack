@@ -1233,7 +1233,7 @@ namespace LuminPack.Core
                 System.Diagnostics.Debug.Assert(success);
                 if (!BitConverter.IsLittleEndian)
                     for (int i = 0; i < count; i++)
-                        words[i] = System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(words[i]);
+                        words[i] = LuminPackEndian.Reverse(words[i]);
 
                 while (words[count - 1] == 0)
                     count--;

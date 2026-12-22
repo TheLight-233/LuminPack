@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
@@ -418,12 +417,12 @@ public static partial class LuminPackInputPolicy
         {
             ulong any = 0;
             for (int index = 0; index < length - 8; index += 8)
-                any |= BinaryPrimitives.ReadUInt64LittleEndian(bytes.Slice(index, 8));
-            any |= BinaryPrimitives.ReadUInt64LittleEndian(bytes.Slice(length - 8, 8));
+                any |= LuminPackReader.ReadUInt64LittleEndian(bytes.Slice(index, 8));
+            any |= LuminPackReader.ReadUInt64LittleEndian(bytes.Slice(length - 8, 8));
             return (any & 0xFEFEFEFEFEFEFEFEUL) == 0;
         }
         if (length >= 4)
-            return ((BinaryPrimitives.ReadUInt32LittleEndian(bytes) | BinaryPrimitives.ReadUInt32LittleEndian(bytes.Slice(length - 4, 4))) & 0xFEFEFEFEu) == 0;
+            return ((LuminPackReader.ReadUInt32LittleEndian(bytes) | LuminPackReader.ReadUInt32LittleEndian(bytes.Slice(length - 4, 4))) & 0xFEFEFEFEu) == 0;
         int bits = 0;
         for (int index = 0; index < length; index++)
             bits |= Unsafe.Add(ref first, (nint)(uint)index);

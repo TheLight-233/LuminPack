@@ -9,7 +9,7 @@ namespace LuminPack.Burst
 {
     internal static unsafe class CoreBooleanCopy
     {
-        // Core source SHA256: Security/LuminPackInputPolicy.cs 3061D12D6F74ECBE8664D74F9901EECEF9030E5382FB0515496B92156B2D664A
+        // Core source SHA256: Security/LuminPackInputPolicy.cs 62C8C4254C1598771B810D76FB3C8265B534F74EA7A8A0D3751FB19349FB356F
         /// <summary>Copies Boolean storage and reports whether every byte is zero or one.</summary>
         /// <param name="source">The first input byte, validated for <paramref name="length"/> bytes.</param>
         /// <param name="destination">The first destination byte, owning <paramref name="length"/> bytes.</param>

@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Collections.Immutable;
 using LuminPack;
 using LuminPack.Code;
@@ -51,7 +50,7 @@ public sealed class StringRunWriteTest
     private static byte[] Counted(int count, IEnumerable<byte> payload)
     {
         var header = new byte[4];
-        BinaryPrimitives.WriteInt32LittleEndian(header, count);
+        WireBytes.Write<int>(header, count);
         return header.Concat(payload).ToArray();
     }
 

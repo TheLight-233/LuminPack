@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using LuminPack.Core;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -73,7 +72,7 @@ namespace LuminPack.Core
             // Generated masks number bytes from the low end regardless of host byte order.
             ulong bits = Read<ulong>(ref Unsafe.Add(ref source, (nint)(uint)window));
             if (!BitConverter.IsLittleEndian)
-                bits = BinaryPrimitives.ReverseEndianness(bits);
+                bits = LuminPackEndian.Reverse(bits);
             LuminPackMarshal.CopyBlockUnaligned(ref destination, ref source, (uint)byteCount);
             return (bits & mask) == 0;
         }
@@ -95,7 +94,7 @@ namespace LuminPack.Core
             // Generated masks number bytes from the low end regardless of host byte order.
             uint bits = Read<uint>(ref Unsafe.Add(ref source, (nint)(uint)window));
             if (!BitConverter.IsLittleEndian)
-                bits = BinaryPrimitives.ReverseEndianness(bits);
+                bits = LuminPackEndian.Reverse(bits);
             LuminPackMarshal.CopyBlockUnaligned(ref destination, ref source, (uint)byteCount);
             return (bits & mask) == 0;
         }
@@ -190,7 +189,7 @@ namespace LuminPack.Core
         private int ValidateCurrentCollectionPayload(ref byte input, int byteCount)
         {
 #if NET8_0_OR_GREATER
-            if (IntPtr.Size == 8)
+            if (Unsafe.SizeOf<IntPtr>() == 8)
             {
                 long room = (long)Unsafe.ByteOffset(ref input, ref _end);
                 if (room < (long)(uint)byteCount || room > _buffer.Length)
@@ -283,7 +282,7 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool CanReadRectangularRecord(long width)
         {
-            if (IntPtr.Size != 8 || (ulong)width > (uint)_buffer.Length)
+            if (Unsafe.SizeOf<IntPtr>() != 8 || (ulong)width > (uint)_buffer.Length)
                 return false;
             nint position = Unsafe.ByteOffset(ref MemoryMarshal.GetReference(_buffer), ref Current);
             return (nuint)position <= (nuint)(_buffer.Length - width);
@@ -298,7 +297,7 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool TryReadSmallNativeSpan<T>(int count, out ReadOnlySpan<T> items) where T : unmanaged
         {
-            if (IntPtr.Size != 8 || (uint)count > 8)
+            if (Unsafe.SizeOf<IntPtr>() != 8 || (uint)count > 8)
             {
                 items = default;
                 return false;
@@ -432,13 +431,13 @@ namespace LuminPack.Core
         public void ReadNativeNullablePayload<T>(scoped ref T? value)
             where T : unmanaged
         {
-            if (IntPtr.Size != 8)
+            if (Unsafe.SizeOf<IntPtr>() != 8)
             {
                 value = Read<T>();
                 return;
             }
             ref T payload = ref Unsafe.AsRef(in Nullable.GetValueRefOrDefaultRef(in value));
-            if (Unsafe.SizeOf<T>() == 12 && Unsafe.SizeOf<T?>() == 16 && IntPtr.Size == 8 &&
+            if (Unsafe.SizeOf<T>() == 12 && Unsafe.SizeOf<T?>() == 16 && Unsafe.SizeOf<IntPtr>() == 8 &&
                 BitConverter.IsLittleEndian && Vector128.IsHardwareAccelerated &&
                 Unsafe.AreSame(ref Unsafe.Add(ref Unsafe.As<T?, byte>(ref value), 4), ref Unsafe.As<T, byte>(ref payload)))
             {

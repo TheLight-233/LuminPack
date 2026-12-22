@@ -801,7 +801,7 @@ namespace LuminPack.Burst
             return ((tailLower ^ Vector128.LoadUnsafe(ref chars, last128)) | (tailUpper ^ Vector128.LoadUnsafe(ref chars, last128 + 8))) == Vector128<ushort>.Zero;
         }
 
-        // Core source SHA256: Core/LuminPackWriter.Strings.cs E744A12E5E3B520B53379ACE8F8B6BFC474797227B6E9CEDD7188E63F60791BA
+        // Core source SHA256: Core/LuminPackWriter.Strings.cs 696BE4062FD59257D1B1FD5219337C791EE7BD59E24710120009790B607556B8
         /// <summary>Writes a compact or raw short record from the same two bounded input loads.</summary>
         /// <param name="record">The first record byte, followed by room for the raw form.</param>
         /// <param name="value">The captured string, on 64-bit targets with accelerated 128-bit vectors.</param>
@@ -899,7 +899,7 @@ namespace LuminPack.Burst
             return sizeof(int) + bytes;
         }
 
-        // Core source SHA256: Core/LuminPackReader.Strings.cs 9CB9270ACA8E5D185C61CCD5823B10507A4F72A1C722EE48735D838AE52B43D5
+        // Core source SHA256: Core/LuminPackReader.Strings.cs BE69B788F4F1AFFFDC3DA9F01D4B7A02A4E219BCCACE39D07CF8DD109F568EAE
         internal static bool ValidateTokenSurrogatesAvx2(ReadOnlySpan<char> suffix)
         {
             var mask = Vector256.Create((ushort)0xfc00);

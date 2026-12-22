@@ -1,5 +1,4 @@
 #if LUMINPACK_NEXT_GENERATOR
-using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPack;
@@ -54,7 +53,7 @@ public partial class DeserializeReuseTest
     private static void CheckCustomBlock<T>(T[] source, T[] target, byte[] wire) where T : unmanaged
     {
         Assert.Equal(32, Unsafe.SizeOf<T>());
-        Assert.Equal(source.Length, BinaryPrimitives.ReadInt32LittleEndian(wire));
+        Assert.Equal(source.Length, WireBytes.Read<int>(wire));
         var bytes = MemoryMarshal.AsBytes(source.AsSpan());
         Assert.True(bytes.SequenceEqual(wire.AsSpan(sizeof(int))));
         Assert.True(bytes.SequenceEqual(MemoryMarshal.AsBytes(target.AsSpan())));
@@ -82,7 +81,7 @@ public partial class DeserializeReuseTest
             sourceBytes.Slice(i * stride + 1, payloadOffset - 1).Fill(0xA5);
         byte[] wire = write(source);
         int header = sizeof(int) + (tagged ? 1 : 0);
-        Assert.Equal(count, BinaryPrimitives.ReadInt32LittleEndian(wire));
+        Assert.Equal(count, WireBytes.Read<int>(wire));
         Assert.Equal(header + count * stride, wire.Length);
         if (tagged)
             Assert.Equal(payloadOffset == 8 ? (byte)1 : (byte)2, wire[sizeof(int)]);

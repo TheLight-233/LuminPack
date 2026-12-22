@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using LuminPack;
 using LuminPack.Attribute;
 using LuminPack.Code;
@@ -133,11 +132,11 @@ public sealed class SmallDenseDictionaryWriteTest
         foreach (int width in new[] { sizeof(long), sizeof(double), sizeof(byte) })
         {
             int payload = sizeof(int) + count * (sizeof(int) + width);
-            Assert.Equal(payload, BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(offset)));
-            Assert.Equal(count, BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(offset + sizeof(int))));
+            Assert.Equal(payload, WireBytes.Read<int>(bytes.AsSpan(offset)));
+            Assert.Equal(count, WireBytes.Read<int>(bytes.AsSpan(offset + sizeof(int))));
             offset += sizeof(int) + payload;
         }
-        Assert.Equal(123, BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(offset)));
+        Assert.Equal(123, WireBytes.Read<int>(bytes.AsSpan(offset)));
 
         DictionaryRecord? decoded = null;
         Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref decoded));
@@ -179,12 +178,12 @@ public sealed class SmallDenseDictionaryWriteTest
     private static byte[] GetWireBytes(Dictionary<int, int> dictionary)
     {
         byte[] bytes = new byte[sizeof(int) + dictionary.Count * (2 * sizeof(int))];
-        BinaryPrimitives.WriteInt32LittleEndian(bytes, dictionary.Count);
+        WireBytes.Write<int>(bytes, dictionary.Count);
         int offset = sizeof(int);
         foreach (var pair in dictionary)
         {
-            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), pair.Key);
-            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset + sizeof(int)), pair.Value);
+            WireBytes.Write<int>(bytes.AsSpan(offset), pair.Key);
+            WireBytes.Write<int>(bytes.AsSpan(offset + sizeof(int)), pair.Value);
             offset += 2 * sizeof(int);
         }
         return bytes;

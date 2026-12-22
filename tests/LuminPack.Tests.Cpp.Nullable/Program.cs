@@ -1,4 +1,5 @@
-using System.Buffers.Binary;
+using System.Runtime.InteropServices;
+using LuminPack.Core;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -76,11 +77,11 @@ internal static class NullableFixture
             _ => throw new InvalidDataException("The CLR nullable stride is outside the fixture's storage models.")
         };
         ReadOnlySpan<byte> array = document[1..];
-        if (BinaryPrimitives.ReadInt32LittleEndian(array) != 2)
+        if (LuminPackReader.Read<int>(ref MemoryMarshal.GetReference(array[..sizeof(int)])) != 2)
             throw new InvalidDataException("The Native nullable array count differs from the fixture.");
         ReadOnlySpan<byte> slots = array.Slice(sizeof(int), 2 * stride);
         if (slots[0] != 1 || slots[stride] != 0 ||
-            BinaryPrimitives.ReadInt64LittleEndian(slots.Slice(payloadOffset)) != 0x1122334455667788)
+            LuminPackReader.Read<long>(ref MemoryMarshal.GetReference(slots.Slice(payloadOffset, sizeof(long)))) != 0x1122334455667788)
             throw new InvalidDataException("The nullable fixture differs from the CLR Native flag and payload layout.");
     }
 #endif

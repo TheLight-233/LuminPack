@@ -386,7 +386,7 @@ public ref partial struct LuminPackJsonReader
 #endif
         // A word is also a complete fallback block when SIMD is unavailable.
         // Only little-endian words can use the least significant stop directly.
-        while (i <= length - IntPtr.Size)
+        while (i <= length - Unsafe.SizeOf<IntPtr>())
         {
             nuint word = Unsafe.ReadUnaligned<nuint>(ref Unsafe.Add(ref first, i));
             if ((word & unchecked((nuint)0x8080808080808080UL)) != 0)
@@ -400,7 +400,7 @@ public ref partial struct LuminPackJsonReader
 #endif
                 break;
             }
-            i += IntPtr.Size;
+            i += Unsafe.SizeOf<IntPtr>();
         }
         while (i < length)
         {
@@ -547,7 +547,7 @@ public ref partial struct LuminPackJsonReader
                 continue;
             }
 #if NET8_0_OR_GREATER
-            if (IntPtr.Size == 8 && BitConverter.IsLittleEndian && scan <= length - 6 &&
+            if (Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian && scan <= length - 6 &&
                 FourSimpleEscapes(ref Unsafe.Add(ref source, scan - 2), out uint four))
             {
                 Unsafe.WriteUnaligned(ref buffer[written], four);
@@ -581,7 +581,7 @@ public ref partial struct LuminPackJsonReader
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void CopyDocumentRun(ref byte input, ref byte output, int count)
     {
-        if (IntPtr.Size == 8 && (uint)(count - 8) <= 8)
+        if (Unsafe.SizeOf<IntPtr>() == 8 && (uint)(count - 8) <= 8)
         {
             Unsafe.WriteUnaligned(ref output, Unsafe.ReadUnaligned<ulong>(ref input));
             Unsafe.WriteUnaligned(ref Unsafe.Add(ref output, count - 8),
@@ -928,7 +928,7 @@ public ref partial struct LuminPackJsonReader
 #endif
         // One native word covers two or four UTF-16 units. A borrow may
         // mark later lanes, so inspect only the first mismatch or escape.
-        int width = IntPtr.Size / sizeof(char);
+        int width = Unsafe.SizeOf<IntPtr>() / sizeof(char);
         nuint ones = unchecked((nuint)0x0001000100010001UL);
         nuint high = ones << 15;
         nuint low = ~high;

@@ -10,11 +10,11 @@ internal static partial class SerializerIssueRegression
         const string source = """
             using System;
             using System.Buffers;
-            using System.Buffers.Binary;
             using System.Collections.Generic;
             using System.Numerics;
             using LuminPack;
             using LuminPack.Attribute;
+            using LuminPack.Core;
             using LuminPack.Option;
             using LuminPack.Utility;
 
@@ -202,12 +202,13 @@ internal static partial class SerializerIssueRegression
                     var record = new FixedRecord { Number = 17, Position = new Vector3(1, -2, 3), Ticks = -27, Tag = tag };
                     byte[] bytes = LuminPackSerializer.Serialize(record);
                     Span<byte> expected = stackalloc byte[41];
-                    expected[0] = 4;
-                    BinaryPrimitives.WriteInt32LittleEndian(expected[1..], 17);
-                    BinaryPrimitives.WriteSingleLittleEndian(expected[5..], 1);
-                    BinaryPrimitives.WriteSingleLittleEndian(expected[9..], -2);
-                    BinaryPrimitives.WriteSingleLittleEndian(expected[13..], 3);
-                    BinaryPrimitives.WriteInt64LittleEndian(expected[17..], -27);
+                    ReadOnlySpan<byte> prefix = stackalloc byte[]
+                    {
+                        4, 17, 0, 0, 0,
+                        0, 0, 0x80, 0x3F, 0, 0, 0, 0xC0, 0, 0, 0x40, 0x40,
+                        0xE5, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF
+                    };
+                    prefix.CopyTo(expected);
                     tag.TryWriteBytes(expected[25..]);
                     if (!bytes.AsSpan().SequenceEqual(expected) ||
                         LuminPackSerializer.Deserialize<FixedRecord>(bytes).Position != record.Position)
@@ -261,15 +262,15 @@ internal static partial class SerializerIssueRegression
                         bytes[descriptors + 7] != 16 || bytes[descriptors + 15] != 8 ||
                         bytes[descriptors + 23] != 255 || bytes[descriptors + 31] != 255 || bytes[descriptors + 39] != 255 ||
                         !bytes.AsSpan(payload, 16).SequenceEqual(tag.ToByteArray()) ||
-                        BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(payload + 24)) != 16 ||
-                        BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(payload + 44)) != 20)
+                        LuminPackReader.Read<int>(ref bytes.AsSpan(payload + 24, sizeof(int))[0]) != 16 ||
+                        LuminPackReader.Read<int>(ref bytes.AsSpan(payload + 44, sizeof(int))[0]) != 20)
                         throw new Exception("Versioned fixed or scoped member framing changed.");
                     var versionCopy = LuminPackSerializer.Deserialize<VersionRecord>(bytes);
                     if (versionCopy.Tag != tag || versionCopy.Time.ToBinary() != version.Time.ToBinary() ||
                         !versionCopy.Numbers.AsSpan().SequenceEqual(version.Numbers) || versionCopy.Pairs.Count != 2 ||
                         versionCopy.Pairs[19] != 23 || versionCopy.Text[29] != "Cat")
                         throw new Exception("Named raw or variable payload changed.");
-                    BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(payload + 24), 17);
+                    LuminPackWriter.Write(ref bytes.AsSpan(payload + 24, sizeof(int))[0], 17);
                     try
                     {
                         _ = LuminPackSerializer.Deserialize<VersionRecord>(bytes);
@@ -338,6 +339,7 @@ internal static partial class SerializerIssueRegression
             using System.Linq;
             using LuminPack;
             using LuminPack.Attribute;
+            using LuminPack.Core;
             using LuminPack.Option;
             [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
             [LuminPackable] public sealed class Coordinates { public int X; public int Y; }

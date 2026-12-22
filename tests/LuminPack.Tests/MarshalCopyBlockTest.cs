@@ -76,7 +76,7 @@ public unsafe class MarshalCopyBlockTest
             var data = input.AsSpan(offset, length);
             ulong hash = LuminPack.Internal.XxHash3.Hash64Utf8(data);
             Assert.Equal(hash, LuminPack.Internal.XxHash3.Hash64(ref MemoryMarshal.GetReference(data), (uint)data.Length));
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(word, hash);
+            WireBytes.WriteUInt64LittleEndian(word, hash);
             digest.AppendData(word);
             var chars = MemoryMarshal.Cast<byte, char>(data.Slice(0, length & ~1));
             Assert.Equal(LuminPack.Internal.XxHash3.Hash64Utf8(MemoryMarshal.AsBytes(chars)),
@@ -347,7 +347,7 @@ public unsafe class MarshalCopyBlockTest
                 int width = sizeof(int) + length;
                 byte* record = atEnd ? pages + 2 * page - width : pages + page;
                 var input = new Span<byte>(record, width);
-                System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(input, (length << 1) | 1);
+                WireBytes.WriteInt32LittleEndian(input, (length << 1) | 1);
                 char[] chars = new char[length];
                 for (int i = 0; i < length; i++)
                     chars[i] = (char)(input[sizeof(int) + i] = (byte)(value + i * 73));

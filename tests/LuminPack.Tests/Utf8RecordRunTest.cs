@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Text;
 using LuminPack.Core;
 using LuminPack.Option;
@@ -112,8 +111,8 @@ public sealed class Utf8RecordRunTest
     {
         bytes ??= Encoding.UTF8.GetBytes(text);
         byte[] record = new byte[8 + bytes.Length];
-        BinaryPrimitives.WriteInt32LittleEndian(record, bytes.Length);
-        BinaryPrimitives.WriteInt32LittleEndian(record.AsSpan(4), text.Length);
+        WireBytes.Write<int>(record, bytes.Length);
+        WireBytes.Write<int>(record.AsSpan(4), text.Length);
         bytes.CopyTo(record, 8);
         return record;
     }
@@ -218,8 +217,8 @@ public sealed class Utf8RecordRunTest
     {
         const int start = 3;
         byte[] storage = new byte[start + 8 + bytes.Length];
-        BinaryPrimitives.WriteInt32LittleEndian(storage.AsSpan(start), bytes.Length);
-        BinaryPrimitives.WriteInt32LittleEndian(storage.AsSpan(start + 4), characters);
+        WireBytes.Write<int>(storage.AsSpan(start), bytes.Length);
+        WireBytes.Write<int>(storage.AsSpan(start + 4), characters);
         bytes.CopyTo(storage, start + 8);
         foreach (string? original in new[] { null, existing })
         {

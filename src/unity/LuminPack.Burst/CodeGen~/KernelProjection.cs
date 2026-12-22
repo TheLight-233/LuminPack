@@ -78,6 +78,13 @@ internal static class KernelProjection
             AppendOrigin(output, root, file);
             var methods = Read(root, file, Modern).DescendantNodes().OfType<MethodDeclarationSyntax>().GroupBy(m => m.Identifier.ValueText)
                 .ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.Ordinal);
+            // Keep the vectorized traversal and target-width load; only the endian swap needs the portable body.
+            if (file == hash)
+            {
+                var portableHash = Modern.WithPreprocessorSymbols(Modern.PreprocessorSymbolNames.Append("LUMINPACK_XXHASH3_PORTABLE"));
+                methods["ReverseBytes"] = Read(root, file, portableHash).DescendantNodes().OfType<MethodDeclarationSyntax>()
+                    .Where(m => m.Identifier.ValueText == "ReverseBytes").ToArray();
+            }
             foreach (string name in names)
             {
                 if (!methods.TryGetValue(name, out var overloads))
@@ -136,8 +143,8 @@ internal static class KernelProjection
                     }
                     // The Boolean mask repeats in every byte, so the byte order of a scalar load is immaterial.
                     if (name == "AreCanonicalBooleans")
-                        body = body.Replace("BinaryPrimitives.ReadUInt32LittleEndian", "KernelMemory.ReadWord<uint>", StringComparison.Ordinal)
-                            .Replace("BinaryPrimitives.ReadUInt64LittleEndian", "KernelMemory.ReadWord<ulong>", StringComparison.Ordinal);
+                        body = body.Replace("LuminPackReader.ReadUInt32LittleEndian", "KernelMemory.ReadWord<uint>", StringComparison.Ordinal)
+                            .Replace("LuminPackReader.ReadUInt64LittleEndian", "KernelMemory.ReadWord<ulong>", StringComparison.Ordinal);
                     output.AppendLine(body);
                 }
             }

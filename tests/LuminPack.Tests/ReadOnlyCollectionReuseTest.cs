@@ -1,5 +1,4 @@
 #if LUMINPACK_NEXT_GENERATOR
-using System.Buffers.Binary;
 using System.Collections.ObjectModel;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -56,7 +55,7 @@ public sealed class ReadOnlyCollectionReuseTest
 
         Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref target));
         byte[] forged = (byte[])bytes.Clone();
-        BinaryPrimitives.WriteInt32LittleEndian(forged, int.MaxValue);
+        WireBytes.WriteInt32LittleEndian(forged, int.MaxValue);
         Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(forged, ref target));
         Assert.Same(prior, target);
         Assert.Equal(initial, backingArray);

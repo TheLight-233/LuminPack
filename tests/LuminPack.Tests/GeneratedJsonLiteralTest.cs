@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Text;
 using LuminPack.Core;
 using LuminPack.Option;
@@ -174,7 +175,7 @@ public class GeneratedJsonLiteralTest
                 if (generated)
                 {
                     int width = utf8 ? utf8Head.Length - (first ? 1 : 0) : 2 * (property.Length - (first ? 1 : 0));
-                    bool expected = IntPtr.Size == 8 && writer.Buffer.Length - position >= width;
+                    bool expected = Unsafe.SizeOf<IntPtr>() == 8 && writer.Buffer.Length - position >= width;
                     bool written = writer.TryWriteGeneratedPropertyName<TOptions>(utf8Head, property.AsSpan());
                     Assert.Equal(expected, written);
                     if (written)

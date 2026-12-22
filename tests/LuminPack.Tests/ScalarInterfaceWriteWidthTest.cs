@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPack;
@@ -626,7 +625,7 @@ public sealed class ScalarInterfaceWriteWidthTest
                 AssertWire(writeSet(source), expected);
                 AssertWire(writeReadOnlySet(source), expected);
             }
-            Assert.Equal(-1, BinaryPrimitives.ReadInt32LittleEndian(writeList(null!)));
+            Assert.Equal(-1, WireBytes.Read<int>(writeList(null!)));
         }
     }
 
@@ -642,7 +641,7 @@ public sealed class ScalarInterfaceWriteWidthTest
             return;
         }
         var expected = new byte[4 + checked(values.Length * Unsafe.SizeOf<T>())];
-        BinaryPrimitives.WriteInt32LittleEndian(expected, values.Length);
+        WireBytes.WriteInt32LittleEndian(expected, values.Length);
         MemoryMarshal.AsBytes(values.AsSpan()).CopyTo(expected.AsSpan(4));
         Assert.Equal(expected, actual);
     }

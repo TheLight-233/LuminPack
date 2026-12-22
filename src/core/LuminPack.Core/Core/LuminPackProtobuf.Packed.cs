@@ -66,7 +66,7 @@ public ref partial struct LuminPackWriter
         int i = 0;
         ref T first = ref MemoryMarshal.GetReference(values);
 #if NET8_0_OR_GREATER
-        if (IntPtr.Size == 8 && Simd128.CanShuffle && values.Length >= 8 &&
+        if (Unsafe.SizeOf<IntPtr>() == 8 && Simd128.CanShuffle && values.Length >= 8 &&
             Unsafe.SizeOf<T>() is 4 or 8)
         {
             // Shuffle a full input vector, leaving zero lanes for the repeated key. The last scalar
@@ -169,7 +169,7 @@ public ref partial struct LuminPackWriter
         ref int input = ref MemoryMarshal.GetReference(values);
         int i = 0;
         // Use the runtime's native SIMD width. Narrow preserves lane order across platforms.
-        if (IntPtr.Size == 8 && Vector.IsHardwareAccelerated)
+        if (Unsafe.SizeOf<IntPtr>() == 8 && Vector.IsHardwareAccelerated)
         {
             int width = Vector<int>.Count;
             for (; i <= values.Length - Vector<byte>.Count; i += Vector<byte>.Count)
@@ -217,7 +217,7 @@ public ref partial struct LuminPackWriter
         ref byte output = ref Current;
         ref int input = ref MemoryMarshal.GetReference(values);
         int i = 0;
-        if (IntPtr.Size == 8 && Vector.IsHardwareAccelerated)
+        if (Unsafe.SizeOf<IntPtr>() == 8 && Vector.IsHardwareAccelerated)
         {
             int width = Vector<int>.Count;
             for (; i <= values.Length - Vector<short>.Count; i += Vector<short>.Count)
@@ -601,7 +601,7 @@ public ref partial struct LuminPackProtobufReader
         bool compare = !previous.IsEmpty;
         int count = compare ? previous.Length : destination.Length;
         if (count < 16 || source.Length != (uint)count * 2 || !BitConverter.IsLittleEndian ||
-            IntPtr.Size != 8 || !Vector.IsHardwareAccelerated)
+            Unsafe.SizeOf<IntPtr>() != 8 || !Vector.IsHardwareAccelerated)
             return false;
 
         ref int expected = ref MemoryMarshal.GetReference(previous);
@@ -688,7 +688,7 @@ public ref partial struct LuminPackProtobufReader
         ref int output = ref MemoryMarshal.GetReference(destination);
         ref byte input = ref MemoryMarshal.GetReference(source);
         int i = 0;
-        if (IntPtr.Size == 8 && Vector.IsHardwareAccelerated)
+        if (Unsafe.SizeOf<IntPtr>() == 8 && Vector.IsHardwareAccelerated)
         {
             int width = Vector<int>.Count;
             for (; i <= source.Length - Vector<byte>.Count; i += Vector<byte>.Count)
@@ -741,7 +741,7 @@ public ref partial struct LuminPackProtobufReader
         ref byte input = ref MemoryMarshal.GetReference(source);
         int index = 0;
 #if NET8_0_OR_GREATER
-        if (IntPtr.Size == 8 && Vector.IsHardwareAccelerated)
+        if (Unsafe.SizeOf<IntPtr>() == 8 && Vector.IsHardwareAccelerated)
         {
             for (; index <= source.Length - Vector<byte>.Count; index += Vector<byte>.Count)
                 count -= Vector.Sum(Vector.LoadUnsafe(ref input, (nuint)index) >> 7);

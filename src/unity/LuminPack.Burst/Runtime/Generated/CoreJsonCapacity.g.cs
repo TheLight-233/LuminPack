@@ -9,7 +9,7 @@ using BitOperations = LuminPack.Burst.KernelBits;
 
 namespace LuminPack.Burst
 {
-    // Core source SHA256: Core/Json/LuminPackJsonReader.Capacity.cs 58E3EC3FA1E99F491B07A8109CEBFFDE011B21A8B5A4A4DD0C8C89A20333AB6F
+    // Core source SHA256: Core/Json/LuminPackJsonReader.Capacity.cs 95C4C549BDD412B13B9B3252E1D0B9238606D21D081E9A76456234F6C3662447
     internal static unsafe class CoreJsonCapacity
     {
         /// <summary>Scans complete UTF-8 blocks with cross-block quote and escape state.</summary>
@@ -137,7 +137,7 @@ namespace LuminPack.Burst
                     commas = Vector128.ExtractMostSignificantBits(Vector128.Equals(v, Vector128.Create((byte)',')));
                     width = 16;
                 }
-                else if (IntPtr.Size == 8 && remaining >= 8)
+                else if (Unsafe.SizeOf<IntPtr>() == 8 && remaining >= 8)
                 {
                     var v = Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<byte, byte>(ref MemoryMarshal.GetReference(input.Slice(offset, 8))));
                     var folded = v | 0x2020202020202020UL;
@@ -376,7 +376,7 @@ namespace LuminPack.Burst
                     commas = Vector128.ExtractMostSignificantBits(Vector128.Equals(v, Vector128.Create((ushort)',')));
                     width = 8;
                 }
-                else if (IntPtr.Size == 8 && remaining >= 4)
+                else if (Unsafe.SizeOf<IntPtr>() == 8 && remaining >= 4)
                 {
                     var v = Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(input.Slice(offset, 4))));
                     var folded = v | 0x20002000200020UL;
@@ -704,7 +704,7 @@ namespace LuminPack.Burst
             return -1;
         }
 
-        // Core source SHA256: Core/Json/LuminPackJsonReader.Capacity.cs 58E3EC3FA1E99F491B07A8109CEBFFDE011B21A8B5A4A4DD0C8C89A20333AB6F
+        // Core source SHA256: Core/Json/LuminPackJsonReader.Capacity.cs 95C4C549BDD412B13B9B3252E1D0B9238606D21D081E9A76456234F6C3662447
         /// <summary>Computes inclusive quote parity for the valid lanes in this block.</summary>
         /// <param name="quotes">Positions of unescaped quotes.</param>
         /// <param name="width">The number of valid lanes.</param>

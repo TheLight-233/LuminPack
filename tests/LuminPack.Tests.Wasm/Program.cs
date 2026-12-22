@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -18,7 +19,7 @@ const bool accelerated = true;
 const bool accelerated = false;
 #endif
 int checks = 0;
-Check(RuntimeInformation.ProcessArchitecture == Architecture.Wasm && IntPtr.Size == 4);
+Check(RuntimeInformation.ProcessArchitecture == Architecture.Wasm && Unsafe.SizeOf<IntPtr>() == 4);
 Check(PackedSimd.IsSupported == accelerated && Vector128.IsHardwareAccelerated == accelerated);
 Check(Simd128.CanShuffle == accelerated);
 Check(Simd128.CanScanText == accelerated);

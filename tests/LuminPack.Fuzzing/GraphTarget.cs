@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using LuminPack;
 using LuminPack.Fuzzing;
 
@@ -129,7 +128,9 @@ internal sealed class GraphTarget : IFuzzTarget
         ulong digest = unchecked((offset ^ record[3]) * prime);
         foreach (byte octet in record.AsSpan(12, descriptorEnd - 12))
             digest = unchecked((digest ^ octet) * prime);
-        BinaryPrimitives.WriteUInt64LittleEndian(record.AsSpan(4), digest);
+        Span<byte> schema = record.AsSpan(4, sizeof(ulong));
+        for (int i = 0; i < schema.Length; i++)
+            schema[i] = unchecked((byte)(digest >> (8 * i)));
     }
 
     /// <summary>Creates scoped full and short records followed by a full record outside their scope.</summary>

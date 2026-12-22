@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json.Nodes;
 
@@ -53,13 +52,17 @@ internal static partial class PortableGenerateCommand
                 heads.Add(text, index = heads.Count);
             return "jsonHead" + index;
         }
+        /// <summary>Combines four bytes into the little-endian word expected by the TypeScript writer.</summary>
+        static uint ReadHead(ReadOnlySpan<byte> bytes) =>
+            (uint)bytes[0] | ((uint)bytes[1] << 8) | ((uint)bytes[2] << 16) | ((uint)bytes[3] << 24);
+
         string WriteHead(string text)
         {
             var bytes = Encoding.UTF8.GetBytes(text);
             if (bytes.Length is >= 4 and <= 8)
             {
-                uint first = BinaryPrimitives.ReadUInt32LittleEndian(bytes);
-                uint last = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(bytes.Length - 4));
+                uint first = ReadHead(bytes);
+                uint last = ReadHead(bytes.AsSpan(bytes.Length - 4));
                 return $"out.head({first},{last},{bytes.Length})";
             }
             return $"out.literal({Head(text)})";

@@ -1,5 +1,4 @@
 #if LUMINPACK_NEXT_GENERATOR
-using System.Buffers.Binary;
 using System.Collections.ObjectModel;
 using System.Numerics;
 using System.Text;
@@ -65,14 +64,14 @@ public partial class BinaryHashTest
         static byte[] Block(byte tag, int stride)
         {
             byte[] block = new byte[5 + count * stride];
-            BinaryPrimitives.WriteInt32LittleEndian(block, count);
+            WireBytes.WriteInt32LittleEndian(block, count);
             block[4] = tag;
             for (int i = 0; i < count; i++)
             {
                 Span<byte> element = block.AsSpan(5 + i * stride, stride);
                 element.Fill(tag);
                 element[0] = unchecked((byte)i);
-                BinaryPrimitives.WriteInt64LittleEndian(element[^8..], i);
+                WireBytes.WriteInt64LittleEndian(element[^8..], i);
             }
             return block;
         }

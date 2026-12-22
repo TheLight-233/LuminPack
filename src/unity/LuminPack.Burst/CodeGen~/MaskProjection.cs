@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -8,6 +7,17 @@ using static CoreProjection;
 /// <summary>Maps Core's UTF-8 shuffle tables to Burst's immutable primitive arrays.</summary>
 internal static class MaskProjection
 {
+    /// <summary>Packs eight evaluated mask bytes into a little-endian vector lane constant.</summary>
+    /// <param name="bytes">The evaluated mask bytes, starting at the lane to pack.</param>
+    /// <returns>The constant whose low byte is the first mask byte.</returns>
+    internal static ulong ReadMaskWord(ReadOnlySpan<byte> bytes)
+    {
+        ulong word = 0;
+        for (int i = 0; i < sizeof(ulong); i++)
+            word |= (ulong)bytes[i] << (8 * i);
+        return word;
+    }
+
     /// <summary>Evaluates the two scalar escape tables using the actual Core declarations.</summary>
     /// <param name="output">Projected reader.</param><param name="root">Source root.</param>
     /// <returns>Whether both byte tables were generated.</returns>
@@ -48,8 +58,8 @@ internal static class MaskProjection
                 Environment.Exit(1);
             }
             body = body.Replace($"Vector128.LoadUnsafe(ref MemoryMarshal.GetReference({token.Text}))",
-                $"Vector128.Create(0x{System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(bytes):X16}UL, " +
-                $"0x{System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(8)):X16}UL).AsByte()");
+                $"Vector128.Create(0x{ReadMaskWord(bytes):X16}UL, " +
+                $"0x{ReadMaskWord(bytes.AsSpan(8)):X16}UL).AsByte()");
         }
         return body.Replace("ref ulong table = ref MemoryMarshal.GetArrayDataReference(Utf8Runs.Compaction.Retained);", "")
             .Replace("Unsafe.Add(ref table, left)", "Utf8Runs.Utf8Masks[1024u + left]")
@@ -89,7 +99,7 @@ internal static class MaskProjection
         output.AppendLine("internal static readonly ulong[] Utf8Masks = new ulong[] {");
         for (int offset = 0; offset < bytes.Length; offset += 8)
         {
-            output.Append("0x").Append(BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(offset, 8)).ToString("X16")).Append("UL,");
+            output.Append("0x").Append(ReadMaskWord(bytes.AsSpan(offset, 8)).ToString("X16")).Append("UL,");
             if (offset % 64 == 56)
                 output.AppendLine();
         }

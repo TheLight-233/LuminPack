@@ -1,9 +1,9 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using LuminPack.Code;
+using LuminPack.Core;
 using LuminPack.Option;
 
 namespace LuminPack.Utility;
@@ -166,7 +166,7 @@ public static partial class LuminBinaryHash
         {
             if (_remaining.Length < 4)
                 return -2;
-            int value = BinaryPrimitives.ReadInt32LittleEndian(_remaining);
+            int value = LuminPackReader.ReadInt32LittleEndian(_remaining);
             Append(4);
             return value;
         }

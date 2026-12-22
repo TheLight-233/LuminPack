@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Buffers.Text;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
@@ -1213,7 +1212,7 @@ namespace LuminPack.Core
                         result = -result;
                 }
 #if NET8_0_OR_GREATER
-                else if (IntPtr.Size == 8 && CanReadBuiltInFloat<TOptions>() &&
+                else if (Unsafe.SizeOf<IntPtr>() == 8 && CanReadBuiltInFloat<TOptions>() &&
                     TryRoundScaled<float>(mantissa, exponent, exact, out ulong bits))
                 {
                     result = BitConverter.UInt32BitsToSingle((uint)bits);
@@ -1314,7 +1313,7 @@ namespace LuminPack.Core
                         result = -result;
                 }
 #if NET8_0_OR_GREATER
-                else if (IntPtr.Size == 8 && CanReadBuiltInFloat<TOptions>() &&
+                else if (Unsafe.SizeOf<IntPtr>() == 8 && CanReadBuiltInFloat<TOptions>() &&
                     TryRoundScaled<double>(mantissa, exponent, exact, out ulong bits))
                 {
                     result = BitConverter.UInt64BitsToDouble(bits);
@@ -1566,9 +1565,9 @@ namespace LuminPack.Core
             {
                 truth = input[0] == 't';
                 valid = truth
-                    ? input.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(input) == 0x65757274u
+                    ? input.Length >= 4 && LuminPackReader.ReadUInt32LittleEndian(input) == 0x65757274u
                     : input.Length >= 5 && input[0] == 'f' &&
-                      BinaryPrimitives.ReadUInt32LittleEndian(input.Slice(1)) == 0x65736C61u;
+                      LuminPackReader.ReadUInt32LittleEndian(input.Slice(1)) == 0x65736C61u;
             }
             else
             {
@@ -1618,7 +1617,7 @@ namespace LuminPack.Core
         {
             var input = Buffer.Slice(Position);
             if (Unsafe.SizeOf<TCodeUnit>() == 1
-                ? input.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(input) == 0x6C6C756Eu
+                ? input.Length >= 4 && LuminPackReader.ReadUInt32LittleEndian(input) == 0x6C6C756Eu
                 : MemoryMarshal.Cast<byte, char>(input).StartsWith("null".AsSpan()))
             {
                 Advance(4 * Unsafe.SizeOf<TCodeUnit>());

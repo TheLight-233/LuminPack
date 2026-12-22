@@ -18,7 +18,7 @@ public ref partial struct LuminPackJsonReader
     private const int Utf8LocalChars = 512;
 
     /// <summary>Whether the host can scan a complete UTF-8 block before decoding it.</summary>
-    private static bool UseUtf8StringScan => Internal.Simd128.IsWasm || IntPtr.Size == 8 &&
+    private static bool UseUtf8StringScan => Internal.Simd128.IsWasm || Unsafe.SizeOf<IntPtr>() == 8 &&
         (Sse2.IsSupported || (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian));
 
     /// <summary>Flags high bytes, controls, escapes and quotes in one bounded literal block.</summary>
@@ -129,7 +129,7 @@ public ref partial struct LuminPackJsonReader
     public bool TryReadCompactProperty<TOptions>(out string key) where TOptions : struct, ILuminPackOptions
     {
         key = null!;
-        if (IntPtr.Size != 8 || !BitConverter.IsLittleEndian || !Vector128.IsHardwareAccelerated ||
+        if (Unsafe.SizeOf<IntPtr>() != 8 || !BitConverter.IsLittleEndian || !Vector128.IsHardwareAccelerated ||
             !IsBuiltInStrictJson<TOptions>() || default(TOptions).JsonByteCount(1) != 1 || Depth <= 0 || !IsCurrentContainerObject())
             return false;
         // Follow the key-to-colon transition of yyjson's read_root_minify.

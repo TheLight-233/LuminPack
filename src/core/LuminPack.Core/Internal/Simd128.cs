@@ -14,7 +14,7 @@ internal static class Simd128
     internal static bool IsWasm => PackedSimd.IsSupported;
 
     /// <summary>Whether bounded text scans can use vector loads independently of 64-bit scalar tails.</summary>
-    internal static bool CanScanText => Vector128.IsHardwareAccelerated && (IntPtr.Size == 8 || IsWasm);
+    internal static bool CanScanText => Vector128.IsHardwareAccelerated && (Unsafe.SizeOf<IntPtr>() == 8 || IsWasm);
 
     /// <summary>Whether the runtime supports byte table lookup with a high-bit zero selector.</summary>
     internal static bool CanShuffle => Ssse3.IsSupported || AdvSimd.Arm64.IsSupported || IsWasm;
@@ -23,7 +23,7 @@ internal static class Simd128
     internal static bool CanNarrowJson => AdvSimd.Arm64.IsSupported || IsWasm;
 
     /// <summary>Whether byte shuffles are available for text kernels with bounded vector loads.</summary>
-    internal static bool CanShuffleText => IsWasm || (IntPtr.Size == 8 && CanShuffle);
+    internal static bool CanShuffleText => IsWasm || (Unsafe.SizeOf<IntPtr>() == 8 && CanShuffle);
 
     /// <summary>Looks up byte lanes. Padding selectors always have their high bit set.</summary>
     /// <param name="table">The sixteen source bytes.</param>

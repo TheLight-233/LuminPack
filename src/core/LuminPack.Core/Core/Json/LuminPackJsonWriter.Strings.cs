@@ -125,7 +125,7 @@ namespace LuminPack.Core
             {
                 ushort packed = (ushort)(Backslash | ((uint)escaped << 8));
                 if (!BitConverter.IsLittleEndian)
-                    packed = global::System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(packed);
+                    packed = LuminPackEndian.Reverse(packed);
                 Unsafe.WriteUnaligned(ref destination, packed);
             }
             else
@@ -134,8 +134,8 @@ namespace LuminPack.Core
                 ushort tail = (ushort)(HexChar((value >> 4) & 0xF) | (uint)HexChar(value & 0xF) << 8);
                 if (!BitConverter.IsLittleEndian)
                 {
-                    head = global::System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(head);
-                    tail = global::System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(tail);
+                    head = LuminPackEndian.Reverse(head);
+                    tail = LuminPackEndian.Reverse(tail);
                 }
                 Unsafe.WriteUnaligned(ref destination, head);
                 Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, 4), tail);

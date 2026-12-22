@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Collections;
 using LuminPack;
 using LuminPack.Option;
@@ -44,7 +43,7 @@ public sealed class ScalarInterfaceWriteTest
         foreach (byte[] bytes in new[] { LuminPackSerializer.Serialize(in set), LuminPackSerializer.Serialize(in readOnly), LuminPackSerializer.Serialize(in list) })
         {
             Assert.Equal(4, bytes.Length);
-            Assert.Equal(-1, BinaryPrimitives.ReadInt32LittleEndian(bytes));
+            Assert.Equal(-1, WireBytes.Read<int>(bytes));
         }
     }
 
@@ -103,7 +102,7 @@ public sealed class ScalarInterfaceWriteTest
             {
                 byte[] bytes = LuminPackSerializer.Serialize(in holder.Value);
                 Assert.Equal(16, bytes.Length);
-                int start = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4));
+                int start = WireBytes.Read<int>(bytes.AsSpan(4));
                 Assert.True(start is 1 or 10);
                 AssertWire(bytes, start == 1 ? [1, 3, 5] : [10, 12, 14]);
             }
@@ -135,9 +134,9 @@ public sealed class ScalarInterfaceWriteTest
     private static void AssertWire(byte[] actual, int[] values)
     {
         var expected = new byte[4 + values.Length * 4];
-        BinaryPrimitives.WriteInt32LittleEndian(expected, values.Length);
+        WireBytes.WriteInt32LittleEndian(expected, values.Length);
         for (int index = 0; index < values.Length; index++)
-            BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(4 + index * 4), values[index]);
+            WireBytes.WriteInt32LittleEndian(expected.AsSpan(4 + index * 4), values[index]);
         Assert.Equal(expected, actual);
     }
 

@@ -233,12 +233,12 @@ internal static partial class SerializerImmutableListWriteRegression
                             else
                             {
                                 expected = new byte[4 + count * 8];
-                                System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(expected, count);
+                                StoreWord(expected.AsSpan(0, sizeof(int)), count);
                                 int offset = 4;
                                 foreach (var pair in entries[index])
                                 {
-                                    System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(offset), pair.Key);
-                                    System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(offset + 4), pair.Value);
+                                    StoreWord(expected.AsSpan(offset, sizeof(int)), pair.Key);
+                                    StoreWord(expected.AsSpan(offset + 4, sizeof(int)), pair.Value);
                                     offset += 8;
                                 }
                             }
@@ -247,6 +247,11 @@ internal static partial class SerializerImmutableListWriteRegression
                         }
                     }
                 }
+            }
+            private static void StoreWord(Span<byte> destination, int value)
+            {
+                for (int i = 0; i < destination.Length; i++)
+                    destination[i] = unchecked((byte)(value >> (8 * i)));
             }
             private static void CheckReturn<T>(Action write, int count, bool selectedFailure = true)
             {

@@ -1,9 +1,10 @@
 using System;
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using LuminPack.Core;
+using LuminPack.Utility;
 
 namespace LuminPack.Code;
 
@@ -23,9 +24,9 @@ public static partial class LuminPackMarshal
             {
                 0 => 0,
                 1 => unchecked((sbyte)source[0]),
-                2 => BinaryPrimitives.ReadInt16LittleEndian(source),
-                3 => BinaryPrimitives.ReadUInt16LittleEndian(source) | (unchecked((sbyte)source[2]) << 16),
-                _ => BinaryPrimitives.ReadInt32LittleEndian(source)
+                2 => LuminPackReader.ReadInt16LittleEndian(source),
+                3 => LuminPackReader.ReadUInt16LittleEndian(source) | (unchecked((sbyte)source[2]) << 16),
+                _ => LuminPackReader.ReadInt32LittleEndian(source)
             };
             value = new BigInteger(small);
             return;
@@ -34,8 +35,8 @@ public static partial class LuminPackMarshal
         {
             // The high word sign-extends the payload. Overlap repeats the same bits in the middle.
             int shift = source.Length - sizeof(int);
-            long high = BinaryPrimitives.ReadInt32LittleEndian(source.Slice(shift));
-            value = new BigInteger((high << (shift * 8)) | BinaryPrimitives.ReadUInt32LittleEndian(source));
+            long high = LuminPackReader.ReadInt32LittleEndian(source.Slice(shift));
+            value = new BigInteger((high << (shift * 8)) | LuminPackReader.ReadUInt32LittleEndian(source));
             return;
         }
         if (source[source.Length - 1] == byte.MaxValue &&
@@ -86,10 +87,10 @@ public static partial class LuminPackMarshal
             {
                 uint original = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref input, (nint)(uint)index));
                 if (!BitConverter.IsLittleEndian)
-                    original = BinaryPrimitives.ReverseEndianness(original);
+                    original = LuminPackEndian.Reverse(original);
                 uint result = unchecked(0u - original);
                 if (!BitConverter.IsLittleEndian)
-                    result = BinaryPrimitives.ReverseEndianness(result);
+                    result = LuminPackEndian.Reverse(result);
                 Unsafe.WriteUnaligned(ref Unsafe.Add(ref output, (nint)(uint)index), result);
                 if (original != 0)
                 {
@@ -105,7 +106,7 @@ public static partial class LuminPackMarshal
 #endif
             // Keep vector registers out of the constructor's frame. The outlined helper clears their upper halves
             // before returning on x64 AVX paths, avoiding a vector transition at the subsequent BCL constructor call.
-            if (IntPtr.Size == 8 && Vector.IsHardwareAccelerated && length - 1 - index >= Vector<byte>.Count)
+            if (Unsafe.SizeOf<IntPtr>() == 8 && Vector.IsHardwareAccelerated && length - 1 - index >= Vector<byte>.Count)
             {
                 ComplementBigIntegerMagnitude(ref Unsafe.Add(ref input, (nint)(uint)index), ref Unsafe.Add(ref output, (nint)(uint)index), length - 1 - index);
                 index = length - 1;
@@ -134,7 +135,7 @@ public static partial class LuminPackMarshal
 #endif
         ref byte input = ref MemoryMarshal.GetReference(source);
         int index = 0;
-        if (IntPtr.Size == 8 && Vector.IsHardwareAccelerated)
+        if (Unsafe.SizeOf<IntPtr>() == 8 && Vector.IsHardwareAccelerated)
         {
             Vector<byte> low = Vector<byte>.Zero, high = Vector<byte>.Zero;
             for (; index <= source.Length - Vector<byte>.Count * 2; index += Vector<byte>.Count * 2)
@@ -159,7 +160,7 @@ public static partial class LuminPackMarshal
     private static void ComplementBigIntegerMagnitude(ref byte input, ref byte output, int length)
     {
         int index = 0;
-        if (IntPtr.Size == 8 && Vector.IsHardwareAccelerated)
+        if (Unsafe.SizeOf<IntPtr>() == 8 && Vector.IsHardwareAccelerated)
         {
             for (; index <= length - Vector<byte>.Count; index += Vector<byte>.Count)
             {

@@ -354,7 +354,7 @@ public sealed partial class LuminJsonDocument
                 }
             }
 #endif
-            if (IntPtr.Size == 8)
+            if (Unsafe.SizeOf<IntPtr>() == 8)
             {
                 for (; i <= length - 8; i += 8)
                     if ((Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, i)) &

@@ -1,6 +1,5 @@
 using System;
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
@@ -21,7 +20,7 @@ public static partial class LuminBinaryHash
         {
             if (_remaining.Length < sizeof(uint))
                 return -1;
-            uint tag = BinaryPrimitives.ReadUInt32LittleEndian(_remaining);
+            uint tag = LuminPackReader.ReadUInt32LittleEndian(_remaining);
             return Packed(sizeof(uint)) ? (long)tag : -1;
         }
 
@@ -40,7 +39,7 @@ public static partial class LuminBinaryHash
                 return -2;
             if (marker != LuminPackCode.WideTag || _remaining.Length < sizeof(ushort))
                 return -1;
-            int index = BinaryPrimitives.ReadUInt16LittleEndian(_remaining);
+            int index = LuminPackReader.ReadUInt16LittleEndian(_remaining);
             return index >= LuminPackCode.WideTag && Packed(sizeof(ushort)) ? index : -1;
         }
 
@@ -78,7 +77,7 @@ public static partial class LuminBinaryHash
                 return tag;
             if (tag == unchecked((byte)VarIntCodes.UInt16) && _remaining.Length >= sizeof(ushort))
             {
-                int value = BinaryPrimitives.ReadUInt16LittleEndian(_remaining);
+                int value = LuminPackReader.ReadUInt16LittleEndian(_remaining);
                 return value > VarIntCodes.MaxSingleValue && Packed(sizeof(ushort)) ? value : -1;
             }
             if (tag == unchecked((byte)VarIntCodes.UInt32))
@@ -127,7 +126,7 @@ public static partial class LuminBinaryHash
                 int size = count * sizeof(ulong);
                 if (_remaining.Length < sizeof(ulong) + size)
                     return -1;
-                ulong schema = BinaryPrimitives.ReadUInt64LittleEndian(_remaining);
+                ulong schema = LuminPackReader.ReadUInt64LittleEndian(_remaining);
                 var incoming = _remaining.Slice(sizeof(ulong), size);
                 if (!Packed(sizeof(ulong) + size))
                     return -1;
@@ -169,7 +168,7 @@ public static partial class LuminBinaryHash
             scope = default;
             if (_remaining.Length < sizeof(int))
                 return false;
-            int size = BinaryPrimitives.ReadInt32LittleEndian(_remaining);
+            int size = LuminPackReader.ReadInt32LittleEndian(_remaining);
             _remaining = _remaining.Slice(sizeof(int));
             if ((uint)size > (uint)_remaining.Length)
                 return false;
@@ -260,7 +259,7 @@ public static partial class LuminBinaryHash
         {
             Descriptors = new byte[checked(descriptors.Length * sizeof(ulong))];
             for (int i = 0; i < descriptors.Length; i++)
-                BinaryPrimitives.WriteUInt64LittleEndian(Descriptors.AsSpan(i * sizeof(ulong)), descriptors[i]);
+                LuminPackWriter.WriteUInt64LittleEndian(Descriptors.AsSpan(i * sizeof(ulong)), descriptors[i]);
             _schema = LuminPackVersionRecord.ComputeSchema(Descriptors);
             _aliases = aliases;
             Cache = new LuminPackVersionMapCache(Slot);
@@ -281,7 +280,7 @@ public static partial class LuminBinaryHash
         {
             for (int i = 0; i < Descriptors.Length; i += sizeof(ulong))
             {
-                expected = BinaryPrimitives.ReadUInt64LittleEndian(Descriptors.AsSpan(i));
+                expected = LuminPackReader.ReadUInt64LittleEndian(Descriptors.AsSpan(i));
                 if (unchecked((uint)expected) == key)
                     return i / sizeof(ulong);
             }
@@ -290,7 +289,7 @@ public static partial class LuminBinaryHash
                 if (_aliases[i + 1] != key)
                     continue;
                 int slot = (int)_aliases[i];
-                expected = (BinaryPrimitives.ReadUInt64LittleEndian(Descriptors.AsSpan(slot * sizeof(ulong))) &
+                expected = (LuminPackReader.ReadUInt64LittleEndian(Descriptors.AsSpan(slot * sizeof(ulong))) &
                     0xffffffff00000000UL) | key;
                 return slot;
             }

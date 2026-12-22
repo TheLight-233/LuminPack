@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using LuminPack;
 using LuminPack.Core;
@@ -173,7 +172,7 @@ public class SequenceRawWriteTest
         using var manager=new ObservedManager();
         ReadOnlySequence<int> source=new(manager.View());
         byte[] output=new byte[64];
-        manager.OnObserve=()=>Assert.Equal(manager.Items.Length,BinaryPrimitives.ReadInt32LittleEndian(output));
+        manager.OnObserve=()=>Assert.Equal(manager.Items.Length,WireBytes.Read<int>(output));
         Span<byte> span=output;
         var writer=new LuminPackWriter(ref span);
         LuminPackSerializer.Serialize(ref writer,source);

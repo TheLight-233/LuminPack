@@ -15,7 +15,7 @@ namespace LuminPack.Burst
 
     internal static unsafe class CoreJsonReader
     {
-        // Core source SHA256: Core/Json/LuminPackJsonReader.FloatingRun.cs 2A8D14395BC0A2FF07900F6DC123AD4FEC743C0C6A4F670BE172387997EC9298
+        // Core source SHA256: Core/Json/LuminPackJsonReader.FloatingRun.cs 3318AE67F31BC5568CC4E5F6338E48CA3059FBD535EC22EB35F3EE86B06DAADA
         /// <summary>Finds a decimal point in a complete ARM64 decimal window.</summary>
         /// <param name="input">At least sixteen readable bytes.</param>
         /// <returns>First point position or sixteen.</returns>
@@ -28,7 +28,7 @@ namespace LuminPack.Burst
             return BitOperations.TrailingZeroCount(mask) >> 2;
         }
 
-        // Core source SHA256: Core/Json/LuminPackJsonReader.Digits.cs 9781C8C4F7643E50F52649030900A4A1746B922ACB5312FF5EBA63E6CAE6F219
+        // Core source SHA256: Core/Json/LuminPackJsonReader.Digits.cs E20DE707AC463ADB0B3C079F2F2576399AC90E984A646F995D998C696B58FCFB
         /// <summary>Reads sixteen decimal digits from complete little-endian byte or UTF-16 windows.</summary>
         /// <param name="source">First digit.</param>
         /// <param name="step">Bytes per code unit.</param>
@@ -50,7 +50,7 @@ namespace LuminPack.Burst
             }
 
             value = 0;
-            if (step == 1 && IntPtr.Size == 8)
+            if (step == 1 && Unsafe.SizeOf<IntPtr>() == 8)
             {
                 if (!TryReadEightDigits(ref source, out uint upper) || !TryReadEightDigits(ref Unsafe.Add(ref source, 8), out uint lower))
                     return false;
@@ -1122,7 +1122,7 @@ namespace LuminPack.Burst
         private const int DenseLiteralProbe = 16;
         // After the scanner consumes \u, wait past all four hex digits before searching again.
         private const int EarlyLiteralProbe = 5;
-        // Core source SHA256: Core/Json/LuminPackJsonReader.Strings.cs 2457079723489CB7445D524F366817ECC4EA286978D8B3DA015AA2CCBF403445
+        // Core source SHA256: Core/Json/LuminPackJsonReader.Strings.cs 95046EFE7EAAE9A2F758386D72461A218474854188CCE2CE99E93B3DD047D375
         /// <summary>Writes utf8 scalar to the current output.</summary>
         /// <param name="destination">The destination receiving the result.</param>
         /// <param name="index">The position at which the operation starts.</param>
@@ -1275,7 +1275,7 @@ namespace LuminPack.Burst
             return (invalid & ((1u << firstQuote) - 1)) == 0 ? firstQuote >> 1 : -1;
         }
 
-        // Core source SHA256: Core/Json/LuminPackJsonReader.Utf8.cs 3A41C89113C0D6CAF839DA46AA2017B9B4EA0EEF847935B5427F6285758AFD04
+        // Core source SHA256: Core/Json/LuminPackJsonReader.Utf8.cs A2FD6123320B24BD076AD952B3A242724DECFC8BEF50CE8C857DBE2EADBBDFFB
         /// <summary>Finds the first special byte while proving a literal ASCII prefix in sixteen-byte groups.</summary>
         /// <param name="source">The remaining window starting just after the opening quote.</param>
         /// <param name="ascii">Whether the complete literal prefix is ASCII.</param>
@@ -1333,7 +1333,7 @@ namespace LuminPack.Burst
         }
 
         /// <summary>Whether the host can scan a complete UTF-8 block before decoding it.</summary>
-        private static bool UseUtf8StringScan => Simd128.IsWasm || IntPtr.Size == 8 && (Sse2.IsSupported || (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian));
+        private static bool UseUtf8StringScan => Simd128.IsWasm || Unsafe.SizeOf<IntPtr>() == 8 && (Sse2.IsSupported || (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian));
 
         // Core source SHA256: Core/Json/LuminPackJsonReader.Utf8Arm64.cs 2BCCFBF31B890D0D61FC3CAF39CB4FE999E258D5C7CCAB7E3702C9C6DEEFA858
         internal static unsafe int DecodeMixedLiteral(ReadOnlySpan<byte> source, Span<char> chars, out int length)
@@ -1644,7 +1644,7 @@ namespace LuminPack.Burst
             1,
             1,
         };
-        // Core source SHA256: Core/Json/Dom/LuminPackJsonReader.Document.cs F5AA0574EEB3FC6326E529B0B1D70A91248FDFC5CA963B451EFE13C492A90BF8
+        // Core source SHA256: Core/Json/Dom/LuminPackJsonReader.Document.cs 93926E54FBCEA589DC17CF30BD309B32D3114DD007A8E0D621E0D196CB52B584
         /// <summary>Checks up to two full UTF-16 windows for unescaped, non-surrogate literal units.</summary>
         /// <param name="tail">Remaining code units.</param>
         /// <returns>The verified literal prefix.</returns>
@@ -2062,7 +2062,7 @@ namespace LuminPack.Burst
             return ((nibbles & Vector128.Create((ushort)15)) << 4) | (nibbles >> 8);
         }
 
-        // Core source SHA256: Core/Json/LuminPackJsonReader.cs EBC0ACFCE27177CF6490FE8A0FC69169D06E031F7545E4F1B4164A58E135A1DD
+        // Core source SHA256: Core/Json/LuminPackJsonReader.cs 03EBB9CB8668AA00B6D4ACD34ECE795A55EBC065B43C6F268159D9C377FE8660
         /// <summary>Loads a code unit inside the caller's validated number window.</summary>
         /// <param name="start">The first byte of the number token.</param>
         /// <param name="offset">The checked byte offset.</param>

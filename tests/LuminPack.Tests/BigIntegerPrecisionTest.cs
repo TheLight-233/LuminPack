@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
@@ -24,7 +23,7 @@ public class BigIntegerPrecisionTest
         Span<byte> word = storage.Slice(1, sizeof(short));
         for (int i = short.MinValue; i <= short.MaxValue; i++)
         {
-            BinaryPrimitives.WriteInt16LittleEndian(word, (short)i);
+            WireBytes.Write<short>(word, (short)i);
             LuminPackMarshal.ReadBigInteger(word, out var value);
             Assert.Equal(new BigInteger(word), value);
         }
@@ -183,7 +182,7 @@ public class BigIntegerPrecisionTest
     private static void CheckBinaryPayload(byte[] payload)
     {
         byte[] record = new byte[payload.Length + 4];
-        BinaryPrimitives.WriteInt32LittleEndian(record, payload.Length);
+        WireBytes.Write<int>(record, payload.Length);
         payload.CopyTo(record, 4);
         BigInteger target = 17;
         LuminPackSerializer.Deserialize(record, ref target);
@@ -304,7 +303,7 @@ public class BigIntegerPrecisionTest
             {
                 byte[] payload = value.ToByteArray();
                 byte[] record = LuminPackSerializer.Serialize(value);
-                Assert.Equal(payload.Length, BinaryPrimitives.ReadInt32LittleEndian(record));
+                Assert.Equal(payload.Length, WireBytes.Read<int>(record));
                 Assert.Equal(payload, record.AsSpan(4).ToArray());
                 Assert.Equal(value, global::LuminPackUnitTest.ConcreteReads.Read<BigInteger>(record, static (global::System.ReadOnlySpan<byte> concreteReadInput, ref BigInteger concreteReadTarget) => LuminPackSerializer.Deserialize(concreteReadInput, ref concreteReadTarget)));
 
@@ -324,7 +323,7 @@ public class BigIntegerPrecisionTest
         {
             byte[] record = LuminPackSerializer.Serialize(value);
             Assert.Equal(value.ToByteArray(), record.AsSpan(sizeof(int)).ToArray());
-            Assert.Equal(record.Length - sizeof(int), BinaryPrimitives.ReadInt32LittleEndian(record));
+            Assert.Equal(record.Length - sizeof(int), WireBytes.Read<int>(record));
             output.ResetWrittenCount();
             LuminPackSerializer.Serialize(value, output);
             Assert.Equal(record, output.GetSpan().ToArray());
@@ -363,7 +362,7 @@ public class BigIntegerPrecisionTest
         foreach (int declared in new[] { 1, 255, 256, 4096, int.MaxValue })
         {
             byte[] record = new byte[4];
-            BinaryPrimitives.WriteInt32LittleEndian(record, declared);
+            WireBytes.Write<int>(record, declared);
             var existing = (BigInteger.One << 128) + 123;
             var original = existing;
             Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(record, ref existing));

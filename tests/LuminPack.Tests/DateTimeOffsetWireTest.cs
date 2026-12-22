@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using LuminPack;
 using LuminPack.Attribute;
@@ -24,11 +23,11 @@ public sealed class DateTimeOffsetWireTest
     internal static byte[] CollectionBytes(DateTimeOffset[] values)
     {
         byte[] bytes = new byte[4 + 10 * values.Length];
-        BinaryPrimitives.WriteInt32LittleEndian(bytes, values.Length);
+        WireBytes.WriteInt32LittleEndian(bytes, values.Length);
         for (int i = 0; i < values.Length; i++)
         {
-            BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(4 + 10 * i), values[i].UtcTicks);
-            BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan(12 + 10 * i), (short)values[i].Offset.TotalMinutes);
+            WireBytes.WriteInt64LittleEndian(bytes.AsSpan(4 + 10 * i), values[i].UtcTicks);
+            WireBytes.WriteInt16LittleEndian(bytes.AsSpan(12 + 10 * i), (short)values[i].Offset.TotalMinutes);
         }
         return bytes;
     }
@@ -93,8 +92,8 @@ public sealed class DateTimeOffsetWireTest
                      (long.MaxValue, 840), (TimeSpan.TicksPerDay, -841), (TimeSpan.TicksPerDay, 841) })
         {
             var bytes = new byte[10];
-            BinaryPrimitives.WriteInt64LittleEndian(bytes, ticks);
-            BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan(8), minutes);
+            WireBytes.WriteInt64LittleEndian(bytes, ticks);
+            WireBytes.WriteInt16LittleEndian(bytes.AsSpan(8), minutes);
             Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize(bytes, ref result));
             Assert.True(result.EqualsExact(Values[4]));
             var array = CollectionBytes([Values[0]]);

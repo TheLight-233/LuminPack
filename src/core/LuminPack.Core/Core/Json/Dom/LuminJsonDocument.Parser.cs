@@ -368,7 +368,7 @@ public sealed partial class LuminJsonDocument
         int head = Unit(ref source, position);
         if (head is '\n' or ' ')
             position++;
-        if (typeof(T) == typeof(byte) && IntPtr.Size == 8)
+        if (typeof(T) == typeof(byte) && Unsafe.SizeOf<IntPtr>() == 8)
         {
             while (position <= length - 8 &&
                 Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<T, byte>(ref Unsafe.Add(ref source, position))) == 0x2020202020202020UL)

@@ -162,7 +162,7 @@ public ref partial struct LuminPackJsonReader
                 : (double)(long)mantissa * Unsafe.Add(ref scale, power);
         }
 #if NET8_0_OR_GREATER
-        else if (IntPtr.Size == 8 && TryRoundDocumentDouble(mantissa, power, out ulong rounded) &&
+        else if (Unsafe.SizeOf<IntPtr>() == 8 && TryRoundDocumentDouble(mantissa, power, out ulong rounded) &&
             rounded < 0x7ff0000000000000UL)
             number = BitConverter.UInt64BitsToDouble(rounded);
 #endif
@@ -303,7 +303,7 @@ public ref partial struct LuminPackJsonReader
                     : (double)(long)mantissa * Unsafe.Add(ref scale, power);
             }
 #if NET8_0_OR_GREATER
-            else if (IntPtr.Size == 8 && TryRoundScaled<double>(mantissa, power, true, out ulong bits) && bits < 0x7ff0000000000000UL)
+            else if (Unsafe.SizeOf<IntPtr>() == 8 && TryRoundScaled<double>(mantissa, power, true, out ulong bits) && bits < 0x7ff0000000000000UL)
                 number = BitConverter.UInt64BitsToDouble(bits);
 #endif
             else
@@ -322,7 +322,7 @@ public ref partial struct LuminPackJsonReader
                     : (float)(int)mantissa * Unsafe.Add(ref scale, power);
             }
 #if NET8_0_OR_GREATER
-            else if (IntPtr.Size == 8 && TryRoundScaled<float>(mantissa, power, true, out ulong bits) && bits < 0x7f800000)
+            else if (Unsafe.SizeOf<IntPtr>() == 8 && TryRoundScaled<float>(mantissa, power, true, out ulong bits) && bits < 0x7f800000)
                 number = BitConverter.UInt32BitsToSingle((uint)bits);
 #endif
             else

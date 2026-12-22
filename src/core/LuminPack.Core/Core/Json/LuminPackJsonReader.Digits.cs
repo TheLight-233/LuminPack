@@ -35,7 +35,7 @@ public ref partial struct LuminPackJsonReader
         }
 #endif
         value = 0;
-        if (step == 1 && IntPtr.Size == 8)
+        if (step == 1 && Unsafe.SizeOf<IntPtr>() == 8)
         {
             if (!TryReadEightDigits(ref source, out uint upper) ||
                 !TryReadEightDigits(ref Unsafe.Add(ref source, 8), out uint lower))

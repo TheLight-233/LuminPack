@@ -1,5 +1,4 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
-using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Globalization;
 using LuminPack;
@@ -105,7 +104,7 @@ public sealed class ImmutableTextMapTest
         {
             entries[^2] = badKey;
             wire = LuminPackSerializer.Serialize(entries);
-            BinaryPrimitives.WriteInt32LittleEndian(wire, previous.Count);
+            WireBytes.Write<int>(wire, previous.Count);
             Assert.ThrowsAny<ArgumentException>(() => LuminPackSerializer.Deserialize(wire, ref target));
             Assert.ThrowsAny<ArgumentException>(() => LuminPackSerializer.Deserialize(wire, ref view));
             Assert.Same(previous, target);

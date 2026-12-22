@@ -772,11 +772,13 @@ internal static partial class BinaryEmitter
                     string field = mixedContracts ? RuntimeField(index) : "Legacy.Fields[" + VersionNumber(index) + "]";
                     descriptor = field + ".Describe(" + VersionKey(schema.NameKeys[index][0]) + ", " + VersionNumber(schema.Width(index)) + ")";
                 }
-                w.Line("global::System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(global::System.MemoryExtensions.AsSpan(bytes, " +
-                    VersionNumber(index * 8) + "), " + descriptor + ");");
+                w.Line(VersionCore + "LuminPackWriter.Write(ref bytes[" + VersionNumber(index * 8) +
+                    "], NormalizeDescriptorStorage(" + descriptor + "));");
             }
             w.Line("return bytes;");
             w.Close();
+            w.Blank();
+            w.Line("private static ulong NormalizeDescriptorStorage(ulong value) => global::System.BitConverter.IsLittleEndian ? value : global::System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(value);");
         }
         else
         {
@@ -820,8 +822,8 @@ internal static partial class BinaryEmitter
                 {
                     ulong upper = schema.Descriptors[index] & 0xFFFFFFFF00000000UL;
                     string expected = schema.RuntimeContracts[index]
-                        ? "global::System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(Descriptors.Slice(" +
-                            VersionNumber(index * 8) + ")) & 0xFFFFFFFF00000000UL"
+                        ? "NormalizeDescriptorStorage(" + VersionCore + "LuminPackReader.Read<ulong>(ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(Descriptors.Slice(" +
+                            VersionNumber(index * 8) + ", sizeof(ulong))))) & 0xFFFFFFFF00000000UL"
                         : VersionDescriptor(upper);
                     foreach (uint key in schema.NameKeys[index])
                         w.Line(VersionKey(key) + " => (" + VersionNumber(index) + ", " + expected + "),");

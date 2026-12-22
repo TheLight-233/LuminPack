@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -145,7 +144,7 @@ public sealed class LuminPackVersionMapCache
             int bucket = (int)(unchecked(nameKey * 0x9E3779B9u) >> 23);
             for (int previous; (previous = ordinals[bucket]) != 0; bucket = (bucket + 1) & Mask)
             {
-                uint previousKey = BinaryPrimitives.ReadUInt32LittleEndian(descriptors.Slice((previous - 1) * sizeof(ulong)));
+                uint previousKey = LuminPackReader.ReadUInt32LittleEndian(descriptors.Slice((previous - 1) * sizeof(ulong)));
                 if (nameKey == previousKey)
                     LuminPackExceptionHelper.ThrowFormatException("Duplicate version-tolerant member identity.");
             }

@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Collections.Immutable;
 using LuminPack;
 using LuminPack.Option;
@@ -101,7 +100,7 @@ public sealed class ImmutableScalarSetReuseTest
         foreach (int count in new[] { -2, int.MinValue, int.MaxValue })
         {
             byte[] forged = new byte[4];
-            BinaryPrimitives.WriteInt32LittleEndian(forged, count);
+            WireBytes.WriteInt32LittleEndian(forged, count);
             var a = sorted;
             var b = hashed;
             Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(forged, ref a));

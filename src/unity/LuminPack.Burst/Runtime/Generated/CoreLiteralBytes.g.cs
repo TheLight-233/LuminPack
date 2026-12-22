@@ -63,7 +63,7 @@ namespace LuminPack.Burst
             return difference == Vector128<byte>.Zero;
         }
 
-        // Core source SHA256: Core/Json/Dom/LuminJsonDocument.MessageLayout.cs DE708DD6717E0D900828CB88359D77A7DD82E9C81E7FC6A160B2AF5DC97E1570
+        // Core source SHA256: Core/Json/Dom/LuminJsonDocument.MessageLayout.cs 36B0C820A916B4316611B87788AC14E6384EAA91DA01F44887810A20EC33FCF1
         /// <summary>Compares all structural bytes of a fixed-width message.</summary>
         /// <param name="source">The current bytes.</param>
         /// <param name="expected">The previous structural bytes with value bodies zeroed.</param>
@@ -118,7 +118,7 @@ namespace LuminPack.Burst
                 }
             }
 
-            if (IntPtr.Size == 8)
+            if (Unsafe.SizeOf<IntPtr>() == 8)
             {
                 for (; i <= length - 8; i += 8)
                     if ((Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, i)) & Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref mask, i))) != Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref expected, i)))

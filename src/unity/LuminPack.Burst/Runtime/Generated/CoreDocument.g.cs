@@ -14,7 +14,7 @@ namespace LuminPack.Burst
 
     internal static unsafe class CoreDocument
     {
-        // Core source SHA256: Core/Json/Dom/LuminPackJsonReader.Document.cs F5AA0574EEB3FC6326E529B0B1D70A91248FDFC5CA963B451EFE13C492A90BF8
+        // Core source SHA256: Core/Json/Dom/LuminPackJsonReader.Document.cs 93926E54FBCEA589DC17CF30BD309B32D3114DD007A8E0D621E0D196CB52B584
         /// <summary>Finds the next UTF-8 control, quote or escape byte and tracks non-ASCII presence.</summary>
         /// <param name="tail">The source after the opening quote.</param>
         /// <param name="offset">First unscanned byte.</param>
@@ -54,7 +54,7 @@ namespace LuminPack.Burst
 
             // A word is also a complete fallback block when SIMD is unavailable.
             // Only little-endian words can use the least significant stop directly.
-            while (i <= length - IntPtr.Size)
+            while (i <= length - Unsafe.SizeOf<IntPtr>())
             {
                 nuint word = Unsafe.ReadUnaligned<nuint>(ref Unsafe.Add(ref first, i));
                 if ((word & unchecked((nuint)0x8080808080808080UL)) != 0)
@@ -67,7 +67,7 @@ namespace LuminPack.Burst
                     break;
                 }
 
-                i += IntPtr.Size;
+                i += Unsafe.SizeOf<IntPtr>();
             }
 
             while (i < length)
@@ -115,7 +115,7 @@ namespace LuminPack.Burst
 
             // One native word covers two or four UTF-16 units. A borrow may
             // mark later lanes, so inspect only the first mismatch or escape.
-            int width = IntPtr.Size / sizeof(char);
+            int width = Unsafe.SizeOf<IntPtr>() / sizeof(char);
             nuint ones = unchecked((nuint)0x0001000100010001UL);
             nuint high = ones << 15;
             nuint low = ~high;

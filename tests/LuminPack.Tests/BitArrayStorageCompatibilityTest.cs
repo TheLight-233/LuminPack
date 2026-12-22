@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Collections;
 using LuminPack;
 using Xunit;
@@ -57,7 +56,7 @@ public class BitArrayStorageCompatibilityTest
             var words = new int[(length + 31) / 32];
             source.CopyTo(words, 0);
             byte[] expected = new byte[4 + words.Length * 4];
-            BinaryPrimitives.WriteInt32LittleEndian(expected, length);
+            WireBytes.WriteInt32LittleEndian(expected, length);
             global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(words.AsSpan()).CopyTo(expected.AsSpan(4));
             output.ResetWrittenCount();
             var writer = new global::LuminPack.Core.LuminPackWriter(output);
@@ -80,7 +79,7 @@ public class BitArrayStorageCompatibilityTest
         {
             var source = new BitArray(length);
             byte[] expected = new byte[4 + ((length + 31) / 32) * 4];
-            BinaryPrimitives.WriteInt32LittleEndian(expected, length);
+            WireBytes.WriteInt32LittleEndian(expected, length);
             for (int index = 0; index < length; index++)
             {
                 source[index] = index % 3 == 0 || index % 11 == 1;
@@ -106,7 +105,7 @@ public class BitArrayStorageCompatibilityTest
         {
             byte[] record = new byte[4 + ((length + 31) / 32) * 4];
             record.AsSpan(4).Fill(0xFF);
-            BinaryPrimitives.WriteInt32LittleEndian(record, length);
+            WireBytes.Write<int>(record, length);
             var result = global::LuminPackUnitTest.ConcreteReads.Read<BitArray>(record, static (global::System.ReadOnlySpan<byte> concreteReadInput, ref BitArray concreteReadTarget) => LuminPackSerializer.Deserialize(concreteReadInput, ref concreteReadTarget))!;
             Assert.Equal(length, result.Length);
             for (int index = 0; index < length; index++) Assert.True(result[index]);
@@ -126,7 +125,7 @@ public class BitArrayStorageCompatibilityTest
         var reused = new BitArray(33, true);
         var original = reused;
         byte[] record = new byte[11];
-        BinaryPrimitives.WriteInt32LittleEndian(record, 33);
+        WireBytes.Write<int>(record, 33);
         Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(record, ref reused));
         Assert.Same(original, reused);
         for (int index = 0; index < reused.Length; index++) Assert.True(reused[index]);

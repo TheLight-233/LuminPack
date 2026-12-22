@@ -1,5 +1,4 @@
 #if NET8_0_OR_GREATER
-using System.Buffers.Binary;
 using LuminPack;
 using LuminPack.Code;
 using LuminPack.Core;
@@ -28,11 +27,11 @@ public sealed class DenseHashSetWriteTest
     private static void CheckBinaryRecord(HashSet<int> set)
     {
         byte[] expected = new byte[sizeof(int) + set.Count * sizeof(int)];
-        BinaryPrimitives.WriteInt32LittleEndian(expected, set.Count);
+        WireBytes.WriteInt32LittleEndian(expected, set.Count);
         int index = sizeof(int);
         foreach (int value in set)
         {
-            BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(index), value);
+            WireBytes.WriteInt32LittleEndian(expected.AsSpan(index), value);
             index += sizeof(int);
         }
 

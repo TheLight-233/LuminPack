@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using LuminPack;
 using LuminPack.Attribute;
@@ -90,14 +89,14 @@ public sealed class Utf16ReuseReadTest
         foreach (int header in new[] { int.MinValue, -3, -2, 18, (17 << 1) | 1, int.MaxValue, int.MaxValue - 1 })
         {
             var record = new byte[20];
-            BinaryPrimitives.WriteInt32LittleEndian(record, header);
+            WireBytes.Write<int>(record, header);
             Assert.NotNull(TryRead<LuminPackUtf16LengthOptions>(record, 0, record.Length, "previous", out _, out int position));
             Assert.Equal(0, position);
         }
         foreach (int length in new[] { 0, 1, 16 })
         {
             var record = new byte[20];
-            BinaryPrimitives.WriteInt32LittleEndian(record, (length << 1) | 1);
+            WireBytes.Write<int>(record, (length << 1) | 1);
             record.AsSpan(4, length).Fill(0xE9);
             Assert.Null(TryRead<LuminPackUtf16LengthOptions>(record, 0, record.Length, "previous", out var result, out int position));
             Assert.Equal(new string('é', length), result);
@@ -204,7 +203,7 @@ public sealed class Utf16ReuseReadTest
     private static byte[] Record(string text)
     {
         var record = new byte[4 + text.Length * 2];
-        BinaryPrimitives.WriteInt32LittleEndian(record, text.Length * 2);
+        WireBytes.Write<int>(record, text.Length * 2);
         MemoryMarshal.AsBytes(text.AsSpan()).CopyTo(record.AsSpan(4));
         return record;
     }

@@ -22,7 +22,7 @@ public static partial class LuminPackMarshal
     private static bool TryWriteDenseHashSetInt32<T>(scoped ref byte destination, scoped ref HashSetView<T>.Entry entry,
         int count, int capacity)
     {
-        if (IntPtr.Size != 8 || Unsafe.SizeOf<T>() != sizeof(uint) ||
+        if (Unsafe.SizeOf<IntPtr>() != 8 || Unsafe.SizeOf<T>() != sizeof(uint) ||
             Unsafe.SizeOf<HashSetView<T>.Entry>() != 3 * sizeof(uint) || count < 16 || count > capacity ||
             !DenseHashSetInt32Layout<T>.Available)
             return false;
@@ -111,7 +111,7 @@ public static partial class LuminPackMarshal
         }
 
 #endif
-        if (IntPtr.Size == 8)
+        if (Unsafe.SizeOf<IntPtr>() == 8)
         {
             while (count >= 2)
             {

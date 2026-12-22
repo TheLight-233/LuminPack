@@ -677,7 +677,7 @@ public static partial class StringSerializer
                         return shortString;
                 }
 
-                if ((Vector256.IsHardwareAccelerated || (Vector128.IsHardwareAccelerated && (IntPtr.Size == 8 || Simd128.IsWasm))) && length > 32)
+                if ((Vector256.IsHardwareAccelerated || (Vector128.IsHardwareAccelerated && (Unsafe.SizeOf<IntPtr>() == 8 || Simd128.IsWasm))) && length > 32)
                 {
                     // An equal byte/char count is ASCII or malformed. Validate while widening; the unpublished
                     // string is discarded when the validating decoder must report malformed input.
@@ -1582,7 +1582,7 @@ public static partial class StringSerializer
                 if (littleEndian && (inputLength - inputIndex) >= 4 && (outputLength - outputIndex) >= 4)
                 {
                     // IL2CPP permits typed unaligned values only up to four bytes on 32-bit.
-                    ulong four = IntPtr.Size == 8
+                    ulong four = Unsafe.SizeOf<IntPtr>() == 8
 #if NETSTANDARD2_1
                         ? Unsafe.As<char, Utf8PackedWord64>(ref Unsafe.Add(ref input, (nint)(uint)inputIndex)).Value
 #else
@@ -1593,7 +1593,7 @@ public static partial class StringSerializer
                     {
                         uint ascii = (uint)(four & 0xFFUL) | (uint)((four >> 8) & 0xFF00UL) | (uint)((four >> 16) & 0xFF0000UL) | (uint)((four >> 24) & 0xFF000000UL);
 #if NETSTANDARD2_1
-                        if (IntPtr.Size == 8)
+                        if (Unsafe.SizeOf<IntPtr>() == 8)
                             Unsafe.As<byte, Utf8PackedWord32>(ref Unsafe.Add(ref output, (nint)(uint)outputIndex)).Value = ascii;
                         else
                             Unsafe.WriteUnaligned(ref Unsafe.Add(ref output, (nint)(uint)outputIndex), ascii);

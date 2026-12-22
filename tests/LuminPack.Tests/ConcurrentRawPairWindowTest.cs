@@ -1,5 +1,4 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
-using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using LuminPack;
 using LuminPack.Code;
@@ -72,19 +71,19 @@ public sealed class ConcurrentRawPairWindowTest
         using var buffer = new LuminBufferWriter(true);
         LuminPackSerializer.Serialize(in map, buffer);
         Verify(buffer.GetSpan());
-        Assert.Equal(15_000, BinaryPrimitives.ReadInt32LittleEndian(buffer.GetSpan()));
+        Assert.Equal(15_000, WireBytes.Read<int>(buffer.GetSpan()));
     }
 
     /// <summary>Checks every pair independently of mutations after the traversal.</summary>
     /// <param name="wire">One full counted collection.</param>
     private static void Verify(ReadOnlySpan<byte> wire)
     {
-        int count = BinaryPrimitives.ReadInt32LittleEndian(wire);
+        int count = WireBytes.Read<int>(wire);
         Assert.Equal(wire.Length, sizeof(int) + count * 2 * sizeof(int));
         for (int offset = sizeof(int); offset < wire.Length; offset += 2 * sizeof(int))
         {
-            int key = BinaryPrimitives.ReadInt32LittleEndian(wire[offset..]);
-            int value = BinaryPrimitives.ReadInt32LittleEndian(wire[(offset + sizeof(int))..]);
+            int key = WireBytes.Read<int>(wire[offset..]);
+            int value = WireBytes.Read<int>(wire[(offset + sizeof(int))..]);
             Assert.Equal(~key, value);
         }
     }

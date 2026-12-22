@@ -77,7 +77,6 @@ internal static class SerializerBinaryStringPairRegression
 
     private const string Source = """
         using System;
-        using System.Buffers.Binary;
         using System.Collections.Generic;
         using LuminPack;
         using LuminPack.Attribute;
@@ -144,7 +143,7 @@ internal static class SerializerBinaryStringPairRegression
                 _ = sequential.Read<LuminPackUtf16LengthOptions>((string)null);
                 int secondStart = sequential.Position;
                 var corrupt = (byte[])bytes.Clone();
-                BinaryPrimitives.WriteInt32LittleEndian(corrupt.AsSpan(secondStart), int.MaxValue);
+                LuminPackWriter.Write<int>(ref corrupt.AsSpan(secondStart, sizeof(int))[0], int.MaxValue);
                 CheckFailure(corrupt);
                 CheckFailure(bytes.AsSpan(0, secondStart + 2));
 

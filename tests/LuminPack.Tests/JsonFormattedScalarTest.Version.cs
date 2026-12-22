@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 using LuminPack;
@@ -25,10 +24,10 @@ public partial class JsonFormattedScalarTest
             {
                 byte[] expected = new byte[17];
                 expected[0] = 4;
-                BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(1), value.Major);
-                BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(5), value.Minor);
-                BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(9), value.Build);
-                BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(13), value.Revision);
+                WireBytes.WriteInt32LittleEndian(expected.AsSpan(1), value.Major);
+                WireBytes.WriteInt32LittleEndian(expected.AsSpan(5), value.Minor);
+                WireBytes.WriteInt32LittleEndian(expected.AsSpan(9), value.Build);
+                WireBytes.WriteInt32LittleEndian(expected.AsSpan(13), value.Revision);
                 Assert.Equal(expected, bytes);
             }
             var target = new Version(9, 8);

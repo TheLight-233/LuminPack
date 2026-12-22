@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using LuminPack.Core;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -200,12 +199,12 @@ namespace LuminPack.Core
             int position = Position;
 #if NET8_0_OR_GREATER
             // The original capacity check also accepts a prefix inside the physical window past its growth threshold.
-            if (IntPtr.Size == 8 && (ulong)(uint)position + sizeof(int) <= (uint)_buffer.Length)
+            if (Unsafe.SizeOf<IntPtr>() == 8 && (ulong)(uint)position + sizeof(int) <= (uint)_buffer.Length)
             {
                 Advance(sizeof(int));
                 return position;
             }
-            if (IntPtr.Size == 8)
+            if (Unsafe.SizeOf<IntPtr>() == 8)
                 return ReserveVersionLengthSlow(position);
 #endif
             EnsureAdditionalCapacity(sizeof(int));
@@ -230,7 +229,7 @@ namespace LuminPack.Core
         /// <param name="position">The position returned by <see cref="ReserveVersionLength"/>.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void CompleteVersionLength(int position)
-            => BinaryPrimitives.WriteInt32LittleEndian(_buffer.Slice(position, sizeof(int)), Position - position - sizeof(int));
+            => WriteInt32LittleEndian(_buffer.Slice(position, sizeof(int)), Position - position - sizeof(int));
 
         /// <summary>Writes the payload length of a member whose width is known before it is written.</summary>
         /// <param name="length">The exact payload length.</param>
@@ -238,7 +237,7 @@ namespace LuminPack.Core
         public void WriteVersionLength(int length)
         {
             EnsureAdditionalCapacity(sizeof(int));
-            BinaryPrimitives.WriteInt32LittleEndian(_buffer.Slice(Position, sizeof(int)), length);
+            WriteInt32LittleEndian(_buffer.Slice(Position, sizeof(int)), length);
             Advance(sizeof(int));
         }
 

@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPack.Core;
@@ -29,7 +28,7 @@ public sealed class BinaryRawStorageOverlapTest
         int bytes = count * sizeof(int);
         int destinationStart = payloadStart + displacement;
         var storage = new byte[payloadStart + bytes * 2 + sizeof(int)];
-        BinaryPrimitives.WriteInt32LittleEndian(storage.AsSpan(frameStart), count);
+        WireBytes.Write<int>(storage.AsSpan(frameStart), count);
         for (int i = 0; i < bytes; i++)
             storage[payloadStart + i] = unchecked((byte)(i + 1 + i / 251));
 

@@ -311,7 +311,7 @@ namespace LuminPack.Core
                 }
                 else
 #endif
-                if (IntPtr.Size == 8 && remaining >= 8)
+                if (Unsafe.SizeOf<IntPtr>() == 8 && remaining >= 8)
                 {
                     var v = Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<byte, byte>(ref MemoryMarshal.GetReference(input.Slice(offset, 8))));
                     var folded = v | 0x2020202020202020UL;
@@ -585,7 +585,7 @@ namespace LuminPack.Core
                 }
                 else
 #endif
-                if (IntPtr.Size == 8 && remaining >= 4)
+                if (Unsafe.SizeOf<IntPtr>() == 8 && remaining >= 4)
                 {
                     var v = Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(input.Slice(offset, 4))));
                     var folded = v | 0x20002000200020UL;
@@ -910,7 +910,7 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static ulong Packbyte(Vector<byte> v)
         {
-            if (IntPtr.Size == 8)
+            if (Unsafe.SizeOf<IntPtr>() == 8)
             {
                 var w = Vector.AsVectorUInt64(v);
                 ulong m = PackByte64(w[0]) | (PackByte64(w[1]) << 8);
@@ -932,7 +932,7 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static ulong Packushort(Vector<ushort> v)
         {
-            if (IntPtr.Size == 8)
+            if (Unsafe.SizeOf<IntPtr>() == 8)
             {
                 var w = Vector.AsVectorUInt64(v);
                 ulong m = PackChar64(w[0]) | (PackChar64(w[1]) << 4);

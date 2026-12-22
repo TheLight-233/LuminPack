@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
@@ -57,7 +58,7 @@ public class LuminLayoutConverterTest
     public void ShuffleKernelMatchesByteRuns(Case layout)
     {
         bool hardware = Ssse3.IsSupported || AdvSimd.Arm64.IsSupported;
-        bool wideHardware = IntPtr.Size == 8 &&
+        bool wideHardware = Unsafe.SizeOf<IntPtr>() == 8 &&
             ((Vector256.IsHardwareAccelerated && Avx2.IsSupported) ||
              (Vector512.IsHardwareAccelerated && Avx512F.IsSupported) || AdvSimd.Arm64.IsSupported);
         foreach (bool forward in new[] { true, false })

@@ -1,6 +1,6 @@
 using BenchmarkDotNet.Running;
 using LuminPack.Attribute;
-using System.Buffers.Binary;
+using LuminPack.Core;
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime;
@@ -188,9 +188,9 @@ internal static class Program
         {
             var cpu = X86Base.CpuId(0, 0);
             Span<byte> bytes = stackalloc byte[12];
-            BinaryPrimitives.WriteInt32LittleEndian(bytes, cpu.Ebx);
-            BinaryPrimitives.WriteInt32LittleEndian(bytes[4..], cpu.Edx);
-            BinaryPrimitives.WriteInt32LittleEndian(bytes[8..], cpu.Ecx);
+            LuminPackWriter.Write(ref bytes[0], cpu.Ebx);
+            LuminPackWriter.Write(ref bytes[4], cpu.Edx);
+            LuminPackWriter.Write(ref bytes[8], cpu.Ecx);
             actualVendor = Encoding.ASCII.GetString(bytes);
         }
 

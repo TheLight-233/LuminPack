@@ -120,7 +120,7 @@ internal static class LuminFieldLayout
             if (element is null || element.ContainsGenericParameters)
                 return Unavailable;
             if (!element.IsValueType)
-                return IntPtr.Size;
+                return Unsafe.SizeOf<IntPtr>();
             if (!TryFill(element, null, out object? value))
                 return Unavailable;
             var array = Array.CreateInstance(element, 2);
@@ -183,7 +183,7 @@ internal static class LuminFieldLayout
                 return Unavailable;
             field.SetValue(instance, reference);
             // References are pointer aligned and every slot before the field is null.
-            for (int offset = 0; ; offset += IntPtr.Size)
+            for (int offset = 0; ; offset += Unsafe.SizeOf<IntPtr>())
                 if (Unsafe.As<byte, nint>(ref Unsafe.Add(ref data, unchecked((nint)(uint)(offset)))) != 0)
                     return offset;
         }

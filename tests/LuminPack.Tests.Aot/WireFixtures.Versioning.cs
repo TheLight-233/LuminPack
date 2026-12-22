@@ -1,5 +1,5 @@
 #if LUMINPACK_NEXT_WIRE
-using System.Buffers.Binary;
+using LuminPack.Core;
 using LuminPack;
 using LuminPack.Attribute;
 
@@ -75,12 +75,12 @@ namespace LuminPack.WireCompatibility
             Check(LuminPackSerializer.Deserialize(scopes, ref scoped) == scopes.Length &&
                 scoped is { First: [{ Id: 13 }, { Id: 29 }], Second: [{ Id: 13 }, { Id: 29 }] }, "version-scopes.bin");
             const int firstLengthOffset = 11 + 2 * 8;
-            int firstLength = BinaryPrimitives.ReadInt32LittleEndian(scopes.AsSpan(firstLengthOffset));
+            int firstLength = LuminPackReader.Read<int>(ref scopes.AsSpan(firstLengthOffset, sizeof(int))[0]);
             // The root registration occupies ordinal zero, so both scopes assign ordinal one to the collection element.
             collection[6 + complete.Length] = 1;
             Check(scopes.AsSpan(firstLengthOffset + 4, firstLength).SequenceEqual(collection), "version-scopes.bin first scope");
             int secondLengthOffset = firstLengthOffset + 4 + firstLength;
-            int secondLength = BinaryPrimitives.ReadInt32LittleEndian(scopes.AsSpan(secondLengthOffset));
+            int secondLength = LuminPackReader.Read<int>(ref scopes.AsSpan(secondLengthOffset, sizeof(int))[0]);
             Check(scopes.AsSpan(secondLengthOffset + 4, secondLength)
                 .SequenceEqual(scopes.AsSpan(firstLengthOffset + 4, firstLength)), "version-scopes.bin second scope");
 

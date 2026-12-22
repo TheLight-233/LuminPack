@@ -45,7 +45,7 @@ public static partial class LuminTreeStorage
             return PaddedPairLayout<TKey, TValue>.CanTransfer(count) &&
                 PaddedPairLayout<TKey, TValue>.TryPack(ref writer, pairs, count, (int)bytes);
         }
-        if (IntPtr.Size != 8)
+        if (Unsafe.SizeOf<IntPtr>() != 8)
             return false;
         var source = MemoryMarshal.AsBytes(pairs.AsSpan(0, count));
         var payload = writer.Buffer.Slice(writer.Position, (int)bytes);
@@ -79,7 +79,7 @@ public static partial class LuminTreeStorage
             return PaddedPairLayout<TKey, TValue>.CanTransfer(count) &&
                 PaddedPairLayout<TKey, TValue>.TryUnpack(ref reader, pairs, count, (int)bytes);
         }
-        if (IntPtr.Size != 8)
+        if (Unsafe.SizeOf<IntPtr>() != 8)
             return false;
         var destination = pairs.AsSpan(0, count);
         if (MemoryMarshal.AsBytes(destination).Overlaps(input))

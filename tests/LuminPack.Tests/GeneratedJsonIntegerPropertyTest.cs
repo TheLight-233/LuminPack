@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -145,7 +146,7 @@ public class GeneratedJsonIntegerPropertyTest
         Assert.ThrowsAny<Exception>(() =>
             LuminPackJsonWriter.WriteGeneratedInt32(bytes.AsSpan(3, 15), ",\"X\":"u8, int.MinValue));
         Assert.All(bytes, b => Assert.Equal((byte)0xCC, b));
-        if (IntPtr.Size == 8 && BitConverter.IsLittleEndian)
+        if (Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian)
         {
             Assert.True(writer.TryGetGeneratedInt32Window<TestStrictUtf8Length>(16, out var window));
             Assert.Equal(16, window.Length);

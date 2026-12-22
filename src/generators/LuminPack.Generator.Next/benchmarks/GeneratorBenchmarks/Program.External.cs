@@ -332,7 +332,7 @@ internal static partial class Program
                     "exact generic Union marker");
                 exactToken = new IntToken { Number = 37 };
                 byte[] exactBytes = LuminPackSerializer.Serialize(exactToken);
-                Check(System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(exactBytes) == 0xCF7289C2u && ((IntToken)LuminPackSerializer.Deserialize<IToken<int>>(exactBytes)).Number == 37,
+                Check(exactBytes.AsSpan().StartsWith(new byte[] { 0xC2, 0x89, 0x72, 0xCF }) && ((IntToken)LuminPackSerializer.Deserialize<IToken<int>>(exactBytes)).Number == 37,
                     "non-generic case implements the constructed generic interface slot");
                 order.Tokens = new List<IToken<string>> { token };
                 Check(((Token<string>)LuminPackSerializer.Deserialize<Order>(LuminPackSerializer.Serialize(order)).Tokens![0]).Value == "generic" &&

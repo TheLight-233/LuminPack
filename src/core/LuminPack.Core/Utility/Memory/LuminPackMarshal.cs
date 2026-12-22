@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -8,6 +7,7 @@ using System.Runtime.Intrinsics;
 #endif
 using LuminPack.Attribute;
 using LuminPack.Core;
+using LuminPack.Utility;
 
 namespace LuminPack.Code;
 
@@ -23,7 +23,7 @@ public static partial class LuminPackMarshal
     [EditorBrowsable(EditorBrowsableState.Never)]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool CanBatchFields(ref byte first, ref byte next, int width) =>
-        IntPtr.Size == 8 && Unsafe.ByteOffset(ref first, ref next) == (nint)width;
+        Unsafe.SizeOf<IntPtr>() == 8 && Unsafe.ByteOffset(ref first, ref next) == (nint)width;
 
     /// <summary>Tests whether the validated native entry layout can be populated directly for this dictionary.</summary>
     /// <typeparam name="TKey">The dictionary key type.</typeparam>
@@ -32,7 +32,7 @@ public static partial class LuminPackMarshal
     [EditorBrowsable(EditorBrowsableState.Never)]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool CanPopulateDictionaryEntries<TKey, TValue>() where TKey : notnull =>
-        IntPtr.Size == 8 && DictionaryView<TKey, TValue>.Recognized;
+        Unsafe.SizeOf<IntPtr>() == 8 && DictionaryView<TKey, TValue>.Recognized;
 
     /// <summary>Obtains the native entry view used by dense dictionary traversals.</summary>
     /// <typeparam name="TKey">The dictionary key type.</typeparam>
@@ -664,7 +664,7 @@ public static partial class LuminPackMarshal
             case 4:
                 Unsafe.WriteUnaligned(ref destination, Unsafe.ReadUnaligned<uint>(ref source));
                 break;
-            case 8 when IntPtr.Size == 8:
+            case 8 when Unsafe.SizeOf<IntPtr>() == 8:
                 Unsafe.WriteUnaligned(ref destination, Unsafe.ReadUnaligned<ulong>(ref source));
                 break;
             default:
@@ -722,7 +722,7 @@ public static partial class LuminPackMarshal
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static bool TryWriteSmallDenseInt32Dictionary(ref LuminPackWriter writer, Dictionary<int, int> dictionary)
     {
-        if (IntPtr.Size != 8 || dictionary.GetType() != typeof(Dictionary<int, int>))
+        if (Unsafe.SizeOf<IntPtr>() != 8 || dictionary.GetType() != typeof(Dictionary<int, int>))
             return false;
 
         int count = dictionary.Count;
@@ -764,7 +764,7 @@ public static partial class LuminPackMarshal
     public static bool TryWriteVersionDenseRawDictionary<TValue>(scoped ref LuminPackWriter writer, Dictionary<int, TValue>? dictionary)
         where TValue : unmanaged
     {
-        if (IntPtr.Size != 8 || (typeof(TValue) != typeof(byte) && typeof(TValue) != typeof(double) && typeof(TValue) != typeof(long)) ||
+        if (Unsafe.SizeOf<IntPtr>() != 8 || (typeof(TValue) != typeof(byte) && typeof(TValue) != typeof(double) && typeof(TValue) != typeof(long)) ||
             dictionary is null || dictionary.GetType() != typeof(Dictionary<int, TValue>))
             return false;
         int count = dictionary.Count;
@@ -800,7 +800,7 @@ public static partial class LuminPackMarshal
 
         int payloadLength = (int)bytes - sizeof(int);
         LuminPackWriter.Write(ref collection, count);
-        LuminPackWriter.Write(ref destination, BitConverter.IsLittleEndian ? payloadLength : BinaryPrimitives.ReverseEndianness(payloadLength));
+        LuminPackWriter.Write(ref destination, LuminPackEndian.LittleEndian(unchecked((uint)payloadLength)));
         writer.CompleteRun(payloadLength);
         return true;
     }
@@ -819,7 +819,7 @@ public static partial class LuminPackMarshal
         where TKey : unmanaged where TValue : unmanaged
     {
         count = dictionary.Count;
-        return IntPtr.Size == 8 && count >= 16 && TryWriteDenseRawPairPayload(ref writer, dictionary, count);
+        return Unsafe.SizeOf<IntPtr>() == 8 && count >= 16 && TryWriteDenseRawPairPayload(ref writer, dictionary, count);
     }
 
     /// <summary>Validates the complete raw payload and copies it without a capacity operation inside the traversal.</summary>
@@ -1104,12 +1104,12 @@ public static partial class LuminPackMarshal
             }
         }
 #endif
-        while (i <= a.Length - IntPtr.Size)
+        while (i <= a.Length - Unsafe.SizeOf<IntPtr>())
         {
             if (Unsafe.ReadUnaligned<nuint>(ref Unsafe.Add(ref left, i)) !=
                 Unsafe.ReadUnaligned<nuint>(ref Unsafe.Add(ref right, i)))
                 return false;
-            i += IntPtr.Size;
+            i += Unsafe.SizeOf<IntPtr>();
         }
         while (i < a.Length)
         {
@@ -2100,7 +2100,7 @@ public static partial class LuminPackMarshal
         }
 
         uint bucketCount = (uint)buckets.Length;
-        ulong multiplier = IntPtr.Size == 8 ? GetFastModMultiplier(bucketCount) : 0;
+        ulong multiplier = Unsafe.SizeOf<IntPtr>() == 8 ? GetFastModMultiplier(bucketCount) : 0;
         int width = Unsafe.SizeOf<T>();
         int bytes = checked(count * width);
         reader.EnsureReadable(reader.Position, bytes);

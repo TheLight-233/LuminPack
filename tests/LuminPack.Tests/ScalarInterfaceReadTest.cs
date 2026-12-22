@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using LuminPack;
 using LuminPack.Option;
@@ -88,7 +87,7 @@ public class ScalarInterfaceReadTest
         foreach (int count in new[] { -2, int.MinValue, int.MaxValue, int.MaxValue / 4 })
         {
             byte[] forged = new byte[4];
-            BinaryPrimitives.WriteInt32LittleEndian(forged, count);
+            WireBytes.WriteInt32LittleEndian(forged, count);
             ICollection<int>? collection = new List<int> { 3 };
             object original = collection;
             Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(forged.AsSpan(), ref collection));
@@ -168,7 +167,7 @@ public class ScalarInterfaceReadTest
     {
         var payload = MemoryMarshal.AsBytes(values.AsSpan());
         byte[] bytes = new byte[4 + payload.Length];
-        BinaryPrimitives.WriteInt32LittleEndian(bytes, values.Length);
+        WireBytes.Write<int>(bytes, values.Length);
         payload.CopyTo(bytes.AsSpan(4));
         return bytes;
     }

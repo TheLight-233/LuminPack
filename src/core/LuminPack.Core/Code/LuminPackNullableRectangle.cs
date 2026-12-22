@@ -307,7 +307,7 @@ public static class LuminPackNullableRectangle
         }
 
         int offset = 0;
-        if (IntPtr.Size == 8 && BitConverter.IsLittleEndian && stride is 2 or 4 or 8 or 16)
+        if (Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian && stride is 2 or 4 or 8 or 16)
         {
             ulong low = presence < 8 ? 0xFEUL << (presence * 8) : 0;
             ulong high = presence >= 8 ? 0xFEUL << ((presence - 8) * 8) : 0;

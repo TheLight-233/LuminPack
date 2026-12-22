@@ -1,9 +1,9 @@
-using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
@@ -122,7 +122,7 @@ public sealed class RawScalarSpanSafetyTest
 
         static void CheckRaw(IReadOnlySet<ulong> expected, byte[] record)
         {
-            Assert.Equal(expected.Count, BinaryPrimitives.ReadInt32LittleEndian(record));
+            Assert.Equal(expected.Count, WireBytes.Read<int>(record));
             Assert.Equal(expected.ToArray(), MemoryMarshal.Cast<byte, ulong>(record.AsSpan(sizeof(int))).ToArray());
         }
 
@@ -154,11 +154,11 @@ public sealed class RawScalarSpanSafetyTest
         var comparer = new ObservingUIntComparer();
         ConcurrentDictionary<uint, uint>? target = new(input, comparer);
         byte[] bytes = LuminPackSerializer.Serialize(target);
-        uint firstKey = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(sizeof(int)));
+        uint firstKey = WireBytes.Read<uint>(bytes.AsSpan(sizeof(int)));
         comparer.ObserveEquality = (left, right) =>
         {
             if (left == firstKey && right == firstKey)
-                BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(2 * sizeof(int)), 168_430_090);
+                WireBytes.Write<uint>(bytes.AsSpan(2 * sizeof(int)), 168_430_090);
         };
 
         var existing = target;
@@ -209,7 +209,7 @@ public sealed class RawScalarSpanSafetyTest
 
         int[] expected = dictionary.SelectMany(pair => new[] { pair.Key, pair.Value }).ToArray();
         byte[] bytes = LuminPackSerializer.Serialize(dictionary);
-        Assert.Equal(expected.Length / 2, BinaryPrimitives.ReadInt32LittleEndian(bytes));
+        Assert.Equal(expected.Length / 2, WireBytes.Read<int>(bytes));
         Assert.Equal(expected, MemoryMarshal.Cast<byte, int>(bytes.AsSpan(sizeof(int))).ToArray());
     }
 
@@ -236,7 +236,7 @@ public sealed class RawScalarSpanSafetyTest
 
         static void Check(int[] expected, byte[] bytes)
         {
-            Assert.Equal(expected.Length, BinaryPrimitives.ReadInt32LittleEndian(bytes));
+            Assert.Equal(expected.Length, WireBytes.Read<int>(bytes));
             Assert.Equal(expected, MemoryMarshal.Cast<byte, int>(bytes.AsSpan(sizeof(int))).ToArray());
         }
     }
@@ -280,7 +280,7 @@ public sealed class RawScalarSpanSafetyTest
         static void Check(IReadOnlyDictionary<int, int> pairs, byte[] serialized)
         {
             byte[] expected = new byte[sizeof(int) + pairs.Count * 2 * sizeof(int)];
-            BinaryPrimitives.WriteInt32LittleEndian(expected, pairs.Count);
+            WireBytes.WriteInt32LittleEndian(expected, pairs.Count);
             var payload = MemoryMarshal.Cast<byte, int>(expected.AsSpan(sizeof(int)));
             int index = 0;
             foreach (var pair in pairs)
@@ -409,7 +409,7 @@ public sealed class RawScalarSpanSafetyTest
         static void Check<TKey, TValue>(IReadOnlyDictionary<TKey, TValue> expected, byte[] bytes)
             where TKey : unmanaged where TValue : unmanaged
         {
-            Assert.Equal(expected.Count, BinaryPrimitives.ReadInt32LittleEndian(bytes));
+            Assert.Equal(expected.Count, WireBytes.Read<int>(bytes));
             var payload = bytes.AsSpan(sizeof(int));
             foreach (var pair in expected)
             {
@@ -510,7 +510,7 @@ public sealed class RawScalarSpanSafetyTest
         {
             int width = Marshal.SizeOf<T>();
             byte[] expected = new byte[sizeof(int) + 2 * width * frozen.Count];
-            BinaryPrimitives.WriteInt32LittleEndian(expected, frozen.Count);
+            WireBytes.WriteInt32LittleEndian(expected, frozen.Count);
             var pairs = MemoryMarshal.Cast<byte, T>(expected.AsSpan(sizeof(int)));
             int index = 0;
             foreach (var pair in frozen)
@@ -583,11 +583,11 @@ public sealed class RawScalarSpanSafetyTest
         static void Check(HashSet<int> set)
         {
             byte[] expected = new byte[sizeof(int) * (set.Count + 1)];
-            BinaryPrimitives.WriteInt32LittleEndian(expected, set.Count);
+            WireBytes.WriteInt32LittleEndian(expected, set.Count);
             int offset = sizeof(int);
             foreach (int item in set)
             {
-                BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(offset), item);
+                WireBytes.WriteInt32LittleEndian(expected.AsSpan(offset), item);
                 offset += sizeof(int);
             }
 
@@ -616,12 +616,12 @@ public sealed class RawScalarSpanSafetyTest
                 values.Add(-index - 19, index * 787 + 41);
 
             byte[] expected = new byte[sizeof(int) + count * 2 * sizeof(int)];
-            BinaryPrimitives.WriteInt32LittleEndian(expected, count);
+            WireBytes.WriteInt32LittleEndian(expected, count);
             int offset = sizeof(int);
             foreach (var pair in values)
             {
-                BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(offset), pair.Key);
-                BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(offset + sizeof(int)), pair.Value);
+                WireBytes.WriteInt32LittleEndian(expected.AsSpan(offset), pair.Key);
+                WireBytes.WriteInt32LittleEndian(expected.AsSpan(offset + sizeof(int)), pair.Value);
                 offset += 2 * sizeof(int);
             }
 
@@ -693,7 +693,7 @@ public sealed class RawScalarSpanSafetyTest
     [Fact]
     public void RawCollectionsRejectManagedReferences()
     {
-        byte[] input = new byte[IntPtr.Size];
+        byte[] input = new byte[Unsafe.SizeOf<IntPtr>()];
         string[] target = ["sentinel"];
         object original = target;
         Assert.ThrowsAny<Exception>(() => LuminPackReader.Read(input, ref target, 1, false, false));

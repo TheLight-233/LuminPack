@@ -34,8 +34,7 @@ public class AdvancingBinaryApiTest
         writer.CopyTo(ref writer);
         CheckCachedRecordRoom(ref writer);
         Assert.Equal(8, writer.Position);
-        Assert.Equal(123, System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(writer.Buffer));
-        Assert.Equal(456, System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(writer.Buffer[4..]));
+        Assert.True(writer.Buffer[..8].SequenceEqual(new byte[] { 123, 0, 0, 0, 200, 1, 0, 0 }));
         Assert.Same(state, writer.Options);
         Assert.Equal(1, writer.Options!.VersionRegistry.Count);
     }

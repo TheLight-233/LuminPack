@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using LuminPack;
@@ -23,8 +22,8 @@ public class TimeZoneInfoCacheTest
             string text = zone.ToSerializedString();
             // A raw UTF-16 snapshot written before the compact Latin-1 form must stay readable.
             byte[] raw = new byte[5 + text.Length * sizeof(char)];
-            BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(1), text.Length * sizeof(char));
-            for (int i = 0; i < text.Length; i++) BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(5 + i * 2), text[i]);
+            WireBytes.Write<int>(raw.AsSpan(1), text.Length * sizeof(char));
+            for (int i = 0; i < text.Length; i++) WireBytes.Write<ushort>(raw.AsSpan(5 + i * 2), text[i]);
             TimeZoneInfo? fromRaw = null;
             Assert.Equal(raw.Length, LuminPackSerializer.Deserialize(raw.AsSpan(), ref fromRaw));
             Assert.Equal(text, fromRaw!.ToSerializedString());
@@ -37,7 +36,7 @@ public class TimeZoneInfoCacheTest
             if (text.All(character => character <= 'ÿ'))
             {
                 expected = new byte[5 + text.Length];
-                BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(1), (text.Length << 1) | 1);
+                WireBytes.WriteInt32LittleEndian(expected.AsSpan(1), (text.Length << 1) | 1);
                 for (int i = 0; i < text.Length; i++) expected[5 + i] = (byte)text[i];
             }
             Assert.Equal(expected, LuminPackSerializer.Serialize(zone));

@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Text;
 using LuminPack;
 using LuminPack.Core;
@@ -17,9 +16,9 @@ public sealed class OrderedCollectionFastPathTest
     {
         var input = new Stack<long>([long.MinValue, -1, 0, long.MaxValue]);
         byte[] wire = LuminPackSerializer.Serialize(input);
-        Assert.Equal(4, BinaryPrimitives.ReadInt32LittleEndian(wire));
-        Assert.Equal(long.MinValue, BinaryPrimitives.ReadInt64LittleEndian(wire.AsSpan(4)));
-        Assert.Equal(long.MaxValue, BinaryPrimitives.ReadInt64LittleEndian(wire.AsSpan(28)));
+        Assert.Equal(4, WireBytes.Read<int>(wire));
+        Assert.Equal(long.MinValue, WireBytes.Read<long>(wire.AsSpan(4)));
+        Assert.Equal(long.MaxValue, WireBytes.Read<long>(wire.AsSpan(28)));
 
         var destination = new Stack<long>(16);
         destination.Push(100);
@@ -147,7 +146,7 @@ public sealed class OrderedCollectionFastPathTest
     {
         long[] priorities = [1, 2, 2, 3, 4, -10, 5, 9, -11, 2, 2];
         byte[] wire = new byte[4 + 12 * priorities.Length];
-        BinaryPrimitives.WriteInt32LittleEndian(wire, priorities.Length);
+        WireBytes.Write<int>(wire, priorities.Length);
         var stock = new PriorityQueue<int, long>(priorities.Length);
         var comparer = Comparer<long>.Create((left, right) => right.CompareTo(left));
         var reverse = new PriorityQueue<int, long>(priorities.Length, comparer);
@@ -155,8 +154,8 @@ public sealed class OrderedCollectionFastPathTest
         for (int i = 0; i < priorities.Length; i++)
         {
             Span<byte> pair = wire.AsSpan(4 + 12 * i);
-            BinaryPrimitives.WriteInt32LittleEndian(pair, i);
-            BinaryPrimitives.WriteInt64LittleEndian(pair[4..], priorities[i]);
+            WireBytes.Write<int>(pair, i);
+            WireBytes.Write<long>(pair[4..], priorities[i]);
             stock.Enqueue(i, priorities[i]);
             expectedReverse.Enqueue(i, priorities[i]);
         }

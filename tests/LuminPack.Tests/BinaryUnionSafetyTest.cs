@@ -137,7 +137,7 @@ internal static class BinaryUnionSafetyTest
         DynamicUnionBase value = new StaticDynamicUnionMember { Value = 123 };
         var payload = LuminPackSerializer.Serialize(value);
 #if LUMINPACK_NEXT_GENERATOR
-        Assert(System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(payload) == 0xEB0B6769u,
+        Assert(WireBytes.Read<uint>(payload) == 0xEB0B6769u,
             "The binary Union wrote the wrong case-name hash.");
 #else
         Assert(payload[0] == 1, "The class union fast path wrote the wrong constant tag.");
@@ -155,7 +155,7 @@ internal static class BinaryUnionSafetyTest
         var payload = LuminPackSerializer.Serialize(value);
         var json = LuminPackSerializer.SerializeJson(value);
 #if LUMINPACK_NEXT_GENERATOR
-        Assert(System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(payload) == 0x5DBF0D67u,
+        Assert(WireBytes.Read<uint>(payload) == 0x5DBF0D67u,
             "The binary Union wrote the wrong case-name hash.");
 #else
         Assert(payload[0] == 7, "The interface union fast path wrote the wrong constant tag.");
@@ -197,7 +197,7 @@ internal static class BinaryUnionSafetyTest
         IWideUnion wide = new WideUnionMember { Value = 42 };
         var widePayload = LuminPackSerializer.Serialize(wide);
 #if LUMINPACK_NEXT_GENERATOR
-        Assert(System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(widePayload) == 0xA8E2BD53u,
+        Assert(WireBytes.Read<uint>(widePayload) == 0xA8E2BD53u,
             "The binary Union wrote the wrong case-name hash.");
 #else
         Assert(widePayload[0] == LuminPack.Code.LuminPackCode.WideTag,
@@ -246,7 +246,7 @@ internal static class BinaryUnionSafetyTest
         IFastInterfaceUnion value = new RegisteredInterfaceUnionMember { Value = 321 };
         var payload = LuminPackSerializer.Serialize(value);
 #if LUMINPACK_NEXT_GENERATOR
-        Assert(System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(payload) == uint.MaxValue && payload[4] == 100,
+        Assert(WireBytes.Read<uint>(payload) == uint.MaxValue && payload[4] == 100,
             "The registered union member wrote the wrong escape or numeric tag.");
 #else
         Assert(payload[0] == 100, "The registered union member wrote the wrong wire tag.");
@@ -316,14 +316,14 @@ internal static class BinaryUnionSafetyTest
         var secondPayload = LuminPackSerializer.Serialize(second);
 
 #if LUMINPACK_NEXT_GENERATOR
-        Assert(System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(closedPayload) == 0x9C789CE5u,
+        Assert(WireBytes.Read<uint>(closedPayload) == 0x9C789CE5u,
             "The binary Union wrote the wrong case-name hash.");
 #else
         Assert(closedPayload[0] == 11,
             "The first explicit closed-generic union member wrote the wrong wire tag.");
 #endif
 #if LUMINPACK_NEXT_GENERATOR
-        Assert(System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(secondPayload) == 0x86E63A74u,
+        Assert(WireBytes.Read<uint>(secondPayload) == 0x86E63A74u,
             "The binary Union wrote the wrong case-name hash.");
 #else
         Assert(secondPayload[0] == 12,

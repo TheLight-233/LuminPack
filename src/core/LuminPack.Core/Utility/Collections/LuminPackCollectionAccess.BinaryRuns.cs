@@ -141,7 +141,7 @@ public static partial class LuminPackCollectionAccess
         int count = 0;
         for (int index = 0; index < buckets.Length; index++)
         {
-            ref byte slot = ref Unsafe.AddByteOffset(ref first, (nint)index * System.IntPtr.Size);
+            ref byte slot = ref Unsafe.AddByteOffset(ref first, (nint)index * Unsafe.SizeOf<IntPtr>());
             object? node = Volatile.Read(ref Unsafe.As<byte, object?>(ref slot));
             while (node is not null)
             {

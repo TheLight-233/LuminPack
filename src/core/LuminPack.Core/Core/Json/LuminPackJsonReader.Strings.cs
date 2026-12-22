@@ -652,7 +652,7 @@ namespace LuminPack.Core
                 words = words.Slice(0, used);
                 if (!BitConverter.IsLittleEndian)
                     for (int i = 0; i < used; i++)
-                        words[i] = System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(words[i]);
+                        words[i] = LuminPackEndian.Reverse(words[i]);
                 var magnitude = new System.Numerics.BigInteger(MemoryMarshal.AsBytes(words), isUnsigned: true);
                 return negative ? -magnitude : magnitude;
             }
@@ -1671,13 +1671,13 @@ namespace LuminPack.Core
                         continue;
                     }
                 }
-                if (scanWithSwar && Buffer.Length - scan >= IntPtr.Size)
+                if (scanWithSwar && Buffer.Length - scan >= Unsafe.SizeOf<IntPtr>())
                 {
                     nuint word = Unsafe.ReadUnaligned<nuint>(
                         ref Unsafe.Add(ref MemoryMarshal.GetReference(Buffer), (nint)(uint)scan));
                     if (LuminPackJsonStringScan.StopMask<byte>(word) == 0)
                     {
-                        scan += IntPtr.Size;
+                        scan += Unsafe.SizeOf<IntPtr>();
                         continue;
                     }
                 }

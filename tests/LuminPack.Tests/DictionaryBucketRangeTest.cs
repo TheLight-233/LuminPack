@@ -320,7 +320,7 @@ LuminPackSerializer.Deserialize<Dictionary<string, long>, TOptions>(payload, ref
     [Fact]
     public void StableStringKeysRetainCapacityGrowthCollisionPolicy()
     {
-        if (IntPtr.Size != 8) return;
+        if (Unsafe.SizeOf<IntPtr>() != 8) return;
         int capacity = new Dictionary<string, long>().EnsureCapacity(1600);
         var seed = new Dictionary<string, long>(211);
         var comparer = LuminPack.Code.LuminPackMarshal.GetDictionaryView(seed)._comparer;

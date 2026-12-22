@@ -173,9 +173,9 @@ internal static partial class Program
         {
             var registers = System.Runtime.Intrinsics.X86.X86Base.CpuId(0, 0);
             Span<byte> bytes = stackalloc byte[12];
-            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes, registers.Ebx);
-            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes.Slice(4), registers.Edx);
-            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes.Slice(8), registers.Ecx);
+            global::LuminPack.Core.LuminPackWriter.Write(ref bytes[0], registers.Ebx);
+            global::LuminPack.Core.LuminPackWriter.Write(ref bytes[4], registers.Edx);
+            global::LuminPack.Core.LuminPackWriter.Write(ref bytes[8], registers.Ecx);
             vendor = System.Text.Encoding.ASCII.GetString(bytes);
         }
         string expectedVendor = Environment.GetEnvironmentVariable("LUMINPACK_REQUIRE_VENDOR");

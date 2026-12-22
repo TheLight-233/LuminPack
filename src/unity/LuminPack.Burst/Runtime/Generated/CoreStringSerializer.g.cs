@@ -16,7 +16,7 @@ namespace LuminPack.Burst
 
     internal static unsafe class CoreStringSerializer
     {
-        // Core source SHA256: Utility/Text/StringSerializer.cs 34DA2839505B79DE375A98C3DFD4FDB4C584940D2C6A42C3A6B94094575D0DC6
+        // Core source SHA256: Utility/Text/StringSerializer.cs 2AA092D3A54A1E33A8D6BF99065429F7559127BB329DAE87DB7B663DB5B3E185
         /// <summary>Performs the prefer custom simd step for the current operation.</summary>
         /// <param name="source">The input data to process.</param>
         /// <param name="destinationLength">The destination length used by this operation.</param>
@@ -504,7 +504,7 @@ namespace LuminPack.Burst
                     if (littleEndian && (inputLength - inputIndex) >= 4 && (outputLength - outputIndex) >= 4)
                     {
                         // IL2CPP permits typed unaligned values only up to four bytes on 32-bit.
-                        ulong four = IntPtr.Size == 8 ? Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<char, byte>(ref Unsafe.Add(ref input, (nint)(uint)inputIndex))) : Unsafe.ReadUnaligned<uint>(ref Unsafe.As<char, byte>(ref Unsafe.Add(ref input, (nint)(uint)inputIndex))) | ((ulong)Unsafe.ReadUnaligned<uint>(ref Unsafe.As<char, byte>(ref Unsafe.Add(ref input, (nint)(uint)(inputIndex + 2)))) << 32);
+                        ulong four = Unsafe.SizeOf<IntPtr>() == 8 ? Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<char, byte>(ref Unsafe.Add(ref input, (nint)(uint)inputIndex))) : Unsafe.ReadUnaligned<uint>(ref Unsafe.As<char, byte>(ref Unsafe.Add(ref input, (nint)(uint)inputIndex))) | ((ulong)Unsafe.ReadUnaligned<uint>(ref Unsafe.As<char, byte>(ref Unsafe.Add(ref input, (nint)(uint)(inputIndex + 2)))) << 32);
                         if ((four & 0xFF80FF80FF80FF80UL) == 0)
                         {
                             uint ascii = (uint)(four & 0xFFUL) | (uint)((four >> 8) & 0xFF00UL) | (uint)((four >> 16) & 0xFF0000UL) | (uint)((four >> 24) & 0xFF000000UL);

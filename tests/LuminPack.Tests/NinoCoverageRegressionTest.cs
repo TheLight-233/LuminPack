@@ -1,6 +1,5 @@
 #if LUMINPACK_NEXT_GENERATOR
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Runtime.InteropServices;
@@ -145,9 +144,9 @@ public sealed class NinoCoverageRegressionTest
         byte[] halfBytes = new byte[sizeof(ushort)];
         byte[] singleBytes = new byte[sizeof(uint)];
         byte[] wideBytes = new byte[sizeof(ulong)];
-        BinaryPrimitives.WriteUInt16LittleEndian(halfBytes, half);
-        BinaryPrimitives.WriteUInt32LittleEndian(singleBytes, single);
-        BinaryPrimitives.WriteUInt64LittleEndian(wideBytes, wide);
+        WireBytes.WriteUInt16LittleEndian(halfBytes, half);
+        WireBytes.WriteUInt32LittleEndian(singleBytes, single);
+        WireBytes.WriteUInt64LittleEndian(wideBytes, wide);
 
         Assert.Equal(halfBytes, LuminPackSerializer.Serialize(LuminPackSerializer.Deserialize<Half>(halfBytes)));
         float singleValue = default;
@@ -159,8 +158,8 @@ public sealed class NinoCoverageRegressionTest
 
         byte[] singleReturn = LuminPackSerializer.Serialize(LuminPackSerializer.Deserialize<float>(singleBytes));
         byte[] wideReturn = LuminPackSerializer.Serialize(LuminPackSerializer.Deserialize<double>(wideBytes));
-        CheckReturnedBits(single, BinaryPrimitives.ReadUInt32LittleEndian(singleReturn), 0x7f800000u, 0x00400000u);
-        CheckReturnedBits(wide, BinaryPrimitives.ReadUInt64LittleEndian(wideReturn), 0x7ff0000000000000ul, 0x0008000000000000ul);
+        CheckReturnedBits(single, WireBytes.Read<uint>(singleReturn), 0x7f800000u, 0x00400000u);
+        CheckReturnedBits(wide, WireBytes.Read<ulong>(wideReturn), 0x7ff0000000000000ul, 0x0008000000000000ul);
 
         static void CheckReturnedBits(ulong original, ulong returned, ulong exponentMask, ulong quietBit)
         {

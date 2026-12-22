@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPack;
 using LuminPack.Attribute;
@@ -74,7 +74,7 @@ public sealed class CompactStringRecordTest
     [Fact]
     public void ShortLatin1PayloadKeepsEveryLengthValueAndBoundary()
     {
-        if (IntPtr.Size != 8 || !global::System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated) return;
+        if (Unsafe.SizeOf<IntPtr>() != 8 || !global::System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated) return;
         for (int length = 1; length <= 16; length++)
         {
             for (int value = 0; value <= 255; value++)
@@ -352,7 +352,7 @@ public sealed class CompactStringRecordTest
         {
             bool latin1 = text.All(c => c <= '\u00ff');
             byte[] bytes = LuminPackSerializer.Serialize(text);
-            int header = BinaryPrimitives.ReadInt32LittleEndian(bytes);
+            int header = WireBytes.Read<int>(bytes);
             if (latin1)
             {
                 Assert.Equal((text.Length << 1) | 1, header);
@@ -415,7 +415,7 @@ public sealed class CompactStringRecordTest
                 int rawBound = sizeof(int) + length * sizeof(char);
                 int width = sizeof(int) + length * (compact ? 1 : sizeof(char));
                 byte[] expected = new byte[width];
-                BinaryPrimitives.WriteInt32LittleEndian(expected, compact ? length * 2 + 1 : length * 2);
+                WireBytes.WriteInt32LittleEndian(expected, compact ? length * 2 + 1 : length * 2);
                 if (compact)
                     for (int index = 0; index < length; index++) expected[sizeof(int) + index] = (byte)chars[index];
                 else
@@ -504,7 +504,7 @@ public sealed class CompactStringRecordTest
         foreach (string text in new[] { "a", "abcd", "abcdefgh", new string('q', 33), "caf\u00e9" })
         {
             byte[] bytes = new byte[4 + text.Length * 2];
-            BinaryPrimitives.WriteInt32LittleEndian(bytes, text.Length * 2);
+            WireBytes.Write<int>(bytes, text.Length * 2);
             MemoryMarshal.AsBytes(text.AsSpan()).CopyTo(bytes.AsSpan(4));
             string? fresh = null;
             Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref fresh));

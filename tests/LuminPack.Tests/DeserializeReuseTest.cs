@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using LuminPack;
 using LuminPack.Attribute;
@@ -572,13 +571,13 @@ LuminPackSerializer.Deserialize<string, TOptions>(nullBytes, ref nullable);
             foreach (int characters in new[] { -1, 0, length, length + 1, int.MaxValue })
             {
                 byte[] changed = (byte[])record.Clone();
-                BinaryPrimitives.WriteInt32LittleEndian(changed.AsSpan(4), characters);
+                WireBytes.Write<int>(changed.AsSpan(4), characters);
                 CompareAsciiStringRecord(changed, text);
             }
             foreach (int bytes in new[] { int.MinValue, -2, -1, 0, int.MaxValue })
             {
                 byte[] changed = (byte[])record.Clone();
-                BinaryPrimitives.WriteInt32LittleEndian(changed, bytes);
+                WireBytes.Write<int>(changed, bytes);
                 CompareAsciiStringRecord(changed, text);
             }
         }

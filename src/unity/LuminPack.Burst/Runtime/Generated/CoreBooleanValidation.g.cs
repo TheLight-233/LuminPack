@@ -9,7 +9,7 @@ namespace LuminPack.Burst
 {
     internal static unsafe class CoreBooleanValidation
     {
-        // Core source SHA256: Security/LuminPackInputPolicy.cs 3061D12D6F74ECBE8664D74F9901EECEF9030E5382FB0515496B92156B2D664A
+        // Core source SHA256: Security/LuminPackInputPolicy.cs 62C8C4254C1598771B810D76FB3C8265B534F74EA7A8A0D3751FB19349FB356F
         internal static unsafe bool AreCanonicalBooleans(ReadOnlySpan<byte> bytes)
         {
             int length = bytes.Length;

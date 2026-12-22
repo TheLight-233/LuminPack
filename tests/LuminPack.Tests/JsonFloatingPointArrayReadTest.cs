@@ -3,6 +3,7 @@ using System.Buffers;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using LuminPack;
@@ -143,7 +144,7 @@ public sealed class JsonFloatingPointArrayReadTest
             Assert.True(reader.Read<TOptions>());
             var original = reader;
             bool staged = reader.TryReadFreshFloatingPointArray<TOptions, T>(out var values);
-            Assert.Equal(IntPtr.Size == 8 && BitConverter.IsLittleEndian, staged);
+            Assert.Equal(Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian, staged);
             if (!staged)
             {
                 Assert.Null(values);
@@ -230,7 +231,7 @@ public sealed class JsonFloatingPointArrayReadTest
     [Fact]
     public unsafe void FreshRowsStopBeforeTheFirstUnconfirmedSibling()
     {
-        if (IntPtr.Size != 8 || !BitConverter.IsLittleEndian)
+        if (Unsafe.SizeOf<IntPtr>() != 8 || !BitConverter.IsLittleEndian)
             return;
 
         const string first = "[-0,0.12345678901234567]";

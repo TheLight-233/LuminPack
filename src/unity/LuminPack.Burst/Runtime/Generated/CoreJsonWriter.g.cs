@@ -31,7 +31,7 @@ namespace LuminPack.Burst
             return (byte)(value < 10 ? '0' + value : 'a' + (value - 10));
         }
 
-        // Core source SHA256: Core/Json/LuminPackJsonWriter.Strings.cs 629D53EE310CEEDCD600E583954BA0E2A529EE6EBCA973DDF136CC9BBA0D1DB7
+        // Core source SHA256: Core/Json/LuminPackJsonWriter.Strings.cs 7C9AF24AAA361DFD2335E6D16DAF4A74905E729CE751C2EFBF3130CFEF9D79FB
         /// <summary>Encodes a non-ASCII scalar inside a previously checked output window.</summary>
         /// <param name="destination">The first available byte.</param>
         /// <param name="scalar">The decoded Unicode scalar.</param>
@@ -59,7 +59,7 @@ namespace LuminPack.Burst
             }
         }
 
-        // Core source SHA256: Core/Json/LuminPackJsonWriter.Utf8.cs 04937E12AC99430F9F06A26DE91EFAE4C5448D7079B45348EFC9645832211BED
+        // Core source SHA256: Core/Json/LuminPackJsonWriter.Utf8.cs 61C67FD489CAB2129F6ADAE0CAF9144CF94F9CDFF5FA5993F10F96AE9067A509
         /// <summary>Narrows retained ASCII blocks and handles non-ASCII runs below U+0800.</summary>
         /// <param name="value">At least 32 characters of string content.</param>
         /// <returns>Whether the complete string was written.</returns>
@@ -68,7 +68,7 @@ namespace LuminPack.Burst
         {
             // A late miss can leave a narrowed prefix in the uncommitted space.
             // Keep fixed spans and external writers on their existing failure path.
-            if (IntPtr.Size != 8 || !(Avx2.IsSupported || (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)) || !Window.Owned || !Window.Fits(value, value.Length))
+            if (Unsafe.SizeOf<IntPtr>() != 8 || !(Avx2.IsSupported || (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)) || !Window.Owned || !Window.Fits(value, value.Length))
                 return false;
             if (AdvSimd.Arm64.IsSupported)
                 return TryWriteNarrowArm64(value);
@@ -263,7 +263,7 @@ namespace LuminPack.Burst
             ref byte output = ref Current;
             int written = 0;
             int i = 0;
-            if (IntPtr.Size == 8 && ((Sse2.IsSupported && Ssse3.IsSupported && Popcnt.IsSupported) || AdvSimd.Arm64.IsSupported))
+            if (Unsafe.SizeOf<IntPtr>() == 8 && ((Sse2.IsSupported && Ssse3.IsSupported && Popcnt.IsSupported) || AdvSimd.Arm64.IsSupported))
             {
                 ref short input = ref Unsafe.As<char, short>(ref MemoryMarshal.GetReference(value));
                 for (; i <= length - 16; i += 16)

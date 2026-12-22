@@ -57,7 +57,6 @@ internal static class SerializerSmallHashSetWriteRegression
             using System.Collections.Generic;
             using System.Runtime.CompilerServices;
             using System.Runtime.InteropServices;
-            using System.Buffers.Binary;
             using LuminPack;
             using LuminPack.Attribute;
             using LuminPack.Core;
@@ -85,7 +84,7 @@ internal static class SerializerSmallHashSetWriteRegression
                     for(int pass=0;pass<2;pass++)
                     {
                         T[] values=set.ToArray();byte[] expected=new byte[4+values.Length*Unsafe.SizeOf<T>()];
-                        BinaryPrimitives.WriteInt32LittleEndian(expected,set.Count);MemoryMarshal.AsBytes(values.AsSpan()).CopyTo(expected.AsSpan(4));
+                        LuminPackWriter.Write<int>(ref expected.AsSpan(0, sizeof(int))[0],set.Count);MemoryMarshal.AsBytes(values.AsSpan()).CopyTo(expected.AsSpan(4));
                         if(!expected.AsSpan().SequenceEqual(root(set))||!expected.AsSpan().SequenceEqual(viaInterface(set))||!expected.AsSpan().SequenceEqual(viaReadOnly(set)))throw new Exception("Native set bytes changed");
                         if(set.Count!=0)set.Remove(set.First());
                     }

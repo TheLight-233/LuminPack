@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using LuminPack;
 using LuminPack.Attribute;
 using LuminPack.Tests.Protobuf;
@@ -11,7 +10,7 @@ Span<byte> header = stackalloc byte[4];
 while (input.Read(header[..1]) != 0)
 {
     input.ReadExactly(header[1..]);
-    int size = BinaryPrimitives.ReadInt32LittleEndian(header);
+    int size = header[0] | (header[1] << 8) | (header[2] << 16) | (header[3] << 24);
     if (size is < 0 or > 64 * 1024 * 1024)
         throw new InvalidDataException("Invalid conformance frame size.");
     byte[] frame = new byte[size];
@@ -19,7 +18,8 @@ while (input.Read(header[..1]) != 0)
     var request = LuminPackSerializer.Deserialize<Request>(frame)!;
     var result = Run(request);
     byte[] reply = LuminPackSerializer.Serialize(result);
-    BinaryPrimitives.WriteInt32LittleEndian(header, reply.Length);
+    for (int i = 0; i < header.Length; i++)
+        header[i] = unchecked((byte)(reply.Length >> (8 * i)));
     output.Write(header);
     output.Write(reply);
     output.Flush();

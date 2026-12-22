@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Unicode;
 using LuminPack;
@@ -16,7 +17,7 @@ public class ShortAsciiTranscoderTest
     [Fact]
     public void ShortDecoderCoversFourByteRemainders()
     {
-        if (IntPtr.Size != 8 || !BitConverter.IsLittleEndian)
+        if (Unsafe.SizeOf<IntPtr>() != 8 || !BitConverter.IsLittleEndian)
             return;
 
         for (int length = 4; length <= 16; length++)

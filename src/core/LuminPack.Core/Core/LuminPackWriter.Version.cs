@@ -98,7 +98,7 @@ public ref partial struct LuminPackWriter
     public void WriteVersionString<TOptions>(string? value) where TOptions : struct, ILuminPackStringCodec
     {
 #if NET8_0_OR_GREATER
-        if (IntPtr.Size == 8 &&
+        if (Unsafe.SizeOf<IntPtr>() == 8 &&
             (typeof(TOptions) == typeof(LuminPackDefaultOptions) ||
              typeof(TOptions) == typeof(LuminPackUtf16LengthOptions) ||
              typeof(TOptions) == typeof(LuminPackUtf16LengthStrings)))

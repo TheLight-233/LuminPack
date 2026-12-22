@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
@@ -74,7 +73,8 @@ public static class NinoLimitRegressionFixture
     public static EmptyPackedElement[] ReadForgedZeroWidthArray(int count)
     {
         Span<byte> input = stackalloc byte[sizeof(int)];
-        BinaryPrimitives.WriteInt32LittleEndian(input, count);
+        for (int i = 0; i < input.Length; i++)
+            input[i] = unchecked((byte)(count >> (8 * i)));
         return LuminPackSerializer.Deserialize<EmptyPackedElement[]>(input);
     }
 

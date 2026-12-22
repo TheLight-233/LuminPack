@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using LuminPack;
 using LuminPack.Code;
 using LuminPack.Core;
@@ -101,7 +100,7 @@ public class ReaderFixedBoundsPolicyTest
         {
             byte[] descriptors = new byte[count * 8];
             for (int i = 0; i < count; i++)
-                BinaryPrimitives.WriteUInt32LittleEndian(descriptors.AsSpan(i * 8), (uint)i);
+                WireBytes.WriteUInt32LittleEndian(descriptors.AsSpan(i * 8), (uint)i);
             ulong schema = LuminPackVersionRecord.ComputeSchema(descriptors);
             var cache = CreateVersionCache();
             int completeWidth = 11 + descriptors.Length;
@@ -115,7 +114,7 @@ public class ReaderFixedBoundsPolicyTest
             Assert.Equal(0xCC, storage[0]);
             Assert.Equal(0xCC, storage[^1]);
             Assert.True(output[..3].SequenceEqual(new byte[] { 251, (byte)(0x40 | profile), (byte)count }));
-            Assert.Equal(schema, BinaryPrimitives.ReadUInt64LittleEndian(output[3..]));
+            Assert.Equal(schema, WireBytes.Read<ulong>(output[3..]));
             Assert.True(output[11..completeWidth].SequenceEqual(descriptors));
             Assert.True(output[completeWidth..].SequenceEqual(new byte[] { 251, (byte)(0x50 | profile), 0 }));
 
@@ -140,7 +139,7 @@ public class ReaderFixedBoundsPolicyTest
         var models = Enumerable.Range(0, 129).Select(index =>
         {
             byte[] descriptors = new byte[8];
-            BinaryPrimitives.WriteUInt32LittleEndian(descriptors, (uint)index);
+            WireBytes.WriteUInt32LittleEndian(descriptors, (uint)index);
             return (Schema: LuminPackVersionRecord.ComputeSchema(descriptors), Descriptors: descriptors, Cache: CreateVersionCache());
         }).ToArray();
         Span<byte> output = new byte[3000];
@@ -364,7 +363,7 @@ public class ReaderFixedBoundsPolicyTest
         }
         byte[] wide = new byte[9];
         wide[0] = unchecked((byte)VarIntCodes.UInt64);
-        BinaryPrimitives.WriteUInt64LittleEndian(wide.AsSpan(1), uint.MaxValue);
+        WireBytes.WriteUInt64LittleEndian(wide.AsSpan(1), uint.MaxValue);
         ReadOnlySpan<byte> wideInput = wide;
         var wideReader = new LuminPackReader(ref wideInput);
         Assert.Equal(uint.MaxValue, wideReader.ReadVarIntUInt32());
@@ -474,7 +473,7 @@ public class ReaderFixedBoundsPolicyTest
         foreach (int? source in new int?[] { null, 0, 137, -1, int.MinValue, int.MaxValue })
         {
             byte[] expected = source.HasValue ? new byte[5] : [255];
-            if (source.HasValue) BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(1), source.Value);
+            if (source.HasValue) WireBytes.WriteInt32LittleEndian(expected.AsSpan(1), source.Value);
             byte[] record = LuminPackSerializer.Serialize(source);
             Assert.Equal(expected, record);
             Assert.Equal(expected, LuminPackSerializer.Serialize<int?, LuminPackUtf8LengthOptions>(source));
@@ -493,7 +492,7 @@ public class ReaderFixedBoundsPolicyTest
         long? wide = long.MinValue;
         byte[] wideRecord = LuminPackSerializer.Serialize(wide);
         Assert.Equal(9, wideRecord.Length);
-        Assert.Equal(wide.Value, BinaryPrimitives.ReadInt64LittleEndian(wideRecord.AsSpan(1)));
+        Assert.Equal(wide.Value, WireBytes.Read<long>(wideRecord.AsSpan(1)));
         long? wideCopy = null;
         Assert.Equal(wideRecord.Length, LuminPackSerializer.Deserialize(wideRecord.AsSpan(), ref wideCopy));
         Assert.Equal(wide, wideCopy);
@@ -566,7 +565,7 @@ public class ReaderFixedBoundsPolicyTest
     public void InvalidQueueCountsDoNotAllocate(int count)
     {
         byte[] record = new byte[sizeof(int)];
-        BinaryPrimitives.WriteInt32LittleEndian(record, count);
+        WireBytes.WriteInt32LittleEndian(record, count);
         Queue<int>? destination = null;
         Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(record.AsSpan(), ref destination));
         Assert.Null(destination);

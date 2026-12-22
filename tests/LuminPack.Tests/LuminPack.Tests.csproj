@@ -59,7 +59,7 @@
   </ItemGroup>
   <ItemGroup Condition="'$(LuminPackTestArea)' != 'All'">
     <Compile Remove="**/*.cs" />
-    <Compile Include="RuntimeStateCollection.cs" />
+    <Compile Include="RuntimeStateCollection.cs;WireBytes.cs" />
     <Compile Include="JsonDomTest.cs;TestWorker.cs;AreaProgram.cs" />
     <Compile Include="JsonDomFormatterTest.cs" Condition="'$(LuminPackGenerator)' == 'Next' And '$(LuminPackTestArea)' != 'Hooks'" />
   </ItemGroup>

@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using LuminPack.Code;
 using static LuminPack.Code.LuminFieldLayout;
 
@@ -91,7 +92,7 @@ public static partial class LuminTreeStorage
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static SortedRefill ClearSortedSet<T>(SortedSet<T> set, int count)
     {
-        if (IntPtr.Size == 8 && count >= 8 && set.Count == count && CanRebuildSortedSet(set) && CanRetainOrder<T>())
+        if (Unsafe.SizeOf<IntPtr>() == 8 && count >= 8 && set.Count == count && CanRebuildSortedSet(set) && CanRetainOrder<T>())
         {
             object? root = Field<object?>(set, SortedSetLayout<T>.Root);
             set.Clear();
@@ -110,7 +111,7 @@ public static partial class LuminTreeStorage
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static SortedRefill ClearSortedDictionary<TKey, TValue>(SortedDictionary<TKey, TValue> dictionary, int count) where TKey : notnull
     {
-        if (IntPtr.Size == 8 && count >= 8 && dictionary.GetType() == typeof(SortedDictionary<TKey, TValue>) &&
+        if (Unsafe.SizeOf<IntPtr>() == 8 && count >= 8 && dictionary.GetType() == typeof(SortedDictionary<TKey, TValue>) &&
             dictionary.Count == count && ReferenceEquals(dictionary.Comparer, Comparer<TKey>.Default) &&
             CanRetainOrder<TKey>() && SortedDictionaryLayout<TKey, TValue>.Available)
         {

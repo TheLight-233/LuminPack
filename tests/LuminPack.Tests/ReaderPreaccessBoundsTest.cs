@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using LuminPack;
 using LuminPack.Attribute;
@@ -130,7 +129,7 @@ public sealed class ReaderPreaccessBoundsTest
         foreach (int width in new[] { 0, 1, 4, int.MaxValue })
         foreach (int count in new[] { int.MinValue, -2, -1, 0, 1, 2, 3, 8, 9, int.MaxValue })
         {
-            BinaryPrimitives.WriteInt32LittleEndian(storage.AsSpan(4), count);
+            WireBytes.WriteInt32LittleEndian(storage.AsSpan(4), count);
             ReadOnlySpan<byte> window = storage;
             var reader = new LuminPackReader(ref window);
             reader.Advance(4);
@@ -194,12 +193,12 @@ public sealed class ReaderPreaccessBoundsTest
         // Locate the known string record without depending on the enclosing ordinary object layout.
         int stringHeaderOffset = bytes.AsSpan().LastIndexOf(new byte[] { 5, 0, 0, 0, (byte)'o', (byte)'k' });
         Assert.True(stringHeaderOffset >= 0);
-        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(stringHeaderOffset), 32);
+        WireBytes.WriteInt32LittleEndian(bytes.AsSpan(stringHeaderOffset), 32);
         DictionaryStringReadBoundary target = null!;
         Exception? ordinary = Record.Exception(() => LuminPackSerializer.Deserialize(bytes, ref target));
         Assert.NotNull(ordinary);
         Assert.IsNotType<OverflowException>(ordinary);
-        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(stringHeaderOffset), header);
+        WireBytes.WriteInt32LittleEndian(bytes.AsSpan(stringHeaderOffset), header);
         foreach (var existing in new DictionaryStringReadBoundary?[]
         {
             null,

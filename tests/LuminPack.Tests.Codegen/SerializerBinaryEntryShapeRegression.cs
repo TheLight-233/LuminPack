@@ -931,7 +931,7 @@ internal static class SerializerBinaryEntryShapeRegression
             string body = tree.GetText().ToString();
             if (body.Contains("SizeOf<global::System.IntPtr>()", StringComparison.Ordinal) ||
                 body.Contains("SizeOf<nint>() == 8", StringComparison.Ordinal) ||
-                body.Contains("IntPtr.Size == 8", StringComparison.Ordinal) ||
+                body.Contains("Unsafe.SizeOf<IntPtr>()", StringComparison.Ordinal) ||
                 body.Contains("Supports64BitStorage", StringComparison.Ordinal))
                 throw new InvalidOperationException("Generated platform dispatch in " + tree.FilePath);
         }

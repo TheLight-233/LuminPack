@@ -1,7 +1,7 @@
 using System;
-using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using LuminPack.Core;
 
 namespace LuminPack.Utility;
 
@@ -72,12 +72,12 @@ internal struct LuminBinaryHash64
             var tail = MemoryMarshal.AsBytes(MemoryMarshal.CreateSpan(ref _tail, 1)).Slice(0, (int)(_length % StripeSize));
             while (tail.Length >= 8)
             {
-                hash = Rotate(hash ^ Round(0, BinaryPrimitives.ReadUInt64LittleEndian(tail)), 27) * Prime1 + Prime4;
+                hash = Rotate(hash ^ Round(0, LuminPackReader.ReadUInt64LittleEndian(tail)), 27) * Prime1 + Prime4;
                 tail = tail.Slice(8);
             }
             if (tail.Length >= 4)
             {
-                hash = Rotate(hash ^ BinaryPrimitives.ReadUInt32LittleEndian(tail) * Prime1, 23) * Prime2 + Prime3;
+                hash = Rotate(hash ^ LuminPackReader.ReadUInt32LittleEndian(tail) * Prime1, 23) * Prime2 + Prime3;
                 tail = tail.Slice(4);
             }
             foreach (byte value in tail)
@@ -93,10 +93,10 @@ internal struct LuminBinaryHash64
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void Stripe(ReadOnlySpan<byte> bytes)
     {
-        _a = Round(_a, BinaryPrimitives.ReadUInt64LittleEndian(bytes));
-        _b = Round(_b, BinaryPrimitives.ReadUInt64LittleEndian(bytes.Slice(8)));
-        _c = Round(_c, BinaryPrimitives.ReadUInt64LittleEndian(bytes.Slice(16)));
-        _d = Round(_d, BinaryPrimitives.ReadUInt64LittleEndian(bytes.Slice(24)));
+        _a = Round(_a, LuminPackReader.ReadUInt64LittleEndian(bytes));
+        _b = Round(_b, LuminPackReader.ReadUInt64LittleEndian(bytes.Slice(8)));
+        _c = Round(_c, LuminPackReader.ReadUInt64LittleEndian(bytes.Slice(16)));
+        _d = Round(_d, LuminPackReader.ReadUInt64LittleEndian(bytes.Slice(24)));
     }
 
     /// <summary>Updates one lane modulo two to the power of sixty-four.</summary>

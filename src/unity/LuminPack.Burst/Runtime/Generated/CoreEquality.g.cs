@@ -10,7 +10,7 @@ namespace LuminPack.Burst
 {
     internal static unsafe class CoreEquality
     {
-        // Core source SHA256: Utility/Memory/LuminPackMarshal.cs 5FDE06CB3A5857E4DF2647DB09281E7B416E5CCCD2AC14897062EBD8F942BD2D
+        // Core source SHA256: Utility/Memory/LuminPackMarshal.cs 0FB5EF4ED042B11E96EF79C9E45980AF684B3CF2A2706BDEC573F8CFA212FD28
         /// <summary>Compares equal-length ranges using bounded vector groups or native words.</summary>
         /// <param name="a">First input.</param>
         /// <param name="b">Second input of the same size.</param>
@@ -53,11 +53,11 @@ namespace LuminPack.Burst
                 }
             }
 
-            while (i <= a.Length - IntPtr.Size)
+            while (i <= a.Length - Unsafe.SizeOf<IntPtr>())
             {
                 if (Unsafe.ReadUnaligned<nuint>(ref Unsafe.Add(ref left, i)) != Unsafe.ReadUnaligned<nuint>(ref Unsafe.Add(ref right, i)))
                     return false;
-                i += IntPtr.Size;
+                i += Unsafe.SizeOf<IntPtr>();
             }
 
             while (i < a.Length)

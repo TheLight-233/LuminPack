@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using LuminPack;
@@ -38,7 +37,7 @@ public sealed class ScalarStorageReuseTest
     {
         ReadOnlySpan<byte> payload = MemoryMarshal.AsBytes(values.AsSpan());
         byte[] bytes = new byte[sizeof(int) + payload.Length];
-        BinaryPrimitives.WriteInt32LittleEndian(bytes, values.Length);
+        WireBytes.Write<int>(bytes, values.Length);
         payload.CopyTo(bytes.AsSpan(sizeof(int)));
         T[] storage = new T[values.Length];
         IEnumerable<T> target = storage;

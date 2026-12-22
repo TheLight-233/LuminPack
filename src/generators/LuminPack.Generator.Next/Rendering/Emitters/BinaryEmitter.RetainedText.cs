@@ -22,7 +22,7 @@ internal static partial class BinaryEmitter
         using var w = new CodeWriter(0);
         string memory = w.A("Unsafe");
         string writer = w.A("LuminPackWriter");
-        w.Line("if (global::System.IntPtr.Size == 8 && writerBuffer is not null && TryWriteText(writerBuffer, value)) return;");
+        w.Line("if (global::System.Runtime.CompilerServices.Unsafe.SizeOf<global::System.IntPtr>() == 8 && writerBuffer is not null && TryWriteText(writerBuffer, value)) return;");
         w.Blank();
         if (DirectInlining.Write(model, union: false, sizes: 0))
             w.Line("[MethodImpl(MethodImplOptions.AggressiveInlining)]");

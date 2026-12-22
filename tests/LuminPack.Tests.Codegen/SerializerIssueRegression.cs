@@ -15,7 +15,6 @@ internal static partial class SerializerIssueRegression
     {
         const string source = """
             using System;
-            using System.Buffers.Binary;
             using System.Collections.Generic;
             using LuminPack;
             using LuminPack.Attribute;
@@ -55,7 +54,7 @@ internal static partial class SerializerIssueRegression
                 {
                     ProbeBox<int> value = new ProbeBoxA { V = 42 };
                     var bytes = LuminPackSerializer.Serialize(value);
-                    if (BinaryPrimitives.ReadUInt32LittleEndian(bytes) != 0x6C9033EDu) throw new Exception("First Union hash changed");
+                    if (!bytes.AsSpan().StartsWith(new byte[] { 0xED, 0x33, 0x90, 0x6C })) throw new Exception("First Union hash changed");
                     ProbeBox<int> copy = null;
                     LuminPackSerializer.Deserialize(bytes, ref copy);
                     if (copy is not ProbeBoxA { V: 42 }) throw new Exception("Union binary round trip");
@@ -64,7 +63,7 @@ internal static partial class SerializerIssueRegression
                     if (!ReferenceEquals(existing, copy) || copy.V != 42) throw new Exception("Union reuse");
                     value = new ProbeBoxB { V = 73 };
                     bytes = LuminPackSerializer.Serialize(value);
-                    if (BinaryPrimitives.ReadUInt32LittleEndian(bytes) != 0x69902F34u) throw new Exception("Second Union hash changed");
+                    if (!bytes.AsSpan().StartsWith(new byte[] { 0x34, 0x2F, 0x90, 0x69 })) throw new Exception("Second Union hash changed");
                     LuminPackSerializer.Deserialize(bytes, ref copy);
                     if (copy is not ProbeBoxB { V: 73 }) throw new Exception("Union case replacement");
                     string json = LuminPackSerializer.SerializeJson(value);

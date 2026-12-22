@@ -1,7 +1,7 @@
-using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPack.Code;
+using LuminPack.Core;
 using Microsoft.CodeAnalysis;
 
 internal static partial class SerializerIssueRegression
@@ -161,7 +161,7 @@ internal static partial class SerializerIssueRegression
                             matrix[row, col] = row * 11 - col;
                 byte[] wire = write(matrix);
                 RequireNullableWire(wire.Length == checked(MatrixHeaderWidth + matrix.Length * Unsafe.SizeOf<int?>()) &&
-                    BinaryPrimitives.ReadInt32LittleEndian(wire.AsSpan(MatrixCountOffset)) == matrix.Length,
+                    LuminPackReader.Read<int>(ref wire.AsSpan(MatrixCountOffset, sizeof(int))[0]) == matrix.Length,
                     "The matrix header or fixed payload width changed.");
                 ReadMatrix(reader, wire, matrix);
             }
@@ -175,7 +175,7 @@ internal static partial class SerializerIssueRegression
         }
         byte[] vector = Bind<Func<int?[], byte[]>>(tagged, "WriteVector")([17, null, 0, -1]);
         RequireNullableWire(vector.Length == sizeof(int) + 4 * Unsafe.SizeOf<int?>() &&
-            BinaryPrimitives.ReadInt32LittleEndian(vector) == 4, "The single-model Tagged nullable vector gained extra framing.");
+            LuminPackReader.Read<int>(ref vector.AsSpan(0, sizeof(int))[0]) == 4, "The single-model Tagged nullable vector gained extra framing.");
 
         int?[,,] cube = { { { null, 7, -1 } }, { { 8, null, 9 } } };
         foreach (Type writer in new[] { native, tagged })
@@ -186,7 +186,7 @@ internal static partial class SerializerIssueRegression
             {
                 byte[] wire = write(input);
                 RequireNullableWire(wire.Length == 1 + 4 * sizeof(int) + input.Length * Unsafe.SizeOf<int?>() &&
-                    BinaryPrimitives.ReadInt32LittleEndian(wire.AsSpan(1 + 3 * sizeof(int))) == input.Length,
+                    LuminPackReader.Read<int>(ref wire.AsSpan(1 + 3 * sizeof(int), sizeof(int))[0]) == input.Length,
                     "A rank-three nullable array used the wrong binary layout.");
                 int?[,,]? result = null;
                 RequireNullableWire(read(wire, ref result) == wire.Length &&
@@ -275,8 +275,8 @@ internal static partial class SerializerIssueRegression
             var previous = new long?[1, 4];
             Span<byte> input = MatrixBytes(previous);
             fixture.CopyTo(input);
-            BinaryPrimitives.WriteInt32LittleEndian(input.Slice(1 + sizeof(int)), 4);
-            BinaryPrimitives.WriteInt32LittleEndian(input.Slice(MatrixCountOffset), 4);
+            LuminPackWriter.Write<int>(ref input.Slice(1 + sizeof(int), sizeof(int))[0], 4);
+            LuminPackWriter.Write<int>(ref input.Slice(MatrixCountOffset, sizeof(int))[0], 4);
             const int consumed = MatrixHeaderWidth + 1 + 4 * 12;
             input[consumed] = 255;
             byte[] saved = input.ToArray();
@@ -362,7 +362,7 @@ internal static partial class SerializerIssueRegression
     private static void RejectChangedHeader(ReadNullableArray<int?[,]> reader, byte[] wire, int offset, int value)
     {
         byte[] bad = (byte[])wire.Clone();
-        BinaryPrimitives.WriteInt32LittleEndian(bad.AsSpan(offset), value);
+        LuminPackWriter.Write<int>(ref bad.AsSpan(offset, sizeof(int))[0], value);
         RejectNullableFrame(reader, bad);
     }
 

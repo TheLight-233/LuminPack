@@ -104,7 +104,7 @@ public static partial class LuminPackCollectionAccess
         /// <returns>Whether the heap node matches the binary pair.</returns>
         private static bool Check()
         {
-            if (IntPtr.Size != 8 || !IsPackedPriorityInteger<TElement>() || !IsPackedPriorityInteger<TPriority>() ||
+            if (Unsafe.SizeOf<IntPtr>() != 8 || !IsPackedPriorityInteger<TElement>() || !IsPackedPriorityInteger<TPriority>() ||
                 Unsafe.SizeOf<(TElement, TPriority)>() != Unsafe.SizeOf<TElement>() + Unsafe.SizeOf<TPriority>())
                 return false;
             var entries = new (TElement Element, TPriority Priority)[2];
@@ -131,7 +131,7 @@ public static partial class LuminPackCollectionAccess
     public static bool TryBeginPriorityStringRefill<TPriority>(PriorityQueue<string, TPriority> queue,
         out PriorityStringRefill<TPriority> refill)
     {
-        if (IntPtr.Size == 8 && queue.Count >= 8 && queue.GetType() == typeof(PriorityQueue<string, TPriority>) &&
+        if (Unsafe.SizeOf<IntPtr>() == 8 && queue.Count >= 8 && queue.GetType() == typeof(PriorityQueue<string, TPriority>) &&
             (typeof(TPriority) == typeof(int) || typeof(TPriority) == typeof(long) ||
              typeof(TPriority) == typeof(uint) || typeof(TPriority) == typeof(ulong) ||
              typeof(TPriority) == typeof(float) || typeof(TPriority) == typeof(double)) &&

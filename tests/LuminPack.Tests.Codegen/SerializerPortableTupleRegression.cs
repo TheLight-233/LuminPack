@@ -25,7 +25,6 @@ internal static class SerializerPortableTupleRegression
     {
         const string source = """
             using System;
-            using System.Buffers.Binary;
             using System.Collections.Generic;
             using System.Runtime.CompilerServices;
             using LuminPack;
@@ -64,11 +63,7 @@ internal static class SerializerPortableTupleRegression
                     var tuple = (key, cell);
                     var tagged = new TaggedParent { Prefix = key, Item = cell };
                     var grandparent = new Grandparent { Prefix = 9, Parent = tagged };
-                    byte[] expected = new byte[17];
-                    BinaryPrimitives.WriteInt32LittleEndian(expected, 1);
-                    BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(4), key);
-                    expected[8] = cell.Tag;
-                    BinaryPrimitives.WriteInt64LittleEndian(expected.AsSpan(9), cell.Number);
+                    byte[] expected = { 1, 0, 0, 0, 41, 0, 0, 0, 7, 8, 7, 6, 5, 4, 3, 2, 1 };
                     byte[] pairBytes = LuminPackSerializer.Serialize(new[] { pair });
                     byte[] tupleBytes = LuminPackSerializer.Serialize(new[] { tuple });
                     byte[] listBytes = LuminPackSerializer.Serialize(new List<KeyValuePair<int, Cell>> { pair });

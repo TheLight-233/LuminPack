@@ -62,7 +62,7 @@ public static partial class LuminPackCollectionAccess
         where TOptions : struct, ILuminPackOptions
     {
         bool stringValues = typeof(TValue) == typeof(string);
-        if ((!stringValues && typeof(TValue) != typeof(int)) || IntPtr.Size != 8 ||
+        if ((!stringValues && typeof(TValue) != typeof(int)) || Unsafe.SizeOf<IntPtr>() != 8 ||
             (typeof(TOptions) != typeof(LuminPackUtf16LengthOptions) && typeof(TOptions) != typeof(LuminPackDefaultOptions) &&
              typeof(TOptions) != typeof(LuminPackFixedOptions<LuminPackUtf16LengthOptions>) &&
              typeof(TOptions) != typeof(LuminPackFixedOptions<LuminPackDefaultOptions>)) ||

@@ -115,7 +115,8 @@ internal static partial class Program
 
     private const string InputLimitFixture = """
         using System;
-        using System.Buffers.Binary;
+        using System.Runtime.InteropServices;
+        using LuminPack.Core;
         using System.Collections.Generic;
         using System.IO;
         using LuminPack;
@@ -478,9 +479,9 @@ internal static partial class Program
                 // The full header holds the marker, form, field count, schema hash and one descriptor per field.
                 const int fieldCount = 5;
                 int lengthOffset = 3 + sizeof(ulong) + fieldCount * sizeof(ulong) + 2 * sizeof(int);
-                if (versioned[2] != fieldCount || BinaryPrimitives.ReadInt32LittleEndian(versioned.AsSpan(lengthOffset)) != sizeof(int) * (runs.Items.Length + 1))
+                if (versioned[2] != fieldCount || LuminPackReader.Read<int>(ref versioned.AsSpan(lengthOffset, sizeof(int))[0]) != sizeof(int) * (runs.Items.Length + 1))
                     throw new Exception("The variable member lost its exact encoded length.");
-                BinaryPrimitives.WriteInt32LittleEndian(versioned.AsSpan(lengthOffset), int.MaxValue);
+                LuminPackWriter.Write<int>(ref versioned.AsSpan(lengthOffset, sizeof(int))[0], int.MaxValue);
                 bool rejected = false;
                 try { LuminPackSerializer.Deserialize(versioned, ref retained); }
                 catch (FormatException error) when (error.Message == "Version-tolerant payload exceeds the input.") { rejected = true; }

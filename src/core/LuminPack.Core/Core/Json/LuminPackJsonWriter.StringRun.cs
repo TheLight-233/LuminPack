@@ -18,7 +18,7 @@ public ref partial struct LuminPackJsonWriter
     [MethodImpl(MethodImplOptions.NoInlining)]
     public void WriteStringRun<TOptions>(scoped ReadOnlySpan<string?> items) where TOptions : struct, ILuminPackOptions
     {
-        bool compact = IntPtr.Size == 8 && BitConverter.IsLittleEndian && ShortAsciiTranscoder.IsSupported &&
+        bool compact = Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian && ShortAsciiTranscoder.IsSupported &&
             (HasConstantGeneratedPropertyEncoding<TOptions>() || LuminPackJsonReader.IsBuiltInStrictJson<TOptions>()) &&
             default(TOptions).JsonByteCount(1) == 1 && Owner != null;
         if (!compact)

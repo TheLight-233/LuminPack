@@ -29,7 +29,6 @@ internal sealed class ProjectionFiles(string directory, ProjectionAudit audit)
                 ? used.Contains(import.Alias.Name.Identifier.ValueText)
                 : import.Name?.ToString() switch
                 {
-                    "System.Buffers.Binary" => used.Contains("BinaryPrimitives"),
                     "System.Buffers" => used.Contains("OperationStatus"),
                     "System.Runtime.InteropServices" => used.Overlaps(["MemoryMarshal", "StructLayout", "LayoutKind"]),
                     "System.Runtime.CompilerServices" => used.Contains("MethodImpl"),

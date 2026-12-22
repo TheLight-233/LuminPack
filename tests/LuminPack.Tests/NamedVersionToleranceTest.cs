@@ -1,5 +1,4 @@
 #if LUMINPACK_NEXT_GENERATOR
-using System.Buffers.Binary;
 using LuminPack;
 using LuminPack.Attribute;
 using LuminPack.Core;
@@ -450,7 +449,7 @@ LuminPackSerializer.Deserialize(bytes, ref target);
             var invalid = bytes.ToArray();
             invalid[tableStart + 7] = width;
             ulong schema = LuminPackVersionRecord.ComputeSchema(invalid.AsSpan(tableStart, 8));
-            BinaryPrimitives.WriteUInt64LittleEndian(invalid.AsSpan(3), schema);
+            WireBytes.WriteUInt64LittleEndian(invalid.AsSpan(3), schema);
             Earliest? target = null;
             Assert.Throws<FormatException>(() => LuminPackSerializer.Deserialize(invalid, ref target));
             Assert.Null(target);
@@ -459,7 +458,7 @@ LuminPackSerializer.Deserialize(bytes, ref target);
         byte[] duplicate = LuminPackSerializer.Serialize(new TwoInts { A = 11, B = 13 });
         Array.Copy(duplicate, tableStart, duplicate, tableStart + 8, 4);
         ulong duplicateSchema = LuminPackVersionRecord.ComputeSchema(duplicate.AsSpan(tableStart, 16));
-        BinaryPrimitives.WriteUInt64LittleEndian(duplicate.AsSpan(3), duplicateSchema);
+        WireBytes.Write<ulong>(duplicate.AsSpan(3), duplicateSchema);
         TwoInts? duplicateTarget = null;
         Assert.Throws<FormatException>(() => LuminPackSerializer.Deserialize(duplicate, ref duplicateTarget));
         Assert.Null(duplicateTarget);

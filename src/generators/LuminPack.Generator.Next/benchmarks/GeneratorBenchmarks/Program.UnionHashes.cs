@@ -19,7 +19,6 @@ internal static partial class Program
         string closedCases = integerCase + ", " + stringCase;
         string source = """
             using System;
-            using System.Buffers.Binary;
             using System.Collections.Generic;
             using System.Reflection;
             using LuminPack;
@@ -46,12 +45,12 @@ internal static partial class Program
                     var a = LuminPackSerializer.Serialize(integer);
                     var b = LuminPackSerializer.Serialize(text);
                     Require(a.AsSpan().SequenceEqual(Convert.FromHexString("7E4893A22A000000")));
-                    Require(BinaryPrimitives.ReadUInt32LittleEndian(b) == Hash("Case<System.String>"u8));
+                    Require(LuminPackReader.Read<uint>(ref b.AsSpan(0, sizeof(uint))[0]) == Hash("Case<System.String>"u8));
                     Require(LuminPackSerializer.Deserialize<Root<int>>(a) is Case<int> { Value: 42 });
                     Require(LuminPackSerializer.Deserialize<Root<string>>(b) is Case<string> { Value: "value" });
                     OpenRoot<int> open = new OpenCase<int> { Value = 17 };
                     byte[] c = LuminPackSerializer.Serialize(open);
-                    Require(BinaryPrimitives.ReadUInt32LittleEndian(c) == Hash("OpenCase<!0>"u8));
+                    Require(LuminPackReader.Read<uint>(ref c.AsSpan(0, sizeof(uint))[0]) == Hash("OpenCase<!0>"u8));
                     Require(LuminPackSerializer.Deserialize<OpenRoot<int>>(c) is OpenCase<int> { Value: 17 });
                     byte[] empty = LuminPackSerializer.Serialize<Root<int>>(null!);
                     Require(empty.AsSpan().SequenceEqual(new byte[4]));
@@ -79,8 +78,8 @@ internal static partial class Program
                     Require(CachedDispatchId(typeof(Large32<int>)) == integerHash);
                     Require(CachedDispatchId(typeof(Large32<string>)) == stringHash);
                     Require(CachedDispatchId(typeof(Large32<>).MakeGenericType(typeof(double))) == -1);
-                    Require(BinaryPrimitives.ReadInt32LittleEndian(largeInteger) == integerHash);
-                    Require(BinaryPrimitives.ReadInt32LittleEndian(largeString) == stringHash);
+                    Require(LuminPackReader.Read<int>(ref largeInteger.AsSpan(0, sizeof(int))[0]) == integerHash);
+                    Require(LuminPackReader.Read<int>(ref largeString.AsSpan(0, sizeof(int))[0]) == stringHash);
                     Require(LuminPackSerializer.Deserialize<Large<int>>(largeInteger) is Large32<int> { Value: 32 });
                     Require(LuminPackSerializer.Deserialize<Large<string>>(largeString) is Large32<string> { Value: 33 });
                     string integerJson = LuminPackSerializer.SerializeJson(integer);

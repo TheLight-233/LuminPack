@@ -58,7 +58,7 @@ internal static class SerializerPortableScopeRegression
     {
         const string source = """
             using System;
-            using System.Buffers.Binary;
+            using LuminPack.Core;
             using System.Text;
             using LuminPack;
             using LuminPack.Attribute;
@@ -101,7 +101,7 @@ internal static class SerializerPortableScopeRegression
                     bytes[end] = 1;
                     bytes[end + 1] = (byte)'@';
                     bytes[end + 2] = sizeof(int);
-                    BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(end + 3), 89);
+                    LuminPackWriter.Write<int>(ref bytes.AsSpan(end + 3, sizeof(int))[0], 89);
                     if (LuminPackSerializer.Deserialize<Payload>(bytes).Current != expected)
                         throw new InvalidOperationException("Changed former member name: " + name);
                 }

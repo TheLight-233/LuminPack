@@ -10,7 +10,9 @@ internal sealed class ProjectionAudit(string root)
     private static readonly CSharpParseOptions Framework = new(LanguageVersion.Preview,
         preprocessorSymbols: Enumerable.Range(5, Environment.Version.Major - 4)
             .Select(i => $"NET{i}_0_OR_GREATER").Append("NETCOREAPP").Append("LUMINPACK_BURST"));
-    private readonly Dictionary<string, SyntaxNode> _sources = new();
+    private static readonly CSharpParseOptions PortableHash = Framework.WithPreprocessorSymbols(
+        Framework.PreprocessorSymbolNames.Append("LUMINPACK_XXHASH3_PORTABLE"));
+    private readonly Dictionary<(string File, bool Portable), SyntaxNode> _sources = new();
     private readonly List<string> _rows = new();
     private readonly HashSet<(string, int)> _projected = new();
 
@@ -38,7 +40,7 @@ internal sealed class ProjectionAudit(string root)
                 return false;
             }
             string file = origin.Groups[1].Value;
-            var source = Read(file);
+            var source = Read(file, name);
             string label = owner + "." + name;
             string actual = Tokens(method.Body ?? (SyntaxNode)method.ExpressionBody!);
             string? adapter = Adapter(label, method, source);
@@ -78,7 +80,7 @@ internal sealed class ProjectionAudit(string root)
 
         foreach (var (file, name) in selected)
         {
-            foreach (var original in Read(file).DescendantNodes().OfType<MethodDeclarationSyntax>()
+            foreach (var original in Read(file, name).DescendantNodes().OfType<MethodDeclarationSyntax>()
                          .Where(m => m.Identifier.ValueText == name && !used.Contains(m)))
             {
                 // A string facade becomes the exact same signature as the projected span overload.
@@ -131,13 +133,16 @@ internal sealed class ProjectionAudit(string root)
     }
 
     /// <summary>Reads a Core file once, preserving all active tokens.</summary>
-    /// <param name="file">Core-relative path.</param><returns>Current framework syntax.</returns>
-    private SyntaxNode Read(string file)
+    /// <param name="file">Core-relative path.</param>
+    /// <param name="name">The projected method, which may select a portable Core branch.</param>
+    /// <returns>Current framework syntax, with the portable XXH3 byte swap where required.</returns>
+    private SyntaxNode Read(string file, string name)
     {
-        if (!_sources.TryGetValue(file, out var syntax))
+        var key = (file, file == "Internal/XxHash3Algorithm.cs" && name == "ReverseBytes");
+        if (!_sources.TryGetValue(key, out var syntax))
         {
-            syntax = CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(root, file)), Framework).GetRoot();
-            _sources.Add(file, syntax);
+            syntax = CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(root, file)), key.Item2 ? PortableHash : Framework).GetRoot();
+            _sources.Add(key, syntax);
         }
         return syntax;
     }
@@ -252,8 +257,8 @@ internal sealed class ProjectionAudit(string root)
         if (name == "LoadGuidDigits")
             value = value.Replace("typeof ( TUnit ) == typeof ( byte )", "Unsafe . SizeOf < TUnit > ( ) == 1");
         if (name == "AreCanonicalBooleans")
-            value = value.Replace("BinaryPrimitives . ReadUInt32LittleEndian", "KernelMemory . ReadWord < uint >")
-                .Replace("BinaryPrimitives . ReadUInt64LittleEndian", "KernelMemory . ReadWord < ulong >");
+            value = value.Replace("LuminPackReader . ReadUInt32LittleEndian", "KernelMemory . ReadWord < uint >")
+                .Replace("LuminPackReader . ReadUInt64LittleEndian", "KernelMemory . ReadWord < ulong >");
         if (name == "Create" && value.Contains("LuminGroupedLayout", StringComparison.Ordinal))
             value = value.Replace("LuminGroupedLayout ?", "CoreGroupedLayout").Replace("LuminGroupedLayout", "CoreGroupedLayout")
                 .Replace("null", "default");

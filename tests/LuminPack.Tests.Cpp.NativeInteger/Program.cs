@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using LuminPack;
 using LuminPack.Attribute;
 using LuminPack.Option;
@@ -23,7 +24,7 @@ internal static class Program
         if (write)
         {
             Directory.CreateDirectory(directory);
-            File.WriteAllText(Path.Combine(directory, "native-integer-width.txt"), IntPtr.Size.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            File.WriteAllText(Path.Combine(directory, "native-integer-width.txt"), Unsafe.SizeOf<IntPtr>().ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
         Exchange(directory, write, "native-integer", new NativeIntegerPacket
@@ -43,7 +44,7 @@ internal static class Program
             Unsigned = nuint.MaxValue,
             Values = [nint.MinValue, -113, 0],
         });
-        if (IntPtr.Size == 4)
+        if (Unsafe.SizeOf<IntPtr>() == 4)
         {
             NativeIntegerPacket? narrowed = null;
             LuminPackSerializer.DeserializeJson<NativeIntegerPacket?, LuminPackUtf8LengthOptions>(
@@ -51,7 +52,7 @@ internal static class Program
             if (narrowed?.Signed != -1 || narrowed.Unsigned != 0)
                 throw new InvalidDataException("The managed native integer JSON conversion did not narrow to the current ABI.");
         }
-        Console.WriteLine($".NET {IntPtr.Size * 8}-bit native integer exchange completed.");
+        Console.WriteLine($".NET {Unsafe.SizeOf<IntPtr>() * 8}-bit native integer exchange completed.");
         return 0;
     }
 

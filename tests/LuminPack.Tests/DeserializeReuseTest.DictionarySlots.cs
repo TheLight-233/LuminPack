@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Collections.ObjectModel;
 using LuminPack;
 using LuminPack.Attribute;
@@ -119,7 +118,7 @@ LuminPackSerializer.Deserialize(bytes, ref map);
         byte[] valid = LuminPackSerializer.Serialize(source);
         byte[] duplicate = (byte[])valid.Clone();
         int secondKey = sizeof(int) * 2 + LuminPackSerializer.Serialize(first).Length;
-        BinaryPrimitives.WriteInt32LittleEndian(duplicate.AsSpan(secondKey), 1);
+        WireBytes.Write<int>(duplicate.AsSpan(secondKey), 1);
         var map = new Dictionary<int, ReuseNode> { [1] = new(), [9] = new() };
         Assert.Throws<ArgumentException>(() => LuminPackSerializer.Deserialize(duplicate, ref map));
         Assert.Equal(2, map.Count);

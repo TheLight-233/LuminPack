@@ -12,8 +12,8 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 #if !LUMINPACK_XXHASH3_PORTABLE
-using System.Buffers.Binary;
 using LuminPack.Code;
+using LuminPack.Utility;
 #endif
 #if LUMINPACK_XXHASH3_MODERN
 using System.Runtime.Intrinsics;
@@ -415,7 +415,7 @@ internal static class XxHash3Algorithm
         ref byte secretForScramble = ref Unsafe.Add(ref secret, SecretLengthBytes - StripeLengthBytes);
 
     #if LUMINPACK_XXHASH3_MODERN
-        if (IntPtr.Size == 8 && Avx2.IsSupported && BitConverter.IsLittleEndian)
+        if (Unsafe.SizeOf<IntPtr>() == 8 && Avx2.IsSupported && BitConverter.IsLittleEndian)
         {
             Vector256<ulong> acc1 = Vector256.LoadUnsafe(ref MemoryMarshal.GetReference(accumulators));
             Vector256<ulong> acc2 = Vector256.LoadUnsafe(ref MemoryMarshal.GetReference(accumulators), (nuint)(Vector256<ulong>.Count));
@@ -446,7 +446,7 @@ internal static class XxHash3Algorithm
             Vector256.StoreUnsafe(acc1, ref MemoryMarshal.GetReference(accumulators));
             Vector256.StoreUnsafe(acc2, ref MemoryMarshal.GetReference(accumulators), (nuint)(Vector256<ulong>.Count));
         }
-        else if (IntPtr.Size == 8 && (Sse2.IsSupported || AdvSimd.Arm64.IsSupported) && BitConverter.IsLittleEndian)
+        else if (Unsafe.SizeOf<IntPtr>() == 8 && (Sse2.IsSupported || AdvSimd.Arm64.IsSupported) && BitConverter.IsLittleEndian)
         {
             Vector128<ulong> acc1 = Vector128.LoadUnsafe(ref MemoryMarshal.GetReference(accumulators));
             Vector128<ulong> acc2 = Vector128.LoadUnsafe(ref MemoryMarshal.GetReference(accumulators), (nuint)(Vector128<ulong>.Count));
@@ -528,7 +528,7 @@ internal static class XxHash3Algorithm
     private static void Accumulate512Inlined(Span<ulong> accumulators, ref byte source, ref byte secret)
     {
     #if LUMINPACK_XXHASH3_MODERN
-        if (IntPtr.Size == 8 && Avx2.IsSupported && BitConverter.IsLittleEndian)
+        if (Unsafe.SizeOf<IntPtr>() == 8 && Avx2.IsSupported && BitConverter.IsLittleEndian)
         {
             for (int i = 0; i < AccumulatorCount / Vector256<ulong>.Count; i++)
             {
@@ -540,7 +540,7 @@ internal static class XxHash3Algorithm
                 source = ref Unsafe.Add(ref source, Vector256<byte>.Count);
             }
         }
-        else if (IntPtr.Size == 8 && (Sse2.IsSupported || AdvSimd.Arm64.IsSupported) && BitConverter.IsLittleEndian)
+        else if (Unsafe.SizeOf<IntPtr>() == 8 && (Sse2.IsSupported || AdvSimd.Arm64.IsSupported) && BitConverter.IsLittleEndian)
         {
             for (int i = 0; i < AccumulatorCount / Vector128<ulong>.Count; i++)
             {
@@ -572,7 +572,7 @@ internal static class XxHash3Algorithm
     private static void ScrambleAccumulators(Span<ulong> accumulators, ref byte secret)
     {
     #if LUMINPACK_XXHASH3_MODERN
-        if (IntPtr.Size == 8 && Avx2.IsSupported && BitConverter.IsLittleEndian)
+        if (Unsafe.SizeOf<IntPtr>() == 8 && Avx2.IsSupported && BitConverter.IsLittleEndian)
         {
             for (int i = 0; i < AccumulatorCount / Vector256<ulong>.Count; i++)
             {
@@ -583,7 +583,7 @@ internal static class XxHash3Algorithm
                 secret = ref Unsafe.Add(ref secret, Vector256<byte>.Count);
             }
         }
-        else if (IntPtr.Size == 8 && (Sse2.IsSupported || AdvSimd.Arm64.IsSupported) && BitConverter.IsLittleEndian)
+        else if (Unsafe.SizeOf<IntPtr>() == 8 && (Sse2.IsSupported || AdvSimd.Arm64.IsSupported) && BitConverter.IsLittleEndian)
         {
             for (int i = 0; i < AccumulatorCount / Vector128<ulong>.Count; i++)
             {
@@ -754,7 +754,7 @@ internal static class XxHash3Algorithm
             value = (value >> 24) | ((value >> 8) & 0x0000FF00u) | ((value << 8) & 0x00FF0000u) | (value << 24);
         return value;
     #else
-        return BitConverter.IsLittleEndian ? value : BinaryPrimitives.ReverseEndianness(value);
+        return LuminPackEndian.LittleEndian(value);
     #endif
     }
 
@@ -768,7 +768,7 @@ internal static class XxHash3Algorithm
         return ReadUInt32LE(ref source) | ((ulong)ReadUInt32LE(ref Unsafe.Add(ref source, 4)) << 32);
     #else
         ulong value;
-        if (IntPtr.Size == 8)
+        if (Unsafe.SizeOf<IntPtr>() == 8)
             value = Unsafe.ReadUnaligned<ulong>(ref source);
         else
         {
@@ -790,7 +790,7 @@ internal static class XxHash3Algorithm
         value = ((value & 0x0000FFFF0000FFFFUL) << 16) | ((value >> 16) & 0x0000FFFF0000FFFFUL);
         return (value << 32) | (value >> 32);
     #else
-        return BinaryPrimitives.ReverseEndianness(value);
+        return LuminPackEndian.Reverse(value);
     #endif
     }
 

@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using LuminPack.Fuzzing;
 
 namespace Fuzzing;
@@ -67,8 +66,10 @@ internal static class Corpus
                 random.NextBytes(bytes.AsSpan(oldLength));
                 break;
             case 2 when bytes.Length >= 4:
-                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(random.Next(bytes.Length - 3)),
-                    new[] { -1, int.MinValue, int.MaxValue, 0, 128, 129, 513, 16385 }[random.Next(8)]);
+                int offset = random.Next(bytes.Length - sizeof(int) + 1);
+                int word = new[] { -1, int.MinValue, int.MaxValue, 0, 128, 129, 513, 16385 }[random.Next(8)];
+                for (int i = 0; i < sizeof(int); i++)
+                    bytes[offset + i] = unchecked((byte)(word >> (8 * i)));
                 break;
             case 3:
                 bytes = new byte[random.Next(257)];

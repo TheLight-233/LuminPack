@@ -1,5 +1,4 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
-using System.Buffers.Binary;
 using LuminPack;
 using Xunit;
 
@@ -39,12 +38,12 @@ public sealed class PriorityQueueHeapReadTest
     private static void Check((int Element, int Priority)[] pairs)
     {
         byte[] wire = new byte[sizeof(int) + pairs.Length * 8];
-        BinaryPrimitives.WriteInt32LittleEndian(wire, pairs.Length);
+        WireBytes.Write<int>(wire, pairs.Length);
         var expected = new PriorityQueue<int, int>();
         for (int index = 0; index < pairs.Length; index++)
         {
-            BinaryPrimitives.WriteInt32LittleEndian(wire.AsSpan(sizeof(int) + index * 8), pairs[index].Element);
-            BinaryPrimitives.WriteInt32LittleEndian(wire.AsSpan(sizeof(int) + index * 8 + 4), pairs[index].Priority);
+            WireBytes.Write<int>(wire.AsSpan(sizeof(int) + index * 8), pairs[index].Element);
+            WireBytes.Write<int>(wire.AsSpan(sizeof(int) + index * 8 + 4), pairs[index].Priority);
             expected.Enqueue(pairs[index].Element, pairs[index].Priority);
         }
 

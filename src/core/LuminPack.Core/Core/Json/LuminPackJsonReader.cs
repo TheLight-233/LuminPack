@@ -1094,7 +1094,7 @@ namespace LuminPack.Core
             int digits = 1;
             int j = i + step;
 #if NET8_0_OR_GREATER
-            if (IntPtr.Size == 8 && BitConverter.IsLittleEndian && step == 1 && IsBuiltInStrictJson<TOptions>() &&
+            if (Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian && step == 1 && IsBuiltInStrictJson<TOptions>() &&
                 Buffer.Length - i >= 9)
             {
                 // The leading digit is valid. Match a bounded prefix and

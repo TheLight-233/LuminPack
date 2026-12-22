@@ -25,7 +25,7 @@ public sealed partial class LuminJsonDocument
         ref DecodedBuffer decoded) =>
         input.Length <= 256 && input.Length <= rows.Length
             ? ParseValueUtf8<Reserved>(input, ref rows, maxDepth, depth, ref decoded)
-            : IntPtr.Size == 8 && input.Length >= 16384 && UseRecordHistory(input)
+            : Unsafe.SizeOf<IntPtr>() == 8 && input.Length >= 16384 && UseRecordHistory(input)
                 ? ParseValueUtf8<Repeated>(input, ref rows, maxDepth, depth, ref decoded)
                 : ParseValueUtf8<Streaming>(input, ref rows, maxDepth, depth, ref decoded);
 
@@ -216,7 +216,7 @@ public sealed partial class LuminJsonDocument
         else if (head is '[' or '{')
         {
             uint slot = 0;
-            if (typeof(TStorage) == typeof(Repeated) && IntPtr.Size == 8 && start <= length - 64 &&
+            if (typeof(TStorage) == typeof(Repeated) && Unsafe.SizeOf<IntPtr>() == 8 && start <= length - 64 &&
                 (head == '{' || Unsafe.Add(ref source, start + 1) is (byte)'{' or (byte)'\n'))
             {
                 slot = SubtreeSlot(ref Unsafe.Add(ref source, start), start <= length - 128);
@@ -476,7 +476,7 @@ public sealed partial class LuminJsonDocument
             return position;
         if (Unsafe.Add(ref source, position) > ' ')
             return position;
-        if (IntPtr.Size == 8)
+        if (Unsafe.SizeOf<IntPtr>() == 8)
         {
             while (position <= length - 8 &&
                 Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, position)) == 0x2020202020202020UL)
@@ -608,7 +608,7 @@ public sealed partial class LuminJsonDocument
             cur += 4;
             if (cur < length && (uint)(Unsafe.Add(ref source, cur) - '0') <= 9)
             {
-                if (IntPtr.Size == 8 && digits <= 6 && cur <= length - 8 &&
+                if (Unsafe.SizeOf<IntPtr>() == 8 && digits <= 6 && cur <= length - 8 &&
                     TryReadDigitOctUtf8(ref Unsafe.Add(ref source, cur), out ulong oct))
                 {
                     sig = sig * 100000000UL + oct;
@@ -721,7 +721,7 @@ public sealed partial class LuminJsonDocument
         if (!AppendDigitUtf8(ref input, 7, ref sig))
             goto Separator7;
 #if NET8_0_OR_GREATER
-        if (BitConverter.IsLittleEndian && IntPtr.Size == 8 && (uint)(Unsafe.Add(ref input, 8) - '0') <= 9 &&
+        if (BitConverter.IsLittleEndian && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(Unsafe.Add(ref input, 8) - '0') <= 9 &&
             TryReadDigitOctUtf8(ref Unsafe.Add(ref input, 8), out ulong more))
         {
             sig = sig * 100000000UL + more;

@@ -646,7 +646,7 @@ internal static partial class SerializerCodegenPerformanceRegression
                 {
                     byte origin = 0;
                     if (Integer(ref origin, 37) != 37 || Backwards(ref origin, 3) != -3 || Constant(ref origin) != 4) throw new Exception("Signed or integer offset changed.");
-                    if (IntPtr.Size == 8)
+                    if (Unsafe.SizeOf<IntPtr>() == 8)
                     {
                         nint wide = (nint)1 << 33;
                         if (Native(ref origin, wide) != wide || Product(ref origin, wide) != wide * 2 || Local(ref origin) != wide) throw new Exception("Native offset was truncated.");

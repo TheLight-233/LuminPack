@@ -1,5 +1,4 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
-using System.Buffers.Binary;
 using LuminPack;
 using LuminPack.Code;
 using LuminPack.Core;
@@ -24,12 +23,12 @@ public sealed class PriorityQueuePackedWriteTest
             for (int index = 0; index < count; index++)
                 source.Enqueue(unchecked(index * 486187739), index % 7);
             byte[] expected = new byte[sizeof(int) + count * (sizeof(int) * 2)];
-            BinaryPrimitives.WriteInt32LittleEndian(expected, count);
+            WireBytes.WriteInt32LittleEndian(expected, count);
             int at = sizeof(int);
             foreach (var (element, priority) in source.UnorderedItems)
             {
-                BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(at), element);
-                BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(at + sizeof(int)), priority);
+                WireBytes.WriteInt32LittleEndian(expected.AsSpan(at), element);
+                WireBytes.WriteInt32LittleEndian(expected.AsSpan(at + sizeof(int)), priority);
                 at += sizeof(int) * 2;
             }
 
@@ -64,9 +63,9 @@ public sealed class PriorityQueuePackedWriteTest
         Assert.Equal(0, writer.Position);
         Assert.Equal(-1, payload.IndexOfAnyExcept((byte)0xA5));
         byte[] expected = new byte[sizeof(int) + sizeof(long) + sizeof(ulong)];
-        BinaryPrimitives.WriteInt32LittleEndian(expected, 1);
-        BinaryPrimitives.WriteInt64LittleEndian(expected.AsSpan(sizeof(int)), long.MinValue);
-        BinaryPrimitives.WriteUInt64LittleEndian(expected.AsSpan(sizeof(int) + sizeof(long)), ulong.MaxValue);
+        WireBytes.WriteInt32LittleEndian(expected, 1);
+        WireBytes.WriteInt64LittleEndian(expected.AsSpan(sizeof(int)), long.MinValue);
+        WireBytes.WriteUInt64LittleEndian(expected.AsSpan(sizeof(int) + sizeof(long)), ulong.MaxValue);
         Assert.Equal(expected, LuminPackSerializer.Serialize(source));
     }
 
@@ -78,9 +77,9 @@ public sealed class PriorityQueuePackedWriteTest
         source.Enqueue(-121, long.MaxValue);
         Assert.Null(LuminPackCollectionAccess.TryAllocatePriorityQueueRecord(source));
         byte[] expected = new byte[sizeof(int) * 2 + sizeof(long)];
-        BinaryPrimitives.WriteInt32LittleEndian(expected, 1);
-        BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(sizeof(int)), -121);
-        BinaryPrimitives.WriteInt64LittleEndian(expected.AsSpan(sizeof(int) * 2), long.MaxValue);
+        WireBytes.WriteInt32LittleEndian(expected, 1);
+        WireBytes.WriteInt32LittleEndian(expected.AsSpan(sizeof(int)), -121);
+        WireBytes.WriteInt64LittleEndian(expected.AsSpan(sizeof(int) * 2), long.MaxValue);
         Assert.Equal(expected, LuminPackSerializer.Serialize(source));
         Assert.Equal(new byte[] { 255, 255, 255, 255 }, LuminPackSerializer.Serialize((PriorityQueue<int, long>?)null));
     }

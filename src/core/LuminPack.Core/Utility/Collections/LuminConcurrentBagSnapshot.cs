@@ -431,9 +431,9 @@ public static partial class LuminPackCollectionAccess
             remaining = (int)(bytes / (uint)width);
         }
 #endif
-        if (width == 1 || width == 2 || (width == 4 && IntPtr.Size == 8))
+        if (width == 1 || width == 2 || (width == 4 && Unsafe.SizeOf<IntPtr>() == 8))
         {
-            int lanes = IntPtr.Size / width;
+            int lanes = Unsafe.SizeOf<IntPtr>() / width;
             while (remaining >= lanes)
             {
                 remaining -= lanes;
@@ -448,10 +448,10 @@ public static partial class LuminPackCollectionAccess
                     nuint even = ~(nuint)0 / 65537;
                     word = ((word & even) << 16) | ((word >> 16) & even);
                 }
-                if (IntPtr.Size == 8)
+                if (Unsafe.SizeOf<IntPtr>() == 8)
                     word = (word << 32) | (word >> 32);
                 Unsafe.WriteUnaligned(ref target, word);
-                target = ref Unsafe.Add(ref target, IntPtr.Size);
+                target = ref Unsafe.Add(ref target, Unsafe.SizeOf<IntPtr>());
             }
         }
         for (; remaining > 0; remaining--)

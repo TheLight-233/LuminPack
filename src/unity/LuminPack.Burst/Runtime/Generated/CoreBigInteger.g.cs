@@ -10,7 +10,7 @@ namespace LuminPack.Burst
 {
     internal static unsafe class CoreBigInteger
     {
-        // Core source SHA256: Utility/Memory/LuminPackMarshal.BigInteger.cs E9A852CF5C2972E5865BA06E8116754C76753F7ACFE339F6D40606EA990B8EF2
+        // Core source SHA256: Utility/Memory/LuminPackMarshal.BigInteger.cs 47B2FCB6D7C18011BE0AF889D7CF46A0EFBC8046DF98D4B4E585853E3898FD7B
         /// <summary>Checks whether a validated magnitude prefix contains only zero bytes.</summary>
         /// <param name="source">The complete prefix, excluding its negative sign byte, with length divisible by four.</param>
         /// <returns>Whether every byte is zero.</returns>
@@ -19,7 +19,7 @@ namespace LuminPack.Burst
         {
             ref byte input = ref MemoryMarshal.GetReference(source);
             int index = 0;
-            if (IntPtr.Size == 8 && Vector128.IsHardwareAccelerated)
+            if (Unsafe.SizeOf<IntPtr>() == 8 && Vector128.IsHardwareAccelerated)
             {
                 Vector128<byte> low = Vector128<byte>.Zero, high = Vector128<byte>.Zero;
                 for (; index <= source.Length - Vector128<byte>.Count * 2; index += Vector128<byte>.Count * 2)
@@ -46,7 +46,7 @@ namespace LuminPack.Burst
         internal static unsafe void ComplementBigIntegerMagnitude(ref byte input, ref byte output, int length)
         {
             int index = 0;
-            if (IntPtr.Size == 8 && Vector128.IsHardwareAccelerated)
+            if (Unsafe.SizeOf<IntPtr>() == 8 && Vector128.IsHardwareAccelerated)
             {
                 for (; index <= length - Vector128<byte>.Count; index += Vector128<byte>.Count)
                 {

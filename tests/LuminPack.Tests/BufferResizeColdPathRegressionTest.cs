@@ -45,9 +45,9 @@ internal static class BufferResizeColdPathRegressionTest
         GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
         writer.Write(2468);
         var payload = writer.GetSpan();
-        Assert(System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(payload) == 1234567 &&
-            System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(payload.Slice(4)) == 7654321 &&
-            System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(payload.Slice(8)) == 2468,
+        Assert(WireBytes.Read<int>(payload) == 1234567 &&
+            WireBytes.Read<int>(payload.Slice(4)) == 7654321 &&
+            WireBytes.Read<int>(payload.Slice(8)) == 2468,
             "Compaction or growth invalidated a live binary cursor.");
     }
 

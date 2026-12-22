@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPack.Code;
@@ -54,7 +53,7 @@ public sealed unsafe class BooleanBurstHookTest
         List<bool>? target = new(length + sizeof(int));
         var original = target;
         Span<byte> storage = MemoryMarshal.AsBytes(LuminPackMarshal.GetListSpan(target, length + sizeof(int)));
-        BinaryPrimitives.WriteInt32LittleEndian(storage, length);
+        WireBytes.WriteInt32LittleEndian(storage, length);
         MemoryMarshal.AsBytes(expected.AsSpan()).CopyTo(storage[sizeof(int)..]);
         ReadOnlySpan<byte> input = storage;
         var reader = new LuminPackReader(ref input);
@@ -86,7 +85,7 @@ public sealed unsafe class BooleanBurstHookTest
     {
         byte[] storage = new byte[length + sizeof(int) + 2];
         Span<byte> input = storage.AsSpan(1, length + sizeof(int));
-        BinaryPrimitives.WriteInt32LittleEndian(input, length);
+        WireBytes.WriteInt32LittleEndian(input, length);
         for (int index = 0; index < length; index++)
             input[sizeof(int) + index] = (byte)(index % 2);
         if (invalid)

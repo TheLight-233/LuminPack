@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using LuminPack;
 using LuminPack.Utility;
 using Xunit;
@@ -91,7 +92,7 @@ public sealed class SortedJsonRefillTest
         var json = LuminPackSerializer.SerializeJson(set);
         LuminPackSerializer.DeserializeJson(json, ref set);
         Assert.Same(original, set);
-        if (IntPtr.Size == 8 && LuminTreeStorage.CanRebuildSortedSet(set))
+        if (Unsafe.SizeOf<IntPtr>() == 8 && LuminTreeStorage.CanRebuildSortedSet(set))
             Assert.Same(words[12], set.ElementAt(12));
         string prefix = json.Substring(0, json.Length - 1);
         LuminPackSerializer.DeserializeJson(prefix + ",\"word-064\",\"word-002\",null]", ref set);

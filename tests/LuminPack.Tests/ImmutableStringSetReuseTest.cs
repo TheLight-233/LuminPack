@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Globalization;
 using LuminPack;
@@ -73,7 +72,7 @@ public sealed class ImmutableStringSetReuseTest
             Assert.Same(sorted, a);
             Assert.Same(hashed, b);
         }
-        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(4), 1);
+        WireBytes.Write<int>(bytes.AsSpan(4), 1);
         var sortedTarget = sorted;
         var hashTarget = hashed;
         Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize<ImmutableSortedSet<string>, LuminPackUtf16LengthOptions>(bytes, ref sortedTarget));

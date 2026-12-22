@@ -312,7 +312,7 @@ public static partial class LuminFrozenConstruction
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void WriteScalar<T>(ref byte destination, ref T source) where T : unmanaged
     {
-        if (IntPtr.Size == 8 || Unsafe.SizeOf<T>() <= 4)
+        if (Unsafe.SizeOf<IntPtr>() == 8 || Unsafe.SizeOf<T>() <= 4)
             Unsafe.WriteUnaligned(ref destination, source);
         else
             LuminPackMarshal.CopyBlockUnaligned(ref destination, ref Unsafe.As<T, byte>(ref source), (uint)Unsafe.SizeOf<T>());

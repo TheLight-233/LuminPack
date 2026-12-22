@@ -48,11 +48,11 @@ public sealed unsafe class BurstHookTest : IDisposable
         table.Copy = null;
         int before = _copyCalls;
         LuminPackMarshal.CopyBlockUnaligned(ref output[0], ref input[0], 32);
-        Assert.Equal(before + (IntPtr.Size == 8 ? 1 : 0), _copyCalls);
+        Assert.Equal(before + (Unsafe.SizeOf<IntPtr>() == 8 ? 1 : 0), _copyCalls);
         LuminPackBurst.Clear();
         Assert.False(LuminPackBurst.IsRegistered);
         LuminPackMarshal.CopyBlockUnaligned(ref output[0], ref input[0], 32);
-        Assert.Equal(before + (IntPtr.Size == 8 ? 1 : 0), _copyCalls);
+        Assert.Equal(before + (Unsafe.SizeOf<IntPtr>() == 8 ? 1 : 0), _copyCalls);
     }
 
     /// <summary>Checks exact copy windows, empty inputs and pinning across a compacting managed collection.</summary>
@@ -71,7 +71,7 @@ public sealed unsafe class BurstHookTest : IDisposable
                 LuminPackMarshal.CopyBlockUnaligned(ref output[3], ref input[2], (uint)length);
                 Assert.Equal(input.AsSpan(2, length).ToArray(), output.AsSpan(3, length).ToArray());
                 Assert.All(output.Take(3).Concat(output.Skip(3 + length)), b => Assert.Equal(0xA5, b));
-                Assert.Equal(before + (IntPtr.Size == 8 && length >= 16 && length <= LuminKernelPolicy.ShortCopyLimit ? 1 : 0), _copyCalls);
+                Assert.Equal(before + (Unsafe.SizeOf<IntPtr>() == 8 && length >= 16 && length <= LuminKernelPolicy.ShortCopyLimit ? 1 : 0), _copyCalls);
             }
         }
         finally { _collect = false; }
@@ -88,7 +88,7 @@ public sealed unsafe class BurstHookTest : IDisposable
             int before = _copyCalls;
             LuminPackMarshal.CopyBlockUnaligned(ref output[0], ref input[0], (uint)length);
             Assert.Equal(input, output);
-            Assert.Equal(before + (IntPtr.Size == 8 && length <= LuminKernelPolicy.ShortCopyLimit ? 1 : 0), _copyCalls);
+            Assert.Equal(before + (Unsafe.SizeOf<IntPtr>() == 8 && length <= LuminKernelPolicy.ShortCopyLimit ? 1 : 0), _copyCalls);
         }
         Assert.Throws<ArgumentException>(() => LuminPackBurst.Register(new() { Version = 1 }));
     }
@@ -211,7 +211,7 @@ public sealed unsafe class BurstHookTest : IDisposable
             source.AsSpan().Fill(0xA5);
             for (int index = 0; index < length; index++) source[offset + index] = (byte)((first + index) & 127);
             string? decoded = StringSerializer.TryDecodeShortAscii(ref source[offset], length);
-            if (IntPtr.Size == 8 && BitConverter.IsLittleEndian)
+            if (Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian)
             {
                 Assert.Equal(Encoding.UTF8.GetString(source, offset, length), decoded);
                 for (int index = 0; index < length; index++)
@@ -408,7 +408,7 @@ public sealed unsafe class BurstHookTest : IDisposable
     {
         LuminPackBurst.Register(new() { Version = LuminPackBurst.AbiVersion, Copy = &ClearAndCopy });
         byte[] input = Enumerable.Range(0, 32).Select(i => (byte)i).ToArray(), output = new byte[32];
-        if (IntPtr.Size == 8)
+        if (Unsafe.SizeOf<IntPtr>() == 8)
             LuminPackMarshal.CopyBlockUnaligned(ref output[0], ref input[0], 32);
         else
             Assert.True(LuminPackBurst.TryCopy(ref output[0], ref input[0], 32));

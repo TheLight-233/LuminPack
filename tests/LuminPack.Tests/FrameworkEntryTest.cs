@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Collections;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -68,7 +67,7 @@ public class FrameworkEntryTest
         {
             var source = new BitArray(length);
             byte[] expected = new byte[4 + (length + 31) / 32 * 4];
-            BinaryPrimitives.WriteInt32LittleEndian(expected, length);
+            WireBytes.WriteInt32LittleEndian(expected, length);
             for (int i = 0; i < length; i++) if (source[i] = i % 3 == 0) expected[4 + i / 8] |= (byte)(1 << (i & 7));
             Assert.Equal(expected, LuminPackSerializer.Serialize<BitArray, TProfile>(source));
             var target = new BitArray(length, true);

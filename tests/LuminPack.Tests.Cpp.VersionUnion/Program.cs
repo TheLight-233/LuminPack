@@ -1,5 +1,6 @@
 using System.Buffers;
-using System.Buffers.Binary;
+using System.Runtime.InteropServices;
+using LuminPack.Core;
 using System.Text;
 using LuminPack;
 using LuminPack.Attribute;
@@ -56,7 +57,7 @@ internal static class Program
     private static void WriteNulls(string directory, ReadOnlySpan<byte> hash)
     {
         byte[] nullBinary = [.. hash, 255];
-        uint code = BinaryPrimitives.ReadUInt32LittleEndian(hash);
+        uint code = LuminPackReader.Read<uint>(ref MemoryMarshal.GetReference(hash[..sizeof(uint)]));
         string nullJson = FormattableString.Invariant($"{{\"$type\":{code},\"$value\":null}}");
         if (LuminPackSerializer.Deserialize<IChoice>(nullBinary) != null ||
             LuminPackSerializer.DeserializeJson<IChoice>(nullJson) != null)

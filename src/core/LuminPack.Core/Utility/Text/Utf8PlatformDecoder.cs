@@ -79,7 +79,7 @@ internal static class Utf8PlatformDecoder
         int inputIndex = 0;
         int outputIndex = 0;
         int length = source.Length;
-        if (source.Length >= 128 && BitConverter.IsLittleEndian && IntPtr.Size == 8)
+        if (source.Length >= 128 && BitConverter.IsLittleEndian && Unsafe.SizeOf<IntPtr>() == 8)
         {
             if ((uint)(Unsafe.Add(ref inputStart, (nint)(uint)inputIndex) - 0xc2) <= 0x1d)
             {
@@ -95,7 +95,7 @@ internal static class Utf8PlatformDecoder
             }
         }
 
-        if (BitConverter.IsLittleEndian && IntPtr.Size == 8)
+        if (BitConverter.IsLittleEndian && Unsafe.SizeOf<IntPtr>() == 8)
             while (length - inputIndex >= 8)
             {
                 ulong word = Unsafe.As<byte, Utf8PackedWord64>(ref Unsafe.Add(ref inputStart, (nint)(uint)inputIndex)).Value;
@@ -173,7 +173,7 @@ internal static class Utf8PlatformDecoder
             uint b = Unsafe.Add(ref inputStart, (nint)(uint)inputIndex++);
             if (b < 128)
             {
-                if (BitConverter.IsLittleEndian && IntPtr.Size == 8 && length - inputIndex >= 7)
+                if (BitConverter.IsLittleEndian && Unsafe.SizeOf<IntPtr>() == 8 && length - inputIndex >= 7)
                 {
                     ulong word = Unsafe.As<byte, Utf8PackedWord64>(ref Unsafe.Add(ref inputStart, (nint)(uint)(inputIndex - 1))).Value;
                     if ((word & 0x8080808080808080UL) == 0)

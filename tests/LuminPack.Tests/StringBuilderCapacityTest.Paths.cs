@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Text;
 using LuminPack;
@@ -21,7 +20,7 @@ public partial class StringBuilderCapacityTest
             var value = Create(length);
             string text = value.ToString();
             byte[] expected = new byte[4 + length * 2];
-            BinaryPrimitives.WriteInt32LittleEndian(expected, length);
+            WireBytes.WriteInt32LittleEndian(expected, length);
             MemoryMarshal.AsBytes(text.AsSpan()).CopyTo(expected.AsSpan(4));
             Assert.Equal(expected, LuminPackSerializer.Serialize(value));
             buffer.ResetWrittenCount();

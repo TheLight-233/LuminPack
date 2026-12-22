@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using LuminPack.Core;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -224,7 +223,7 @@ namespace LuminPack.Core
         public void EnsureAdditionalCapacity(int count)
         {
 #if NET8_0_OR_GREATER
-            if (IntPtr.Size == 8)
+            if (Unsafe.SizeOf<IntPtr>() == 8)
             {
                 // Capacity-only requests may cross the record threshold. Widen both inputs before the addition
                 // so a negative position, a negative count and a short physical buffer all take the same exit.

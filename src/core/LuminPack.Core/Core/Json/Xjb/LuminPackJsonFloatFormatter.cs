@@ -446,7 +446,7 @@ namespace LuminPack.Core
         internal static int WriteFloatUtf8(Span<byte> dest, float value)
         {
 #if NET8_0_OR_GREATER
-            if (BitConverter.IsLittleEndian && IntPtr.Size == 8 && dest.Length >= 16)
+            if (BitConverter.IsLittleEndian && Unsafe.SizeOf<IntPtr>() == 8 && dest.Length >= 16)
                 return WriteGroupedFloat(dest, value);
 #endif
             return WritePortableFloatUtf8(dest, value);
@@ -483,7 +483,7 @@ namespace LuminPack.Core
         internal static int WriteDoubleUtf8(Span<byte> dest, double value)
         {
 #if NET8_0_OR_GREATER
-            if (BitConverter.IsLittleEndian && IntPtr.Size == 8 && dest.Length >= 24)
+            if (BitConverter.IsLittleEndian && Unsafe.SizeOf<IntPtr>() == 8 && dest.Length >= 24)
                 return WriteGroupedDouble(dest, value);
 #endif
             return WritePortableDoubleUtf8(dest, value);

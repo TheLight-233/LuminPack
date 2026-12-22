@@ -27,7 +27,7 @@ public ref partial struct LuminPackJsonWriter
     {
         // A late miss can leave a narrowed prefix in the uncommitted space.
         // Keep fixed spans and external writers on their existing failure path.
-        if (IntPtr.Size != 8 || !(Avx2.IsSupported || (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)) ||
+        if (Unsafe.SizeOf<IntPtr>() != 8 || !(Avx2.IsSupported || (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)) ||
             Owner is null || !HasUtf8Window(value, value.Length))
             return false;
 
@@ -107,7 +107,7 @@ public ref partial struct LuminPackJsonWriter
         ref byte output = ref Current;
         int written = 0;
         int i = 0;
-        if (IntPtr.Size == 8 && ((Sse2.IsSupported && Ssse3.IsSupported && Popcnt.IsSupported) || AdvSimd.Arm64.IsSupported))
+        if (Unsafe.SizeOf<IntPtr>() == 8 && ((Sse2.IsSupported && Ssse3.IsSupported && Popcnt.IsSupported) || AdvSimd.Arm64.IsSupported))
         {
             ref short input = ref Unsafe.As<char, short>(ref MemoryMarshal.GetReference(value));
             for (; i <= length - 16; i += 16)

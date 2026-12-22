@@ -2,7 +2,6 @@
 // Generated from LuminPack.Core. Edit the source methods listed below.
 #if LUMINPACK_BURST
 using System;
-using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Unsafe = LuminPack.Burst.KernelMemory;
@@ -20,7 +19,7 @@ namespace LuminPack.Burst
         private const int SecretConsumeRateBytes = 8;
         private const int SecretLastAccStartBytes = 7;
         private const int AccumulatorCount = 8;
-        // Core source SHA256: Internal/XxHash3Algorithm.cs A48743872D8CE34F357D08E5EE43F5588A235B5079E5895FA1C2348A728753EA
+        // Core source SHA256: Internal/XxHash3Algorithm.cs 3217101E878E658EC8865EC68431276ABE4FD836A09D13579CC83C1CBC892BF8
         /// <summary>Loads a validated word while retaining the 32-bit block-copy contract.</summary>
         /// <param name="source">The complete validated input range.</param>
         /// <returns>The computed value.</returns>
@@ -28,7 +27,7 @@ namespace LuminPack.Burst
         internal static unsafe ulong ReadUInt64LE(ref byte source)
         {
             ulong value;
-            if (IntPtr.Size == 8)
+            if (Unsafe.SizeOf<IntPtr>() == 8)
                 value = Unsafe.ReadUnaligned<ulong>(ref source);
             else
             {
@@ -45,7 +44,9 @@ namespace LuminPack.Burst
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static unsafe ulong ReverseBytes(ulong value)
         {
-            return BinaryPrimitives.ReverseEndianness(value);
+            value = ((value & 0x00FF00FF00FF00FFUL) << 8) | ((value >> 8) & 0x00FF00FF00FF00FFUL);
+            value = ((value & 0x0000FFFF0000FFFFUL) << 16) | ((value >> 16) & 0x0000FFFF0000FFFFUL);
+            return (value << 32) | (value >> 32);
         }
 
         internal static unsafe void HashInternalLoop(Span<ulong> accumulators, ref byte source, uint length, ref byte secret)
@@ -72,7 +73,7 @@ namespace LuminPack.Burst
         {
             ref byte secretForAccumulate = ref secret;
             ref byte secretForScramble = ref Unsafe.Add(ref secret, SecretLengthBytes - StripeLengthBytes);
-            if (IntPtr.Size == 8 && Avx2.IsSupported && BitConverter.IsLittleEndian)
+            if (Unsafe.SizeOf<IntPtr>() == 8 && Avx2.IsSupported && BitConverter.IsLittleEndian)
             {
                 Vector256<ulong> acc1 = Vector256.LoadUnsafe(ref MemoryMarshal.GetReference(accumulators));
                 Vector256<ulong> acc2 = Vector256.LoadUnsafe(ref MemoryMarshal.GetReference(accumulators), (nuint)(Vector256<ulong>.Count));
@@ -100,7 +101,7 @@ namespace LuminPack.Burst
                 Vector256.StoreUnsafe(acc1, ref MemoryMarshal.GetReference(accumulators));
                 Vector256.StoreUnsafe(acc2, ref MemoryMarshal.GetReference(accumulators), (nuint)(Vector256<ulong>.Count));
             }
-            else if (IntPtr.Size == 8 && (Sse2.IsSupported || AdvSimd.Arm64.IsSupported) && BitConverter.IsLittleEndian)
+            else if (Unsafe.SizeOf<IntPtr>() == 8 && (Sse2.IsSupported || AdvSimd.Arm64.IsSupported) && BitConverter.IsLittleEndian)
             {
                 Vector128<ulong> acc1 = Vector128.LoadUnsafe(ref MemoryMarshal.GetReference(accumulators));
                 Vector128<ulong> acc2 = Vector128.LoadUnsafe(ref MemoryMarshal.GetReference(accumulators), (nuint)(Vector128<ulong>.Count));
@@ -175,7 +176,7 @@ namespace LuminPack.Burst
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static unsafe void Accumulate512Inlined(Span<ulong> accumulators, ref byte source, ref byte secret)
         {
-            if (IntPtr.Size == 8 && Avx2.IsSupported && BitConverter.IsLittleEndian)
+            if (Unsafe.SizeOf<IntPtr>() == 8 && Avx2.IsSupported && BitConverter.IsLittleEndian)
             {
                 for (int i = 0; i < AccumulatorCount / Vector256<ulong>.Count; i++)
                 {
@@ -186,7 +187,7 @@ namespace LuminPack.Burst
                     source = ref Unsafe.Add(ref source, Vector256<byte>.Count);
                 }
             }
-            else if (IntPtr.Size == 8 && (Sse2.IsSupported || AdvSimd.Arm64.IsSupported) && BitConverter.IsLittleEndian)
+            else if (Unsafe.SizeOf<IntPtr>() == 8 && (Sse2.IsSupported || AdvSimd.Arm64.IsSupported) && BitConverter.IsLittleEndian)
             {
                 for (int i = 0; i < AccumulatorCount / Vector128<ulong>.Count; i++)
                 {
@@ -211,7 +212,7 @@ namespace LuminPack.Burst
 
         internal static unsafe void ScrambleAccumulators(Span<ulong> accumulators, ref byte secret)
         {
-            if (IntPtr.Size == 8 && Avx2.IsSupported && BitConverter.IsLittleEndian)
+            if (Unsafe.SizeOf<IntPtr>() == 8 && Avx2.IsSupported && BitConverter.IsLittleEndian)
             {
                 for (int i = 0; i < AccumulatorCount / Vector256<ulong>.Count; i++)
                 {
@@ -221,7 +222,7 @@ namespace LuminPack.Burst
                     secret = ref Unsafe.Add(ref secret, Vector256<byte>.Count);
                 }
             }
-            else if (IntPtr.Size == 8 && (Sse2.IsSupported || AdvSimd.Arm64.IsSupported) && BitConverter.IsLittleEndian)
+            else if (Unsafe.SizeOf<IntPtr>() == 8 && (Sse2.IsSupported || AdvSimd.Arm64.IsSupported) && BitConverter.IsLittleEndian)
             {
                 for (int i = 0; i < AccumulatorCount / Vector128<ulong>.Count; i++)
                 {

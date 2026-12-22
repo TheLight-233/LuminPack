@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using LuminPack.Utility;
 
 namespace LuminPackUnitTest;
@@ -101,14 +100,14 @@ internal static class CompressionSafetyPerfTest
     {
         byte[] payload = BuildPseudoRandomPayload(511);
         byte[] frame = Compress(payload);
-        int declaredLength = BinaryPrimitives.ReadInt32LittleEndian(frame.AsSpan(4));
+        int declaredLength = WireBytes.Read<int>(frame.AsSpan(4));
 
         byte[] tooLong = (byte[])frame.Clone();
-        BinaryPrimitives.WriteInt32LittleEndian(tooLong.AsSpan(4), declaredLength + 1);
+        WireBytes.WriteInt32LittleEndian(tooLong.AsSpan(4), declaredLength + 1);
         ExpectInvalidFrame(tooLong, "A frame that produced fewer bytes than declared was accepted.");
 
         byte[] tooShort = (byte[])frame.Clone();
-        BinaryPrimitives.WriteInt32LittleEndian(tooShort.AsSpan(4), declaredLength - 1);
+        WireBytes.WriteInt32LittleEndian(tooShort.AsSpan(4), declaredLength - 1);
         ExpectInvalidFrame(tooShort, "A frame that produced more bytes than declared was accepted.");
     }
 
@@ -133,7 +132,7 @@ internal static class CompressionSafetyPerfTest
         frame[1] = (byte)'U';
         frame[2] = (byte)'M';
         frame[3] = (byte)'2';
-        BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(4), 1);
+        WireBytes.WriteInt32LittleEndian(frame.AsSpan(4), 1);
         frame[8] = 0xF0;
         frame.AsSpan(9).Fill(byte.MaxValue);
 

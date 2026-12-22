@@ -12,7 +12,7 @@ namespace LuminPack.Burst
 
     internal static unsafe class CoreCollections
     {
-        // Core source SHA256: Code/LuminPackNullableRectangle.cs 1D0305A64C50C60EFD49F4500C48EEA8FB5F0CAD518E47E169072F801E0A4899
+        // Core source SHA256: Code/LuminPackNullableRectangle.cs 9E29233566B752EA634AE9ACEE01BAF3FF607C277CA7A2B01C280451CBF641E5
         internal static bool ValidNullableFlags(ref byte source, int count, int stride, int bytes, int presence, int boolean)
         {
             if (count == 1)
@@ -23,7 +23,7 @@ namespace LuminPack.Burst
             }
 
             int offset = 0;
-            if (IntPtr.Size == 8 && BitConverter.IsLittleEndian && stride is 2 or 4 or 8 or 16)
+            if (Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian && stride is 2 or 4 or 8 or 16)
             {
                 ulong low = presence < 8 ? 0xFEUL << (presence * 8) : 0;
                 ulong high = presence >= 8 ? 0xFEUL << ((presence - 8) * 8) : 0;
@@ -140,7 +140,7 @@ namespace LuminPack.Burst
             return true;
         }
 
-        // Core source SHA256: Utility/Collections/LuminPackCollectionAccess.PriorityQueue.cs E4A0B15E5F266DB4D0D4339EB2580111DD9CBB967A18808A8856A10BDF7C9DFC
+        // Core source SHA256: Utility/Collections/LuminPackCollectionAccess.PriorityQueue.cs A18EAE4323B99B47627E4AEF5ADF3281355AA218D26C8617D9AF5F913C3E848F
         internal static int AcceptPackedInt32Children(ref byte pairs, ref byte nodes, int childCount)
         {
             ref byte children = ref Unsafe.Add(ref pairs, 8);
@@ -187,14 +187,14 @@ namespace LuminPack.Burst
             return accepted;
         }
 
-        // Core source SHA256: Utility/Collections/LuminPackMarshal.DictionaryPairs.cs 26DB1AF7FDC1CE4179ED0672F99EDFDFBF29A830EB0C750682BE8531B9D58F52
+        // Core source SHA256: Utility/Collections/LuminPackMarshal.DictionaryPairs.cs 1EBC61971F9124CD32C154B3C01521F2F2929300AEC952B1A6CBC15F7153CCB3
         /// <summary>Transfers a packed key and value as one word or a bounded block on narrow targets.</summary>
         /// <param name="source">Eight input bytes.</param>
         /// <param name="target">Eight output bytes.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void CopyPairWord(ref byte source, ref byte target)
         {
-            if (IntPtr.Size == 8)
+            if (Unsafe.SizeOf<IntPtr>() == 8)
                 Unsafe.WriteUnaligned(ref target, Unsafe.ReadUnaligned<ulong>(ref source));
             else
                 LuminPackMarshal.CopyBlockUnaligned(ref target, ref source, sizeof(ulong));
@@ -328,7 +328,7 @@ namespace LuminPack.Burst
             }
         }
 
-        // Core source SHA256: Utility/Collections/LuminConcurrentBagSnapshot.cs F0B7A7F368BE21271A66A718AF36BEC9A3C3E79A1F7302E8310059C15BEEA26E
+        // Core source SHA256: Utility/Collections/LuminConcurrentBagSnapshot.cs 296559824ECDB15DC3101B8F0966AE8776562ABB05F766DE30F508F18CC345F2
         /// <summary>Checks the storage width and the minimum instruction set for at least one group.</summary>
         /// <param name="width">The element width.</param>
         /// <returns>Whether this target can reverse groups of complete elements.</returns>
@@ -405,9 +405,9 @@ namespace LuminPack.Burst
                 remaining = (int)(bytes / (uint)width);
             }
 
-            if (width == 1 || width == 2 || (width == 4 && IntPtr.Size == 8))
+            if (width == 1 || width == 2 || (width == 4 && Unsafe.SizeOf<IntPtr>() == 8))
             {
-                int lanes = IntPtr.Size / width;
+                int lanes = Unsafe.SizeOf<IntPtr>() / width;
                 while (remaining >= lanes)
                 {
                     remaining -= lanes;
@@ -424,10 +424,10 @@ namespace LuminPack.Burst
                         word = ((word & even) << 16) | ((word >> 16) & even);
                     }
 
-                    if (IntPtr.Size == 8)
+                    if (Unsafe.SizeOf<IntPtr>() == 8)
                         word = (word << 32) | (word >> 32);
                     Unsafe.WriteUnaligned(ref target, word);
-                    target = ref Unsafe.Add(ref target, IntPtr.Size);
+                    target = ref Unsafe.Add(ref target, Unsafe.SizeOf<IntPtr>());
                 }
             }
 
@@ -439,7 +439,7 @@ namespace LuminPack.Burst
             }
         }
 
-        // Core source SHA256: Utility/Memory/LuminPackMarshal.HashSet.cs 4BAC37B11E42B535899EF8D39F068C35D4132C976ED2C6563DEED405B0320ABF
+        // Core source SHA256: Utility/Memory/LuminPackMarshal.HashSet.cs E1EF42A8D73E25EAB1D7533BBABAF6F146EC5D3FB396BFA9C0908C5C7AE4F3EB
         internal static void WriteDenseHashSetInt32(ref byte destination, ref byte source, int count)
         {
             if (Avx512F.IsSupported)
@@ -482,7 +482,7 @@ namespace LuminPack.Burst
                 count -= 4;
             }
 
-            if (IntPtr.Size == 8)
+            if (Unsafe.SizeOf<IntPtr>() == 8)
             {
                 while (count >= 2)
                 {

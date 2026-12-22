@@ -13,7 +13,7 @@ public sealed class JsonStringScanTest
     [Fact]
     public void NativeWordStopsMatchScalarClassification()
     {
-        Span<byte> bytes = stackalloc byte[IntPtr.Size];
+        Span<byte> bytes = stackalloc byte[Unsafe.SizeOf<IntPtr>()];
         var chars = MemoryMarshal.Cast<byte, ushort>(bytes);
         for (int width = 1; width <= 2; width++)
         {

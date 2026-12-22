@@ -64,7 +64,7 @@ public static partial class LuminPackCollectionAccess
     /// <param name="topFirst">Whether to retain capture order.</param>
     private static void WriteConcurrentStackCore<T>(ref LuminPackWriter writer, ConcurrentStack<T> stack, bool topFirst) where T : unmanaged
     {
-        if (ConcurrentStackStorage<T>.Available && (IntPtr.Size == 8 || Unsafe.SizeOf<T>() <= 4))
+        if (ConcurrentStackStorage<T>.Available && (Unsafe.SizeOf<IntPtr>() == 8 || Unsafe.SizeOf<T>() <= 4))
         {
             int room = writer.RecordRoom() - sizeof(int);
             if (room >= 0)
@@ -259,7 +259,7 @@ public static partial class LuminPackCollectionAccess
                     _node = null;
                     return false; }
                 ref byte first = ref Unsafe.As<byte[]>(buckets)[0];
-                ref object? slot = ref Unsafe.As<byte, object?>(ref Unsafe.AddByteOffset(ref first, (nint)_index++ * IntPtr.Size));
+                ref object? slot = ref Unsafe.As<byte, object?>(ref Unsafe.AddByteOffset(ref first, (nint)_index++ * Unsafe.SizeOf<IntPtr>()));
                 node = Volatile.Read(ref slot);
             }
             Current = new KeyValuePair<TKey, TValue>(LuminFieldLayout.Field<TKey>(node, ConcurrentDictionaryStorage<TKey, TValue>.Key), LuminFieldLayout.Field<TValue>(node, ConcurrentDictionaryStorage<TKey, TValue>.Value));
@@ -322,7 +322,7 @@ public static partial class LuminPackCollectionAccess
                 if (element.IsValueType)
                 {
                     var link = LuminFieldLayout.Find(element, "_node");
-                    if (link is null || link.FieldType.IsValueType || LuminFieldLayout.ValueField(element, "_node") != 0 || LuminFieldLayout.ArrayStride(element) != IntPtr.Size)
+                    if (link is null || link.FieldType.IsValueType || LuminFieldLayout.ValueField(element, "_node") != 0 || LuminFieldLayout.ArrayStride(element) != Unsafe.SizeOf<IntPtr>())
                         return;
                     node = link.FieldType;
                 }

@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using LuminPack;
 using LuminPack.Utility;
 using Xunit;
@@ -68,7 +69,7 @@ public sealed class SortedNodeRefillTest
         LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(changed), ref map);
         Assert.Equal(words, set);
         Assert.Equal(changed.ToArray(), map.ToArray());
-        if (IntPtr.Size == 8 && LuminTreeStorage.CanRebuildSortedSet(set))
+        if (Unsafe.SizeOf<IntPtr>() == 8 && LuminTreeStorage.CanRebuildSortedSet(set))
         {
             Assert.Same(words[32], set.ElementAt(32));
             Assert.Same(words[37], map.Keys.ElementAt(37));

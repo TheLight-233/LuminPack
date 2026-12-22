@@ -40,7 +40,7 @@ internal static partial class SerializerFrameworkEntryRegression
     }
 
     private const string BitStorageSource = """
-        using System;using System.Collections;using System.Buffers.Binary;using System.Linq;using LuminPack;using LuminPack.Attribute;using LuminPack.Option;
+        using System;using System.Collections;using LuminPack.Core;using System.Linq;using LuminPack;using LuminPack.Attribute;using LuminPack.Option;
         [assembly:LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
         [LuminPackable]public sealed partial class BitEnvelope{public BitArray Bits;public int Tail;}
         public static partial class FrameworkEntry
@@ -52,7 +52,7 @@ internal static partial class SerializerFrameworkEntryRegression
                     var bits=new BitArray(count);for(int i=0;i<count;i++)bits[i]=i%7==0||i%11==2;
                     if(shape==1)bits.Not();if(shape==2&&count>3){bits.Length=count-3;bits.Length=count;}
                     var words=new int[(count+31)/32];bits.CopyTo(words,0);var expected=new byte[4+words.Length*4];
-                    BinaryPrimitives.WriteInt32LittleEndian(expected,count);System.Runtime.InteropServices.MemoryMarshal.AsBytes(words.AsSpan()).CopyTo(expected.AsSpan(4));
+                    LuminPackWriter.Write<int>(ref expected.AsSpan(0, sizeof(int))[0],count);System.Runtime.InteropServices.MemoryMarshal.AsBytes(words.AsSpan()).CopyTo(expected.AsSpan(4));
                     byte[] bytes=LuminPackSerializer.Serialize(bits);if(!bytes.SequenceEqual(expected))throw new Exception("Portable CopyTo framing changed.");
                     BitArray value=new BitArray(3,true),original=value;
                     if(LuminPackSerializer.Deserialize(bytes,ref value)!=bytes.Length||ReferenceEquals(value,original))throw new Exception("Portable fresh publication changed.");

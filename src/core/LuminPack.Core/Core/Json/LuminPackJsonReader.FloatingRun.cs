@@ -25,7 +25,7 @@ public ref partial struct LuminPackJsonReader
     {
         values = null!;
         bool strict = IsBuiltInStrictJson<TOptions>();
-        if ((typeof(T) != typeof(double) && typeof(T) != typeof(float)) || IntPtr.Size != 8 || !BitConverter.IsLittleEndian ||
+        if ((typeof(T) != typeof(double) && typeof(T) != typeof(float)) || Unsafe.SizeOf<IntPtr>() != 8 || !BitConverter.IsLittleEndian ||
             (!strict && !CanStageCollection<TOptions>(includeTokens: true)) || Depth <= 0 ||
             CurrentTokenType != JsonTokenType.ArrayStart || default(TOptions).JsonByteCount(1) != 1 ||
             (strict && (GrammarState != JsonStateValueOrEnd || IsCurrentContainerObject())) ||
@@ -43,7 +43,7 @@ public ref partial struct LuminPackJsonReader
     public int ReadFreshFloatingPointRows<TOptions, TRow>(scoped Span<TRow> rows)
         where TOptions : struct, ILuminPackOptions
     {
-        if (rows.IsEmpty || IntPtr.Size != 8 || !BitConverter.IsLittleEndian ||
+        if (rows.IsEmpty || Unsafe.SizeOf<IntPtr>() != 8 || !BitConverter.IsLittleEndian ||
             !IsBuiltInStrictJson<TOptions>() || default(TOptions).JsonByteCount(1) != 1 ||
             CurrentTokenType != JsonTokenType.ArrayStart || Depth < 2 ||
             GrammarState != JsonStateValueOrEnd || IsCurrentContainerObject() || !HasArrayCapacityInput<TOptions>(1))
@@ -259,7 +259,7 @@ public ref partial struct LuminPackJsonReader
             int index = 0;
             while (index < rented.Length && position <= limit)
             {
-                if (step == 1 && BitConverter.IsLittleEndian && IntPtr.Size == 8 &&
+                if (step == 1 && BitConverter.IsLittleEndian && Unsafe.SizeOf<IntPtr>() == 8 &&
                     TryReadCompactDecimal(ref Unsafe.Add(ref source, (nint)(uint)position), Buffer.Length - position, wide,
                         out T value, out int length))
                 {

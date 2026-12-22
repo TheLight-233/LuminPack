@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using LuminPack.Core;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -191,7 +190,7 @@ namespace LuminPack.Core
             {
                 EnsureAdditionalCapacity(2);
                 ushort pair = (ushort)(LuminPackCode.ReferenceId | (referenceId << 8));
-                Write(BitConverter.IsLittleEndian ? pair : BinaryPrimitives.ReverseEndianness(pair));
+                Write(LuminPackEndian.LittleEndian(pair));
                 return;
             }
             WriteExtendedObjectReferenceId(referenceId);

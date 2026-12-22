@@ -105,7 +105,7 @@ public partial class BinaryStringHotPathTest
             {
                 byte[] bytes = new byte[1 + text.Length * sizeof(char) + sizeof(char) + 1];
                 for (int i = 0; i < text.Length; i++)
-                    System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(1 + i * sizeof(char)), text[i]);
+                    WireBytes.WriteUInt16LittleEndian(bytes.AsSpan(1 + i * sizeof(char)), text[i]);
                 bytes[^1] = 42;
                 string expected = System.Text.Encoding.Unicode.GetString(bytes.AsSpan(1, text.Length * sizeof(char)));
                 foreach (string? current in new[] { null, "previous", new string(text.AsSpan()) })

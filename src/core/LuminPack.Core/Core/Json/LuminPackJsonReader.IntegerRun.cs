@@ -229,7 +229,7 @@ public ref partial struct LuminPackJsonReader
                         number = block;
                         position += 15 * step;
                     }
-                    else if (IntPtr.Size == 8 && step == 1 && position <= limit - 8 &&
+                    else if (Unsafe.SizeOf<IntPtr>() == 8 && step == 1 && position <= limit - 8 &&
                         TryReadEightDigits(ref Unsafe.Add(ref source, (nint)(uint)position), out uint eight))
                     {
                         number = eight;

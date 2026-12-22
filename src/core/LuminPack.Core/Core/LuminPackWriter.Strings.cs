@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using LuminPack.Core;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -1328,7 +1327,7 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool TryGetObjectRecordRoom(bool profileEligible, out int room)
         {
-            if (IntPtr.Size == 8 && profileEligible)
+            if (Unsafe.SizeOf<IntPtr>() == 8 && profileEligible)
             {
                 room = RecordRoom();
                 return true;

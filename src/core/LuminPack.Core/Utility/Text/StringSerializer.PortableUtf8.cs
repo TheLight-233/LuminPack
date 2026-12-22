@@ -55,7 +55,7 @@ public static partial class StringSerializer
             {
                 // The current code unit is already consumed; the byte thresholds include only the remaining units.
                 long availableBytes = (long)(source.Length - inputIndex) * sizeof(char);
-                if (BitConverter.IsLittleEndian && IntPtr.Size == 8 && availableBytes >= 6)
+                if (BitConverter.IsLittleEndian && Unsafe.SizeOf<IntPtr>() == 8 && availableBytes >= 6)
                 {
                     ulong firstWord = Unsafe.As<char, Utf8PackedWord64>(ref Unsafe.Add(ref inputStart, (nint)(uint)(inputIndex - 1))).Value;
                     if (availableBytes >= 14)

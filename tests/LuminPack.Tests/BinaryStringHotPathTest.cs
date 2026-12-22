@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Text;
 using System.Runtime.InteropServices;
 using LuminPack.Core;
@@ -24,7 +23,7 @@ public partial class BinaryStringHotPathTest
             byte[] bytes = Enumerable.Repeat((byte)0xCC, LuminPackWriter.Utf16RecordBound(text) + 2).ToArray();
             int written = LuminPackWriter.WriteReservedUtf16Record(ref bytes[1], text);
             Assert.Equal(sizeof(int) + payload.Length, written);
-            Assert.Equal(header, BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(1)));
+            Assert.Equal(header, WireBytes.Read<int>(bytes.AsSpan(1)));
             Assert.Equal(payload, bytes.AsSpan(1 + sizeof(int), payload.Length).ToArray());
             Assert.Equal(0xCC, bytes[0]);
             Assert.Equal(0xCC, bytes[^1]);
@@ -48,7 +47,7 @@ public partial class BinaryStringHotPathTest
             var chars = Enumerable.Range(0, length).Select(i => (char)(0xFF - i)).ToArray();
             string expected = new string(chars);
             byte[] storage = new byte[1 + sizeof(int) + length];
-            BinaryPrimitives.WriteInt32LittleEndian(storage.AsSpan(1), 2 * length + 1);
+            WireBytes.Write<int>(storage.AsSpan(1), 2 * length + 1);
             Encoding.Latin1.GetBytes(expected, storage.AsSpan(1 + sizeof(int)));
             ReadOnlySpan<byte> input = storage.AsSpan(1);
             var reader = new LuminPackReader(ref input);
@@ -111,7 +110,7 @@ public partial class BinaryStringHotPathTest
     {
         byte[] input = new byte[80];
         int firstWidth = LuminPackWriter.WriteReservedUtf16Record(ref input[0], "valid");
-        BinaryPrimitives.WriteInt32LittleEndian(input.AsSpan(firstWidth), header);
+        WireBytes.Write<int>(input.AsSpan(firstWidth), header);
         string? first = null;
         string? second = "retained";
         ReadOnlySpan<byte> source = input;
@@ -201,8 +200,8 @@ public partial class BinaryStringHotPathTest
                     int written = writer.Position - index - 8;
                     Assert.Equal(expected.Length, written);
                     Assert.Equal(4, index);
-                    Assert.Equal(expected.Length, BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(5)));
-                    Assert.Equal(text.Length, BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(9)));
+                    Assert.Equal(expected.Length, WireBytes.Read<int>(bytes.AsSpan(5)));
+                    Assert.Equal(text.Length, WireBytes.Read<int>(bytes.AsSpan(9)));
                     Assert.Equal(expected, bytes.AsSpan(13, written).ToArray());
                     Assert.All(bytes.Take(5).Concat(bytes.Skip(13 + written)), b => Assert.Equal((byte)0xCC, b));
                     ReadOnlySpan<byte> input = bytes.AsSpan(1, expected.Length + 12);
@@ -223,8 +222,8 @@ public partial class BinaryStringHotPathTest
             foreach (int declared in new[] { 0, -1, text.Length, text.Length + 1, int.MaxValue })
             {
                 byte[] bytes = new byte[8 + payload.Length];
-                BinaryPrimitives.WriteInt32LittleEndian(bytes, payload.Length);
-                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(4), declared);
+                WireBytes.Write<int>(bytes, payload.Length);
+                WireBytes.Write<int>(bytes.AsSpan(4), declared);
                 payload.CopyTo(bytes, 8);
                 if (declared <= 0 || declared == text.Length) Assert.Equal(text, Read(bytes));
                 else Assert.ThrowsAny<Exception>(() => Read(bytes));
@@ -261,7 +260,7 @@ public partial class BinaryStringHotPathTest
             writer.Write<LuminPackUtf16LengthOptions>(text);
             int written = writer.Position - 4;
             Assert.Equal(payloadLength, written);
-            Assert.Equal(compact ? (text.Length << 1) | 1 : payloadLength, BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(1)));
+            Assert.Equal(compact ? (text.Length << 1) | 1 : payloadLength, WireBytes.Read<int>(bytes.AsSpan(1)));
             if (compact)
                 Assert.True(text.Select(c => (byte)c).SequenceEqual(bytes.Skip(5).Take(payloadLength)));
             else

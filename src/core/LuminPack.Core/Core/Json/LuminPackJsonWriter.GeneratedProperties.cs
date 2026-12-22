@@ -20,7 +20,7 @@ namespace LuminPack.Core
             where TOptions : struct, ILuminPackOptions
         {
             destination = default;
-            if (IntPtr.Size != 8 || !BitConverter.IsLittleEndian ||
+            if (Unsafe.SizeOf<IntPtr>() != 8 || !BitConverter.IsLittleEndian ||
                 !(HasConstantGeneratedPropertyEncoding<TOptions>() || LuminPackJsonReader.IsBuiltInStrictJson<TOptions>()) ||
                 default(TOptions).JsonByteCount(1) != 1)
                 return false;

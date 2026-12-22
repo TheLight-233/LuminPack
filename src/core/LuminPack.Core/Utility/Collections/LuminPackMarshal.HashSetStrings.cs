@@ -167,7 +167,7 @@ public static partial class LuminPackMarshal
         if (set.GetType() != typeof(HashSet<string>) || !writer.UsesUtf16LengthRecords<TOptions>())
             return false;
         int count = set.Count;
-        if (IntPtr.Size != 8 || count < 16 || !TryWriteDenseStringSet<TOptions>(ref writer, set, count))
+        if (Unsafe.SizeOf<IntPtr>() != 8 || count < 16 || !TryWriteDenseStringSet<TOptions>(ref writer, set, count))
             WriteEnumeratedStringSet<TOptions>(ref writer, set);
         return true;
     }

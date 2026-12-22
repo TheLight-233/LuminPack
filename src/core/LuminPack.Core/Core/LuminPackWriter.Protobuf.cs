@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -204,7 +203,7 @@ public ref partial struct LuminPackWriter
     public void WriteProtobufFixed32(byte tag, uint value)
     {
         EnsureAdditionalCapacity(1 + sizeof(uint));
-        WriteObjectHeader(tag, BitConverter.IsLittleEndian ? value : BinaryPrimitives.ReverseEndianness(value));
+        WriteObjectHeader(tag, LuminPackEndian.LittleEndian(value));
     }
 
     /// <summary>Writes little-endian fixed32, sfixed32 or float bits.</summary>
@@ -214,7 +213,7 @@ public ref partial struct LuminPackWriter
     public void WriteProtobufFixed32(uint value)
     {
         EnsureAdditionalCapacity(sizeof(uint));
-        Write(BitConverter.IsLittleEndian ? value : BinaryPrimitives.ReverseEndianness(value));
+        Write(LuminPackEndian.LittleEndian(value));
     }
 
     /// <summary>Writes a one-byte field key and little-endian fixed64 bits with one reservation.</summary>
@@ -225,7 +224,7 @@ public ref partial struct LuminPackWriter
     public void WriteProtobufFixed64(byte tag, ulong value)
     {
         EnsureAdditionalCapacity(1 + sizeof(ulong));
-        WriteObjectHeader(tag, BitConverter.IsLittleEndian ? value : BinaryPrimitives.ReverseEndianness(value));
+        WriteObjectHeader(tag, LuminPackEndian.LittleEndian(value));
     }
 
     /// <summary>Writes little-endian fixed64, sfixed64 or double bits.</summary>
@@ -235,7 +234,7 @@ public ref partial struct LuminPackWriter
     public void WriteProtobufFixed64(ulong value)
     {
         EnsureAdditionalCapacity(sizeof(ulong));
-        Write(BitConverter.IsLittleEndian ? value : BinaryPrimitives.ReverseEndianness(value));
+        Write(LuminPackEndian.LittleEndian(value));
     }
 
     /// <summary>Writes a Protobuf bytes value including its byte count.</summary>

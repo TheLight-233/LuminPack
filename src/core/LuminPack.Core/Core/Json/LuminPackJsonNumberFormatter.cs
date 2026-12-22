@@ -1,6 +1,7 @@
 using System.Buffers.Text;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using LuminPack.Utility;
 #if NET5_0_OR_GREATER
 using System.Numerics;
 #endif
@@ -544,7 +545,7 @@ namespace LuminPack.Core
             }
             uint packed = QuadDigits.Values[value];
             if (!BitConverter.IsLittleEndian)
-                packed = global::System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(packed);
+                packed = LuminPackEndian.Reverse(packed);
             Unsafe.WriteUnaligned(ref MemoryMarshal.GetReference(dest), packed);
         }
 
