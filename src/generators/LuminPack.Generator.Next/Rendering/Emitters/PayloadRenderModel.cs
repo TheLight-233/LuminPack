@@ -495,6 +495,8 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
     internal readonly bool FollowingJsonProperty;
     /// <summary>The Protobuf schema for binary message emission.</summary>
     internal readonly ProtobufField[] Protobuf;
+    /// <summary>The member holding validated unknown Protobuf fields.</summary>
+    internal readonly string ProtobufUnknown;
 
     /// <summary>The version-tolerant schema, or null for an ordinary record.</summary>
     internal readonly VersionSchemaModel Version;
@@ -718,6 +720,7 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
     /// <param name="collectionBase">The type of the appended list record.</param>
     /// <param name="requiredConstruction">The required initialization facts.</param>
     /// <param name="protobuf">The explicit field contracts for a Protobuf message.</param>
+    /// <param name="protobufUnknown">Optional storage for unknown fields.</param>
     internal PayloadRenderModel(string globalName, string readable, string extension, string jsonHelper, bool freshResult, bool uniqueEntries,
         RenderMember[] members, bool proven, string mirror, string[] mirrorFields, bool derived, bool isStruct, string view, bool viewElided,
         bool fixedUnionCase, bool measureRecord, ConstructorArgumentModel[] constructorArguments, string[] constructorMembers, bool memberWrite, bool net8, bool utf8Literals,
@@ -734,9 +737,10 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
         bool generatedPropertyHeads = false, bool generatedInt32Runs = false,
         string sequenceBase = null, string sequenceElement = null, bool scalarHeader = false, bool stringPairs = false,
         string referenceConstruction = null, string collectionBase = null, RequiredConstructionModel requiredConstruction = null,
-        bool followingJsonProperty = false, bool generatedInt32Writes = false, ProtobufField[] protobuf = null)
+        bool followingJsonProperty = false, bool generatedInt32Writes = false, ProtobufField[] protobuf = null, string protobufUnknown = null)
     {
         Protobuf = protobuf;
+        ProtobufUnknown = protobufUnknown;
         StringPairs = stringPairs;
         SequenceBase = sequenceBase;
         SequenceElement = sequenceElement;
@@ -844,7 +848,7 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
         Same(UnionChain, other.UnionChain) && UnionReferenced == other.UnionReferenced &&
          Same(UnionBinarySlots, other.UnionBinarySlots) && Same(UnionJsonSlots, other.UnionJsonSlots) &&
         Same(Mirrors, other.Mirrors) && TrackReferences == other.TrackReferences && ReferenceConstruction == other.ReferenceConstruction &&
-        Equals(RequiredConstruction, other.RequiredConstruction) && Same(Protobuf, other.Protobuf) &&
+        Equals(RequiredConstruction, other.RequiredConstruction) && Same(Protobuf, other.Protobuf) && ProtobufUnknown == other.ProtobufUnknown &&
         Same(UnionCases, other.UnionCases) && Same(TypeParameters, other.TypeParameters) && Same(TypeConstraints, other.TypeConstraints) &&
         (MirrorFields == null ? other.MirrorFields == null : other.MirrorFields != null && MirrorFields.SequenceEqual(other.MirrorFields)) &&
         Same(MirrorOffsets, other.MirrorOffsets) &&

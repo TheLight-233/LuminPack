@@ -6,6 +6,33 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Emitters;
 
 internal static partial class BinaryEmitter
 {
+    /// <summary>Captures grouped fields once and rejects ambiguous selections before writing any payload.</summary>
+    /// <param name="body">Statements for the generated writer or storage comparison.</param>
+    /// <param name="model">The containing Protobuf message.</param>
+    /// <param name="w">The generated file.</param>
+    /// <param name="compare">Whether a conflict should abandon storage reuse.</param>
+    private static void CaptureProtoGroups(List<string> body, PayloadRenderModel model, CodeWriter w, bool compare)
+    {
+        foreach (var group in Enumerable.Range(0, model.Protobuf.Length).Where(i => model.Protobuf[i].Group != null)
+                     .GroupBy(i => model.Protobuf[i].Group))
+        {
+            var present = new List<string>();
+            foreach (int i in group)
+            {
+                string item = "field" + VersionNumber(i);
+                RenderMember member = model.Members[i];
+                body.Add("var " + item + " = " + (member.Mirrored ? "local." : "value!.") + member.Name + ";");
+                present.Add("(" + item + " is null ? 0 : 1)");
+            }
+            if (present.Count > 1)
+            {
+                body.Add("if (" + string.Join(" + ", present) + " > 1)");
+                body.Add(compare ? "\treturn false;" : "\t" + w.A("LuminPackExceptionHelper") +
+                    ".ThrowArgumentException(\"Multiple members of a Protobuf oneof are set.\");");
+            }
+        }
+    }
+
     /// <summary>Emits a single message field after the Union's exact or virtual dispatch.</summary>
     /// <param name="item">The selected concrete message.</param>
     /// <param name="w">The generated file.</param>

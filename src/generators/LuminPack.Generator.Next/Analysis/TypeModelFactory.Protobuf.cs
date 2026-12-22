@@ -47,13 +47,23 @@ internal static partial class TypeModelFactory
             return null;
         }
 
+        /// <summary>Identifies the opt-in storage for unknown fields without reserving a protocol number.</summary>
+        /// <param name="member">A serialized field or property.</param>
+        /// <returns>Whether the declared type is Core's opaque field storage.</returns>
+        private static bool ProtobufUnknownStorage(ISymbol member) =>
+            StorageType(member) is INamedTypeSymbol { Name: "LuminPackProtobufUnknownFields" } type &&
+            type.ToDisplayString() == "LuminPack.LuminPackProtobufUnknownFields";
+
         /// <summary>Builds the explicit message schema in the same order as the normalized storage members.</summary>
         /// <param name="type">The message declaration.</param>
         /// <param name="members">Serialized fields and properties.</param>
         /// <param name="diagnostics">Receives invalid declarations at their source locations.</param>
+        /// <param name="unknown">The optional member that receives unrecognized fields.</param>
         /// <returns>The number-ordered field contracts.</returns>
-        private ProtobufField[] ProtobufSchema(INamedTypeSymbol type, IEnumerable<ISymbol> members, ref DeclarationDiagnosticBag diagnostics)
+        private ProtobufField[] ProtobufSchema(INamedTypeSymbol type, IEnumerable<ISymbol> members,
+            ref DeclarationDiagnosticBag diagnostics, out string? unknown)
         {
+            unknown = null;
             bool union = type.IsAbstract && type.TypeKind is TypeKind.Class or TypeKind.Interface;
             if (type.IsGenericType || !union && type.TypeKind is not (TypeKind.Class or TypeKind.Struct) ||
                 type.BaseType is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) } parent &&
@@ -87,6 +97,23 @@ internal static partial class TypeModelFactory
             {
                 if (HasAttribute(member, CompressAttribute) || HasAttribute(member, PackableObjectAttribute))
                     diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, member, member.Name, "Protobuf fields cannot use custom framing or compression.");
+                if (ProtobufUnknownStorage(member))
+                {
+                    bool writable = member switch
+                    {
+                        IFieldSymbol field => !field.IsReadOnly &&
+                            _compilation.IsSymbolAccessibleWithin(field, _compilation.Assembly),
+                        IPropertySymbol { GetMethod: { } get, SetMethod: { IsInitOnly: false } set } =>
+                            _compilation.IsSymbolAccessibleWithin(get, _compilation.Assembly) &&
+                            _compilation.IsSymbolAccessibleWithin(set, _compilation.Assembly),
+                        _ => false,
+                    };
+                    if (unknown != null || Order(member).HasValue || !writable)
+                        diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, member, member.Name,
+                            "declare one accessible writable LuminPackProtobufUnknownFields member without LuminPackOrder.");
+                    unknown = EscapeIdentifier(member.Name);
+                    continue;
+                }
                 uint? order = Order(member);
                 if (!order.HasValue && StorageType(member) is INamedTypeSymbol root && ProtobufUnion(root))
                 {
@@ -109,12 +136,22 @@ internal static partial class TypeModelFactory
                 if (!numbers.Add(number))
                     diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, member, member.Name, "duplicate Protobuf field number.");
                 int encoding = 0;
+                int? keyEncoding = null;
+                string? group = null;
                 bool? packed = null;
                 bool optional = false;
                 foreach (var option in member.GetAttributes().First(a => a.AttributeClass?.ToDisplayString() == OrderAttribute).NamedArguments)
                 {
                     if (option.Key == "ProtobufEncoding" && option.Value.Value is byte format)
                         encoding = format;
+                    if (option.Key == "ProtobufKeyEncoding" && option.Value.Value is byte keyFormat)
+                        keyEncoding = keyFormat;
+                    if (option.Key == "ProtobufOneOf")
+                    {
+                        group = option.Value.Value as string;
+                        if (string.IsNullOrWhiteSpace(group))
+                            diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, member, member.Name, "specify a nonempty ProtobufOneOf group.");
+                    }
                     if (option.Key == "ProtobufPacked" && option.Value.Value is bool pack)
                         packed = pack;
                     if (option.Key == "ProtobufOptional" && option.Value.Value is bool present)
@@ -150,18 +187,14 @@ internal static partial class TypeModelFactory
                 }
 
                 ProtobufKind keyKind = key == null ? ProtobufKind.Invalid : ProtobufScalar(key);
+                if (keyEncoding.HasValue && keyKind is not (ProtobufKind.Int32 or ProtobufKind.Int64 or ProtobufKind.UInt32 or ProtobufKind.UInt64))
+                    diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, member, member.Name, "ProtobufKeyEncoding requires an integer map key.");
+                keyKind = ProtobufEncoding(keyEncoding ?? 0, keyKind);
                 if (key != null && keyKind is not (ProtobufKind.Int32 or ProtobufKind.Int64 or ProtobufKind.UInt32 or
-                    ProtobufKind.UInt64 or ProtobufKind.Bool or ProtobufKind.String))
-                    diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, member, member.Name, "use an integer, Boolean or string map key.");
-                ProtobufKind kind = (encoding, ProtobufScalar(item)) switch
-                {
-                    (0, var scalar) => scalar,
-                    (1, ProtobufKind.Int32) => ProtobufKind.SInt32,
-                    (1, ProtobufKind.Int64) => ProtobufKind.SInt64,
-                    (2, ProtobufKind.Int32 or ProtobufKind.UInt32) => ProtobufKind.Fixed32,
-                    (2, ProtobufKind.Int64 or ProtobufKind.UInt64) => ProtobufKind.Fixed64,
-                    _ => ProtobufKind.Invalid,
-                };
+                    ProtobufKind.UInt64 or ProtobufKind.SInt32 or ProtobufKind.SInt64 or ProtobufKind.Fixed32 or ProtobufKind.Fixed64 or
+                    ProtobufKind.Bool or ProtobufKind.String))
+                    diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, member, member.Name, "use a valid integer, Boolean or string map key encoding.");
+                ProtobufKind kind = ProtobufEncoding(encoding, ProtobufScalar(item));
                 if (kind == ProtobufKind.Invalid)
                     diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, member, member.Name,
                         "unsupported type or integer encoding. Nested messages must also declare GeneratorType.Protobuf.");
@@ -169,6 +202,16 @@ internal static partial class TypeModelFactory
                     kind is not (ProtobufKind.String or ProtobufKind.Bytes or ProtobufKind.Message or ProtobufKind.Struct);
                 if (packed.HasValue && !packable)
                     diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, member, member.Name, "ProtobufPacked requires repeated scalar values.");
+                if (group != null)
+                {
+                    if (optional || cardinality != ProtobufCardinality.Nullable &&
+                        (cardinality != ProtobufCardinality.Singular || kind is not (ProtobufKind.String or ProtobufKind.Bytes or ProtobufKind.Message)) ||
+                        item is INamedTypeSymbol choice && ProtobufUnion(choice))
+                        diagnostics.Add(DiagnosticDescriptors.InvalidProtobuf, member, member.Name,
+                            "a ProtobufOneOf branch requires a nullable value, string, bytes or concrete message without ProtobufOptional.");
+                    if (kind is ProtobufKind.String or ProtobufKind.Bytes)
+                        cardinality = ProtobufCardinality.Optional;
+                }
                 if (optional)
                 {
                     if (cardinality != ProtobufCardinality.Singular || kind is not (ProtobufKind.String or ProtobufKind.Bytes))
@@ -183,14 +226,38 @@ internal static partial class TypeModelFactory
                     cardinality is ProtobufCardinality.Singular or ProtobufCardinality.Nullable,
                     packable && packed != false && kind is ProtobufKind.Int32 or ProtobufKind.UInt32 or ProtobufKind.SInt32 &&
                     (_typedPackedWriter ??= TypedPackedWriterAvailable()),
-                    (cardinality is ProtobufCardinality.Singular or ProtobufCardinality.Nullable) &&
+                    group == null && (cardinality is ProtobufCardinality.Singular or ProtobufCardinality.Nullable) &&
                     member is not IFieldSymbol { IsVolatile: true } &&
                     kind is not (ProtobufKind.Invalid or ProtobufKind.String or ProtobufKind.Bytes or ProtobufKind.Message or ProtobufKind.Struct) &&
                     (_reservedProtobufWriter ??= ReservedProtobufWriterAvailable()),
-                    item is INamedTypeSymbol message && ProtobufUnion(message) ? ProtobufCaseNumbers(message) : null));
+                    item is INamedTypeSymbol message && ProtobufUnion(message) ? ProtobufCaseNumbers(message) : null, group,
+                    kind is ProtobufKind.Message or ProtobufKind.Struct &&
+                    cardinality is ProtobufCardinality.Singular or ProtobufCardinality.Nullable &&
+                    item is INamedTypeSymbol { IsAbstract: false } nested && CanMergeProtobufSegments(nested)));
             }
             return fields.OrderBy(field => field.Number).ToArray();
         }
+
+        /// <summary>Combines adjacent occurrences only for plain receivers with explicit unknown storage.</summary>
+        /// <param name="type">The child whose generated reader can consume the run.</param>
+        /// <returns>Whether a single publication preserves construction and callback behavior.</returns>
+        private bool CanMergeProtobufSegments(INamedTypeSymbol type) =>
+            type.GetMembers().Any(member => TryStorage(member, out _) && ProtobufUnknownStorage(member)) &&
+            type.InstanceConstructors.All(ctor => ctor.IsImplicitlyDeclared) && !Callbacks(type) && !Rent(type);
+
+        /// <summary>Applies the integer wire selection to a map key or a field value.</summary>
+        /// <param name="encoding">The declared default, ZigZag or fixed encoding.</param>
+        /// <param name="kind">The natural scalar kind.</param>
+        /// <returns>The normalized wire encoding or Invalid for an incompatible selection.</returns>
+        private static ProtobufKind ProtobufEncoding(int encoding, ProtobufKind kind) => (encoding, kind) switch
+        {
+            (0, _) => kind,
+            (1, ProtobufKind.Int32) => ProtobufKind.SInt32,
+            (1, ProtobufKind.Int64) => ProtobufKind.SInt64,
+            (2, ProtobufKind.Int32 or ProtobufKind.UInt32) => ProtobufKind.Fixed32,
+            (2, ProtobufKind.Int64 or ProtobufKind.UInt64) => ProtobufKind.Fixed64,
+            _ => ProtobufKind.Invalid,
+        };
 
         /// <summary>Identifies a statically generated Protobuf choice in this compilation.</summary>
         /// <param name="type">The declared message or member type.</param>

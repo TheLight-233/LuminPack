@@ -71,6 +71,12 @@ public sealed class LuminPackOrderAttribute : System.Attribute
     /// <summary>Gets or sets the integer encoding in a Protobuf message.</summary>
     public LuminPackProtobufEncoding ProtobufEncoding { get; set; }
 
+    /// <summary>Gets or sets the integer encoding of a Protobuf map key, independently of its value.</summary>
+    public LuminPackProtobufEncoding ProtobufKeyEncoding { get; set; }
+
+    /// <summary>Groups explicitly numbered nullable members into one Protobuf oneof.</summary>
+    public string? ProtobufOneOf { get; set; }
+
     /// <summary>Gets or sets whether to pack repeated Protobuf scalar fields when writing.</summary>
     public bool ProtobufPacked { get; set; } = true;
 

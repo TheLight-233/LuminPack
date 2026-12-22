@@ -35,6 +35,9 @@ public ref partial struct LuminPackProtobufReader
     /// <summary>Indicates that this field or message has been completely consumed.</summary>
     public readonly bool End => _remaining.IsEmpty;
 
+    /// <summary>Gets the byte count left in this bounded message.</summary>
+    public readonly int RemainingLength => _remaining.Length;
+
     /// <summary>Checks the accumulated count across all occurrences before adding an element.</summary>
     /// <param name="count">The number of elements already decoded.</param>
     public readonly void CheckAppend(int count)
@@ -321,6 +324,37 @@ public ref partial struct LuminPackProtobufReader
     [MethodImpl(MethodImplOptions.NoInlining)]
     private LuminPackProtobufReader ReadLongBlock(bool packed) =>
         new(Take(ReadVarint()), _collectionLimit, _stringLimit, packed ? _depth : _depth - 1);
+
+    /// <summary>Starts the next occurrence of the same embedded message without crossing a field boundary.</summary>
+    /// <param name="parent">The containing message, already positioned after the current occurrence.</param>
+    /// <param name="tag">The singular field key, or zero for a standalone block.</param>
+    /// <returns>Whether a nonempty segment follows in the run.</returns>
+    public bool NextSegment(ref LuminPackProtobufReader parent, uint tag)
+    {
+        if (tag == 0 || !End)
+            return false;
+        while (parent.TryReadTag(tag))
+        {
+            this = parent.ReadBlock();
+            if (!End)
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Checks the raw suffix before the generated reader validates the tags against the current schema.</summary>
+    /// <param name="fields">The prior unknown fields.</param>
+    /// <returns>Whether the remaining bytes are identical.</returns>
+    public readonly bool MatchesUnknown(LuminPackProtobufUnknownFields fields) => _remaining.SequenceEqual(fields.Bytes);
+
+    /// <summary>Validates and retains one whole unknown field starting at its original key.</summary>
+    /// <param name="fields">The private storage of this message.</param>
+    public void ReadUnknown(ref LuminPackProtobufUnknownFields.Builder fields)
+    {
+        ReadOnlySpan<byte> source = _remaining;
+        Skip(ReadTag());
+        fields.Append(source.Slice(0, source.Length - _remaining.Length));
+    }
 
     /// <summary>Skips an unknown field, including a legacy group with matching end tag.</summary>
     /// <param name="tag">The already validated field key.</param>

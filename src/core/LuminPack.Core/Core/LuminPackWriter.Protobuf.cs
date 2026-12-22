@@ -11,6 +11,18 @@ namespace LuminPack.Core;
 
 public ref partial struct LuminPackWriter
 {
+    /// <summary>Appends the complete retained fields without introducing an additional wire header.</summary>
+    /// <param name="fields">The previously validated unknown field bytes.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public void WriteProtobufUnknownFields(LuminPackProtobufUnknownFields fields)
+    {
+        if (fields.Length == 0)
+            return;
+        EnsureAdditionalCapacity(fields.Length);
+        LuminPackMarshal.CopyCollectionPayload(ref Current, ref MemoryMarshal.GetReference(fields.Bytes), (uint)fields.Length);
+        AdvanceProven(fields.Length);
+    }
+
     /// <summary>Writes a Protobuf tag or unsigned base-128 integer without a LuminPack type marker.</summary>
     /// <param name="value">The tag or integer bits, sign-extended for negative int32 values.</param>
     [EditorBrowsable(EditorBrowsableState.Never)]

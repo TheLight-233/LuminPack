@@ -54,8 +54,22 @@ internal static partial class BinaryEmitter
             if (model.Net8)
                 Method(w, new List<string> { "ReadProtobuf(message, ref value, merge, false);" },
                     "ReadProtobuf", false, "", "", parameters + ")", inline);
-            Method(w, ProtobufReadBody(model, w), "ReadProtobuf", false, "", "",
-                parameters + (model.Net8 ? ", bool detach)" : ")"), null);
+            string signature = parameters + (model.Net8 ? ", bool detach)" : ")");
+            if (model.ProtobufUnknown != null)
+            {
+                // A root or a repeated element owns one isolated block. A singular child may also
+                // receive the parent cursor so adjacent blocks can share the same staged storage.
+                Method(w, new List<string>
+                {
+                    ProtoReader + " parent = default;",
+                    "ReadProtobuf(message, ref value, ref parent, 0u, merge" + (model.Net8 ? ", detach" : "") + ");",
+                }, "ReadProtobuf", false, "", "", signature, inline);
+                signature = "(" + ProtoReader + " message, scoped ref " + type + " value, scoped ref " + ProtoReader +
+                    " parent, uint parentTag, bool merge" + (model.Net8 ? ", bool detach = false)" : ")");
+                Method(w, CountProtobufUnknown(model), "CountUnknown", false, "", "",
+                    "(" + ProtoReader + " scan, " + ProtoReader + " parent, uint parentTag)", w.MethodImpl("NoInlining"), "int");
+            }
+            Method(w, ProtobufReadBody(model, w), "ReadProtobuf", false, "", "", signature, null);
         }
         w.Suppressed = false;
     }
@@ -136,6 +150,7 @@ internal static partial class BinaryEmitter
         body.AddRange(model.WriteBefore);
         if (model.Members.Any(m => m.Mirrored))
             body.Add("ref var local = ref " + w.A("LuminPackMarshal") + ".As<" + model.GlobalName + ", " + model.Mirror + ">(ref value!);");
+        CaptureProtoGroups(body, model, w, compare: false);
         for (int i = 0; i < model.Members.Length; i++)
         {
             int end = i;
@@ -176,6 +191,8 @@ internal static partial class BinaryEmitter
             body.Add("}");
             i = end - 1;
         }
+        if (model.ProtobufUnknown != null)
+            body.Add("writer.WriteProtobufUnknownFields(value!." + model.ProtobufUnknown + ");");
         body.AddRange(model.WriteAfter);
         return body;
 
@@ -184,7 +201,8 @@ internal static partial class BinaryEmitter
             RenderMember member = model.Members[i];
             ProtobufField field = model.Protobuf[i];
             string item = "field" + VersionNumber(i);
-            body.Add("var " + item + " = " + (member.Mirrored ? "local." : "value!.") + member.Name + ";");
+            if (field.Group == null)
+                body.Add("var " + item + " = " + (member.Mirrored ? "local." : "value!.") + member.Name + ";");
             if (field.Cardinality is ProtobufCardinality.Array or ProtobufCardinality.List or ProtobufCardinality.Map)
             {
                 WriteProtoCollection(body, w, model, field, item);
@@ -511,6 +529,15 @@ internal static partial class BinaryEmitter
         if (model.Net8 && model.Protobuf.Any(f => f.SeedStruct || f.CanMatch && f.Kind == ProtobufKind.Message &&
             f.Cardinality is ProtobufCardinality.Singular or ProtobufCardinality.Inline))
             body.Add("bool borrowChildren = merge ? detach : " + (model.IsStruct ? "true" : "value is not null") + ";");
+        // Keep one discriminator per group. Only a message that is still active may merge a later segment.
+        var groups = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var field in model.Protobuf)
+            if (field.Group != null && !groups.ContainsKey(field.Group))
+            {
+                string selected = "choice" + VersionNumber(groups.Count);
+                groups.Add(field.Group, selected);
+                body.Add("int " + selected + " = -1;");
+            }
         string[] temps = new string[model.Protobuf.Length];
         for (int i = 0; i < temps.Length; i++)
         {
@@ -573,11 +600,19 @@ internal static partial class BinaryEmitter
                     body.Add(target + " = " + source + " ?? " + target + ";");
                 else
                     body.Add(target + " = " + source + "!;");
+                if (field.Group != null)
+                    body.Add("if (" + target + " is not null) " + groups[field.Group] + " = " + VersionNumber(i) + ";");
             }
             body.Add("}");
         }
-        body.Add("while (!message.End)");
+        if (model.ProtobufUnknown != null)
+            body.Add("var unknown = new global::LuminPack.LuminPackProtobufUnknownFields.Builder(" +
+                (model.IsStruct ? "" : "value is null ? default : ") + "value!." + model.ProtobufUnknown + ", merge);");
+        body.Add(model.ProtobufUnknown == null ? "while (!message.End)" :
+            "while (!message.End || message.NextSegment(ref parent, parentTag))");
         body.Add("{");
+        if (model.ProtobufUnknown != null)
+            body.Add("var beforeTag = message;");
         body.Add("uint tag = message.ReadTag();");
         body.Add("switch (tag)");
         body.Add("{");
@@ -600,6 +635,14 @@ internal static partial class BinaryEmitter
                 ReadProtoPacked(body, w, model, i, target, wire);
             body.Add("case " + ProtoTag(field.Number, field.Cardinality == ProtobufCardinality.Map ? 2 : wire) + ":");
             body.Add("{");
+            string siblings = field.MergeSegments ? "ref message, tag, " : "";
+            if (field.Group != null)
+            {
+                string selected = groups[field.Group];
+                if (field.Kind is ProtobufKind.Message or ProtobufKind.Struct)
+                    body.Add("if (" + selected + " != " + VersionNumber(i) + ") " + target + " = null;");
+                body.Add(selected + " = " + VersionNumber(i) + ";");
+            }
             if (field.Cardinality == ProtobufCardinality.Map)
             {
                 if (model.Net8 && field.CanMatch)
@@ -652,19 +695,19 @@ internal static partial class BinaryEmitter
                 else if (field.SeedStruct)
                     body.Add(target + "Seen = true;");
                 body.Add(ProtoOwner(field.Type) + "ReadProtobuf(message.ReadBlock(), ref " +
-                    (nullable ? "child" : target) + ", !prior, borrowChildren);");
+                    (nullable ? "child" : target) + ", " + siblings + "!prior, borrowChildren);");
                 if (nullable)
                     body.Add(target + " = child;");
             }
             else if (field.Kind == ProtobufKind.Struct && field.Cardinality == ProtobufCardinality.Nullable)
             {
                 body.Add("var child = " + target + ".GetValueOrDefault();");
-                body.Add(ProtoOwner(field.Type) + "ReadProtobuf(message.ReadBlock(), ref child, " + target + ".HasValue" +
+                body.Add(ProtoOwner(field.Type) + "ReadProtobuf(message.ReadBlock(), ref child, " + siblings + target + ".HasValue" +
                     (model.Net8 && field.CanMatch ? ", merge && detach" : "") + ");");
                 body.Add(target + " = child;");
             }
             else if (field.Kind is ProtobufKind.Message or ProtobufKind.Struct)
-                body.Add(ProtoOwner(field.Type) + "ReadProtobuf(message.ReadBlock(), ref " + target + ", true" +
+                body.Add(ProtoOwner(field.Type) + "ReadProtobuf(message.ReadBlock(), ref " + target + ", " + siblings + "true" +
                     (model.Net8 && field.CanMatch ? ", merge && detach" : "") + ");");
             else if (field.Kind is ProtobufKind.String or ProtobufKind.Bytes)
                 body.Add(target + " = message.Read" + field.Kind + "(" + PreviousProtoMember(model, w, i) + ");");
@@ -673,13 +716,26 @@ internal static partial class BinaryEmitter
             body.Add("break;");
             body.Add("}");
         }
-        body.Add("default: message.Skip(tag); break;");
+        if (model.ProtobufUnknown == null)
+            body.Add("default: message.Skip(tag); break;");
+        else
+        {
+            body.Add("default:");
+            body.Add("{");
+            body.Add("if (unknown.NeedsSize) unknown.SetSize(CountUnknown(beforeTag, parent, parentTag));");
+            body.Add("beforeTag.ReadUnknown(ref unknown);");
+            body.Add("message = beforeTag;");
+            body.Add("break;");
+            body.Add("}");
+        }
         body.Add("}");
         body.Add("}");
         for (int i = 0; i < temps.Length; i++)
         {
             ProtobufField field = model.Protobuf[i];
             string target = "field" + VersionNumber(i);
+            if (field.Group != null)
+                body.Add("if (" + groups[field.Group] + " != " + VersionNumber(i) + ") " + target + " = null;");
             if (field.Cardinality == ProtobufCardinality.Array)
             {
                 // Never publish an unfilled tail if the input changed during a child callback.
@@ -696,13 +752,55 @@ internal static partial class BinaryEmitter
                     comparer + " ? " + existing + " : new " + ProtoContainerType(field) + "();");
             }
         }
+        if (model.ProtobufUnknown != null)
+            body.Add("var retainedFields = unknown.Complete();");
         if (ProtoStagedComparison(model))
             CompareStagedProtobuf(body, model, w);
         if (model.Net8 && !model.IsStruct)
             body.Add("if (detach) value = null;");
         AddVersionPublication(model, body, temps, registered: false, prepareReceiver: prepare);
+        if (model.ProtobufUnknown != null)
+            body.Add("value!." + model.ProtobufUnknown + " = retainedFields;");
         foreach (string callback in model.ReadAfter)
             body.Add(CallbackReceiver(callback, model.IsStruct ? "value" : "completedInstance"));
+        return body;
+    }
+
+    /// <summary>Sizes the unknown suffix on a private cursor only when an unknown tag occurs.</summary>
+    /// <param name="model">The enclosing schema, including flattened oneof numbers.</param>
+    /// <returns>The checked size scan for the remaining segments.</returns>
+    private static List<string> CountProtobufUnknown(PayloadRenderModel model)
+    {
+        var body = new List<string>();
+        body.Add("int count = 0;");
+        body.Add("while (!scan.End || scan.NextSegment(ref parent, parentTag))");
+        body.Add("{");
+        body.Add("int start = scan.RemainingLength;");
+        body.Add("uint key = scan.ReadTag();");
+        body.Add("scan.Skip(key);");
+        if (model.Protobuf.Length != 0)
+        {
+            body.Add("switch (key)");
+            body.Add("{");
+            foreach (ProtobufField field in model.Protobuf)
+            {
+                if (field.Cardinality == ProtobufCardinality.Inline)
+                {
+                    foreach (uint number in field.OneOf)
+                        body.Add("case " + ProtoTag(number, 2) + ":");
+                    continue;
+                }
+                uint wire = field.Cardinality == ProtobufCardinality.Map ? 2 : ProtoWire(field.Kind);
+                body.Add("case " + ProtoTag(field.Number, wire) + ":");
+                if (wire != 2 && field.Cardinality is ProtobufCardinality.Array or ProtobufCardinality.List)
+                    body.Add("case " + ProtoTag(field.Number, 2) + ":");
+            }
+            body.Add("\tcontinue;");
+            body.Add("}");
+        }
+        body.Add("count += start - scan.RemainingLength;");
+        body.Add("}");
+        body.Add("return count;");
         return body;
     }
 

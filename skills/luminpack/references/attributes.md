@@ -23,7 +23,7 @@ All attributes and `GeneratorType` are in `LuminPack.Attribute`. String option e
 
 | Attribute | Behavior |
 | --- | --- |
-| `[LuminPackOrder(n)]` | Required field number in Protobuf mode, optional write order otherwise. It never changes CLR layout. See [Protobuf encodings, packing and presence](../../../docs/protobuf.md). |
+| `[LuminPackOrder(n)]` | Required field number in Protobuf mode, optional write order otherwise. It never changes CLR layout. Use `ProtobufKeyEncoding` for integer map keys and `ProtobufOneOf` for explicitly numbered branches. Leave inline Unions and `LuminPackProtobufUnknownFields` unnumbered. See [Protobuf encodings, packing and presence](../../../docs/protobuf.md). |
 | `[LuminPackIgnore]` | Exclude a public member. |
 | `[LuminPackInclude]` | Include a private/protected field or property (works through nested levels via generated layout mirrors). |
 | `[LuminPackOldName("Name")]` | `Version` only: keep old names readable; list several in chronological order. |

@@ -22,7 +22,7 @@ internal static partial class BinaryEmitter
     /// <param name="model">The message being generated.</param>
     /// <returns>Whether a changed element can be decoded and compared in one traversal.</returns>
     private static bool ProtoStagedComparison(PayloadRenderModel model) => model.Net8 && !model.IsStruct &&
-        !model.HasCallbacks && model.Rent == null && model.ConstructorArguments == null && model.Protobuf.All(field =>
+        model.ProtobufUnknown == null && !model.HasCallbacks && model.Rent == null && model.ConstructorArguments == null && model.Protobuf.All(field =>
             field.CanMatch && (field.Cardinality is ProtobufCardinality.Singular or ProtobufCardinality.Nullable) &&
             ProtoWire(field.Kind) != 2);
 
@@ -95,12 +95,14 @@ internal static partial class BinaryEmitter
             body.Add("if (value is null || value.GetType() != typeof(" + model.GlobalName + ")) return false;");
         if (model.Members.Any(m => m.Mirrored))
             body.Add("ref var local = ref " + w.A("LuminPackMarshal") + ".As<" + model.GlobalName + ", " + model.Mirror + ">(ref value!);");
+        CaptureProtoGroups(body, model, w, compare: true);
         for (int i = 0; i < model.Members.Length; i++)
         {
             RenderMember member = model.Members[i];
             ProtobufField field = model.Protobuf[i];
             string value = "field" + VersionNumber(i);
-            body.Add("var " + value + " = " + (member.Mirrored ? "local." : "value!.") + member.Name + ";");
+            if (field.Group == null)
+                body.Add("var " + value + " = " + (member.Mirrored ? "local." : "value!.") + member.Name + ";");
             if (field.Cardinality == ProtobufCardinality.Inline)
             {
                 body.Add("if (!" + ProtoOwner(field.Type) + "MatchesOneOf(ref message, " + value + ")) return false;");
@@ -157,6 +159,13 @@ internal static partial class BinaryEmitter
                     SameProtoScalar(field.Kind, value, "default");
                 body.Add("if (" + present + " ? !(" + compare + ") : !(" + absent + ")) return false;");
             }
+        }
+        if (model.ProtobufUnknown != null)
+        {
+            // A copied unknown-field set might be from another schema or a more permissive depth limit.
+            body.Add("var retained = value!." + model.ProtobufUnknown + ";");
+            body.Add("if (retained.Length != 0) return message.MatchesUnknown(retained) &&");
+            body.Add("\tCountUnknown(message, default, 0u) == retained.Length;");
         }
         body.Add("return message.End;");
         return body;

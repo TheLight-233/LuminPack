@@ -68,7 +68,7 @@ public static class Example
 | `optional` 值类型 | `int?`、`bool?` 等受支持的可空值类型 | `null` 表示缺失 |
 | 消息 | 另一个 Protobuf 类或结构体 | 需要表达缺失时使用类或可空结构体 |
 | `repeated` | 一维数组或 `List<T>` | 可打包的标量默认打包写入。设置 `ProtobufPacked = false` 逐个写出 |
-| `map<K, V>` | `Dictionary<K, V>` | 键使用整数、布尔或字符串类型的默认编码。字段编码设置作用于值 |
+| `map<K, V>` | `Dictionary<K, V>` | 整数键用 `ProtobufKeyEncoding` 指定编码。布尔和字符串键使用默认编码。`ProtobufEncoding` 作用于值 |
 
 读取时可混用多段打包和非打包数据。重复字段按顺序追加，重复的字典键和单值标量取最后一个值，同一嵌套消息的多次出现会合并。即使复用根对象，缺失字段也会恢复为协议默认值。缺失的隐式字符串、字节串和重复字段会读成空值。除空的 oneof 包装消息外，集合元素不能为 `null`。二进制字符串始终按 UTF-8 字节长度编码。[编码规范](https://protobuf.dev/programming-guides/encoding/) · [字段存在性](https://protobuf.dev/programming-guides/field_presence/)
 
@@ -116,12 +116,47 @@ public sealed class Packet
 
 自动编号按全限定类型名的序数顺序从 1 开始，跳过已显式占用的编号。新增或重命名类可能导致编号变化。**对已上线协议，建议固定编号**，例如在 Union 根类型上标注 `[LuminPackUnion(7, typeof(Start))]`。该特性接受 16 位无符号编号。Protobuf 模式下禁用 0 和 19000 至 19999。写入时，最多 32 个分支按精确运行时类型匹配，超过 32 个分支走虚分派，参与类型需要声明为 `partial`。读取时按 Protobuf 字段 tag 做 `switch`。二进制中没有原生 Union 哈希。
 
-这种映射支持具体消息类。标量或枚举分支仍需单独处理，直接给标量套一层消息会改变线类型或负载。
+## 标量和混合类型的 oneof
+
+为每个分支保留原字段号，给同组成员设置相同的 `ProtobufOneOf` 名称。分支可用标量、枚举、字符串、字节串、具体消息类或可空消息结构体。此写法也支持超过 Union 16 位范围的字段号。组名只在生成时使用，不占线格式空间。
+
+```proto
+message Envelope {
+  oneof body { int32 id = 1; string text = 2; Move move = 3; }
+  map<sint32, fixed64> counts = 4;
+}
+```
+
+```csharp
+[LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+public sealed class Envelope
+{
+    [LuminPackOrder(1, ProtobufOneOf = "body")] public int? Id;
+    [LuminPackOrder(2, ProtobufOneOf = "body")] public string? Text;
+    [LuminPackOrder(3, ProtobufOneOf = "body")] public Move? Move;
+
+    [LuminPackOrder(4, ProtobufKeyEncoding = LuminPackProtobufEncoding.ZigZag,
+                       ProtobufEncoding = LuminPackProtobufEncoding.Fixed)]
+    public Dictionary<int, ulong> Counts = new();
+
+    public LuminPackProtobufUnknownFields Unknown { get; set; }
+}
+```
+
+未选中的分支用 `null` 表示。字典为空时，`new Envelope { Id = 0 }` 写出 `08 00`，`new Envelope { Text = "" }` 写出 `12 00`。每组最多设置一个分支，否则写入会抛出 `ArgumentException`。读取时最后一个已识别的分支生效。同一消息分支连续出现时会合并，切换到别的分支再切回来时从空消息开始。分支不能直接使用字典、重复字段或 `ProtobufOptional`。
+
+## 保留未知字段
+
+默认情况下读取器跳过未知字段。需要[转发新版字段](https://protobuf.dev/programming-guides/proto3/#unknown-fields)时，在需要保留它们的每个 class 或 struct 中声明一个可访问、可读写的 `LuminPackProtobufUnknownFields` 字段或自动属性，无需标注 `LuminPackOrder`。该成员不占用字段号，也不参与生成的 JSON 读写。独立 Union 若需转发没有已知分支的消息，请显式声明包装类，放入不带编号的 Union 成员和未知字段存储成员。
+
+- 没有未知字段时，保留机制不分配内存。需要保留时，读取器持有独立于输入的副本。`Unknown.Length` 表示字节数，`Unknown.Bytes` 提供只读视图。赋值 `default` 即可丢弃。
+- 替换读取会清除这次缺失的字段。合并消息时按收到的顺序追加未知记录。写入时在已知字段后附上这些记录，保留原始标签、长度和负载。整体字段顺序可能变化。如果依赖原始顺序，尤其是旧版中转服务要编辑可能含新版分支的 oneof 时，应保留原始输入。
+- 只在相同消息契约间复用这份存储。未定义的枚举值保留在枚举成员中。已知字段号遇到不匹配的线类型时按未知记录处理。格式错误仍会被拒绝。
 
 ## 消息边界与兼容性
 
 - 每次只传入一条完整消息。根读取会消费全部剩余输入，推进式和 `ref` 读取也遵循这条规则。空输入表示默认消息。具体消息的根对象不能写入 `null`。保留原有传输层的分帧逻辑，包括 gRPC 消息头。
 - 使用非泛型消息类型。继承仅支持上述 oneof 模式。每个嵌套消息都要选择同一模式。多条消息需要放在包装消息的带编号字段中。此模式不能同时使用引用跟踪、压缩特性或 `LuminPackBounded`。
-- 未知字段会跳过并丢弃。必须保留新字段的中转服务应保留原始字节。当前不自动处理 proto2 必填校验、扩展或 `.proto` 导入。上线前请用老系统的真实数据验证双向互读。
+- 包装类型和 `Any` 等标准消息按原字段定义为普通消息，类型 URL 由应用解析。当前不自动处理 proto2 必填校验、扩展或 `.proto` 导入。上线前请用老系统的真实数据验证双向互读。
 - 根类型的[输入限制](security.cn.md)约束输入字节数、集合元素数、字符串长度和消息深度。根消息计为第一层。同一字段的多段打包数据共享元素数上限。
 - `SerializeJson` 和 `DeserializeJson` 仍使用 LuminPack 的 JSON 规则。LuminPack 跨语言二进制契约导出会跳过 Protobuf 消息。切换已有 LuminPack 模型的模式会改变它的二进制表示，若仍要读取原格式存档，请另保留原模型声明。

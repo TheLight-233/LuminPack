@@ -241,6 +241,61 @@ internal static partial class SerializerIssueRegression
                 [LuminPackOrder(3)] public ICommand Wrapped;
             }
 
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class Choice
+            {
+                [LuminPackOrder(1, ProtobufOneOf = "body")] public int? Count;
+                [LuminPackOrder(2, ProtobufOneOf = "body")] public Mode? State;
+                [LuminPackOrder(3, ProtobufOneOf = "body")] public string Text { get; set; }
+                [LuminPackOrder(4, ProtobufOneOf = "body")] public byte[] Data;
+                [LuminPackOrder(5, ProtobufOneOf = "body")] public Child Nested;
+                [LuminPackOrder(6, ProtobufOneOf = "body")] public Detail? Value;
+                [LuminPackOrder(7, ProtobufOneOf = "flag")] public bool? Enabled;
+                [LuminPackOrder(8, ProtobufOneOf = "flag")] public float? Weight;
+                [LuminPackOrder(536870911, ProtobufOneOf = "flag")] public double? Max;
+                public LuminPackProtobufUnknownFields Extra { get; set; }
+            }
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public struct Relay
+            {
+                [LuminPackOrder(1)] public Choice Message;
+                public LuminPackProtobufUnknownFields Extra;
+            }
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class Archive
+            {
+                public ICommand Active;
+                [LuminPackOrder(3)] public int[] Numbers;
+                [LuminPackOrder(4)] public Dictionary<int, int> Map;
+                public LuminPackProtobufUnknownFields Extra;
+            }
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public struct Opaque
+            {
+                public LuminPackProtobufUnknownFields Extra;
+            }
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public struct UnknownSegments
+            {
+                [LuminPackOrder(1)] public Opaque? Payload;
+                [LuminPackOrder(2)] public int End;
+            }
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class KeyEncodings
+            {
+                [LuminPackOrder(1, ProtobufKeyEncoding = LuminPackProtobufEncoding.ZigZag, ProtobufEncoding = LuminPackProtobufEncoding.Fixed)]
+                public Dictionary<int, long> Signed;
+                [LuminPackOrder(2, ProtobufKeyEncoding = LuminPackProtobufEncoding.Fixed, ProtobufEncoding = LuminPackProtobufEncoding.ZigZag)]
+                public Dictionary<uint, long> Fixed;
+                [LuminPackOrder(3, ProtobufKeyEncoding = LuminPackProtobufEncoding.Fixed, ProtobufEncoding = LuminPackProtobufEncoding.Fixed)]
+                public Dictionary<long, uint> Wide;
+            }
+
             [LuminPackable] public sealed class DefaultRecord { [LuminPackOrder(0)] public int Id; }
 
             public static class Entry
@@ -248,6 +303,7 @@ internal static partial class SerializerIssueRegression
                 public static void Check()
                 {
                     CheckOneOf();
+                    CheckProto3();
                     CheckVarints();
                     CheckScalarRuns();
                     CheckPacked();
@@ -1185,6 +1241,164 @@ internal static partial class SerializerIssueRegression
                 [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
                 private static byte[] AllocateResult(int length) => new byte[length];
 
+                private static void CheckProto3()
+                {
+                    foreach (string vector in new[]
+                    {
+                        "08003800", "10004500000000", "1A004500000080", "2200", "2A00", "3200", "10FFFFFFFFFFFFFFFFFF01",
+                        "F9FFFFFF0F0000000000000000", "10B960", "0800F9FFFFFF0F0000000000000080",
+                    })
+                    {
+                        byte[] bytes = Convert.FromHexString(vector);
+                        Same(LuminPackSerializer.Serialize(LuminPackSerializer.Deserialize<Choice>(bytes)), bytes);
+                    }
+                    var input = LuminPackSerializer.Deserialize<Choice>(new byte[] { 8, 0, 24, 9, 26, 0, 56, 0 });
+                    if (input.Count != null || input.Text != "" || input.Enabled != false || input.Extra.Length != 2)
+                        throw new Exception("default oneof case or wrong wire type");
+                    Same(input.Extra.Bytes, [24, 9]);
+                    var conflict = new Choice { Count = 0, State = Mode.Active };
+                    try
+                    {
+                        LuminPackSerializer.Serialize(conflict);
+                        throw new Exception("conflicting oneof fields accepted");
+                    }
+                    catch (ArgumentException) { }
+                    byte[] merged = [42, 2, 8, 3, 42, 3, 18, 1, 65];
+                    var choice = LuminPackSerializer.Deserialize<Choice>(merged);
+                    if (choice.Nested is not { Count: 3, Name: "A" }) throw new Exception("mixed oneof merge");
+                    byte[] switched = [42, 2, 8, 3, 8, 0, 42, 3, 18, 1, 65];
+                    LuminPackSerializer.Deserialize(switched, ref choice);
+                    if (choice.Nested is not { Count: 0, Name: "A" } || choice.Count != null)
+                        throw new Exception("mixed oneof switch");
+                    byte[] segments = [10, 4, 42, 2, 8, 3, 10, 5, 42, 3, 18, 1, 65];
+                    if (LuminPackSerializer.Deserialize<Relay>(segments).Message.Nested is not { Count: 3, Name: "A" })
+                        throw new Exception("oneof merge across message segments");
+                    var reset = LuminPackSerializer.Deserialize<Choice>(new byte[] { 50, 3, 10, 1, 65, 34, 0, 50, 0 });
+                    if (reset.Value?.Key != "" || reset.Data != null) throw new Exception("nullable struct oneof reset");
+
+                    var maps = new KeyEncodings
+                    {
+                        Signed = new() { [-2] = -3 },
+                        Fixed = new() { [0x12345678] = -1 },
+                        Wide = new() { [-1] = 42 },
+                    };
+                    byte[] keys = Convert.FromHexString("0A0B080311FDFFFFFFFFFFFFFF12070D7856341210011A0E09FFFFFFFFFFFFFFFF152A000000");
+                    Same(LuminPackSerializer.Serialize(maps), keys);
+                    var parsed = LuminPackSerializer.Deserialize<KeyEncodings>(keys);
+                    var previous = parsed.Signed;
+                    LuminPackSerializer.Deserialize(keys, ref parsed);
+                    if (parsed.Signed != previous || parsed.Signed[-2] != -3 || parsed.Fixed[0x12345678] != -1 || parsed.Wide[-1] != 42)
+                        throw new Exception("map key and value encodings");
+                    CheckUnknownFields();
+                }
+
+                private static void CheckUnknownFields()
+                {
+                    // Nonminimal key and varint, fixed64, bytes, a group containing another group and fixed32.
+                    byte[] unknown = Convert.FromHexString("A086008100A1060102030405060708A206026162A3060B10010CA406A50601020304");
+                    byte[] bytes = [.. unknown.AsSpan(0, 5), 8, 42, .. unknown.AsSpan(5)];
+                    var choice = LuminPackSerializer.Deserialize<Choice>(bytes);
+                    Array.Clear(bytes);
+                    Same(choice.Extra.Bytes, unknown);
+                    choice.Count = 43;
+                    byte[] expected = [8, 43, .. unknown];
+                    Same(LuminPackSerializer.Serialize(choice), expected);
+                    string json = LuminPackSerializer.SerializeJson(choice);
+                    if (json.Contains("Extra") || LuminPackSerializer.DeserializeJson<Choice>(json).Extra.Length != 0)
+                        throw new Exception("unknown wire storage leaked into JSON");
+                    var saved = choice.Extra;
+                    LuminPackSerializer.Deserialize(new byte[] { 8, 1, 80, 2 }, ref choice);
+                    Same(saved.Bytes, unknown);
+                    Same(choice.Extra.Bytes, [80, 2]);
+                    foreach (string bad in new[] { "A00680", "A10600", "A2060401", "A306AC06", "A406", "A50600", "A606" })
+                    {
+                        try
+                        {
+                            LuminPackSerializer.Deserialize(Convert.FromHexString("08025801" + bad), ref choice);
+                            throw new Exception("malformed unknown field accepted");
+                        }
+                        catch (InvalidDataException) { }
+                        if (choice.Count != 1) throw new Exception("partial publication");
+                        Same(choice.Extra.Bytes, [80, 2]);
+                    }
+                    LuminPackSerializer.Deserialize(Array.Empty<byte>(), ref choice);
+                    if (choice.Count != null || choice.Extra.Length != 0) throw new Exception("stale unknown fields");
+                    byte[] parts = [10, 4, 8, 2, 80, 1, 88, 3, 10, 2, 80, 2, 88, 4];
+                    var relay = LuminPackSerializer.Deserialize<Relay>(parts);
+                    Same(relay.Extra.Bytes, [88, 3, 88, 4]);
+                    Same(relay.Message.Extra.Bytes, [80, 1, 80, 2]);
+                    Same(LuminPackSerializer.Serialize(relay), [10, 6, 8, 2, 80, 1, 80, 2, 88, 3, 88, 4]);
+                    using var output = new LuminBufferWriter(true);
+                    foreach (byte[] vector in new[] { new byte[] { 8, 0 }, expected })
+                    {
+                        LuminPackSerializer.Deserialize(vector, ref choice);
+                        if (Allocated(() =>
+                        {
+                            output.ResetWrittenCount();
+                            LuminPackSerializer.Serialize(choice, output);
+                            LuminPackSerializer.Deserialize(vector, ref choice);
+                        }) != 0) throw new Exception("oneof or unknown field storage allocated on unchanged input");
+                        Same(output.GetSpan(), vector);
+                    }
+                    choice.Extra = default;
+                    Same(LuminPackSerializer.Serialize(choice), [8, 43]);
+                    Same(LuminPackSerializer.Serialize(LuminPackSerializer.Deserialize<Child>(unknown)), []);
+
+                    byte[] interleaved = [80, 1, 18, 0, 88, 2, 24, 7, 96, 3, 26, 1, 8, 104, 4, 34, 4, 8, 1, 16, 2, 112, 5];
+                    var archive = LuminPackSerializer.Deserialize<Archive>(interleaved);
+                    if (archive.Active is not Move || archive.Numbers is not [7, 8] || archive.Map[1] != 2)
+                        throw new Exception("unknown field sizing changed known fields");
+                    Same(archive.Extra.Bytes, [80, 1, 88, 2, 96, 3, 104, 4, 112, 5]);
+                    Opaque opaque = default;
+                    if (Allocated(() =>
+                    {
+                        opaque.Extra = default;
+                        LuminPackSerializer.Deserialize(unknown, ref opaque);
+                    }) != Allocated(() => GC.KeepAlive(AllocateResult(unknown.Length))))
+                        throw new Exception("unknown fields allocated more than their final storage");
+                    Same(LuminPackSerializer.Serialize(opaque), unknown);
+                    var snapshot = opaque;
+                    byte[] changed = [.. unknown, 80, 2];
+                    LuminPackSerializer.Deserialize(changed, ref opaque);
+                    Same(opaque.Extra.Bytes, changed);
+                    Same(snapshot.Extra.Bytes, unknown);
+                    LuminPackSerializer.Deserialize(unknown, ref opaque);
+                    Same(opaque.Extra.Bytes, unknown);
+
+                    // Empty occurrences participate in a merge. The next field belongs to the parent.
+                    var sequence = new List<byte> { 10, 0 };
+                    var fields = new List<byte>();
+                    for (byte i = 0; i < 64; i++)
+                    {
+                        sequence.AddRange(new byte[] { 10, 2, 80, i, 10, 0 });
+                        fields.AddRange(new byte[] { 80, i });
+                    }
+                    sequence.AddRange(new byte[] { 16, 42 });
+                    byte[] split = sequence.ToArray();
+                    UnknownSegments segments = default;
+                    if (Allocated(() =>
+                    {
+                        segments = default;
+                        LuminPackSerializer.Deserialize(split, ref segments);
+                    }) != Allocated(() => GC.KeepAlive(AllocateResult(fields.Count))))
+                        throw new Exception("adjacent message segments allocated intermediate unknown storage");
+                    if (segments.End != 42 || !segments.Payload.HasValue) throw new Exception("child consumed a parent field");
+                    Same(segments.Payload.Value.Extra.Bytes, fields.ToArray());
+                    try
+                    {
+                        LuminPackSerializer.Deserialize(new byte[] { 10, 2, 80, 128, 10, 1, 1 }, ref segments);
+                        throw new Exception("varint crossed a child message boundary");
+                    }
+                    catch (InvalidDataException) { }
+                    Same(segments.Payload.Value.Extra.Bytes, fields.ToArray());
+                    byte[] single = [10, 4, 8, 2, 80, 3];
+                    LuminPackSerializer.Deserialize(single, ref relay);
+                    if (Allocated(() => LuminPackSerializer.Deserialize(single, ref relay)) != 0)
+                        throw new Exception("an unchanged child with unknown fields was replaced");
+                    LuminPackSerializer.Deserialize(new byte[] { 10, 2, 8, 2 }, ref relay);
+                    if (relay.Message.Extra.Length != 0) throw new Exception("child retained missing unknown fields");
+                }
+
                 private static void CheckOneOf()
                 {
                     // ICommand discovers Halt then Move in ordinal name order. ActionBase pins Halt at 16.
@@ -1401,6 +1615,67 @@ internal static partial class SerializerIssueRegression
         })
             if (!Driver().RunGenerators(Create(invalidChoice)).GetRunResult().Diagnostics.Any(d => d.Id == "LuminPack126"))
                 throw new InvalidOperationException("An invalid Protobuf oneof compiled: " + invalidChoice);
+
+        const string schema = """
+            using LuminPack;
+            using LuminPack.Attribute;
+            using System.Collections.Generic;
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class Item
+            {
+                [LuminPackOrder(1, ProtobufOneOf = "body")] public int? A;
+                [LuminPackOrder(2, ProtobufOneOf = "body")] public string B;
+                [LuminPackOrder(3, ProtobufKeyEncoding = LuminPackProtobufEncoding.Fixed)] public Dictionary<int, long> Map;
+                public LuminPackProtobufUnknownFields Extra;
+            }
+            public static class Use
+            {
+                public static Item Decode(byte[] input) => LuminPackSerializer.Deserialize<Item>(input);
+            }
+            """;
+        var baseline = Driver().RunGenerators(Create(schema));
+        string container = schema + """
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Protobuf)]
+            public sealed class Container { [LuminPackOrder(1)] public Item Child; }
+            public static class UseContainer
+            {
+                public static Container Decode(byte[] input) => LuminPackSerializer.Deserialize<Container>(input);
+            }
+            """;
+        var segments = Driver().RunGenerators(Create(container));
+        var withoutStorage = Create(container.Replace("public LuminPackProtobufUnknownFields Extra;", ""));
+        var singleBlock = segments.RunGenerators(withoutStorage);
+        if (Occurrences(segments, "ref message, tag,") == 0 || Occurrences(singleBlock, "ref message, tag,") != 0 ||
+            !Files(singleBlock).SequenceEqual(Files(Driver().RunGenerators(withoutStorage))))
+            throw new InvalidOperationException("A parent reader retained an obsolete child segment call.");
+        foreach (var edit in new[]
+        {
+            schema.Replace("Order(2, ProtobufOneOf = \"body\")", "Order(2, ProtobufOneOf = \"other\")"),
+            schema.Replace("Encoding.Fixed", "Encoding.ZigZag"),
+            schema.Replace("Extra;", "Other;"),
+            schema.Replace("public LuminPackProtobufUnknownFields Extra;", ""),
+        })
+        {
+            var input = Create(edit);
+            var current = baseline.RunGenerators(input);
+            if (Files(baseline).SequenceEqual(Files(current)) || !Files(current).SequenceEqual(Files(Driver().RunGenerators(input))))
+                throw new InvalidOperationException("A Protobuf schema edit produced stale code: " + edit);
+        }
+        foreach (var invalidSchema in new[]
+        {
+            schema.Replace("int? A", "int A"),
+            schema.Replace("int? A", "List<int> A"),
+            schema.Replace("\"body\"", "\" \""),
+            schema.Replace("Order(2,", "Order(2, ProtobufOptional = true,"),
+            schema.Replace("Order(1,", "Order(1, ProtobufKeyEncoding = LuminPackProtobufEncoding.Fixed,"),
+            schema.Replace("Encoding.Fixed", "Encoding.ZigZag").Replace("Dictionary<int,", "Dictionary<uint,"),
+            schema.Replace("Extra;", "Extra, More;"),
+            schema.Replace("public LuminPackProtobufUnknownFields", "[LuminPackOrder(4)] public LuminPackProtobufUnknownFields"),
+            schema.Replace("Extra;", "Extra { get; init; }"),
+        })
+            if (!baseline.RunGenerators(Create(invalidSchema)).GetRunResult().Diagnostics.Any(d => d.Id == "LuminPack126"))
+                throw new InvalidOperationException("An invalid Protobuf schema compiled: " + invalidSchema);
 
         const string invalid = """
             public int Missing;

@@ -442,13 +442,13 @@ internal static partial class TypeModelFactory
             {
                 var diagnostics = new DeclarationDiagnosticBag();
                 var fields = ProtobufSchema(symbol, Levels(symbol).SelectMany(OrderedStorageMembers)
-                    .Where(member => TryStorage(member, out _)), ref diagnostics);
+                    .Where(member => TryStorage(member, out _)), ref diagnostics, out string? unknown);
                 if (diagnostics.ToArray().Length != 0)
                 {
                     issues.Add("invalid Protobuf message");
                     return null;
                 }
-                policy = new WirePolicy(policy.Input, policy.Strings, null, false, policy.Declared, policy.Limits, fields);
+                policy = new WirePolicy(policy.Input, policy.Strings, null, false, policy.Declared, policy.Limits, fields, unknown);
             }
             // An explicit hostile-input declaration rejects input-selected shapes in both directions; the implicit default keeps
             // them working with checked reads.
@@ -604,7 +604,7 @@ internal static partial class TypeModelFactory
             foreach (var level in levels)
             foreach (var member in OrderedStorageMembers(level))
             {
-                if (!TryStorage(member, out MemberStorage storage))
+                if (!TryStorage(member, out MemberStorage storage) || ownerPolicy.Protobuf != null && ProtobufUnknownStorage(member))
                     continue;
                 // Internal storage of a referenced assembly is reached through the layout mirror, as private storage is.
                 if (storage == MemberStorage.Field && !_compilation.IsSymbolAccessibleWithin(member, _compilation.Assembly))

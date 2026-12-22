@@ -116,6 +116,9 @@ internal sealed class WirePolicy : IEquatable<WirePolicy>
     /// <summary>The number-ordered schema for a Protobuf root, including an empty message.</summary>
     internal readonly ProtobufField[]? Protobuf;
 
+    /// <summary>Optional unnumbered storage for retained Protobuf records.</summary>
+    internal readonly string? ProtobufUnknown;
+
     /// <summary>Captures a wire policy.</summary>
     /// <param name="input">The input to process.</param>
     /// <param name="strings">The strings supplied to <c>WirePolicy</c>.</param>
@@ -124,10 +127,12 @@ internal sealed class WirePolicy : IEquatable<WirePolicy>
     /// <param name="declared">Whether to enable declared for this operation.</param>
     /// <param name="limits">The limits supplied to <c>WirePolicy</c>.</param>
     /// <param name="protobuf">The explicit Protobuf schema, if any.</param>
+    /// <param name="protobufUnknown">The optional unknown field member.</param>
     internal WirePolicy(InputPolicy input, StringProfile strings, int? bound, bool trackReferences, bool declared = false,
-        InputLimits? limits = null, ProtobufField[]? protobuf = null)
+        InputLimits? limits = null, ProtobufField[]? protobuf = null, string? protobufUnknown = null)
     {
         Protobuf = protobuf;
+        ProtobufUnknown = protobufUnknown;
         Limits = limits ?? InputLimits.Unbounded;
         Declared = declared;
         TrackReferences = trackReferences;
@@ -147,7 +152,7 @@ internal sealed class WirePolicy : IEquatable<WirePolicy>
     /// <inheritdoc/>
     public bool Equals(WirePolicy? other) => ReferenceEquals(this, other) || other != null && Input == other.Input &&
         Strings.Equals(other.Strings) && Bound == other.Bound && TrackReferences == other.TrackReferences && Declared == other.Declared &&
-        Limits.Equals(other.Limits) && (ReferenceEquals(Protobuf, other.Protobuf) || Protobuf != null && other.Protobuf != null &&
+        Limits.Equals(other.Limits) && ProtobufUnknown == other.ProtobufUnknown && (ReferenceEquals(Protobuf, other.Protobuf) || Protobuf != null && other.Protobuf != null &&
             Protobuf.SequenceEqual(other.Protobuf));
 
     /// <inheritdoc/>
