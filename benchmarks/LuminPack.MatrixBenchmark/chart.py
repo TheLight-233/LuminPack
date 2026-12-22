@@ -226,8 +226,11 @@ def main():
     source, target = Path(sys.argv[1]), Path(sys.argv[2])
     groups, environment = pair_ratios(source)
     cpu = cpu_name(source) or "unknown CPU"
+    gc = "Server GC" if environment["ServerGC"] else "Workstation GC"
+    if environment.get("SatoriGC"):
+        gc = "Satori GC"
     caption = (f"{cpu} · {environment['ProcessorCount']} logical CPUs · {environment['OS']} · {environment['Runtime']} "
-               f"{environment['Architecture']} · {'Server GC' if environment['ServerGC'] else 'Workstation GC'} · "
+               f"{environment['Architecture']} · {gc} · "
                f"3 processes × {environment['Rounds']} rounds")
     target.mkdir(parents=True, exist_ok=True)
     for theme in THEMES:

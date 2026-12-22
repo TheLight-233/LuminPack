@@ -16,14 +16,14 @@ PROTOBUF = [("LuminPack Protobuf", "LuminPackProtobuf"), ("protobuf-net", "Proto
 
 
 def binary_panels(libraries):
-    """Build both panels in the same order with native LuminPack first."""
+    """Build both panels in the same order with the matching LuminPack writer or reader first."""
     return [(op, [(label, method + op) for label, method in libraries]) for op in ("Serialize", "Deserialize")]
 
 
 SUITES = {
-    "SimpleBenchmark": ("Simple class", binary_panels(BINARY + PROTOBUF)),
-    "SerializeBenchmark": ("Game save (nested collections)", binary_panels(BINARY + PROTOBUF)),
-    "PolymorphismBenchmark": ("Polymorphism (interfaces and abstract classes)", binary_panels(BINARY + PROTOBUF)),
+    "SimpleBenchmark": ("Simple class", binary_panels(BINARY)),
+    "SerializeBenchmark": ("Game save (nested collections)", binary_panels(BINARY)),
+    "PolymorphismBenchmark": ("Polymorphism (interfaces and abstract classes)", binary_panels(BINARY)),
     "JsonBenchmark": ("JSON (game save)", [
         ("Serialize", [("LuminPack", "LuminPackSerializeToJson"), ("System.Text.Json", "SystemTextJsonSerialize"),
                        ("Newtonsoft.Json", "NewtonsoftJsonSerialize"), ("RE:Dox", "ReDoXJsonSerialize")]),
@@ -62,7 +62,7 @@ def format_bytes(value):
     return f"{int(value)} B"
 
 
-def render(title, panels, results, theme, *, colors=COLORS,
+def render(title, panels, results, theme, *, colors=COLORS, protobuf_panels=(),
            subtitle="mean time per operation · lower is better",
            footer="Ratios are relative to LuminPack in the same panel. BenchmarkDotNet, same machine and run."):
     """Draws one suite as side-by-side Serialize and Deserialize panels."""
@@ -71,24 +71,38 @@ def render(title, panels, results, theme, *, colors=COLORS,
     # Cards for one runtime share a palette. Reserve space for its longest name on every card.
     label_width = max(128, 8 + 7 * max(map(len, colors)))
     bar_space, bar_height, gap = 216, 26, 12
-    panel_width = label_width + bar_space + 96
+    # The Protobuf comparison has its own scale so a large ratio cannot flatten the other bars.
+    if protobuf_panels:
+        label_width = max(label_width, 150)
+        bar_space = 182
+        footer = "Each panel has its own scale. Multipliers compare each time with the first row of that panel."
+    panel_width = label_width + bar_space + (124 if protobuf_panels else 96)
     top, width = 78, 40 + panel_width * len(panels) + 30 * (len(panels) - 1)
-    height = top + rows * (bar_height + gap) + 46
+    second_top = top + rows * (bar_height + gap) + 46
+    height = second_top
+    if protobuf_panels:
+        height += max(len(entries) for _, entries in protobuf_panels) * (bar_height + gap) + 46
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" '
            'font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif">',
            f'<rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="10" fill="{t["bg"]}" stroke="{t["border"]}"/>',
            f'<text x="20" y="34" font-size="18" font-weight="600" fill="{t["text"]}">{escape(title)}</text>',
            f'<text x="{width - 20}" y="34" font-size="12" text-anchor="end" fill="{t["muted"]}">{escape(subtitle)}</text>']
-    for index, (name, entries) in enumerate(panels):
-        x0 = 20 + index * (panel_width + 30)
+    if protobuf_panels:
+        out.append(f'<path d="M20 {second_top - 39}H{width - 20}" stroke="{t["border"]}"/>')
+    for index, (name, entries) in enumerate([*panels, *protobuf_panels]):
+        is_protobuf = index >= len(panels)
+        panel_top = second_top if is_protobuf else top
+        if protobuf_panels:
+            name += " · Protobuf" if is_protobuf else " · Native formats"
+        x0 = 20 + (index % len(panels)) * (panel_width + 30)
         values = [results[method]["mean"] for _, method in entries]
         baseline = values[0]
         peak = max(results[method].get("high", results[method]["mean"]) for _, method in entries)
-        out.append(f'<text x="{x0}" y="{top - 12}" font-size="14" font-weight="600" fill="{t["text"]}">{name}</text>')
+        out.append(f'<text x="{x0}" y="{panel_top - 12}" font-size="14" font-weight="600" fill="{t["text"]}">{name}</text>')
         for row, ((library, method), value) in enumerate(zip(entries, values)):
-            y = top + row * (bar_height + gap)
+            y = panel_top + row * (bar_height + gap)
             length = max(3.0, bar_space * value / peak)
-            weight = "700" if library == "LuminPack" else "400"
+            weight = "700" if row == 0 else "400"
             out.append(f'<text x="{x0}" y="{y + bar_height * 0.68:.1f}" font-size="13" font-weight="{weight}" fill="{t["text"]}">{escape(library)}</text>')
             out.append(f'<rect x="{x0 + label_width}" y="{y}" width="{bar_space}" height="{bar_height}" rx="5" fill="{t["grid"]}"/>')
             out.append(f'<rect x="{x0 + label_width}" y="{y}" width="{length:.1f}" height="{bar_height}" rx="5" fill="{colors[library]}"/>')
@@ -98,7 +112,7 @@ def render(title, panels, results, theme, *, colors=COLORS,
                 line_y = y + bar_height - 7
                 out.append(f'<path d="M{start:.1f} {line_y - 3}v6 m0 -3H{end:.1f} m0 -3v6" '
                            f'fill="none" stroke="{t["text"]}" stroke-opacity="0.8" stroke-width="1.2"/>')
-            ratio = results[method].get("ratio", None if library == "LuminPack" else value / baseline)
+            ratio = results[method].get("ratio", None if row == 0 else value / baseline)
             label = format_time(value) + ("" if ratio is None else f"  ({ratio:.2f}x)")
             out.append(f'<text x="{x0 + label_width + bar_space + 8}" y="{y + bar_height * 0.68:.1f}" font-size="12" font-weight="{weight}" fill="{t["text"]}">{escape(label)}</text>')
     out.append(f'<text x="20" y="{height - 16}" font-size="11" fill="{t["muted"]}">{escape(footer)}</text>')
@@ -188,20 +202,27 @@ def main():
     summary = {"environment": environment, "job": args.job, "suites": {}}
     for suite, (title, panels) in SUITES.items():
         # Historical reports predate the pair. Never silently drop a partially measured comparison.
-        if suite != "JsonBenchmark" and not any(
+        protobuf_panels = []
+        if suite != "JsonBenchmark" and any(
                 key.startswith(suite + "." + prefix) for _, prefix in PROTOBUF for key in results):
-            panels = binary_panels(BINARY)
-        scoped = {method: results[suite + "." + method] for _, entries in panels for _, method in entries if suite + "." + method in results}
-        if len(scoped) != sum(len(entries) for _, entries in panels):
+            protobuf_panels = binary_panels(PROTOBUF)
+        methods = [method for _, entries in panels + protobuf_panels for _, method in entries]
+        scoped = {method: results[suite + "." + method] for method in methods if suite + "." + method in results}
+        if len(scoped) != len(methods):
             print("skipping incomplete suite", suite)
             continue
         for theme in THEMES:
             with open(os.path.join(target, f"{suite}-{theme}.svg"), "w", encoding="utf-8") as stream:
-                stream.write(render(title, panels, scoped, theme))
-        summary["suites"][suite] = {name: [{"library": library, "mean": format_time(scoped[method]["mean"]),
-                                            "ratio": round(scoped[method]["mean"] / scoped[entries[0][1]]["mean"], 2),
-                                            "allocated": format_bytes(scoped[method]["allocated"])}
-                                           for library, method in entries] for name, entries in panels}
+                stream.write(render(title, panels, scoped, theme, protobuf_panels=protobuf_panels))
+        operations = summary["suites"][suite] = {}
+        for name, entries in panels + protobuf_panels:
+            baseline, first_method = entries[0]
+            for library, method in entries:
+                row = scoped[method]
+                operations.setdefault(name, []).append({
+                    "library": library, "mean": format_time(row["mean"]), "baseline": baseline,
+                    "ratio": round(row["mean"] / scoped[first_method]["mean"], 2),
+                    "allocated": format_bytes(row["allocated"])})
     with open(os.path.join(target, "summary.json"), "w", encoding="utf-8") as stream:
         json.dump(summary, stream, indent=2, ensure_ascii=False)
     print("wrote charts for", ", ".join(summary["suites"]))
