@@ -60,7 +60,7 @@ public ref partial struct LuminPackProtobufReader
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public uint ReadTag()
     {
-        ulong tag = ReadVarint();
+        ulong tag = ReadVarint(tag: true);
         if (tag < 8 || tag > uint.MaxValue || (tag & 7) > 5)
             LuminPackExceptionHelper.ThrowInvalidDataException("Invalid Protobuf tag.");
         return (uint)tag;
@@ -93,7 +93,13 @@ public ref partial struct LuminPackProtobufReader
     /// <summary>Reads up to ten base-128 bytes, rejecting truncation and overflow.</summary>
     /// <returns>The unsigned bits of the integer.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ulong ReadVarint()
+    public ulong ReadVarint() => ReadVarint(tag: false);
+
+    /// <summary>Shares the short integer paths between keys and values.</summary>
+    /// <param name="tag">Whether a fifth continuation byte must be rejected.</param>
+    /// <returns>The decoded unsigned bits.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private ulong ReadVarint(bool tag)
     {
         ReadOnlySpan<byte> source = _remaining;
         ref byte first = ref MemoryMarshal.GetReference(source);
@@ -109,12 +115,13 @@ public ref partial struct LuminPackProtobufReader
             _remaining = LuminPackMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref first, 2), source.Length - 2);
             return result;
         }
-        return ReadMultibyte();
+        return ReadMultibyte(tag);
     }
 
     /// <summary>Validates continuation bytes, including the single data bit allowed in the tenth byte.</summary>
+    /// <param name="tag">Whether the input is a field key limited to five bytes.</param>
     /// <returns>The decoded integer.</returns>
-    private ulong ReadMultibyte()
+    private ulong ReadMultibyte(bool tag)
     {
         ReadOnlySpan<byte> source = _remaining;
         ref byte first = ref MemoryMarshal.GetReference(source);
@@ -136,6 +143,9 @@ public ref partial struct LuminPackProtobufReader
                     _remaining = source.Slice(5);
                     return word;
                 }
+                // Even an overlong encoding of a small field key must end within five bytes.
+                if (tag)
+                    LuminPackExceptionHelper.ThrowInvalidDataException("Invalid Protobuf tag.");
                 // The sign extension of a negative int32 is always four FF bytes and a final 01.
                 if (source.Length >= 10 && LuminPackReader.Read<uint>(ref Unsafe.Add(ref first, 5)) == uint.MaxValue &&
                     Unsafe.Add(ref first, 9) == 1)

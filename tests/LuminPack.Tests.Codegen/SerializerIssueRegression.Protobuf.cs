@@ -330,7 +330,10 @@ internal static partial class SerializerIssueRegression
                         throw new Exception("nested length backpatch");
                     var nested = LuminPackSerializer.Deserialize<Limited>(Convert.FromHexString("120408010802"));
                     if (nested.Next.Items.Count != 2) throw new Exception("valid depth");
+                    if (LuminPackSerializer.Deserialize<Message>(Convert.FromHexString("8880808000818080808000")).Id != 1)
+                        throw new Exception("a five-byte tag or a longer scalar varint was rejected");
                     foreach (string hex in new[] { "00", "07", "0C", "0B14", "80", "0880", "08FFFFFFFFFFFFFFFFFF02",
+                        "88808080800001", "888080808080808000D209", "0B8C8080808000",
                         "0A0180", "0A03010203", "08010A020203", "1A03616263", "2203010203", "220400", "12021200",
                         "12FFFFFFFFFFFFFFFFFF01", "1A01FF", new string('0', 66) })
                     {
