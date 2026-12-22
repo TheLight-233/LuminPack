@@ -12,6 +12,10 @@
   <ItemGroup>
     <ProjectReference Include="../../src/core/LuminPack.Core/LuminPack.Core.csproj" />
     <ProjectReference Include="../../src/generators/LuminPack.Generator.Next/LuminPack.Generator.Next.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <AssemblyMetadata Include="LuminPack.SatoriRuntime" Value="$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)../../eng/SatoriCompiler/bin/$(Configuration)/net11.0/satori'))" />
+    <AssemblyMetadata Include="LuminPack.ProjectPath" Value="$(MSBuildProjectFullPath)" />
+    <Compile Include="../SatoriRuntime.cs" Link="SatoriRuntime.cs" />
+    <Compile Include="../BenchmarkSampling.cs" Link="BenchmarkSampling.cs" />
     <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
     <PackageReference Include="Nino" Version="4.0.0-rc.10" />
   </ItemGroup>

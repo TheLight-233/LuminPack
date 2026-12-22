@@ -84,13 +84,16 @@ Judge performance by LuminPack's time divided by the reference library's, from t
 
 The [BenchmarkDotNet suites](benchmarks/LuminPack.Benchmark) compare binary serialization with Nino, MemoryPack and MessagePack, and JSON with System.Text.Json, Newtonsoft.Json and RE:Dox.
 
+With the Next generator, the simple object, game save and polymorphism suites also compare `GeneratorType.Protobuf` with protobuf-net. A build tool derives shared C# models from the fixtures with both sets of attributes and matching field numbers for polymorphic cases. Setup converts the data and checks that both writers emit identical bytes. Timed writers reuse buffers and both readers consume the same input.
+
 ```text
 dotnet run --project benchmarks/LuminPack.Benchmark -c Release -- --filter *SimpleBenchmark*
 dotnet run --project benchmarks/LuminPack.Benchmark -c Release -- --jit-mode both --filter *PolymorphismBenchmark*
+dotnet run --project benchmarks/LuminPack.Benchmark -c Release -- --filter '*Protobuf*'
 dotnet run --project benchmarks/LuminPack.Benchmark -c Release -- --verify-fixtures
 ```
 
-`LUMINPACK_BENCHMARK_SATORI` selects the measured runtime: `1` or `only` measures only the Satori GC runtime prepared by `eng/SatoriCompiler`, `both` adds `TieredPGO-Satori` and `FullOpts-Satori` jobs next to the stock jobs, and `off` keeps the stock runtime. The host keeps using the installed SDK; each measured process launches its apphost against the private .NET 11 framework, and the run fails if Satori GC is not active. `--verify-runtime` prints the current process runtime, server-GC state and Satori-GC state.
+The main suite defaults to `TieredPGO-Satori` locally. CI also runs `FullOpts-Satori` by default. Main, DOM and Nino launch each measured apphost against the private .NET 11 runtime prepared by `eng/SatoriCompiler` and fail if Satori GC is inactive. Build with the .NET 11 SDK and the default `LuminPackUseSatori=true`. Use `--verify-runtime` to inspect the current process runtime, server GC and Satori GC. Set `LUMINPACK_BENCHMARK_PROFILE=ci` locally to reproduce the CI target of 250 ms per iteration. Leave it unset or use `full` for each suite’s original sampling settings.
 
 The [Protobuf workload comparison](benchmarks/LuminPack.ProtobufBenchmark) runs the 12 seeded Nino `WorkloadTest` fixtures through native LuminPack, `GeneratorType.Protobuf` and protoc-generated Google.Protobuf. The build derives a benchmark-only schema and ordinary C# messages in the intermediate directory. The schema uses concrete variants for polymorphic slots, IDs for shared cards and alliances, binary dates, GUID bytes and integer cents. The two Protobuf readers consume the same input. Schema conversion happens outside timing.
 

@@ -84,13 +84,16 @@ pwsh -File .github/scripts/fuzz.ps1
 
 [BenchmarkDotNet 套件](../benchmarks/LuminPack.Benchmark)在二进制上对比 Nino、MemoryPack 和 MessagePack，在 JSON 上对比 System.Text.Json、Newtonsoft.Json 和 RE:Dox。
 
+使用 Next 生成器时，简单对象、游戏存档和多态三组测试还会对比 `GeneratorType.Protobuf` 和 protobuf-net。构建工具从夹具生成带有两套标记的 C# 模型，将多态分支映射到相同的字段号。准备阶段转换数据并验证两者输出逐字节相同。计时阶段两者都复用输出缓冲区，并读取同一份输入。
+
 ```text
 dotnet run --project benchmarks/LuminPack.Benchmark -c Release -- --filter *SimpleBenchmark*
 dotnet run --project benchmarks/LuminPack.Benchmark -c Release -- --jit-mode both --filter *PolymorphismBenchmark*
+dotnet run --project benchmarks/LuminPack.Benchmark -c Release -- --filter '*Protobuf*'
 dotnet run --project benchmarks/LuminPack.Benchmark -c Release -- --verify-fixtures
 ```
 
-`LUMINPACK_BENCHMARK_SATORI` 选择被测运行时：`1` 或 `only` 只测 `eng/SatoriCompiler` 准备的 Satori GC 运行时，`both` 在 stock 任务旁增加 `TieredPGO-Satori` 和 `FullOpts-Satori`，`off` 保持 stock。宿主仍使用已安装的 SDK；被测进程通过 apphost 加载私有的 .NET 11 框架，若 Satori GC 未生效则本次运行失败。`--verify-runtime` 输出当前进程的运行时、服务器 GC 和 Satori GC 状态。
+主套件本地默认运行 `TieredPGO-Satori`，CI 默认同时运行 `FullOpts-Satori`。主套件、DOM 和 Nino 都通过 apphost 加载 `eng/SatoriCompiler` 准备的私有 .NET 11 运行时，若 Satori GC 未生效，计时就会失败。用 .NET 11 SDK 生成项目，保留默认的 `LuminPackUseSatori=true`。`--verify-runtime` 输出当前进程的运行时、服务器 GC 和 Satori GC 状态。本地设置 `LUMINPACK_BENCHMARK_PROFILE=ci` 可复现 CI 的 250 毫秒单次测量目标。省略此变量或设为 `full` 会沿用各套件原有的采样设置。
 
 [Protobuf 工作负载对比](../benchmarks/LuminPack.ProtobufBenchmark)使用 Nino `WorkloadTest` 的 12 组固定种子数据，比较 LuminPack 原生格式、`GeneratorType.Protobuf` 和 protoc 生成的 Google.Protobuf。构建时在中间目录生成基准专用的协议和普通 C# 模型。多态字段按具体类型区分，共享卡牌和联盟通过 ID 引用，日期存二进制值，GUID 存字节，金额用整数分。两套 Protobuf 读取同一份输入，模型转换在计时前完成。
 

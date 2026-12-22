@@ -20,12 +20,12 @@ internal static class Program
             return FixtureVerification.Run(benchmarks);
 
         bool smoke = args.Contains("--smoke", StringComparer.Ordinal);
-        Job job = smoke ? Job.Dry : Job.Default.WithId("TieredPGO")
+        Job job = smoke ? Job.Dry : BenchmarkSampling.Apply(Job.Default.WithId("TieredPGO-Satori")
             .WithLaunchCount(3)
             .WithEnvironmentVariable("DOTNET_TieredCompilation", "1")
-            .WithEnvironmentVariable("DOTNET_TieredPGO", "1");
+            .WithEnvironmentVariable("DOTNET_TieredPGO", "1"));
         var config = ManualConfig.Create(DefaultConfig.Instance)
-            .AddJob(job.WithGcServer(true))
+            .AddJob(SatoriRuntime.Apply(job.WithGcServer(true)))
             .AddExporter(JsonExporter.Full, CsvMeasurementsExporter.Default);
         var summaries = BenchmarkSwitcher.FromTypes(benchmarks)
             .Run(args.Where(argument => argument != "--smoke").ToArray(), config).ToArray();

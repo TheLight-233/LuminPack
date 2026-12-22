@@ -214,7 +214,7 @@ internal static class Program
         bool satori = GC.GetConfigurationVariables().TryGetValue("SatoriGC", out object? enabled) && enabled is true;
         Console.WriteLine($"Runtime: {RuntimeInformation.FrameworkDescription}; {RuntimeInformation.ProcessArchitecture}; " +
             $"server GC: {GCSettings.IsServerGC}; Satori GC: {satori}");
-        if (LuminPackBenchmark.SatoriRuntime.RequestedMode() == LuminPackBenchmark.SatoriRuntime.RequestMode.Only && !satori)
+        if (Environment.GetEnvironmentVariable("LUMINPACK_BENCHMARK_SATORI") is "1" or "only" && !satori)
         {
             Console.Error.WriteLine("LUMINPACK_BENCHMARK_SATORI requested Satori GC, but the process runs on the stock runtime.");
             return 1;

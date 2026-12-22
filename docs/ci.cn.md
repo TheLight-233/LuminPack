@@ -62,20 +62,20 @@ python3 benchmarks/LuminPack.Benchmark.Portable/publish.py .tmp/portable-benchma
 | --- | --- | --- |
 | `run_benchmarks` | 关闭 | 在三台主机上运行 BenchmarkDotNet 主套件，并为 Nino 对照和矩阵计时。 |
 | `benchmark_jit` | `both` | 选择 BenchmarkDotNet 主套件的任务。`TieredPGO` 启用分层编译和动态 PGO，`FullOpts` 关闭两者。 |
-| `benchmark_satori` | `only` | 针对 BenchmarkDotNet 主套件，`only` 只测 `eng/SatoriCompiler` 准备的 Satori GC 运行时，`both` 加测 stock 运行时，`off` 只测 stock 运行时。 |
+| `benchmark_profile` | `ci` | `ci` 将 BenchmarkDotNet 每次测量的目标时长设为 250 毫秒，`full` 沿用各套件原有的采样设置。 |
 
 ### BenchmarkDotNet
 
-- 当 `benchmark_jit` 和 `benchmark_satori` 都设为 `both` 时，每个任务运行全部四种组合，限时 330 分钟。其他配置每个任务限时 180 分钟。
+- 主套件和 DOM 默认都运行 `TieredPGO-Satori` 和 `FullOpts-Satori`。计时进程使用 `eng/SatoriCompiler` 准备的私有 .NET 11 运行时，并校验 Satori GC 已启用。`ci` 和 `full` 的单任务时限分别为 150 和 240 分钟。
 - 主任务在 Linux x64、macOS Intel x64 和 Linux ARM64 主机上运行 `SimpleBenchmark`、`SerializeBenchmark`、`JsonBenchmark` 和 `PolymorphismBenchmark`。计时前校验进程与系统架构，以及 Intel 主机的 CPUID 厂商。每台主机分别上传 `benchmark-artifacts-*` 结果和环境信息；各库的比值只在同一主机内比较。
 - 每种主机单独运行 `JsonDomBenchmark`，沿用相同的 JIT、GC 和采样配置。常规构建在 Linux、Windows 和 macOS 上用 `System.Text.Json` 校验六份输入和九组操作。手动计时结果保存在 `benchmark-artifacts-<host>-dom`，报告分开显示包含解析的首次查找和复用文档的重复查找。
-- 每个任务使用三个进程、8–30 次自适应预热和 15 次以一秒为目标的正式测量，保留离群值。固定随机种子和时间戳让各进程的输入字节一致；计时前用 `--verify-fixtures` 检查新实例和重复初始化。
+- 每项测试启动三个进程，每个进程自适应预热 8–30 次、正式测量 15 次，保留离群值。主套件和 DOM 的单次目标时长在 `ci` 下为 250 毫秒，在 `full` 下为一秒。计时前用 `--verify-fixtures` 检查新实例、重复初始化和跨进程输入的一致性。三组二进制模型分别校验 LuminPack Protobuf 和 protobuf-net 输出逐字节相同，并验证两个读取器的往返结果。报告单独列出两者的读写耗时比。
 - 完整的 JSON 和测量 CSV 产物保留每个进程的数据。`process-stability.md` 和任务摘要列出进程均值、变异系数、最大值/最小值、分配量，以及同一操作、同一 JIT 任务内的 LuminPack/对照库比值。进程间差异超过 10% 会产生警告；在宣称更快之前先检查分布和原生代码。各库独立启动的进程不按进程编号配对。
 - BenchmarkDotNet 的多态反汇编在 Windows 和 Linux 上运行；当前版本不支持 macOS 上的 CoreCLR 反汇编。Linux 主机上另有不计时的 JIT 探针，采集 LuminPack 和 Nino 多态读写的优化后汇编以及生成根方法的信息。校验、执行或必需探针失败都会让任务失败。
 
 ### Nino Workloads 和 AppData
 
-`LuminPack.NinoBenchmark` 已加入解决方案。它移植了 [Nino 基准套件](https://github.com/JasonXuDeveloper/Nino/tree/185220ad24f07a9aeff53c21c4f30a0556c17e23/runtimes/csharp/benchmarks/Nino.Benchmark)的 12 个 Workloads 场景和 8 个 AppData 场景，用于对比 LuminPack 和 Nino。每项操作都以 Nino 为基准，报告分配量和耗时比值。常规 CI 在 Linux、Windows 和 macOS 上校验夹具。手动计时任务在 Linux x64 上使用 stock .NET 10、TieredPGO 和 Server GC，每项操作启动三个进程。`nino-benchmark` 产物包含逐次测量的 CSV 和完整 JSON 报告。
+`LuminPack.NinoBenchmark` 已加入解决方案。它移植了 [Nino 基准套件](https://github.com/JasonXuDeveloper/Nino/tree/185220ad24f07a9aeff53c21c4f30a0556c17e23/runtimes/csharp/benchmarks/Nino.Benchmark)的 12 个 Workloads 场景和 8 个 AppData 场景，用于对比 LuminPack 和 Nino。每项操作都以 Nino 为基准，报告分配量和耗时比值。常规 CI 在 Linux、Windows 和 macOS 上校验夹具。手动计时任务在 Linux x64 上使用 私有 .NET 11 运行时、TieredPGO 和 Satori GC，每项操作启动三个进程。`nino-benchmark` 产物包含逐次测量的 CSV 和完整 JSON 报告。
 
 两个库把相同的数据写入各自预分配且重复使用的缓冲区。每次调用都写出独立文档。LuminPack 有状态的场景会同时重置游标以及版本描述表或引用状态。反序列化读取各自的格式，仅在相同的两个场景复用读取目标。结果反映各库默认格式，包括 Nino 自适应的 Latin-1/UTF-16 字符串和 LuminPack 的 UTF-16 字符串。`payload-sizes.csv` 列出每项操作的两份负载大小，可与耗时和分配量一起解读。夹具验证检查重复写出的字节是否符合预期，以及两个缓冲区是否保有初始容量。
 
@@ -86,7 +86,7 @@ dotnet run --project benchmarks/LuminPack.NinoBenchmark -c Release -- --filter '
 
 ### 序列化矩阵
 
-`benchmark-matrix.yml` 在相关推送和拉取请求上做往返校验。手动触发该工作流，或在 `ci.yml` 中开启 `run_benchmarks`，会在同一台 runner 上使用 FullOpts 和 Server GC 为所有格式和场景计时。每个场景跑三个进程，每个进程九轮。FullOpts 关闭分层编译和动态 PGO。
+`benchmark-matrix.yml` 在相关推送和拉取请求上做往返校验。手动触发该工作流，或在 `ci.yml` 中开启 `run_benchmarks`，会在同一台 runner 上使用 FullOpts 和 Satori GC 为所有格式和场景计时。每个场景跑三个进程，每个进程九轮。FullOpts 关闭分层编译和动态 PGO。
 
 最终校准采样次数前，矩阵会对同一个操作的各库打乱顺序、交错预热。每个库的每项操作至少调用 256 次，并累计达到 FullOpts 的 15 毫秒或 TieredPGO 的 300 毫秒实际运行时间。TieredPGO 还要求连续 50 毫秒未观测到进程范围的 JIT 活动，达到最低调用次数和运行时间后，预热可在总时长满两秒时结束。如果同一进程的前三轮和最后三轮中位数相差至少 20%，报告会标记该项，并保留所有样本。
 

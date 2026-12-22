@@ -100,6 +100,7 @@ public class WorkloadTest
     [GlobalSetup]
     public void Setup()
     {
+        SatoriRuntime.EnsureSatoriIfRequested();
         _ninoBuffer = new NinoArrayBufferWriter(BenchmarkBuffers.Capacity);
         _luminPackBuffer = BenchmarkBuffers.Create();
     }

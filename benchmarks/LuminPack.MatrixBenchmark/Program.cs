@@ -39,6 +39,9 @@ internal static class Program
             return 2;
         }
 
+        bool satori = GC.GetConfigurationVariables().TryGetValue("SatoriGC", out object? active) && active is true;
+        if (Environment.GetEnvironmentVariable("LUMINPACK_BENCHMARK_SATORI") == "1" && !satori)
+            throw new InvalidOperationException("The matrix did not start with Satori GC.");
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         int concreteCalls = EntryAudit.Check();
         bool json = args[0] == "json";
@@ -70,6 +73,7 @@ internal static class Program
             Architecture = RuntimeInformation.ProcessArchitecture.ToString(),
             OS = RuntimeInformation.OSDescription,
             ServerGC = GCSettings.IsServerGC,
+            SatoriGC = satori,
             ProcessorCount = Environment.ProcessorCount,
             Rounds = rounds,
             TieredCompilation = Environment.GetEnvironmentVariable("DOTNET_TieredCompilation") ?? "0",

@@ -50,7 +50,7 @@ jobs:
       - name: Build the matrix
         run: >
           dotnet build benchmarks/LuminPack.MatrixBenchmark -c Release
-          -p:LuminPackUseSatori=false
+          -p:LuminPackUseSatori=${{ (github.event_name == 'workflow_dispatch' || inputs.timing) && 'true' || 'false' }}
           -p:GeneratePackageOnBuild=false
       - name: Validate fixtures and sample the matrix
         shell: bash
@@ -62,9 +62,12 @@ jobs:
           dotnet --info > .tmp/matrix-artifacts/dotnet-info.txt
           lscpu > .tmp/matrix-artifacts/cpu.txt
           dll=benchmarks/LuminPack.MatrixBenchmark/bin/Release/net10.0/LuminPack.MatrixBenchmark.dll
+          runtime=dotnet
           rounds=0
           processes=1
           if [[ "$TIMING" == true ]]; then
+            runtime="$GITHUB_WORKSPACE/eng/SatoriCompiler/bin/Release/net11.0/satori/dotnet"
+            export DOTNET_ROLL_FORWARD=Major LUMINPACK_BENCHMARK_SATORI=1
             rounds=9
             processes=3
           fi
@@ -72,7 +75,7 @@ jobs:
             for scene in main small regular large changing; do
               for ((process=1; process<=processes; process++)); do
                 echo "Sampling $format/$scene, process $process of $processes ($rounds rounds)"
-                dotnet "$dll" "$format" "$scene" "$rounds" ".tmp/matrix-artifacts/$format-$scene-$process.jsonl"
+                "$runtime" "$dll" "$format" "$scene" "$rounds" ".tmp/matrix-artifacts/$format-$scene-$process.jsonl"
               done
             done
           done

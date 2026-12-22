@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       run_benchmarks:
-        description: Time the BenchmarkDotNet suites including JSON DOM, Nino workloads and serialization matrix
+        description: Time the main, DOM, Nino and matrix suites with Satori GC
         type: boolean
         default: false
       run_portable_benchmarks:
@@ -19,11 +19,11 @@ on:
         type: choice
         options: [both, tiered, fullopts]
         default: both
-      benchmark_satori:
-        description: Measured GC for the benchmark job; only uses Satori, both adds stock jobs
+      benchmark_profile:
+        description: Use 250 ms BenchmarkDotNet iterations or the original full sampling settings
         type: choice
-        options: [only, both, off]
-        default: only
+        options: [ci, full]
+        default: ci
 
 concurrency:
   # Preserve long benchmark runs when a different revision is dispatched on the same branch.
@@ -106,7 +106,7 @@ jobs:
       - name: Build complete solution (Release)
         run: dotnet build LuminPack.sln -c Release
 
-      - name: Verify benchmark fixtures and JSON DOM results
+      - name: Verify benchmark fixtures, Protobuf interoperability and JSON DOM results
         run: dotnet run --project benchmarks/LuminPack.Benchmark -c Release -f net10.0 --no-build -- --verify-fixtures
 
       - name: Verify Nino benchmark fixtures
@@ -210,7 +210,9 @@ jobs:
           dotnet run --project benchmarks/LuminPack.NinoBenchmark -c Release --no-build -- --verify | tee .tmp/nino-benchmark/payload-sizes.csv
         shell: bash
 
-      - name: Measure Nino and LuminPack
+      - name: Measure Nino and LuminPack on Satori
+        env:
+          LUMINPACK_BENCHMARK_PROFILE: ${{ inputs.benchmark_profile || 'ci' }}
         run: dotnet run --project benchmarks/LuminPack.NinoBenchmark -c Release --no-build -- --filter '*' --artifacts "$GITHUB_WORKSPACE/.tmp/nino-benchmark" --buildTimeout 600
 
       - name: Upload Nino benchmark results
@@ -224,8 +226,8 @@ jobs:
     name: Benchmark (${{ matrix.host }}, ${{ matrix.suite }})
     if: github.event_name == 'workflow_dispatch' && inputs.run_benchmarks
     runs-on: ${{ matrix.runner }}
-    # Four JIT/runtime combinations share one host for comparable measurements.
-    timeout-minutes: ${{ inputs.benchmark_jit == 'both' && inputs.benchmark_satori == 'both' && 330 || 180 }}
+    # Keep both JIT modes on the same runner. Only the Satori runtime is measured.
+    timeout-minutes: ${{ inputs.benchmark_profile == 'full' && 240 || 150 }}
     strategy:
       fail-fast: false
       matrix:
@@ -247,8 +249,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # BenchmarkDotNet uses the .NET 10 runtime. Cache restore and builds use
-      # the SDK selected by global.json.
+      # The .NET 10 host builds harnesses with the pinned SDK. Measured processes use private .NET 11 Satori.
       - name: Install .NET SDKs and restore NuGet cache
         uses: actions/setup-dotnet@v4
         with:
@@ -269,6 +270,10 @@ jobs:
           mkdir -p .tmp/benchmark-artifacts
           dotnet run --project benchmarks/LuminPack.Benchmark/LuminPack.Benchmark.csproj -c Release -f net10.0 --no-build -- --verify-host '${{ matrix.arch }}' '${{ matrix.vendor }}' | tee .tmp/benchmark-artifacts/host.txt
           dotnet --info > .tmp/benchmark-artifacts/dotnet-info.txt
+          DOTNET_ROLL_FORWARD=Major LUMINPACK_BENCHMARK_SATORI=1 \
+            eng/SatoriCompiler/bin/Release/net11.0/satori/dotnet \
+            benchmarks/LuminPack.Benchmark/bin/Release/net10.0/LuminPack.Benchmark.dll --verify-runtime \
+            | tee .tmp/benchmark-artifacts/runtime.txt
 
       - name: Verify identical fixture bytes across processes and repeated setup
         shell: bash
@@ -284,7 +289,7 @@ jobs:
         shell: bash
         env:
           LUMINPACK_BENCHMARK_JIT: ${{ inputs.benchmark_jit }}
-          LUMINPACK_BENCHMARK_SATORI: ${{ inputs.benchmark_satori || 'only' }}
+          LUMINPACK_BENCHMARK_PROFILE: ${{ inputs.benchmark_profile || 'ci' }}
           SUITE: ${{ matrix.suite }}
         run: |
           set -euo pipefail
@@ -300,7 +305,9 @@ jobs:
       - name: Report process dispersion and reference ratios
         if: ${{ !cancelled() }}
         shell: bash
-        run: python3 .github/scripts/analyze_benchmarks.py .tmp/benchmark-artifacts --summary "$GITHUB_STEP_SUMMARY"
+        run: |
+          python3 .github/scripts/analyze_benchmarks.py .tmp/benchmark-artifacts \
+            --suite "${{ matrix.suite }}" --jit "${{ inputs.benchmark_jit }}" --summary "$GITHUB_STEP_SUMMARY"
 
       # Capture separately from timing so JIT logging cannot affect the benchmark results.
       - name: Capture polymorphism JIT assembly
@@ -309,6 +316,8 @@ jobs:
         run: |
           set -euo pipefail
           export DOTNET_gcServer=1 DOTNET_TieredCompilation=1 DOTNET_TieredPGO=1
+          export DOTNET_ROLL_FORWARD=Major LUMINPACK_BENCHMARK_SATORI=1
+          runtime="$GITHUB_WORKSPACE/eng/SatoriCompiler/bin/Release/net11.0/satori/dotnet"
           artifacts="$GITHUB_WORKSPACE/.tmp/benchmark-artifacts"
           benchmark="$GITHUB_WORKSPACE/benchmarks/LuminPack.Benchmark/bin/Release/net10.0/LuminPack.Benchmark.dll"
           # A generated method can be fully optimized on its first compilation, without a Tier1 promotion.
@@ -317,7 +326,8 @@ jobs:
             case "$operation" in
               lumin-write)
                 export DOTNET_JitDisasm='*LuminPackSerialize* *RootWrite* *LuminPackUnionSerialize* *Write*'
-                required='LuminPackSerializer[+](IFooFormatter:Write(Case[0-9]*)?|ListOfIFooFormatter:(RootWrite|Write))'
+                # Next qualifies the native formatter when the Protobuf model also declares IFoo.
+                required='LuminPackSerializer[+]((LuminPackBenchmark)?IFooFormatter:Write(Case[0-9]*)?|ListOf(LuminPackBenchmark)?IFooFormatter:(RootWrite|Write))'
                 ;;
               lumin-read)
                 export DOTNET_JitDisasm='*LuminPackDeserialize* *RootRead* *Read* *TryPeekUnionHeader*'
@@ -334,7 +344,7 @@ jobs:
             esac
             assembly="$artifacts/jit-$operation.asm"
             metadata="$artifacts/jit-$operation.log"
-            if ! dotnet "$benchmark" --polymorphism-native-probe "$operation" >"$assembly" 2>"$metadata"; then
+            if ! "$runtime" "$benchmark" --polymorphism-native-probe "$operation" >"$assembly" 2>"$metadata"; then
               cat "$metadata"
               exit 1
             fi

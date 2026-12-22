@@ -79,14 +79,14 @@ def main(directory):
     if processes.keys() != expected:
         raise ValueError("Expected every format and scenario")
 
-    configs = {(env.get("TieredCompilation"), env.get("TieredPGO"), env.get("CallCountingDelayMilliseconds"),
+    configs = {(env.get("SatoriGC", False), env.get("TieredCompilation"), env.get("TieredPGO"), env.get("CallCountingDelayMilliseconds"),
                 env.get("WarmupMinCalls"), env.get("WarmupMinMilliseconds")) for runs in processes.values()
                for _, env, _, _, _ in runs}
     if len(configs) != 1:
-        raise ValueError("The matrix contains mixed JIT or warmup configurations")
-    tiered, pgo, delay, warmup_calls, warmup_ms = next(iter(configs))
+        raise ValueError("The matrix contains mixed GC, JIT or warmup configurations")
+    satori, tiered, pgo, delay, warmup_calls, warmup_ms = next(iter(configs))
     report = ["# Serialization benchmark matrix", "",
-              f"Tiered compilation: {tiered}; dynamic PGO: {pgo}; call-counting delay (ms): {delay}.",
+              f"Satori GC: {satori}; tiered compilation: {tiered}; dynamic PGO: {pgo}; call-counting delay (ms): {delay}.",
               f"Minimum warmup per library and operation: {warmup_ms} ms and {warmup_calls} calls.", "",
               "Ratios are LuminPack time divided by reference time. Lower is faster.",
               "Counts include only operations with valid results from both libraries in every process.", "",

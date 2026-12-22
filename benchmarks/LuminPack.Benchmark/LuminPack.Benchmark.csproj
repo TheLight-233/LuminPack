@@ -24,7 +24,7 @@
   <ItemGroup>
     <AssemblyMetadata Include="LuminPack.Generator" Value="$(LuminPackGenerator)" />
     <AssemblyMetadata Include="LuminPack.LegacyAnalyzer" Value="$(LuminPackLegacyAnalyzer)" />
-    <!-- Optional measured-runtime opt-in; eng/SatoriCompiler prepares the private host and Satori overlay. -->
+    <!-- eng/SatoriCompiler prepares the private measured runtime. -->
     <AssemblyMetadata Include="LuminPack.SatoriRuntime" Value="$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)..\..\eng\SatoriCompiler\bin\$(Configuration)\net11.0\satori'))" />
     <!-- BenchmarkDotNet resolves this exact project when experiment copies reuse the benchmark project name. -->
     <AssemblyMetadata Include="LuminPack.ProjectPath" Value="$(MSBuildProjectFullPath)" />
@@ -47,6 +47,8 @@
     <Exec Command="dotnet &quot;@(ContractTool)&quot; &quot;$(IntermediateOutputPath)ProtobufModels.g.cs&quot;" />
   </Target>
   <ItemGroup>
+    <Compile Include="../SatoriRuntime.cs" Link="SatoriRuntime.cs" />
+    <Compile Include="../BenchmarkSampling.cs" Link="BenchmarkSampling.cs" />
     <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
     <PackageReference Include="CAPCOM.REDox" Version="1.0.14" />
     <PackageReference Include="MemoryPack" Version="1.22.0" />
