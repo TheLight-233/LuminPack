@@ -85,9 +85,8 @@ internal static partial class NextPipeline
         declarations.AddRange(derived);
         declarations.AddRange(ExternalPayloads(compilation, token));
         var declared = declarations.ToImmutable();
-        var snapshots = SerializerCallAnalysis.AnalyzeSnapshots(compilation, names.ToImmutable(), token);
+        var (calls, snapshots) = SerializerCallAnalysis.Analyze(compilation, invocations.ToImmutable(), names.ToImmutable(), token);
         PublishSnapshot(context, SnapshotSource(snapshots));
-        var calls = SerializerCallAnalysis.Analyze(compilation, invocations.ToImmutable(), token).AddRange(snapshots);
         PublishElement(context, UsesElement(calls));
         if (ExportContract(context.AnalyzerConfigOptions))
             PublishContract(context, compilation, declared, calls);

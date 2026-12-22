@@ -58,20 +58,18 @@ internal static partial class NextPipeline
             .WithTrackingName("LuminPack.Next.DerivedPayloadModels")
             .Collect().WithComparer(FactArrayComparer<ModeledPayload>.Instance);
         var facts = context.CompilationProvider.Select(static (compilation, _) => new ProjectFacts(compilation));
-        var snapshots = context.SyntaxProvider.CreateSyntaxProvider(
+        var snapshotNames = context.SyntaxProvider.CreateSyntaxProvider(
                 static (node, _) => node is SimpleNameSyntax { Identifier.ValueText: "BinaryHash" } && ConsumerTree(node.SyntaxTree),
                 static (syntax, _) => (SimpleNameSyntax)syntax.Node)
-            .Collect().Combine(context.CompilationProvider)
-            .Select(static (input, token) => SerializerCallAnalysis.AnalyzeSnapshots(input.Right, input.Left, token))
-            .WithComparer(FactArrayComparer<CallFact>.Instance);
-        context.RegisterSourceOutput(snapshots.Select(static (items, _) => SnapshotSource(items)),
-            static (production, source) => PublishSnapshot(production, source));
-        var calls = context.SyntaxProvider.CreateSyntaxProvider(
+            .Collect();
+        var bindings = context.SyntaxProvider.CreateSyntaxProvider(
             static (node, _) => SerializerCallAnalysis.IsCandidate(node) && ConsumerTree(node.SyntaxTree),
             static (syntax, _) => (InvocationExpressionSyntax)syntax.Node)
-            .Collect().Combine(context.CompilationProvider)
-            .Select(static (input, token) => SerializerCallAnalysis.Analyze(input.Right, input.Left, token))
-            .Combine(snapshots).Select(static (pair, _) => pair.Right.IsEmpty ? pair.Left : pair.Left.AddRange(pair.Right))
+            .Collect().Combine(snapshotNames).Combine(context.CompilationProvider)
+            .Select(static (input, token) => SerializerCallAnalysis.Analyze(input.Right, input.Left.Left, input.Left.Right, token));
+        context.RegisterSourceOutput(bindings.Select(static (items, _) => SnapshotSource(items.Snapshots)),
+            static (production, source) => PublishSnapshot(production, source));
+        var calls = bindings.Select(static (items, _) => items.Calls)
             .WithComparer(FactArrayComparer<CallFact>.Instance)
             .WithTrackingName("LuminPack.Next.CollectedCalls");
         context.RegisterSourceOutput(calls.Select(static (items, _) => UsesElement(items)),

@@ -40,11 +40,11 @@ internal static class SerializerCallAnalysis
             "SerializeAsync" or "DeserializeAsync";
 
     /// <summary>Binds snapshot references without adding a permanent method to every consumer's facade.</summary>
-    /// <param name="compilation">The consumer compilation with the fixed serializer declarations.</param>
+    /// <param name="compilation">The same binding view used for serializer calls, including any DOM extensions.</param>
     /// <param name="names">Potential calls, method groups or name references.</param>
     /// <param name="token">Cancels semantic analysis.</param>
     /// <returns>One fact per bound use. A use without a proven shape needs only the throwing facade.</returns>
-    internal static ImmutableArray<CallFact> AnalyzeSnapshots(Compilation compilation,
+    private static ImmutableArray<CallFact> AnalyzeSnapshots(Compilation compilation,
         ImmutableArray<SimpleNameSyntax> names, CancellationToken token)
     {
         if (names.IsEmpty)
@@ -101,9 +101,11 @@ internal static class SerializerCallAnalysis
     /// <summary>Binds independent source files concurrently and retains the original discovery order.</summary>
     /// <param name="compilation">The compilation containing the candidates.</param>
     /// <param name="candidates">The syntax-filtered facade candidates.</param>
+    /// <param name="snapshotNames">Potential snapshot calls, method groups and name references.</param>
     /// <param name="cancellationToken">Cancels analysis.</param>
-    /// <returns>The normalized bindings and conservative operation uses.</returns>
-    internal static ImmutableArray<CallFact> Analyze(Compilation compilation, ImmutableArray<InvocationExpressionSyntax> candidates,
+    /// <returns>All call facts and the snapshot subset used to select the optional hash facade.</returns>
+    internal static (ImmutableArray<CallFact> Calls, ImmutableArray<CallFact> Snapshots) Analyze(Compilation compilation,
+        ImmutableArray<InvocationExpressionSyntax> candidates, ImmutableArray<SimpleNameSyntax> snapshotNames,
         CancellationToken cancellationToken)
     {
         GeneratorOptions options = GeneratorOptionsFactory.From(compilation);
@@ -115,9 +117,12 @@ internal static class SerializerCallAnalysis
                 (CSharpParseOptions)candidates[0].SyntaxTree.Options, cancellationToken: cancellationToken);
             compilation = compilation.AddSyntaxTrees(elementTree);
         }
+        // A hash argument can depend on a chain of inferred locals starting at element.Deserialize<T>().
+        // Bind it after adding the extension, even when the hash and subtree read occur in different files.
+        var snapshots = AnalyzeSnapshots(compilation, snapshotNames, cancellationToken);
         if (candidates.IsEmpty || elementTree == null && !intercept && options.RegisterMode == RegisterMode.Disabled && OperationUsageAnalysis.Fixed(compilation) == GeneratedOperations.All &&
             TypeModelFactory.MarkedTypes(compilation).Count == 0)
-            return ImmutableArray<CallFact>.Empty;
+            return (snapshots, snapshots);
         var facts = Bindings.GetValue(compilation, static item => new BindingFacts(item));
         var trees = new Dictionary<SyntaxTree, List<int>>();
         for (int index = 0; index < candidates.Length; index++)
@@ -145,7 +150,8 @@ internal static class SerializerCallAnalysis
         foreach (CallFact result in results)
             if (result.Call != null || result.Snapshot != null || result.Whole != GeneratedOperations.None)
                 retained.Add(result);
-        return retained.ToImmutable();
+        retained.AddRange(snapshots);
+        return (retained.ToImmutable(), snapshots);
 
         void BindTree(KeyValuePair<SyntaxTree, List<int>> tree)
         {

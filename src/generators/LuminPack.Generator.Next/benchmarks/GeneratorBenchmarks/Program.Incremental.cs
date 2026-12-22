@@ -120,6 +120,29 @@ internal static partial class Program
             snapshotSource.Contains("ulong HashBinary0(") && !snapshotSource.Contains("ulong HashBinary1(") &&
             !snapshotSource.Contains("RootWrite(") && !snapshotSource.Contains("RootRead("),
             "Repeated calls must share a snapshot and retain no serialization bodies.");
+        const string subtreeSnapshot = """
+            using LuminPack;
+            using LuminPack.Option;
+            public static class Consumer
+            {
+                public static void Main() { }
+                public static ulong Check(LuminJsonElement element)
+                {
+                    var model = element.Deserialize<Other, LuminPackUtf8LengthOptions>();
+                    var bytes = LuminPackSerializer.Serialize(model);
+                    return LuminPackSerializer.BinaryHash<Other>(bytes);
+                }
+            }
+            """;
+        CheckRun(original.ReplaceSyntaxTree(callTree, CSharpSyntaxTree.ParseText(subtreeSnapshot, parse, "Calls.cs")),
+            "inferred snapshot from a typed JSON subtree");
+        RequireIncremental(Sources(retained).Values.Any(source => source.Contains("ulong HashBinary0(")),
+            "A buffer inferred from a DOM read must retain its closed snapshot operation.");
+        var directSnapshot = subtreeSnapshot.Replace("element.Deserialize<Other, LuminPackUtf8LengthOptions>()", "new Other()");
+        CheckRun(original.ReplaceSyntaxTree(callTree, CSharpSyntaxTree.ParseText(directSnapshot, parse, "Calls.cs")),
+            "removed subtree read while keeping the inferred snapshot");
+        RequireIncremental(!Sources(retained).Keys.Any(name => name.EndsWith("LuminPackGen.JsonElement.g.cs", StringComparison.Ordinal)),
+            "Removing the last subtree read must drop its extension.");
         const string referencesOnly = """
             using S = LuminPack.LuminPackSerializer;
             public static class Consumer
@@ -172,7 +195,7 @@ internal static partial class Program
         NoSnapshot();
         CheckRun(original, "restored input");
         VerifyFormatterDependencies(original, modelTree, models, parse);
-        Console.WriteLine("Next incremental contracts: 22 retained/fresh compilations and formatter dependency checks passed.");
+        Console.WriteLine("Next incremental contracts: 24 retained/fresh compilations and formatter dependency checks passed.");
         return 0;
 
         void NoSnapshot()

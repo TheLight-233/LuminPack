@@ -74,7 +74,7 @@ internal static class NextCompatibilityRegression
                     throw new InvalidOperationException(name + ": " + string.Join(Environment.NewLine, emitted.Diagnostics));
                 byte[] image = pe.ToArray(), symbols = pdb.ToArray();
                 var rewritten = StaticCallAssembly.Rewrite(image, symbols, paths);
-                if (rewrite ? rewritten is not { Calls: 14, Pdb.Length: > 0 } : rewritten != null)
+                if (rewrite ? rewritten is not { Calls: 19, Pdb.Length: > 0 } : rewritten != null)
                     throw new InvalidOperationException(name + ": unexpected static rewrite.");
                 if (rewrite && language == LanguageVersion.CSharp9)
                     VerifyEmbeddedSymbols(output, paths, name);
@@ -106,7 +106,7 @@ internal static class NextCompatibilityRegression
             throw new InvalidOperationException(name + ": " + string.Join(Environment.NewLine, emitted.Diagnostics));
         byte[] image = emittedImage.ToArray();
         var rewritten = StaticCallAssembly.Rewrite(image, Array.Empty<byte>(), paths);
-        if (rewritten is not { Calls: 14, Pdb.Length: 0 })
+        if (rewritten is not { Calls: 19, Pdb.Length: 0 })
             throw new InvalidOperationException(name + ": unexpected rewrite result for embedded symbols.");
 
         var before = SourceMapping(image);
@@ -165,6 +165,9 @@ internal static class NextCompatibilityRegression
         [LuminPackable]
         public sealed class SnapshotRecord { public string Label; public SnapshotOnly Value; }
 
+        [LuminPackable]
+        public sealed class Score { public int Points; }
+
         [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true)]
         public sealed class SnapshotGraph
         {
@@ -212,6 +215,14 @@ internal static class NextCompatibilityRegression
                 var utf8 = element.Deserialize<DocumentFields, LuminPackUtf8LengthOptions>();
                 if (fields.Item[0].GetInt32() != 42 || utf8.Tree["ok"].GetBoolean() || !utf8.Item.IsUtf8 ||
                     LuminPackSerializer.SerializeJson(utf8) != data)
+                    return false;
+
+                // Both inferred locals depend on the generated DOM extension. Neither hash call has a typed buffer.
+                var score = LuminJsonElement.Parse("{\"Points\":42}").Deserialize<Score>();
+                var record = LuminPackSerializer.Serialize(score);
+                var initial = LuminPackSerializer.BinaryHash<Score>(record);
+                score.Points++;
+                if (initial == LuminPackSerializer.BinaryHash<Score>(LuminPackSerializer.Serialize(score)))
                     return false;
 
                 // Independent XXH64 vectors for the five field bytes and the enclosing record.
