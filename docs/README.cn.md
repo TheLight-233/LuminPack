@@ -2,9 +2,9 @@
 
 # ✨ LuminPack
 
-**面向 .NET 和 Unity 的高性能序列化**
+**面向 .NET 和 Unity 的高性能序列化库**
 
-*为原生二进制、Protobuf 和 JSON 生成 C# 读写代码*
+*极速二进制 · 兼容 Protobuf · 高速强类型 JSON · 零拷贝 DOM 读取*
 
 [![NuGet](https://img.shields.io/nuget/v/LuminPack.svg?style=flat-square&logo=nuget&label=NuGet)](https://www.nuget.org/packages/LuminPack)
 [![Downloads](https://img.shields.io/nuget/dt/LuminPack.svg?style=flat-square&logo=nuget&label=Downloads)](https://www.nuget.org/packages/LuminPack)
@@ -28,48 +28,48 @@
 <tr>
 <td width="50%" align="center" valign="middle">
 
-### ⚡ 六项二进制测试均最快
+### ⚡ 极速原生二进制
 
-在 [Linux x64 基准测试](#基准测试)中，LuminPack 原生格式读写简单对象、游戏存档和多态列表的平均耗时均为各库最低。<br><br>
-
-</td>
-<td width="50%" align="center" valign="middle">
-
-### 🔌 兼容 Protobuf 线格式
-
-按现有 `.proto` 在 C# 模型上标注字段号和编码，启用 [`GeneratorType.Protobuf`](protobuf.cn.md) 即可沿用原协议。客户端和服务端可以独立升级。<br><br>
-
-</td>
-</tr>
-<tr>
-<td width="50%" align="center" valign="middle">
-
-### 🌳 强类型 JSON 与 DOM
-
-用强类型 C# 模型读取消息头，用 [JSON DOM](json-dom.cn.md) 查询和编辑动态字段。还可以只将需要的子树反序列化为 C# 对象。<br><br>
+布局匹配时，直接整块复制非托管数据。<br>复用缓冲区可**零分配写入**，读取时可[复用对象](reuse.cn.md)。<br><br>
 
 </td>
 <td width="50%" align="center" valign="middle">
 
-### ♻️ 零分配写入与对象复用
+### 🔌 加速 Protobuf，协议不变
 
-复用缓冲区时，三组模型的原生二进制和 Protobuf 写入实测均为 **0 B/次**。读取时可通过 [`ref`](reuse.cn.md) 复用已有对象和集合。<br><br>
+为 C# 模型直接生成 [Protobuf 读写代码](protobuf.cn.md)。<br>沿用现有线格式，客户端和服务端可独立升级。<br><br>
 
 </td>
 </tr>
 <tr>
 <td width="50%" align="center" valign="middle">
 
-### 🎮 Unity、Burst 与 NativeAOT
+### 🚀 高速强类型 JSON
 
-生成的代码可在 Unity Mono、IL2CPP 和 NativeAOT 上运行。Unity 项目还可启用 [Burst](modules/LuminPack.Burst.cn.md) 加速批量复制和 UTF-8 转码。<br><br>
+编译时为 C# 模型生成专用读写代码。<br>直接匹配 [UTF-8 属性名](json-name-lookup.cn.md)，省去临时字符串分配。<br><br>
 
 </td>
 <td width="50%" align="center" valign="middle">
 
-### 🌐 一份 C# 模型，六种语言互通
+### 🌳 JSON DOM 零拷贝读取
 
-从 C# 模型[生成绑定](#跨语言)，让 C++、Java、Go、TypeScript、Rust 和 Python 共享同一套二进制和 JSON 格式。<br><br>
+直接在 UTF-8 原文上[建立索引](json-dom.cn.md)。<br>按需查询和编辑，只把选中的子树转成 C# 对象。<br><br>
+
+</td>
+</tr>
+<tr>
+<td width="50%" align="center" valign="middle">
+
+### 🎮 Unity 原生支持与 Burst 加速
+
+支持 Unity Mono、IL2CPP 和 NativeAOT。<br>启用 [Burst](modules/LuminPack.Burst.cn.md) 加速批量内存复制和 UTF-8 转码。<br><br>
+
+</td>
+<td width="50%" align="center" valign="middle">
+
+### 🌐 一份 C# 模型，多端互通
+
+从 C# [生成绑定](#跨语言)，让 C++、Java、Go、TypeScript、Rust 和 Python 共享同一套二进制和 JSON 格式。<br><br>
 
 </td>
 </tr>

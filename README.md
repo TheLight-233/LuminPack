@@ -4,7 +4,7 @@
 
 **High-performance serialization for .NET and Unity**
 
-*Source-generated C# for native binary, Protobuf and JSON*
+*Native binary · Protobuf compatibility · Strongly typed JSON · Zero-copy DOM reads*
 
 [![NuGet](https://img.shields.io/nuget/v/LuminPack.svg?style=flat-square&logo=nuget&label=NuGet)](https://www.nuget.org/packages/LuminPack)
 [![Downloads](https://img.shields.io/nuget/dt/LuminPack.svg?style=flat-square&logo=nuget&label=Downloads)](https://www.nuget.org/packages/LuminPack)
@@ -28,48 +28,48 @@
 <tr>
 <td width="50%" align="center" valign="middle">
 
-### ⚡ Fastest in six binary benchmarks
+### ⚡ High-speed native binary
 
-Native LuminPack had the lowest mean read and write times for simple objects, game saves and polymorphic collections in our [Linux x64 benchmarks](#benchmarks).<br><br>
-
-</td>
-<td width="50%" align="center" valign="middle">
-
-### 🔌 Protobuf wire compatibility
-
-Match field numbers and encodings to your `.proto` in C# and select [`GeneratorType.Protobuf`](docs/protobuf.md). Keep the wire format and upgrade the client and server independently.<br><br>
-
-</td>
-</tr>
-<tr>
-<td width="50%" align="center" valign="middle">
-
-### 🌳 Strongly typed JSON and DOM
-
-Read a message header into a C# type and keep its dynamic payload as a [JSON DOM](docs/json-dom.md). Query or edit individual fields, or deserialize just one subtree.<br><br>
+Copy unmanaged data in bulk when layouts match.<br>Reuse buffers for **zero-allocation writes** and [reuse objects and collections](docs/reuse.md) on reads.<br><br>
 
 </td>
 <td width="50%" align="center" valign="middle">
 
-### ♻️ Zero-allocation writes and object reuse
+### 🔌 Faster Protobuf, same wire format
 
-With a reusable buffer, native and Protobuf writes allocated **0 B per operation** on all three models. Pass an existing object by [`ref`](docs/reuse.md) to reuse it and its collections on reads.<br><br>
+Generate [Protobuf readers and writers](docs/protobuf.md) directly from C# models. Keep your existing protocol and upgrade clients and servers independently.<br><br>
 
 </td>
 </tr>
 <tr>
 <td width="50%" align="center" valign="middle">
 
-### 🎮 Unity, Burst and NativeAOT
+### 🚀 Fast, strongly typed JSON
 
-Generated code runs on Unity Mono, IL2CPP and NativeAOT. In Unity, enable [Burst](src/unity/LuminPack.Burst/README.md) to accelerate bulk copies and UTF-8 conversion.<br><br>
+Generated C# code reads and writes UTF-8 directly. It matches [property names](docs/json-name-lookup.md) without allocating temporary strings.<br><br>
 
 </td>
 <td width="50%" align="center" valign="middle">
 
-### 🌐 One C# model, six more languages
+### 🌳 Zero-copy JSON DOM reads
 
-[Generate bindings](#languages) for C++, Java, Go, TypeScript, Rust and Python from one C# contract. Clients and servers share the same binary and JSON formats.<br><br>
+The [JSON DOM](docs/json-dom.md) can index your original UTF-8 buffer in place. Query and edit individual fields or deserialize just the subtree you need.<br><br>
+
+</td>
+</tr>
+<tr>
+<td width="50%" align="center" valign="middle">
+
+### 🎮 Unity with Burst acceleration
+
+Target Unity Mono, IL2CPP and NativeAOT. Enable [Burst](src/unity/LuminPack.Burst/README.md) in Unity to accelerate bulk memory copies and UTF-8 conversion.<br><br>
+
+</td>
+<td width="50%" align="center" valign="middle">
+
+### 🌐 One C# model across languages
+
+[Generate bindings](#languages) for C++, Java, Go, TypeScript, Rust and Python. Every client and server shares the same binary and JSON formats.<br><br>
 
 </td>
 </tr>
