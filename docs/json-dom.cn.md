@@ -4,7 +4,7 @@
 
 当消息有固定信封和动态内容、只需要读取少量字段，或者要在保留未知属性的同时局部修改文档时，可以使用 DOM。结构固定时可直接调用 `LuminPackSerializer.DeserializeJson<T>` 读取模型。
 
-[从源码引用 Core 和 Next](getting-started.cn.md#从源码引用)，并引入 `LuminPack` 命名空间。Core 提供只读文档和可变树。Next 支持把子树读取为强类型，并在模型中使用 DOM 字段。DOM 仅用于 JSON，没有二进制表示。
+[安装 LuminPack](getting-started.cn.md#安装) 后，引入 `LuminPack` 命名空间。Core 提供只读文档和可变树。Next 支持把子树读取为强类型，并在模型中使用 DOM 字段。DOM 仅用于 JSON，没有二进制表示。
 
 ## 读取指定值
 

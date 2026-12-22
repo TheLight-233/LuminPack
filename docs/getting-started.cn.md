@@ -8,15 +8,15 @@
 
 LuminPack 支持 `netstandard2.1`、`net8.0`、`net9.0`、`net10.0` 和 `net11.0`。
 
-[NuGet 上的 LuminPack 2.0.0-rc.4](https://www.nuget.org/packages/LuminPack/2.0.0-rc.4) 包含运行时、Next 源代码生成器、IDE 快速修复和 IL 重写工具。在 IDE 中搜索时，请勾选“包括预发行版”。也可以使用下面的命令或项目引用。
+[NuGet 上的 LuminPack 2.0.0-rc.5](https://www.nuget.org/packages/LuminPack/2.0.0-rc.5) 包含运行时、Next 源代码生成器、IDE 快速修复和 IL 重写工具。在 IDE 中搜索时，请勾选“包括预发行版”。也可以使用下面的命令或项目引用。
 
 ```shell
-dotnet add package LuminPack --version 2.0.0-rc.4
+dotnet add package LuminPack --version 2.0.0-rc.5
 ```
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="LuminPack" Version="2.0.0-rc.4" />
+  <PackageReference Include="LuminPack" Version="2.0.0-rc.5" />
 </ItemGroup>
 ```
 
@@ -67,7 +67,7 @@ LuminPackSerializer.Deserialize(bytes, ref copy);
 
 带 `ref` 参数的读取方法返回消耗的字节数（或字符数）。
 
-需要保留动态字段或只读取一部分内容时，可以用 [JSON DOM](json-dom.cn.md)。从源码引用 Core 和 Next 后，可以通过 `document.RootElement["payload"].Deserialize<Person>()` 将选中的子树读成模型。
+需要保留动态字段或只读取一部分内容时，可以用 [JSON DOM](json-dom.cn.md)。可以通过 `document.RootElement["payload"].Deserialize<Person>()` 将选中的子树读成模型。
 
 ## 入口一览
 
@@ -81,7 +81,7 @@ LuminPackSerializer.Deserialize(bytes, ref copy);
 
 每个入口还有一个带选项配置的形式，例如 `Serialize<Person, LuminPackUtf8LengthOptions>(value)`，见[选项](options.cn.md)。
 
-判断快照是否变化时，可保存 [`BinaryHash<T>(record)`](options.cn.md#binary-hash) 返回的 64 位哈希值。计算时会跳过结构体填充。该 API 需要[从源码引用](#从源码引用)当前的 Core 和 Next，NuGet RC.4 尚未包含此功能。
+判断快照是否变化时，可保存 [`BinaryHash<T>(record)`](options.cn.md#binary-hash) 返回的 64 位哈希值。计算时会跳过结构体填充。
 
 流由调用方持有，不会被关闭。异步读取会缓冲完整输入；连续消息的分帧由你的协议负责。
 

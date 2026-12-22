@@ -5,7 +5,7 @@
 `LuminPack` NuGet 包包含 Next 源代码生成器和受支持诊断的 C# 快速修复。
 
 ```xml
-<PackageReference Include="LuminPack" Version="2.0.0-rc.4" />
+<PackageReference Include="LuminPack" Version="2.0.0-rc.5" />
 ```
 
 在支持 Roslyn 代码修复的 IDE 中，将光标放到诊断处并打开快速操作（例如 Visual Studio 的 `Ctrl+.`），查看预览后应用修复。消费项目不需要另装 CodeFix 包或引用 Workspaces。命令行构建仍然报告诊断，不会自动修改源码。

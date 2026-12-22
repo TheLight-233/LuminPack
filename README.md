@@ -80,13 +80,13 @@ Target Unity Mono, IL2CPP and NativeAOT. Enable [Burst](src/unity/LuminPack.Burs
 ## 📦 Installation
 
 ```shell
-dotnet add package LuminPack --version 2.0.0-rc.4
+dotnet add package LuminPack --version 2.0.0-rc.5
 ```
 
-[**NuGet · 2.0.0-rc.4**](https://www.nuget.org/packages/LuminPack/2.0.0-rc.4) bundles the runtime, Next generator, IDE fixes and IL rewriter. Enable **Include prerelease** in your IDE.
+[**NuGet · 2.0.0-rc.5**](https://www.nuget.org/packages/LuminPack/2.0.0-rc.5) bundles the runtime, Next generator, IDE fixes and IL rewriter. Enable **Include prerelease** in your IDE.
 
 > **.NET** &nbsp; [Project references](docs/getting-started.md#installation) · .NET Standard 2.1 and .NET 8–11<br>
-> **Protobuf and JSON DOM** &nbsp; [Reference Core and Next from source](docs/getting-started.md#from-source).<br>
+> **Included in the package** &nbsp; [Protobuf](docs/protobuf.md) · [JSON DOM](docs/json-dom.md)<br>
 > **Unity** &nbsp; [Setup and IL2CPP](docs/unity.md) · [Unity types](src/unity/LuminPack.Unity/README.md) · [Burst](src/unity/LuminPack.Burst/README.md)
 
 <a id="quick-start"></a>

@@ -4,7 +4,7 @@
 
 Use the DOM when a message has a known envelope and a variable payload, when you only need a few fields, or when you need to edit a document while retaining unknown properties. For a known schema, `LuminPackSerializer.DeserializeJson<T>` can read the model directly.
 
-[Reference Core and Next from source](getting-started.md#from-source) and import `LuminPack`. Core provides the document and mutable tree. Next supplies typed subtree reads and model fields. The DOM has no binary representation.
+[Install LuminPack](getting-started.md#installation) and import the `LuminPack` namespace. Core provides the document and mutable tree. Next supplies typed subtree reads and model fields. The DOM has no binary representation.
 
 ## Read selected values
 

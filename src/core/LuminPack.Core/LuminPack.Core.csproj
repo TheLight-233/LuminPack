@@ -12,8 +12,8 @@
     <PackageId>LuminPack</PackageId>
     <AssemblyName>LuminPack.Core</AssemblyName>
     <Authors>TheLight233</Authors>
-    <Description>Ultra-performance binary and json serializer with source generator support</Description>
-    <PackageTags>serialization;binary;json;high-performance;luminpack;sourcegenerator</PackageTags>
+    <Description>High-performance C# serialization for .NET and Unity with source-generated binary, Protobuf and JSON readers and writers, plus a JSON DOM.</Description>
+    <PackageTags>serialization;binary;protobuf;json;json-dom;high-performance;luminpack;sourcegenerator;nativeaot;unity</PackageTags>
     <PackageProjectUrl>https://github.com/TheLight-233/LuminPack</PackageProjectUrl>
     <RepositoryUrl>https://github.com/TheLight-233/LuminPack.git</RepositoryUrl>
     <RepositoryType>git</RepositoryType>

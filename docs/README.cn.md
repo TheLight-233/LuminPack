@@ -80,13 +80,13 @@
 ## 📦 安装
 
 ```shell
-dotnet add package LuminPack --version 2.0.0-rc.4
+dotnet add package LuminPack --version 2.0.0-rc.5
 ```
 
-[**NuGet · 2.0.0-rc.4**](https://www.nuget.org/packages/LuminPack/2.0.0-rc.4) 包含运行时、Next 生成器、IDE 快速修复与 IL 重写工具。用 IDE 安装时勾选“包括预发行版”。
+[**NuGet · 2.0.0-rc.5**](https://www.nuget.org/packages/LuminPack/2.0.0-rc.5) 包含运行时、Next 生成器、IDE 快速修复与 IL 重写工具。用 IDE 安装时勾选“包括预发行版”。
 
 > **.NET** &nbsp; [项目文件与源码引用](getting-started.cn.md#安装) · 支持 .NET Standard 2.1 和 .NET 8–11<br>
-> **Protobuf 与 JSON DOM** &nbsp; [从源码引用 Core 和 Next](getting-started.cn.md#从源码引用)。<br>
+> **包内功能** &nbsp; [Protobuf](protobuf.cn.md) · [JSON DOM](json-dom.cn.md)<br>
 > **Unity** &nbsp; [安装与 IL2CPP](unity.cn.md) · [Unity 类型](modules/LuminPack.Unity.cn.md) · [Burst](modules/LuminPack.Burst.cn.md)
 
 <a id="快速开始"></a>

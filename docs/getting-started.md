@@ -8,15 +8,15 @@
 
 LuminPack supports `netstandard2.1`, `net8.0`, `net9.0`, `net10.0` and `net11.0`.
 
-[LuminPack 2.0.0-rc.4 on NuGet](https://www.nuget.org/packages/LuminPack/2.0.0-rc.4) includes the runtime, Next source generator, IDE code fixes and IL rewriter. Enable **Include prerelease** in your IDE or use the command or package reference below.
+[LuminPack 2.0.0-rc.5 on NuGet](https://www.nuget.org/packages/LuminPack/2.0.0-rc.5) includes the runtime, Next source generator, IDE code fixes and IL rewriter. Enable **Include prerelease** in your IDE or use the command or package reference below.
 
 ```shell
-dotnet add package LuminPack --version 2.0.0-rc.4
+dotnet add package LuminPack --version 2.0.0-rc.5
 ```
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="LuminPack" Version="2.0.0-rc.4" />
+  <PackageReference Include="LuminPack" Version="2.0.0-rc.5" />
 </ItemGroup>
 ```
 
@@ -67,7 +67,7 @@ When the payload type is known at compile time, Next can bind the call to genera
 
 Read methods that take `ref` return the number of bytes (or characters) consumed.
 
-For dynamic fields or a partial read, use the [JSON DOM](json-dom.md). With Core and Next from source you can call `document.RootElement["payload"].Deserialize<Person>()` on a selected subtree.
+For dynamic fields or a partial read, use the [JSON DOM](json-dom.md). Call `document.RootElement["payload"].Deserialize<Person>()` on a selected subtree.
 
 ## Entry points
 
@@ -81,7 +81,7 @@ For dynamic fields or a partial read, use the [JSON DOM](json-dom.md). With Core
 
 Every entry also has a form with an option profile, for example `Serialize<Person, LuminPackUtf8LengthOptions>(value)`; see [Options](options.md).
 
-For snapshot change detection, save the 64-bit result of [`BinaryHash<T>(record)`](options.md#binary-hash). It skips struct padding. This API requires [Core and Next from source](#from-source) and is unavailable in NuGet RC.4.
+For snapshot change detection, save the 64-bit result of [`BinaryHash<T>(record)`](options.md#binary-hash). It skips struct padding.
 
 Streams stay owned by the caller and are not closed. Asynchronous reads buffer the complete input; framing consecutive messages is up to your protocol.
 

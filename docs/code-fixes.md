@@ -5,7 +5,7 @@
 The `LuminPack` NuGet package includes the Next source generator and C# quick actions for supported diagnostics.
 
 ```xml
-<PackageReference Include="LuminPack" Version="2.0.0-rc.4" />
+<PackageReference Include="LuminPack" Version="2.0.0-rc.5" />
 ```
 
 In an IDE with Roslyn code-fix support, place the cursor on a diagnostic and open Quick Actions (for example, `Ctrl+.` in Visual Studio). Review the preview and apply the fix. No separate CodeFix package or Workspaces reference is required in the consuming project. Command-line builds still report generator diagnostics without applying edits.
