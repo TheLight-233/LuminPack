@@ -1360,7 +1360,14 @@ internal static class UnionEmitter
         int index = 0;
         foreach (UnionRenderCase item in DispatchOrder(model))
         {
-            bool outline = wide && item.Definition == null && !item.FixedCursor &&
+            bool taggedPrefix = !json && model.Protobuf == null && !model.UnionReferenced && item.Definition == null &&
+                !item.FixedCursor && BinaryEmitter.CanWriteTaggedPrefix(item.Model);
+            // A fixed prefix followed by one reference can share the dispatcher's frame.
+            // A separate call here spills registers for each reference lookup in a collection.
+            bool referenceTail = wide && taggedPrefix &&
+                item.Model.Members[item.Model.Members.Length - 1] is { Kind: RenderMemberKind.Special, ReferencePayload: true } &&
+                item.Model.Members.TakeWhile(member => member.IsFixed).Count() == item.Model.Members.Length - 1;
+            bool outline = wide && item.Definition == null && !item.FixedCursor && !referenceTail &&
                 (item.Model == null || item.Model.StreamRecord || (item.Model.MixedRecord
                     ? DirectInlining.MixedWrite(item.Model, union: true)
                     : DirectInlining.Write(item.Model, union: true, sizes: 0)));
@@ -1382,7 +1389,7 @@ internal static class UnionEmitter
                     ? "writer.CommitRecords(ref " + serializer + ".SerializeUnionAtCursor_" + item.Readable + "(ref writer, concreteValue, ref writer.Cursor, " + NameHash(item) + "));"
                     : "writer.CurrentIndex = " + serializer + ".SerializeUnionAt_" + item.Readable + "(ref writer, concreteValue, writer.CurrentIndex, " + NameHash(item) + ");");
             }
-            else if (!model.UnionReferenced && BinaryEmitter.CanWriteTaggedPrefix(item.Model))
+            else if (taggedPrefix)
             {
                 w.Line("writer.EnsureAdditionalCapacity(4 + " + BinaryEmitter.TaggedPrefixWidth(item.Model) + ");");
                 w.Line(w.A("LuminPackSerializer") + ".LuminRoots_" + item.Readable + ".WriteWithPrefix<" + Profile +

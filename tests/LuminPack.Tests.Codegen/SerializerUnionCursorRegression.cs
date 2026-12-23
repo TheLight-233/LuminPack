@@ -207,6 +207,16 @@ internal static class SerializerUnionCursorRegression
             [LuminPackable] public sealed class Revision { public int Id; public long? Time; }
             [LuminPackable] public sealed class Caption { public byte Flag; public int Number; public string Text; public short End; }
             [LuminPackable] public sealed class Series { public int Id; public float Scale; public long[] Values; }
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true)]
+            public sealed partial class Style { [LuminPackOrder(0)] public string Name; }
+            [LuminPackable, LuminPackUnion(1, typeof(ApplyStyle)), LuminPackUnion(2, typeof(StyleRange)),
+                LuminPackUnion(3, typeof(Insert)), LuminPackUnion(4, typeof(Rename)), LuminPackUnion(5, typeof(Replace))]
+            public abstract partial class Change { public int Row; public short Column; }
+            [LuminPackable] public sealed partial class ApplyStyle : Change { public Style Style; }
+            [LuminPackable] public sealed partial class StyleRange : Change { public Style Style; public int Count; }
+            [LuminPackable] public sealed partial class Insert : Change { public string Text; }
+            [LuminPackable] public sealed partial class Rename : Change { public string Name; }
+            [LuminPackable] public sealed partial class Replace : Change { public string Before, After; }
             [LuminPackable, LuminPackUnion(1, typeof(Cut)), LuminPackUnion(2, typeof(Segment))]
             public abstract partial class Edit { public int Offset; }
             [LuminPackable] public sealed partial class Cut : Edit { public long Count; }
@@ -233,6 +243,22 @@ internal static class SerializerUnionCursorRegression
                     CheckTextSlots();
                     CheckVariableRecords();
                     CheckMixedRecords();
+                    CheckSharedStyles();
+                }
+
+                private static void CheckSharedStyles()
+                {
+                    var shared = new Style { Name = new string('s', 4096) };
+                    Change[] changes = [new ApplyStyle { Row = 7, Column = -3, Style = shared },
+                        new StyleRange { Style = shared, Count = 11 }, null, new ApplyStyle(),
+                        new Insert { Text = "end" }, new ApplyStyle { Style = shared }];
+                    byte[] bytes = LuminPackSerializer.Serialize(changes);
+                    var copy = LuminPackSerializer.Deserialize<Change[]>(bytes);
+                    if (copy[0] is not ApplyStyle { Row: 7, Column: -3 } first || first.Style.Name != shared.Name ||
+                        copy[1] is not StyleRange { Count: 11 } range || !ReferenceEquals(first.Style, range.Style) ||
+                        copy[2] != null || copy[3] is not ApplyStyle { Style: null } || copy[4] is not Insert { Text: "end" } ||
+                        copy[5] is not ApplyStyle last || !ReferenceEquals(first.Style, last.Style))
+                        throw new Exception("A tagged prefix changed a trailing reference or the next case.");
                 }
 
                 private static void CheckMixedRecords()
@@ -478,14 +504,24 @@ internal static class SerializerUnionCursorRegression
             .RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
         Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
         string generated = Generated(driver);
-        var unionWriters = driver.GetRunResult().Results.SelectMany(result => result.GeneratedSources)
+        var methods = driver.GetRunResult().Results.SelectMany(result => result.GeneratedSources)
             .SelectMany(file => file.SyntaxTree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>())
+            .ToArray();
+        var unionWriters = methods
             .Where(method => method.Identifier.ValueText == "Write" && method.ParameterList.Parameters.Count == 2 &&
                 method.Parent is StructDeclarationSyntax { Identifier.ValueText: "ListOfTextRootFormatter" or "ArrayOfEditFormatter" })
             .ToArray();
         Require(unionWriters.Length == 2 && unionWriters.All(method =>
             method.AttributeLists.ToString().Contains("AggressiveInlining", StringComparison.Ordinal)),
             "Local Union arrays and lists must allow their enclosing record to inline the binary traversal.");
+        var cases = methods.Where(method => method.Identifier.ValueText.StartsWith("WriteCase", StringComparison.Ordinal) &&
+            method.Parent is StructDeclarationSyntax { Identifier.ValueText: "ChangeFormatter" }).ToArray();
+        Require(cases.Length == 5 &&
+            cases.Single(method => method.ToString().Contains("ApplyStyleWriter.WriteWithPrefix", StringComparison.Ordinal))
+                .AttributeLists.ToString().Contains("AggressiveInlining", StringComparison.Ordinal) &&
+            cases.Single(method => method.ToString().Contains("StyleRangeWriter.WriteWithPrefix", StringComparison.Ordinal))
+                .AttributeLists.ToString().Contains("NoInlining", StringComparison.Ordinal),
+            "Only a single trailing reference should share the wide Union dispatcher's frame.");
         Require(generated.Contains("ReadExistingItems(", StringComparison.Ordinal) &&
             generated.Contains("state.Cursor = ref reader.Cursor;", StringComparison.Ordinal),
             "A reused fixed Union list must publish its checked cursor after each successful slot.");
