@@ -60,3 +60,22 @@ For distances of 2–7 bytes and match lengths of 8–63 bytes, two ordered two-
 The decoder checks literal input and output ranges, match distances, canonical extensions, output lengths and final framing before each access. `GetDecompressedSize` validates the header and checks the entire sequence structure when the declared output exceeds 255 times the frame body length. `Decompress` performs full sequence validation for ordinary frames. A failed span decode can leave a valid decoded prefix in the destination.
 
 For frames above that expansion ratio, allocating decompression, `LuminBufferWriter` decompression and compressed collection readers limit each frame's output to 64 MiB. The C++, Go, Java and TypeScript collection readers apply the same limit before allocating decoded storage. The Python and Rust bindings use the C++ reader. A declared collection length limit independently bounds the element count. For a larger standalone frame, check the size against the application's resource budget and use a caller-owned destination with either the .NET span overload or C++ `decompress`.
+
+## Standalone LZAV blocks in C#
+
+Use `LuminCompressor.Lzav` when both endpoints agree on a raw [LZAV 7.2](https://github.com/avaneev/lzav/blob/5a60cfd78e6f6dd8347a905d520b8d03ff5ea2f4/lzav.h) format-4 block. The default `LuminCompressor` methods and `[LuminPackCompress]` continue to use LUM2. Choose the codec explicitly when reading a block.
+
+Keep the original length alongside the block. LZAV omits the original size, magic and checksum. Apply an application limit to any externally supplied length before allocating. The input and output spans must be disjoint.
+
+```csharp
+int originalLength = input.Length;
+byte[] buffer = new byte[LuminCompressor.Lzav.GetMaxCompressedSize(originalLength)];
+int written = LuminCompressor.Lzav.Compress(input, buffer);
+
+byte[] restored = new byte[originalLength];
+LuminCompressor.Lzav.Decompress(buffer.AsSpan(0, written), restored);
+```
+
+Pass the full advertised capacity when compressing. Save only the returned byte count. For decompression, pass the exact compressed block and an output span of exactly the original size. Empty input produces zero bytes and decodes into an empty span. An invalid block or output size raises `InvalidDataException`. Discard the destination contents on failure.
+
+The managed port uses the default five-byte minimum match below 256 KiB and six bytes from 256 KiB onward. It uses up to 8 KiB of stack space for small tables and rents larger tables up to 1 MiB. The decoder supports the corresponding format-4 prefixes `45` and `46` in hexadecimal. It checks reference distances, length extensions, final literals and short-block padding. The [MIT license](lzav-LICENSE.txt) ships in the NuGet package as `licenses/lzav-LICENSE.txt`.

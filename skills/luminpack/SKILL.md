@@ -9,6 +9,8 @@ The .NET source generator creates Binary and JSON formatters at compile time. It
 
 This skill is about using the library. It does not describe how to maintain the LuminPack repository.
 
+For raw LZAV format-4 blocks in C#, use `LuminCompressor.Lzav` and keep the exact original byte count separately. The default codec and compressed members use LUM2. See [compression](../../docs/compression.md).
+
 For standalone C++ LUM2 frames, use `luminpack::compression` with non-overlapping caller-owned spans. Allocate with `max_compressed_size` or `decompressed_size` before calling `compress` or `decompress`.
 
 Enable `LuminPackExportContract` in the Next model build. Run `LuminPack.Codegen export` on the assembly and `LuminPack.Codegen generate --language <cpp|java|go|typescript>` on the resulting manifest. Java and the dynamic Go API use records keyed by .NET member name. For eligible closed Go records, prefer the generated concrete model and its Binary or UTF-8 JSON encode/decode functions. Use the schema loader for tracked, versioned or Custom contracts. TypeScript emits model types and uses `bigint` for 64-bit integers. Use `LuminPack.Codegen project` for a runtime-loadable JSON contract in Java, Go, or TypeScript. Match the Binary profile and JSON encoding across endpoints. [Cross-language contracts](../../docs/portable-runtime.md)

@@ -10,7 +10,7 @@ namespace LuminPack.Burst
 {
     internal static unsafe class CoreCompression
     {
-        // Core source SHA256: Utility/Compression/LuminCompressor.cs 4C5171DBF4B10FC5D714E26DAECBC65799ADE207D91399E4C3770DE76D288FD3
+        // Core source SHA256: Utility/Compression/LuminCompressor.cs 874157B596B9CEEB0EEE96CFFFED0A9D7B81630127591F286C178AF3807389D9
         /// <summary>Copies match to the supplied destination.</summary>
         /// <param name="dst">The destination receiving the result.</param>
         /// <param name="src">The input data to process.</param>

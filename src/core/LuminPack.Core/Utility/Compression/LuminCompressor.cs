@@ -31,7 +31,7 @@ namespace LuminPack.Utility;
 /// <summary>
 /// LuminZ: a high-performance in-memory compression algorithm for LuminPack binary payloads.
 /// </summary>
-public static class LuminCompressor
+public static partial class LuminCompressor
 {
     private const uint Magic = 0x324D554C; // "LUM2" LE
     private const int HeaderSize = 8;

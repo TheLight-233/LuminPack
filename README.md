@@ -501,6 +501,8 @@ LuminPack uses the [MIT License](LICENSE). [MemoryPack](https://github.com/Cysha
 
 The JSON reader draws on [yyjson](https://github.com/ibireme/yyjson) for string scanning, escape decoding and number parsing. JSON floating-point formatting comes from [xjb](docs/xjb-NOTICE.md) under the [Apache 2.0 license](docs/xjb-LICENSE.txt).
 
+`LuminCompressor.Lzav` ports the default encoder and format-4 decoder from Aleksey Vaneev’s [LZAV 7.2](https://github.com/avaneev/lzav/blob/5a60cfd78e6f6dd8347a905d520b8d03ff5ea2f4/lzav.h) under the [MIT license](docs/lzav-LICENSE.txt).
+
 [xxHash license](docs/xxhash-LICENSE.txt) · [Poly1305 notice](docs/poly1305-donna-NOTICE.txt) · [Mono.Cecil license](docs/mono-cecil-LICENSE.txt)
 
 ---

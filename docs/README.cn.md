@@ -501,6 +501,8 @@ LuminPack 采用 [MIT 许可证](../LICENSE)。早期设计借鉴了 [MemoryPack
 
 JSON 读取器在字符串扫描、转义解码和数字解析上借鉴了 [yyjson](https://github.com/ibireme/yyjson)。JSON 浮点数格式化移植自 [xjb](xjb-NOTICE.md)，遵循 [Apache 2.0 许可证](xjb-LICENSE.txt)。
 
+`LuminCompressor.Lzav` 移植了 Aleksey Vaneev 的 [LZAV 7.2](https://github.com/avaneev/lzav/blob/5a60cfd78e6f6dd8347a905d520b8d03ff5ea2f4/lzav.h) 默认编码器和格式 4 解码器，遵循 [MIT 许可证](lzav-LICENSE.txt)。
+
 [xxHash 许可证](xxhash-LICENSE.txt) · [Poly1305 声明](poly1305-donna-NOTICE.txt) · [Mono.Cecil 许可证](mono-cecil-LICENSE.txt)
 
 ---

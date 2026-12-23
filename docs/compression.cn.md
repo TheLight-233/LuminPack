@@ -60,3 +60,22 @@ C++ 通过 `<luminpack/compression.h>` 和 `luminpack::compression` 提供相同
 解码器在访问前检查字面量输入和输出范围、匹配距离、扩展规范性、输出长度和结束帧结构。`GetDecompressedSize` 验证头部，并在声明的输出超过帧体长度 255 倍时检查完整序列结构。`Decompress` 对普通帧执行完整的序列验证。跨度解码失败时，目标中可能已写入有效前缀。
 
 对于超过该膨胀比的帧，自动分配的解压、`LuminBufferWriter` 解压和压缩集合读取均将单帧输出限制为 64 MiB。C++、Go、Java 和 TypeScript 的集合读取器也在分配解码存储前执行此限额。Python 和 Rust 绑定使用 C++ 读取器。声明的集合长度限额独立限制元素数量。处理更大的独立帧时，先按应用资源预算验证大小，再将调用方自备的目标传给 .NET 跨度重载或 C++ `decompress`。
+
+## 在 C# 中使用独立的 LZAV 数据块
+
+当读写双方约定使用 [LZAV 7.2](https://github.com/avaneev/lzav/blob/5a60cfd78e6f6dd8347a905d520b8d03ff5ea2f4/lzav.h) 格式 4 的原始数据块时，调用 `LuminCompressor.Lzav`。默认的 `LuminCompressor` 方法和 `[LuminPackCompress]` 仍使用 LUM2。读取数据块时需要显式选择编解码器。
+
+请在数据块外单独保存原始长度。LZAV 数据块不含原始长度、魔数或校验和。若长度来自外部，先按应用的资源预算检查上限，再分配内存。输入跨度和输出跨度不能重叠。
+
+```csharp
+int originalLength = input.Length;
+byte[] buffer = new byte[LuminCompressor.Lzav.GetMaxCompressedSize(originalLength)];
+int written = LuminCompressor.Lzav.Compress(input, buffer);
+
+byte[] restored = new byte[originalLength];
+LuminCompressor.Lzav.Decompress(buffer.AsSpan(0, written), restored);
+```
+
+压缩时提供完整的容量上界，只保存返回长度内的字节。解压时传入完整的压缩块，输出跨度长度必须恰好等于原始长度。空输入压缩后为零字节，解压时使用空的输出跨度。数据块无效或输出长度不匹配时会抛出 `InvalidDataException`。失败后请丢弃目标缓冲区中的内容。
+
+移植的默认编码器对小于 256 KiB 的输入使用 5 字节最小匹配长度，从 256 KiB 起使用 6 字节。小型哈希表最多占用 8 KiB 栈空间，较大的表从池中租用，上限为 1 MiB。解码器支持格式 4 中相应的十六进制前缀 `45` 和 `46`，检查回溯距离、长度扩展、末尾字面量和短块填充。[MIT 许可证](lzav-LICENSE.txt) 随 NuGet 包分发，路径为 `licenses/lzav-LICENSE.txt`。
