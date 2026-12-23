@@ -19,7 +19,7 @@ public sealed partial class TreeNodeAllocationTest
 #endif
         var random = new Random(719);
         foreach (int count in Enumerable.Range(0, 65).Concat(new[] { 127, 128, 129, 257, 1023, 4097 }))
-        for (int shape = 0; shape < 8; shape++)
+        for (int shape = 0; shape < 9; shape++)
         {
             long[] input = HashOrderingInput(count, shape, random);
             long[] expected = (long[])input.Clone();
@@ -73,9 +73,11 @@ public sealed partial class TreeNodeAllocationTest
                 2 => i,
                 3 => i % 3,
                 6 => (i % 5) switch { 0 => int.MinValue, 1 => int.MaxValue, 2 => -1, 3 => 0, _ => 1 },
+                8 => i < count / 2 ? -1 : 1,
                 _ => 0
             };
-            uint index = shape == 5 ? (uint)(count - i) : shape == 7 ? uint.MaxValue - (uint)i : (uint)i;
+            uint index = shape == 5 || (shape == 8 && i >= count / 2)
+                ? (uint)(count - i) : shape == 7 ? uint.MaxValue - (uint)i : (uint)i;
             keys[i] = ((long)hash << 32) | index;
         }
         return keys;

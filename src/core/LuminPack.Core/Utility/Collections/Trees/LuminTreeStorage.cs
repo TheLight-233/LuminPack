@@ -1762,14 +1762,8 @@ public static partial class LuminTreeStorage
         }
         if (i == count)
             return true;
-        if (i < count && keys[i - 1] <= keys[i])
-        {
-            int ordered = i + 1;
-            while (ordered < count && keys[ordered - 1] <= keys[ordered])
-                ordered++;
-            if (ordered == count)
-                return false;
-        }
+        if (i < count && IsOrderedFrom(keys, i, count))
+            return false;
 #if NETSTANDARD2_1
         if (LegacyHashSort.Enabled)
             SortHashKeys(keys, count);
@@ -1782,13 +1776,33 @@ public static partial class LuminTreeStorage
 #endif
         for (i = 1; i < count; i++)
             if ((int)(keys[i - 1] >> 32) == (int)(keys[i] >> 32))
+            {
+#if NET8_0_OR_GREATER
+                // Stable hash passes preserve the input order of ties. Decoded indices already
+                // increase, but a reordered prefix may contain a later out-of-order bucket.
+                if (!IsOrderedFrom(keys, i, count))
+                    Array.Sort(keys, 0, count);
+#endif
                 return false;
+            }
         return true;
+    }
+
+    /// <summary>Checks the remaining packed keys, including the index words of equal hashes.</summary>
+    /// <param name="keys">The hash and index records.</param>
+    /// <param name="i">The first index to compare with its predecessor.</param>
+    /// <param name="count">The length of the initialized prefix.</param>
+    /// <returns>Whether all remaining pairs are in ascending order.</returns>
+    private static bool IsOrderedFrom(long[] keys, int i, int count)
+    {
+        while (i < count && keys[i - 1] <= keys[i])
+            i++;
+        return i == count;
     }
 
 #if NET8_0_OR_GREATER
     /// <summary>Orders hash/index records by signed hash while preserving input order inside each bucket.</summary>
-    /// <param name="keys">The decoded prefix in increasing original index order.</param>
+    /// <param name="keys">The decoded prefix, normally in increasing original index order.</param>
     /// <param name="count">The number of initialized keys in the array.</param>
     private static void OrderHashKeys(long[] keys, int count)
     {
@@ -1798,7 +1812,7 @@ public static partial class LuminTreeStorage
             return;
         }
 
-        // The low word already increases. Four stable byte passes on the high word leave the
+        // The low word normally increases. Four stable byte passes on the high word leave the
         // result in the original array. Flip the sign bit only on the final pass.
         long[] scratch = ArrayPool<long>.Shared.Rent(count);
         try
