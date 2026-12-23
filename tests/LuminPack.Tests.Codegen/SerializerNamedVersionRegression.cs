@@ -21,7 +21,6 @@ internal static class SerializerNamedVersionRegression
             using System.Collections.Generic;
             using LuminPack;
             using LuminPack.Attribute;
-            [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
             namespace VersionModels;
             [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)] public class Child { CHILD }
             [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)] public class Root { ROOT }
@@ -50,28 +49,25 @@ internal static class SerializerNamedVersionRegression
                 }
             }
             """;
-        foreach (string mode in new[] { "Full", "Minimal" })
-        {
-            string oldSource = template.Replace("MODE", mode)
-                .Replace("CHILD", "public int Number; public string Name; public string Removed;")
-                .Replace("ROOT", "public List<Child> Removed; public int Id; public Child Child; public List<Child> Children;")
-                .Replace("UNKNOWN", "Removed = new List<Child> { new Child { Number = -1 } },")
-                .Replace("TEXT", "Name");
-            string newSource = template.Replace("MODE", mode)
-                .Replace("CHILD", "public bool Added; [LuminPackOldName(\"Name\")] public string Display; public int Number;")
-                .Replace("ROOT", "public List<Child> Added; public List<Child> Children; public Child Child; public int Id;")
-                .Replace("UNKNOWN", "Added = new List<Child> { new Child { Number = -2 } },")
-                .Replace("TEXT", "Display");
-            var oldEntry = Compile(oldSource, "NamedOld" + mode, references).GetType("VersionModels.Entry")!;
-            var newEntry = Compile(newSource, "NamedNew" + mode, references).GetType("VersionModels.Entry")!;
-            byte[] oldBytes = (byte[])oldEntry.GetMethod("Write")!.Invoke(null, null)!;
-            byte[] newBytes = (byte[])newEntry.GetMethod("Write")!.Invoke(null, null)!;
-            const string expected = "17:19:nested:23:list:29:short";
-            Require((string)newEntry.GetMethod("Read")!.Invoke(null, [oldBytes])! == expected, "Nested forward evolution failed in " + mode);
-            Require((string)oldEntry.GetMethod("Read")!.Invoke(null, [newBytes])! == expected, "Nested backward evolution failed in " + mode);
-        }
+        string oldSource = template
+            .Replace("CHILD", "public int Number; public string Name; public string Removed;")
+            .Replace("ROOT", "public List<Child> Removed; public int Id; public Child Child; public List<Child> Children;")
+            .Replace("UNKNOWN", "Removed = new List<Child> { new Child { Number = -1 } },")
+            .Replace("TEXT", "Name");
+        string newSource = template
+            .Replace("CHILD", "public bool Added; [LuminPackOldName(\"Name\")] public string Display; public int Number;")
+            .Replace("ROOT", "public List<Child> Added; public List<Child> Children; public Child Child; public int Id;")
+            .Replace("UNKNOWN", "Added = new List<Child> { new Child { Number = -2 } },")
+            .Replace("TEXT", "Display");
+        var oldEntry = Compile(oldSource, "NamedOld", references).GetType("VersionModels.Entry")!;
+        var newEntry = Compile(newSource, "NamedNew", references).GetType("VersionModels.Entry")!;
+        byte[] oldBytes = (byte[])oldEntry.GetMethod("Write")!.Invoke(null, null)!;
+        byte[] newBytes = (byte[])newEntry.GetMethod("Write")!.Invoke(null, null)!;
+        const string expected = "17:19:nested:23:list:29:short";
+        Require((string)newEntry.GetMethod("Read")!.Invoke(null, [oldBytes])! == expected, "Nested forward evolution failed.");
+        Require((string)oldEntry.GetMethod("Read")!.Invoke(null, [newBytes])! == expected, "Nested backward evolution failed.");
         VerifyVersionDiagnostics(references);
-        Console.WriteLine("Passed scoped nested evolution across independent Full/Minimal assemblies and descriptor diagnostics.");
+        Console.WriteLine("Passed scoped nested evolution across independent Next assemblies and descriptor diagnostics.");
     }
 
     /// <summary>Checks invalid aliases, distinct names with equal keys and excessive member counts.</summary>

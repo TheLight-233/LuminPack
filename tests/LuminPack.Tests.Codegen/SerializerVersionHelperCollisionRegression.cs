@@ -85,9 +85,8 @@ internal static class SerializerVersionHelperCollisionRegression
         var restored = Generate(driver, both, out _);
         Require(combinedNames.SequenceEqual(CheckNames(restored, colliding: true)), "Restored collision changed helper identities.");
 
-        // Minimal JSON-only publication still emits version schema declarations in the binary contributions.
-        var minimal = scalarOnly.RemoveAllSyntaxTrees().AddSyntaxTrees(Tree("MinimalModels.cs", Models.Replace("namespace VersionCollision;",
-                "[assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.Minimal)]\nnamespace VersionCollision;")),
+        // JSON-only publication still emits version schema declarations in the binary contributions.
+        var jsonOnly = scalarOnly.RemoveSyntaxTrees(scalar).AddSyntaxTrees(
             Tree("JsonCalls.cs", """
                 using LuminPack;
                 using VersionCollision;
@@ -97,7 +96,7 @@ internal static class SerializerVersionHelperCollisionRegression
                     public static string Array() => LuminPackSerializer.SerializeJson(new Generic<int[]> { Value = new[] { 3, 9, 7 } });
                 }
                 """));
-        CheckNames(Generate(NewDriver(), minimal, out _), colliding: true, checkStable: false);
+        CheckNames(Generate(NewDriver(), jsonOnly, out _), colliding: true, checkStable: false);
 
         Assembly scalarAssembly = Emit(scalarOutput);
         Assembly arrayAssembly = Emit(arrayOutput);
@@ -161,7 +160,7 @@ internal static class SerializerVersionHelperCollisionRegression
     /// <summary>Checks exact legacy names and distinct names in the combined consumer.</summary>
     /// <param name="output">The resulting consumer compilation.</param>
     /// <param name="colliding">Whether both closed payloads are present.</param>
-    /// <param name="checkStable">Whether the compilation retains the unrelated full-generation control.</param>
+    /// <param name="checkStable">Whether the compilation retains the unrelated binary control.</param>
     /// <returns>The exact helper names in ordinal order.</returns>
     private static string[] CheckNames(Compilation output, bool colliding, bool checkStable = true)
     {
