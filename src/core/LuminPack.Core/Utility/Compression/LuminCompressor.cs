@@ -22,6 +22,7 @@ using System.Numerics;
 
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 #endif
 
@@ -469,9 +470,9 @@ public static class LuminCompressor
             }
             ref byte candidate = ref Unsafe.Subtract(ref ip, (nint)(uint)distance);
 
-            // ── Backward extension — free ratio improvement ───────────
-            while (Unsafe.IsAddressGreaterThan(ref ip, ref anchor)
-                && Unsafe.IsAddressGreaterThan(ref candidate, ref src)
+            // Check both bounds together, then guard the preceding-byte loads.
+            while ((Unsafe.IsAddressGreaterThan(ref ip, ref anchor)
+                & Unsafe.IsAddressGreaterThan(ref candidate, ref src))
                 && Unsafe.Subtract(ref ip, (nint)(uint)1) == Unsafe.Subtract(ref candidate, (nint)(uint)1))
             {
                 ip = ref Unsafe.Subtract(ref ip, (nint)(uint)1);
@@ -503,15 +504,16 @@ public static class LuminCompressor
                     // The same distance reaches the same mismatch one byte sooner.
                     // Keep the table update even when this probe cannot win.
                     if ((uint)(lazyDistance - 1) < (uint)lazyPosition
-                        && lazyDistance != distance)
+                        & lazyDistance != distance)
                     {
                         ref byte lcand = ref Unsafe.Subtract(ref lip, (nint)(uint)lazyDistance);
                         // A winning lazy match must reach beyond the current
-                        // length. Reject a mismatching final word before rescanning.
+                        // length. After the range check, test both ends independently
+                        // before rescanning the interior.
                         if ((nint)Unsafe.ByteOffset(ref lip, ref extLimit) > matchLen
-                            && ReadU32(ref lcand) == (uint)lazyWord
-                            && ReadU32(ref Unsafe.Add(ref lip, (nint)(uint)(matchLen - 3)))
-                                == ReadU32(ref Unsafe.Add(ref lcand, (nint)(uint)(matchLen - 3))))
+                            && (ReadU32(ref lcand) == (uint)lazyWord
+                                & ReadU32(ref Unsafe.Add(ref lip, (nint)(uint)(matchLen - 3)))
+                                    == ReadU32(ref Unsafe.Add(ref lcand, (nint)(uint)(matchLen - 3)))))
                         {
                             int lazyLen = MinMatch + ExtendMatchPrefix(
                                 ref Unsafe.Add(ref lip, (nint)(uint)MinMatch),
@@ -526,8 +528,8 @@ public static class LuminCompressor
                                 matchLen = lazyLen;
                                 // Re-run backward extension from the new (lazy) ip.
                                 int backwardLength = 0;
-                                while (Unsafe.IsAddressGreaterThan(ref ip, ref anchor)
-                                    && Unsafe.IsAddressGreaterThan(ref candidate, ref src)
+                                while ((Unsafe.IsAddressGreaterThan(ref ip, ref anchor)
+                                    & Unsafe.IsAddressGreaterThan(ref candidate, ref src))
                                     && Unsafe.Subtract(ref ip, (nint)(uint)1) == Unsafe.Subtract(ref candidate, (nint)(uint)1))
                                 {
                                     ip = ref Unsafe.Subtract(ref ip, (nint)(uint)1);
@@ -545,26 +547,22 @@ public static class LuminCompressor
             int matchOff = (int)Unsafe.ByteOffset(ref candidate, ref ip);
             int matchNib = matchLen - MinMatch;
 
-            // ── Emit sequence ─────────────────────────────────────────
-            op = (byte)(((litLen < 15 ? litLen : 15) << 4)
-                       | (matchNib < 15 ? matchNib : 15));
-            op = ref Unsafe.Add(ref op, (nint)(uint)1);
-            if (litLen >= 15)
-                op = ref WriteExtendedLength(ref op, litLen - 15);
-            // Each fixed copy reaches at most eight bytes beyond the literals.
-            // MatchGuard covers the input. The distance, final token and LastLiterals
-            // guarantee at least eight more output bytes, all overwritten below.
-            if (litLen <= 8)
-                LuminPackMarshal.CopyBlockUnaligned(ref op, ref anchor, 8);
-            else if (litLen <= 16)
-                LuminPackMarshal.CopyBlockUnaligned(ref op, ref anchor, 16);
+            // Pack the distance and optional single-byte extension in one store.
+            // MatchGuard covers the input word. Even with no literals the
+            // distance, final token and LastLiterals cover eight output bytes.
+            // The next sequence overwrites any unused high bytes of packed.
+            if (BitConverter.IsLittleEndian && litLen <= 8 && matchNib < 15 + byte.MaxValue)
+            {
+                op = (byte)((litLen << 4) | Math.Min(matchNib, 15));
+                LuminPackMarshal.CopyBlockUnaligned(ref Unsafe.Add(ref op, 1), ref anchor, 8);
+                int packed = matchOff | ((matchNib - 15) << 16);
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref op, 1 + litLen), packed);
+                op = ref Unsafe.Add(ref op, 1 + litLen + OffsetBytes + (matchNib >= 15 ? 1 : 0));
+            }
             else
-                CopyLongLiterals(ref op, ref anchor, (uint)litLen);
-            op = ref Unsafe.Add(ref op, unchecked((nint)(uint)(litLen)));
-            Unsafe.WriteUnaligned(ref op, (ushort)matchOff);
-            op = ref Unsafe.Add(ref op, (nint)(uint)OffsetBytes);
-            if (matchNib >= 15)
-                op = ref WriteExtendedLength(ref op, matchNib - 15);
+            {
+                op = ref WriteLongSequence(ref op, ref anchor, litLen, matchNib, matchOff);
+            }
 
             ip = ref Unsafe.Add(ref ip, unchecked((nint)(uint)(matchLen)));
             anchor = ref ip;
@@ -585,7 +583,39 @@ public static class LuminCompressor
         return (int)Unsafe.ByteOffset(ref dst, ref op);
     }
 
-    /// <summary>Locates an early mismatch in two words before entering the vector loop or bounded tail.</summary>
+    /// <summary>Emits a match with general literal and length handling outside the short sequence loop.</summary>
+    /// <param name="op">The next token position.</param>
+    /// <param name="anchor">The first input literal.</param>
+    /// <param name="litLen">The number of literal bytes before the match.</param>
+    /// <param name="matchNib">The match length minus the minimum match, before saturation.</param>
+    /// <param name="matchOff">The validated backward distance.</param>
+    /// <returns>The output position immediately after the sequence.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static ref byte WriteLongSequence(ref byte op, ref byte anchor, int litLen, int matchNib, int matchOff)
+    {
+        op = (byte)(((litLen < 15 ? litLen : 15) << 4)
+                   | (matchNib < 15 ? matchNib : 15));
+        op = ref Unsafe.Add(ref op, (nint)(uint)1);
+        if (litLen >= 15)
+            op = ref WriteExtendedLength(ref op, litLen - 15);
+        // Each fixed copy reaches at most eight bytes beyond the literals.
+        // MatchGuard covers the input. The distance, final token and LastLiterals
+        // guarantee at least eight more output bytes, all overwritten below.
+        if (litLen <= 8)
+            LuminPackMarshal.CopyBlockUnaligned(ref op, ref anchor, 8);
+        else if (litLen <= 16)
+            LuminPackMarshal.CopyBlockUnaligned(ref op, ref anchor, 16);
+        else
+            LuminPackMarshal.CopyBlockUnaligned(ref op, ref anchor, (uint)litLen);
+        op = ref Unsafe.Add(ref op, unchecked((nint)(uint)(litLen)));
+        Unsafe.WriteUnaligned(ref op, (ushort)matchOff);
+        op = ref Unsafe.Add(ref op, (nint)(uint)OffsetBytes);
+        if (matchNib >= 15)
+            op = ref WriteExtendedLength(ref op, matchNib - 15);
+        return ref op;
+    }
+
+    /// <summary>Locates an early mismatch in three words before entering the vector loop or bounded tail.</summary>
     /// <param name="a">The first byte after the confirmed prefix.</param>
     /// <param name="b">The corresponding byte in the earlier candidate.</param>
     /// <param name="limit">The exclusive match limit for the later position.</param>
@@ -594,7 +624,7 @@ public static class LuminCompressor
     private static int ExtendMatchPrefix(ref byte a, ref byte b, ref byte limit)
     {
 #if NET8_0_OR_GREATER
-        if (Unsafe.SizeOf<IntPtr>() == 8 && Unsafe.ByteOffset(ref a, ref limit) >= 16)
+        if (Unsafe.SizeOf<IntPtr>() == 8 && Unsafe.ByteOffset(ref a, ref limit) >= 24)
         {
             ulong difference = ReadU64(ref a) ^ ReadU64(ref b);
             if (difference != 0)
@@ -602,19 +632,14 @@ public static class LuminCompressor
             difference = ReadU64(ref Unsafe.Add(ref a, 8)) ^ ReadU64(ref Unsafe.Add(ref b, 8));
             if (difference != 0)
                 return 8 + TrailingZeroBytes(difference);
-            return 16 + ExtendMatch(ref Unsafe.Add(ref a, 16), ref Unsafe.Add(ref b, 16), ref limit);
+            difference = ReadU64(ref Unsafe.Add(ref a, 16)) ^ ReadU64(ref Unsafe.Add(ref b, 16));
+            if (difference != 0)
+                return 16 + TrailingZeroBytes(difference);
+            return 24 + ExtendMatch(ref Unsafe.Add(ref a, 24), ref Unsafe.Add(ref b, 24), ref limit);
         }
 #endif
         return ExtendMatch(ref a, ref b, ref limit);
     }
-
-    /// <summary>Keeps the variable-size copy dispatch out of the short sequence loop.</summary>
-    /// <param name="destination">The first literal byte in the output.</param>
-    /// <param name="source">The first literal byte in the input.</param>
-    /// <param name="length">The exact number of literal bytes.</param>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void CopyLongLiterals(ref byte destination, ref byte source, uint length)
-        => LuminPackMarshal.CopyBlockUnaligned(ref destination, ref source, length);
 
     /// <summary>Writes the common frame signature and uncompressed byte length.</summary>
     /// <param name="destination">The start of a reserved frame.</param>
@@ -907,12 +932,8 @@ public static class LuminCompressor
             return;
         }
 
-        // Overlapping periodic fill.
-        // KEY INSIGHT: when offset >= 8, no single 8-byte read window overlaps
-        // its corresponding 8-byte write window (read=[dst-offset, dst-offset+8),
-        // write=[dst, dst+8), gap = offset >= 8).  Safe to bulk-copy 8 bytes/iter.
-        // For offset 2–7 the windows DO overlap; fall back to byte-by-byte.
-        ref byte end = ref Unsafe.Add(ref dst, unchecked((nint)(uint)(len)));
+        // An individual transfer never exceeds its distance from the source.
+        ref byte end = ref Unsafe.Add(ref dst, unchecked((nint)(uint)len));
         if (offset >= 8)
         {
 #if NET8_0_OR_GREATER
@@ -939,7 +960,31 @@ public static class LuminCompressor
             CopyMatchCore8(ref dst, ref src, ref end);
             return;
         }
-        // offset 2–7: byte-by-byte (period too small for bulk tricks without scatter)
+
+        if (len >= 8)
+        {
+            // For periods 2..7, two ordered two-byte copies initialize four bytes.
+            // A multiple of the period preserves phase and backs each wider
+            // load with bytes initialized by the preceding stores.
+            LuminPackMarshal.CopyBlockUnaligned(ref dst, ref src, 2);
+            LuminPackMarshal.CopyBlockUnaligned(ref Unsafe.Add(ref dst, 2), ref Unsafe.Add(ref src, 2), 2);
+            int step = offset < 4 ? offset * 2 : offset;
+            LuminPackMarshal.CopyBlockUnaligned(ref Unsafe.Add(ref dst, 4), ref Unsafe.Add(ref dst, 4 - step), 4);
+            if (len < 16)
+            {
+                if (len > 12)
+                    LuminPackMarshal.CopyBlockUnaligned(ref Unsafe.Add(ref dst, 8), ref Unsafe.Add(ref dst, 8 - step), 4);
+                LuminPackMarshal.CopyBlockUnaligned(ref Unsafe.Add(ref dst, len - 4), ref Unsafe.Add(ref dst, len - 4 - step), 4);
+                return;
+            }
+
+            // For period three only eleven bytes exist at this point, so
+            // use distance nine instead of doubling six to twelve.
+            int stride = offset == 3 ? 9 : step * 2;
+            CopyMatchCore8(ref Unsafe.Add(ref dst, 8), ref Unsafe.Add(ref dst, 8 - stride), ref end);
+            return;
+        }
+
         while ((long)Unsafe.ByteOffset(ref dst, ref end) > 0)
         {
             dst = src;
@@ -970,7 +1015,7 @@ public static class LuminCompressor
         }
     }
 
-    /// <summary>Bounded 8-byte copies for distances of at least eight, followed by a byte tail.</summary>
+    /// <summary>Copies an overlapping match of at least eight bytes at a distance of at least eight.</summary>
     /// <param name="dst">The destination receiving the result.</param>
     /// <param name="src">The input data to process.</param>
     /// <param name="end">The end used by this operation.</param>
@@ -986,12 +1031,11 @@ public static class LuminCompressor
             dst = ref Unsafe.Add(ref dst, (nint)(uint)8);
             src = ref Unsafe.Add(ref src, (nint)(uint)8);
         }
-        while ((long)Unsafe.ByteOffset(ref dst, ref end) > 0)
-        {
-            dst = src;
-            dst = ref Unsafe.Add(ref dst, (nint)(uint)1);
-            src = ref Unsafe.Add(ref src, (nint)(uint)1);
-        }
+        // At least one word has already been written here or by the wider
+        // loop. Anchor the last word at end, keeping the same distance.
+        nint tail = Unsafe.ByteOffset(ref dst, ref end);
+        if (tail != 0)
+            LuminPackMarshal.CopyBlockUnaligned(ref Unsafe.Subtract(ref end, 8), ref Unsafe.Add(ref src, tail - 8), 8);
     }
 
 #if NET8_0_OR_GREATER
@@ -1141,6 +1185,23 @@ public static class LuminCompressor
         return ExtendMatch128(ref a, ref b, ref start, ref limit);
     }
 
+    /// <summary>Counts the leading equal bytes of a 16-byte SIMD comparison.</summary>
+    /// <param name="equal">One all-ones byte for each equal lane, zero otherwise.</param>
+    /// <returns>The index of the first differing byte, or 16 if all lanes are equal.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CountEqualBytes(Vector128<byte> equal)
+    {
+        if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+        {
+            // SHRN keeps the middle eight bits of each 16-bit pair, packing
+            // two comparison bytes into adjacent nibbles in input order.
+            ulong pairs = AdvSimd.ShiftRightLogicalNarrowingLower(equal.AsUInt16(), 4).AsUInt64().ToScalar();
+            return BitOperations.TrailingZeroCount(~pairs) >> 2;
+        }
+        // The upper 16 mask bits are zero, so a full match stops at bit 16.
+        return BitOperations.TrailingZeroCount(~equal.ExtractMostSignificantBits());
+    }
+
     /// <summary>SIMD match extension with bounded 128-bit vectors on x86 and ARM64.</summary>
     /// <param name="a">The a used by this operation.</param>
     /// <param name="b">The b used by this operation.</param>
@@ -1161,15 +1222,15 @@ public static class LuminCompressor
             {
                 if (!Vector128.EqualsAll(d0, Vector128<byte>.Zero))
                     return (int)Unsafe.ByteOffset(ref start, ref a)
-                        + BitOperations.TrailingZeroCount(~Vector128.Equals(d0, Vector128<byte>.Zero).ExtractMostSignificantBits());
+                        + CountEqualBytes(Vector128.Equals(d0, Vector128<byte>.Zero));
                 if (!Vector128.EqualsAll(d1, Vector128<byte>.Zero))
                     return (int)Unsafe.ByteOffset(ref start, ref a) + 16
-                        + BitOperations.TrailingZeroCount(~Vector128.Equals(d1, Vector128<byte>.Zero).ExtractMostSignificantBits());
+                        + CountEqualBytes(Vector128.Equals(d1, Vector128<byte>.Zero));
                 if (!Vector128.EqualsAll(d2, Vector128<byte>.Zero))
                     return (int)Unsafe.ByteOffset(ref start, ref a) + 32
-                        + BitOperations.TrailingZeroCount(~Vector128.Equals(d2, Vector128<byte>.Zero).ExtractMostSignificantBits());
+                        + CountEqualBytes(Vector128.Equals(d2, Vector128<byte>.Zero));
                 return (int)Unsafe.ByteOffset(ref start, ref a) + 48
-                        + BitOperations.TrailingZeroCount(~Vector128.Equals(d3, Vector128<byte>.Zero).ExtractMostSignificantBits());
+                        + CountEqualBytes(Vector128.Equals(d3, Vector128<byte>.Zero));
             }
             a = ref Unsafe.Add(ref a, (nint)(uint)64);
             b = ref Unsafe.Add(ref b, (nint)(uint)64);
@@ -1177,13 +1238,9 @@ public static class LuminCompressor
         }
         while (remaining >= 16)
         {
-            // Only the low 16 mask bits are meaningful for a 16-byte vector.
-            uint mask = Vector128.Equals(
-                Vector128.LoadUnsafe(ref a), Vector128.LoadUnsafe(ref b))
-                .ExtractMostSignificantBits();
-            if ((mask & 0xFFFF) != 0xFFFF)
-                return (int)Unsafe.ByteOffset(ref start, ref a)
-                     + (int)BitOperations.TrailingZeroCount(~mask);
+            int count = CountEqualBytes(Vector128.Equals(Vector128.LoadUnsafe(ref a), Vector128.LoadUnsafe(ref b)));
+            if (count != 16)
+                return (int)Unsafe.ByteOffset(ref start, ref a) + count;
             a = ref Unsafe.Add(ref a, (nint)(uint)16);
             b = ref Unsafe.Add(ref b, (nint)(uint)16);
             remaining -= 16;

@@ -10,7 +10,7 @@ namespace LuminPack.Burst
 {
     internal static unsafe class CoreCompression
     {
-        // Core source SHA256: Utility/Compression/LuminCompressor.cs 860A6C42E9498CCA9DDF5D42CE2194776E94CB3D2D2D4CF756A3606ED8F38F43
+        // Core source SHA256: Utility/Compression/LuminCompressor.cs 4C5171DBF4B10FC5D714E26DAECBC65799ADE207D91399E4C3770DE76D288FD3
         /// <summary>Copies match to the supplied destination.</summary>
         /// <param name="dst">The destination receiving the result.</param>
         /// <param name="src">The input data to process.</param>
@@ -37,12 +37,8 @@ namespace LuminPack.Burst
                 return;
             }
 
-            // Overlapping periodic fill.
-            // KEY INSIGHT: when offset >= 8, no single 8-byte read window overlaps
-            // its corresponding 8-byte write window (read=[dst-offset, dst-offset+8),
-            // write=[dst, dst+8), gap = offset >= 8).  Safe to bulk-copy 8 bytes/iter.
-            // For offset 2–7 the windows DO overlap; fall back to byte-by-byte.
-            ref byte end = ref Unsafe.Add(ref dst, unchecked((nint)(uint)(len)));
+            // An individual transfer never exceeds its distance from the source.
+            ref byte end = ref Unsafe.Add(ref dst, unchecked((nint)(uint)len));
             if (offset >= 8)
             {
                 // LZ4 wild-copy style: widen the bulk copy when the offset guarantees the
@@ -71,7 +67,30 @@ namespace LuminPack.Burst
                 return;
             }
 
-            // offset 2–7: byte-by-byte (period too small for bulk tricks without scatter)
+            if (len >= 8)
+            {
+                // For periods 2..7, two ordered two-byte copies initialize four bytes.
+                // A multiple of the period preserves phase and backs each wider
+                // load with bytes initialized by the preceding stores.
+                KernelMemory.CopyBlockUnaligned(ref dst, ref src, 2);
+                KernelMemory.CopyBlockUnaligned(ref Unsafe.Add(ref dst, 2), ref Unsafe.Add(ref src, 2), 2);
+                int step = offset < 4 ? offset * 2 : offset;
+                KernelMemory.CopyBlockUnaligned(ref Unsafe.Add(ref dst, 4), ref Unsafe.Add(ref dst, 4 - step), 4);
+                if (len < 16)
+                {
+                    if (len > 12)
+                        KernelMemory.CopyBlockUnaligned(ref Unsafe.Add(ref dst, 8), ref Unsafe.Add(ref dst, 8 - step), 4);
+                    KernelMemory.CopyBlockUnaligned(ref Unsafe.Add(ref dst, len - 4), ref Unsafe.Add(ref dst, len - 4 - step), 4);
+                    return;
+                }
+
+                // For period three only eleven bytes exist at this point, so
+                // use distance nine instead of doubling six to twelve.
+                int stride = offset == 3 ? 9 : step * 2;
+                CopyMatchCore8(ref Unsafe.Add(ref dst, 8), ref Unsafe.Add(ref dst, 8 - stride), ref end);
+                return;
+            }
+
             while ((long)Unsafe.ByteOffset(ref dst, ref end) > 0)
             {
                 dst = src;
@@ -102,7 +121,7 @@ namespace LuminPack.Burst
             }
         }
 
-        /// <summary>Bounded 8-byte copies for distances of at least eight, followed by a byte tail.</summary>
+        /// <summary>Copies an overlapping match of at least eight bytes at a distance of at least eight.</summary>
         /// <param name="dst">The destination receiving the result.</param>
         /// <param name="src">The input data to process.</param>
         /// <param name="end">The end used by this operation.</param>
@@ -119,12 +138,11 @@ namespace LuminPack.Burst
                 src = ref Unsafe.Add(ref src, (nint)(uint)8);
             }
 
-            while ((long)Unsafe.ByteOffset(ref dst, ref end) > 0)
-            {
-                dst = src;
-                dst = ref Unsafe.Add(ref dst, (nint)(uint)1);
-                src = ref Unsafe.Add(ref src, (nint)(uint)1);
-            }
+            // At least one word has already been written here or by the wider
+            // loop. Anchor the last word at end, keeping the same distance.
+            nint tail = Unsafe.ByteOffset(ref dst, ref end);
+            if (tail != 0)
+                KernelMemory.CopyBlockUnaligned(ref Unsafe.Subtract(ref end, 8), ref Unsafe.Add(ref src, tail - 8), 8);
         }
 
         /// <summary>Bounded 64-byte copy (offset ≥ 64); delegates the residual to the 32-byte path.</summary>
@@ -300,6 +318,24 @@ namespace LuminPack.Burst
             return ExtendMatch128(ref a, ref b, ref start, ref limit);
         }
 
+        /// <summary>Counts the leading equal bytes of a 16-byte SIMD comparison.</summary>
+        /// <param name="equal">One all-ones byte for each equal lane, zero otherwise.</param>
+        /// <returns>The index of the first differing byte, or 16 if all lanes are equal.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int CountEqualBytes(Vector128<byte> equal)
+        {
+            if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+            {
+                // SHRN keeps the middle eight bits of each 16-bit pair, packing
+                // two comparison bytes into adjacent nibbles in input order.
+                ulong pairs = AdvSimd.ShiftRightLogicalNarrowingLower(equal.AsUInt16(), 4).AsUInt64().ToScalar();
+                return BitOperations.TrailingZeroCount(~pairs) >> 2;
+            }
+
+            // The upper 16 mask bits are zero, so a full match stops at bit 16.
+            return BitOperations.TrailingZeroCount(~equal.ExtractMostSignificantBits());
+        }
+
         /// <summary>SIMD match extension with bounded 128-bit vectors on x86 and ARM64.</summary>
         /// <param name="a">The a used by this operation.</param>
         /// <param name="b">The b used by this operation.</param>
@@ -319,12 +355,12 @@ namespace LuminPack.Burst
                 if (!Vector128.EqualsAll((d0 | d1) | (d2 | d3), Vector128<byte>.Zero))
                 {
                     if (!Vector128.EqualsAll(d0, Vector128<byte>.Zero))
-                        return (int)Unsafe.ByteOffset(ref start, ref a) + BitOperations.TrailingZeroCount(~Vector128.Equals(d0, Vector128<byte>.Zero).ExtractMostSignificantBits());
+                        return (int)Unsafe.ByteOffset(ref start, ref a) + CountEqualBytes(Vector128.Equals(d0, Vector128<byte>.Zero));
                     if (!Vector128.EqualsAll(d1, Vector128<byte>.Zero))
-                        return (int)Unsafe.ByteOffset(ref start, ref a) + 16 + BitOperations.TrailingZeroCount(~Vector128.Equals(d1, Vector128<byte>.Zero).ExtractMostSignificantBits());
+                        return (int)Unsafe.ByteOffset(ref start, ref a) + 16 + CountEqualBytes(Vector128.Equals(d1, Vector128<byte>.Zero));
                     if (!Vector128.EqualsAll(d2, Vector128<byte>.Zero))
-                        return (int)Unsafe.ByteOffset(ref start, ref a) + 32 + BitOperations.TrailingZeroCount(~Vector128.Equals(d2, Vector128<byte>.Zero).ExtractMostSignificantBits());
-                    return (int)Unsafe.ByteOffset(ref start, ref a) + 48 + BitOperations.TrailingZeroCount(~Vector128.Equals(d3, Vector128<byte>.Zero).ExtractMostSignificantBits());
+                        return (int)Unsafe.ByteOffset(ref start, ref a) + 32 + CountEqualBytes(Vector128.Equals(d2, Vector128<byte>.Zero));
+                    return (int)Unsafe.ByteOffset(ref start, ref a) + 48 + CountEqualBytes(Vector128.Equals(d3, Vector128<byte>.Zero));
                 }
 
                 a = ref Unsafe.Add(ref a, (nint)(uint)64);
@@ -334,10 +370,9 @@ namespace LuminPack.Burst
 
             while (remaining >= 16)
             {
-                // Only the low 16 mask bits are meaningful for a 16-byte vector.
-                uint mask = Vector128.Equals(Vector128.LoadUnsafe(ref a), Vector128.LoadUnsafe(ref b)).ExtractMostSignificantBits();
-                if ((mask & 0xFFFF) != 0xFFFF)
-                    return (int)Unsafe.ByteOffset(ref start, ref a) + (int)BitOperations.TrailingZeroCount(~mask);
+                int count = CountEqualBytes(Vector128.Equals(Vector128.LoadUnsafe(ref a), Vector128.LoadUnsafe(ref b)));
+                if (count != 16)
+                    return (int)Unsafe.ByteOffset(ref start, ref a) + count;
                 a = ref Unsafe.Add(ref a, (nint)(uint)16);
                 b = ref Unsafe.Add(ref b, (nint)(uint)16);
                 remaining -= 16;

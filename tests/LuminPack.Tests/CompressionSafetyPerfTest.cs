@@ -28,6 +28,7 @@ internal static class CompressionSafetyPerfTest
         RunCase(results, nameof(CompactLengthBoundariesRoundTrip), CompactLengthBoundariesRoundTrip);
         RunCase(results, nameof(SharedTableKeepsShortAndLongMatches), SharedTableKeepsShortAndLongMatches);
         RunCase(results, nameof(ShortLiteralWritesStayInsideFrame), ShortLiteralWritesStayInsideFrame);
+        RunCase(results, nameof(PackedDistancesPreserveLengthBytes), PackedDistancesPreserveLengthBytes);
         RunCase(results, nameof(ShortLiteralRunsPreserveMatchSources), ShortLiteralRunsPreserveMatchSources);
         RunCase(results, nameof(InvalidShortSequencesDoNotStageBytes), InvalidShortSequencesDoNotStageBytes);
         RunCase(results, nameof(PeriodicMatchesStayInsideDestination), PeriodicMatchesStayInsideDestination);
@@ -235,6 +236,37 @@ internal static class CompressionSafetyPerfTest
         }
     }
 
+    /// <summary>Checks the exact distance, extension and next token at both packed-store cutoffs.</summary>
+    private static void PackedDistancesPreserveLengthBytes()
+    {
+        foreach (int literals in new[] { 1, 2, 3, 7, 8, 9 })
+        foreach (int length in new[] { 18, 19, 20, 272, 273, 274, 275, 401, 402 })
+        {
+            // One complete period seeds a single match up to the final five literals.
+            byte[] input = new byte[literals + length + 5];
+            for (int i = 0; i < input.Length; i++)
+                input[i] = (byte)('A' + i % literals);
+
+            var expected = new List<byte>("LUM2"u8.ToArray());
+            expected.AddRange(BitConverter.GetBytes(input.Length));
+            expected.Add((byte)((literals << 4) | Math.Min(length - 4, 15)));
+            expected.AddRange(input.AsSpan(0, literals).ToArray());
+            expected.Add((byte)literals);
+            expected.Add(0);
+            if (length >= 19)
+                AppendLength(expected, length - 19);
+            expected.Add(0x50);
+            expected.AddRange(input.AsSpan(input.Length - 5).ToArray());
+
+            int bound = LuminCompressor.GetMaxCompressedSize(input.Length);
+            byte[] output = Enumerable.Repeat((byte)0xA5, bound + 2).ToArray();
+            int written = LuminCompressor.Compress(input, output.AsSpan(1, bound));
+            Assert(output.AsSpan(1, written).SequenceEqual(expected.ToArray())
+                && output[0] == 0xA5 && output.Skip(written + 1).All(b => b == 0xA5),
+                $"A packed store changed the frame or its guard for {literals} literals and a {length}-byte match.");
+        }
+    }
+
     /// <summary>Exercises short literal copies between two matches with both tight and roomy final sequences.</summary>
     private static void ShortLiteralRunsPreserveMatchSources()
     {
@@ -301,7 +333,7 @@ internal static class CompressionSafetyPerfTest
     private static void PeriodicMatchesStayInsideDestination()
     {
         int[] distances = Enumerable.Range(1, 17).Concat(new[] { 31, 32, 33, 63, 64, 65, 127, 256, 65535 }).ToArray();
-        int[] lengths = Enumerable.Range(4, 65).Concat(new[] { 127, 128, 129, 255, 256, 257, 1023, 4097 }).ToArray();
+        int[] lengths = Enumerable.Range(4, 69).Concat(new[] { 95, 96, 97, 127, 128, 129, 135, 191, 192, 193, 255, 256, 257, 1023, 4097 }).ToArray();
         foreach (int distance in distances)
         foreach (int length in lengths)
         {
