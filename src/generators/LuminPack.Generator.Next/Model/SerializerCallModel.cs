@@ -121,6 +121,18 @@ internal enum EntryKind
     /// <summary>A framework list with a count followed by a native contiguous payload.</summary>
     RawList,
 
+    /// <summary>A memory slice of raw scalars whose default value is empty.</summary>
+    RawMemory,
+
+    /// <summary>An array segment of raw scalars whose default value has the null header.</summary>
+    RawSegment,
+
+    /// <summary>An immutable scalar array with distinct default and empty records.</summary>
+    RawImmutableArray,
+
+    /// <summary>The fixed UTC ticks and offset minutes of a portable DateTimeOffset.</summary>
+    FixedTimestamp,
+
     /// <summary>A four-component framework version behind its object marker.</summary>
     FixedVersion,
 

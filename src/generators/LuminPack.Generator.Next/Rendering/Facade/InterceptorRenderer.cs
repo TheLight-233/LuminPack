@@ -629,8 +629,8 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
             return AllocatingTextWrite(shape.Kind);
         if (shape.Kind == EntryKind.RawScalar)
             return RawWrite;
-        if (shape.Kind == EntryKind.RawList)
-            return RawListWrite.Replace("%ELEMENT%", shape.Element!);
+        if (shape.Kind is EntryKind.RawList or EntryKind.RawMemory or EntryKind.RawSegment or EntryKind.RawImmutableArray)
+            return RawSpanWrite(shape);
         if (FixedRoot(shape) is { } fixedRoot)
         {
             if (shape.Kind is not (EntryKind.RawArray or EntryKind.BigInteger or EntryKind.BitArray))
@@ -737,6 +737,9 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
                     "                int length = present ? 1 + global::System.Runtime.CompilerServices.Unsafe.SizeOf<" + shape.Element + ">() : 1;\n",
                     "                if (present) LuminPackWriter.Write(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref destination, 1), in global::System.Nullable.GetValueRefOrDefaultRef(in value));\n" +
                     "                destination = present ? (byte)0 : LuminPackCode.NullObject;\n");
+            case EntryKind.FixedTimestamp:
+                return ("                int length = " + shape.Width!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) + ";\n",
+                    "                global::LuminPack.Code.LuminPackDateTimeOffset.WriteReserved(ref destination, value);\n");
             case EntryKind.FixedObject:
             case EntryKind.FixedVersion:
                 string owner = shape.Kind == EntryKind.FixedObject ? FixedObjectOwner(shape.Element!) : "LuminPackSerializer";
@@ -1283,15 +1286,28 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
                         return buffer;
         """ + "\n";
 
-    private const string RawListWrite = """
-                        var list = value;
-                        var items = list is null ? default(global::System.ReadOnlySpan<%ELEMENT%>) :
-                            global::LuminPack.Code.LuminPackMarshal.GetListSpan(list);
-                        int length = LuminPackWriter.SpanRecordBound<%ELEMENT%>(list is null, items.Length);
+    /// <summary>Captures a contiguous scalar root once, preserving each container's default header.</summary>
+    /// <param name="shape">The supported framework storage and its element type.</param>
+    /// <returns>The allocating binary write statements.</returns>
+    private static string RawSpanWrite(EntryShape shape)
+    {
+        var (isNull, span) = shape.Kind switch
+        {
+            EntryKind.RawList => ("source is null", "isNull ? default : global::LuminPack.Code.LuminPackMarshal.GetListSpan(source)"),
+            EntryKind.RawSegment => ("source.Array is null", "source.AsSpan()"),
+            EntryKind.RawImmutableArray => ("source.IsDefault", "source.AsSpan()"),
+            _ => ("false", "source.Span"),
+        };
+        return $$"""
+                        var source = value;
+                        bool isNull = {{isNull}};
+                        global::System.ReadOnlySpan<{{shape.Element}}> items = {{span}};
+                        int length = LuminPackWriter.SpanRecordBound<{{shape.Element}}>(isNull, items.Length);
                         var buffer = global::LuminPack.Code.LuminPackMarshal.AllocateUninitializedArray<byte>(length);
-                        LuminPackWriter.WriteReservedSpan<%ELEMENT%>(ref global::System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(buffer), list is null, items);
+                        LuminPackWriter.WriteReservedSpan<{{shape.Element}}>(ref global::System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(buffer), isNull, items);
                         return buffer;
         """ + "\n";
+    }
 
     private const string MeasureRecord = """
                         var directEvaluator = new global::LuminPack.Core.LuminPackEvaluator();

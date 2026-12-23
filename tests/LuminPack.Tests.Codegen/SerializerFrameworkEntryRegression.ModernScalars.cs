@@ -158,6 +158,7 @@ internal static partial class SerializerFrameworkEntryRegression
             using System.Runtime.CompilerServices;
             using LuminPack;
             using LuminPack.Attribute;
+            using LuminPack.Utility;
             [assembly: LuminPackOption(StructLayout = LuminPackStructLayout.LAYOUT)]
             public static class FrameworkEntry
             {
@@ -169,6 +170,16 @@ internal static partial class SerializerFrameworkEntryRegression
                     int width = LuminPackStructLayout.LAYOUT == LuminPackStructLayout.Native ? Unsafe.SizeOf<DateTimeOffset>() : 10;
                     var direct = LuminPackSerializer.Serialize(value);
                     var registered = Write(value);
+                    using var retained = new LuminBufferWriter(true);
+                    LuminPackSerializer.Serialize(value, retained);
+                    if (!retained.ToArrayAndReset().AsSpan().SequenceEqual(direct))
+                        throw new Exception("Retained timestamp storage differs from the allocating entry.");
+                    LuminPackSerializer.Serialize(value, retained);
+                    LuminPackSerializer.Serialize(value, retained);
+                    var pair = retained.ToArrayAndReset();
+                    if (pair.Length != 2 * width || !pair.AsSpan(0, width).SequenceEqual(direct) ||
+                        !pair.AsSpan(width).SequenceEqual(direct))
+                        throw new Exception("A timestamp append overwrote the preceding record.");
                     if (direct.Length != width || !direct.AsSpan().SequenceEqual(registered) ||
                         !value.EqualsExact(Read<DateTimeOffset>(registered)) ||
                         LuminPackSerializer.Serialize(new[] { value }).Length != 4 + width)
@@ -184,6 +195,12 @@ internal static partial class SerializerFrameworkEntryRegression
             var target = compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(tree);
             driver = driver.RunGeneratorsAndUpdateCompilation(target, out var output, out var diagnostics);
             Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
+            var writes = driver.GetRunResult().GeneratedTrees.SelectMany(tree =>
+                tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()).Where(method =>
+                method.Identifier.ValueText.StartsWith("LuminIntercept_DateTimeOffset_", StringComparison.Ordinal) &&
+                method.ReturnType.ToString() == "byte[]").ToArray();
+            Require(writes.Length != 0 && writes.All(method => method.ToString().Contains("LuminPackDateTimeOffset.WriteReserved(",
+                StringComparison.Ordinal) == (layout != "Native")), "Incorrect direct timestamp entry in " + layout);
             Execute(output);
         }
     }

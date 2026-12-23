@@ -155,6 +155,9 @@ internal static partial class TypeModelFactory
             if (!containsReferences && (KnownValueTypes.Contains(name) || payload is StructModel
                 { Storage: StructStorage.RawUnmanaged, StoragePlan: null, Layout: null, Versioned: false, Rejection: null }))
                 return new EntryShape(EntryKind.RawScalar);
+            if (member is SpecialMember { Formatter: { Definition: FormatterDefinitions.FrameworkScalar,
+                Layout: { Type: FormatterStorageModel.Timestamp, WireSize: FormatterStorageModel.TimestampWidth } timestamp } })
+                return new EntryShape(EntryKind.FixedTimestamp, width: timestamp.WireSize);
             if (payload is StructModel { Storage: StructStorage.PortableUnmanaged, Rejection: null } structure)
             {
                 if (type is INamedTypeSymbol { IsGenericType: false } && UnmanagedOwnerFile.CanWriteFixedRoot(structure))
@@ -206,9 +209,21 @@ internal static partial class TypeModelFactory
                 type is INamedTypeSymbol { TypeArguments.Length: 1 } bag && IsKnownScalar(bag.TypeArguments[0]) &&
                 formatter.Arguments[0] is { RawCollection: true, Layout: null })
                 return new EntryShape(EntryKind.RawBag);
-            if (HasRetainedDirectWrite && type is INamedTypeSymbol { TypeArguments.Length: 1 } list &&
-                IsFrameworkCollection(list, "System.Collections.Generic.List`1") && IsKnownScalar(list.TypeArguments[0]))
-                return new EntryShape(EntryKind.RawList, FormatterName(list.TypeArguments[0]));
+            if (HasRetainedDirectWrite && type is INamedTypeSymbol { TypeArguments.Length: 1 } contiguous)
+            {
+                var kind = contiguous.Name switch
+                {
+                    "List" when IsFrameworkCollection(contiguous, "System.Collections.Generic.List`1") => EntryKind.RawList,
+                    "Memory" when IsFrameworkCollection(contiguous, "System.Memory`1") => EntryKind.RawMemory,
+                    "ReadOnlyMemory" when IsFrameworkCollection(contiguous, "System.ReadOnlyMemory`1") => EntryKind.RawMemory,
+                    "ArraySegment" when IsFrameworkCollection(contiguous, "System.ArraySegment`1") => EntryKind.RawSegment,
+                    "ImmutableArray" when IsFrameworkCollection(contiguous, "System.Collections.Immutable.ImmutableArray`1") =>
+                        EntryKind.RawImmutableArray,
+                    _ => EntryKind.Pooled,
+                };
+                if (kind != EntryKind.Pooled && IsKnownScalar(contiguous.TypeArguments[0]))
+                    return new EntryShape(kind, FormatterName(contiguous.TypeArguments[0]));
+            }
             if (type is INamedTypeSymbol { Name: "PriorityQueue", TypeArguments.Length: 2 } heap &&
                 IsFrameworkCollection(heap, "System.Collections.Generic.PriorityQueue`2") &&
                 FormatterOrderedCollectionTraits.HasPriorityAllocatingWriter(_compilation, heap))
@@ -343,7 +358,7 @@ internal static partial class TypeModelFactory
             if (!SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, _compilation.GetTypeByMetadataName(metadataName)))
                 return false;
             return SymbolEqualityComparer.Default.Equals(assembly, _compilation.GetSpecialType(SpecialType.System_Object).ContainingAssembly) ||
-                assembly.Identity.Name == "System.Collections" && assembly.Identity.PublicKeyToken.SequenceEqual(
+                assembly.Identity.Name is "System.Collections" or "System.Collections.Immutable" && assembly.Identity.PublicKeyToken.SequenceEqual(
                     new byte[] { 0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a });
         }
 

@@ -17,6 +17,7 @@ internal static class SerializerBinaryEntryShapeRegression
             using System;
             using System.Buffers;
             using System.Collections.Generic;
+            using System.Collections.Immutable;
             using System.Linq;
             using System.Reflection;
             using System.Runtime.CompilerServices;
@@ -277,6 +278,7 @@ internal static class SerializerBinaryEntryShapeRegression
                     CheckNullReadOutlining(nullObject);
                     CheckFixedReadCursor();
                     CheckSequenceLease();
+                    CheckRawScalarRoots();
                     CheckAliasedBinarySlices();
                     CheckAliasedBinaryScalarList();
                     CheckDocumentInputLimit();
@@ -648,6 +650,50 @@ internal static class SerializerBinaryEntryShapeRegression
                         throw new Exception("The outlined root accepted an empty input or changed its target.");
                 }
 
+                private static void CheckRawScalarRoots()
+                {
+                    byte[] missing = BitConverter.GetBytes(-1);
+                    byte[] empty = BitConverter.GetBytes(0);
+                    if (!LuminPackSerializer.Serialize(default(ArraySegment<int>)).AsSpan().SequenceEqual(missing) ||
+                        !LuminPackSerializer.Serialize(default(ImmutableArray<int>)).AsSpan().SequenceEqual(missing) ||
+                        !LuminPackSerializer.Serialize(ArraySegment<int>.Empty).AsSpan().SequenceEqual(empty) ||
+                        !LuminPackSerializer.Serialize(ImmutableArray<int>.Empty).AsSpan().SequenceEqual(empty) ||
+                        !LuminPackSerializer.Serialize(default(Memory<int>)).AsSpan().SequenceEqual(empty) ||
+                        !LuminPackSerializer.Serialize(default(ReadOnlyMemory<int>)).AsSpan().SequenceEqual(empty))
+                        throw new Exception("Default and empty scalar roots lost their distinct headers.");
+
+                    foreach (int count in new[] { 0, 1, 7, 8, 9, 31, 256, 4096 })
+                    {
+                        int[] data = Enumerable.Range(0, count + 4).Select(i => ~i).ToArray();
+                        var span = data.AsSpan(2, count);
+                        byte[] wire = BitConverter.GetBytes(count).Concat(MemoryMarshal.AsBytes(span).ToArray()).ToArray();
+                        var segment = new ArraySegment<int>(data, 2, count);
+                        var memory = data.AsMemory(2, count);
+                        ReadOnlyMemory<int> readOnly = memory;
+                        var immutable = ImmutableArray.Create(data, 2, count);
+                        if (!LuminPackSerializer.Serialize(segment).AsSpan().SequenceEqual(wire) ||
+                            !LuminPackSerializer.Serialize(memory).AsSpan().SequenceEqual(wire) ||
+                            !LuminPackSerializer.Serialize(readOnly).AsSpan().SequenceEqual(wire) ||
+                            !LuminPackSerializer.Serialize(immutable).AsSpan().SequenceEqual(wire) ||
+                            !LuminPackSerializer.Serialize<Memory<int>, LuminPackUtf8TokenOptions>(memory).AsSpan().SequenceEqual(wire))
+                            throw new Exception("A scalar root wrote bytes outside its captured slice.");
+                    }
+
+                    using var owner = new FaultingInput(new byte[] { 17, 43, 9, 255 });
+                    var view = owner.View.Slice(1, 2);
+                    byte[] expected = BitConverter.GetBytes(2).Concat(new byte[] { 43, 9 }).ToArray();
+                    if (!LuminPackSerializer.Serialize(view).AsSpan().SequenceEqual(expected) || owner.Reads != 1)
+                        throw new Exception("A custom memory manager was consulted more than once.");
+                    owner.Fail = true;
+                    try
+                    {
+                        _ = LuminPackSerializer.Serialize(view);
+                        throw new Exception("The custom memory access failure was swallowed.");
+                    }
+                    catch (InvalidOperationException error) when (ReferenceEquals(error, owner.Failure)) { }
+                    if (owner.Reads != 2) throw new Exception("A failed custom memory read was retried.");
+                }
+
                 private static void CheckAliasedBinarySlices()
                 {
                     foreach (int count in new[] { 0, 8, 17, 24, 32, 81, 256 })
@@ -778,7 +824,12 @@ internal static class SerializerBinaryEntryShapeRegression
                     public bool Fail;
                     public FaultingInput(byte[] bytes) => _bytes = bytes;
                     public ReadOnlyMemory<byte> View => CreateMemory(_bytes.Length);
-                    public override Span<byte> GetSpan() => Fail ? throw Failure : _bytes;
+                    public int Reads;
+                    public override Span<byte> GetSpan()
+                    {
+                        Reads++;
+                        return Fail ? throw Failure : _bytes;
+                    }
                     public override MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
                     public override void Unpin() { }
                     protected override void Dispose(bool disposing) { }
@@ -1007,6 +1058,16 @@ internal static class SerializerBinaryEntryShapeRegression
             throw new InvalidOperationException("The trailing list must use the captured span in the reserved Union payload.\n" + batch);
         var methods = declarations.Where(method => method.Identifier.ValueText.StartsWith("LuminIntercept_", StringComparison.Ordinal)).ToArray();
         VerifyNullReadBoundaries(output, methods);
+        foreach (string container in new[] { "Memory", "ReadOnlyMemory", "ArraySegment", "ImmutableArray" })
+        {
+            var entries = methods.Where(method => method.ReturnType.ToString() == "byte[]" &&
+                method.ParameterList.Parameters[0].Type?.DescendantNodesAndSelf().OfType<GenericNameSyntax>()
+                    .Any(type => type.ToString() == container + "<int>") == true).ToArray();
+            if (entries.Length == 0 || entries.Any(method =>
+                method.DescendantNodes().OfType<InvocationExpressionSyntax>().Count(call => Operation(call) == "WriteReservedSpan") != 1 ||
+                method.ToString().Contains("Rent(", StringComparison.Ordinal)))
+                throw new InvalidOperationException("Missing direct scalar write for " + container);
+        }
         var native = methods.Where(method => method.Identifier.ValueText.StartsWith("LuminIntercept_NativeCell_", StringComparison.Ordinal)).ToArray();
         var nativeNullable = methods.Single(method => method.Identifier.ValueText.StartsWith("LuminIntercept_NullableOfNativeCell_", StringComparison.Ordinal) &&
             method.ParameterList.Parameters.Any(parameter => parameter.Type?.ToString() == "LuminBufferWriter") &&
