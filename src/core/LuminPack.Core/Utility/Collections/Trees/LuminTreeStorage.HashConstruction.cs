@@ -39,8 +39,10 @@ public static partial class LuminTreeStorage
 #if NET10_0_OR_GREATER
     private static class IdentityHashSet<T>
     {
-        internal static readonly bool Available = RuntimeInformation.ProcessArchitecture == Architecture.X64 &&
-            Environment.Version.Major == 10 && Check(Probe);
+        internal static readonly bool Available =
+            (RuntimeInformation.ProcessArchitecture == Architecture.X64 && Environment.Version.Major == 10 ||
+             RuntimeInformation.ProcessArchitecture == Architecture.Arm64 && Environment.Version.Major is 10 or 11) &&
+            Check(Probe);
 
         /// <summary>Returns the probe for <c>IdentityHashSet</c>.</summary>
         /// <returns>Whether the input satisfies the probe check.</returns>

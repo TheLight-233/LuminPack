@@ -13,6 +13,7 @@ internal static class SerializerImmutablePayloadRegression
     /// <param name="references">The consumer's actual references.</param>
     internal static void Run(MetadataReference[] references)
     {
+        const string IdentitySet = "TryCreateIdentityImmutableHashSet";
         const string List = "CreateImmutableList";
         const string Dictionary = "CreateImmutableDictionary";
         const string Queue = "CreateImmutableQueue";
@@ -27,8 +28,8 @@ internal static class SerializerImmutablePayloadRegression
             .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
-        string[][] omissions = [[], [List], [Dictionary], [Queue], [Traversal], [Reversal], [StackWriter], [Borrow],
-            [JsonHash], [JsonSorted], [List, Dictionary, Queue, Traversal, Reversal, StackWriter, Borrow, JsonHash, JsonSorted], []];
+        string[][] omissions = [[], [IdentitySet], [List], [Dictionary], [Queue], [Traversal], [Reversal], [StackWriter], [Borrow],
+            [JsonHash], [JsonSorted], [IdentitySet, List, Dictionary, Queue, Traversal, Reversal, StackWriter, Borrow, JsonHash, JsonSorted], []];
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("ImmutablePayload" + mode,
@@ -50,7 +51,7 @@ internal static class SerializerImmutablePayloadRegression
                 if (!generated.SequenceEqual(Sources(Create().RunGenerators(input))))
                     throw new InvalidOperationException("Stale immutable capability in " + mode);
                 string all = string.Join("\n", generated);
-                foreach (string helper in new[] { List, Dictionary, Queue, JsonHash, JsonSorted })
+                foreach (string helper in new[] { IdentitySet, List, Dictionary, Queue, JsonHash, JsonSorted })
                     if (all.Contains("." + helper + "(", StringComparison.Ordinal) ==
                         missing.Contains(helper))
                         throw new InvalidOperationException("Incorrect selection of " + helper + " in " + mode);
@@ -119,10 +120,29 @@ internal static class SerializerImmutablePayloadRegression
             public ImmutableQueue<int> Numbers;
         }
 
+        [LuminPackable]
+        public sealed partial class IdentityItem
+        {
+            public int Number;
+        }
+
         public static class PayloadCases
         {
             public static void Check()
             {
+                var objects = new IdentityItem[] { new() { Number = 7 }, null, new() { Number = 7 } };
+                byte[] members = LuminPackSerializer.Serialize(objects);
+                IImmutableSet<IdentityItem> set = null;
+                LuminPackSerializer.Deserialize(members, ref set);
+                if (set.Count != 3 || !set.Contains(null) || set.Count(item => item?.Number == 7) != 2)
+                    throw new Exception("Identity set lost distinct elements.");
+                var prior = set;
+                bool truncated = false;
+                try { LuminPackSerializer.Deserialize(members.AsSpan(0, members.Length - 1), ref set); }
+                catch { truncated = true; }
+                if (!truncated || !ReferenceEquals(prior, set))
+                    throw new Exception("Partial identity set published.");
+
                 IImmutableDictionary<int, long> map = Enumerable.Range(0, 96).ToImmutableDictionary(i => i, i => (long)~i);
                 var wire = LuminPackSerializer.Serialize(map);
                 IImmutableDictionary<int, long> copy = null;

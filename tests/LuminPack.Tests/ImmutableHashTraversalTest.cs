@@ -33,6 +33,35 @@ public sealed class ImmutableHashTraversalTest
         }
     }
 
+    /// <summary>Preserves distinct objects with equal fields, repeated references and a null collision bucket.</summary>
+    [Fact]
+    public void IdentityConstructionKeepsFirstOccurrences()
+    {
+        var first = new Payload(1);
+        var second = new Payload(1);
+        Payload?[] items = [first, null, first, second, null, new Payload(3)];
+        foreach (int count in new[] { 2, 3, 5 })
+        {
+            if (!LuminTreeStorage.TryCreateIdentityImmutableHashSet(items, count, out var actual))
+            {
+                Assert.Null(actual);
+                continue;
+            }
+
+            var expected = ImmutableHashSet.CreateRange(items.Take(count));
+            Assert.Same(EqualityComparer<Payload?>.Default, actual.KeyComparer);
+            Assert.Equal(expected.ToArray(), actual.ToArray());
+            Assert.Equal(expected.Count, actual.Count);
+            Assert.True(actual.Remove(first).SetEquals(expected.Remove(first)));
+            Assert.True(actual.Add(items[^1]).SetEquals(expected.Add(items[^1])));
+            Assert.Equal(expected.ToArray(), actual.ToArray());
+        }
+
+        Assert.False(LuminTreeStorage.TryCreateIdentityImmutableHashSet(items, 1, out _));
+        Assert.False(LuminTreeStorage.TryCreateIdentityImmutableHashSet(new[] { "a", "a" }, 2, out _));
+        Assert.False(LuminTreeStorage.TryCreateIdentityImmutableHashSet(new[] { new CollisionComparer(), new CollisionComparer() }, 2, out _));
+    }
+
     /// <summary>Preserves reference-bearing buckets and null values without allocating replacement elements.</summary>
     [Fact]
     public void ManagedBucketsKeepTheirOriginalReferences()

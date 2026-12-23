@@ -356,7 +356,7 @@ internal static class FormatterCapabilities
             if (definition == "System.Collections.Immutable.ImmutableHashSet" &&
                 FormatterImmutableTraits.HasStagedFactory(compilation, concrete, "CreateImmutableHashSet"))
                 result.Add("BuildBinaryImmutableHashSet");
-            if (modern && !unity && definition == "System.Collections.Immutable.ImmutableHashSet" &&
+            if (modern && !unity && concrete == "ImmutableHashSet" &&
                 FormatterImmutableTraits.IsIdentityHashElement(compilation, element) &&
                 FormatterImmutableTraits.HasIdentityHashSetFactory(compilation))
                 result.Add("BuildIdentityImmutableHashSet");
