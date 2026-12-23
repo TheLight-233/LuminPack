@@ -14,7 +14,9 @@ public sealed class ImmutableScalarPayloadTest
     /// <param name="count">The number of integers in the record.</param>
     /// <param name="shared">Whether a live result is eligible for exact byte reuse.</param>
     [Theory]
-    [InlineData(15, false)]
+    [InlineData(7, false)]
+    [InlineData(8, true)]
+    [InlineData(15, true)]
     [InlineData(16, true)]
     [InlineData(8192, true)]
     [InlineData(8193, false)]
@@ -24,6 +26,9 @@ public sealed class ImmutableScalarPayloadTest
         byte[] bytes = LuminPackSerializer.Serialize(source);
         var storage = new byte[bytes.Length + 7];
         bytes.CopyTo(storage, 3);
+        // Small trees require a repeated sample before a complete byte snapshot is admitted.
+        ImmutableList<int> sample = null!;
+        LuminPackSerializer.Deserialize(bytes, ref sample);
         ImmutableList<int> first = null!;
         ImmutableList<int> second = null!;
         LuminPackSerializer.Deserialize(bytes, ref first);
@@ -40,6 +45,47 @@ public sealed class ImmutableScalarPayloadTest
             Assert.Equal(~index, second[index]);
             Assert.Equal(index, first[index]);
         }
+    }
+
+    /// <summary>Distinguishes payloads with equal admission samples and checks cross-owner result identity.</summary>
+    [Fact]
+    public void SmallTreeSamplesNeverSupplyTheResult()
+    {
+        int[] items = [0, 12, 24, 36, 48, 60, 72, 0];
+        byte[] wire = LuminPackSerializer.Serialize(items);
+        IImmutableList<int> first = null!;
+        LuminPackSerializer.Deserialize(wire, ref first);
+        ImmutableList<int> second = null!;
+        LuminPackSerializer.Deserialize(wire, ref second);
+        IImmutableList<int> copy = null!;
+        LuminPackSerializer.Deserialize(wire, ref copy);
+        Assert.Same(second, copy);
+        var changed = (int[])items.Clone();
+        changed[4]++;
+        LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(changed), ref copy);
+        Assert.NotSame(second, copy);
+        Assert.Equal(changed, copy);
+        Assert.Equal(items, second);
+
+        int[] distinct = Enumerable.Range(30, 8).ToArray();
+        byte[] setWire = LuminPackSerializer.Serialize(distinct);
+        ImmutableHashSet<int> hash = null!;
+        LuminPackSerializer.Deserialize(setWire, ref hash);
+        LuminPackSerializer.Deserialize(setWire, ref hash);
+        IImmutableSet<int> view = null!;
+        LuminPackSerializer.Deserialize(setWire, ref view);
+        Assert.Same(hash, view);
+        ImmutableSortedSet<int> sorted = null!;
+        LuminPackSerializer.Deserialize(setWire, ref sorted);
+        LuminPackSerializer.Deserialize(setWire, ref sorted);
+        ImmutableSortedSet<int> again = null!;
+        LuminPackSerializer.Deserialize(setWire, ref again);
+        Assert.Same(sorted, again);
+        Assert.Equal(distinct, again);
+        setWire[sizeof(int) * 3] ^= 0x40;
+        LuminPackSerializer.Deserialize(setWire, ref again);
+        Assert.NotSame(sorted, again);
+        Assert.Equal(distinct, sorted);
     }
 
     /// <summary>Checks reverse construction, cross-entry hits, byte limits and failed suffix validation.</summary>

@@ -158,6 +158,7 @@ namespace LuminPack
             private readonly global::System.WeakReference<object> _result = new global::System.WeakReference<object>(null!);
             private byte[] _bytes = global::System.Array.Empty<byte>();
             private int _length;
+            private long _treeProbe = -1;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static bool TryRead<T>(ref LuminPackReader reader, object? current, int bytes, out T value) where T : class
@@ -220,11 +221,28 @@ namespace LuminPack
                 s_last = this;
             }
 
-            internal static void Record<T>(object value, T[] items, int count) where T : unmanaged
+            // Tree construction starts using the staged builder at eight elements.
+            internal const int MinimumTreeCount = 8;
+            internal const int MinimumSequenceCount = 16;
+
+            internal static void Record<T>(object value, T[] items, int count, bool tree = false) where T : unmanaged
             {
-                if (count < 16 || count > Limit / global::System.Runtime.CompilerServices.Unsafe.SizeOf<T>())
+                if (count < (tree ? MinimumTreeCount : MinimumSequenceCount) ||
+                    count > Limit / global::System.Runtime.CompilerServices.Unsafe.SizeOf<T>())
                     return;
                 var source = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(items.AsSpan(0, count));
+                if (count < MinimumSequenceCount)
+                {
+                    // Only short trees qualify. A repeated sample admits a private copy, never a hit.
+                    uint sample = global::System.Runtime.InteropServices.MemoryMarshal.Read<uint>(source) ^
+                        unchecked(global::System.Runtime.InteropServices.MemoryMarshal.Read<uint>(source.Slice(source.Length - 4)) * 397u);
+                    var prior = s_last ??= new LuminImmutablePayload();
+                    if (prior._treeProbe != sample)
+                    {
+                        prior._treeProbe = sample;
+                        return;
+                    }
+                }
                 var slot = Prepare(source.Length);
                 source.CopyTo(slot._bytes);
                 slot._result.SetTarget(value);

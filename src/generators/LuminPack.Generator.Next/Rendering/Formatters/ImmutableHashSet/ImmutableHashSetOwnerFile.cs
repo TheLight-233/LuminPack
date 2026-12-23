@@ -170,27 +170,8 @@ internal static class ImmutableHashSetOwnerFile
                     break;
                 case FormatterSection.Roots:
                 {
-                    w.Line(preserve);
-                    w.Line(w.MethodImpl("NoInlining"));
-                    w.Line("internal static void RootRead(");
-                    w.Line("    scoped ref " + reader + " reader,");
-                    w.Line("    scoped ref " + sequence + " value)");
-                    w.Open();
-                    w.Line("int length = reader.ReadLength(" + memory + ".SizeOf<" + scalar + ">());");
-                    w.Line("if (length < 0)");
-                    w.Open();
-                    w.Line("value = null;");
-                    w.Line("return;");
-                    w.Close();
-                    w.Blank();
-                    w.Line("if (length == 0)");
-                    w.Open();
-                    w.Line("value = " + sequence + ".Empty;");
-                    w.Line("return;");
-                    w.Close();
                     bool remember = set.FindFormatter(sequence)?.Supports("ImmutableScalarPayload") == true;
-                    if (remember)
-                        ImmutableInterfaceOwnerFile.TryReadPayload(w, sequence, memory, scalar);
+                    ImmutableInterfaceOwnerFile.BeginTreeRead(w, sequence, scalar, remember);
                     w.Line("var pooled = global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Rent(length);");
                     w.Line("try");
                     w.Open();
@@ -230,6 +211,11 @@ internal static class ImmutableHashSetOwnerFile
                     w.Line("var previousItems = new global::System.ReadOnlySpan<" + scalar + ">(" + prior + ", 0, length);");
                     w.Line("if (" + marshal + ".AsBytes(previousItems).SequenceEqual(input))");
                     w.Open();
+                    if (remember)
+                    {
+                        w.Line("if (length >= LuminImmutablePayload.MinimumTreeCount && length < LuminImmutablePayload.MinimumSequenceCount && " + candidate + ".Last.TryGetTarget(out var built) && object.ReferenceEquals(candidate, built))");
+                        w.Line("    LuminImmutablePayload.Record(candidate, pooled, length, tree: true);");
+                    }
                     w.Line(candidate + ".Last.SetTarget(candidate);");
                     w.Line("value = candidate;");
                     w.Line("return;");
@@ -251,7 +237,7 @@ internal static class ImmutableHashSetOwnerFile
                     w.Line(candidate + ".Last.SetTarget(completed);");
                     w.Line("value = completed;");
                     if (remember)
-                        w.Line("LuminImmutablePayload.Record(value, pooled, length);");
+                        w.Line("LuminImmutablePayload.Record(value, pooled, length, tree: true);");
                     w.Close();
                     w.Line("finally");
                     w.Open();

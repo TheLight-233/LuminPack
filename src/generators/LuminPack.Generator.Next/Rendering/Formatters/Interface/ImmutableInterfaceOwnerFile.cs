@@ -370,6 +370,50 @@ internal static partial class ImmutableInterfaceOwnerFile
         }
     }
 
+    /// <summary>Opens a raw immutable tree read with an inline checked hit and an outlined builder.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="sequence">The concrete list or set type.</param>
+    /// <param name="scalar">The raw element type.</param>
+    /// <param name="remember">Whether this type permits complete payload reuse.</param>
+    internal static void BeginTreeRead(CodeWriter w, string sequence, string scalar, bool remember)
+    {
+        string memory = w.A("Unsafe");
+        w.Line(w.Preserve);
+        w.Line(w.MethodImpl(remember ? "AggressiveInlining" : "NoInlining"));
+        w.Line("internal static void RootRead(");
+        w.Line("    scoped ref LuminPackReader reader,");
+        w.Line("    scoped ref " + sequence + " value)");
+        w.Open();
+        w.Line("int length = reader.ReadLength(" + memory + ".SizeOf<" + scalar + ">());");
+        if (remember)
+        {
+            w.Line("if (length >= LuminImmutablePayload.MinimumTreeCount &&");
+            w.Line("    LuminImmutablePayload.TryRead<" + sequence + ">(ref reader, value, checked(length * " +
+                memory + ".SizeOf<" + scalar + ">()), out var same))");
+            w.Open();
+            w.Line("value = same;");
+            w.Line("return;");
+            w.Close();
+            w.Line("ReadTreeMiss(ref reader, ref value, length);");
+            w.Close();
+            w.Blank();
+            w.Line(w.MethodImpl("NoInlining"));
+            w.Line("private static void ReadTreeMiss(scoped ref LuminPackReader reader, scoped ref " + sequence + " value, int length)");
+            w.Open();
+        }
+        w.Line("if (length < 0)");
+        w.Open();
+        w.Line("value = null;");
+        w.Line("return;");
+        w.Close();
+        w.Blank();
+        w.Line("if (length == 0)");
+        w.Open();
+        w.Line("value = " + sequence + ".Empty;");
+        w.Line("return;");
+        w.Close();
+    }
+
     /// <summary>Emits the complete payload comparison shared by raw immutable sequence owners.</summary>
     /// <param name="w">The generated writer.</param>
     /// <param name="target">The actual immutable type published by this reader.</param>
@@ -492,7 +536,7 @@ internal static partial class ImmutableInterfaceOwnerFile
                 {
                     w.Line("value = global::LuminPack.Utility.LuminTreeStorage.CreateFrameworkImmutableHashSet(pooled, length);");
                     if (remember)
-                        w.Line("LuminImmutablePayload.Record(value, pooled, length);");
+                        w.Line("LuminImmutablePayload.Record(value, pooled, length, tree: true);");
                 }, rawBlock: c.RawTreeElements);
                 return;
             }
@@ -507,7 +551,9 @@ internal static partial class ImmutableInterfaceOwnerFile
         {
             build(c);
             if (remember)
-                w.Line("LuminImmutablePayload.Record(value, pooled, length);");
+                w.Line(family == "ImmutableList" ?
+                    "LuminImmutablePayload.Record(value, pooled, length, tree: true);" :
+                    "LuminImmutablePayload.Record(value, pooled, length);");
         }, rawBlock: remember || family == "ImmutableQueue" && c.RawTreeElements);
     }
 

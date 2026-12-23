@@ -140,35 +140,17 @@ internal static class ImmutableListOwnerFile
                     break;
                 case FormatterSection.Roots:
                 {
-                    w.Line(preserve);
-                    w.Line(w.MethodImpl("NoInlining"));
-                    w.Line("internal static void RootRead(");
-                    w.Line("    scoped ref " + reader + " reader,");
-                    w.Line("    scoped ref " + sequence + " value)");
-                    w.Open();
-                    w.Line("int length = reader.ReadLength(" + memory + ".SizeOf<" + scalar + ">());");
-                    w.Line("if (length < 0)");
-                    w.Open();
-                    w.Line("value = null;");
-                    w.Line("return;");
-                    w.Close();
-                    w.Blank();
-                    w.Line("if (length == 0)");
-                    w.Open();
-                    w.Line("value = " + sequence + ".Empty;");
-                    w.Line("return;");
-                    w.Close();
+                    bool remember = set.FindFormatter(sequence)?.Supports("ImmutableScalarPayload") == true;
+                    ImmutableInterfaceOwnerFile.BeginTreeRead(w, sequence, scalar, remember);
                     if (GenericIdentity.IsRaw(scalar) && set.FindFormatter(sequence)?.Supports("ImmutableListSmallNativeRead") == true)
                     {
-                        w.Line("if (reader.TryReadSmallNativeSpan<" + scalar + ">(length, out var borrowed))");
+                        string condition = remember ? "length < LuminImmutablePayload.MinimumTreeCount && " : "";
+                        w.Line("if (" + condition + "reader.TryReadSmallNativeSpan<" + scalar + ">(length, out var borrowed))");
                         w.Open();
                         w.Line("value = global::System.Collections.Immutable.ImmutableList.Create(borrowed);");
                         w.Line("return;");
                         w.Close();
                     }
-                    bool remember = set.FindFormatter(sequence)?.Supports("ImmutableScalarPayload") == true;
-                    if (remember)
-                        ImmutableInterfaceOwnerFile.TryReadPayload(w, sequence, memory, scalar);
                     w.Line("var pooled = global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Rent(length);");
                     w.Line("try");
                     w.Open();
@@ -194,7 +176,7 @@ internal static class ImmutableListOwnerFile
                         "(global::System.Collections.Generic.IEnumerable<" + scalar + ">)pooled : " +
                         "new global::System.ArraySegment<" + scalar + ">(pooled, 0, length));");
                     if (remember)
-                        w.Line("LuminImmutablePayload.Record(value, pooled, length);");
+                        w.Line("LuminImmutablePayload.Record(value, pooled, length, tree: true);");
                     w.Close();
                     w.Line("finally");
                     w.Open();
