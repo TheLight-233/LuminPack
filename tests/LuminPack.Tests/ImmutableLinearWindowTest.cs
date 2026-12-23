@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
 using System.Collections.Immutable;
+using System.Runtime.InteropServices;
 using LuminPack;
 using LuminPack.Attribute;
 using LuminPack.Code;
@@ -22,6 +23,29 @@ public sealed partial class ImmutableLinearWindowTest
             Verify(wire, (ref LuminPackWriter writer) =>
                 Assert.Equal(3, LuminPackCollectionAccess.WriteImmutableRawStack(ref writer, stack, check)));
         }
+    }
+
+    /// <summary>Checks every short write boundary across closed element types and the empty sentinel.</summary>
+    [Fact]
+    public void VerifiedNodeTraversalKeepsTheCompleteStorageOfEachHead()
+    {
+        CheckStack(Array.Empty<byte>());
+        CheckStack(new byte[] { 255, 0, 254, 1, 128, 3, 4, 7, 11 });
+        CheckStack(new[] { (A: (byte)1, B: (byte)2, C: (byte)3), ((byte)4, (byte)5, (byte)6) });
+        CheckStack(new[] { Guid.Empty, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.Empty });
+    }
+
+    /// <summary>Compares the bounded raw writer with the public top-first sequence.</summary>
+    /// <typeparam name="T">The unmanaged element type.</typeparam>
+    /// <param name="items">Values in wire order.</param>
+    private static void CheckStack<T>(T[] items) where T : unmanaged
+    {
+        var stack = ImmutableStack.CreateRange(items.Reverse());
+        var wire = MemoryMarshal.AsBytes(items.AsSpan()).ToArray();
+        foreach (bool check in new[] { true, false })
+            Verify(wire, (ref LuminPackWriter writer) =>
+                Assert.Equal(items.Length, LuminPackCollectionAccess.WriteImmutableRawStack(ref writer, stack, check)));
+        Assert.Equal(items, stack.ToArray());
     }
 
     /// <summary>Checks the count, ordered stacks and uncached back-stack lease on generated owners.</summary>

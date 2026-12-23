@@ -191,6 +191,45 @@ public static partial class LuminPackCollectionAccess
         writer.Write(in value);
     }
 
+#if NET10_0_OR_GREATER
+    /// <summary>Validates typed access to the closed framework stack before walking any payload.</summary>
+    /// <typeparam name="T">The original stack element type.</typeparam>
+    private static class ImmutableStackStorage<T>
+    {
+        internal static readonly bool Available;
+
+        /// <summary>Checks the empty sentinel, two distinct links and the exact public head address.</summary>
+        static ImmutableStackStorage()
+        {
+            if (!RuntimeFeature.IsDynamicCodeCompiled)
+                return;
+            try
+            {
+                var empty = ImmutableStack<T>.Empty;
+                var first = empty.Push(default!);
+                var second = first.Push(default!);
+                Available = Tail(empty) is null && ReferenceEquals(Tail(first), empty) &&
+                    ReferenceEquals(Tail(second), first) &&
+                    Unsafe.AreSame(ref Head(first), ref Unsafe.AsRef(in first.PeekRef())) &&
+                    Unsafe.AreSame(ref Head(second), ref Unsafe.AsRef(in second.PeekRef()));
+            }
+            catch { }
+        }
+
+        /// <summary>Locates the item stored in a nonempty node.</summary>
+        /// <param name="node">A verified nonempty stack.</param>
+        /// <returns>A tracked reference to the item.</returns>
+        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_head")]
+        internal static extern ref T Head(ImmutableStack<T> node);
+
+        /// <summary>Locates the link to the next node.</summary>
+        /// <param name="node">The verified stack node.</param>
+        /// <returns>The next stack or a null link in the empty sentinel.</returns>
+        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_tail")]
+        internal static extern ref ImmutableStack<T>? Tail(ImmutableStack<T> node);
+    }
+#endif
+
     /// <summary>Writes the immutable stack in enumeration order with a local cursor within each proven output window.</summary>
     /// <typeparam name="T">The raw element type.</typeparam>
     /// <param name="writer">The output state after the counted header.</param>
@@ -198,15 +237,44 @@ public static partial class LuminPackCollectionAccess
     /// <param name="checkCapacity">Whether the original element formatter checks the full scalar capacity.</param>
     /// <returns>The number of elements written.</returns>
     [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int WriteImmutableRawStack<T>(ref LuminPackWriter writer, ImmutableStack<T> stack, bool checkCapacity) where T : unmanaged =>
+        stack.IsEmpty ? 0 : WriteNonEmptyImmutableStack(ref writer, stack, checkCapacity);
+
+    /// <summary>Copies a nonempty stack in bounded windows, growing only at an element boundary.</summary>
+    /// <typeparam name="T">The raw element type.</typeparam>
+    /// <param name="writer">The writer after the collection header.</param>
+    /// <param name="stack">The exact framework stack.</param>
+    /// <param name="checkCapacity">Whether to check capacity for every scalar at the end of a window.</param>
+    /// <returns>The number of elements written.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static int WriteImmutableRawStack<T>(ref LuminPackWriter writer, ImmutableStack<T> stack, bool checkCapacity) where T : unmanaged
+    private static int WriteNonEmptyImmutableStack<T>(ref LuminPackWriter writer, ImmutableStack<T> stack, bool checkCapacity) where T : unmanaged
     {
         int width = Unsafe.SizeOf<T>();
         int count = 0;
         int room = writer.RecordRoom();
         ref byte cursor = ref writer.CurrentReference;
+#if NET10_0_OR_GREATER
+        bool direct = ImmutableStackStorage<T>.Available;
+#endif
         while (!stack.IsEmpty)
         {
+#if NET10_0_OR_GREATER
+            if (direct)
+            {
+                // Only copy complete items. At a short window resume through the normal growth checks.
+                while (room >= width && ImmutableStackStorage<T>.Tail(stack) is { } next)
+                {
+                    LuminPackWriter.Write(ref cursor, in ImmutableStackStorage<T>.Head(stack));
+                    cursor = ref Unsafe.Add(ref cursor, width);
+                    room -= width;
+                    stack = next;
+                    count++;
+                }
+                if (stack.IsEmpty)
+                    break;
+            }
+#endif
             stack = stack.Pop(out T item);
             if (room >= width)
             {

@@ -17,6 +17,7 @@ public static partial class LuminPackCollectionAccess
     /// <param name="reverse">Whether the newer-element stack needs reversed traversal.</param>
     /// <returns>Whether the established queue storage probe supports this traversal.</returns>
     [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool TryGetImmutableQueueTraversal<T>(ImmutableQueue<T> queue, out ImmutableStack<T>? forwards,
         out ImmutableStack<T>? backwards, out bool reverse)
     {
