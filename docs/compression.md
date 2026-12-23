@@ -41,9 +41,13 @@ The final sequence has a zero match nibble and contains only literals and their 
 
 ## Matching and execution
 
-The encoder uses a 64 KiB window, an uncleared per-thread table of low 16-bit positions, skip acceleration, backward extension and one-step lazy matching. A candidate's modular distance is validated before reading it. The table retains at most 32,768 entries (64 KiB) per thread; warm span operations need no managed allocation.
+The .NET encoder uses a 64 KiB window, an uncleared per-thread table of low 16-bit positions, skip acceleration, backward extension and one-step lazy matching. The table retains at most 32,768 entries (64 KiB) per thread. Warm span operations need no managed allocation.
+
+The primary hash uses five bytes so that two equal four-byte prefixes with different next bytes can retain separate candidates. For tables with at least 4,096 active entries, a miss during the first 32 consecutive probes also checks a four-byte hash in the same table. Once the scan starts skipping bytes, it uses only the primary hash until the next match. Every candidate must pass the modular distance check before the encoder reads and compares its first four bytes. Different match choices can produce different valid frames for the same input.
 
 Lazy matching skips a candidate at the same distance because it reaches the same end one byte sooner. Other candidates must be able to exceed the current match and agree on the word at that boundary. On modern 64-bit .NET, the encoder probes two complete eight-byte words when available, using XOR and the trailing zero count to locate a mismatch. Longer matches continue from the first unchecked byte. SIMD extension compares four complete 128-, 256- or 512-bit vectors per group. Hardware guards select the available width. Scalar and portable paths retain bounded tails and the 32-bit block-copy contract.
+
+For a sequence with a match, the encoder copies up to 16 literals with a fixed eight- or sixteen-byte store. The match guard covers the input. The distance, final token and last five literals cover the extra output bytes, which the encoder overwrites as it finishes the frame.
 
 The decoder validates a sequence before writing its literals and match. For up to eight literals with sufficient input, two four-byte copies can cover the literals and part of the validated match. The match overwrites those extra bytes before reading them. On modern 64-bit .NET, disjoint matches through 32 bytes use bounded head and tail copies.
 

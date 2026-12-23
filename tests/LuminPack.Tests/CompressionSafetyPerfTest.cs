@@ -26,6 +26,8 @@ internal static class CompressionSafetyPerfTest
         RunCase(results, nameof(ImplausibleOutputIsRejectedBeforeBufferGrowth),
             ImplausibleOutputIsRejectedBeforeBufferGrowth);
         RunCase(results, nameof(CompactLengthBoundariesRoundTrip), CompactLengthBoundariesRoundTrip);
+        RunCase(results, nameof(SharedTableKeepsShortAndLongMatches), SharedTableKeepsShortAndLongMatches);
+        RunCase(results, nameof(ShortLiteralWritesStayInsideFrame), ShortLiteralWritesStayInsideFrame);
         RunCase(results, nameof(ShortLiteralRunsPreserveMatchSources), ShortLiteralRunsPreserveMatchSources);
         RunCase(results, nameof(InvalidShortSequencesDoNotStageBytes), InvalidShortSequencesDoNotStageBytes);
         RunCase(results, nameof(PeriodicMatchesStayInsideDestination), PeriodicMatchesStayInsideDestination);
@@ -190,6 +192,49 @@ internal static class CompressionSafetyPerfTest
         }
     }
 
+    /// <summary>Checks both the four-byte fallback and the longer primary candidate in an exact LUM2 frame.</summary>
+    private static void SharedTableKeepsShortAndLongMatches()
+    {
+        // The second ABCD changes its fifth byte. It must still match four
+        // bytes without evicting the first ABCD1 needed by the third probe.
+        byte[] input = Enumerable.Repeat((byte)'!', 4096).ToArray();
+        "zABCD1ABCD2ABCD1"u8.CopyTo(input);
+        byte[] expected = Convert.FromHexString("4C554D3200100000607A4142434431050011320A001F210100FFD81D502121212121");
+        byte[] earlier = Convert.FromHexString("4C554D3200100000607A41424344310500103205002F31210100FFD81D502121212121");
+        Assert(LuminCompressor.Decompress(earlier).AsSpan().SequenceEqual(input), "The four-byte lookup frame no longer decodes.");
+        Assert(LuminCompressor.Decompress(expected).AsSpan().SequenceEqual(input), "The shared-table frame no longer decodes.");
+
+        foreach (int size in new[] { 2048, 2049, 65535, 65536, 131073 })
+        {
+            byte[] stale = BuildPseudoRandomPayload(size);
+            Assert(LuminCompressor.Decompress(LuminCompressor.Compress(stale)).AsSpan().SequenceEqual(stale),
+                "Changing the active hash width broke the round trip.");
+            Assert(LuminCompressor.Compress(input).AsSpan().SequenceEqual(expected),
+                $"The shared table lost the longer match after a {size}-byte input.");
+        }
+    }
+
+    /// <summary>Bounds fixed-width literal writes with only the distance and final sequence as headroom.</summary>
+    private static void ShortLiteralWritesStayInsideFrame()
+    {
+        for (int literals = 1; literals <= 17; literals++)
+        {
+            // A unique period followed by a single match at or near the last legal probe.
+            byte[] input = new byte[Math.Max(21, literals + 13)];
+            for (int i = 0; i < input.Length; i++)
+                input[i] = (byte)(1 + i % literals);
+
+            int bound = LuminCompressor.GetMaxCompressedSize(input.Length);
+            byte[] buffer = Enumerable.Repeat((byte)0xA5, bound + 2).ToArray();
+            int written = LuminCompressor.Compress(input, buffer.AsSpan(1, bound));
+            int expected = 8 + 1 + (literals >= 15 ? 1 : 0) + literals + 2 + 1 + 5;
+            Assert(written == expected && buffer[0] == 0xA5 && buffer.Skip(1 + written).All(b => b == 0xA5),
+                $"The encoder crossed the exact frame boundary for {literals} literals.");
+            Assert(LuminCompressor.Decompress(buffer.AsSpan(1, written)).AsSpan().SequenceEqual(input),
+                $"A fixed-width copy changed the payload for {literals} literals.");
+        }
+    }
+
     /// <summary>Exercises short literal copies between two matches with both tight and roomy final sequences.</summary>
     private static void ShortLiteralRunsPreserveMatchSources()
     {
@@ -301,13 +346,12 @@ internal static class CompressionSafetyPerfTest
     {
         byte[] left = BuildPseudoRandomPayload(1040);
         byte[] right = (byte[])left.Clone();
-        foreach (string name in new[] { "ExtendMatchPrefix", "ExtendMatch" })
-        {
-            var method = typeof(LuminCompressor).GetMethod(name,
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
-            var count = (MatchCounter)method.CreateDelegate(typeof(MatchCounter));
-            CheckMatchCounter(count, left, right);
-        }
+        // Keep the two method names visible to the NativeAOT trimmer.
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+        var prefix = typeof(LuminCompressor).GetMethod("ExtendMatchPrefix", flags)!;
+        var loop = typeof(LuminCompressor).GetMethod("ExtendMatch", flags)!;
+        CheckMatchCounter(prefix.CreateDelegate<MatchCounter>(), left, right);
+        CheckMatchCounter(loop.CreateDelegate<MatchCounter>(), left, right);
     }
 
     /// <summary>Compares every possible first mismatch with the expected prefix length.</summary>

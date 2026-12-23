@@ -42,15 +42,44 @@ public static class LuminCompressor
     private const int MinimumMatchInput = MinMatch + LastLiterals + MatchGuard;
     private const int StackCompressionLimit = 32;
 
-    // Knuth multiplicative hash — same constant as LZ4 / Snappy
+    private const int SkipShift = 5;
+    private const uint InitialSkip = 1u << SkipShift;
+    private const int SecondaryTableBits = 12;
+    // Shift the five-byte multiplier once. The upper three bytes of every
+    // little-endian input word fall out of the product modulo 2^64.
+    private const ulong HashMul5 = 889523592379UL << 24;
     private const uint HashMul4 = 2654435761u;
 
-    /// <summary>Performs the h4 step for the current operation.</summary>
-    /// <param name="v">The v used by this operation.</param>
-    /// <param name="shift">The shift used by this operation.</param>
-    /// <returns>The result of the operation.</returns>
+    /// <summary>Hashes the first five bytes of a complete word inside the match guard.</summary>
+    /// <param name="word">The input word starting at the probe position.</param>
+    /// <param name="shift">The shift for a 32-bit hash with the same table size.</param>
+    /// <returns>The primary position slot.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int H4(uint v, int shift) => (int)((v * HashMul4) >> shift);
+    private static int H5(ulong word, int shift) => (int)(unchecked(word * HashMul5) >> (shift + 32));
+
+    /// <summary>Publishes a position and reconstructs the previous slot's modular distance.</summary>
+    /// <param name="table">The first entry of the current thread's position table.</param>
+    /// <param name="hash">A slot in the active portion of the table.</param>
+    /// <param name="position">The current input position.</param>
+    /// <returns>The modular distance, which must be checked against the preceding input.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int UpdatePosition(ref ushort table, int hash, int position)
+    {
+        ushort previous = Unsafe.Add(ref table, (nint)(uint)hash);
+        Unsafe.Add(ref table, (nint)(uint)hash) = unchecked((ushort)position);
+        return unchecked((ushort)(position - previous));
+    }
+
+    /// <summary>Checks a table hit before reading the earlier four-byte prefix.</summary>
+    /// <param name="input">The current probe position.</param>
+    /// <param name="word">The four bytes required for a match.</param>
+    /// <param name="position">The number of input bytes preceding the probe.</param>
+    /// <param name="distance">The modular distance from a possibly stale slot.</param>
+    /// <returns>Whether the candidate is in range and matches the prefix.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool MatchesPrefix(ref byte input, uint word, int position, int distance)
+        => (uint)(distance - 1) < (uint)position
+            && ReadU32(ref Unsafe.Subtract(ref input, (nint)(uint)distance)) == word;
 
     // ──────────────────────────────────────────────────────────────
     //  Per-thread hash table — reused across calls, never re-zeroed
@@ -62,7 +91,7 @@ public static class LuminCompressor
     //  Stale entries from previous calls are safe because:
     //    (a) modular distance + current-position checks — reject any
     //        candidate that is not a valid prior position within the window
-    //    (b) ReadU32(candidate) == v4                 — 4-byte confirm
+    //    (b) ReadU32(candidate) == (uint)word         — 4-byte confirm
     //  Both are checked (in that order — dist BEFORE ReadU32) so no
     //  out-of-bounds read ever occurs.
     [ThreadStatic]
@@ -377,7 +406,7 @@ public static class LuminCompressor
         int hashShift = 32 - tableBits;
 
         // ── Reuse or allocate the per-thread table ────────────────
-        // CLR zero-inits on first creation → 0 = empty sentinel (ONE-TIME cost).
+        // A zero-initialized slot can suggest a real match at position zero.
         // All subsequent calls: no init, immediate reuse.
         // Stale entries are handled correctly by the inner loop's dist + confirm checks.
         var htArr = _ht;
@@ -405,53 +434,40 @@ public static class LuminCompressor
         ref byte matchLimit = ref Unsafe.Subtract(ref srcEnd, (nint)(uint)MatchGuard);
         ref byte extLimit = ref Unsafe.Subtract(ref srcEnd, (nint)(uint)LastLiterals);
 
-        // Seed position 0; start scanning from position 1.
-        Unsafe.Add(ref ht, unchecked((nint)(uint)(H4(ReadU32(ref ip), hashShift)))) = 0;
+        // The guard covers a full word at every probe, including the lazy and
+        // boundary probes. Only the low five bytes contribute to the primary hash.
+        Unsafe.Add(ref ht, (nint)(uint)H5(ReadU64(ref ip), hashShift)) = 0;
         ip = ref Unsafe.Add(ref ip, (nint)(uint)1);
 
-        // ── Skip counter — Snappy-style exponential backoff ───────
-        //  step = skip >> 5
-        //  skip=32 → step=1  (every byte — default for compressible data)
-        //  Each miss: skip++; step grows slowly.
-        //  Each match: skip=32 (reset to step=1).
-        uint skip = 32;
+        // Limit extra probes to larger tables and the first 32 misses at unit stride.
+        uint secondaryLimit = hashShift <= 32 - SecondaryTableBits ? 2 * InitialSkip : 0;
 
         while (true)
         {
-            // candidate must be initialised before the inner for-loop because
-            // C# ref locals require definite assignment; src is a safe placeholder.
-            ref byte candidate = ref src;
-            uint v4;
-
-            // ── Inner scan: find 4-byte match with skip acceleration ──
+            uint skip = InitialSkip;
+            int distance;
             for (; ; )
             {
-                v4 = ReadU32(ref ip);
+                ulong word = ReadU64(ref ip);
                 int currentPosition = (int)Unsafe.ByteOffset(ref src, ref ip);
-                int h = H4(v4, hashShift);
-                ushort storedPosition = Unsafe.Add(ref ht, unchecked((nint)(uint)(h))); // read OLD candidate position
-                Unsafe.Add(ref ht, unchecked((nint)(uint)(h))) = unchecked((ushort)currentPosition); // write CURRENT (read-before-write)
+                distance = UpdatePosition(ref ht, H5(word, hashShift), currentPosition);
+                if (MatchesPrefix(ref ip, (uint)word, currentPosition, distance))
+                    break;
 
-                // Reconstruct the nearest preceding position with the stored
-                // low 16 bits. This is the key to retaining matches beyond
-                // 64/128 KiB instead of treating wrapped positions as offsets
-                // into the first 64 KiB of the input.
-                // The ushort bounds the window. Subtracting one rejects
-                // zero and distances beyond the prefix with one comparison.
-                int distance = unchecked((ushort)(currentPosition - storedPosition));
-                if ((uint)(distance - 1) < (uint)currentPosition)
+                if (skip < secondaryLimit)
                 {
-                    candidate = ref Unsafe.Subtract(ref ip, (nint)(uint)distance);
-                    if (ReadU32(ref candidate) == v4)
+                    int hash = (int)(unchecked((uint)word * HashMul4) >> hashShift);
+                    distance = UpdatePosition(ref ht, hash, currentPosition);
+                    if (MatchesPrefix(ref ip, (uint)word, currentPosition, distance))
                         break;
                 }
 
-                ip = ref Unsafe.Add(ref ip, (nint)(uint)(skip >> 5));
+                ip = ref Unsafe.Add(ref ip, (nint)(uint)(skip >> SkipShift));
                 skip++;
                 if (!Unsafe.IsAddressLessThan(ref ip, ref matchLimit))
                     goto EMIT_LAST;
             }
-            skip = 32; // match found → reset step to 1
+            ref byte candidate = ref Unsafe.Subtract(ref ip, (nint)(uint)distance);
 
             // ── Backward extension — free ratio improvement ───────────
             while (Unsafe.IsAddressGreaterThan(ref ip, ref anchor)
@@ -480,23 +496,20 @@ public static class LuminCompressor
                 ref byte lip = ref Unsafe.Add(ref ip, (nint)(uint)1);
                 if (Unsafe.IsAddressLessThan(ref lip, ref matchLimit))
                 {
-                    uint lv4 = ReadU32(ref lip);
-                    int lh = H4(lv4, hashShift);
+                    ulong lazyWord = ReadU64(ref lip);
                     int lazyPosition = (int)Unsafe.ByteOffset(ref src, ref lip);
-                    ushort ls = Unsafe.Add(ref ht, unchecked((nint)(uint)(lh))); // read OLD candidate
-                    Unsafe.Add(ref ht, unchecked((nint)(uint)(lh))) = unchecked((ushort)lazyPosition); // write lip (read-before-write)
-                    int lazyDistance = unchecked((ushort)(lazyPosition - ls));
+                    int lazyDistance = UpdatePosition(ref ht, H5(lazyWord, hashShift), lazyPosition);
 
                     // The same distance reaches the same mismatch one byte sooner.
                     // Keep the table update even when this probe cannot win.
                     if ((uint)(lazyDistance - 1) < (uint)lazyPosition
-                        && lazyDistance != (int)Unsafe.ByteOffset(ref candidate, ref ip))
+                        && lazyDistance != distance)
                     {
                         ref byte lcand = ref Unsafe.Subtract(ref lip, (nint)(uint)lazyDistance);
                         // A winning lazy match must reach beyond the current
                         // length. Reject a mismatching final word before rescanning.
                         if ((nint)Unsafe.ByteOffset(ref lip, ref extLimit) > matchLen
-                            && ReadU32(ref lcand) == lv4
+                            && ReadU32(ref lcand) == (uint)lazyWord
                             && ReadU32(ref Unsafe.Add(ref lip, (nint)(uint)(matchLen - 3)))
                                 == ReadU32(ref Unsafe.Add(ref lcand, (nint)(uint)(matchLen - 3))))
                         {
@@ -538,12 +551,15 @@ public static class LuminCompressor
             op = ref Unsafe.Add(ref op, (nint)(uint)1);
             if (litLen >= 15)
                 op = ref WriteExtendedLength(ref op, litLen - 15);
-            // MatchGuard leaves a full word at the input. The distance, final token
-            // and LastLiterals guarantee eight more output bytes even for zero literals.
+            // Each fixed copy reaches at most eight bytes beyond the literals.
+            // MatchGuard covers the input. The distance, final token and LastLiterals
+            // guarantee at least eight more output bytes, all overwritten below.
             if (litLen <= 8)
                 LuminPackMarshal.CopyBlockUnaligned(ref op, ref anchor, 8);
+            else if (litLen <= 16)
+                LuminPackMarshal.CopyBlockUnaligned(ref op, ref anchor, 16);
             else
-                LuminPackMarshal.CopyBlockUnaligned(ref op, ref anchor, (uint)litLen);
+                CopyLongLiterals(ref op, ref anchor, (uint)litLen);
             op = ref Unsafe.Add(ref op, unchecked((nint)(uint)(litLen)));
             Unsafe.WriteUnaligned(ref op, (ushort)matchOff);
             op = ref Unsafe.Add(ref op, (nint)(uint)OffsetBytes);
@@ -558,10 +574,10 @@ public static class LuminCompressor
 
             // Refresh boundary positions ip-2 and ip-1.
             // Do NOT refresh ip itself — it is written at the top of the next for-loop.
-            Unsafe.Add(ref ht, unchecked((nint)(uint)(H4(ReadU32(ref Unsafe.Subtract(ref ip, (nint)(uint)2)), hashShift))))
-                = unchecked((ushort)(int)Unsafe.ByteOffset(ref src, ref Unsafe.Subtract(ref ip, (nint)(uint)2)));
-            Unsafe.Add(ref ht, unchecked((nint)(uint)(H4(ReadU32(ref Unsafe.Subtract(ref ip, (nint)(uint)1)), hashShift))))
-                = unchecked((ushort)(int)Unsafe.ByteOffset(ref src, ref Unsafe.Subtract(ref ip, (nint)(uint)1)));
+            int boundary = (int)Unsafe.ByteOffset(ref src, ref ip);
+            ulong keys = ReadU64(ref Unsafe.Subtract(ref ip, (nint)(uint)2));
+            Unsafe.Add(ref ht, (nint)(uint)H5(keys, hashShift)) = unchecked((ushort)(boundary - 2));
+            Unsafe.Add(ref ht, (nint)(uint)H5(keys >> 8, hashShift)) = unchecked((ushort)(boundary - 1));
         }
 
     EMIT_LAST:
@@ -591,6 +607,14 @@ public static class LuminCompressor
 #endif
         return ExtendMatch(ref a, ref b, ref limit);
     }
+
+    /// <summary>Keeps the variable-size copy dispatch out of the short sequence loop.</summary>
+    /// <param name="destination">The first literal byte in the output.</param>
+    /// <param name="source">The first literal byte in the input.</param>
+    /// <param name="length">The exact number of literal bytes.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void CopyLongLiterals(ref byte destination, ref byte source, uint length)
+        => LuminPackMarshal.CopyBlockUnaligned(ref destination, ref source, length);
 
     /// <summary>Writes the common frame signature and uncompressed byte length.</summary>
     /// <param name="destination">The start of a reserved frame.</param>
