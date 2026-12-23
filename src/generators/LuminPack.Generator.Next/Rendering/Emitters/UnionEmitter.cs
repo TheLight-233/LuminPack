@@ -1111,6 +1111,43 @@ internal static class UnionEmitter
         LocalExactCases(model) && model.UnionCases.All(static item => item.Definition == null && !item.FixedCursor &&
             !StructCase(item) && item.Model is { IsStruct: false } && !BinaryEmitter.CanWriteTaggedPrefix(item.Model));
 
+    /// <summary>Checks whether a variable-width Union can bound every payload before writing its tag.</summary>
+    /// <param name="model">A local Union with exact, non-generic class cases.</param>
+    /// <returns>Whether a contiguous writer can keep the cursor across ordinary cases.</returns>
+    internal static bool CanWriteVariableCases(PayloadRenderModel model) =>
+        !model.Unity && !model.TrackReferences && model.DeclaredProfile == null && model.Limits?.Explicit != true &&
+        LocalExactCases(model) && model.UnionCases.All(static item => item.Definition == null && !StructCase(item) &&
+            item.Model is { IsStruct: false } && (item.FixedCursor
+                ? item.Model.ManagedFixedUnionCase && BinaryEmitter.CanReserveFixedObject(item.Model) &&
+                    item.Model.Members.All(field => !field.Raw && field.Size > 0) &&
+                    item.Model.Members.Sum(field => (long)field.Size) + sizeof(uint) <= BinaryEmitter.FixedUnionWindow
+                : BinaryEmitter.CanWriteVariableRecord(item.Model)));
+
+    /// <summary>Tries the same exact cases as the ordinary tag writer without consuming an unmatched slot.</summary>
+    /// <param name="model">The framed Union whose complete case bounds are available.</param>
+    /// <param name="w">The collection writer.</param>
+    internal static void WriteVariableCases(PayloadRenderModel model, CodeWriter w)
+    {
+        foreach (var item in DispatchOrder(model))
+        {
+            w.Line("if (((object)item).GetType() == typeof(" + item.Type + "))");
+            w.Open();
+            w.Line("var value = " + w.A("Unsafe") + ".As<" + item.Type + ">(item);");
+            if (item.FixedCursor)
+            {
+                // Larger kernels can grow the writer internally, invalidating the collection's cursor.
+                int width = sizeof(uint) + item.Model.Members.Sum(field => field.Size);
+                w.Line("if (room < " + width.ToString(CultureInfo.InvariantCulture) + ") return ref " + w.A("Unsafe") + ".NullRef<byte>();");
+                w.Line("return ref global::LuminPack.LuminPackSerializer.SerializeUnionAtCursor_" + item.Readable +
+                    "(ref writer, value, ref start, " + NameHash(item) + ");");
+            }
+            else
+                BinaryEmitter.WriteVariableRecord(item.Model, w, NameHash(item));
+            w.Close();
+        }
+        w.Line("return ref " + w.A("Unsafe") + ".NullRef<byte>();");
+    }
+
     /// <summary>Dispatches known cases when the collection has already checked the tag's four bytes.</summary>
     /// <param name="model">The exact-dispatch Union contract.</param>
     /// <param name="w">The collection writer.</param>

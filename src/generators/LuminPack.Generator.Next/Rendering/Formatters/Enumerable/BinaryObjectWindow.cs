@@ -29,13 +29,30 @@ internal sealed class BinaryObjectWindow
     /// <param name="element">The element whose fields could appear in the loop.</param>
     /// <returns>A writer when all fields support bounded output without observable callbacks.</returns>
     internal static BinaryObjectWindow? Create(SharedFormatterSet set, FormatterModel? container, FormatterModel? element)
+        => Create(set, container, element, out _);
+
+    /// <summary>Renders a closed element once for both fixed and variable windows.</summary>
+    /// <param name="set">The shared formatter facts.</param>
+    /// <param name="container">The sequence that owns the loop.</param>
+    /// <param name="element">The element whose concrete fields the writer may access.</param>
+    /// <param name="variable">A record with a per-element bound for a concrete list or vector.</param>
+    /// <returns>The fixed or nullable window, if available.</returns>
+    internal static BinaryObjectWindow? Create(SharedFormatterSet set, FormatterModel? container, FormatterModel? element,
+        out PayloadRenderModel? variable)
     {
+        variable = null;
         if (container?.Supports("BinaryObjectWindow") != true || set.Options is not { Net8: true, PointerCursor: false, SpanCursor: false } ||
             element is not { OrdinaryObject: true, Payload: RecordModel record } ||
             RenderModelFactory.Create(record, set.Options) is not { } rendered)
             return null;
         if (BinaryEmitter.CanReserveFixedObject(rendered))
             return new BinaryObjectWindow(rendered, null);
+        if (container.Definition is FormatterDefinitions.Array or "System.Collections.Generic.List" &&
+            BinaryEmitter.CanWriteVariableRecord(rendered))
+        {
+            variable = rendered;
+            return null;
+        }
         // On immutable chains the per-link nullable bound costs more than the existing field writer.
         if (rendered.DeclaredProfile != null || container.Definition is
             "System.Collections.Immutable.ImmutableQueue" or "System.Collections.Immutable.IImmutableQueue" or

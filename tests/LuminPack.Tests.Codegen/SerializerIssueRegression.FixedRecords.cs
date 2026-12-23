@@ -377,6 +377,7 @@ internal static partial class SerializerIssueRegression
             [LuminPackable] public sealed class Coordinates { public int X; public int Y; }
             [LuminPackable] public sealed class OptionalPoint { public int X; public long? Y; }
             [LuminPackable] public sealed class Sample { public short A; public int B; public double C; public Guid? Key; }
+            [LuminPackable] public sealed class Name { public byte Marker; public string Text; }
             [LuminPackable] public sealed class ObservedPoint
             {
                 public int Number;
@@ -408,6 +409,10 @@ internal static partial class SerializerIssueRegression
                     if (!LuminPackSerializer.Serialize(samples).SequenceEqual(BitConverter.GetBytes(samples.Length).Concat(
                         samples.SelectMany(sample => LuminPackSerializer.Serialize(sample)))))
                         throw new Exception("A nullable tail changed the position of a following record.");
+                    var names = new Name[] { null, new Name { Marker = 5, Text = "text" }, new Name() };
+                    if (!LuminPackSerializer.Serialize(names).SequenceEqual(BitConverter.GetBytes(names.Length).Concat(
+                        names.SelectMany(name => LuminPackSerializer.Serialize(name)))))
+                        throw new Exception("A text window changed the record when switching Core capabilities.");
                     var immutable = System.Collections.Immutable.ImmutableQueue.Create(1, 7, -11);
                     if (!LuminPackSerializer.Serialize(new[] { 1, 7, -11 }).SequenceEqual(LuminPackSerializer.Serialize(immutable)))
                         throw new Exception("Incorrect raw queue bytes without cursor helpers.");
@@ -429,7 +434,8 @@ internal static partial class SerializerIssueRegression
                 string generated = string.Join("\n", result.GeneratedTrees.Select(tree => tree.GetText().ToString()));
                 if (generated.Contains(".RecordRoom(ref cursor)", StringComparison.Ordinal) != available ||
                     generated.Contains("int remainingRoom = operationState.RecordRoom(ref cursor);", StringComparison.Ordinal) != available ||
-                    generated.Contains(".WriteBoundedNullableRoot(ref cursor, item)", StringComparison.Ordinal) != available)
+                    generated.Contains(".WriteBoundedNullableRoot(ref cursor, item)", StringComparison.Ordinal) != available ||
+                    generated.Contains("TryWriteRecord(ref writer, ref cursor, room,", StringComparison.Ordinal) != available)
                     throw new InvalidOperationException("Incorrect bounded writer availability with RecordRoom = " + available);
             });
         }

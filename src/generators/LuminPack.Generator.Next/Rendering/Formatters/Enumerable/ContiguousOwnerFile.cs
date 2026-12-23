@@ -33,13 +33,15 @@ internal static class ContiguousOwnerFile
         PayloadRenderModel? checkedUnion = null)
     {
         FormatterModel element = model.Arguments[0];
-        BinaryObjectWindow? window = (operations & GeneratedOperations.BinaryWrite) != 0 ? BinaryObjectWindow.Create(set, model, element) : null;
+        PayloadRenderModel? variable = null;
+        BinaryObjectWindow? window = (operations & GeneratedOperations.BinaryWrite) != 0
+            ? BinaryObjectWindow.Create(set, model, element, out variable) : null;
         string suffix = ReadableTypeName.Of(GeneratedNames.PayloadKey(model.Type));
         bool reference = shape is ContiguousShape.Array or ContiguousShape.List;
         // Only a concrete flat element can inline its entire state-accessing read path.
         var slotRecord = reference && (operations & GeneratedOperations.BinaryRead) != 0 &&
             element is { OrdinaryObject: true, Payload: RecordModel record } && set.Options?.Net8 == true
-            ? window?.Record ?? RenderModelFactory.Create(record, set.Options) : null;
+            ? window?.Record ?? variable ?? RenderModelFactory.Create(record, set.Options) : null;
         bool localRead = slotRecord != null && DirectInlining.FlatRecord(slotRecord, read: true);
         // A Union element of a list keeps the original fresh loop, which needs the root's case arms.
         PayloadRenderModel? freshUnion = checkedUnion ?? (element.Definition != FormatterDefinitions.GenericUnion &&
@@ -187,9 +189,14 @@ internal static class ContiguousOwnerFile
                 window?.Write(w, "writer", "items", "length", "return;");
                 bool localUnion = reference && checkedUnion == null && freshUnion != null;
                 bool unionWindow = localUnion && UnionEmitter.WriteFixedWindow(freshUnion!, w);
-                bool framed = localUnion && !unionWindow && model.Supports("BinaryObjectWindow") &&
-                    UnionEmitter.HasFramedWriters(freshUnion!);
-                if (unionWindow)
+                bool localCases = localUnion && !unionWindow && model.Supports("BinaryObjectWindow");
+                bool framed = localCases && UnionEmitter.HasFramedWriters(freshUnion!);
+                var recordWindow = localCases && set.Options is { PointerCursor: false, SpanCursor: false } &&
+                    UnionEmitter.CanWriteVariableCases(freshUnion!) ? freshUnion : reference ? variable : null;
+                if (recordWindow != null)
+                    VariableWindow(w, recordWindow);
+                bool hasPrefix = unionWindow || recordWindow != null;
+                if (hasPrefix)
                 {
                     w.Line("WriteRemaining(ref writer, items);");
                     w.Line(w.MethodImpl("NoInlining"));
@@ -222,12 +229,53 @@ internal static class ContiguousOwnerFile
                     FormatterElementEmitter.Write(w, set, element, "current");
                     w.Close();
                 }
-                if (unionWindow)
+                if (hasPrefix)
                     w.Close();
                 w.Close();
             }
 
             w.Line("writer.CheckBuffer();");
+        }
+
+        void VariableWindow(CodeWriter w, PayloadRenderModel record)
+        {
+            w.Line("int room = writer.RecordRoom();");
+            w.Line("if (global::System.IntPtr.Size == 8 && " + BinaryEmitter.Utf16RecordProfiles(w, "TLuminProfile") + " && room > 0)");
+            w.Open();
+            w.Line("ref byte cursor = ref writer.Cursor;");
+            w.Line("ref byte limit = ref " + Unsafe + ".Add(ref cursor, room);");
+            w.Line("ref var first = ref " + MemoryMarshal + ".GetReference(items);");
+            w.Line("int index = 0;");
+            w.Line("do");
+            w.Open();
+            w.Line("ref byte next = ref TryWriteRecord(ref writer, ref cursor, room, " + Unsafe + ".Add(ref first, (nint)(uint)index));");
+            w.Line("if (" + Unsafe + ".IsNullRef(ref next)) break;");
+            w.Line("cursor = ref next;");
+            w.Line("room = (int)" + Unsafe + ".ByteOffset(ref cursor, ref limit);");
+            w.Close();
+            w.Line("while (++index < items.Length);");
+            // Publish before a checked writer can grow, invoke a registered case or throw.
+            w.Line("writer.Cursor = ref cursor;");
+            w.Line("if (index == items.Length) return;");
+            w.Line("items = items.Slice(index);");
+            w.Close();
+            w.Line(w.MethodImpl("AggressiveInlining"));
+            w.Line("static ref byte TryWriteRecord(scoped ref " + WriterType + " writer, ref byte start, int room, " + element.Type + " item)");
+            w.Open();
+            w.Line("if (item is null)");
+            w.Open();
+            w.Line("if (room < " + (record.UnionRoot ? "4" : "1") + ") return ref " + Unsafe + ".NullRef<byte>();");
+            string marker = record.UnionRoot ? "0u" : "(byte)255";
+            w.Line("return ref " + WriterType + ".WriteReserved(ref start, " + marker + ");");
+            w.Close();
+            if (record.UnionRoot)
+                UnionEmitter.WriteVariableCases(record, w);
+            else
+            {
+                w.Line("var value = item;");
+                BinaryEmitter.WriteVariableRecord(record, w, null);
+            }
+            w.Close();
         }
 
         void RawSequenceWrite(CodeWriter w)

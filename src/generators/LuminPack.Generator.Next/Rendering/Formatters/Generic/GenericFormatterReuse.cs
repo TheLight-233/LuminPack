@@ -300,7 +300,7 @@ internal static class GenericFormatterReuse
             // The loop needs concrete positional fields to write a bounded record window.
             // Keep that write root concrete while sharing the other eligible operations.
             GeneratedOperations closedOperations = (operations & GeneratedOperations.BinaryWrite) != 0 &&
-                (BinaryObjectWindow.Create(_set, model, item) != null ||
+                (BinaryObjectWindow.Create(_set, model, item, out var variable) != null || variable != null ||
                     FormatterCapabilities.SequenceInterface(shape.Definition) &&
                     FormatterElementEmitter.ReservableCollectionElement(_set, item) != null)
                 ? GeneratedOperations.BinaryWrite : GeneratedOperations.None;

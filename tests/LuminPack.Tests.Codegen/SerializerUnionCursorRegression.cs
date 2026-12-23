@@ -177,7 +177,7 @@ internal static class SerializerUnionCursorRegression
 
     /// <summary>Runs the Next list and dictionary kernels with a reused destination and both output window sizes.</summary>
     /// <param name="references">Platform and runtime compilation references.</param>
-    private static void VerifyNextCollectionDispatch(MetadataReference[] references)
+    internal static void VerifyNextCollectionDispatch(MetadataReference[] references)
     {
         const string source = """
             using System;
@@ -187,7 +187,6 @@ internal static class SerializerUnionCursorRegression
             using LuminPack.Attribute;
             using LuminPack.Core;
             using LuminPack.Option;
-            [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
             [LuminPackable, LuminPackUnion(0, typeof(Label)), LuminPackUnion(1, typeof(Note))]
             public abstract partial class TextRoot { public string Text; }
             [LuminPackable] public sealed partial class Label : TextRoot { public int Id; }
@@ -206,6 +205,23 @@ internal static class SerializerUnionCursorRegression
             [LuminPackable] public struct AnnotatedKey { public int Zone, Number; }
             [LuminPackable] public sealed class Reading { public int Id; public long Time; }
             [LuminPackable] public sealed class Revision { public int Id; public long? Time; }
+            [LuminPackable] public sealed class Caption { public byte Flag; public int Number; public string Text; public short End; }
+            [LuminPackable] public sealed class Series { public int Id; public float Scale; public long[] Values; }
+            [LuminPackable, LuminPackUnion(1, typeof(Cut)), LuminPackUnion(2, typeof(Segment))]
+            public abstract partial class Edit { public int Offset; }
+            [LuminPackable] public sealed partial class Cut : Edit { public long Count; }
+            [LuminPackable] public sealed partial class Segment : Edit
+            {
+                public string Title;
+                public short[] Samples;
+                public List<long> Ticks;
+                public byte Kind;
+            }
+            [LuminPackable] public sealed class Observed
+            {
+                public string Text;
+                [LuminPackOnSerializing] public void Before() => Text += "!";
+            }
             public static class Entry
             {
                 public static void Check()
@@ -215,6 +231,36 @@ internal static class SerializerUnionCursorRegression
                     CheckDictionaryWindow();
                     CheckRecordDictionaries();
                     CheckTextSlots();
+                    CheckVariableRecords();
+                    CheckMixedRecords();
+                }
+
+                private static void CheckMixedRecords()
+                {
+                    var first = new Segment { Offset = -3, Title = "test", Samples = [1, -5], Ticks = [7, long.MinValue], Kind = 4 };
+                    var empty = new Segment { Title = "", Samples = [], Ticks = [] };
+                    var large = new Segment { Offset = 1, Title = "\u4F60\u597D", Samples = new short[5000], Ticks = [31] };
+                    Edit[] edits = [new Cut { Count = -17 }, first, null, new Segment(), empty, large, new Cut { Offset = 9 }];
+                    var expected = BitConverter.GetBytes(edits.Length).Concat(edits.SelectMany(edit => LuminPackSerializer.Serialize(edit))).ToArray();
+                    using var output = new LuminPack.Utility.LuminBufferWriter(true);
+                    LuminPackSerializer.Serialize(in edits, output);
+                    if (!output.GetSpan().SequenceEqual(expected))
+                        throw new Exception("Mixed fixed and variable Union cases changed across growth.");
+                    output.ResetWrittenCount();
+                    _ = ((System.Buffers.IBufferWriter<byte>)output).GetSpan(expected.Length * 2);
+                    LuminPackSerializer.Serialize(in edits, output);
+                    if (!output.GetSpan().SequenceEqual(expected))
+                        throw new Exception("The retained cursor changed a mixed Union tag, payload or element order.");
+                    var copy = LuminPackSerializer.Deserialize<Edit[]>(expected);
+                    if (copy[0] is not Cut { Count: -17 } || copy[1] is not Segment segment || segment.Ticks[1] != long.MinValue ||
+                        copy[2] != null || copy[3] is not Segment { Samples: null, Ticks: null } ||
+                        copy[4] is not Segment { Samples.Length: 0, Ticks.Count: 0 } || copy[6] is not Cut { Offset: 9 })
+                        throw new Exception("A mixed Union lost a null, empty vector, list or fixed payload.");
+                    var items = new List<Segment> { empty, first, null, large };
+                    var utf8 = LuminPackSerializer.Serialize<List<Segment>, LuminPackUtf8LengthOptions>(items);
+                    if (!utf8.SequenceEqual(BitConverter.GetBytes(items.Count).Concat(items.SelectMany(
+                        item => LuminPackSerializer.Serialize<Segment, LuminPackUtf8LengthOptions>(item)))))
+                        throw new Exception("Mixed records skipped the selected string profile.");
                 }
 
                 private static void CheckRecordDictionaries()
@@ -301,6 +347,69 @@ internal static class SerializerUnionCursorRegression
                     if (copy[0].Text.Length != 8192 || copy[1] != null || copy[2] is not Extra { Code: 314 } ||
                         copy[3] is not Note { Text: "λ", Detail: "tail" })
                         throw new Exception("A growing variable Union sequence failed to resume after a registered case.");
+                    using var output = new LuminPack.Utility.LuminBufferWriter(true);
+                    _ = ((System.Buffers.IBufferWriter<byte>)output).GetSpan(65536);
+                    LuminPackSerializer.Serialize(in text, output);
+                    if (!output.GetSpan().SequenceEqual(BitConverter.GetBytes(text.Length).Concat(
+                        text.SelectMany(item => LuminPackSerializer.Serialize(item))).ToArray()))
+                        throw new Exception("The known prefix was not published before a registered Union writer.");
+                }
+
+                private static void CheckVariableRecords()
+                {
+                    string[] texts = { null, "", "a", "\u00E9\u00FC", "abc", "abcd", "12345", "abcdef", "abcdefg",
+                        "\u03C7\u03B1\u03AF\u03C1\u03B5\u03C4\u03B5", new string('\u00E9', 16), new string('x', 17), new string('\u6F22', 33), new string('\u03A9', 40000) };
+                    TextRoot[] cases = texts.Select((text, index) => index % 3 == 0
+                        ? (TextRoot)new Label { Text = text, Id = index }
+                        : new Note { Text = text, Detail = texts[index - 1] }).Append(null).ToArray();
+                    byte[] expected = BitConverter.GetBytes(cases.Length).Concat(
+                        cases.SelectMany(item => LuminPackSerializer.Serialize(item))).ToArray();
+                    using var buffer = new LuminPack.Utility.LuminBufferWriter(true);
+                    int initial = buffer.TotalLength;
+                    LuminPackSerializer.Serialize(in cases, buffer);
+                    var list = cases.ToList();
+                    LuminPackSerializer.Serialize(in list, buffer);
+                    if (buffer.TotalLength <= initial || !buffer.GetSpan().SequenceEqual(expected.Concat(expected).ToArray()))
+                        throw new Exception("An expanding Union window changed its tag, payload or append position.");
+
+                    var captions = texts.Select((text, i) => new Caption
+                        { Flag = (byte)i, Number = i + 17, Text = text, End = (short)-i }).Prepend(null).ToList();
+                    var series = new Series[] { new Series(), null, new Series { Id = 7, Values = Array.Empty<long>() },
+                        new Series { Id = 8, Scale = 2.5f, Values = new long[] { 4, -5, 6 } },
+                        new Series { Id = 9, Values = Enumerable.Range(0, 8192).Select(i => (long)i).ToArray() }, new Series() };
+                    buffer.ResetWrittenCount();
+                    _ = ((System.Buffers.IBufferWriter<byte>)buffer).GetSpan(262144);
+                    LuminPackSerializer.Serialize(in captions, buffer);
+                    if (!buffer.GetSpan().SequenceEqual(BitConverter.GetBytes(captions.Count).Concat(
+                        captions.SelectMany(item => LuminPackSerializer.Serialize(item))).ToArray()))
+                        throw new Exception("A positional window changed a split fixed run, string or null marker.");
+                    using var raw = new LuminPack.Utility.LuminBufferWriter(true);
+                    LuminPackSerializer.Serialize(in series, raw);
+                    if (!raw.GetSpan().SequenceEqual(BitConverter.GetBytes(series.Length).Concat(
+                        series.SelectMany(item => LuminPackSerializer.Serialize(item))).ToArray()))
+                        throw new Exception("A vector field lost its null marker, element count or payload across growth.");
+
+                    var prefix = series.Take(4).ToArray();
+                    byte[] complete = LuminPackSerializer.Serialize(prefix);
+                    int boundary = complete.Length - LuminPackSerializer.Serialize(prefix[^1]).Length;
+                    for (int room = boundary; room <= complete.Length; room++)
+                    {
+                        byte[] guarded = Enumerable.Repeat((byte)0xa5, complete.Length + 16).ToArray();
+                        Span<byte> destination = guarded.AsSpan(8, room);
+                        var writer = new LuminPackWriter(ref destination);
+                        bool failed = false;
+                        try { LuminPackSerializer.Serialize(ref writer, in prefix); }
+                        catch (Exception ex) when (ex.GetType().Name == "LuminPackException") { failed = true; }
+                        if (failed != (room != complete.Length) ||
+                            !destination[..(failed ? boundary : complete.Length)].SequenceEqual(complete.AsSpan(0, failed ? boundary : complete.Length)) ||
+                            guarded.Take(8).Concat(guarded.Skip(8 + room)).Any(b => b != 0xa5))
+                            throw new Exception("A short vector window lost its complete prefix or exceeded the borrowed span.");
+                    }
+
+                    var observed = new[] { new Observed { Text = "once" } };
+                    _ = LuminPackSerializer.Serialize(observed);
+                    if (observed[0].Text != "once!")
+                        throw new Exception("A record window skipped or repeated a callback.");
                 }
 
                 private static void CheckTextSlots()
@@ -362,33 +471,37 @@ internal static class SerializerUnionCursorRegression
             """;
         var parse = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: ["NET8_0_OR_GREATER", "NET10_0_OR_GREATER"])
             .WithFeatures([new KeyValuePair<string, string>("InterceptorsNamespaces", "LuminPack")]);
-        foreach (string mode in new[] { "Full", "Minimal" })
-        {
-            var input = TestCompilation.Create("NextUnionCollections_" + mode,
-                [CSharpSyntaxTree.ParseText(source.Replace("MODE", mode), parse, "Entry.cs")], references,
-                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true, optimizationLevel: OptimizationLevel.Release));
-            var driver = CSharpGeneratorDriver.Create([new NextGenerator().AsSourceGenerator()], parseOptions: parse)
-                .RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
-            Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
-            string generated = Generated(driver);
-            Require(generated.Contains("ReadExistingItems(", StringComparison.Ordinal) &&
-                generated.Contains("state.Cursor = ref reader.Cursor;", StringComparison.Ordinal),
-                "A reused fixed Union list must publish its checked cursor after each successful slot.");
-            Require(generated.Contains("room / (int)widest", StringComparison.Ordinal) &&
-                generated.Contains("WriteFixed(ref writer, ref cursor, entry)", StringComparison.Ordinal) &&
-                generated.Contains("writer.RecordRoom() < 4 || !WriteAvailable(ref writer, current)", StringComparison.Ordinal),
-                "Contiguous Unions must bound native-width batches and keep the payload checks of variable cases.");
-            Require(generated.Contains("writer.RecordRoom() >= 4L + (long)count *", StringComparison.Ordinal) &&
-                generated.Contains("WriteRemaining(ref writer, ref cursor, ref entryRef,", StringComparison.Ordinal),
-                "A dense fixed Union dictionary must bound the header and all pairs before deferring the remaining entries.");
-            Require(generated.Contains("valueCursor = ref LuminPackWriter.WriteReserved<global::SensorKey>", StringComparison.Ordinal) &&
-                generated.Contains("cursor = ref LuminPackWriter.WriteReserved<global::SensorKey>", StringComparison.Ordinal) &&
-                generated.Contains("valueCursor = ref LuminPackWriter.WriteReserved<global::AnnotatedKey>", StringComparison.Ordinal) &&
-                generated.Contains("cursor = ref LuminPackWriter.WriteReserved<global::AnnotatedKey>", StringComparison.Ordinal) &&
-                generated.Contains("WriteBoundedNullableRoot(ref cursor, item)", StringComparison.Ordinal),
-                "Native custom keys and bounded class values must retain their closed dictionary write loops.");
-            Execute(output);
-        }
+        var input = TestCompilation.Create("NextUnionCollections",
+            [CSharpSyntaxTree.ParseText(source, parse, "Entry.cs")], references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true, optimizationLevel: OptimizationLevel.Release));
+        var driver = CSharpGeneratorDriver.Create([new NextGenerator().AsSourceGenerator()], parseOptions: parse)
+            .RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
+        Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
+        string generated = Generated(driver);
+        Require(generated.Contains("ReadExistingItems(", StringComparison.Ordinal) &&
+            generated.Contains("state.Cursor = ref reader.Cursor;", StringComparison.Ordinal),
+            "A reused fixed Union list must publish its checked cursor after each successful slot.");
+        Require(generated.Contains("room / (int)widest", StringComparison.Ordinal) &&
+            generated.Contains("WriteFixed(ref writer, ref cursor, entry)", StringComparison.Ordinal) &&
+            generated.Contains("writer.RecordRoom() < 4 || !WriteAvailable(ref writer, current)", StringComparison.Ordinal),
+            "Contiguous Unions must bound native-width batches and keep the payload checks of variable cases.");
+        Require(generated.Contains("TryWriteRecord(ref writer, ref cursor, room,", StringComparison.Ordinal) &&
+            generated.Contains("PayloadBytes(ValuesSnapshot.Elements)", StringComparison.Ordinal) &&
+            generated.Contains("SerializeUnionAtCursor_Cut(ref writer, value, ref start,", StringComparison.Ordinal) &&
+            generated.Contains("PayloadBytes(samplesSnapshot.Elements) + PayloadBytes(ticksSnapshot.Elements)", StringComparison.Ordinal) &&
+            generated.Contains("2L * detailSnapshot.Length", StringComparison.Ordinal) &&
+            generated.Contains("2L * TextSnapshot.Length", StringComparison.Ordinal),
+            "Variable windows must bound the complete captured record before storing any of it.");
+        Require(generated.Contains("writer.RecordRoom() >= 4L + (long)count *", StringComparison.Ordinal) &&
+            generated.Contains("WriteRemaining(ref writer, ref cursor, ref entryRef,", StringComparison.Ordinal),
+            "A dense fixed Union dictionary must bound the header and all pairs before deferring the remaining entries.");
+        Require(generated.Contains("valueCursor = ref LuminPackWriter.WriteReserved<global::SensorKey>", StringComparison.Ordinal) &&
+            generated.Contains("cursor = ref LuminPackWriter.WriteReserved<global::SensorKey>", StringComparison.Ordinal) &&
+            generated.Contains("valueCursor = ref LuminPackWriter.WriteReserved<global::AnnotatedKey>", StringComparison.Ordinal) &&
+            generated.Contains("cursor = ref LuminPackWriter.WriteReserved<global::AnnotatedKey>", StringComparison.Ordinal) &&
+            generated.Contains("WriteBoundedNullableRoot(ref cursor, item)", StringComparison.Ordinal),
+            "Native custom keys and bounded class values must retain their closed dictionary write loops.");
+        Execute(output);
         Console.WriteLine("Passed Next fixed and variable Union list reuse, truncated reads and dense dictionary windows.");
     }
 
