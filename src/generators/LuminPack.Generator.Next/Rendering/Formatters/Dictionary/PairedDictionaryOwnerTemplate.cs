@@ -251,10 +251,13 @@ internal sealed partial class PairedDictionaryContext
     /// <param name="readInt32Value">Whether to use the checked scalar reader for an intrinsic <c>int</c> value.</param>
     /// <param name="seedStringKeys">Whether matching immutable dictionary keys can seed the staged string reads.</param>
     /// <param name="readPrefix">An optional prefix reader that advances index and supplies seedKeys for a string key.</param>
+    /// <param name="useStaging">Whether an available bounded staging lease can serve this pair reader.</param>
     internal void ReadPairs(Action consume, bool knownNonEmpty = false, bool readInt32Value = false, bool seedStringKeys = false,
-        Action? readPrefix = null)
+        Action? readPrefix = null, bool useStaging = false)
     {
-        W.Line("var pairs = global::System.Buffers.ArrayPool<" + Pair + ">.Shared.Rent(length);");
+        string pool = useStaging ? "global::LuminPack.Utility.LuminStaging<" + Pair + ">" :
+            "global::System.Buffers.ArrayPool<" + Pair + ">.Shared";
+        W.Line("var pairs = " + pool + ".Rent(length);");
         W.Line("try");
         W.Open();
         if (!knownNonEmpty)
@@ -303,8 +306,8 @@ internal sealed partial class PairedDictionaryContext
         W.Close();
         W.Line("finally");
         W.Open();
-        W.Line("global::System.Buffers.ArrayPool<" + Pair + ">.Shared.Return(pairs,");
-        W.Indented(() => W.Line("global::System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<" + Pair + ">());"));
+        W.Line(pool + ".Return(pairs, " + (useStaging ? "length" :
+            "global::System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<" + Pair + ">()") + ");");
         W.Close();
     }
 

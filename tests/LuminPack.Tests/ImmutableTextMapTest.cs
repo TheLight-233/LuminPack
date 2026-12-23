@@ -46,6 +46,45 @@ public sealed class ImmutableTextMapTest
         }
     }
 
+    /// <summary>Checks the hash-map comparison threshold without changing the sorted or custom-comparer contracts.</summary>
+    /// <param name="count">The number of entries in the candidate map.</param>
+    [Theory]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(15)]
+    [InlineData(16)]
+    public void SmallHashMapsVerifyAllPairs(int count)
+    {
+        var original = Enumerable.Range(0, count).ToImmutableDictionary(i => "key-" + i, i => "value-" + i);
+        var concrete = original;
+        IImmutableDictionary<string, string> view = original;
+        byte[] wire = LuminPackSerializer.Serialize(original);
+        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref concrete));
+        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref view));
+        Assert.Equal(count >= 8, ReferenceEquals(original, concrete));
+        Assert.Equal(count >= 8, ReferenceEquals(original, view));
+
+        var sorted = original.ToImmutableSortedDictionary();
+        var prior = sorted;
+        LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(prior), ref sorted);
+        Assert.Equal(count >= 16, ReferenceEquals(prior, sorted));
+        view = original.WithComparers(StringComparer.OrdinalIgnoreCase);
+        var custom = view;
+        LuminPackSerializer.Deserialize(wire, ref view);
+        Assert.NotSame(custom, view);
+        Assert.Same(EqualityComparer<string>.Default, Assert.IsType<ImmutableDictionary<string, string>>(view).KeyComparer);
+
+        var changed = original.SetItem(original.Last().Key, "changed");
+        wire = LuminPackSerializer.Serialize(changed);
+        view = original;
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(wire.AsSpan(0, wire.Length - 1), ref view));
+        Assert.Same(original, view);
+        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref view));
+        Assert.NotSame(original, view);
+        Assert.Equal(changed.ToArray(), view.ToArray());
+        Assert.NotEqual("changed", original.Last().Value);
+    }
+
     /// <summary>Consumes a changed pair exactly once and preserves all prior published nodes.</summary>
     /// <param name="index">The position of the changed value in enumeration order.</param>
     [Theory]

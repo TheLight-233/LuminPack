@@ -30,7 +30,7 @@ internal static class ImmutableDictionaryTextRead
         bool compareOrder = sorted && c.Key == "string";
         bool shortKeys = !sorted && !throughInterface && c.Key == "string" && c.Supports("SeedImmutableStringKeys");
 
-        ImmutableInterfaceOwnerFile.TextProbeGuard(w);
+        ImmutableInterfaceOwnerFile.TextProbeGuard(w, minimum: sorted ? 16 : 8);
         if (compareOrder)
             w.Line("track = track && " + culture + ".CurrentCulture.GetType() == typeof(" + culture + ");");
         if (throughInterface)
@@ -45,7 +45,8 @@ internal static class ImmutableDictionaryTextRead
             w.Line("var completed = " + tree + ".Create" + family + "(pairs, length);");
             w.Line("if (track) " + weak + ".SetTarget(completed);");
             w.Line("value = completed;");
-        }, knownNonEmpty: true, readInt32Value: true, seedStringKeys: c.Key == "string", readPrefix: () =>
+        }, knownNonEmpty: true, readInt32Value: true, seedStringKeys: c.Key == "string",
+            useStaging: !sorted && c.Supports("CollectionStaging"), readPrefix: () =>
         {
             w.Line("bool seedKeys = candidate is not null && candidate.Count == length &&");
             w.Line("    global::System.Object.ReferenceEquals(candidate.KeyComparer, " + order + ") &&");
