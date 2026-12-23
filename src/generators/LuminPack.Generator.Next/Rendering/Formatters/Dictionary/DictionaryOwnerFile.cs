@@ -77,7 +77,8 @@ internal static class DictionaryOwnerFile
         bool textPairWrite = !sparse && rawKey != rawValue && contractModel?.Supports("BinaryTextPair") == true;
         bool dense = set.Options?.DenseDictionaryView == true;
         bool stringPairCursor = dense && !rawKey && contractModel?.Supports("BinaryStringPairCursor") == true;
-        bool utf16RawValues = dense && textPairWrite && !rawKey && contractModel?.Supports("DenseUtf16RawValues") == true;
+        bool utf16Values = dense && (rawKey || rawValue ? textPairWrite : stringPairCursor) &&
+            contractModel?.Supports("DenseUtf16Values") == true;
         bool localRead = set.Options?.Net8 == true && !pair;
         bool enumeratedStringKey = key == "string" && contractModel?.Supports("EnumeratedStringKey") == true;
         bool stableCommit = key == "string" && contractModel?.Supports("StableStringKeyCommit") == true;
@@ -222,7 +223,7 @@ internal static class DictionaryOwnerFile
                         else
                         {
                             w.Line("ref var entryRef = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(dictionaryView._entries!);");
-                            if (utf16RawValues)
+                            if (utf16Values)
                             {
                                 w.Line("if (" + BinaryEmitter.Utf16RecordProfiles(w, "TLuminProfile") + ")");
                                 w.Open();
@@ -253,7 +254,7 @@ internal static class DictionaryOwnerFile
                             w.Line("while (++index < count);");
                             if (stringPairCursor)
                                 w.Line("operationState.CommitRecords(ref cursor);");
-                            if (utf16RawValues)
+                            if (utf16Values)
                                 w.Close();
                         }
                         w.Line("if (dictionaryView._version != version || dictionaryView._count != count || dictionaryView._freeCount != 0)");
@@ -338,13 +339,29 @@ internal static class DictionaryOwnerFile
             w.Line("do");
             w.Open();
             w.Line("ref var entry = ref entryRef;");
-            w.Line("string key = entry.Key;");
-            // The 64-bit proof covers both stores. No operation observes the published cursor until growth.
-            w.Line("if (key is not null && room >= 4L + (long)key.Length * 2 + " + rawWidth + ")");
+            // Capture each text reference exactly once. The bound covers the full pair, including both headers.
+            if (!rawKey)
+                w.Line("string key = entry.Key;");
+            if (!rawValue)
+                w.Line("string itemValue = entry.Value;");
+            string keyWidth = rawKey ? rawWidth : "(4L + 2L * key.Length)";
+            string valueWidth = rawValue ? rawWidth : "(4L + (itemValue is null ? 0L : 2L * itemValue.Length))";
+            w.Line("if (" + (rawKey ? "" : "key is not null && ") + "room >= " + keyWidth + " + " + valueWidth + ")");
             w.Open();
-            w.Line("int width = " + writer + ".WriteReservedUtf16Record(ref cursor, key);");
-            w.Line(writer + ".Write(ref " + memory + ".Add(ref cursor, (nint)(uint)width), in entry.Value);");
-            w.Line("width += " + rawWidth + ";");
+            if (rawKey)
+            {
+                w.Line(writer + ".Write(ref cursor, in entry.Key);");
+                w.Line("int width = " + rawWidth + ";");
+            }
+            else
+                w.Line("int width = " + writer + ".WriteReservedUtf16Record(ref cursor, key);");
+            if (rawValue)
+            {
+                w.Line(writer + ".Write(ref " + memory + ".Add(ref cursor, (nint)(uint)width), in entry.Value);");
+                w.Line("width += " + rawWidth + ";");
+            }
+            else
+                w.Line("width += " + writer + ".WriteReservedUtf16Record(ref " + memory + ".Add(ref cursor, (nint)(uint)width), itemValue);");
             w.Line("cursor = ref " + memory + ".Add(ref cursor, (nint)(uint)width);");
             w.Line("room -= width;");
             w.Close();

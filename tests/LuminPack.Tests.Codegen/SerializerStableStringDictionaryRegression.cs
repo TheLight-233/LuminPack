@@ -88,6 +88,7 @@ internal static class SerializerStableStringDictionaryRegression
                 public static void RoundTrip()
                 {
                     CheckTextKeys();
+                    CheckTextPairs();
                     var input = new Container();
                     input.Raw.Add(7, -1);
                     input.Text.Add(3, "entry");
@@ -97,6 +98,46 @@ internal static class SerializerStableStringDictionaryRegression
                     LuminPackSerializer.Deserialize(bytes, ref result);
                     if (result.Raw[7] != -1 || result.Text[3] != "entry" || result.Keys["key"] != 8)
                         throw new Exception("A forwarded dictionary member changed.");
+                }
+
+                private static void CheckTextPairs()
+                {
+                    var pairs = new Dictionary<string, string>
+                    {
+                        [""] = null, ["latin-1"] = "caf\u00E9", ["\u6771\u4EAC"] = "\u5357\u4EAC",
+                        ["before growth"] = new string('\u03BB', 40000), ["tail"] = ""
+                    };
+                    byte[] expected = BitConverter.GetBytes(pairs.Count).Concat(pairs.SelectMany(pair =>
+                        LuminPackSerializer.Serialize(pair.Key).Concat(LuminPackSerializer.Serialize(pair.Value)))).ToArray();
+                    using var output = new LuminBufferWriter(true);
+                    LuminPackSerializer.Serialize(in pairs, output);
+                    if (!output.GetSpan().SequenceEqual(expected))
+                        throw new Exception("A dense string pair crossed a growth boundary with the wrong cursor.");
+                    output.ResetWrittenCount();
+                    LuminPackSerializer.Serialize<Dictionary<string, string>, LuminPackDefaultOptions>(pairs, output);
+                    if (!output.GetSpan().SequenceEqual(expected))
+                        throw new Exception("A reserved string pair changed a null or text record.");
+                    var utf8 = LuminPackSerializer.Serialize<Dictionary<string, string>, LuminPackUtf8LengthOptions>(pairs);
+                    if (!utf8.SequenceEqual(BitConverter.GetBytes(pairs.Count).Concat(pairs.SelectMany(pair =>
+                        LuminPackSerializer.Serialize<string, LuminPackUtf8LengthOptions>(pair.Key)
+                            .Concat(LuminPackSerializer.Serialize<string, LuminPackUtf8LengthOptions>(pair.Value))))))
+                        throw new Exception("A dense string pair ignored its UTF-8 profile.");
+
+                    var byCode = pairs.Values.Select((text, index) => (text, index)).ToDictionary(x => -x.index, x => x.text);
+                    expected = BitConverter.GetBytes(byCode.Count).Concat(byCode.SelectMany(pair =>
+                        BitConverter.GetBytes(pair.Key).Concat(LuminPackSerializer.Serialize(pair.Value)))).ToArray();
+                    using var small = new LuminBufferWriter(true);
+                    LuminPackSerializer.Serialize(in byCode, small);
+                    if (!small.GetSpan().SequenceEqual(expected))
+                        throw new Exception("A raw key must remain adjacent to its nullable value across growth.");
+                    output.ResetWrittenCount();
+                    LuminPackSerializer.Serialize(in byCode, output);
+                    if (!output.GetSpan().SequenceEqual(expected))
+                        throw new Exception("A dense raw key or nullable string value changed.");
+                    var codes = LuminPackSerializer.Serialize<Dictionary<int, string>, LuminPackUtf8LengthOptions>(byCode);
+                    if (!codes.SequenceEqual(BitConverter.GetBytes(byCode.Count).Concat(byCode.SelectMany(pair =>
+                        BitConverter.GetBytes(pair.Key).Concat(LuminPackSerializer.Serialize<string, LuminPackUtf8LengthOptions>(pair.Value))))))
+                        throw new Exception("A raw key must retain the selected string profile.");
                 }
 
                 private static void CheckTextKeys()
@@ -168,6 +209,7 @@ internal static class SerializerStableStringDictionaryRegression
 
             string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()));
             if (generated.Contains(".WriteReservedUtf16Record(ref cursor, key)", StringComparison.Ordinal) != (omitted.Length == 0) ||
+                generated.Contains("width += LuminPackWriter.WriteReservedUtf16Record(", StringComparison.Ordinal) != (omitted.Length == 0) ||
                 generated.Contains("ReadDenseValues<TLuminProfile>(ref operationState, view, items, count)", StringComparison.Ordinal) !=
                     (omitted != "TryGetDenseDictionaryView") ||
                 generated.Contains("TryWriteDense(ref operationState, dictionary)", StringComparison.Ordinal) !=
