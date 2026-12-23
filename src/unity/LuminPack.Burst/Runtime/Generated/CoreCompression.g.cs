@@ -10,13 +10,13 @@ namespace LuminPack.Burst
 {
     internal static unsafe class CoreCompression
     {
-        // Core source SHA256: Utility/Compression/LuminCompressor.cs DE3C433FAEA2DE1773DF5FD50A16C9C49F6B819E0FFCB00A17F18F4430EB921F
+        // Core source SHA256: Utility/Compression/LuminCompressor.cs E63F842D58C6985368BAD9D1D08D9F05A9300F27E680D80112919F51C9191C83
         /// <summary>Copies match to the supplied destination.</summary>
         /// <param name="dst">The destination receiving the result.</param>
         /// <param name="src">The input data to process.</param>
         /// <param name="len">The len used by this operation.</param>
         /// <param name="offset">The position at which the operation starts.</param>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void CopyMatch(ref byte dst, ref byte src, int len, int offset)
         {
             if (offset == 1)
@@ -183,16 +183,15 @@ namespace LuminPack.Burst
         /// <param name="b">The b used by this operation.</param>
         /// <param name="limit">The limit used by this operation.</param>
         /// <returns>The result of the operation.</returns>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.NoInlining)]
         internal static int ExtendMatch(ref byte a, ref byte b, ref byte limit)
         {
             ref byte start = ref a;
             // SIMD match extension: compare 64/32/16 bytes per iteration and locate the
             // first differing byte via the comparison mask. Equal bytes set mask bit i;
             // the first mismatch is TrailingZeroCount(~mask) (lowest clear bit).
-            // Kept as small non-inlined helpers so ExtendMatch itself stays JIT-inlinable
-            // into its hot loop; only long matches ever pay the call. The IsHardwareAccelerated /
-            // IsSupported checks are JIT-folded constants (no field reads).
+            // The width-specific loops stay outside the inline word probes.
+            // The hardware checks are folded by the JIT.
             nint remaining = (nint)Unsafe.ByteOffset(ref a, ref limit);
             if (Vector128.IsHardwareAccelerated && remaining >= 16)
             {

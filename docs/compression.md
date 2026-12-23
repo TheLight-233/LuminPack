@@ -43,9 +43,11 @@ The final sequence has a zero match nibble and contains only literals and their 
 
 The encoder uses a 64 KiB window, an uncleared per-thread table of low 16-bit positions, skip acceleration, backward extension and one-step lazy matching. A candidate's modular distance is validated before reading it. The table retains at most 32,768 entries (64 KiB) per thread; warm span operations need no managed allocation.
 
-Lazy matching first checks whether a candidate can exceed the current match and whether the word at that boundary agrees. SIMD extension compares four complete 128-, 256- or 512-bit vectors per group and locates a mismatch in the already loaded differences. Every load is inside the validated range. Hardware guards select the available width; scalar and portable paths retain bounded tails and the 32-bit block-copy contract.
+Lazy matching skips a candidate at the same distance because it reaches the same end one byte sooner. Other candidates must be able to exceed the current match and agree on the word at that boundary. On modern 64-bit .NET, the encoder probes two complete eight-byte words when available, using XOR and the trailing zero count to locate a mismatch. Longer matches continue from the first unchecked byte. SIMD extension compares four complete 128-, 256- or 512-bit vectors per group. Hardware guards select the available width. Scalar and portable paths retain bounded tails and the 32-bit block-copy contract.
 
-Long periodic matches expand an initialized prefix with non-overlapping copies. Each completed copy increases the readable prefix, allowing the shared copy kernel to use SIMD even when the original match distance is smaller than a vector. Short matches retain bounded scalar or vector copies. Native Burst match hooks remain available on `netstandard2.1`.
+The decoder validates a sequence before writing its literals and match. For up to eight literals with sufficient input, two four-byte copies can cover the literals and part of the validated match. The match overwrites those extra bytes before reading them. On modern 64-bit .NET, disjoint matches through 32 bytes use bounded head and tail copies.
+
+Long periodic matches expand an initialized prefix with non-overlapping copies. Each completed copy increases the readable prefix, allowing the shared copy kernel to use SIMD even when the original match distance is smaller than a vector. Native Burst match hooks remain available on `netstandard2.1`.
 
 ## Validation
 

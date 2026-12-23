@@ -26,6 +26,8 @@ internal static class CompressionSafetyPerfTest
         RunCase(results, nameof(ImplausibleOutputIsRejectedBeforeBufferGrowth),
             ImplausibleOutputIsRejectedBeforeBufferGrowth);
         RunCase(results, nameof(CompactLengthBoundariesRoundTrip), CompactLengthBoundariesRoundTrip);
+        RunCase(results, nameof(ShortLiteralRunsPreserveMatchSources), ShortLiteralRunsPreserveMatchSources);
+        RunCase(results, nameof(InvalidShortSequencesDoNotStageBytes), InvalidShortSequencesDoNotStageBytes);
         RunCase(results, nameof(PeriodicMatchesStayInsideDestination), PeriodicMatchesStayInsideDestination);
         RunCase(results, nameof(MatchCountersFindEveryMismatch), MatchCountersFindEveryMismatch);
         RunCase(results, nameof(CompactLengthsRejectMalformedFrames), CompactLengthsRejectMalformedFrames);
@@ -188,6 +190,68 @@ internal static class CompressionSafetyPerfTest
         }
     }
 
+    /// <summary>Exercises short literal copies between two matches with both tight and roomy final sequences.</summary>
+    private static void ShortLiteralRunsPreserveMatchSources()
+    {
+        byte[] prefix = BuildPseudoRandomPayload(32);
+        foreach (int literals in Enumerable.Range(0, 10))
+        foreach (int length in new[] { 4, 5, 8, 9, 16, 17, 18, 19, 31, 32, 33 })
+        foreach (int distance in new[] { 1, 3, length - 1, length, 36 + literals })
+        foreach (int tail in new[] { 0, 7 })
+        {
+            // A four-byte match after the seed makes a zero-literal second sequence legal.
+            var expected = new List<byte>(prefix);
+            expected.AddRange(prefix.AsSpan(0, 4).ToArray());
+            int size = expected.Count + literals + length + tail;
+            var frame = new List<byte>("LUM2"u8.ToArray());
+            frame.AddRange(BitConverter.GetBytes(size));
+            frame.AddRange([0xF0, 17]);
+            frame.AddRange(prefix);
+            frame.AddRange([32, 0]);
+            frame.Add((byte)((literals << 4) | Math.Min(length - 4, 15)));
+            for (int i = 0; i < literals; i++)
+            {
+                expected.Add((byte)(0xD0 + i));
+                frame.Add(expected[^1]);
+            }
+            frame.Add((byte)distance);
+            frame.Add(0);
+            if (length >= 19)
+                AppendLength(frame, length - 19);
+            for (int i = 0; i < length; i++)
+                expected.Add(expected[^distance]);
+            frame.Add((byte)(tail << 4));
+            for (int i = 0; i < tail; i++)
+            {
+                frame.Add(0xE3);
+                expected.Add(0xE3);
+            }
+
+            byte[] output = Enumerable.Repeat((byte)0xA5, size + 2).ToArray();
+            Assert(LuminCompressor.Decompress(frame.ToArray(), output.AsSpan(1, size)) == size
+                && output.AsSpan(1, size).SequenceEqual(expected.ToArray()) && output[0] == 0xA5 && output[^1] == 0xA5,
+                $"A short run changed output for {literals} literals, distance {distance}, length {length}, tail {tail}.");
+        }
+    }
+
+    /// <summary>Rejects invalid distances and lengths before a short literal copy can touch match storage.</summary>
+    private static void InvalidShortSequencesDoNotStageBytes()
+    {
+        foreach (int literals in Enumerable.Range(1, 8))
+        foreach (int distance in new[] { 0, literals + 1, literals })
+        {
+            byte[] frame = new byte[24];
+            "LUM2"u8.CopyTo(frame);
+            WireBytes.WriteInt32LittleEndian(frame.AsSpan(4), 12);
+            // For a valid distance, a saturated match nibble exceeds the available output.
+            frame[8] = (byte)((literals << 4) | (distance == literals ? 15 : 0));
+            frame[9 + literals] = (byte)distance;
+            byte[] output = Enumerable.Repeat((byte)0xA5, 12).ToArray();
+            ExpectInvalidData(() => LuminCompressor.Decompress(frame, output), "An invalid short sequence was accepted.");
+            Assert(output.All(value => value == 0xA5), "An invalid match caused a speculative literal write.");
+        }
+    }
+
     /// <summary>Builds exact frames for every short distance and vector boundary, including overlapping matches.</summary>
     private static void PeriodicMatchesStayInsideDestination()
     {
@@ -235,13 +299,25 @@ internal static class CompressionSafetyPerfTest
     /// <summary>Checks all mismatch positions across four-vector groups and bounded tails.</summary>
     private static void MatchCountersFindEveryMismatch()
     {
-        var method = typeof(LuminCompressor).GetMethod("ExtendMatch",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
-        var count = (MatchCounter)method.CreateDelegate(typeof(MatchCounter));
         byte[] left = BuildPseudoRandomPayload(1040);
         byte[] right = (byte[])left.Clone();
+        foreach (string name in new[] { "ExtendMatchPrefix", "ExtendMatch" })
+        {
+            var method = typeof(LuminCompressor).GetMethod(name,
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+            var count = (MatchCounter)method.CreateDelegate(typeof(MatchCounter));
+            CheckMatchCounter(count, left, right);
+        }
+    }
+
+    /// <summary>Compares every possible first mismatch with the expected prefix length.</summary>
+    /// <param name="count">The bounded match entry to check.</param>
+    /// <param name="left">The unchanged reference bytes.</param>
+    /// <param name="right">An initially identical copy for single-byte mutations.</param>
+    private static void CheckMatchCounter(MatchCounter count, byte[] left, byte[] right)
+    {
         foreach (int start in new[] { 0, 1, 7 })
-        foreach (int length in new[] { 0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 1024 })
+        foreach (int length in new[] { 0, 1, 7, 8, 15, 16, 17, 23, 24, 25, 31, 32, 33, 48, 63, 64, 65, 80, 127, 128, 129, 144, 255, 256, 257, 272, 1024 })
         {
             Assert(count(ref left[start], ref right[start], ref left[start + length]) == length,
                 "An equal prefix stopped early.");
