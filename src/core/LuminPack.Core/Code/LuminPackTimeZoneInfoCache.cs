@@ -8,20 +8,22 @@ using LuminPack.Utility;
 namespace LuminPack.Code;
 
 /// <summary>Shares immutable complete time-zone snapshots without retaining generated owners or thread-local entries.</summary>
-/// <remarks>The read table retains at most eight snapshots of at most 256 characters each. Its bound excludes parsed
-/// rule metadata and the separate weak-key writer table, whose entries live as long as their source instances.</remarks>
+/// <remarks>Readers share eight short entries of up to 256 UTF-16 units each and one entry of 257 to 4096 units.
+/// These limits exclude parsed rule metadata and the separate weak-key writer table.</remarks>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class LuminPackTimeZoneInfoCache
 {
     /// <summary>The binary marker followed by an operating-system time-zone identifier.</summary>
     public const byte SystemTimeZoneMarker = 1;
 
-    internal const int MaximumCachedTextLength = 256;
+    internal const int ShortTextLimit = 256;
+    private const int ExtendedTextLimit = 4096;
     private static readonly ConditionalWeakTable<TimeZoneInfo, string> Texts = new();
     private static readonly string UtcText = TimeZoneInfo.Utc.ToSerializedString();
     private static readonly Entry?[] Entries = new Entry?[8];
     private static readonly int[] WriterAdmissionFingerprints = new int[64];
     private static int _victim;
+    private static Entry? _extended;
 #if NET8_0_OR_GREATER
     // Only a proven snapshot is remembered. Positive catalog entries must be rechecked after ClearCachedData.
     private static readonly WeakReference<TimeZoneInfo> LastSnapshot = new(null!);
@@ -232,6 +234,8 @@ public static class LuminPackTimeZoneInfoCache
         ref byte source = ref Unsafe.Add(ref cursor, sizeof(int));
         if (!Matches(ref source, bytes, latin1, candidate.Text))
         {
+            if (length > ShortTextLimit)
+                return false;
             int slot = Slot(length);
             var first = Volatile.Read(ref Entries[slot]);
             var other = ReferenceEquals(first, candidate) ? Volatile.Read(ref Entries[slot + 1]) : first;
@@ -263,6 +267,8 @@ public static class LuminPackTimeZoneInfoCache
         var cached = candidate ?? Find(text.Length);
         if (cached is not null && string.Equals(cached.Text, text, StringComparison.Ordinal))
             return cached.Value;
+        if (text.Length > ShortTextLimit)
+            return ParseSlow(text);
         int slot = Slot(text.Length);
         var second = Volatile.Read(ref Entries[slot + 1]);
         if (second is not null && string.Equals(second.Text, text, StringComparison.Ordinal))
@@ -279,11 +285,25 @@ public static class LuminPackTimeZoneInfoCache
         var cached = Find(text.Length);
         if (cached is not null && text.SequenceEqual(cached.Text.AsSpan()))
             return cached.Value;
+        if (text.Length > ShortTextLimit)
+            return ParseSlow(new string(text));
         var second = Volatile.Read(ref Entries[Slot(text.Length) + 1]);
         if (second is not null && text.SequenceEqual(second.Text.AsSpan()))
             return second.Value;
         return ParseSlow(new string(text));
     }
+
+#if NET8_0_OR_GREATER
+    /// <summary>Checks a complete unescaped UTF-8 token without increasing the short decoder's stack buffer.</summary>
+    /// <param name="utf8">The complete snapshot token.</param>
+    /// <returns>The immutable zone for an exact canonical encoding, or null to use the normal decoder.</returns>
+    internal static TimeZoneInfo? MatchExtendedUtf8(ReadOnlySpan<byte> utf8)
+    {
+        var entry = Volatile.Read(ref _extended);
+        return entry is not null && utf8.Length >= entry.Text.Length && utf8.Length <= 3 * entry.Text.Length &&
+            StringSerializer.MatchesUtf8Record(utf8, entry.Text) ? entry.Value : null;
+    }
+#endif
 
     /// <summary>Parses before publishing a bounded immutable entry; failures never change the table.</summary>
     /// <param name="text">The complete decoded snapshot.</param>
@@ -292,13 +312,15 @@ public static class LuminPackTimeZoneInfoCache
     private static TimeZoneInfo ParseSlow(string text)
     {
         var value = TimeZoneInfo.FromSerializedString(text);
-        if (text.Length <= MaximumCachedTextLength)
+        if (text.Length <= ShortTextLimit)
         {
             int slot = Slot(text.Length);
             if (Volatile.Read(ref Entries[slot]) is not null)
                 slot += Volatile.Read(ref Entries[slot + 1]) is null ? 1 : Interlocked.Increment(ref _victim) & 1;
             Volatile.Write(ref Entries[slot], new Entry(text, value));
         }
+        else if (text.Length <= ExtendedTextLimit)
+            Volatile.Write(ref _extended, new Entry(text, value));
         return value;
     }
 
@@ -314,6 +336,11 @@ public static class LuminPackTimeZoneInfoCache
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Entry? Find(int length)
     {
+        if (length > ShortTextLimit)
+        {
+            var entry = Volatile.Read(ref _extended);
+            return entry is not null && entry.Text.Length == length ? entry : null;
+        }
         int slot = Slot(length);
         var first = Volatile.Read(ref Entries[slot]);
         if (first is not null && first.Text.Length == length)

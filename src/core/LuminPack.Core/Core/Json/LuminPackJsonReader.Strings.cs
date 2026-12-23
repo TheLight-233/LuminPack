@@ -715,16 +715,15 @@ namespace LuminPack.Core
             return LuminPackTimeZoneInfoCache.ParseSnapshot(text);
         }
 
-        /// <summary>Uses bounded character scratch only for snapshots that the existing cache may retain.</summary>
+        /// <summary>Uses bounded character scratch for short snapshots and compares longer candidates in place.</summary>
         /// <param name="utf8">The complete unescaped token.</param>
         /// <returns>The original cached or newly parsed zone.</returns>
         [SkipLocalsInit]
         [MethodImpl(MethodImplOptions.NoInlining)]
         private TimeZoneInfo ParseTimeZoneUtf8(ReadOnlySpan<byte> utf8)
         {
-            const int limit = LuminPackTimeZoneInfoCache.MaximumCachedTextLength;
-            // A UTF-16 code unit accounts for at most three UTF-8 bytes. Longer snapshots cannot fit
-            // the cache, so retain the original decode without an additional full-input count pass.
+            const int limit = LuminPackTimeZoneInfoCache.ShortTextLimit;
+            // Each UTF-16 code unit accounts for at most three UTF-8 bytes.
             if (utf8.Length <= limit * 3)
             {
                 Span<char> buffer = stackalloc char[limit];
@@ -734,6 +733,13 @@ namespace LuminPack.Core
                     return LuminPackTimeZoneInfoCache.ParseSnapshot(buffer.Slice(0, length));
                 }
             }
+#if NET8_0_OR_GREATER
+            if (LuminPackTimeZoneInfoCache.MatchExtendedUtf8(utf8) is { } cached)
+            {
+                CompleteValue();
+                return cached;
+            }
+#endif
             string source = CreateUtf8String(utf8);
             CompleteValue();
             return LuminPackTimeZoneInfoCache.Parse(source);

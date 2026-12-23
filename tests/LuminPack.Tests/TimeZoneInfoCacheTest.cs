@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text;
 using LuminPack;
 using LuminPack.Code;
 using LuminPack.Core;
@@ -172,6 +173,67 @@ public class TimeZoneInfoCacheTest
         Assert.Null(second);
     }
 
+    /// <summary>Checks both cache boundaries, collisions, eviction and reuse across the three input encodings.</summary>
+    [Fact]
+    public void ExtendedSnapshotsShareOneIndependentSlot()
+    {
+        var shortZone = CreateSizedZone(256, 's');
+        var first = CreateSizedZone(257, 'a');
+        var second = CreateSizedZone(257, 'b');
+        var wide = CreateSizedZone(4096, '\u754c');
+        var oversized = CreateSizedZone(4097, 'x');
+        var small = ReadSharedSnapshot(shortZone);
+        var original = ReadSharedSnapshot(first);
+        var distinct = ReadSharedSnapshot(second);
+        Assert.NotSame(original, distinct);
+        Assert.NotSame(original, ReadSharedSnapshot(first));
+        var retained = ReadSharedSnapshot(wide);
+        Assert.NotSame(LuminPackTimeZoneInfoCache.Parse(oversized.ToSerializedString()),
+            LuminPackTimeZoneInfoCache.Parse(oversized.ToSerializedString()));
+        Assert.Throws<System.Runtime.Serialization.SerializationException>(() =>
+            LuminPackTimeZoneInfoCache.Parse(new string('x', 4096)));
+
+        byte[] bytes = LuminPackSerializer.Serialize(wide);
+        TimeZoneInfo? target = small;
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref target));
+        Assert.Same(small, target);
+        Assert.Same(retained, ReadSharedSnapshot(wide));
+        Assert.Same(small, ReadSharedSnapshot(shortZone));
+    }
+
+    /// <summary>Checks that repeated binary and JSON reads share the complete immutable snapshot.</summary>
+    /// <param name="source">The custom zone with known text.</param>
+    /// <returns>The cached instance.</returns>
+    private static TimeZoneInfo ReadSharedSnapshot(TimeZoneInfo source)
+    {
+        byte[] record = LuminPackSerializer.Serialize(source);
+        TimeZoneInfo? binary = null, chars = null, bytes = null;
+        Assert.Equal(record.Length, LuminPackSerializer.Deserialize(record.AsSpan(), ref binary));
+        Assert.Equal(source.ToSerializedString(), binary!.ToSerializedString());
+        string json = LuminPackSerializer.SerializeJson(source);
+        LuminPackSerializer.DeserializeJson(json, ref chars);
+        Assert.Same(binary, chars);
+        byte[] utf8 = Encoding.UTF8.GetBytes(json);
+        LuminPackSerializer.DeserializeJson<TimeZoneInfo, LuminPackUtf8LengthOptions>(utf8, ref bytes);
+        Assert.Same(binary, bytes);
+        return binary;
+    }
+
+    /// <summary>Creates a custom zone of a precise serialized length, differing near the end of its text.</summary>
+    /// <param name="length">The total UTF-16 length of the record text.</param>
+    /// <param name="suffix">A character distinguishing equal-length snapshots.</param>
+    /// <returns>A source with a long display name and a fixed identifier.</returns>
+    private static TimeZoneInfo CreateSizedZone(int length, char suffix)
+    {
+        const string id = "Cache/Sized";
+        const string standard = "Standard";
+        int prefix = TimeZoneInfo.CreateCustomTimeZone(id, TimeSpan.Zero, "x", standard).ToSerializedString().Length;
+        var zone = TimeZoneInfo.CreateCustomTimeZone(id, TimeSpan.Zero,
+            new string(suffix > 255 ? suffix : 'x', length - prefix) + suffix, standard);
+        Assert.Equal(length, zone.ToSerializedString().Length);
+        return zone;
+    }
+
     /// <summary>Parses oversized values completely while keeping their text out of the bounded read cache.</summary>
     [Fact]
     public void OversizedSnapshotsAreNotAdmitted()
@@ -228,7 +290,7 @@ public class TimeZoneInfoCacheTest
     {
         Parallel.For(0, 8, worker =>
         {
-            var zone = CreateZone("Worker" + worker);
+            var zone = worker < 4 ? CreateZone("Worker" + worker) : CreateSizedZone(512, (char)('a' + worker));
             byte[] record = LuminPackSerializer.Serialize(zone);
             string expected = zone.ToSerializedString();
             for (int i = 0; i < 500; i++)
