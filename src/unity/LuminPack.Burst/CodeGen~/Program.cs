@@ -24,7 +24,7 @@ if (textOnly)
 var inputs = new (string Type, string File, string[] Methods)[]
 {
     ("CoreCopy", "Utility/Memory/Simd/LuminPackMarshal.Copy.cs", ["CopyScalarBlock", "CopyShortBlock", "CopyShortCollection", "CopyMediumBlockCore", "CopyWideBlock", "CopyStreamingBlock"]),
-    ("CoreCompression", "Utility/Compression/LuminCompressor.cs", ["CopyMatch", "CopyLongMatch", "CopyMatchCore8", "CopyMatch512", "CopyMatch256", "CopyMatch128", "ExtendMatch", "ExtendMatch512", "ExtendMatch256", "CountEqualBytes", "ExtendMatch128", "ExtendMatchScalar", "ReadU64", "TrailingZeroBytes"]),
+    ("CoreCompression", "Utility/Compression/LuminCompressor.cs", ["CopyMatch", "CopyLongMatch", "CopyPeriodicVector", "CopyMatchCore8", "CopyMatch512", "CopyMatch256", "CopyMatch128", "ExtendMatch", "ExtendMatch512", "ExtendMatch256", "CountEqualBytes", "ExtendMatch128", "ExtendMatchScalar", "ReadU64", "TrailingZeroBytes"]),
     ("CoreXor", "Cryptography/LuminChaCha20Poly1305.cs", ["XorKeystream"]),
     ("CoreBooleanCopy", "Security/LuminPackInputPolicy.cs", ["CopyBooleans"])
 };

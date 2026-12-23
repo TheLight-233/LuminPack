@@ -10,7 +10,7 @@ namespace LuminPack.Burst
 {
     internal static unsafe class CoreCompression
     {
-        // Core source SHA256: Utility/Compression/LuminCompressor.cs 874157B596B9CEEB0EEE96CFFFED0A9D7B81630127591F286C178AF3807389D9
+        // Core source SHA256: Utility/Compression/LuminCompressor.cs 9F48D2E0DBAFED2DCD21C89D5F5B67090B8482325DD9FE60533EDF3DAB7EF1A3
         /// <summary>Copies match to the supplied destination.</summary>
         /// <param name="dst">The destination receiving the result.</param>
         /// <param name="src">The input data to process.</param>
@@ -107,6 +107,13 @@ namespace LuminPack.Burst
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void CopyLongMatch(ref byte dst, ref byte src, int length, int offset)
         {
+            // CopyMatch routes periods 2..7 here from 64 bytes, others from 256.
+            if (Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian && Vector128.IsHardwareAccelerated && offset <= 16 && length <= 1024)
+            {
+                CopyPeriodicVector(ref dst, ref src, length, offset);
+                return;
+            }
+
             // Each copy reads only the initialized prefix ending at its write
             // position. Doubling that prefix breaks the per-vector dependency
             // of short periods and lets the shared SIMD copy handle long runs.
@@ -119,6 +126,63 @@ namespace LuminPack.Burst
                 copied += count;
                 width += count;
             }
+        }
+
+        /// <summary>Repeats a short period in whole cycles with bounded, independent vector stores.</summary>
+        /// <param name="dst">Start of the validated match.</param>
+        /// <param name="src">The initialized period immediately before the match.</param>
+        /// <param name="length">The number of bytes to write, at least 64.</param>
+        /// <param name="offset">Period in bytes, from two through 16.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void CopyPeriodicVector(ref byte dst, ref byte src, int length, int offset)
+        {
+            ulong low;
+            ulong high;
+            if (offset >= 8)
+            {
+                // Join the end of the period to the beginning of the next one.
+                // For eight and sixteen bytes the last word is already in phase.
+                low = ReadU64(ref src);
+                high = ReadU64(ref Unsafe.Add(ref src, offset - 8));
+                if (offset > 8 && offset < 16)
+                    high = (high >> ((16 - offset) * 8)) | (low << ((offset - 8) * 8));
+            }
+            else
+            {
+                // Overlapping head and tail loads read exactly the initialized period.
+                // Double it in a register until the low word is full.
+                low = offset < 4 ? Unsafe.ReadUnaligned<ushort>(ref src) | ((ulong)Unsafe.ReadUnaligned<ushort>(ref Unsafe.Add(ref src, offset - 2)) << ((offset - 2) * 8)) : Unsafe.ReadUnaligned<uint>(ref src) | ((ulong)Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref src, offset - 4)) << ((offset - 4) * 8));
+                low |= low << (offset * 8);
+                if (offset < 4)
+                    low |= low << (offset * 16);
+                int phase = 8 % offset;
+                high = (low >> (phase * 8)) | (low << ((offset - phase) * 8));
+            }
+
+            // The largest whole number of periods in a vector keeps every store
+            // in phase. Adjacent stores may overlap but write identical bytes.
+            var pattern = Vector128.Create(low, high).AsByte();
+            int step = 16 - 16 % offset;
+            int tail = length - 16;
+            int i = 0;
+            do
+            {
+                pattern.StoreUnsafe(ref dst, (nuint)i);
+                pattern.StoreUnsafe(ref dst, (nuint)(i + step));
+                pattern.StoreUnsafe(ref dst, (nuint)(i + 2 * step));
+                pattern.StoreUnsafe(ref dst, (nuint)(i + 3 * step));
+                i += 4 * step;
+            }
+            while (i <= tail - 3 * step);
+            while (i <= tail)
+            {
+                pattern.StoreUnsafe(ref dst, (nuint)i);
+                i += step;
+            }
+
+            // Anchor the final vector at the exact end. Its source is offset + step
+            // bytes behind it, a whole number of periods strictly larger than 16.
+            Vector128.LoadUnsafe(ref src, (nuint)(tail - step)).StoreUnsafe(ref dst, (nuint)tail);
         }
 
         /// <summary>Copies an overlapping match of at least eight bytes at a distance of at least eight.</summary>

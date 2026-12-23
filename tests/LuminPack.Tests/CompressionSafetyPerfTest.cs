@@ -337,7 +337,9 @@ internal static class CompressionSafetyPerfTest
     private static void PeriodicMatchesStayInsideDestination()
     {
         int[] distances = Enumerable.Range(1, 17).Concat(new[] { 31, 32, 33, 63, 64, 65, 127, 256, 65535 }).ToArray();
-        int[] lengths = Enumerable.Range(4, 69).Concat(new[] { 95, 96, 97, 127, 128, 129, 135, 191, 192, 193, 255, 256, 257, 1023, 4097 }).ToArray();
+        // Cover every phase of the vector tail around both entry thresholds and the upper bound.
+        int[] lengths = Enumerable.Range(4, 93).Concat(new[] { 127, 128, 129, 135, 191, 192, 193 })
+            .Concat(Enumerable.Range(255, 66)).Concat(Enumerable.Range(960, 66)).Append(4097).ToArray();
         foreach (int distance in distances)
         foreach (int length in lengths)
         {

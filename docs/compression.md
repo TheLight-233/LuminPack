@@ -45,7 +45,7 @@ The .NET encoder uses a 64 KiB window, an uncleared per-thread table of low 16-b
 
 The primary hash uses five bytes so that two equal four-byte prefixes with different next bytes can retain separate candidates. For tables with at least 4,096 active entries, a miss during the first 32 consecutive probes also checks a four-byte hash in the same table. Once the scan starts skipping bytes, it uses only the primary hash until the next match. Every candidate must pass the modular distance check before the encoder reads and compares its first four bytes. Different match choices can produce different valid frames for the same input.
 
-Lazy matching skips a candidate at the same distance because it reaches the same end one byte sooner. After checking the available input, the encoder tests the first four bytes and the four bytes ending just beyond the current match. A candidate must pass both tests to win.
+Lazy matching checks the candidate one byte ahead. After validating the distance and available input, the encoder compares the first four bytes and a four-byte window ending one byte beyond the length to beat. That window includes the current match's first mismatch, so it also rejects a candidate at the same distance. If the current match reached the input limit, no longer match is possible.
 
 On modern 64-bit .NET, the encoder probes three complete eight-byte words when available, using XOR and the trailing zero count to locate a mismatch. Longer matches continue from the first unchecked byte. SIMD extension compares four complete 128-, 256- or 512-bit vectors per group. On little-endian ARM64, a narrowing shift packs 16 comparison bytes into 16 nibbles. Counting trailing zero bits in the inverted mask and dividing by four gives the first mismatch position. Hardware guards select the available operations. Scalar and portable paths retain bounded tails and the 32-bit block-copy contract.
 
@@ -53,7 +53,9 @@ For a sequence with a match, the encoder copies up to 16 literals with a fixed e
 
 The decoder validates a sequence before writing its literals and match. For up to eight literals with sufficient input, two four-byte copies can cover the literals and part of the validated match. The match overwrites those extra bytes before reading them. On modern 64-bit .NET, disjoint matches through 32 bytes use bounded head and tail copies.
 
-For distances of 2–7 bytes and match lengths of 8–63 bytes, two ordered two-byte copies initialize four bytes. The decoder then copies four or eight bytes at a time using a distance that is a multiple of the original period. Each transfer reads only initialized bytes and ends within the match. Longer periodic matches expand the initialized prefix with non-overlapping copies of increasing size, allowing the shared copy kernel to use SIMD even when the original distance is smaller than a vector. Native Burst match hooks remain available on `netstandard2.1`.
+For distances of 2–7 bytes and match lengths of 8–63 bytes, two ordered two-byte copies initialize four bytes. The decoder then copies four or eight bytes at a time using a distance that is a multiple of the original period. Each transfer reads only initialized bytes and ends within the match.
+
+On little-endian 64-bit .NET with 128-bit SIMD, the decoder expands a short period in registers and repeats the vector at the largest whole-period stride that fits in 16 bytes. This applies to distances of 2–7 bytes for matches of 64–1,024 bytes and distances of 8–16 bytes for matches of 256–1,024 bytes. The final vector ends exactly at the match boundary. Other long overlapping matches use non-overlapping copies of increasing size. Native Burst match hooks remain available on `netstandard2.1`.
 
 ## Validation
 

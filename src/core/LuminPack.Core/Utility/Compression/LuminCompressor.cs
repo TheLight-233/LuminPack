@@ -426,6 +426,7 @@ public static partial class LuminCompressor
     /// <param name="ht">The ht used by this operation.</param>
     /// <param name="hashShift">The hash shift used by this operation.</param>
     /// <returns>The result of the operation.</returns>
+    [MethodImpl(LuminPackJit.Optimized)]
     private static int CompressInner(ref byte src, int srcLen, ref byte dst, ref ushort ht, int hashShift)
     {
         ref byte ip = ref src;
@@ -501,15 +502,12 @@ public static partial class LuminCompressor
                     int lazyPosition = (int)Unsafe.ByteOffset(ref src, ref lip);
                     int lazyDistance = UpdatePosition(ref ht, H5(lazyWord, hashShift), lazyPosition);
 
-                    // The same distance reaches the same mismatch one byte sooner.
-                    // Keep the table update even when this probe cannot win.
-                    if ((uint)(lazyDistance - 1) < (uint)lazyPosition
-                        & lazyDistance != distance)
+                    if ((uint)(lazyDistance - 1) < (uint)lazyPosition)
                     {
                         ref byte lcand = ref Unsafe.Subtract(ref lip, (nint)(uint)lazyDistance);
-                        // A winning lazy match must reach beyond the current
-                        // length. After the range check, test both ends independently
-                        // before rescanning the interior.
+                        // The tail window includes the first mismatch at ip + matchLen.
+                        // This also rejects the same distance without a separate branch.
+                        // If the match reached extLimit, the length check rejects it.
                         if ((nint)Unsafe.ByteOffset(ref lip, ref extLimit) > matchLen
                             && (ReadU32(ref lcand) == (uint)lazyWord
                                 & ReadU32(ref Unsafe.Add(ref lip, (nint)(uint)(matchLen - 3)))
@@ -993,6 +991,68 @@ public static partial class LuminCompressor
         }
     }
 
+#if NET8_0_OR_GREATER
+    /// <summary>Repeats a short period in whole cycles with bounded, independent vector stores.</summary>
+    /// <param name="dst">Start of the validated match.</param>
+    /// <param name="src">The initialized period immediately before the match.</param>
+    /// <param name="length">The number of bytes to write, at least 64.</param>
+    /// <param name="offset">Period in bytes, from two through 16.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void CopyPeriodicVector(ref byte dst, ref byte src, int length, int offset)
+    {
+        ulong low;
+        ulong high;
+        if (offset >= 8)
+        {
+            // Join the end of the period to the beginning of the next one.
+            // For eight and sixteen bytes the last word is already in phase.
+            low = ReadU64(ref src);
+            high = ReadU64(ref Unsafe.Add(ref src, offset - 8));
+            if (offset > 8 && offset < 16)
+                high = (high >> ((16 - offset) * 8)) | (low << ((offset - 8) * 8));
+        }
+        else
+        {
+            // Overlapping head and tail loads read exactly the initialized period.
+            // Double it in a register until the low word is full.
+            low = offset < 4
+                ? Unsafe.ReadUnaligned<ushort>(ref src)
+                    | ((ulong)Unsafe.ReadUnaligned<ushort>(ref Unsafe.Add(ref src, offset - 2)) << ((offset - 2) * 8))
+                : Unsafe.ReadUnaligned<uint>(ref src)
+                    | ((ulong)Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref src, offset - 4)) << ((offset - 4) * 8));
+            low |= low << (offset * 8);
+            if (offset < 4)
+                low |= low << (offset * 16);
+            int phase = 8 % offset;
+            high = (low >> (phase * 8)) | (low << ((offset - phase) * 8));
+        }
+
+        // The largest whole number of periods in a vector keeps every store
+        // in phase. Adjacent stores may overlap but write identical bytes.
+        var pattern = Vector128.Create(low, high).AsByte();
+        int step = 16 - 16 % offset;
+        int tail = length - 16;
+        int i = 0;
+        do
+        {
+            pattern.StoreUnsafe(ref dst, (nuint)i);
+            pattern.StoreUnsafe(ref dst, (nuint)(i + step));
+            pattern.StoreUnsafe(ref dst, (nuint)(i + 2 * step));
+            pattern.StoreUnsafe(ref dst, (nuint)(i + 3 * step));
+            i += 4 * step;
+        } while (i <= tail - 3 * step);
+        while (i <= tail)
+        {
+            pattern.StoreUnsafe(ref dst, (nuint)i);
+            i += step;
+        }
+
+        // Anchor the final vector at the exact end. Its source is offset + step
+        // bytes behind it, a whole number of periods strictly larger than 16.
+        Vector128.LoadUnsafe(ref src, (nuint)(tail - step)).StoreUnsafe(ref dst, (nuint)tail);
+    }
+#endif
+
     /// <summary>Expands a periodic prefix with bounded non-overlapping copies of increasing size.</summary>
     /// <param name="dst">The complete writable match range.</param>
     /// <param name="src">The initialized prefix at the match distance before the destination.</param>
@@ -1001,6 +1061,15 @@ public static partial class LuminCompressor
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void CopyLongMatch(ref byte dst, ref byte src, int length, int offset)
     {
+#if NET8_0_OR_GREATER
+        // CopyMatch routes periods 2..7 here from 64 bytes, others from 256.
+        if (Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian && Vector128.IsHardwareAccelerated
+            && offset <= 16 && length <= 1024)
+        {
+            CopyPeriodicVector(ref dst, ref src, length, offset);
+            return;
+        }
+#endif
         // Each copy reads only the initialized prefix ending at its write
         // position. Doubling that prefix breaks the per-vector dependency
         // of short periods and lets the shared SIMD copy handle long runs.
