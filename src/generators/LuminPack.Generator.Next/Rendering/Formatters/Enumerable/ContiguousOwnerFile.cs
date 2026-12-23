@@ -49,6 +49,9 @@ internal static class ContiguousOwnerFile
             ? RenderModelFactory.Create(union, set.Options) : null);
         if (freshUnion is { UnionRoot: false })
             freshUnion = null;
+        // Let the caller inline a local Union traversal so nested lists can share writer
+        // state with the enclosing record. Checked and indirect dispatch keep their boundary.
+        bool localUnion = reference && checkedUnion == null && freshUnion != null;
         bool scalarElements = shape == ContiguousShape.ReadOnlySequence;
         // A sequence of reference-free elements writes its count first and copies each segment's storage, as the original did.
         bool rawSequence = scalarElements && element.RawCollection && element.Layout == null;
@@ -80,7 +83,7 @@ internal static class ContiguousOwnerFile
             else if (layout != null)
                 FormatterStorageEmitter.Support(w, layout);
         }, compressedEntries: shape is ContiguousShape.Array or ContiguousShape.List, outlineJson: true,
-            outlineBinaryWrite: scalarElements || (!raw && layout == null && nullableBlock == null && element.Type != "string"),
+            outlineBinaryWrite: scalarElements || (!localUnion && !raw && layout == null && nullableBlock == null && element.Type != "string"),
             outlineBinaryRead: !raw && !rawSequence && layout == null && nullableBlock == null && element.Type != "string",
             binaryWriteEntries: measure ? MeasureRecord : null,
             jsonWriteRun: !scalarElements && JsonNumberRunWriter.Supports(set, model.Type, element.Type), optimizedRoots: true,
@@ -187,7 +190,6 @@ internal static class ContiguousOwnerFile
                 w.Line("if (length != 0)");
                 w.Open();
                 window?.Write(w, "writer", "items", "length", "return;");
-                bool localUnion = reference && checkedUnion == null && freshUnion != null;
                 bool unionWindow = localUnion && UnionEmitter.WriteFixedWindow(freshUnion!, w);
                 bool localCases = localUnion && !unionWindow && model.Supports("BinaryObjectWindow");
                 bool framed = localCases && UnionEmitter.HasFramedWriters(freshUnion!);

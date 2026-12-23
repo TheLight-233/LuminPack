@@ -478,6 +478,14 @@ internal static class SerializerUnionCursorRegression
             .RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
         Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
         string generated = Generated(driver);
+        var unionWriters = driver.GetRunResult().Results.SelectMany(result => result.GeneratedSources)
+            .SelectMany(file => file.SyntaxTree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>())
+            .Where(method => method.Identifier.ValueText == "Write" && method.ParameterList.Parameters.Count == 2 &&
+                method.Parent is StructDeclarationSyntax { Identifier.ValueText: "ListOfTextRootFormatter" or "ArrayOfEditFormatter" })
+            .ToArray();
+        Require(unionWriters.Length == 2 && unionWriters.All(method =>
+            method.AttributeLists.ToString().Contains("AggressiveInlining", StringComparison.Ordinal)),
+            "Local Union arrays and lists must allow their enclosing record to inline the binary traversal.");
         Require(generated.Contains("ReadExistingItems(", StringComparison.Ordinal) &&
             generated.Contains("state.Cursor = ref reader.Cursor;", StringComparison.Ordinal),
             "A reused fixed Union list must publish its checked cursor after each successful slot.");
