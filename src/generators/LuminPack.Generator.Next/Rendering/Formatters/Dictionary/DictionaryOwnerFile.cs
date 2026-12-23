@@ -164,15 +164,20 @@ internal static class DictionaryOwnerFile
                     w.Line("    " + dictionary + " input)");
                     w.Line(generic + options);
                     w.Open();
-                    if (smallDenseInt32Write)
+                    if (smallDenseInt32Write || utf16Values)
                     {
-                        w.Line("if (input is not null && global::LuminPack.Code.LuminPackMarshal.TryWriteSmallDenseInt32Dictionary(ref writer, input))");
-                        w.Indented(() => w.Line("return;"));
-                        w.Line("RootWriteFallback<TLuminProfile>(ref writer, input);");
+                        if (utf16Values)
+                            EmitTextWindow();
+                        else
+                        {
+                            w.Line("if (input is not null && global::LuminPack.Code.LuminPackMarshal.TryWriteSmallDenseInt32Dictionary(ref writer, input))");
+                            w.Indented(() => w.Line("return;"));
+                        }
+                        w.Line("WriteFallback<TLuminProfile>(ref writer, input);");
                         w.Close();
                         w.Blank();
                         w.Line(w.MethodImpl("NoInlining"));
-                        w.Line("private static void RootWriteFallback<TLuminProfile>(");
+                        w.Line("private static void WriteFallback<TLuminProfile>(");
                         w.Line("    scoped ref " + writer + " writer,");
                         w.Line("    " + dictionary + " input)");
                         w.Line(generic + options);
@@ -205,6 +210,8 @@ internal static class DictionaryOwnerFile
                     w.Close();
                     w.Blank();
 
+                    if (utf16Values)
+                        EmitTextWindowTail();
                     if (dense)
                     {
                         // The dense path models the 64-bit runtime layout; any other layout enumerates in the sparse path.
@@ -223,15 +230,6 @@ internal static class DictionaryOwnerFile
                         else
                         {
                             w.Line("ref var entryRef = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(dictionaryView._entries!);");
-                            if (utf16Values)
-                            {
-                                w.Line("if (" + BinaryEmitter.Utf16RecordProfiles(w, "TLuminProfile") + ")");
-                                w.Open();
-                                EmitDenseUtf16Values();
-                                w.Close();
-                                w.Line("else");
-                                w.Open();
-                            }
                             if (stringPairCursor)
                             {
                                 w.Line("ref byte cursor = ref operationState.Cursor;");
@@ -254,11 +252,8 @@ internal static class DictionaryOwnerFile
                             w.Line("while (++index < count);");
                             if (stringPairCursor)
                                 w.Line("operationState.CommitRecords(ref cursor);");
-                            if (utf16Values)
-                                w.Close();
                         }
-                        w.Line("if (dictionaryView._version != version || dictionaryView._count != count || dictionaryView._freeCount != 0)");
-                        w.Indented(() => w.Line(exception + ".ThrowCollectionModifiedDuringSerialization();"));
+                        EmitDictionaryCheck();
                         w.Line("return true;");
                         w.Close();
                         w.Blank();
@@ -331,11 +326,68 @@ internal static class DictionaryOwnerFile
             }
         }
 
-        void EmitDenseUtf16Values()
+        void EmitTextWindow()
         {
-            w.Line("ref byte cursor = ref operationState.Cursor;");
-            w.Line("int room = operationState.RecordRoom(ref cursor);");
+            // Keep the header and cursor unpublished while whole pairs fit. Only a refill needs
+            // a separate writer to isolate capacity changes from the caller on failure.
+            w.Line("if (" + BinaryEmitter.Utf16RecordProfiles(w, "TLuminProfile") + " && input is not null)");
+            w.Open();
+            w.Line("int count = input.Count;");
+            w.Line("ref byte header = ref writer.Cursor;");
+            w.Line("int room = writer.RecordRoom(ref header);");
+            w.Line("nint offset = " + memory + ".ByteOffset(ref " + w.A("MemoryMarshal") + ".GetReference(writer.Buffer), ref header);");
+            w.Line("if (count != 0 && room >= sizeof(int) && unchecked((nuint)offset) <= (nuint)writer.Buffer.Length &&");
+            w.Line("    global::LuminPack.Code.LuminPackMarshal.TryGetDenseDictionaryView(input, out var dictionaryView) && dictionaryView._count == count)");
+            w.Open();
+            w.Line("int version = dictionaryView._version;");
+            w.Line("ref var entryRef = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(dictionaryView._entries!);");
+            w.Line("ref byte cursor = ref " + memory + ".Add(ref header, sizeof(int));");
+            w.Line("room -= sizeof(int);");
             w.Line("int remaining = count;");
+            EmitTextRun(retainedWindow: true);
+            EmitDictionaryCheck();
+            w.Line(writer + ".Write(ref header, count);");
+            w.Line("writer.CommitRecords(ref cursor);");
+            w.Line("writer.CheckBuffer();");
+            w.Line("return;");
+            w.Close();
+            w.Close();
+        }
+
+        void EmitTextWindowTail()
+        {
+            w.Line(w.MethodImpl("NoInlining"));
+            string view = "global::LuminPack.Code.LuminPackMarshal.DictionaryView<" + key + ", " + value + ">";
+            w.Line("private static void WriteTextTail<TLuminProfile>(scoped ref " + writer + " writer, ref byte next,");
+            w.Line("    " + view + " dictionaryView, ref " + view + ".Entry entryRef, int count, int version, int remaining)");
+            w.Line(generic + options);
+            w.Open();
+            w.Line(writer + " operationState = default;");
+            w.Line("writer.CopyTo(ref operationState);");
+            w.Line("int countPosition = operationState.Position;");
+            w.Line("operationState.CommitRecords(ref next);");
+            // Zero room sends the first unfinished pair through the original checked writer.
+            // Further pairs reuse the room it establishes, including after a relocation.
+            w.Line("ref byte cursor = ref operationState.Cursor;");
+            w.Line("int room = 0;");
+            EmitTextRun(retainedWindow: false);
+            w.Line("operationState.CommitRecords(ref cursor);");
+            EmitDictionaryCheck();
+            w.Line("operationState.EndCollection(countPosition, count);");
+            w.Line("operationState.CheckBuffer();");
+            w.Line("operationState.CopyTo(ref writer);");
+            w.Close();
+            w.Blank();
+        }
+
+        void EmitDictionaryCheck()
+        {
+            w.Line("if (dictionaryView._version != version || dictionaryView._count != count || dictionaryView._freeCount != 0)");
+            w.Indented(() => w.Line(exception + ".ThrowCollectionModifiedDuringSerialization();"));
+        }
+
+        void EmitTextRun(bool retainedWindow)
+        {
             w.Line("do");
             w.Open();
             w.Line("ref var entry = ref entryRef;");
@@ -367,12 +419,17 @@ internal static class DictionaryOwnerFile
             w.Close();
             w.Line("else");
             w.Open();
-            EmitPairBoundary();
+            if (retainedWindow)
+            {
+                w.Line("WriteTextTail<TLuminProfile>(ref writer, ref cursor, dictionaryView, ref entryRef, count, version, remaining);");
+                w.Line("return;");
+            }
+            else
+                EmitPairBoundary();
             w.Close();
             w.Line("entryRef = ref " + memory + ".Add(ref entryRef, 1);");
             w.Close();
             w.Line("while (--remaining != 0);");
-            w.Line("operationState.CommitRecords(ref cursor);");
         }
 
         void EmitDenseStringPair()

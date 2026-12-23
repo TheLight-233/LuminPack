@@ -8,6 +8,76 @@ namespace LuminPackUnitTest;
 /// <summary>Protects cached string headers in dense and sparse dictionary writers.</summary>
 public class DictionaryStringWriterTest
 {
+#if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
+    /// <summary>A short pair must neither publish the count nor advance the enclosing writer.</summary>
+    [Fact]
+    public void PartialTextWindowKeepsHeaderAndCursorUnpublished()
+    {
+        var values = new Dictionary<string, string>
+        {
+            ["a"] = "one", ["b"] = "", ["c"] = null!, ["end"] = new string('\u03bb', 190)
+        };
+        byte[] expected = BitConverter.GetBytes(values.Count).Concat(values.SelectMany(pair =>
+            LuminPackSerializer.Serialize(pair.Key).Concat(LuminPackSerializer.Serialize(pair.Value)))).ToArray();
+        const int prefix = 3;
+        foreach (int room in new[] { 0, 3, 4, 15, 23, expected.Length - 1, expected.Length })
+        {
+            byte[] backing = new byte[prefix + expected.Length + 2];
+            backing.AsSpan().Fill(0xB5);
+            Span<byte> window = backing.AsSpan(1, prefix + room);
+            var writer = new LuminPackWriter(ref window);
+            writer.Advance(prefix);
+            bool rejected = false;
+            try
+            {
+                LuminPackSerializer.Serialize<Dictionary<string, string>, LuminPackUtf16LengthOptions>(ref writer, values);
+            }
+            catch (Exception error) when (error.Message.StartsWith("Span out of range", StringComparison.Ordinal))
+            {
+                rejected = true;
+            }
+
+            Assert.Equal(room < expected.Length, rejected);
+            Assert.Equal(prefix + (rejected ? 0 : expected.Length), writer.Position);
+            Assert.All(backing[..(prefix + 1)], value => Assert.Equal(0xB5, value));
+            Assert.All(backing[(prefix + 1 + room)..], value => Assert.Equal(0xB5, value));
+            if (rejected)
+                Assert.All(backing.AsSpan(prefix + 1, sizeof(int)).ToArray(), value => Assert.Equal(0xB5, value));
+            else
+                Assert.Equal(expected, window[prefix..].ToArray());
+        }
+    }
+
+    /// <summary>A cursor in the backing array can still precede or exceed its active span.</summary>
+    /// <param name="before">Whether the cursor precedes the active span.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TextWindowRejectsOutOfRangeCursor(bool before)
+    {
+        var values = new Dictionary<string, string> { ["one"] = "a" };
+        byte[] backing = new byte[132];
+        backing.AsSpan().Fill(0xB5);
+        Span<byte> window = backing.AsSpan(2, 128);
+        var writer = new LuminPackWriter(ref window);
+        int offset = before ? -1 : window.Length + 1;
+        writer.Cursor = ref backing[2 + offset];
+        bool rejected = false;
+        try
+        {
+            LuminPackSerializer.Serialize<Dictionary<string, string>, LuminPackUtf16LengthOptions>(ref writer, values);
+        }
+        catch (Exception error) when (error.Message.StartsWith("Span out of range", StringComparison.Ordinal))
+        {
+            rejected = true;
+        }
+
+        Assert.True(rejected);
+        Assert.Equal(offset, writer.Position);
+        Assert.All(backing, value => Assert.Equal(0xB5, value));
+    }
+#endif
+
     /// <summary>Compares collection output with the original element operations across every string recording mode.</summary>
     /// <param name = "encoding">The payload encoding.</param>
     /// <param name = "recording">The string framing mode.</param>

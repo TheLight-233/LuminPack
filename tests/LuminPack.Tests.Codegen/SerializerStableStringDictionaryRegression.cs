@@ -81,6 +81,10 @@ internal static class SerializerStableStringDictionaryRegression
                 public Dictionary<int, long> Raw = new();
                 public Dictionary<int, string> Text = new();
                 public Dictionary<string, int> Keys = new();
+                public Dictionary<short, string> ShortText = new();
+                public Dictionary<long, string> LongText = new();
+                public Dictionary<string, short> ShortKeys = new();
+                public Dictionary<string, long> LongKeys = new();
             }
 
             public static class Calls
@@ -93,11 +97,18 @@ internal static class SerializerStableStringDictionaryRegression
                     input.Raw.Add(7, -1);
                     input.Text.Add(3, "entry");
                     input.Keys.Add("key", 8);
+                    input.ShortText.Add(-2, "short");
+                    input.LongText.Add(long.MaxValue, "long");
+                    input.ShortKeys.Add("short", -4);
+                    input.LongKeys.Add("long", long.MinValue);
                     var bytes = LuminPackSerializer.Serialize(input);
                     var result = new Container();
                     LuminPackSerializer.Deserialize(bytes, ref result);
                     if (result.Raw[7] != -1 || result.Text[3] != "entry" || result.Keys["key"] != 8)
                         throw new Exception("A forwarded dictionary member changed.");
+                    if (result.ShortText[-2] != "short" || result.LongText[long.MaxValue] != "long" ||
+                        result.ShortKeys["short"] != -4 || result.LongKeys["long"] != long.MinValue)
+                        throw new Exception("Shared text pair writers lost a closed key or value.");
                 }
 
                 private static void CheckTextPairs()
@@ -208,7 +219,8 @@ internal static class SerializerStableStringDictionaryRegression
                     .Where(item => item.Severity == DiagnosticSeverity.Error)));
 
             string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()));
-            if (generated.Contains(".WriteReservedUtf16Record(ref cursor, key)", StringComparison.Ordinal) != (omitted.Length == 0) ||
+            if (generated.Contains("WriteTextTail<TLuminProfile>(ref writer, ref cursor,", StringComparison.Ordinal) != (omitted.Length == 0) ||
+                generated.Contains(".WriteReservedUtf16Record(ref cursor, key)", StringComparison.Ordinal) != (omitted.Length == 0) ||
                 generated.Contains("width += LuminPackWriter.WriteReservedUtf16Record(", StringComparison.Ordinal) != (omitted.Length == 0) ||
                 generated.Contains("ReadDenseValues<TLuminProfile>(ref operationState, view, items, count)", StringComparison.Ordinal) !=
                     (omitted != "TryGetDenseDictionaryView") ||
