@@ -810,7 +810,7 @@ namespace LuminPack.Burst
             return ((tailLower ^ Vector128.LoadUnsafe(ref chars, last128)) | (tailUpper ^ Vector128.LoadUnsafe(ref chars, last128 + 8))) == Vector128<ushort>.Zero;
         }
 
-        // Core source SHA256: Core/LuminPackWriter.Strings.cs 8229EF23B54C15AD16F26B7F7BBFD8A97FFEE71108058223F57A1E7A5B9272F5
+        // Core source SHA256: Core/LuminPackWriter.Strings.cs 19AA8F8D0F5E507EB132BF20110E176451CE9818FC6FB7894C743FF349D2C7CF
         /// <summary>Writes a compact or raw short record from the same two bounded input loads.</summary>
         /// <param name="record">The first record byte, followed by room for the raw form.</param>
         /// <param name="value">The captured string, on 64-bit targets with accelerated 128-bit vectors.</param>

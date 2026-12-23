@@ -28,19 +28,28 @@ namespace LuminPack.Core
 #if NET8_0_OR_GREATER
         /// <summary>The advancing data cursor.</summary>
         public ref byte Cursor;
-#endif
-#if !NET8_0_OR_GREATER
+
+        // CoreCLR groups direct byrefs together. On ARM64 a paired load of Cursor and the
+        // cached end can straddle two stack pages on every iteration of a collection loop.
+        // Keep the same GC-tracked end in a separate value field ahead of the buffer span.
+        private RecordBoundary _recordLimit;
+
+        /// <summary>Keeps the cached record end independent of the advancing cursor.</summary>
+        private ref struct RecordBoundary
+        {
+            /// <summary>The storage end or the owner's growth threshold, whichever comes first.</summary>
+            internal ref byte End;
+        }
+#else
         /// <summary>A one-element span carrying the cursor address. Use only after validating the accessed range.</summary>
         public Span<byte> Cursor;
 #endif
         private Span<byte> _buffer;
         private uint _bufferCheckLimit = uint.MaxValue;
         private bool _usesOwnerState;
+#if !NET8_0_OR_GREATER
         /// <summary>The first byte no unchecked record may reach: the storage end or the owner's growth threshold.</summary>
         /// <remarks>Cached with every storage or threshold change, so a record check is one subtraction from the cursor.</remarks>
-#if NET8_0_OR_GREATER
-        private ref byte _recordLimit;
-#else
         private Span<byte> _recordLimit;
 #endif
         /// <summary>Gets the complete retained storage window used for dynamic bounds and framing patches.</summary>
@@ -184,11 +193,7 @@ namespace LuminPack.Core
             // Transfer the complete window and its already computed limit together.
             destination._bufferCheckLimit = _bufferCheckLimit;
             destination._buffer = _buffer;
-#if NET8_0_OR_GREATER
-            destination._recordLimit = ref _recordLimit;
-#else
             destination._recordLimit = _recordLimit;
-#endif
         }
 
         /// <summary>Gets the initialized reference context, creating an independent implicit scope on first access.</summary>
@@ -312,7 +317,7 @@ namespace LuminPack.Core
         private void RefreshRecordLimit()
         {
 #if NET8_0_OR_GREATER
-            _recordLimit = ref GetRecordLimit(_buffer, _bufferCheckLimit);
+            _recordLimit.End = ref GetRecordLimit(_buffer, _bufferCheckLimit);
 #else
             _recordLimit = MemoryMarshal.CreateSpan(ref GetRecordLimit(_buffer, _bufferCheckLimit), 0);
 #endif
@@ -332,7 +337,7 @@ namespace LuminPack.Core
         private nint RecordDistance()
         {
 #if NET8_0_OR_GREATER
-            return Unsafe.ByteOffset(ref Cursor, ref _recordLimit);
+            return Unsafe.ByteOffset(ref Cursor, ref _recordLimit.End);
 #else
             return Unsafe.ByteOffset(ref Current, ref MemoryMarshal.GetReference(_recordLimit));
 #endif
@@ -345,7 +350,7 @@ namespace LuminPack.Core
         {
 #if NET8_0_OR_GREATER
             Cursor = ref storage.Cursor;
-            _recordLimit = ref storage.RecordLimit;
+            _recordLimit.End = ref storage.RecordLimit;
 #else
             Cursor = storage.Cursor;
             _recordLimit = storage.RecordLimit;

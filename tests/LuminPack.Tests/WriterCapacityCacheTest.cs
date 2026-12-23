@@ -100,6 +100,31 @@ public class WriterCapacityCacheTest
         Assert.Equal((byte)79, second[231]);
     }
 
+    /// <summary>A copied record end follows its own storage through relocation and window replacement.</summary>
+    [Fact]
+    public void CopiedWritersRetainIndependentRecordEnds()
+    {
+        Span<byte> first = new byte[131];
+        Span<byte> second = new byte[67];
+        var writer = new LuminPackWriter();
+        writer.SetSpan(ref first);
+        writer.Advance(17);
+        LuminPackWriter copy = default;
+        writer.CopyTo(ref copy);
+        writer.SetSpan(ref second);
+        copy.Advance(3);
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+
+        Assert.Equal(first.Length - 20, copy.RecordRoom());
+        Assert.Equal(first.Length - 31, copy.RecordRoom(ref first[31]));
+        Assert.Equal(second.Length - 17, writer.RecordRoom());
+        Assert.Equal(second.Length - 23, writer.RecordRoom(ref second[23]));
+        copy.Write((byte)73);
+        writer.Write((byte)79);
+        Assert.Equal((byte)73, first[20]);
+        Assert.Equal((byte)79, second[17]);
+    }
+
     /// <summary>Allows an unowned span to complete operations without an unrelated buffer owner.</summary>
     [Fact]
     public void UnownedChecksDoNotRequireAnOwner()

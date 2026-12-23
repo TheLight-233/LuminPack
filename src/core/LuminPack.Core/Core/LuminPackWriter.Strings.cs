@@ -550,7 +550,7 @@ namespace LuminPack.Core
         private readonly nint RecordDistance(ref byte cursor)
         {
 #if NET8_0_OR_GREATER
-            return Unsafe.ByteOffset(ref cursor, ref _recordLimit);
+            return Unsafe.ByteOffset(ref cursor, ref _recordLimit.End);
 #else
             return Unsafe.ByteOffset(ref cursor, ref MemoryMarshal.GetReference(_recordLimit));
 #endif
