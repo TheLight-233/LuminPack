@@ -1335,6 +1335,17 @@ internal static partial class TypeModelFactory
             UnionMembers(root, new List<string>(), out _).Where(item => item.Type.IsGenericType && !ContainsTypeParameter(item.Type))
                 .Select(item => item.Type).ToArray();
 
+        /// <summary>Counts the class base links above a Union case so derived cases precede their bases.</summary>
+        /// <param name="type">The Union case type.</param>
+        /// <returns>The number of base links before <see cref="SpecialType.System_Object"/>.</returns>
+        private static int UnionCaseInheritanceDepth(INamedTypeSymbol type)
+        {
+            int depth = 0;
+            for (ITypeSymbol? current = type.BaseType; current != null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+                depth++;
+            return depth;
+        }
+
         /// <summary>Models each declared case: its own read entry, read profile, sealing, cursor and expanded payload.</summary>
         /// <param name="root">The Union root.</param>
         /// <param name="declared">The declared tag and case type of each attribute.</param>
@@ -1357,6 +1368,7 @@ internal static partial class TypeModelFactory
                 // A struct case implements an interface root; its slots are explicit interface implementations and its read
                 // boxes the value its own Union entry reads.
                 bool structCase = caseType.TypeKind == TypeKind.Struct && !caseType.IsGenericType && root.TypeKind == TypeKind.Interface;
+                int inheritanceDepth = UnionCaseInheritanceDepth(caseType);
                 // A generic case is either closed over concrete arguments or open over exactly the root's own parameters; it reads
                 // and writes through its definition's generic entries, as the original pipeline does.
                 string? genericArguments = GenericCaseArguments(root, caseType);
@@ -1388,7 +1400,7 @@ internal static partial class TypeModelFactory
                     {
                         cases.Add(new UnionCaseModel(tag, UnionNameHash(names[tag]), Identity(caseType), UnionCaseRead.OwnEntry, ownEntry: true, readGeneric: true,
                             sealedCase: root.TypeKind == TypeKind.Class && !HasDerivedCase(symbols, caseType.OriginalDefinition),
-                            sealedType: caseType.IsSealed, fixedCursor: false,
+                            inheritanceDepth: inheritanceDepth, fixedCursor: false,
                             definitionModel?.Model ?? closed?.Payload, caseReadable, Chain(caseType.OriginalDefinition),
                             NamespaceOf(caseType), closed != null ? string.Empty : genericArguments, definition, closed));
                     }
@@ -1442,7 +1454,7 @@ internal static partial class TypeModelFactory
                     string globalName = caseType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                     cases.Add(new UnionCaseModel(tag, UnionNameHash(names[tag]), Identity(caseType),
                         ownEntry ? UnionCaseRead.OwnEntry : UnionCaseRead.ExpandedFixed, ownEntry, caseReadGeneric, sealedCase,
-                        caseType.IsSealed, fixedCases.Contains(caseType), caseModel, ReadableTypeName.Of(GeneratedNames.PayloadKey(globalName)),
+                        inheritanceDepth, fixedCases.Contains(caseType), caseModel, ReadableTypeName.Of(GeneratedNames.PayloadKey(globalName)),
                         Chain(caseType), NamespaceOf(caseType), interfaceContract: interfaceContract));
                 }
                 catch (NotSupportedException error)

@@ -34,7 +34,7 @@ public abstract partial class NetworkMessage : Message { }
 public sealed partial class Ping : NetworkMessage { public int Sequence; }
 ```
 
-- Next uses an exact runtime type `if` / `else if` chain for up to 32 generated cases in both formats, including for generic cases. In Unity projects, sealed cases use `is Case` type patterns instead of `GetType() == typeof(Case)`; non-sealed cases keep the exact comparison. Above 32 cases, the root, the cases and their containing types must be `partial` for virtual dispatch.
+- Next uses an exact runtime type `if` / `else if` chain for up to 32 generated cases in both formats, including for generic cases. In Unity projects, every case uses an `is Case` type pattern instead of `GetType() == typeof(Case)`, with derived cases ordered before their bases (so non-sealed cases also match derived subtypes). Above 32 cases, the root, the cases and their containing types must be `partial` for virtual dispatch.
 - Numeric tags range from 0 to 65535. Declared tags are reserved against manual registration. Generated cases use name hashes in both formats.
 - Generic cases are supported: an open case (`typeof(Case<>)`) covers the closed types actually used, and a closed case (`typeof(Case<int>)`) has priority over it.
 - On .NET 11, both generators support C# `union` declarations marked `[LuminPackable]`. Binary and JSON assign tags in case declaration order beginning at zero. A default Union with no case uses the null marker.

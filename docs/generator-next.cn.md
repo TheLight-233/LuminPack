@@ -34,7 +34,7 @@ Roslyn 3.8 每次编译运行一次 `ISourceGenerator`。Next 先把固定入口
 
 普通对象与其 Union 载荷通过无状态 framing 类型参数共享算法。`LuminPackObjectFraming` 与 `LuminPackPayloadFraming` 位于 Core。不同封闭实例保留各自的 null／对象头处理、容量预留、读取检查和发布边界。异常时必须保留调用方游标的路径仍使用独立的 Reader／Writer 状态复制包装。
 
-Next 对不超过 32 个 case 的 Union 使用精确类型比较链，直接调用具体负载 writer，涵盖泛型 case。在 Unity 工程中，sealed case 使用 `is Case` 类型模式替代 `GetType() == typeof(Case)`，避免 IL2CPP 未内联的类型查找调用；未 sealed 的 case 保留精确比较。更大的 Union 使用虚槽传递编译期配置，并保留泛型 case 缓存。二进制读取对四字节类型名哈希进行边界检查后再通过 switch 分派。
+Next 对不超过 32 个 case 的 Union 使用精确类型比较链，直接调用具体负载 writer，涵盖泛型 case。在 Unity 工程中，所有 case 都使用 `is Case` 类型模式替代 `GetType() == typeof(Case)`，派生 case 排在基类之前（因此未 sealed 的 case 也会匹配派生类型），避免 IL2CPP 未内联的类型查找调用。更大的 Union 使用虚槽传递编译期配置，并保留泛型 case 缓存。二进制读取对四字节类型名哈希进行边界检查后再通过 switch 分派。
 
 ## Owner 结构体与共享泛型 Formatter
 

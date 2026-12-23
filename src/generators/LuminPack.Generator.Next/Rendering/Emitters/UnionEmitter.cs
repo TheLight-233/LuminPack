@@ -1048,12 +1048,12 @@ internal static class UnionEmitter
         w.Line("return;");
         w.Close();
         w.Line("bool useDefault = " + MatchesDeclaredBinaryProfile(w, model.StandardBinary) + ";");
-        bool exactReceiver = !unity || model.Cases.Any(item => !item.SealedType);
+        bool exactReceiver = !unity;
         string receiver = exactReceiver ? ExactTypeReceiver(w, model.HidesGetType) : string.Empty;
         string branch = "if";
         foreach (UnionCaseModel item in model.Cases.OrderBy(item => item.Tag))
         {
-            string test = unity && item.SealedType
+            string test = unity
                 ? "value is " + item.Type.GlobalName
                 : receiver + ".GetType() == typeof(" + item.Type.GlobalName + ")";
             w.Line(branch + " (" + test + ")");
@@ -1120,9 +1120,9 @@ internal static class UnionEmitter
         w.Line("static bool WriteAvailable(scoped ref global::LuminPack.Core.LuminPackWriter writer, " + model.GlobalName + " item)");
         w.Open();
         w.Line("if (item is null) { writer.Write(0u); return true; }");
-        foreach (var item in model.UnionCases.OrderBy(item => item.Id))
+        foreach (var item in DispatchOrder(model))
         {
-            string test = model.Unity && item.SealedType
+            string test = model.Unity
                 ? "item is " + item.Type
                 : "((object)item).GetType() == typeof(" + item.Type + ")";
             w.Line("if (" + test + ")");
@@ -1232,9 +1232,9 @@ internal static class UnionEmitter
         string advance = returnCursor ? "return ref " : "cursor = ref ";
         w.Line("if (item is null)");
         w.Indented(() => w.Line(advance + "global::LuminPack.Core.LuminPackWriter.WriteReserved<uint>(ref " + at + ", 0u);"));
-        foreach (var item in model.UnionCases.OrderBy(item => item.Id))
+        foreach (var item in DispatchOrder(model))
         {
-            string test = model.Unity && item.SealedType
+            string test = model.Unity
                 ? "item is " + item.Type
                 : "((object)item).GetType() == typeof(" + item.Type + ")";
             w.Line((returnCursor ? "if" : "else if") + " (" + test + ")");
@@ -1250,6 +1250,14 @@ internal static class UnionEmitter
         }
     }
 
+    /// <summary>Orders dispatch branches by tag, or by derived-first base depth for Unity type patterns.</summary>
+    /// <param name="model">The normalized Union contract.</param>
+    /// <returns>The ordered cases.</returns>
+    private static IEnumerable<UnionRenderCase> DispatchOrder(PayloadRenderModel model) =>
+        model.Unity
+            ? model.UnionCases.OrderByDescending(item => item.InheritanceDepth).ThenBy(item => item.Id)
+            : model.UnionCases.OrderBy(item => item.Id);
+
     /// <summary>Emits compact exact-type branches to the concrete case writers.</summary>
     /// <param name="model">The normalized Union contract.</param>
     /// <param name="w">The generated source writer.</param>
@@ -1259,13 +1267,13 @@ internal static class UnionEmitter
     {
         string operation = json ? "WriteJsonCase" : "WriteCase";
         string arguments = model.TypeArguments(Profile);
-        bool exactReceiver = !model.Unity || model.UnionCases.Any(item => !item.SealedType);
+        bool exactReceiver = !model.Unity;
         string receiver = exactReceiver ? ExactTypeReceiver(w, model.UnionHidesGetType) : string.Empty;
         int index = 0;
-        foreach (UnionRenderCase item in model.UnionCases.OrderBy(item => item.Id))
+        foreach (UnionRenderCase item in DispatchOrder(model))
         {
             string branch = index == 0 ? "if" : "else if";
-            string test = model.Unity && item.SealedType
+            string test = model.Unity
                 ? "value is " + item.Type
                 : receiver + ".GetType() == typeof(" + item.Type + ")";
             string condition = branch + " (" + test + ")";
@@ -1313,7 +1321,7 @@ internal static class UnionEmitter
         // inline budget needs only the tag and a direct call, so another call boundary would add an empty frame.
         bool wide = !json && model.UnionCases.Count(item => item.Definition == null && !item.FixedCursor) >= 5;
         int index = 0;
-        foreach (UnionRenderCase item in model.UnionCases.OrderBy(item => item.Id))
+        foreach (UnionRenderCase item in DispatchOrder(model))
         {
             bool outline = wide && item.Definition == null && !item.FixedCursor &&
                 (item.Model == null || item.Model.StreamRecord || (item.Model.MixedRecord

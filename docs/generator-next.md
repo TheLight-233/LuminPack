@@ -38,7 +38,7 @@ A source generic method whose serializer call uses an open payload type runs its
 
 Ordinary records and their Union payloads share algorithms with stateless framing type arguments. `LuminPackObjectFraming` and `LuminPackPayloadFraming` live in Core. Their closed instantiations retain their own null/header handling, reservations, checked reads and publication boundaries. Wrappers that copy reader or writer state remain separate where failures must preserve the caller's cursor.
 
-Next writes up to 32 Union cases through an exact type comparison chain to concrete payload writers, including generic cases. In Unity projects, sealed cases use `is Case` type patterns instead of `GetType() == typeof(Case)`, avoiding IL2CPP's non-inlined type lookups; non-sealed cases keep the exact comparison. Larger Unions pass the compiled options through virtual slots and retain the generic case cache. Binary readers use a checked four-byte type-name hash and a case switch.
+Next writes up to 32 Union cases through an exact type comparison chain to concrete payload writers, including generic cases. In Unity projects, every case uses an `is Case` type pattern instead of `GetType() == typeof(Case)`, with derived cases ordered before their bases (so non-sealed cases also match derived subtypes), avoiding IL2CPP's non-inlined type lookups. Larger Unions pass the compiled options through virtual slots and retain the generic case cache. Binary readers use a checked four-byte type-name hash and a case switch.
 
 ## Owner structs and shared generic formatters
 

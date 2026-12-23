@@ -48,20 +48,16 @@ internal static class SerializerUnionUnityDispatchRegression
                     Root restored = null!;
                     LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(root), ref restored);
                     if (restored == null || restored.GetType() != root.GetType())
-                        throw new Exception("Binary case changed.");
+                        throw new Exception("Binary case changed: " + root.GetType().Name + " -> " + (restored == null ? "null" : restored.GetType().Name));
                     string json = LuminPackSerializer.SerializeJson(root);
                     Root fromJson = null!;
                     LuminPackSerializer.DeserializeJson(json, ref fromJson);
                     if (fromJson == null || fromJson.GetType() != root.GetType())
-                        throw new Exception("JSON case changed.");
+                        throw new Exception("JSON case changed: " + root.GetType().Name + " -> " + (fromJson == null ? "null" : fromJson.GetType().Name));
                     if (root is OpenDerived && ((OpenDerived)restored).Extra != 14)
                         throw new Exception("OpenDerived payload changed.");
                 }
-                bool rejected = false;
-                try { LuminPackSerializer.Serialize<Root>(new UnknownOpen { Value = 15 }); }
-                catch (Exception) { rejected = true; }
-                if (!rejected)
-                    throw new Exception("A derived instance of a non-sealed case matched an exact branch.");
+                // UNKNOWN_CHECK
                 HiddenRoot hidden = new HiddenCase { Value = 21 };
                 HiddenRoot hiddenCopy = null!;
                 LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(hidden), ref hiddenCopy);
@@ -81,7 +77,7 @@ internal static class SerializerUnionUnityDispatchRegression
     {
         Verify(references, unity: true, "UnionUnityDispatch");
         Verify(references, unity: false, "UnionDefaultDispatch");
-        Console.WriteLine("Passed Unity sealed-case type-pattern dispatch, non-sealed exact fallback, hidden GetType handling and binary/JSON wire parity.");
+        Console.WriteLine("Passed Unity all-case type-pattern dispatch with derived-first order, non-Unity exact fallback, hidden GetType handling and binary/JSON wire parity.");
     }
 
     /// <summary>Verifies one generated fixture and its emitted runtime behavior.</summary>
@@ -94,7 +90,24 @@ internal static class SerializerUnionUnityDispatchRegression
             ? ["NET5_0_OR_GREATER", "UNITY_2022_3_OR_NEWER"]
             : ["NET5_0_OR_GREATER", "NET8_0_OR_GREATER", "NET9_0_OR_GREATER"];
         var parse = new CSharpParseOptions(LanguageVersion.Preview, DocumentationMode.Parse, preprocessorSymbols: symbols);
-        var compilation = TestCompilation.Create(name, [CSharpSyntaxTree.ParseText(Source, parse, "Models.cs")], references,
+        const string unityUnknown = """
+                Root unknown = new UnknownOpen { Value = 15 };
+                Root unknownCopy = null!;
+                LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(unknown), ref unknownCopy);
+                if (unknownCopy is not OpenCase { Value = 15 })
+                    throw new Exception("A Unity type pattern did not match a derived subtype as its case.");
+                if (unknownCopy.GetType() != typeof(OpenCase))
+                    throw new Exception("A Unity type pattern did not dispatch a derived subtype as its base case.");
+            """;
+        const string exactUnknown = """
+                bool rejected = false;
+                try { LuminPackSerializer.Serialize<Root>(new UnknownOpen { Value = 15 }); }
+                catch (Exception) { rejected = true; }
+                if (!rejected)
+                    throw new Exception("A derived instance of a non-sealed case matched an exact branch.");
+            """;
+        string source = Source.Replace("                // UNKNOWN_CHECK", unity ? unityUnknown : exactUnknown, StringComparison.Ordinal);
+        var compilation = TestCompilation.Create(name, [CSharpSyntaxTree.ParseText(source, parse, "Models.cs")], references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true, optimizationLevel: OptimizationLevel.Release));
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             [new ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator().AsSourceGenerator()], parseOptions: parse);
@@ -105,17 +118,20 @@ internal static class SerializerUnionUnityDispatchRegression
         if (unity)
         {
             Require(generated.Contains("value is global::SealedCase", StringComparison.Ordinal) &&
+                generated.Contains("value is global::OpenCase", StringComparison.Ordinal) &&
                 generated.Contains("value is global::OpenDerived", StringComparison.Ordinal) &&
                 generated.Contains("value is global::HiddenCase", StringComparison.Ordinal),
-                "Unity missed a sealed Union type pattern.");
-            Require(generated.Contains("value.GetType() == typeof(global::OpenCase)", StringComparison.Ordinal),
-                "Unity lost the exact comparison for a non-sealed Union case.");
+                "Unity missed a Union type pattern.");
+            Require(generated.IndexOf("value is global::OpenDerived", StringComparison.Ordinal) <
+                generated.IndexOf("value is global::OpenCase", StringComparison.Ordinal),
+                "Unity did not place a derived Union case before its base case.");
             Require(!generated.Contains("GetType() == typeof(global::SealedCase)", StringComparison.Ordinal) &&
+                !generated.Contains("GetType() == typeof(global::OpenCase)", StringComparison.Ordinal) &&
                 !generated.Contains("GetType() == typeof(global::OpenDerived)", StringComparison.Ordinal) &&
                 !generated.Contains("GetType() == typeof(global::HiddenCase)", StringComparison.Ordinal),
-                "Unity retained a GetType comparison for a sealed Union case.");
+                "Unity retained a GetType comparison for a Union case.");
             Require(!generated.Contains("object caseValue = value;", StringComparison.Ordinal),
-                "Unity retained a hidden GetType receiver for an all-sealed Union.");
+                "Unity retained a hidden GetType receiver for an all-pattern Union.");
         }
         else
         {
