@@ -187,7 +187,7 @@ namespace LuminPack.Burst
             return accepted;
         }
 
-        // Core source SHA256: Utility/Collections/LuminPackMarshal.DictionaryPairs.cs 1EBC61971F9124CD32C154B3C01521F2F2929300AEC952B1A6CBC15F7153CCB3
+        // Core source SHA256: Utility/Collections/LuminPackMarshal.DictionaryPairs.cs 70D35F54F9F5AB688DDB25160AB11ED3C4A14BDD398F139831A247B5DCFD8DAF
         /// <summary>Transfers a packed key and value as one word or a bounded block on narrow targets.</summary>
         /// <param name="source">Eight input bytes.</param>
         /// <param name="target">Eight output bytes.</param>
@@ -205,7 +205,23 @@ namespace LuminPack.Burst
             if (Internal.Simd128.CanShuffle)
             {
                 var mask = Vector128.Create((byte)0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 15, 0x80, 0x80, 0x80, 0x80);
-                for (int i = 0; i < count - 1; i++)
+                // Overlap only the unused four bytes of each shuffled lane. A full pair always follows.
+                int i = 0;
+                for (; i <= count - 5; i += 4)
+                {
+                    var a = Internal.Simd128.Shuffle(Vector128.LoadUnsafe(ref key), mask);
+                    var b = Internal.Simd128.Shuffle(Vector128.LoadUnsafe(ref key, 24), mask);
+                    var c = Internal.Simd128.Shuffle(Vector128.LoadUnsafe(ref key, 48), mask);
+                    var d = Internal.Simd128.Shuffle(Vector128.LoadUnsafe(ref key, 72), mask);
+                    a.StoreUnsafe(ref target);
+                    b.StoreUnsafe(ref target, 12);
+                    c.StoreUnsafe(ref target, 24);
+                    d.StoreUnsafe(ref target, 36);
+                    target = ref Unsafe.Add(ref target, 48);
+                    key = ref Unsafe.Add(ref key, 96);
+                }
+
+                for (; i < count - 1; i++)
                 {
                     Internal.Simd128.Shuffle(Vector128.LoadUnsafe(ref key), mask).StoreUnsafe(ref target);
                     target = ref Unsafe.Add(ref target, 12);

@@ -93,6 +93,10 @@ public sealed class SmallDenseDictionaryWriteTest
     [InlineData(15)]
     [InlineData(16)]
     [InlineData(17)]
+    [InlineData(18)]
+    [InlineData(19)]
+    [InlineData(20)]
+    [InlineData(21)]
     [InlineData(120)]
     public void DenseRawDictionaryKeepsTheVersionMemberBoundary(int count)
     {

@@ -35,8 +35,19 @@ public static partial class LuminPackMarshal
         int stride = Unsafe.SizeOf<DictionaryView<int, TValue>.Entry>();
         if (typeof(TValue) == typeof(byte) && stride == 16 && Unsafe.ByteOffset(ref start, ref value) == (nint)12)
         {
-            // Each store stays within the payload. The next pair overwrites its three unused bytes.
-            for (int i = 0; i < count - 1; i++)
+            // Four independent loads per iteration. Leave the last pair for the exact store that
+            // overwrites the three spare bytes of the preceding word within the reserved payload.
+            int i = 0;
+            for (; i <= count - 5; i += 4)
+            {
+                Unsafe.WriteUnaligned(ref target, Unsafe.ReadUnaligned<ulong>(ref key));
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref target, 5), Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref key, 16)));
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref target, 10), Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref key, 32)));
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref target, 15), Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref key, 48)));
+                target = ref Unsafe.Add(ref target, 20);
+                key = ref Unsafe.Add(ref key, 64);
+            }
+            for (; i < count - 1; i++)
             {
                 Unsafe.WriteUnaligned(ref target, Unsafe.ReadUnaligned<ulong>(ref key));
                 target = ref Unsafe.Add(ref target, sizeof(int) + sizeof(byte));
@@ -65,7 +76,22 @@ public static partial class LuminPackMarshal
         if (Internal.Simd128.CanShuffle)
         {
             var mask = Vector128.Create((byte)0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 15, 0x80, 0x80, 0x80, 0x80);
-            for (int i = 0; i < count - 1; i++)
+            // Overlap only the unused four bytes of each shuffled lane. A full pair always follows.
+            int i = 0;
+            for (; i <= count - 5; i += 4)
+            {
+                var a = Internal.Simd128.Shuffle(Vector128.LoadUnsafe(ref key), mask);
+                var b = Internal.Simd128.Shuffle(Vector128.LoadUnsafe(ref key, 24), mask);
+                var c = Internal.Simd128.Shuffle(Vector128.LoadUnsafe(ref key, 48), mask);
+                var d = Internal.Simd128.Shuffle(Vector128.LoadUnsafe(ref key, 72), mask);
+                a.StoreUnsafe(ref target);
+                b.StoreUnsafe(ref target, 12);
+                c.StoreUnsafe(ref target, 24);
+                d.StoreUnsafe(ref target, 36);
+                target = ref Unsafe.Add(ref target, 48);
+                key = ref Unsafe.Add(ref key, 96);
+            }
+            for (; i < count - 1; i++)
             {
                 Internal.Simd128.Shuffle(Vector128.LoadUnsafe(ref key), mask).StoreUnsafe(ref target);
                 target = ref Unsafe.Add(ref target, 12);
