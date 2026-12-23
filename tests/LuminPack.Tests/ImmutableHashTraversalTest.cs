@@ -62,6 +62,38 @@ public sealed class ImmutableHashTraversalTest
         Assert.False(LuminTreeStorage.TryCreateIdentityImmutableHashSet(new[] { new CollisionComparer(), new CollisionComparer() }, 2, out _));
     }
 
+    /// <summary>Orders all four signed hash bytes and retains insertion order within repeated hash buckets.</summary>
+    /// <param name="count">The live prefix around a sorting or lease boundary.</param>
+    [Theory]
+    [InlineData(127)]
+    [InlineData(128)]
+    [InlineData(129)]
+    [InlineData(256)]
+    [InlineData(4096)]
+    [InlineData(4097)]
+    public void UnorderedHashesKeepCollisionOrder(int count)
+    {
+        var items = new long[count + 1];
+        var builder = ImmutableHashSet.CreateBuilder<long>();
+        var random = new Random(1913 + count);
+        int[] special = [int.MaxValue, int.MinValue, -1, 0, 1, 0x12345678, -0x23456789];
+        for (int i = 0; i < count; i++)
+        {
+            int hash = i % 3 == 0 ? special[(i / 3) % special.Length] : random.Next(int.MinValue, int.MaxValue);
+            // Int64.GetHashCode combines the two halves with XOR. Vary the identity in a fixed bucket.
+            items[i] = i % 11 == 10 ? items[i - 1] : ((long)i << 32) | unchecked((uint)(i ^ hash));
+            builder.Add(items[i]);
+        }
+        items[count] = long.MaxValue;
+        var before = (long[])items.Clone();
+        var expected = builder.ToImmutable();
+        var actual = LuminTreeStorage.CreateFrameworkImmutableHashSet(items, count);
+        Assert.Equal(expected.ToArray(), actual.ToArray());
+        Assert.Equal(before, items);
+        Assert.Equal(expected.Remove(items[0]).ToArray(), actual.Remove(items[0]).ToArray());
+        Assert.Equal(expected.Add(long.MaxValue).ToArray(), actual.Add(long.MaxValue).ToArray());
+    }
+
     /// <summary>Preserves reference-bearing buckets and null values without allocating replacement elements.</summary>
     [Fact]
     public void ManagedBucketsKeepTheirOriginalReferences()

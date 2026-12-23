@@ -126,7 +126,11 @@ public static partial class LuminTreeStorage
         }
 
         // The full hashes are distinct. Sort only the compact hash and index array.
+#if NET8_0_OR_GREATER
+        OrderHashKeys(hashes, count);
+#else
         System.Array.Sort(hashes, 0, count);
+#endif
         return BuildDistinctHashDictionary(pairs, count, hashes);
     }
 

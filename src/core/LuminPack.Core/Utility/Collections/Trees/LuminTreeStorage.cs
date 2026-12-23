@@ -1775,6 +1775,8 @@ public static partial class LuminTreeStorage
             SortHashKeys(keys, count);
         else
             Array.Sort(keys, 0, count);
+#elif NET8_0_OR_GREATER
+        OrderHashKeys(keys, count);
 #else
         Array.Sort(keys, 0, count);
 #endif
@@ -1783,6 +1785,55 @@ public static partial class LuminTreeStorage
                 return false;
         return true;
     }
+
+#if NET8_0_OR_GREATER
+    /// <summary>Orders hash/index records by signed hash while preserving input order inside each bucket.</summary>
+    /// <param name="keys">The decoded prefix in increasing original index order.</param>
+    /// <param name="count">The number of initialized keys in the array.</param>
+    private static void OrderHashKeys(long[] keys, int count)
+    {
+        if (count < 128 || count > (1 << 20))
+        {
+            Array.Sort(keys, 0, count);
+            return;
+        }
+
+        // The low word already increases. Four stable byte passes on the high word leave the
+        // result in the original array. Flip the sign bit only on the final pass.
+        long[] scratch = ArrayPool<long>.Shared.Rent(count);
+        try
+        {
+            Span<int> next = stackalloc int[256];
+            long[] input = keys;
+            long[] output = scratch;
+            for (int shift = 32; shift <= 56; shift += 8)
+            {
+                int flip = shift == 56 ? 128 : 0;
+                next.Clear();
+                for (int i = 0; i < count; i++)
+                    next[(int)(input[i] >> shift) & 255]++;
+                int position = 0;
+                for (int bucket = 0; bucket < 256; bucket++)
+                {
+                    int slot = bucket ^ flip;
+                    int size = next[slot];
+                    next[slot] = position;
+                    position += size;
+                }
+                for (int i = 0; i < count; i++)
+                {
+                    long key = input[i];
+                    output[next[(int)(key >> shift) & 255]++] = key;
+                }
+                (input, output) = (output, input);
+            }
+        }
+        finally
+        {
+            ArrayPool<long>.Shared.Return(scratch);
+        }
+    }
+#endif
 
 #if NETSTANDARD2_1
     /// <summary>Identifies legacy core libraries whose range-sort adapters can allocate a comparison delegate per call.</summary>
