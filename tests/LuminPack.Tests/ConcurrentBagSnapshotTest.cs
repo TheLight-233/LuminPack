@@ -1,8 +1,10 @@
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPack.Code;
 using LuminPack.Core;
+using LuminPack.Utility;
 using Xunit;
 
 namespace LuminPackUnitTest;
@@ -23,6 +25,68 @@ public sealed class ConcurrentBagSnapshotTest
     }
 
 #if NET10_0_OR_GREATER
+    /// <summary>Identifies the stock compiled runtimes expected to pass the local queue probe.</summary>
+    private static bool ExpectsSingleQueue => RuntimeFeature.IsDynamicCodeCompiled &&
+        RuntimeInformation.ProcessArchitecture is (Architecture.X64 or Architecture.Arm64) &&
+        Environment.Version is { Major: 10 or 11, Minor: 0 } && Type.GetType("Mono.RuntimeStructs") is null;
+
+    /// <summary>Freezes a foreign owner's single queue during push and pop without publishing partial records.</summary>
+    [Fact]
+    public void SingleQueueSnapshotsObserveCompleteOwnerOperations()
+    {
+        var bag = new ConcurrentBag<int>();
+        using var writer = new LuminBufferWriter(true);
+        using var ready = new ManualResetEventSlim();
+        using var start = new ManualResetEventSlim();
+        using var stop = new ManualResetEventSlim();
+        var owner = new Thread(() =>
+        {
+            for (int i = 0; i < 8; i++)
+                bag.Add(i);
+            ready.Set();
+            start.Wait();
+            while (!stop.IsSet)
+            {
+                bag.Add(8);
+                bag.TryTake(out _);
+            }
+        }) { IsBackground = true };
+        owner.Start();
+        try
+        {
+            Assert.True(ready.Wait(TimeSpan.FromSeconds(10)));
+            if (!LuminPackCollectionAccess.TryWriteRetainedBag(writer, bag))
+            {
+                Assert.False(ExpectsSingleQueue);
+                return;
+            }
+            Assert.False(LuminPackCollectionAccess.TryWriteRetainedBag(writer, bag));
+            int[] expected = Enumerable.Range(0, 9).ToArray();
+            Assert.Equal(8, BitConverter.ToInt32(writer.ToArrayAndReset()));
+            start.Set();
+            for (int i = 0; i < 1024; i++)
+            {
+                if (!LuminPackCollectionAccess.TryWriteRetainedBag(writer, bag))
+                {
+                    Assert.Equal(0, writer.CurrentIndex);
+                    continue;
+                }
+                byte[] bytes = writer.ToArrayAndReset();
+                int count = BitConverter.ToInt32(bytes);
+                Assert.InRange(count, 8, 9);
+                Assert.Equal((count + 1) * sizeof(int), bytes.Length);
+                Assert.True(MemoryMarshal.Cast<byte, int>(bytes.AsSpan(sizeof(int))).SequenceEqual(expected.AsSpan(0, count)));
+            }
+        }
+        finally
+        {
+            stop.Set();
+            start.Set();
+            Assert.True(owner.Join(TimeSpan.FromSeconds(10)));
+        }
+        Assert.Equal(Enumerable.Range(0, 8).Reverse(), bag.ToArray());
+    }
+
     /// <summary>Checks the first growth, a retained ring, foreign steals and declined first-item proofs.</summary>
     [Fact]
     public void StagedAppendPreservesCountsAndSubsequentOwnerOperations()
@@ -33,7 +97,10 @@ public sealed class ConcurrentBagSnapshotTest
             bag.Clear();
             string?[] items = Enumerable.Range(0, count).Select(i => i % 9 == 5 ? null : i.ToString()).ToArray();
             bag.Add(items[0]);
-            if (!LuminPackCollectionAccess.TryAppendStagedBag(bag, items, count))
+            bool appended = LuminPackCollectionAccess.TryAppendStagedBag(bag, items, count);
+            if (count == 2 && ExpectsSingleQueue)
+                Assert.True(appended);
+            if (!appended)
                 for (int i = 1; i < count; i++)
                     bag.Add(items[i]);
             Assert.Equal(count, bag.Count);

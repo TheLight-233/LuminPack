@@ -246,9 +246,9 @@ public static partial class LuminPackCollectionAccess
             try
             {
                 Volatile.Write(ref frozen, true);
-                // Only this queue's owner can start a local operation outside the monitor.
-                // A foreign owner needs the same store/load fence as the general freeze.
-                if (LuminFieldLayout.Field<int>(queue, ConcurrentBagSizing<T>.OwnerThread) != Environment.CurrentManagedThreadId)
+                // Keep the general freeze fence on ARM64. Only the verified x64 owner can omit it.
+                if (RuntimeInformation.ProcessArchitecture != Architecture.X64 ||
+                    LuminFieldLayout.Field<int>(queue, ConcurrentBagSizing<T>.OwnerThread) != Environment.CurrentManagedThreadId)
                     Interlocked.MemoryBarrier();
                 if (Volatile.Read(ref LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.Operation)) != 0)
                     return 0;

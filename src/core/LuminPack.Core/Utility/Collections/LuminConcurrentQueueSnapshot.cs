@@ -44,7 +44,7 @@ public static partial class LuminPackCollectionAccess
             /// <summary>Checks the stock framework method and the link between the already verified segments.</summary>
             static Observation()
             {
-                if (!RuntimeFeature.IsDynamicCodeCompiled || RuntimeInformation.ProcessArchitecture != Architecture.X64 ||
+                if (!RuntimeFeature.IsDynamicCodeCompiled || RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64) ||
                     Environment.Version is not { Major: 10 or 11, Minor: 0 } || !ConcurrentQueueSegments<T>.Available)
                     return;
                 try

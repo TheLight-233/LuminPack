@@ -328,7 +328,7 @@ namespace LuminPack.Burst
             }
         }
 
-        // Core source SHA256: Utility/Collections/LuminConcurrentBagSnapshot.cs 296559824ECDB15DC3101B8F0966AE8776562ABB05F766DE30F508F18CC345F2
+        // Core source SHA256: Utility/Collections/LuminConcurrentBagSnapshot.cs 61E44B8F93CC988FF80836FB94DD6345E8F84B69CCF48DFA21C8EE8A0B2FD6AB
         /// <summary>Checks the storage width and the minimum instruction set for at least one group.</summary>
         /// <param name="width">The element width.</param>
         /// <returns>Whether this target can reverse groups of complete elements.</returns>

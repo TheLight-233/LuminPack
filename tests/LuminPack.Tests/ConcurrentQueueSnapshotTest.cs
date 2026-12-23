@@ -59,7 +59,7 @@ public sealed class ConcurrentQueueSnapshotTest
                 Assert.Equal(0, observed);
                 Assert.Equal(0, writer.Position);
                 Assert.False(storage.AsSpan().ContainsAnyExcept((byte)0xA5));
-                Assert.False(RuntimeFeature.IsDynamicCodeCompiled && RuntimeInformation.ProcessArchitecture == Architecture.X64 &&
+                Assert.False(RuntimeFeature.IsDynamicCodeCompiled && RuntimeInformation.ProcessArchitecture is (Architecture.X64 or Architecture.Arm64) &&
                     Environment.Version is { Major: 10 or 11, Minor: 0 } && Type.GetType("Mono.RuntimeStructs") is null);
                 return;
             }

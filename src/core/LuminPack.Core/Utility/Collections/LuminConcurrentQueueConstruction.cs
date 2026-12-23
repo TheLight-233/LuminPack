@@ -19,7 +19,7 @@ public static partial class LuminPackCollectionAccess
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static bool TryClearConcurrentQueue<T>(ConcurrentQueue<T> queue, int count) where T : unmanaged
     {
-        if (count is <= 32 or > 4096 || queue.GetType() != typeof(ConcurrentQueue<T>) || !SizedConcurrentQueue<T>.Available)
+        if (count is <= 32 or > 4096 || queue.GetType() != typeof(ConcurrentQueue<T>) || !SizedConcurrentQueue<T>.CanClear)
             return false;
         SizedConcurrentQueue<T>.Clear(queue, (int)BitOperations.RoundUpToPowerOf2((uint)count));
         return true;
@@ -35,7 +35,7 @@ public static partial class LuminPackCollectionAccess
         private static readonly int Tail;
 
         /// <summary>Whether this runtime and closed type passed the reset probe.</summary>
-        internal static readonly bool Available;
+        internal static readonly bool CanClear;
 
         /// <summary>Whether a fresh queue can be assembled from one initialized segment.</summary>
         internal static readonly bool CanConstruct;
@@ -43,7 +43,7 @@ public static partial class LuminPackCollectionAccess
         /// <summary>Checks the stock reset and proves that both accessors match the expected segment storage.</summary>
         static SizedConcurrentQueue()
         {
-            if (!RuntimeFeature.IsDynamicCodeCompiled || RuntimeInformation.ProcessArchitecture != Architecture.X64 ||
+            if (!RuntimeFeature.IsDynamicCodeCompiled || RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64) ||
                 Environment.Version is not { Major: 10 or 11, Minor: 0 })
                 return;
 
@@ -97,8 +97,11 @@ public static partial class LuminPackCollectionAccess
                     return;
 
                 probe.Enqueue(default!);
-                Available = probe.TryDequeue(out _) && probe.IsEmpty;
-                if (!Available || queueType.BaseType != typeof(object) ||
+                if (!probe.TryDequeue(out _) || !probe.IsEmpty)
+                    return;
+                // Replacing a live segment has a separate publication contract from fresh construction.
+                CanClear = RuntimeInformation.ProcessArchitecture == Architecture.X64;
+                if (queueType.BaseType != typeof(object) ||
                     queueType.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Length != 3 ||
                     !ConcurrentQueueSegments<T>.Available)
                     return;

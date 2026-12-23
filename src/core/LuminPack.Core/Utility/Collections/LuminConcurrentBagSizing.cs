@@ -106,8 +106,8 @@ public static partial class LuminPackCollectionAccess
         /// <summary>Probes the local queue layout and verifies its growth threshold.</summary>
         static ConcurrentBagSizing()
         {
-            if (!RuntimeFeature.IsDynamicCodeCompiled || RuntimeInformation.ProcessArchitecture != Architecture.X64 ||
-                Environment.Version.Major is not (10 or 11) || !ConcurrentBagStorage<T>.Available)
+            if (!RuntimeFeature.IsDynamicCodeCompiled || RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64) ||
+                Environment.Version is not { Major: 10 or 11, Minor: 0 } || !ConcurrentBagStorage<T>.Available)
                 return;
 
             try
