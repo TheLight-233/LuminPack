@@ -1137,12 +1137,12 @@ namespace LuminPack.Core
                     return sizeof(int);
                 }
                 int length = value.Length;
-                if ((uint)(length - 8) <= 8)
-                    return WriteShortUtf16Record(ref destination, value, length);
-                if ((uint)(length - 17) <= 15)
-                    return WriteMediumUtf16Record(ref destination, value, length);
                 if (length < 8)
                     return WriteSmallUtf16Record(ref destination, value, length);
+                if (length <= 16)
+                    return WriteShortUtf16Record(ref destination, value, length);
+                if (length <= 32)
+                    return WriteMediumUtf16Record(ref destination, value, length);
             }
 #endif
             return WriteOtherUtf16Record(ref destination, value);
@@ -1157,10 +1157,13 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int WriteSmallUtf16Record(ref byte record, string value, int length)
         {
-            int header = length == 0 ? 0 :
-                StringSerializer.WriteSmallUtf16Payload(ref Unsafe.Add(ref record, sizeof(int)), value, length, allowRaw: true);
-            Write(ref record, header);
-            return sizeof(int) + ((header & 1) == 0 ? length * sizeof(char) : length);
+            if (length != 0 && StringSerializer.WriteSmallUtf16Payload(ref Unsafe.Add(ref record, sizeof(int)), value, length, allowRaw: true))
+            {
+                Write(ref record, StringSerializer.Latin1Header(length));
+                return sizeof(int) + length;
+            }
+            Write(ref record, length * sizeof(char));
+            return sizeof(int) + length * sizeof(char);
         }
 
         /// <summary>Writes a compact or raw short record from the same two bounded input loads.</summary>

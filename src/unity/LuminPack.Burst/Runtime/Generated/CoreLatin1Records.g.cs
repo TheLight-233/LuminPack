@@ -10,7 +10,7 @@ namespace LuminPack.Burst
 {
     using LuminPackMarshal = global::LuminPack.Burst.KernelMemory;
 
-    // Core source SHA256: Utility/Text/StringSerializer.Latin1Record.cs 4D1E393520B586337EF1520403C5DEA7A02820223412E48A6836957C748CADD9
+    // Core source SHA256: Utility/Text/StringSerializer.Latin1Record.cs 90A32F259D87EB60E47AF17C44FEFB41DEC44AFD3186B52BD4E91F9A26CE30D7
     internal static unsafe class CoreLatin1Records
     {
         /// <summary>Encodes the compact record header of a Latin-1 payload.</summary>
@@ -142,7 +142,7 @@ namespace LuminPack.Burst
         internal static unsafe int TryWriteShortUtf16RecordPayload(ref byte destination, ReadOnlySpan<char> value, int length)
         {
             if (length < 8)
-                return WriteSmallUtf16Payload(ref destination, value, length, allowRaw: false);
+                return WriteSmallUtf16Payload(ref destination, value, length, allowRaw: false) ? Latin1Header(length) : 0;
             ref ushort chars = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value));
             var first = Vector128.LoadUnsafe(ref chars);
             var last = Vector128.LoadUnsafe(ref chars, (nuint)(uint)(length - 8));
@@ -159,9 +159,9 @@ namespace LuminPack.Burst
         /// <param name="value">The captured string on a 64-bit target.</param>
         /// <param name="length">The validated character count from one through seven.</param>
         /// <param name="allowRaw">Whether the caller has room for the full UTF-16 representation.</param>
-        /// <returns>The record header, or zero with no stores for wide text in a compact-only reservation.</returns>
+        /// <returns>True for a compact payload. Wide text writes raw bytes only if the caller reserved room.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static unsafe int WriteSmallUtf16Payload(ref byte destination, ReadOnlySpan<char> value, int length, bool allowRaw)
+        internal static unsafe bool WriteSmallUtf16Payload(ref byte destination, ReadOnlySpan<char> value, int length, bool allowRaw)
         {
             ref byte input = ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(value));
             if (length >= 4)
@@ -172,11 +172,11 @@ namespace LuminPack.Burst
                 if (((head | tail) & 0xFF00FF00FF00FF00UL) == 0)
                 {
                     WritePackedLatin1(ref destination, back, head, tail);
-                    return Latin1Header(length);
+                    return true;
                 }
 
                 if (!allowRaw)
-                    return 0;
+                    return false;
                 KernelMemory.WriteUnaligned(ref destination, head);
                 KernelMemory.WriteUnaligned(ref Unsafe.Add(ref destination, back * sizeof(char)), tail);
             }
@@ -189,11 +189,11 @@ namespace LuminPack.Burst
                 {
                     KernelMemory.WriteUnaligned(ref destination, (ushort)(head | (head >> 8)));
                     KernelMemory.WriteUnaligned(ref Unsafe.Add(ref destination, back), (ushort)(tail | (tail >> 8)));
-                    return Latin1Header(length);
+                    return true;
                 }
 
                 if (!allowRaw)
-                    return 0;
+                    return false;
                 KernelMemory.WriteUnaligned(ref destination, head);
                 KernelMemory.WriteUnaligned(ref Unsafe.Add(ref destination, back * sizeof(char)), tail);
             }
@@ -203,15 +203,15 @@ namespace LuminPack.Burst
                 if (unit <= 0xFF)
                 {
                     destination = (byte)unit;
-                    return Latin1Header(1);
+                    return true;
                 }
 
                 if (!allowRaw)
-                    return 0;
+                    return false;
                 KernelMemory.WriteUnaligned(ref destination, unit);
             }
 
-            return length * sizeof(char);
+            return false;
         }
 
         /// <summary>Writes any nonempty string's UTF-16 length record payload outside inlined record sites.</summary>
@@ -321,6 +321,15 @@ namespace LuminPack.Burst
                 ulong packed = Sse2.PackUnsignedSaturate(input, Vector128<short>.Zero).AsUInt64().ToScalar();
                 KernelMemory.WriteUnaligned(ref destination, (uint)packed);
                 KernelMemory.WriteUnaligned(ref Unsafe.Add(ref destination, back), (uint)(packed >> 32));
+                return;
+            }
+
+            if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+            {
+                var input = Vector128.Create(head, tail).AsByte();
+                var packed = AdvSimd.Arm64.UnzipEven(input, input).AsUInt32();
+                KernelMemory.WriteUnaligned(ref destination, packed.ToScalar());
+                KernelMemory.WriteUnaligned(ref Unsafe.Add(ref destination, back), packed.GetElement(1));
                 return;
             }
 
@@ -543,7 +552,7 @@ namespace LuminPack.Burst
         /// <param name="bytes">The four input bytes.</param>
         /// <returns>The widened characters in the low half; the upper half is unspecified.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static unsafe Vector128<ushort> WidenFourLatin1(uint bytes) => Sse2.IsSupported ? Vector128.WidenLower(Vector128.CreateScalarUnsafe(bytes).AsByte()) : Vector128.CreateScalarUnsafe(WidenLatin1(bytes)).AsUInt16();
+        internal static unsafe Vector128<ushort> WidenFourLatin1(uint bytes) => Sse2.IsSupported || (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian) ? Vector128.WidenLower(Vector128.CreateScalarUnsafe(bytes).AsByte()) : Vector128.CreateScalarUnsafe(WidenLatin1(bytes)).AsUInt16();
         /// <summary>Widens or compares 17 to 64 Latin-1 bytes with a leading and an overlapping trailing block.</summary>
         /// <param name="source">The first of <paramref name="length"/> readable payload bytes.</param>
         /// <param name="chars">The first character of the candidate or of the unpublished destination string.</param>
@@ -801,7 +810,7 @@ namespace LuminPack.Burst
             return ((tailLower ^ Vector128.LoadUnsafe(ref chars, last128)) | (tailUpper ^ Vector128.LoadUnsafe(ref chars, last128 + 8))) == Vector128<ushort>.Zero;
         }
 
-        // Core source SHA256: Core/LuminPackWriter.Strings.cs 696BE4062FD59257D1B1FD5219337C791EE7BD59E24710120009790B607556B8
+        // Core source SHA256: Core/LuminPackWriter.Strings.cs 8229EF23B54C15AD16F26B7F7BBFD8A97FFEE71108058223F57A1E7A5B9272F5
         /// <summary>Writes a compact or raw short record from the same two bounded input loads.</summary>
         /// <param name="record">The first record byte, followed by room for the raw form.</param>
         /// <param name="value">The captured string, on 64-bit targets with accelerated 128-bit vectors.</param>

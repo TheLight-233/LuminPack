@@ -6,6 +6,7 @@ using LuminPack.Internal;
 #if NET8_0_OR_GREATER
 using System.Buffers;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 using System.Text;
 #endif
@@ -178,7 +179,7 @@ public static partial class StringSerializer
     internal static int TryWriteShortUtf16RecordPayload(ref byte destination, string value, int length)
     {
         if (length < 8)
-            return WriteSmallUtf16Payload(ref destination, value, length, allowRaw: false);
+            return WriteSmallUtf16Payload(ref destination, value, length, allowRaw: false) ? Latin1Header(length) : 0;
 
         ref ushort chars = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value.AsSpan()));
         var first = Vector128.LoadUnsafe(ref chars);
@@ -196,9 +197,9 @@ public static partial class StringSerializer
     /// <param name="value">The captured string on a 64-bit target.</param>
     /// <param name="length">The validated character count from one through seven.</param>
     /// <param name="allowRaw">Whether the caller has room for the full UTF-16 representation.</param>
-    /// <returns>The record header, or zero with no stores for wide text in a compact-only reservation.</returns>
+    /// <returns>True for a compact payload. Wide text writes raw bytes only if the caller reserved room.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int WriteSmallUtf16Payload(ref byte destination, string value, int length, bool allowRaw)
+    internal static bool WriteSmallUtf16Payload(ref byte destination, string value, int length, bool allowRaw)
     {
         ref byte input = ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(value.AsSpan()));
         if (length >= 4)
@@ -209,10 +210,10 @@ public static partial class StringSerializer
             if (((head | tail) & 0xFF00FF00FF00FF00UL) == 0)
             {
                 WritePackedLatin1(ref destination, back, head, tail);
-                return Latin1Header(length);
+                return true;
             }
             if (!allowRaw)
-                return 0;
+                return false;
             LuminPackWriter.Write(ref destination, head);
             LuminPackWriter.Write(ref Unsafe.Add(ref destination, back * sizeof(char)), tail);
         }
@@ -225,10 +226,10 @@ public static partial class StringSerializer
             {
                 LuminPackWriter.Write(ref destination, (ushort)(head | (head >> 8)));
                 LuminPackWriter.Write(ref Unsafe.Add(ref destination, back), (ushort)(tail | (tail >> 8)));
-                return Latin1Header(length);
+                return true;
             }
             if (!allowRaw)
-                return 0;
+                return false;
             LuminPackWriter.Write(ref destination, head);
             LuminPackWriter.Write(ref Unsafe.Add(ref destination, back * sizeof(char)), tail);
         }
@@ -238,13 +239,13 @@ public static partial class StringSerializer
             if (unit <= 0xFF)
             {
                 destination = (byte)unit;
-                return Latin1Header(1);
+                return true;
             }
             if (!allowRaw)
-                return 0;
+                return false;
             LuminPackWriter.Write(ref destination, unit);
         }
-        return length * sizeof(char);
+        return false;
     }
 
     /// <summary>Writes the compact payload of a 1 to 16 character Latin-1 string, or nothing for other text.</summary>
@@ -379,6 +380,14 @@ public static partial class StringSerializer
             ulong packed = Sse2.PackUnsignedSaturate(input, Vector128<short>.Zero).AsUInt64().ToScalar();
             LuminPackWriter.Write(ref destination, (uint)packed);
             LuminPackWriter.Write(ref Unsafe.Add(ref destination, back), (uint)(packed >> 32));
+            return;
+        }
+        if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+        {
+            var input = Vector128.Create(head, tail).AsByte();
+            var packed = AdvSimd.Arm64.UnzipEven(input, input).AsUInt32();
+            LuminPackWriter.Write(ref destination, packed.ToScalar());
+            LuminPackWriter.Write(ref Unsafe.Add(ref destination, back), packed.GetElement(1));
             return;
         }
         LuminPackWriter.Write(ref destination, PackLatin1(head));
@@ -731,7 +740,7 @@ public static partial class StringSerializer
     /// <returns>The widened characters in the low half; the upper half is unspecified.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector128<ushort> WidenFourLatin1(uint bytes) =>
-        global::System.Runtime.Intrinsics.X86.Sse2.IsSupported
+        Sse2.IsSupported || (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
             ? Vector128.WidenLower(Vector128.CreateScalarUnsafe(bytes).AsByte())
             : Vector128.CreateScalarUnsafe(WidenLatin1(bytes)).AsUInt16();
 
