@@ -14,4 +14,18 @@
                       Aliases="ModelBasedAnalyzer" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="3.8.0" />
   </ItemGroup>
+  <Target Name="VerifyGeneratorOutputIsolation" BeforeTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'">
+    <!-- Query the two compiler hosts without building either one into the shared directory. -->
+    <PropertyGroup>
+      <_NextRoot>$(MSBuildProjectDirectory)/../../src/generators/LuminPack.Generator.Next</_NextRoot>
+      <_SharedOutput>$(MSBuildProjectDirectory)/obj/shared/</_SharedOutput>
+    </PropertyGroup>
+    <MSBuild Projects="$(_NextRoot)/LuminPack.Generator.Next.csproj;$(_NextRoot)/Roslyn38/LuminPack.Generator.Roslyn38.csproj"
+             Targets="GetTargetPath"
+             Properties="TargetFramework=netstandard2.0;OutDir=$(_SharedOutput);OutputPath=$(_SharedOutput)">
+      <Output TaskParameter="TargetOutputs" ItemName="_GeneratorOutputs" />
+    </MSBuild>
+    <Error Condition="@(_GeneratorOutputs->Distinct()->Count()) != 2"
+           Text="The modern and Roslyn 3.8 generators must have distinct paths under a shared output directory." />
+  </Target>
 </Project>

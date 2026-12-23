@@ -1,5 +1,11 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk" TreatAsLocalProperty="OutDir;OutputPath">
   <Import Project="../Generator.props" />
+  <!-- Both compiler hosts need the same assembly name. Keep the classic build separate
+       when a parent project supplies a shared output directory for its entire graph. -->
+  <PropertyGroup>
+    <OutDir Condition="'$(OutDir)' != ''">$([MSBuild]::EnsureTrailingSlash('$(OutDir)'))roslyn3.8/</OutDir>
+    <OutputPath Condition="'$(OutputPath)' != ''">$([MSBuild]::EnsureTrailingSlash('$(OutputPath)'))roslyn3.8/</OutputPath>
+  </PropertyGroup>
   <PropertyGroup>
     <PackageId>LuminPack.SourceGenerator.Roslyn38</PackageId>
     <IsPackable>false</IsPackable>
