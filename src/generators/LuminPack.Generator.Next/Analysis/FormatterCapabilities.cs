@@ -266,6 +266,13 @@ internal static class FormatterCapabilities
                 if (result.Contains("CollectionStaging") && FormatterImmutableTraits.HasStagedDictionaryFactory(compilation, concrete, json: true))
                     result.Add("JsonImmutableMap");
             }
+            if (modern && !unity && concrete == "ImmutableDictionary" && named.TypeArguments[0].SpecialType == SpecialType.System_String &&
+                named.TypeArguments[1].IsReferenceType && named.TypeArguments[1].SpecialType != SpecialType.System_String &&
+                FormatterImmutableTraits.HasStringDictionaryReader(compilation))
+                result.Add("ImmutableStringDictionaryReader");
+            if (definition == "System.Collections.Immutable.ImmutableDictionary" &&
+                !FormatterImmutableTraits.HasStagedDictionaryFactory(compilation))
+                result.Add("ImmutableDictionaryBuilderFallback");
             if (definition == "System.Collections.Immutable.IImmutableDictionary" &&
                 (result.Contains("ImmutableScalarPayload") || result.Contains("ImmutableTextPairs")) &&
                 FormatterImmutableTraits.HasStagedDictionaryFactory(compilation))

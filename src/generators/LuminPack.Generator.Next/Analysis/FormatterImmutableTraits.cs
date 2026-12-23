@@ -231,6 +231,35 @@ internal static class FormatterImmutableTraits
                 SymbolEqualityComparer.Default.Equals(method.Parameters[2].Type, set.Construct(method.TypeParameters[0])));
     }
 
+    /// <summary>Checks the string-key factory, its constrained value reader and the binary options contract.</summary>
+    /// <param name="compilation">The consumer's actual framework and runtime references.</param>
+    /// <returns>Whether the factory can read a concrete value without boxing or a delegate.</returns>
+    internal static bool HasStringDictionaryReader(Compilation compilation)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Utility.LuminTreeStorage");
+        var result = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableDictionary`2");
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader");
+        var strategy = compilation.GetTypeByMetadataName("LuminPack.Code.ILuminPackReader`1");
+        var profile = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        return owner is { DeclaredAccessibility: Accessibility.Public, IsStatic: true } && result != null && reader != null &&
+            strategy is { TypeKind: TypeKind.Interface, DeclaredAccessibility: Accessibility.Public } && profile != null &&
+            owner.GetMembers("ReadImmutableStringDictionary").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 3, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
+                Unconstrained(method.TypeParameters[0]) && !method.TypeParameters[0].HasNotNullConstraint &&
+                StructParameter(method.TypeParameters[1], strategy.Construct(method.TypeParameters[0])) &&
+                StructParameter(method.TypeParameters[2], profile) &&
+                method.Parameters.Length == 3 && method.Parameters[0].RefKind == RefKind.Ref &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, reader) &&
+                method.Parameters[1] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32 } &&
+                method.Parameters[2] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Boolean } &&
+                SymbolEqualityComparer.Default.Equals(method.ReturnType, result.Construct(
+                    compilation.GetSpecialType(SpecialType.System_String), method.TypeParameters[0])));
+
+        static bool StructParameter(ITypeParameterSymbol parameter, ITypeSymbol contract) =>
+            parameter.HasValueTypeConstraint && !parameter.HasUnmanagedTypeConstraint && parameter.ConstraintTypes.Length == 1 &&
+            SymbolEqualityComparer.Default.Equals(parameter.ConstraintTypes[0], contract);
+    }
+
     /// <summary>Checks the exact staged dictionary factory before emitting the selected construction policy.</summary>
     /// <param name="compilation">The consuming compilation.</param>
     /// <param name="family">The concrete immutable framework family.</param>

@@ -1103,6 +1103,32 @@ public static partial class LuminTreeStorage
     public static ImmutableDictionary<TKey, TValue> CreateJsonImmutableDictionary<TKey, TValue>(KeyValuePair<TKey, TValue>[] pairs, int count)
         where TKey : notnull => BuildImmutableDictionary(pairs, count, replace: true);
 
+    /// <summary>Links complete pairs with strictly increasing, validated default hash codes.</summary>
+    /// <typeparam name="TKey">The default-comparer key.</typeparam>
+    /// <typeparam name="TValue">The stored value type.</typeparam>
+    /// <param name="pairs">The decoded key and value storage.</param>
+    /// <param name="count">The number of complete entries.</param>
+    /// <param name="keys">Each signed hash followed by its original unsigned index.</param>
+    /// <returns>A new default-comparer map that owns all newly linked nodes.</returns>
+    private static ImmutableDictionary<TKey, TValue> BuildDistinctHashDictionary<TKey, TValue>(
+        KeyValuePair<TKey, TValue>[] pairs, int count, long[] keys) where TKey : notnull
+    {
+#if NET10_0_OR_GREATER
+        if (ImmutableDictionaryConstructors<TKey, TValue>.Wrap is { } wrap)
+        {
+            // Every node is new, so the tree is linked whole and handed to the dictionary's own constructor.
+            object root = LinkHash(ImmutableDictionaryConstructors<TKey, TValue>.EmptyTree!, ImmutableDictionaryConstructors<TKey, TValue>.EmptyList!,
+                in ImmutableDictionaryLayout<TKey, TValue>.Hash, pairs, keys, 0, count - 1);
+            return wrap(root, ImmutableDictionaryConstructors<TKey, TValue>.Comparers!, count);
+        }
+#endif
+        var result = ImmutableDictionary<TKey, TValue>.Empty.Add(pairs[0].Key, pairs[0].Value);
+        BuildHash<KeyValuePair<TKey, TValue>>(Field<object>(result, ImmutableDictionaryLayout<TKey, TValue>.Root),
+            in ImmutableDictionaryLayout<TKey, TValue>.Hash, pairs, keys, count);
+        Field<int>(result, ImmutableDictionaryLayout<TKey, TValue>.Count) = count;
+        return result;
+    }
+
     /// <summary>Links unambiguous nodes and leaves duplicate handling to the original builder operation.</summary>
     /// <typeparam name="TKey">The type of the keys.</typeparam>
     /// <typeparam name="TValue">The type of the associated values.</typeparam>
@@ -1125,22 +1151,7 @@ public static partial class LuminTreeStorage
             try
             {
                 if (TrySortHashes(pairs, count, keys))
-                {
-#if NET10_0_OR_GREATER
-                    if (ImmutableDictionaryConstructors<TKey, TValue>.Wrap is { } wrap)
-                    {
-                        // Every node is new, so the tree is linked whole and handed to the dictionary's own constructor.
-                        object root = LinkHash(ImmutableDictionaryConstructors<TKey, TValue>.EmptyTree!, ImmutableDictionaryConstructors<TKey, TValue>.EmptyList!,
-                            in ImmutableDictionaryLayout<TKey, TValue>.Hash, pairs, keys, 0, count - 1);
-                        return wrap(root, ImmutableDictionaryConstructors<TKey, TValue>.Comparers!, count);
-                    }
-#endif
-                    var result = ImmutableDictionary<TKey, TValue>.Empty.Add(pairs[0].Key, pairs[0].Value);
-                    BuildHash<KeyValuePair<TKey, TValue>>(Field<object>(result, ImmutableDictionaryLayout<TKey, TValue>.Root),
-                        in ImmutableDictionaryLayout<TKey, TValue>.Hash, pairs, keys, count);
-                    Field<int>(result, ImmutableDictionaryLayout<TKey, TValue>.Count) = count;
-                    return result;
-                }
+                    return BuildDistinctHashDictionary(pairs, count, keys);
             }
             finally
             {

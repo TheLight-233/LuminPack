@@ -6,7 +6,7 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 /// <summary>Renders the shared owners of the closed dictionary interfaces of raw scalar or string entries.</summary>
 /// <remarks>The write counts the enumeration of the value. The <c>IDictionary</c> and <c>IReadOnlyDictionary</c> reads forward to
 /// the concrete dictionary owner, which an exact non-null destination of that type reuses. The immutable interface reads
-/// the empty instance for an empty payload and otherwise adds each entry to a builder.</remarks>
+/// the empty instance for an empty payload and preserves incremental duplicate checks for object values.</remarks>
 internal static class DictionaryInterfaceOwnerFile
 {
     private static readonly PairedDictionarySpec MutableSpec = new PairedDictionarySpec(WriteMutable, ReadMutable,
@@ -392,6 +392,12 @@ internal static class DictionaryInterfaceOwnerFile
         }
         if (c.Supports("ImmutableDictionaryConstruction") && ImmutableDictionaryTextRead.Supports(c, sorted: false))
             ImmutableDictionaryTextRead.Emit(c, sorted: false, throughInterface: true);
+        if (c.Supports("ImmutableStringDictionaryReader"))
+        {
+            w.Line("value = global::LuminPack.Utility.LuminTreeStorage.ReadImmutableStringDictionary<" + c.Value +
+                ", MapValueReader, TLuminProfile>(ref operationState, length, false);");
+            return;
+        }
         bool pooled = c.Supports("ImmutableBuilder");
         ImmutableBuilderLifetime.Begin(w, "Dictionary", c.Key + ", " + c.Value, pooled, "builder");
         w.Line("int index = 0;");

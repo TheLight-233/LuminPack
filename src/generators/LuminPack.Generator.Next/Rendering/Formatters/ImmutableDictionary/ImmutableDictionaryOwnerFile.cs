@@ -60,6 +60,25 @@ internal static class ImmutableDictionaryOwnerFile
         w.Line("goto operationComplete_RootRead;");
         w.Close();
         w.Blank();
+        if (c.Supports("ImmutableStringDictionaryReader"))
+        {
+            w.Line("value = global::LuminPack.Utility.LuminTreeStorage.ReadImmutableStringDictionary<" + c.Value +
+                ", MapValueReader, TLuminProfile>(ref operationState, length, true);");
+            return;
+        }
+        if (c.Supports("ImmutableDictionaryBuilderFallback"))
+        {
+            // A concrete map has always decoded the complete payload before checking duplicate keys.
+            c.ReadPairs(() =>
+            {
+                bool rent = c.Supports("ImmutableBuilder");
+                ImmutableBuilderLifetime.Begin(w, "Dictionary", c.Key + ", " + c.Value, rent, "builder");
+                w.Line("for (int i = 0; i < length; i++) builder.Add(pairs[i].Key, pairs[i].Value);");
+                w.Line("value = builder.ToImmutable();");
+                ImmutableBuilderLifetime.End(w, "Dictionary", rent, "builder");
+            }, knownNonEmpty: true);
+            return;
+        }
         if (c.RawPairReadStorage && c.Supports("ImmutableScalarPayload"))
         {
             ReadScalarPairs(c, sorted: false);

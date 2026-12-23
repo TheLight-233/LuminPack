@@ -1026,6 +1026,19 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Line("operationState.CopyTo(ref reader);");
                     w.Close();
                     w.Blank();
+                    // This stateless reader preserves the closed element strategy even for a shared generic owner.
+                    if (context.Supports("ImmutableStringDictionaryReader"))
+                    {
+                        w.Line("private readonly struct MapValueReader : global::LuminPack.Code.ILuminPackReader<" + context.Value + ">");
+                        w.Open();
+                        w.Line(inline);
+                        w.Line("public void Read<TLuminProfile>(scoped ref " + reader + " operationState, scoped ref " + context.Value + " item)");
+                        w.Line(generic + options);
+                        w.Open();
+                        context.ReadMember(context.Value, "item", fresh: true);
+                        w.Close();
+                        w.Close();
+                    }
                     if (retainStringKeys && key == "string")
                     {
                         DictionarySlotReuseEmitter.EmitStringKeyRetention(w, dictionary, context.Pair,
