@@ -83,6 +83,13 @@ internal static partial class BinaryEmitter
         return width <= int.MaxValue ? (int)width : 0;
     }
 
+    /// <summary>Recognizes a constant-width prefix followed by a single native nullable field.</summary>
+    /// <param name="model">The bounded positional record.</param>
+    /// <returns>Whether the final field alone determines the difference from the maximum width.</returns>
+    private static bool HasNullableTail(PayloadRenderModel model) =>
+        model.Members[model.Members.Length - 1].NativeNullablePayload != null &&
+        model.Members.Take(model.Members.Length - 1).All(member => member.IsFixed && !member.Raw);
+
     /// <summary>Writes the original positional record into a window that fits every nullable presence pattern.</summary>
     /// <param name="model">The proven nullable record.</param>
     /// <param name="w">The generated source writer.</param>
@@ -129,6 +136,16 @@ internal static partial class BinaryEmitter
                 WriteFixedPrefix(model.Members, last, w, body, "value", "cursor", null, index);
                 index = last;
                 continue;
+            }
+            if (index == model.Members.Length - 1 && HasNullableTail(model))
+            {
+                // Share the captured presence bit between the exact store and the width. The next
+                // record can advance without subtracting and then re-adding the starting cursor.
+                string type = member.NativeNullablePayload;
+                body.Add("var tail = value." + member.Name + ";");
+                body.Add(writer + ".WriteReservedNullable<" + type + ">(ref cursor, tail);");
+                body.Add("return NullableRootBound() - (tail.HasValue ? 0 : " + unsafeType + ".SizeOf<" + type + ">());");
+                return body;
             }
             string store = member.NativeNullablePayload is { } nullable
                 ? "WriteReservedNullable<" + nullable + ">(ref cursor, value." + member.Name + ")"

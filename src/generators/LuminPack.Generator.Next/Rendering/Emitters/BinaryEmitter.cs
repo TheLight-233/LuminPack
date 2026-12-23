@@ -543,8 +543,11 @@ internal static partial class BinaryEmitter
                 w.Line(inline);
                 w.Line("internal static int NullableRootBound() => checked(1 + " + bound + ");");
                 w.Blank();
+                // Only a fixed prefix with one nullable tail can use the smaller store-only budget.
+                bool inlineStores = DirectInlining.Write(model, union: false, sizes: 0) ||
+                    HasNullableTail(model) && DirectInlining.ReservedStores(model);
                 Method(BoundedNullableStores(model, w), "WriteBoundedNullableRoot", false, "(ref byte destination, " + type + " value)",
-                    DirectInlining.Write(model, union: false, sizes: 0) ? inline : null, returns: "int", prepared: true);
+                    inlineStores ? inline : null, returns: "int", prepared: true);
                 w.Blank();
             }
             if (writes && model.MemberWrite)

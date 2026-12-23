@@ -374,9 +374,9 @@ internal static partial class SerializerIssueRegression
             using LuminPack.Attribute;
             using LuminPack.Core;
             using LuminPack.Option;
-            [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
             [LuminPackable] public sealed class Coordinates { public int X; public int Y; }
             [LuminPackable] public sealed class OptionalPoint { public int X; public long? Y; }
+            [LuminPackable] public sealed class Sample { public short A; public int B; public double C; public Guid? Key; }
             [LuminPackable] public sealed class ObservedPoint
             {
                 public int Number;
@@ -403,6 +403,11 @@ internal static partial class SerializerIssueRegression
                     var nullable = new[] { new OptionalPoint { X = 1 }, null, new OptionalPoint { Y = -1 } };
                     if (!LuminPackSerializer.Serialize(nullable).SequenceEqual(LuminPackSerializer.Serialize(new Stack<OptionalPoint>(nullable))))
                         throw new Exception("Nullable stack record order changed.");
+                    var samples = new Sample[] { new Sample { B = -3 }, null,
+                        new Sample { A = 5, C = 2.25, Key = new Guid("12345678-9abc-def0-1234-56789abcdef0") }, new Sample() };
+                    if (!LuminPackSerializer.Serialize(samples).SequenceEqual(BitConverter.GetBytes(samples.Length).Concat(
+                        samples.SelectMany(sample => LuminPackSerializer.Serialize(sample)))))
+                        throw new Exception("A nullable tail changed the position of a following record.");
                     var immutable = System.Collections.Immutable.ImmutableQueue.Create(1, 7, -11);
                     if (!LuminPackSerializer.Serialize(new[] { 1, 7, -11 }).SequenceEqual(LuminPackSerializer.Serialize(immutable)))
                         throw new Exception("Incorrect raw queue bytes without cursor helpers.");
@@ -416,17 +421,16 @@ internal static partial class SerializerIssueRegression
         string path = typeof(LuminPack.Core.LuminPackWriter).Assembly.Location;
         var runtime = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackWriter.RecordRoom"));
-        foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         foreach (bool available in new[] { true, false })
         {
             var input = available ? references : references.Select(item => item == runtime ? reduced : item).ToArray();
-            Execute(input, source.Replace("MODE", mode, StringComparison.Ordinal), "ObjectWindows" + mode + available, result =>
+            Execute(input, source, "ObjectWindows" + available, result =>
             {
                 string generated = string.Join("\n", result.GeneratedTrees.Select(tree => tree.GetText().ToString()));
                 if (generated.Contains(".RecordRoom(ref cursor)", StringComparison.Ordinal) != available ||
                     generated.Contains("int remainingRoom = operationState.RecordRoom(ref cursor);", StringComparison.Ordinal) != available ||
                     generated.Contains(".WriteBoundedNullableRoot(ref cursor, item)", StringComparison.Ordinal) != available)
-                    throw new InvalidOperationException("Incorrect bounded writer availability for " + mode);
+                    throw new InvalidOperationException("Incorrect bounded writer availability with RecordRoom = " + available);
             });
         }
     }

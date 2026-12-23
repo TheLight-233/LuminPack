@@ -48,6 +48,19 @@ internal static class DirectInlining
         return count + sizes + bounded <= Limit;
     }
 
+    /// <summary>Bounds the stores in a compact element kernel whose caller already owns its reservation.</summary>
+    /// <param name="model">The positional fields, without nested operations or callbacks.</param>
+    /// <returns>Whether the header, captures, fixed address checks and fallback stores fit the inline budget.</returns>
+    internal static bool ReservedStores(PayloadRenderModel model)
+    {
+        // Unlike a root this body has no growth, publication or null handling. A fixed run uses a shared
+        // first address, one proof per following field, a block copy and a scalar fallback.
+        int count = 2 + 2 * model.Members.Count(member => !member.IsFixed);
+        foreach (int run in Runs(model))
+            count += run == 1 ? 1 : 3 + 2 * run;
+        return count <= Limit;
+    }
+
     /// <summary>Whether a mixed record's write root keeps its aggressive inlining hint. The record expands its inline objects
     /// in place, so their member runs are counted as part of its own body.</summary>
     /// <param name="model">The covered type.</param>
