@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 #endif
 
@@ -35,6 +36,23 @@ public static partial class LuminPackMarshal
 #if NET8_0_OR_GREATER
         if (Unsafe.SizeOf<IntPtr>() == 8 && Vector128.IsHardwareAccelerated)
         {
+            if (AdvSimd.Arm64.IsSupported && unchecked(count - 16u) <= 48u)
+            {
+                // The end blocks overlap for 16..31 bytes. Above 32 bytes the two inner blocks
+                // cover the gap, with the last load and store ending exactly at the payload end.
+                var head = Vector128.LoadUnsafe(ref source);
+                var tail = Vector128.LoadUnsafe(ref source, count - 16u);
+                if (count > 32)
+                {
+                    var second = Vector128.LoadUnsafe(ref source, 16);
+                    var penultimate = Vector128.LoadUnsafe(ref source, count - 32u);
+                    second.StoreUnsafe(ref destination, 16);
+                    penultimate.StoreUnsafe(ref destination, count - 32u);
+                }
+                head.StoreUnsafe(ref destination);
+                tail.StoreUnsafe(ref destination, count - 16u);
+                return;
+            }
             if (count <= LuminKernelPolicy.ShortCopyLimit)
             {
                 CopyShortBlock(ref destination, ref source, count);
