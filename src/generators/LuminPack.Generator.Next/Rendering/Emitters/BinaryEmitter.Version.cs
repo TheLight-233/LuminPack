@@ -329,7 +329,7 @@ internal static partial class BinaryEmitter
         // A custom string profile or a forwarded formatter can call another serializer through the same writer.
         if (member.Dictionary != null)
             return member.Dictionary.KeyText || member.Dictionary.ValueText;
-        if (member.IsFixed || member.OriginalSpanReservation)
+        if (member.IsFixed || member.OriginalSpanReservation || member.ReservableSpan && member.ScopeProfile == null)
             return false;
         if (member.Kind is RenderMemberKind.Array or RenderMemberKind.List && member.Nested == null)
             return !CheckedRawElement(member.Scalar) && member.Scalar != "global::System.DateTime";

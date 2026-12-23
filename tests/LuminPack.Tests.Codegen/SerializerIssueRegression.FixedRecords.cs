@@ -51,6 +51,13 @@ internal static partial class SerializerIssueRegression
                 public List<Vector3> Positions;
             }
 
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)] public sealed partial class VersionVectors
+            {
+                [LuminPackOrder(0)] public List<string> Names;
+                [LuminPackOrder(1)] public string[] Notes;
+                [LuminPackOrder(2)] public List<int> Codes;
+            }
+
             public readonly struct ObservingProfile : ILuminPackOptions
             {
                 /// <inheritdoc/>
@@ -139,8 +146,14 @@ internal static partial class SerializerIssueRegression
                 public bool SupportsUtf16Runs() =>
                     false;
 
-                public void WriteSlots(scoped ref global::LuminPack.Core.LuminPackWriter writer, scoped global::System.ReadOnlySpan<string?> values) =>
+                public static Action ObserveSlots;
+                public void WriteSlots(scoped ref global::LuminPack.Core.LuminPackWriter writer, scoped global::System.ReadOnlySpan<string?> values)
+                {
+                    var observer = ObserveSlots;
+                    ObserveSlots = null;
+                    observer?.Invoke();
                     ObservedCodec.WriteSlots(ref writer, values);
+                }
 
                 public void WriteCheckedSlots(scoped ref global::LuminPack.Core.LuminPackWriter writer, scoped global::System.ReadOnlySpan<string?> values) =>
                     ObservedCodec.WriteCheckedSlots(ref writer, values);
@@ -292,6 +305,20 @@ internal static partial class SerializerIssueRegression
                     bytes = LuminPackSerializer.Serialize<VersionRecord, ObservingProfile>(version);
                     if (!bytes.AsSpan().SequenceEqual(LuminPackSerializer.Serialize(version)))
                         throw new Exception("A versioned collection was captured before the custom schema profile ran.");
+
+                    var vectors = new VersionVectors { Names = ["one", "", null], Notes = ["old"], Codes = [13] };
+                    ObservingProfile.ObserveSlots = () =>
+                    {
+                        vectors.Notes = [null, "\u03BB", "two"];
+                        vectors.Codes.Add(-17);
+                    };
+                    bytes = LuminPackSerializer.Serialize<VersionVectors, ObservingProfile>(vectors);
+                    if (ObservingProfile.ObserveSlots != null || !bytes.AsSpan().SequenceEqual(LuminPackSerializer.Serialize(vectors)))
+                        throw new Exception("A versioned text vector skipped the custom codec or captured a later field early.");
+                    var vectorCopy = LuminPackSerializer.Deserialize<VersionVectors>(bytes);
+                    if (vectorCopy.Names.Count != 3 || vectorCopy.Names[2] != null || !vectorCopy.Notes.AsSpan().SequenceEqual(vectors.Notes) ||
+                        vectorCopy.Codes.Count != 2 || vectorCopy.Codes[1] != -17)
+                        throw new Exception("A versioned vector lost its individual length or changed its payload.");
                 }
             }
             """;
@@ -324,6 +351,12 @@ internal static partial class SerializerIssueRegression
                 throw new InvalidOperationException("The versioned formatter lost its outlined descriptor record write.");
             if (versioned.Split("scope = writer.EnterVersionScope();", StringSplitOptions.None).Length != 2)
                 throw new InvalidOperationException("Only the profile-dependent string dictionary should open a writer schema scope.");
+            string vectors = files.Single(text => text.Contains("struct VersionVectorsFormatter", StringComparison.Ordinal) &&
+                text.Contains("WriteVersionRecord", StringComparison.Ordinal));
+            if (!vectors.Contains("WriteScopedField0(ref writer, value.Names)", StringComparison.Ordinal) ||
+                !vectors.Contains("WriteScopedField1(ref writer, value.Notes)", StringComparison.Ordinal) ||
+                vectors.Split("scope = writer.EnterVersionScope();", StringSplitOptions.None).Length != 3)
+                throw new InvalidOperationException("Only the two custom text vector paths should open a writer schema scope.");
         });
         CheckObjectWindows(references);
         Console.WriteLine("Passed fixed class and array reservations, callbacks, profile observation order, and version descriptor widths and scoped lengths.");

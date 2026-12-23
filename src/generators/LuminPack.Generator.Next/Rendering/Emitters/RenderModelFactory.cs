@@ -228,6 +228,8 @@ internal static class RenderModelFactory
         {
             rendered.VersionTextContainer =
                 rendered is { Kind: RenderMemberKind.List or RenderMemberKind.Array, Nested: null, Scalar: "string" } ||
+                member is SpecialMember { Formatter: { Definition: "System.Collections.Generic.List" or FormatterDefinitions.Array,
+                    Arguments.Length: 1 } strings } && strings.Arguments[0].Type == "string" ||
                 rendered is { Kind: RenderMemberKind.Dictionary, Dictionary: { KeyText: true, ValueText: true } } ||
                 member is SpecialMember { Formatter: { Definition: "System.Collections.Generic.Dictionary", Arguments.Length: 2 } pairs } &&
                 pairs.Arguments.All(entry => entry.Type == "string");
