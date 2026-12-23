@@ -155,17 +155,28 @@ public static partial class LuminPackMarshal
         // The reader may already have updated every object in place. Only reference identity
         // can prove that no assignment remains. Struct values always need their complete storage.
         bool changed = typeof(TValue).IsValueType;
+        int lastEnd = 0, chainBound = 0;
         for (int index = 0; index < count; index++)
         {
             ref var entry = ref entries[index];
             // Clear and Add produce backward-only links. A reused hole can have a different bucket order.
+            int next = entry.Next;
             if (entry.Key is null || !ReferenceEquals(entry.Key, items[index].Key) ||
-                entry.Next >= index || entry.Next < -1)
+                unchecked((uint)(next + 1)) > (uint)index)
                 return false;
+
+            // Links in any one chain span disjoint intervals (next, index]. In increasing end
+            // order, accepting each disjoint interval maximizes their count across all buckets.
+            // This bounds every chain without chasing links in the common case.
+            if (next >= lastEnd)
+            {
+                lastEnd = index;
+                chainBound++;
+            }
             if (!typeof(TValue).IsValueType)
                 changed |= !ReferenceEquals(entry.Value, items[index].Value);
         }
-        if (count > 101 && !StableStringKeyChains(entries, count))
+        if (chainBound > 100 && !StableStringKeyChains(entries, count))
             return false;
 
         if (changed)

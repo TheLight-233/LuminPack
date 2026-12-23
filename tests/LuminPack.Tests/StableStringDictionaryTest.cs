@@ -112,30 +112,60 @@ public sealed class StableStringDictionaryTest
         Assert.Equal(2, ordinary["b"]);
     }
 
-    /// <summary>Forces a real capacity rehash to put 102 keys in one bucket before the staged commit.</summary>
-    [Fact]
-    public void CapacityOnlyCollisionsKeepThePublicInsertionPolicy()
+    /// <summary>Exercises the exact collision limit after a capacity change with interleaved buckets.</summary>
+    /// <param name="bucketCount">The number of distinct final buckets.</param>
+    /// <param name="chainLength">The number of keys in each bucket.</param>
+    /// <param name="expected">Whether every chain is within the public insertion limit.</param>
+    [Theory]
+    [InlineData(2, 101, true)]
+    [InlineData(2, 102, false)]
+    [InlineData(102, 2, true)]
+    public void CapacityOnlyCollisionsKeepThePublicInsertionPolicy(int bucketCount, int chainLength, bool expected)
     {
-        var target = new Dictionary<string, int>(102);
+        var target = new Dictionary<string, int>(bucketCount * chainLength);
         var probe = new Dictionary<string, int>(3);
         if (!LuminPackMarshal.TryGetDenseDictionaryView(probe, out var view))
             return;
 
-        int capacity = new Dictionary<string, int>(257).EnsureCapacity(0);
-        for (int index = 0; target.Count < 102 && index < 500000; index++)
+        int capacity = new Dictionary<string, int>(517).EnsureCapacity(0);
+        var buckets = Enumerable.Range(0, bucketCount).Select(_ => new List<string>()).ToArray();
+        int full = 0;
+        for (int index = 0; full < bucketCount && index < 500000; index++)
         {
             string key = "probe-" + index;
             probe.Add(key, index);
-            if (view._entries[0].HashCode % (uint)capacity == 0)
-                target.Add(key, index);
+            int bucket = (int)(view._entries[0].HashCode % (uint)capacity);
+            if (bucket < bucketCount && buckets[bucket].Count < chainLength)
+            {
+                buckets[bucket].Add(key);
+                if (buckets[bucket].Count == chainLength)
+                    full++;
+            }
             probe.Clear();
         }
-        Assert.Equal(102, target.Count);
+        Assert.Equal(bucketCount, full);
+        // Two long chains have interleaved links. Many independent adjacent pairs exceed
+        // the cheap bound but must still pass the exact per-chain fallback.
+        if (chainLength == 2)
+        {
+            foreach (var bucket in buckets)
+                foreach (string key in bucket)
+                    target.Add(key, target.Count);
+        }
+        else
+        {
+            for (int index = 0; index < chainLength; index++)
+                foreach (var bucket in buckets)
+                    target.Add(bucket[index], target.Count);
+        }
         Assert.Equal(capacity, target.EnsureCapacity(capacity));
         var items = target.ToArray();
         var previous = target.GetEnumerator();
-        Assert.False(LuminPackMarshal.TryCommitStableStringKeys(target, items, items.Length));
-        Assert.True(previous.MoveNext());
+        Assert.Equal(expected, LuminPackMarshal.TryCommitStableStringKeys(target, items, items.Length));
+        if (expected)
+            Assert.Throws<InvalidOperationException>(() => previous.MoveNext());
+        else
+            Assert.True(previous.MoveNext());
         Assert.Equal(items, target.ToArray());
     }
 
