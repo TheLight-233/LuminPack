@@ -152,7 +152,7 @@ internal static class DefaultFormatterOwnerFile
             (w, _) =>
             {
                 if (closed is { ClosedWriteSlot: not null })
-                    UnionEmitter.EmitClosedWriteDispatch(closed, w);
+                    UnionEmitter.EmitClosedWriteDispatch(closed, w, set.Options.Unity);
                 else
                     w.Line(Call("Serialize", true));
             }, (w, _) =>

@@ -23,6 +23,8 @@ On `netstandard2.1` the reader and writer cursors store managed references in on
 
 The 32-bit IL2CPP rule applies throughout: fixed values larger than four bytes are moved with block copies, never with typed unaligned access, which can crash IL2CPP.
 
+Generated Union writers use `is Case` type patterns for sealed cases in Unity projects, avoiding repeated `GetType() == typeof(Case)` runtime calls under IL2CPP; non-sealed and open cases keep the exact comparison chain.
+
 Run an IL2CPP player build on each target platform before release; a successful compile is not enough. The repository's `tests/Unity` project is a Mono/IL2CPP smoke test.
 
 ### Optional Unity packages

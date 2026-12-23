@@ -23,6 +23,8 @@ LuminPack 通过 `netstandard2.1` 资产支持 Unity Mono 和 IL2CPP。请把 AP
 
 32 位 IL2CPP 规则贯穿始终：大于 4 字节的固定值用块复制搬运，绝不使用类型化的非对齐访问，后者可能让 IL2CPP 崩溃。
 
+生成的 Union 写入器在 Unity 工程中对 sealed case 使用 `is Case` 类型模式，避免 IL2CPP 下反复执行 `GetType() == typeof(Case)` 运行时调用；未 sealed 和开放 case 保留精确比较链。
+
 发布前请在每个目标平台运行一次 IL2CPP Player；编译成功并不够。仓库中的 `tests/Unity` 工程是 Mono/IL2CPP 冒烟测试。
 
 ### 可选的 Unity 包

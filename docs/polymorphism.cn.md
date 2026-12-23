@@ -34,7 +34,7 @@ public abstract partial class NetworkMessage : Message { }
 public sealed partial class Ping : NetworkMessage { public int Sequence; }
 ```
 
-- 在 Next 中，生成 case 数不超过 32 时，两种格式均使用精确运行时类型的 `if` / `else if` 链，也适用于泛型 case。超过 32 时，根类型、各 case 及其外层包含类型必须声明为 `partial`，以生成虚方法。
+- 在 Next 中，生成 case 数不超过 32 时，两种格式均使用精确运行时类型的 `if` / `else if` 链，也适用于泛型 case。在 Unity 工程中，sealed case 使用 `is Case` 类型模式替代 `GetType() == typeof(Case)`；未 sealed 的 case 保留精确比较。超过 32 时，根类型、各 case 及其外层包含类型必须声明为 `partial`，以生成虚方法。
 - 数字标签范围为 0 到 65535。声明使用的标签会保留，不能用于手工注册。生成 case 在两种格式中使用名称哈希。
 - 支持泛型 case：开放泛型 case（`typeof(Case<>)`）覆盖实际用到的闭合类型，闭合 case（`typeof(Case<int>)`）优先于它。
 - 在 .NET 11 上，两种生成器都支持标了 `[LuminPackable]` 的 C# `union` 声明。二进制和 JSON 都按 case 的声明顺序从零分配标签。未持有 case 的默认值使用空值标记。

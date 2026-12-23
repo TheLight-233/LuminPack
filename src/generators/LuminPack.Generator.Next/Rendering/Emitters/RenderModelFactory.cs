@@ -122,7 +122,7 @@ internal static class RenderModelFactory
             sequenceBase: record?.SequenceBase!, sequenceElement: record?.SequenceElement!, scalarHeader: record?.ScalarHeader ?? false,
             stringPairs: !json && record?.StringPairs == true, collectionBase: record?.CollectionBase?.Type!,
             requiredConstruction: model.RequiredConstruction, protobuf: json ? null : model.Policy.Protobuf,
-            protobufUnknown: json ? null : model.Policy.ProtobufUnknown);
+            protobufUnknown: json ? null : model.Policy.ProtobufUnknown, unity: options.Unity);
     }
 
     /// <summary>Maps a Union root when its declared profile, slots, cases and framing are the ones the direct Union emitters
@@ -155,7 +155,7 @@ internal static class RenderModelFactory
                 !caseModel.Members.All(member => member.IsFixed)))
                 return PayloadEmitter.Reject<PayloadRenderModel>("union case read: " + item.Type.DisplayName);
             cases[index] = new UnionRenderCase(item.Tag, item.NameHash, item.Type.GlobalName, item.OwnEntry, item.ReadGeneric, item.Sealed,
-                item.FixedCursor, caseModel!, item.Readable, item.Chain, item.Namespace!, item.Arguments, item.Definition, item.InterfaceContract);
+                item.SealedType, item.FixedCursor, caseModel!, item.Readable, item.Chain, item.Namespace!, item.Arguments, item.Definition, item.InterfaceContract);
         }
         string globalName = model.Identity.GlobalName;
         return new PayloadRenderModel(globalName, ReadableTypeName.Of(GeneratedNames.PayloadKey(globalName)),
@@ -172,7 +172,8 @@ internal static class RenderModelFactory
             unionCanonical: model.Canonical, unionStandardBinary: model.StandardBinary, unionStandardJson: model.StandardJson,
             unionTier: (int)model.Tier, unionHidesGetType: model.HidesGetType, unionWide: model.WideTags,
             trusted: model.Policy.Input == InputPolicy.Trusted, registration: options.RegisterMode != RegisterMode.Disabled,
-            rejection: model.Rejection, limits: model.Policy.Input == InputPolicy.Untrusted ? model.Policy.Limits : null);
+            rejection: model.Rejection, limits: model.Policy.Input == InputPolicy.Untrusted ? model.Policy.Limits : null,
+            unity: options.Unity);
     }
 
     /// <summary>Maps the model's compiled profile slots onto the emitter's slots.</summary>

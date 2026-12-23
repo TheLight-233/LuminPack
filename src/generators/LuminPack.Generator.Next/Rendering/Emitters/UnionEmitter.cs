@@ -1038,7 +1038,8 @@ internal static class UnionEmitter
     /// <summary>Dispatches a closed binary writer to concrete slots before trying the defining root's virtual slots.</summary>
     /// <param name="model">The closed Union contract.</param>
     /// <param name="w">The formatter's source writer.</param>
-    internal static void EmitClosedWriteDispatch(UnionModel model, CodeWriter w)
+    /// <param name="unity">Whether the consuming project is Unity.</param>
+    internal static void EmitClosedWriteDispatch(UnionModel model, CodeWriter w, bool unity)
     {
         w.Line("if (value is null)");
         w.Open();
@@ -1047,11 +1048,15 @@ internal static class UnionEmitter
         w.Line("return;");
         w.Close();
         w.Line("bool useDefault = " + MatchesDeclaredBinaryProfile(w, model.StandardBinary) + ";");
-        string receiver = ExactTypeReceiver(w, model.HidesGetType);
+        bool exactReceiver = !unity || model.Cases.Any(item => !item.SealedType);
+        string receiver = exactReceiver ? ExactTypeReceiver(w, model.HidesGetType) : string.Empty;
         string branch = "if";
         foreach (UnionCaseModel item in model.Cases.OrderBy(item => item.Tag))
         {
-            w.Line(branch + " (" + receiver + ".GetType() == typeof(" + item.Type.GlobalName + "))");
+            string test = unity && item.SealedType
+                ? "value is " + item.Type.GlobalName
+                : receiver + ".GetType() == typeof(" + item.Type.GlobalName + ")";
+            w.Line(branch + " (" + test + ")");
             w.Open();
             w.Line("var concreteValue = " + w.A("Unsafe") + ".As<" + item.Type.GlobalName + ">(value);");
             Slots("concreteValue");
@@ -1117,7 +1122,10 @@ internal static class UnionEmitter
         w.Line("if (item is null) { writer.Write(0u); return true; }");
         foreach (var item in model.UnionCases.OrderBy(item => item.Id))
         {
-            w.Line("if (((object)item).GetType() == typeof(" + item.Type + "))");
+            string test = model.Unity && item.SealedType
+                ? "item is " + item.Type
+                : "((object)item).GetType() == typeof(" + item.Type + ")";
+            w.Line("if (" + test + ")");
             w.Open();
             w.Line("writer.Write(" + NameHash(item) + ");");
             w.Line("global::LuminPack.LuminPackSerializer.SerializeUnion_" + item.Readable + "<" + Profile +
@@ -1226,7 +1234,10 @@ internal static class UnionEmitter
         w.Indented(() => w.Line(advance + "global::LuminPack.Core.LuminPackWriter.WriteReserved<uint>(ref " + at + ", 0u);"));
         foreach (var item in model.UnionCases.OrderBy(item => item.Id))
         {
-            w.Line((returnCursor ? "if" : "else if") + " (((object)item).GetType() == typeof(" + item.Type + "))");
+            string test = model.Unity && item.SealedType
+                ? "item is " + item.Type
+                : "((object)item).GetType() == typeof(" + item.Type + ")";
+            w.Line((returnCursor ? "if" : "else if") + " (" + test + ")");
             w.Indented(() => w.Line(advance + "global::LuminPack.LuminPackSerializer.SerializeUnionAtCursor_" + item.Readable +
                 "(ref writer, global::System.Runtime.CompilerServices.Unsafe.As<" + item.Type + ">(item), ref " + at + ", " + NameHash(item) + ");"));
         }
@@ -1248,12 +1259,16 @@ internal static class UnionEmitter
     {
         string operation = json ? "WriteJsonCase" : "WriteCase";
         string arguments = model.TypeArguments(Profile);
-        string receiver = ExactTypeReceiver(w, model.UnionHidesGetType);
+        bool exactReceiver = !model.Unity || model.UnionCases.Any(item => !item.SealedType);
+        string receiver = exactReceiver ? ExactTypeReceiver(w, model.UnionHidesGetType) : string.Empty;
         int index = 0;
         foreach (UnionRenderCase item in model.UnionCases.OrderBy(item => item.Id))
         {
             string branch = index == 0 ? "if" : "else if";
-            string condition = branch + " (" + receiver + ".GetType() == typeof(" + item.Type + "))";
+            string test = model.Unity && item.SealedType
+                ? "value is " + item.Type
+                : receiver + ".GetType() == typeof(" + item.Type + ")";
+            string condition = branch + " (" + test + ")";
             if (wrapped)
             {
                 w.Line(condition);

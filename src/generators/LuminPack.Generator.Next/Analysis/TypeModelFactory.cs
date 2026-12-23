@@ -1387,7 +1387,8 @@ internal static partial class TypeModelFactory
                     try
                     {
                         cases.Add(new UnionCaseModel(tag, UnionNameHash(names[tag]), Identity(caseType), UnionCaseRead.OwnEntry, ownEntry: true, readGeneric: true,
-                            sealedCase: root.TypeKind == TypeKind.Class && !HasDerivedCase(symbols, caseType.OriginalDefinition), fixedCursor: false,
+                            sealedCase: root.TypeKind == TypeKind.Class && !HasDerivedCase(symbols, caseType.OriginalDefinition),
+                            sealedType: caseType.IsSealed, fixedCursor: false,
                             definitionModel?.Model ?? closed?.Payload, caseReadable, Chain(caseType.OriginalDefinition),
                             NamespaceOf(caseType), closed != null ? string.Empty : genericArguments, definition, closed));
                     }
@@ -1441,7 +1442,7 @@ internal static partial class TypeModelFactory
                     string globalName = caseType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                     cases.Add(new UnionCaseModel(tag, UnionNameHash(names[tag]), Identity(caseType),
                         ownEntry ? UnionCaseRead.OwnEntry : UnionCaseRead.ExpandedFixed, ownEntry, caseReadGeneric, sealedCase,
-                        fixedCases.Contains(caseType), caseModel, ReadableTypeName.Of(GeneratedNames.PayloadKey(globalName)),
+                        caseType.IsSealed, fixedCases.Contains(caseType), caseModel, ReadableTypeName.Of(GeneratedNames.PayloadKey(globalName)),
                         Chain(caseType), NamespaceOf(caseType), interfaceContract: interfaceContract));
                 }
                 catch (NotSupportedException error)

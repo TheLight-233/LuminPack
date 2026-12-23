@@ -132,7 +132,12 @@ internal static partial class SerializerIssueRegression
             $"[LuminPackable] public sealed partial class ProbeOther{index} : ProbeBox<byte> {{ }}"));
         foreach (string mode in new[] { "Full", "Light", "Minimal" })
             Execute(references, source.Replace("MODE", mode, StringComparison.Ordinal) + "\n" + unrelatedCases, "Union" + mode, InspectUnion);
+        string[] unitySymbols = ["NET5_0_OR_GREATER", "UNITY_2022_3_OR_NEWER"];
+        foreach (string mode in new[] { "Full", "Light", "Minimal" })
+            CompileConsumer(references, source.Replace("MODE", mode, StringComparison.Ordinal) + "\n" + unrelatedCases,
+                "UnionUnity" + mode, InspectUnionUnity, symbols: unitySymbols).GetType("Entry")!.GetMethod("Check")!.Invoke(null, null);
         VerifyFixedInterfaceUnion(references);
+        SerializerUnionUnityDispatchRegression.Run(references);
         Console.WriteLine("Passed closed Union compilation, exact interface cursor and generic fallback contracts, reuse, and round trips.");
     }
 
@@ -197,6 +202,47 @@ internal static partial class SerializerIssueRegression
                 method.Identifier.ValueText.Contains("ReadCase", StringComparison.Ordinal));
     }
 
+    /// <summary>Checks Unity type-pattern dispatch for sealed Union cases while hidden GetType receivers disappear.</summary>
+    /// <param name="result">The generated consumer source.</param>
+    private static void InspectUnionUnity(GeneratorDriverRunResult result)
+    {
+        var methods = result.GeneratedTrees.SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()).ToArray();
+        foreach (string owner in new[] { "ProbeBoxOfIntFormatter", "ProbeBoxOfStringFormatter", "ProbeRouteBaseFormatter", "ProbeClaimBaseFormatter", "IProbeClaimFormatter" })
+        {
+            var write = methods.FirstOrDefault(method => method.Identifier.ValueText == "Write" &&
+                method.Parent is StructDeclarationSyntax parent && parent.Identifier.ValueText == owner && method.Body != null);
+            if (write == null)
+                throw new InvalidOperationException(owner + " has no binary writer.");
+            string body = write.Body!.ToFullString();
+            if (body.Contains("GetType()", StringComparison.Ordinal) || !body.Contains(" is global::", StringComparison.Ordinal))
+                throw new InvalidOperationException(owner + " did not use type patterns for its sealed Union cases under Unity.");
+        }
+        string generated = string.Join("\n", result.GeneratedTrees.Select(tree => tree.GetRoot().ToFullString()));
+        if (generated.Contains("object caseValue = value;", StringComparison.Ordinal))
+            throw new InvalidOperationException("A hidden GetType receiver was retained for all-sealed Union cases under Unity.");
+        foreach (string sealedCase in new[] { "ProbeBoxA", "ProbeBoxB", "ProbeText", "ProbeRoute", "ProbeClaimA", "ProbeClaimB", "ProbeExplicitA", "ProbeExplicitB" })
+            if (generated.Contains("GetType() == typeof(global::" + sealedCase + ")", StringComparison.Ordinal))
+                throw new InvalidOperationException(sealedCase + " retained a GetType comparison under Unity.");
+        if (!generated.Contains("value is global::ProbeClaimA", StringComparison.Ordinal) ||
+            !generated.Contains("value is global::ProbeRoute", StringComparison.Ordinal) ||
+            CountOccurrences(generated, "value is global::ProbeClaimA") < 2 ||
+            CountOccurrences(generated, "value is global::ProbeRoute") < 2)
+            throw new InvalidOperationException("Unity Union writers did not emit type patterns in binary and JSON dispatch.");
+    }
+
+    /// <summary>Counts exact occurrences of a generated source fragment.</summary>
+    /// <param name="text">The generated source.</param>
+    /// <param name="value">The exact fragment.</param>
+    /// <returns>The non-overlapping occurrence count.</returns>
+    private static int CountOccurrences(string text, string value)
+    {
+        int count = 0;
+        for (int index = text.IndexOf(value, StringComparison.Ordinal); index >= 0;
+            index = text.IndexOf(value, index + value.Length, StringComparison.Ordinal))
+            count++;
+        return count;
+    }
+
     /// <summary>Compiles a Next consumer and executes its checks.</summary>
     /// <param name="references">Platform and runtime references.</param>
     /// <param name="source">Consumer source.</param>
@@ -211,11 +257,12 @@ internal static partial class SerializerIssueRegression
     /// <param name="name">Unique compilation name.</param>
     /// <param name="inspect">An optional assertion over the emitted source.</param>
     /// <param name="intercept">Whether to bind statically typed calls directly to their generated entries.</param>
+    /// <param name="symbols">The target preprocessor symbols, or null for the default modern set.</param>
     /// <returns>The generated consumer assembly.</returns>
     private static Assembly CompileConsumer(MetadataReference[] references, string source, string name,
-        Action<GeneratorDriverRunResult>? inspect = null, bool intercept = false)
+        Action<GeneratorDriverRunResult>? inspect = null, bool intercept = false, string[]? symbols = null)
     {
-        var parse = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: ["NET8_0_OR_GREATER", "NET9_0_OR_GREATER", "NET10_0_OR_GREATER"]);
+        var parse = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: symbols ?? ["NET8_0_OR_GREATER", "NET9_0_OR_GREATER", "NET10_0_OR_GREATER"]);
         if (intercept)
             parse = parse.WithFeatures([new KeyValuePair<string, string>("InterceptorsNamespaces", "LuminPack")]);
         var compilation = TestCompilation.Create("IssueRegression" + name, [CSharpSyntaxTree.ParseText(source, parse, "Models.cs")], references,

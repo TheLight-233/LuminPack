@@ -481,6 +481,9 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
     /// <summary>Whether the project targets .NET 8 or later, whose operations take <c>scoped</c> state and write generated JSON
     /// literals.</summary>
     internal readonly bool Net8;
+    /// <summary>Whether the consuming project is Unity, where sealed Union cases use type patterns instead of
+    /// <c>GetType()</c> comparisons.</summary>
+    internal readonly bool Unity;
     /// <summary>Whether JSON property heads are UTF-8 string literal properties (.NET 8 and C# 11 or later) rather than arrays.</summary>
     internal readonly bool Utf8Literals;
 
@@ -721,6 +724,7 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
     /// <param name="requiredConstruction">The required initialization facts.</param>
     /// <param name="protobuf">The explicit field contracts for a Protobuf message.</param>
     /// <param name="protobufUnknown">Optional storage for unknown fields.</param>
+    /// <param name="unity">Whether the consuming project is Unity.</param>
     internal PayloadRenderModel(string globalName, string readable, string extension, string jsonHelper, bool freshResult, bool uniqueEntries,
         RenderMember[] members, bool proven, string mirror, string[] mirrorFields, bool derived, bool isStruct, string view, bool viewElided,
         bool fixedUnionCase, bool measureRecord, ConstructorArgumentModel[] constructorArguments, string[] constructorMembers, bool memberWrite, bool net8, bool utf8Literals,
@@ -737,8 +741,10 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
         bool generatedPropertyHeads = false, bool generatedInt32Runs = false,
         string sequenceBase = null, string sequenceElement = null, bool scalarHeader = false, bool stringPairs = false,
         string referenceConstruction = null, string collectionBase = null, RequiredConstructionModel requiredConstruction = null,
-        bool followingJsonProperty = false, bool generatedInt32Writes = false, ProtobufField[] protobuf = null, string protobufUnknown = null)
+        bool followingJsonProperty = false, bool generatedInt32Writes = false, ProtobufField[] protobuf = null, string protobufUnknown = null,
+        bool unity = false)
     {
+        Unity = unity;
         Protobuf = protobuf;
         ProtobufUnknown = protobufUnknown;
         StringPairs = stringPairs;
@@ -836,7 +842,7 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
         DeclaredProfile == other.DeclaredProfile &&
         Same(ConstructorArguments, other.ConstructorArguments) && Same(ConstructorMembers, other.ConstructorMembers) &&
         Same(DeclaredOrder, other.DeclaredOrder) && Bounded == other.Bounded &&
-        StringPairs == other.StringPairs && Net8 == other.Net8 && Utf8Literals == other.Utf8Literals && GeneratedPropertyHeads == other.GeneratedPropertyHeads &&
+        StringPairs == other.StringPairs && Net8 == other.Net8 && Unity == other.Unity && Utf8Literals == other.Utf8Literals && GeneratedPropertyHeads == other.GeneratedPropertyHeads &&
         GeneratedInt32Runs == other.GeneratedInt32Runs && GeneratedInt32Writes == other.GeneratedInt32Writes &&
         FollowingJsonProperty == other.FollowingJsonProperty &&
         Equals(Version, other.Version) &&
