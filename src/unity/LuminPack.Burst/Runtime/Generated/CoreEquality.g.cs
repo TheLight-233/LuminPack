@@ -10,7 +10,7 @@ namespace LuminPack.Burst
 {
     internal static unsafe class CoreEquality
     {
-        // Core source SHA256: Utility/Memory/LuminPackMarshal.cs 0FB5EF4ED042B11E96EF79C9E45980AF684B3CF2A2706BDEC573F8CFA212FD28
+        // Core source SHA256: Utility/Memory/LuminPackMarshal.cs FB6F36E69E7D76CA4BF6040101084CA029B2BEF141C9F83BEDFF41DE6874D662
         /// <summary>Compares equal-length ranges using bounded vector groups or native words.</summary>
         /// <param name="a">First input.</param>
         /// <param name="b">Second input of the same size.</param>
@@ -21,7 +21,17 @@ namespace LuminPack.Burst
             ref byte left = ref MemoryMarshal.GetReference(a);
             ref byte right = ref MemoryMarshal.GetReference(b);
             int i = 0;
-            if (Vector256.IsHardwareAccelerated && !Vector512.IsHardwareAccelerated && a.Length >= 256)
+            if (AdvSimd.Arm64.IsSupported && a.Length >= 16 && a.Length <= 32)
+            {
+                // Both 16-byte windows are inside the inputs and together cover the complete range.
+                nuint last = (nuint)(a.Length - 16);
+                var head = Vector128.LoadUnsafe(ref left) ^ Vector128.LoadUnsafe(ref right);
+                var tail = Vector128.LoadUnsafe(ref left, last) ^ Vector128.LoadUnsafe(ref right, last);
+                return (head | tail) == Vector128<byte>.Zero;
+            }
+
+            // On ARM64 the portable 256-bit operations lower to pairs of NEON registers.
+            if (a.Length >= 256 && (AdvSimd.Arm64.IsSupported || Vector256.IsHardwareAccelerated && !Vector512.IsHardwareAccelerated))
                 return EqualBlocks(ref left, ref right, (nuint)a.Length);
             if (Vector512.IsHardwareAccelerated)
             {

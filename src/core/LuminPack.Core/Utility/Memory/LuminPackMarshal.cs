@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 #endif
 using LuminPack.Attribute;
 using LuminPack.Core;
@@ -1074,7 +1075,17 @@ public static partial class LuminPackMarshal
         ref byte right = ref MemoryMarshal.GetReference(b);
         int i = 0;
 #if NET8_0_OR_GREATER
-        if (Vector256.IsHardwareAccelerated && !Vector512.IsHardwareAccelerated && a.Length >= 256)
+        if (AdvSimd.Arm64.IsSupported && a.Length >= 16 && a.Length <= 32)
+        {
+            // Both 16-byte windows are inside the inputs and together cover the complete range.
+            nuint last = (nuint)(a.Length - 16);
+            var head = Vector128.LoadUnsafe(ref left) ^ Vector128.LoadUnsafe(ref right);
+            var tail = Vector128.LoadUnsafe(ref left, last) ^ Vector128.LoadUnsafe(ref right, last);
+            return (head | tail) == Vector128<byte>.Zero;
+        }
+        // On ARM64 the portable 256-bit operations lower to pairs of NEON registers.
+        if (a.Length >= 256 && (AdvSimd.Arm64.IsSupported ||
+            Vector256.IsHardwareAccelerated && !Vector512.IsHardwareAccelerated))
             return EqualBlocks(ref left, ref right, (nuint)a.Length);
         if (Vector512.IsHardwareAccelerated)
         {

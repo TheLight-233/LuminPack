@@ -62,6 +62,28 @@ public unsafe class MarshalCopyBlockTest
         }
     }
 
+    /// <summary>Compares overlapping inputs ending at the array boundary, including every short vector tail.</summary>
+    [Fact]
+    public void ByteComparisonAcceptsOverlappingSlices()
+    {
+        foreach (int length in Enumerable.Range(15, 19).Concat(new[] { 255, 256, 257, 383, 384, 385, 1023, 1024 }))
+        {
+            foreach (int shift in new[] { 1, 3, 7, 13 })
+            {
+                var bytes = new byte[length + shift];
+                Array.Fill(bytes, (byte)0x9b);
+                var first = bytes.AsSpan(0, length);
+                var last = bytes.AsSpan(shift);
+                Assert.True(LuminPackMarshal.MemoryCompare(first, last));
+                bytes[^1]++;
+                Assert.False(LuminPackMarshal.MemoryCompare(first, last));
+                bytes[^1]--;
+                bytes[0]++;
+                Assert.False(LuminPackMarshal.MemoryCompare(last, first));
+            }
+        }
+    }
+
     /// <summary>Checks standard XXH3 outputs across all short/long boundaries and unaligned input slices.</summary>
     [Fact]
     public void RefHashKernelsRetainAllLengthBoundaries()
