@@ -3,6 +3,7 @@ extern alias ModelBasedAnalyzer;
 using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using ModelBasedGenerator = ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator;
 
 /// <summary>Checks raw immutable interfaces, payload comparisons and optional construction helpers in Next.</summary>
@@ -62,9 +63,27 @@ internal static class SerializerImmutablePayloadRegression
                     all.Contains("." + Reversal + "(", StringComparison.Ordinal) != traversal ||
                     all.Contains("." + Borrow + "<", StringComparison.Ordinal) != (traversal && !missing.Contains(Borrow)))
                     throw new InvalidOperationException("Stale queue traversal or borrowing capability in " + mode);
-                if (!all.Contains("LuminImmutablePayload.TryRead<global::System.Collections.Immutable.ImmutableList<int>>", StringComparison.Ordinal) ||
-                    all.Contains("LuminImmutablePayload.TryRead<global::System.Collections.Immutable.ImmutableList<bool>>", StringComparison.Ordinal))
-                    throw new InvalidOperationException("Incorrect checked scalar gate in " + mode);
+                // Generated owners may abbreviate the immutable namespace through a using alias.
+                var listType = output.GetTypeByMetadataName("System.Collections.Immutable.ImmutableList`1");
+                bool readsIntegers = false;
+                foreach (var tree in driver.GetRunResult().GeneratedTrees)
+                {
+                    foreach (var call in tree.GetRoot().DescendantNodes().OfType<MemberAccessExpressionSyntax>())
+                    {
+                        if (call.Expression is not IdentifierNameSyntax { Identifier.ValueText: "LuminImmutablePayload" } ||
+                            call.Name is not GenericNameSyntax { Identifier.ValueText: "TryRead" } read ||
+                            output.GetSemanticModel(tree).GetTypeInfo(read.TypeArgumentList.Arguments.Single()).Type
+                                is not INamedTypeSymbol result ||
+                            !SymbolEqualityComparer.Default.Equals(result.OriginalDefinition, listType))
+                            continue;
+                        var scalar = result.TypeArguments.Single().SpecialType;
+                        if (scalar == SpecialType.System_Boolean)
+                            throw new InvalidOperationException("Unchecked Boolean list payload in " + mode);
+                        readsIntegers |= scalar == SpecialType.System_Int32;
+                    }
+                }
+                if (!readsIntegers)
+                    throw new InvalidOperationException("Missing integer list payload in " + mode);
                 Assembly.Load(image.ToArray()).GetType("PayloadCases")!.GetMethod("Check")!.Invoke(null, null);
             }
         }
