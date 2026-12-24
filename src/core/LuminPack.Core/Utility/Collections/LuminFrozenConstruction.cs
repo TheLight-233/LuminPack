@@ -136,6 +136,16 @@ public static partial class LuminFrozenConstruction
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static void AddRawSetItems<T>(scoped ref LuminPackReader reader, HashSet<T> set, int count) where T : unmanaged
     {
+#if NET8_0_OR_GREATER
+        // A private, empty integer builder follows the same first-occurrence rules as a raw set.
+        if ((typeof(T) == typeof(int) || typeof(T) == typeof(uint)) && count > 0 &&
+            LuminPackMarshal.TryGetHashSetTraversal(set, out var view) && view._count == 0 &&
+            view._entries.Length >= count && view._comparer is null && view._buckets is { Length: > 0 })
+        {
+            LuminPackMarshal.ReadRawHashSet(ref reader, set, count);
+            return;
+        }
+#endif
         int width = Unsafe.SizeOf<T>();
         int bytes = checked(count * width);
         reader.EnsureReadable(reader.Position, bytes);

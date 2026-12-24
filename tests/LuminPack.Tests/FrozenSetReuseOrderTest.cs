@@ -2,6 +2,8 @@
 using System.Collections.Frozen;
 using System.Runtime.CompilerServices;
 using LuminPack;
+using LuminPack.Core;
+using LuminPack.Utility;
 using Xunit;
 
 namespace LuminPackUnitTest;
@@ -29,6 +31,32 @@ public sealed class FrozenSetReuseOrderTest
         prior = target;
         Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref target));
         Assert.Same(prior, target);
+    }
+
+    /// <summary>Preserves the first occurrence and public insertion fallback for nonempty builders.</summary>
+    [Fact]
+    public void IntegerBuilderUsesStockOrderAndPreflightsItsWindow()
+    {
+        var items = new[] { 0U, uint.MaxValue, 17U, 34U, 51U, 0U, 17U, 68U, 34U, uint.MaxValue };
+        var expected = new HashSet<uint>(items);
+        var wire = LuminPackSerializer.Serialize(items);
+        var builder = new HashSet<uint>(items.Length);
+        Assert.ThrowsAny<Exception>(() => Fill(wire[..^1]));
+        Assert.Empty(builder);
+        Fill(wire);
+        Assert.Equal(expected.ToArray(), builder.ToArray());
+        builder.Clear();
+        builder.Add(123);
+        Fill(wire);
+        Assert.Equal(new[] { 123U }.Concat(expected), builder.ToArray());
+
+        void Fill(byte[] bytes)
+        {
+            ReadOnlySpan<byte> payload = bytes.AsSpan(sizeof(int));
+            var reader = new LuminPackReader(ref payload);
+            LuminFrozenConstruction.AddRawSetItems(ref reader, builder, items.Length);
+            Assert.Equal(payload.Length, reader.Position);
+        }
     }
 
     /// <summary>Retains the stock reordering of colliding values even when input matches the previous set's item order.</summary>
