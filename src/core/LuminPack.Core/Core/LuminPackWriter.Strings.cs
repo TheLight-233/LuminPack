@@ -1735,6 +1735,17 @@ namespace LuminPack.Core
                     else
                         written = WriteShortUtf16Record(ref current, value, length);
                 }
+                else if (i + 1 < count && Unsafe.Add(ref first, (nint)(uint)(i + 1)) is { Length: >= 4 and <= 7 } small &&
+                    remaining >= bound + sizeof(int) + (uint)small.Length * sizeof(char))
+                {
+                    written = TryWriteSmallLatin1Pair(ref current, value, small);
+                    if (written == 0)
+                    {
+                        index = i;
+                        return (int)(room - remaining) + WriteGeneralUtf16Run(ref current, remaining, values, ref index);
+                    }
+                    i++;
+                }
                 else
                 {
                     ref byte payload = ref Unsafe.Add(ref current, sizeof(int));
@@ -1753,6 +1764,36 @@ namespace LuminPack.Core
 
             index = i;
             return (int)(room - remaining);
+        }
+
+        /// <summary>Packs two four-to-seven-character Latin-1 records using bounded windows.</summary>
+        /// <param name="current">The first byte of the reserved pair.</param>
+        /// <param name="first">The first short string.</param>
+        /// <param name="second">The second short string.</param>
+        /// <returns>The pair width or zero if either string needs UTF-16.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int TryWriteSmallLatin1Pair(ref byte current, string first, string second)
+        {
+            nuint firstTail = (uint)(first.Length - 4);
+            nuint secondTail = (uint)(second.Length - 4);
+            ref ushort left = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(first.AsSpan()));
+            ref ushort right = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(second.AsSpan()));
+            var a = Vector128.Create(Vector64.LoadUnsafe(ref left), Vector64.LoadUnsafe(ref left, firstTail));
+            var b = Vector128.Create(Vector64.LoadUnsafe(ref right), Vector64.LoadUnsafe(ref right, secondTail));
+            if (((a | b) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
+                return 0;
+
+            var packed = StringSerializer.NarrowValidatedLatin1(a, b).AsUInt32();
+            Write(ref current, StringSerializer.Latin1Header(first.Length));
+            ref byte firstBytes = ref Unsafe.Add(ref current, sizeof(int));
+            Write(ref firstBytes, packed.ToScalar());
+            Write(ref Unsafe.Add(ref firstBytes, firstTail), packed.GetElement(1));
+            ref byte next = ref Unsafe.Add(ref firstBytes, (nuint)(uint)first.Length);
+            Write(ref next, StringSerializer.Latin1Header(second.Length));
+            ref byte secondBytes = ref Unsafe.Add(ref next, sizeof(int));
+            Write(ref secondBytes, packed.GetElement(2));
+            Write(ref Unsafe.Add(ref secondBytes, secondTail), packed.GetElement(3));
+            return 2 * sizeof(int) + first.Length + second.Length;
         }
 
         /// <summary>Validates both short strings before storing their packed records in one pass.</summary>

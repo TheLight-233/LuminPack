@@ -54,6 +54,31 @@ public sealed class StringRunWriteTest
         return header.Concat(payload).ToArray();
     }
 
+    /// <summary>Checks every small pair width, compact bytes, wide fallback and unaligned window boundaries.</summary>
+    [Fact]
+    public void ShortPairsKeepIndependentRecordWidths()
+    {
+        for (int first = 4; first < 8; first++)
+        for (int second = 4; second < 8; second++)
+        {
+            string a = new string('ë', first);
+            string b = new string('ÿ', second);
+            foreach (string?[] pair in new string?[][] { [a, b], [a, new string('\u01ff', second)], [new string('\u0100', first), b] })
+            {
+                var expected = Records(pair).ToArray();
+                int capacity = 2 * sizeof(int) + 2 * (first + second);
+                byte[] output = Enumerable.Repeat((byte)0x9a, capacity + 2).ToArray();
+                Span<byte> window = output.AsSpan(1, capacity);
+                var writer = new LuminPackWriter(ref window);
+                writer.WriteStrings<LuminPackUtf16LengthOptions>(pair);
+                Assert.Equal(expected.Length, writer.Position);
+                Assert.Equal(expected, output[1..(expected.Length + 1)]);
+                Assert.Equal(0x9a, output[0]);
+                Assert.All(output[(expected.Length + 1)..], value => Assert.Equal(0x9a, value));
+            }
+        }
+    }
+
     /// <summary>Checks lists, arrays and immutable arrays of strings whose records cross several growth boundaries.</summary>
     [Fact]
     public void StringSpansMatchPerElementRecords()
