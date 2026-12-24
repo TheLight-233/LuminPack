@@ -55,7 +55,9 @@ internal static class DirectInlining
     {
         // Unlike a root this body has no growth, publication or null handling. A fixed run uses a shared
         // first address, one proof per following field, a block copy and a scalar fallback.
-        int count = 2 + 2 * model.Members.Count(member => !member.IsFixed);
+        // A text snapshot is a field load and its bound uses Length directly. Only the reserved write
+        // is a call. Sequence captures and nullable operations still need both slots.
+        int count = 2 + model.Members.Sum(member => member.IsFixed ? 0 : member.Kind == RenderMemberKind.Text ? 1 : 2);
         foreach (int run in Runs(model))
             count += run == 1 ? 1 : 3 + 2 * run;
         return count <= Limit;

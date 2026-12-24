@@ -417,6 +417,16 @@ internal static partial class SerializerIssueRegression
             {
                 [LuminPackOrder(0)] public string[] Items;
             }
+            [LuminPackable] public sealed class Reading
+            {
+                public long Timestamp;
+                public string Device;
+                public string Unit;
+                public float Value;
+                public int Flags;
+                public double Offset;
+                public bool Valid;
+            }
             [LuminPackable] public sealed class ObservedPoint
             {
                 public int Number;
@@ -458,6 +468,16 @@ internal static partial class SerializerIssueRegression
                     var labels = new Labels { Items = ["alpha", "", null] };
                     if (!LuminPackSerializer.Deserialize<Labels>(LuminPackSerializer.Serialize(labels)).Items.SequenceEqual(labels.Items))
                         throw new Exception("A versioned sequence depended on an optional collection window.");
+                    var readings = new List<Reading>
+                    {
+                        new Reading { Timestamp = 1, Device = "meter", Unit = "Hz", Value = 1.5f, Flags = -5, Offset = 3.25, Valid = true },
+                        null, new Reading { Unit = "" }, new Reading { Device = new string('\u03bb', 32768), Unit = "Pa" },
+                        new Reading { Timestamp = -1, Device = "tail", Offset = -2.25 }
+                    };
+                    var records = BitConverter.GetBytes(readings.Count).Concat(readings.SelectMany(r => LuminPackSerializer.Serialize(r))).ToArray();
+                    if (!records.SequenceEqual(LuminPackSerializer.Serialize(readings)) ||
+                        !records.SequenceEqual(LuminPackSerializer.Serialize(readings.ToArray())))
+                        throw new Exception("A mixed text window changed a record or lost the prefix on growth.");
                     var observed = new ObservedPoint();
                     LuminPackSerializer.Serialize(new List<ObservedPoint> { observed, null, observed });
                     if (observed.Number != 2)
@@ -477,6 +497,7 @@ internal static partial class SerializerIssueRegression
                 if (generated.Contains(".RecordRoom(ref cursor)", StringComparison.Ordinal) != available ||
                     generated.Contains("int remainingRoom = operationState.RecordRoom(ref cursor);", StringComparison.Ordinal) != available ||
                     generated.Contains(".WriteBoundedNullableRoot(ref cursor, item)", StringComparison.Ordinal) != available ||
+                    generated.Contains("string? DeviceSnapshot = value.Device;", StringComparison.Ordinal) != available ||
                     generated.Contains("TryWriteRecord(ref writer, ref cursor, room,", StringComparison.Ordinal) != available)
                     throw new InvalidOperationException("Incorrect bounded writer availability with RecordRoom = " + available);
             });
