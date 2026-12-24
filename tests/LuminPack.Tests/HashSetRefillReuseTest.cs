@@ -53,6 +53,40 @@ public sealed class HashSetRefillReuseTest
         }
     }
 
+    /// <summary>Replays a collision at each position of a group without losing an earlier bucket or adding a duplicate.</summary>
+    [Fact]
+    public void IntegerBucketGroupsFallBackInWireOrder()
+    {
+        for (int length = 4; length <= 35; length++)
+        {
+            var set = new HashSet<uint>(length);
+            if (!LuminPackMarshal.TryGetHashSetTraversal(set, out _))
+                return;
+            uint capacity = (uint)set.EnsureCapacity(length);
+            for (int conflict = 1; conflict < length; conflict++)
+            {
+                foreach (uint delta in new[] { 0u, capacity, 2 * capacity })
+                {
+                    var values = Enumerable.Range(0, length).Select(i => uint.MaxValue - (uint)i).ToArray();
+                    values[conflict] = values[conflict - 1] - delta;
+                    var bytes = new byte[1 + length * sizeof(uint)];
+                    System.Runtime.InteropServices.MemoryMarshal.AsBytes(values.AsSpan()).CopyTo(bytes.AsSpan(1));
+                    var input = bytes.AsSpan(1);
+                    var reader = new LuminPackReader(ref input);
+                    set.Clear();
+                    LuminPackMarshal.ReadRawHashSet(ref reader, set, length);
+                    Assert.Equal(input.Length, reader.Position);
+                    Assert.Equal(values.Distinct(), set.ToArray());
+                    foreach (uint value in values)
+                        Assert.Contains(value, set);
+                    foreach (uint value in values.Distinct())
+                        Assert.True(set.Remove(value));
+                    Assert.Empty(set);
+                }
+            }
+        }
+    }
+
     /// <summary>Direct bucket publication invalidates earlier enumerators even when storage and count stay the same.</summary>
     [Fact]
     public void SameSizeRefillsInvalidatePriorEnumerators()

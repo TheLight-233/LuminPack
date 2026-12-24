@@ -2124,7 +2124,53 @@ public static partial class LuminPackMarshal
         bool hashDefinesEquality = typeof(T) == typeof(int) || typeof(T) == typeof(uint);
         int uniqueCount = 0;
         int index = 0;
-        do
+        if (hashDefinesEquality && Unsafe.SizeOf<IntPtr>() == 8)
+        {
+            // Compute four independent bucket addresses before the first dependent load. Each
+            // successful reservation started at zero, so a collision (even within this group)
+            // can undo just those reservations and replay the same inputs in the scalar loop.
+            while (index <= count - 4)
+            {
+                uint a = LuminPackReader.Read<uint>(ref source);
+                uint b = LuminPackReader.Read<uint>(ref Unsafe.Add(ref source, 4));
+                uint c = LuminPackReader.Read<uint>(ref Unsafe.Add(ref source, 8));
+                uint d = LuminPackReader.Read<uint>(ref Unsafe.Add(ref source, 12));
+                ref int first = ref Unsafe.Add(ref firstBucket, (int)FastMod(a, bucketCount, multiplier));
+                ref int second = ref Unsafe.Add(ref firstBucket, (int)FastMod(b, bucketCount, multiplier));
+                ref int third = ref Unsafe.Add(ref firstBucket, (int)FastMod(c, bucketCount, multiplier));
+                ref int fourth = ref Unsafe.Add(ref firstBucket, (int)FastMod(d, bucketCount, multiplier));
+                if (first != 0)
+                    break;
+                first = index + 1;
+                if (second != 0)
+                {
+                    first = 0;
+                    break;
+                }
+                second = index + 2;
+                if (third != 0)
+                {
+                    first = second = 0;
+                    break;
+                }
+                third = index + 3;
+                if (fourth != 0)
+                {
+                    first = second = third = 0;
+                    break;
+                }
+                fourth = index + 4;
+                Store(ref entry, a);
+                Store(ref Unsafe.Add(ref entry, 1), b);
+                Store(ref Unsafe.Add(ref entry, 2), c);
+                Store(ref Unsafe.Add(ref entry, 3), d);
+                entry = ref Unsafe.Add(ref entry, 4);
+                source = ref Unsafe.Add(ref source, 16);
+                index += 4;
+            }
+            uniqueCount = index;
+        }
+        while (index < count)
         {
             // Hash the value from a register; storing it first and reloading it lengthens every element's dependency chain.
             T item = LuminPackReader.Read<T>(ref source);
@@ -2144,11 +2190,20 @@ public static partial class LuminPackMarshal
                 entry = ref Unsafe.Add(ref entry, 1);
             }
             source = ref Unsafe.Add(ref source, (nint)(uint)width);
-        } while (++index < count);
+            index++;
+        }
         view._count = uniqueCount;
         // Direct entry publication bypasses Add, and Clear alone can leave enumerators live.
         if (LuminCollectionLayouts.HashSetLayout.Version >= 0)
             view._version = unchecked(view._version + uniqueCount);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static void Store(ref HashSetView<T>.Entry current, uint value)
+        {
+            current.HashCode = value;
+            current.Next = -1;
+            Unsafe.As<T, uint>(ref current.Value) = value;
+        }
     }
 #endif
 
