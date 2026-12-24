@@ -180,6 +180,10 @@ internal static partial class SerializerFrameworkEntryRegression
                     if (pair.Length != 2 * width || !pair.AsSpan(0, width).SequenceEqual(direct) ||
                         !pair.AsSpan(width).SequenceEqual(direct))
                         throw new Exception("A timestamp append overwrote the preceding record.");
+                    var result = default(DateTimeOffset);
+                    if (LuminPackSerializer.Deserialize(direct.AsSpan(), ref result) != width || !value.EqualsExact(result) ||
+                        !value.EqualsExact(LuminPackSerializer.Deserialize<DateTimeOffset>(direct.AsSpan())))
+                        throw new Exception("Inconsistent timestamp span entry.");
                     if (direct.Length != width || !direct.AsSpan().SequenceEqual(registered) ||
                         !value.EqualsExact(Read<DateTimeOffset>(registered)) ||
                         LuminPackSerializer.Serialize(new[] { value }).Length != 4 + width)
@@ -195,10 +199,14 @@ internal static partial class SerializerFrameworkEntryRegression
             var target = compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(tree);
             driver = driver.RunGeneratorsAndUpdateCompilation(target, out var output, out var diagnostics);
             Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
-            var writes = driver.GetRunResult().GeneratedTrees.SelectMany(tree =>
+            var entries = driver.GetRunResult().GeneratedTrees.SelectMany(tree =>
                 tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()).Where(method =>
-                method.Identifier.ValueText.StartsWith("LuminIntercept_DateTimeOffset_", StringComparison.Ordinal) &&
-                method.ReturnType.ToString() == "byte[]").ToArray();
+                method.Identifier.ValueText.StartsWith("LuminIntercept_DateTimeOffset_", StringComparison.Ordinal)).ToArray();
+            var reads = entries.Where(method => method.ParameterList.Parameters[0].Type!.ToString()
+                .Contains("ReadOnlySpan<byte>", StringComparison.Ordinal)).ToArray();
+            Require(reads.Length == 2 && reads.All(method => method.ToString().Contains("LuminPackDateTimeOffset.ReadReserved(",
+                StringComparison.Ordinal) == (layout != "Native")), "Incorrect direct timestamp span read in " + layout);
+            var writes = entries.Where(method => method.ReturnType.ToString() == "byte[]").ToArray();
             Require(writes.Length != 0 && writes.All(method => method.ToString().Contains("LuminPackDateTimeOffset.WriteReserved(",
                 StringComparison.Ordinal) == (layout != "Native")), "Incorrect direct timestamp entry in " + layout);
             Execute(output);

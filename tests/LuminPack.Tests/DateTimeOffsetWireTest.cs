@@ -82,6 +82,30 @@ public sealed class DateTimeOffsetWireTest
         Assert.All(original, item => Assert.True(item.EqualsExact(Values[4])));
     }
 
+    /// <summary>Round-trips every offset in the fast interval and at the nearest legal clock boundaries.</summary>
+    [Fact]
+    public void AllOffsetMinutesPreserveBothClocks()
+    {
+        const long margin = 840 * TimeSpan.TicksPerMinute;
+        long max = DateTime.MaxValue.Ticks;
+        for (short minutes = -840; minutes <= 840; minutes++)
+        {
+            var offset = TimeSpan.FromMinutes(minutes);
+            foreach (long utc in new[] { Math.Max(0, -offset.Ticks), margin, max - margin, Math.Min(max, max - offset.Ticks) })
+            {
+                var value = new DateTimeOffset(utc + offset.Ticks, offset);
+                var record = new byte[11];
+                WireBytes.WriteInt64LittleEndian(record, utc);
+                WireBytes.WriteInt16LittleEndian(record.AsSpan(8), minutes);
+                DateTimeOffset decoded = default;
+                Assert.Equal(10, LuminPackSerializer.Deserialize(record.AsSpan(), ref decoded));
+                Assert.True(value.EqualsExact(decoded));
+                Assert.Equal(record[..10], LuminPackSerializer.Serialize(decoded));
+                Assert.True(value.EqualsExact(LuminPackSerializer.Deserialize<DateTimeOffset>(record.AsSpan(0, 10))));
+            }
+        }
+    }
+
     /// <summary>Rejects impossible clocks and offsets before assigning a timestamp or advancing past a short record.</summary>
     [Fact]
     public void InvalidTimestampsAreRejected()

@@ -526,6 +526,9 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
         {
             if (shape.Kind == EntryKind.RawScalar)
                 binaryRead = RawRead;
+            else if (shape.Kind == EntryKind.FixedTimestamp && shape.StatelessRead &&
+                api is SerializerApi.DeserializeSpan or SerializerApi.DeserializeSpanRef)
+                binaryRead = TimestampRead.Replace("%WIDTH%", shape.Width!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
             else if (shape.StatelessRead)
                 binaryRead = shape.Kind == EntryKind.FixedEnum ? StatelessRead.Replace("%ENUMCHECK%", EnumCheck) : StatelessRead.Replace("%ENUMCHECK%", string.Empty);
         }
@@ -1261,6 +1264,13 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
                         {
                             bufferWriter.ReaderState.ResetOperationState();
                         }
+        """ + "\n";
+
+    private const string TimestampRead = """
+                        if (buffer.Length < %WIDTH%)
+                            LuminPackExceptionHelper.ThrowSpanOutOfRange(%WIDTH%);
+                        value = global::LuminPack.Code.LuminPackDateTimeOffset.ReadReserved(ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(buffer));
+                        return %WIDTH%;
         """ + "\n";
 
     private const string RawRead = """
