@@ -280,6 +280,29 @@ internal static class FormatterConcurrentTraits
                     view.Construct(method.TypeParameters[0], method.TypeParameters[1])));
     }
 
+    /// <summary>Checks writable links and publication fields used by the fresh integer-key reader.</summary>
+    /// <param name="compilation">The actual runtime reference.</param>
+    /// <returns>Whether the closed dictionary view exposes the required storage.</returns>
+    internal static bool HasWritableIntegerBuckets(Compilation compilation)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
+        var view = owner?.GetTypeMembers("DictionaryView", 2).SingleOrDefault();
+        var entry = view?.GetTypeMembers("Entry", 0).SingleOrDefault();
+        if (view == null || entry is not { IsValueType: true, DeclaredAccessibility: Accessibility.Public })
+            return false;
+        return view.GetMembers("_buckets").OfType<IPropertySymbol>().Any(property =>
+                property is { IsStatic: false, GetMethod.DeclaredAccessibility: Accessibility.Public,
+                    Type: IArrayTypeSymbol { IsSZArray: true, ElementType.SpecialType: SpecialType.System_Int32 } }) &&
+            Counter("_count") && Counter("_version") && Field("HashCode", SpecialType.System_UInt32) && Field("Next", SpecialType.System_Int32);
+
+        bool Counter(string name) => view.GetMembers(name).OfType<IPropertySymbol>().Any(property =>
+            property is { IsStatic: false, ReturnsByRef: true, GetMethod.DeclaredAccessibility: Accessibility.Public,
+                Type.SpecialType: SpecialType.System_Int32 });
+
+        bool Field(string name, SpecialType type) => entry.GetMembers(name).OfType<IFieldSymbol>().Any(field =>
+            field is { IsStatic: false, IsReadOnly: false, DeclaredAccessibility: Accessibility.Public } && field.Type.SpecialType == type);
+    }
+
     /// <summary>Checks reservation operations shared by the fixed pair writers.</summary>
     /// <param name="compilation">The consuming compilation and its runtime references.</param>
     /// <returns>Whether a generated pair can validate and advance once.</returns>

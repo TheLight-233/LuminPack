@@ -7,6 +7,50 @@ namespace LuminPackUnitTest;
 /// <summary>Preserves dictionary hash, equality and GC behavior while rebuilding fresh entries.</summary>
 public class DictionaryFreshBucketRebuildTest
 {
+    /// <summary>Preserves direct and reduced integer hashes through fresh publication, removal and growth.</summary>
+    [Fact]
+    public void FreshIntegerTextEntriesKeepHashLinks()
+    {
+        foreach (int[] keys in new[] { new[] { 4, 0, 5, 1, 3, 2 }, new[] { 0, 1, 7, 8, -1, int.MinValue, int.MaxValue } })
+        {
+            var source = keys.ToDictionary(key => key, key => key == 0 ? null : "value-" + key);
+            var bytes = LuminPackSerializer.Serialize(source);
+            Dictionary<int, string?>? copy = null;
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref copy));
+            Assert.NotNull(copy);
+            Assert.Equal(source.ToArray(), copy.ToArray());
+            foreach (int key in keys)
+                Assert.Equal(source[key], copy[key]);
+            Assert.True(copy.Remove(0));
+            copy.Add(0, "again");
+            for (int key = 10; key < 100; key++)
+                copy[key] = "grow";
+            Assert.Equal("again", copy[0]);
+        }
+        var unsigned = new Dictionary<uint, string> { [1] = "one", [uint.MaxValue] = "max", [0] = "zero" };
+        Dictionary<uint, string>? result = null;
+        LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(unsigned), ref result);
+        Assert.NotNull(result);
+        Assert.Equal(unsigned.ToArray(), result.ToArray());
+        Assert.Equal("max", result[uint.MaxValue]);
+    }
+
+    /// <summary>Leaves the fresh target unpublished for duplicate keys and a truncated value after a duplicate.</summary>
+    [Fact]
+    public void FailedIntegerTextRecordsPublishNoDictionary()
+    {
+        var source = new Dictionary<int, string> { [2] = "aaaa", [1] = "bbbb", [0] = "cccc" };
+        byte[] bytes = LuminPackSerializer.Serialize(source);
+        int stride = (bytes.Length - sizeof(int)) / 3;
+        bytes.AsSpan(sizeof(int), sizeof(int)).CopyTo(bytes.AsSpan(sizeof(int) + stride));
+        Dictionary<int, string>? target = null;
+        Assert.Throws<ArgumentException>(() => LuminPackSerializer.Deserialize(bytes, ref target));
+        Assert.Null(target);
+        var truncated = Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref target));
+        Assert.IsNotType<ArgumentException>(truncated);
+        Assert.Null(target);
+    }
+
     /// <summary>Retains colliding value keys through compacting GC and the long-chain Add fallback.</summary>
     /// <param name="count">The number of distinct keys sharing one hash code.</param>
     [Theory]

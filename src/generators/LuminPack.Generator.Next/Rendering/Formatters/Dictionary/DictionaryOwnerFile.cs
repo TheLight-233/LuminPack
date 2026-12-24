@@ -89,6 +89,8 @@ internal static class DictionaryOwnerFile
         bool utf16Values = dense && (rawKey || rawValue ? textPairWrite : stringPairCursor) &&
             contractModel?.Supports("DenseUtf16Values") == true;
         bool localRead = set.Options?.Net8 == true && !pair;
+        bool directBuckets = localRead && dense && value == "string" && (key is "int" or "uint") &&
+            contractModel?.Supports("IndexFreshIntegerKeys") == true;
         bool enumeratedStringKey = key == "string" && contractModel?.Supports("EnumeratedStringKey") == true;
         bool stableCommit = key == "string" && contractModel?.Supports("StableStringKeyCommit") == true;
         bool completeRawValue = enumeratedStringKey && rawValue && !sparse && CallbackFree(value);
@@ -617,18 +619,53 @@ internal static class DictionaryOwnerFile
                     {
                         w.Line("ref var entry = ref firstEntry;");
                         w.Line("int remaining = length;");
+                        if (directBuckets)
+                        {
+                            w.Line("var buckets = dictionaryView._buckets;");
+                            w.Line("bool indexed = true;");
+                        }
                         w.Line("do");
                         w.Open();
                         // A fresh entry starts with default values; read into locals, then store.
                         w.Line(key + " key = default !;");
                         w.Line(value + " itemValue = default !;");
-                        ReadMember("operationState", key, "key");
+                        if (directBuckets)
+                            w.Line("operationState.Read(ref key);");
+                        else
+                            ReadMember("operationState", key, "key");
                         ReadMember("operationState", value, "itemValue");
                         w.Line("entry.Key = key;");
                         w.Line("entry.Value = itemValue;");
+                        if (directBuckets)
+                        {
+                            // For a new default dictionary a low integer is its own hash and bucket index.
+                            // Keep reading on collisions to preserve malformed-value and duplicate-key precedence.
+                            w.Line("uint hash = unchecked((uint)key);");
+                            w.Line("if (hash < (uint)buckets.Length)");
+                            w.Open();
+                            w.Line("indexed &= buckets[hash] == 0;");
+                            w.Line("entry.HashCode = hash;");
+                            w.Line("entry.Next = -1;");
+                            w.Line("buckets[hash] = length - remaining + 1;");
+                            w.Close();
+                            w.Line("else");
+                            w.Indented(() => w.Line("indexed = false;"));
+                        }
                         w.Line("entry = ref " + memory + ".Add(ref entry, 1);");
                         w.Close();
                         w.Line("while (--remaining != 0);");
+                        if (directBuckets)
+                        {
+                            w.Line("if (indexed)");
+                            w.Open();
+                            w.Line("dictionaryView._count = length;");
+                            w.Line("dictionaryView._version = length;");
+                            w.Line("value = result;");
+                            w.Line("goto operationComplete_RootRead;");
+                            w.Close();
+                            // Rebuild every link from the populated entries if a bucket was shared or out of range.
+                            w.Line("global::System.Array.Clear(buckets, 0, buckets.Length);");
+                        }
                     }
                     w.Blank();
                     w.Line("if (!global::LuminPack.Code.LuminPackMarshal.TryRebuildFreshDictionaryBuckets(dictionaryView, length))");
@@ -868,7 +905,7 @@ internal static class DictionaryOwnerFile
                 w.Close();
         }
 
-        /// <summary>Emits the cold refill replay through the original dictionary's public insertion path.</summary>
+        // Emit the cold refill replay through the original dictionary's public insertion path.
         void EmitRejectedRefill()
         {
             const string marshal = "global::LuminPack.Code.LuminPackMarshal";

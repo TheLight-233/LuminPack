@@ -850,6 +850,10 @@ internal static class FormatterCapabilities
             }
         }
         if (definition == "System.Collections.Generic.Dictionary" && modern && !unity &&
+            named.TypeArguments[0].SpecialType is SpecialType.System_Int32 or SpecialType.System_UInt32 &&
+            named.TypeArguments[1].SpecialType == SpecialType.System_String && FormatterConcurrentTraits.HasWritableIntegerBuckets(compilation))
+            result.Add("IndexFreshIntegerKeys");
+        if (definition == "System.Collections.Generic.Dictionary" && modern && !unity &&
             (named.TypeArguments[0].SpecialType == SpecialType.System_String &&
              (named.TypeArguments[1].IsUnmanagedType || named.TypeArguments[1].SpecialType == SpecialType.System_String) ||
              named.TypeArguments[0].IsUnmanagedType && named.TypeArguments[1].SpecialType == SpecialType.System_String) &&
