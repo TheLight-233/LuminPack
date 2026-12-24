@@ -11,6 +11,55 @@ namespace LuminPack.Code;
 
 public static partial class LuminPackMarshal
 {
+#if NET8_0_OR_GREATER
+    /// <summary>Retains a dense integer set if its entire checked input is identical in enumeration order.</summary>
+    /// <typeparam name="T">An Int32 or UInt32 element.</typeparam>
+    /// <param name="reader">The operation state following the count.</param>
+    /// <param name="set">The existing destination, if any.</param>
+    /// <param name="count">The validated item count.</param>
+    /// <returns>True after consuming an exact match, otherwise false without consuming or changing anything.</returns>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public static bool TryRetainIntegerSet<T>(scoped ref LuminPackReader reader, HashSet<T>? set, int count)
+        where T : unmanaged
+    {
+        if (set is null || count < 16 || (typeof(T) != typeof(int) && typeof(T) != typeof(uint)) ||
+            !TryGetHashSetTraversal(set, out var view) || view._count != count || view._freeCount != 0 ||
+            view._comparer is not null || view._buckets is not { Length: > 0 })
+            return false;
+
+        int bytes = checked(count * sizeof(uint));
+        reader.EnsureReadable(bytes);
+        ref byte input = ref reader.CurrentReference;
+        ref var entry = ref GetNotNullArrayReference(view._entries);
+        int remaining = count;
+        if ((Sse.IsSupported || Internal.Simd128.CanShuffle) && Unsafe.SizeOf<IntPtr>() == 8 &&
+            Unsafe.SizeOf<HashSetView<T>.Entry>() == 3 * sizeof(uint) && DenseHashSetInt32Layout<T>.Available &&
+            Unsafe.ByteOffset(ref Unsafe.As<HashSetView<T>.Entry, byte>(ref entry), ref Unsafe.As<T, byte>(ref entry.Value)) == 2 * sizeof(uint))
+        {
+            while (remaining >= 4)
+            {
+                var stored = ReadFourDenseHashSetInt32(ref Unsafe.As<HashSetView<T>.Entry, byte>(ref entry));
+                if (stored != Vector128.LoadUnsafe(ref Unsafe.As<byte, uint>(ref input)))
+                    return false;
+                entry = ref Unsafe.Add(ref entry, 4);
+                input = ref Unsafe.Add(ref input, 4 * sizeof(uint));
+                remaining -= 4;
+            }
+        }
+        while (remaining-- > 0)
+        {
+            if (Unsafe.As<T, uint>(ref entry.Value) != LuminPackReader.Read<uint>(ref input))
+                return false;
+            entry = ref Unsafe.Add(ref entry, 1);
+            input = ref Unsafe.Add(ref input, sizeof(uint));
+        }
+        reader.Advance(bytes);
+        // Match the version change of a complete Clear and refill even without any element stores.
+        view._version = unchecked(view._version + count);
+        return true;
+    }
+#endif
+
     /// <summary>Uses the checked dense entry layout to transfer groups of 32-bit values.</summary>
     /// <typeparam name="T">The raw hash-set element storage.</typeparam>
     /// <param name="destination">The first byte of the reserved payload.</param>

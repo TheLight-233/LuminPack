@@ -490,6 +490,11 @@ internal static class FormatterCapabilities
             FormatterRuntimeTraits.HasCollectionTransfer(compilation, setStorage.Construct(named.TypeArguments[0]),
                 "LuminPack.Code.LuminPackMarshal", "ReadRawHashSet", "LuminPackReader", SpecialType.System_Void, takesCount: true))
             result.Add("ReadRawHashSet");
+        if (result.Contains("ReadRawHashSet") && named.TypeArguments[0].SpecialType is SpecialType.System_Int32 or SpecialType.System_UInt32 &&
+            compilation.GetTypeByMetadataName("System.Collections.Generic.HashSet`1") is { } integerSet &&
+            FormatterRuntimeTraits.HasCollectionTransfer(compilation, integerSet.Construct(named.TypeArguments[0]),
+                "LuminPack.Code.LuminPackMarshal", "TryRetainIntegerSet", "LuminPackReader", SpecialType.System_Boolean, takesCount: true))
+            result.Add("RetainIntegerSet");
         if (definition is "System.Collections.Generic.HashSet" or "System.Collections.Generic.ISet" or "System.Collections.Generic.IReadOnlySet" &&
             named.TypeArguments[0] is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable &&
             nullable.TypeArguments[0].IsUnmanagedType && compilation.GetTypeByMetadataName("System.Collections.Generic.HashSet`1") is { } nullableSet)

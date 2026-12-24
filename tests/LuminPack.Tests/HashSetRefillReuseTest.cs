@@ -1,5 +1,7 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
 using LuminPack;
+using LuminPack.Code;
+using LuminPack.Core;
 using Xunit;
 
 namespace LuminPackUnitTest;
@@ -8,6 +10,49 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class HashSetRefillReuseTest
 {
+    /// <summary>Checks vector and scalar tails, failed comparisons and duplicate input in the retained set path.</summary>
+    [Theory]
+    [InlineData(16)]
+    [InlineData(17)]
+    [InlineData(19)]
+    [InlineData(73)]
+    public void DenseIntegerReuseRequiresEverySlotInOrder(int count)
+    {
+        var target = new HashSet<int>(Enumerable.Range(0, count).Select(i => unchecked(int.MinValue + 17 * i)));
+        if (!LuminPackMarshal.TryGetHashSetTraversal(target, out _))
+            return;
+        var original = target.ToArray();
+        var wire = LuminPackSerializer.Serialize(original);
+        var previous = target.GetEnumerator();
+        for (int index = 0; index < count; index++)
+        {
+            int address = (index + 1) * sizeof(int);
+            wire[address] ^= 1;
+            Probe(false);
+            wire[address] ^= 1;
+        }
+        Assert.True(previous.MoveNext());
+        Assert.Equal(original, target.ToArray());
+        Probe(true);
+        Assert.Throws<InvalidOperationException>(() => previous.MoveNext());
+        Assert.Equal(original, target.ToArray());
+
+        original[^1] = original[0];
+        wire = LuminPackSerializer.Serialize(original);
+        var alias = target;
+        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref target));
+        Assert.Same(alias, target);
+        Assert.Equal(original[..^1], target!.ToArray());
+
+        void Probe(bool match)
+        {
+            ReadOnlySpan<byte> input = wire.AsSpan(sizeof(int));
+            var reader = new LuminPackReader(ref input);
+            Assert.Equal(match, LuminPackMarshal.TryRetainIntegerSet(ref reader, target, count));
+            Assert.Equal(match ? input.Length : 0, reader.Position);
+        }
+    }
+
     /// <summary>Direct bucket publication invalidates earlier enumerators even when storage and count stay the same.</summary>
     [Fact]
     public void SameSizeRefillsInvalidatePriorEnumerators()

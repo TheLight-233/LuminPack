@@ -401,6 +401,11 @@ internal static class InterfaceOwnerFile
         bool nativeBlock = c.NativeNullableElement && c.Supports("ReadNullableHashSetRaw");
         if (nativeBlock)
             c.ValidateNativeNullableElements();
+        if (c.HashSetRefill && !c.Counted && c.Supports("RetainIntegerSet"))
+        {
+            w.Line("if (value is not null && global::LuminPack.Code.LuminPackMarshal.TryRetainIntegerSet(ref operationState, value as " + set + ", length))");
+            w.Indented(() => w.Line("goto operationComplete_RootRead;"));
+        }
         if (c.HashSetRefill && c.Text && c.Supports("StringSetRefill"))
         {
             w.Line("if (global::LuminPack.Code.LuminPackMarshal.TryRefillStringSet<TLuminProfile>(ref operationState, value as " + set + ", length))");
