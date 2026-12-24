@@ -156,6 +156,15 @@ internal static class QueueOwnerFile
                 c.ReadBlock("slots", nativeValidated: true);
             else
             {
+                bool textBlock = c.Text && c.Supports("ReadQueueStrings");
+                if (textBlock)
+                {
+                    w.Line("if (typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackDefaultOptions) ||");
+                    w.Line("    typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf16LengthOptions))");
+                    w.Indented(() => w.Line("operationState.ReadStrings<TLuminProfile>(slots);"));
+                    w.Line("else");
+                    w.Open();
+                }
                 w.Line("ref var firstSlot = ref " + c.Marshal + ".GetReference(slots);");
                 w.Line("int index = 0;");
                 w.Line("do");
@@ -164,6 +173,8 @@ internal static class QueueOwnerFile
                 c.ReadElement("slot");
                 w.Close();
                 w.Line("while (++index < length);");
+                if (textBlock)
+                    w.Close();
             }
             w.Line("global::LuminPack.Code.LuminPackCollectionAccess.CompleteQueueRefill(value, length);");
             w.Line("goto operationComplete_RootRead;");

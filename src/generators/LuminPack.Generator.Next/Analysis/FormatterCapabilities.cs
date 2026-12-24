@@ -103,6 +103,10 @@ internal static class FormatterCapabilities
             FormatterOrderedCollectionTraits.Capture(compilation, named, definition == "System.Collections.Generic.Stack", result);
         if (definition == "System.Collections.Generic.Queue" && FormatterRuntimeTraits.HasJsonArrayCapacityHint(compilation))
             result.Add("QueueJsonCapacity");
+        if (definition == "System.Collections.Generic.Queue" && modern && !unity &&
+            named.TypeArguments[0].SpecialType == SpecialType.System_String &&
+            FormatterRuntimeTraits.HasStringSpanReader(compilation, named.TypeArguments[0]))
+            result.Add("ReadQueueStrings");
         if (definition is "System.Collections.Generic.HashSet" or "System.Collections.Generic.ISet" or "System.Collections.Generic.IReadOnlySet" &&
             modern && !unity && named.TypeArguments[0].SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_String &&
             FormatterRuntimeTraits.HasJsonArrayCapacityHint(compilation))

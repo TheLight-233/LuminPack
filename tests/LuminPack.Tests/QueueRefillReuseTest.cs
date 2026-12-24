@@ -97,6 +97,24 @@ public sealed class QueueRefillReuseTest
             Assert.Same(index == rotatedIndex ? dormant : null, items[index]);
     }
 
+    /// <summary>Preserves matching medium records and publishes the queue only after the complete run.</summary>
+    [Fact]
+    public void MixedStringSlotsPublishOnlyCompleteQueues()
+    {
+        string[] values = [new string('a', 17), new string('界', 24), new string('é', 23), new string('y', 25)];
+        byte[] wire = LuminPackSerializer.Serialize(new Queue<string>(values));
+        var target = new Queue<string>(values.Select(value => new string(value.ToCharArray())));
+        string[] previous = target.ToArray();
+        LuminPackSerializer.Deserialize(wire, ref target);
+        Assert.Equal(values, target.ToArray());
+        Assert.All(target.Zip(previous), pair => Assert.Same(pair.First, pair.Second));
+
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(wire.AsSpan(0, wire.Length - 1), ref target));
+        Assert.Empty(target);
+        target.Enqueue("new");
+        Assert.Equal("new", target.Dequeue());
+    }
+
     /// <summary>Reuses existing object elements and clears a reused queue when the record is truncated.</summary>
     [Fact]
     public void ObjectElementsAreReusedAndTruncationLeavesAnEmptyQueue()
