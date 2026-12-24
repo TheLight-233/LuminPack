@@ -498,8 +498,23 @@ internal static class UnionEmitter
         {
             w.Line("if (tag == uint.MaxValue)");
             w.Open();
-            w.Line(target + " = ReadRegisteredCase(ref " + reader + ");");
-            w.Line(exit);
+            // Keep the loop reader out of the registered call's byref arguments. The JIT can then
+            // retain the fixed cases' window in registers. A throw publishes neither the temporary
+            // reader nor the returned value. On success the delegate can replace the whole state.
+            if (listSlot && fixedReads.All(static read => read.SharedBlock.HasValue))
+            {
+                w.Line(w.A("LuminPackReader") + " registeredState = default;");
+                w.Line(reader + ".CopyTo(ref registeredState);");
+                w.Line(target + " = ReadRegisteredCase(ref registeredState);");
+                w.Line("registeredState.CopyTo(ref " + reader + ");");
+                w.Line("registeredState.CopyTo(ref state);");
+                w.Line("continue;");
+            }
+            else
+            {
+                w.Line(target + " = ReadRegisteredCase(ref " + reader + ");");
+                w.Line(exit);
+            }
             w.Close();
             w.Blank();
             // Keep registration lookup, delegate validation and its by-reference temporary out of every case loop.
@@ -583,13 +598,9 @@ internal static class UnionEmitter
             w.Line("continue;");
         }
         w.Line("elementComplete:");
-        // A checked fixed block can only advance the cursor. Registered readers can replace the whole state.
+        // The registered path has already published its whole state and continued the loop.
         if (allFixed)
-        {
-            if (model.Registration)
-                w.Line("if (tag == uint.MaxValue) reader.CopyTo(ref state);");
-            w.Line((model.Registration ? "else " : string.Empty) + "state.Cursor = ref reader.Cursor;");
-        }
+            w.Line("state.Cursor = ref reader.Cursor;");
         else
             w.Line("reader.CopyTo(ref state);");
         w.Close();

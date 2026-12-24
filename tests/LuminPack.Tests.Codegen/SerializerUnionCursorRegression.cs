@@ -204,6 +204,7 @@ internal static class SerializerUnionCursorRegression
             [LuminPackable] public sealed partial class Shift : IDrawing { public long X, Y; }
             [LuminPackable] public sealed partial class Description : IDrawing { public string Name; }
             public sealed class Attachment : IDrawing { public int Tag; }
+            public sealed class CustomShape : IShape { public int Id; }
             [LuminPackable, LuminPackUnion(1, typeof(Offset)), LuminPackUnion(2, typeof(Rotation))]
             public partial interface ITransform { }
             public struct Direction { public float X, Y, Z; }
@@ -523,6 +524,45 @@ internal static class SerializerUnionCursorRegression
                     LuminPackSerializer.Deserialize(bytes, ref items);
                     if (!ReferenceEquals(items[0], first) || items[1] is not Vector { Y: 8 })
                         throw new Exception("The fixed Union list lost its exact case or failed to replace a mismatched slot.");
+
+                    using var state = new LuminPackReaderOptionalState();
+                    LuminPackSerializer.Register<IShape, CustomShape>(74,
+                        static (ref LuminPackWriter writer, ref IShape value) =>
+                        {
+                            writer.EnsureAdditionalCapacity(5);
+                            writer.WriteUnionHeader(74);
+                            writer.Write(((CustomShape)value).Id);
+                        },
+                        (ref LuminPackReader reader, ref IShape value) =>
+                        {
+                            reader.InputDepth = 7;
+                            reader.Options = state;
+                            value = new CustomShape { Id = reader.Read<int>() };
+                        },
+                        static (ref LuminPackJsonWriter writer, ref IShape value) => { },
+                        static (ref LuminPackJsonReader reader, ref IShape value) => { });
+                    var shapes = new List<IShape> { new Point { Y = 6 }, new CustomShape { Id = 9 }, new Vector { X = 42 } };
+                    byte[] wire = LuminPackSerializer.Serialize(shapes);
+                    int boundary = sizeof(int) + LuminPackSerializer.Serialize(shapes[0]).Length;
+                    int registeredEnd = boundary + LuminPackSerializer.Serialize(shapes[1]).Length;
+                    foreach (int end in Enumerable.Range(boundary, registeredEnd - boundary).Append(wire.Length))
+                    {
+                        var target = new List<IShape> { first, second, second };
+                        ReadOnlySpan<byte> input = wire.AsSpan(0, end);
+                        var reader = new LuminPackReader(ref input);
+                        bool incomplete = false;
+                        try { LuminPackSerializer.Deserialize(ref reader, ref target); }
+                        catch (Exception error) when (error is System.IO.InvalidDataException || error.GetType().Name == "LuminPackException")
+                        {
+                            incomplete = true;
+                        }
+                        if (incomplete != (end < registeredEnd) || !ReferenceEquals(target[0], first) || first.Y != 6 ||
+                            (incomplete ? reader.Position != boundary || reader.Options != null || reader.InputDepth != 0 ||
+                                !ReferenceEquals(target[1], second)
+                            : reader.Position != wire.Length || !ReferenceEquals(reader.Options, state) || reader.InputDepth != 7 ||
+                                target[1] is not CustomShape { Id: 9 } || target[2] is not Vector { X: 42 }))
+                            throw new Exception("Registered dispatch in a fixed Union list published the wrong state at " + end);
+                    }
                 }
 
                 private static void CheckDictionaryWindow()
