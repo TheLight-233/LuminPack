@@ -199,6 +199,29 @@ public static partial class LuminPackMarshal
             int room = writer.RecordRoom();
             int written = 0;
             ref byte start = ref writer.CurrentReference;
+#if NET8_0_OR_GREATER
+            // Both records fit in forty bytes when compact. A failed pair leaves the window untouched.
+            if (System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated)
+            {
+                while (index < count - 1 && room - written >= 40)
+                {
+                    string? left = Unsafe.Add(ref first, (nint)(uint)index).Value;
+                    string? right = Unsafe.Add(ref first, (nint)(uint)(index + 1)).Value;
+                    ref byte cursor = ref Unsafe.Add(ref start, (nint)(uint)written);
+                    int pair;
+                    if (left is { Length: >= 8 and <= 16 } && right is { Length: >= 8 and <= 16 })
+                        pair = LuminPackWriter.TryWriteShortLatin1Pair(ref cursor, left, right);
+                    else if (left is { Length: >= 4 and <= 7 } && right is { Length: >= 4 and <= 7 })
+                        pair = LuminPackWriter.TryWriteSmallLatin1Pair(ref cursor, left, right);
+                    else
+                        break;
+                    if (pair == 0)
+                        break;
+                    written += pair;
+                    index += 2;
+                }
+            }
+#endif
             while (index < count)
             {
                 // A typed reference load keeps the string tracked by the GC across encoding calls.

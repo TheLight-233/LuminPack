@@ -1772,7 +1772,7 @@ namespace LuminPack.Core
         /// <param name="second">The second short string.</param>
         /// <returns>The pair width or zero if either string needs UTF-16.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int TryWriteSmallLatin1Pair(ref byte current, string first, string second)
+        internal static int TryWriteSmallLatin1Pair(ref byte current, string first, string second)
         {
             nuint firstTail = (uint)(first.Length - 4);
             nuint secondTail = (uint)(second.Length - 4);
