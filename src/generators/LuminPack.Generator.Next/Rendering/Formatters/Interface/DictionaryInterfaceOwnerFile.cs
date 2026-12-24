@@ -240,7 +240,29 @@ internal static class DictionaryInterfaceOwnerFile
             else if (denseTextCursor)
             {
                 w.Line("var itemValue = entry.Value;");
-                if (c.Key == "string")
+                if (denseMixed && c.Supports("DenseUtf16Values"))
+                {
+                    bool textKey = c.Key == "string";
+                    string bound = textKey ? "key.Length" : "(itemValue is null ? 0 : itemValue.Length)";
+                    w.Line("if (" + (textKey ? "key is not null && " : "") + "room >= 4L + 2L * " + bound + " + " + rawWidth + ")");
+                    w.Open();
+                    if (textKey)
+                    {
+                        w.Line("int width = " + writer + ".WriteReservedUtf16Record(ref cursor, key);");
+                        w.Line(writer + ".Write(ref " + c.Memory + ".Add(ref cursor, (nint)(uint)width), in itemValue);");
+                    }
+                    else
+                    {
+                        w.Line(writer + ".Write(ref cursor, in key);");
+                        w.Line("int width = " + writer + ".WriteReservedUtf16Record(ref " + c.Memory + ".Add(ref cursor, " + rawWidth + "), itemValue);");
+                    }
+                    w.Line("width += " + rawWidth + ";");
+                    w.Line("cursor = ref " + c.Memory + ".Add(ref cursor, (nint)(uint)width);");
+                    w.Line("room -= width;");
+                    w.Line("continue;");
+                    w.Close();
+                }
+                else if (c.Key == "string")
                     ParallelDictionaryWrite.WriteStringKeyPairIfFits(w, c.Memory, textPair ? null : rawWidth);
                 else
                     ParallelDictionaryWrite.WriteRawKeyPairIfFits(c);

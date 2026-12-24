@@ -820,7 +820,11 @@ internal static class FormatterCapabilities
             result.Add("DenseDictionaryView");
             if ((named.TypeArguments[0].SpecialType == SpecialType.System_String ? named.TypeArguments[1] : named.TypeArguments[0]).IsUnmanagedType &&
                 FormatterConcurrentTraits.HasBinaryTextPairCursor(compilation))
+            {
                 result.Add("DenseMixedPairCursor");
+                if (FormatterConcurrentTraits.HasTextFieldWriter(compilation))
+                    result.Add("DenseUtf16Values");
+            }
         }
         if (definition == "System.Collections.Generic.Dictionary" && modern && !unity &&
             (named.TypeArguments[0].SpecialType == SpecialType.System_String &&
