@@ -11,6 +11,20 @@ namespace LuminPackUnitTest;
 /// <summary>Protects exact raw sequence segments, source selection, capacity and owner observations.</summary>
 public class SequenceRawWriteTest
 {
+#if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
+    /// <summary>Rejects both a short segment chain and a payload larger than its declared length.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void AllocatingRecordsRejectInconsistentSegments(int secondIndex)
+    {
+        var first = new Segment<int>(new int[] { 1, 2 });
+        var last = first.Append(new int[] { 3, 4 }, secondIndex);
+        var sequence = new ReadOnlySequence<int>(first, 0, last, 2);
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Serialize(sequence));
+    }
+#endif
+
     /// <summary>Preserves segment order, empty segments and slices in all binary profiles.</summary>
     [Fact]
     public void SegmentedAndSlicedRecordsKeepExactBytesAcrossProfiles()
@@ -188,10 +202,11 @@ public class SequenceRawWriteTest
         public Segment(ReadOnlyMemory<T> memory){Memory=memory;}
         /// <summary>Links the next segment at the original running index.</summary>
         /// <param name="memory">The next immutable memory view.</param>
+        /// <param name="index">An optional running index for inconsistent metadata tests.</param>
         /// <returns>The linked segment.</returns>
-        public Segment<T> Append(ReadOnlyMemory<T> memory)
+        public Segment<T> Append(ReadOnlyMemory<T> memory, long? index = null)
         {
-            var next=new Segment<T>(memory){RunningIndex=RunningIndex+Memory.Length};Next=next;return next;
+            var next=new Segment<T>(memory){RunningIndex=index ?? RunningIndex+Memory.Length};Next=next;return next;
         }
     }
     /// <summary>Records span access and optional source replacement through a supported memory owner.</summary>

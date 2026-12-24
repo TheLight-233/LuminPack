@@ -124,6 +124,9 @@ internal enum EntryKind
     /// <summary>A framework list with a count followed by a native contiguous payload.</summary>
     RawList,
 
+    /// <summary>A framework wrapper over a proven contiguous list or array of raw scalars.</summary>
+    RawWrapper,
+
     /// <summary>A memory slice of raw scalars whose default value is empty.</summary>
     RawMemory,
 

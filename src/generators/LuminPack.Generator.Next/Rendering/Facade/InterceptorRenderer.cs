@@ -632,6 +632,10 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
             return AllocatingTextWrite(shape.Kind);
         if (shape.Kind == EntryKind.RawScalar)
             return RawWrite;
+        if (shape.Kind == EntryKind.RawWrapper)
+            return RawWrapperWrite.Replace("%ELEMENT%", shape.Element!) + Indent(PooledWrite) + "                }\n";
+        if (shape.Kind == EntryKind.RawSequence && shape.RetainedDirect)
+            return RawSequenceWrite.Replace("%ELEMENT%", shape.Element!);
         if (shape.Kind is EntryKind.RawList or EntryKind.RawMemory or EntryKind.RawSegment or EntryKind.RawImmutableArray)
             return RawSpanWrite(shape);
         if (FixedRoot(shape) is { } fixedRoot)
@@ -1322,6 +1326,51 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
     private const string RawWrite = """
                         var buffer = global::LuminPack.Code.LuminPackMarshal.AllocateUninitializedArray<byte>(global::System.Runtime.CompilerServices.Unsafe.SizeOf<%TYPE%>());
                         LuminPackWriter.Write(ref global::System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(buffer), in value);
+                        return buffer;
+        """ + "\n";
+
+    private const string RawWrapperWrite = """
+                        var source = value;
+                        global::System.ReadOnlySpan<%ELEMENT%> items = default;
+                        if (source is not null)
+                        {
+                            var storage = global::LuminPack.Code.LuminPackCollectionAccess.GetSequenceStorage<%ELEMENT%>(source);
+                            if (storage is global::System.Collections.Generic.List<%ELEMENT%> list)
+                                items = global::LuminPack.Code.LuminPackMarshal.GetListSpan(list);
+                            else if (storage is %ELEMENT%[] array)
+                                items = array;
+                            else
+                                return WriteWrapperSlow(in source);
+                        }
+                        int length = LuminPackWriter.SpanRecordBound<%ELEMENT%>(source is null, items.Length);
+                        var buffer = global::LuminPack.Code.LuminPackMarshal.AllocateUninitializedArray<byte>(length);
+                        LuminPackWriter.WriteReservedSpan<%ELEMENT%>(ref global::System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(buffer), source is null, items);
+                        return buffer;
+
+                        [MethodImpl(MethodImplOptions.NoInlining)]
+                        static byte[] WriteWrapperSlow(in %TYPE% value)
+                        {
+        """ + "\n";
+
+    private const string RawSequenceWrite = """
+                        var sequence = value;
+                        int count = checked((int)sequence.Length);
+                        if (count < 0)
+                            global::LuminPack.Code.LuminPackExceptionHelper.ThrowSpanOutOfRange(count);
+                        int length = LuminPackWriter.SpanRecordBound<%ELEMENT%>(false, count);
+                        var buffer = global::LuminPack.Code.LuminPackMarshal.AllocateUninitializedArray<byte>(length);
+                        LuminPackWriter.Write(ref global::System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(buffer), in count);
+                        var destination = buffer.AsSpan(sizeof(int));
+                        foreach (var memory in sequence)
+                        {
+                            var bytes = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(memory.Span);
+                            if (bytes.Length > destination.Length)
+                                global::LuminPack.Code.LuminPackExceptionHelper.ThrowSpanOutOfRange(checked(length - destination.Length + bytes.Length));
+                            bytes.CopyTo(destination);
+                            destination = destination.Slice(bytes.Length);
+                        }
+                        if (!destination.IsEmpty)
+                            global::LuminPack.Code.LuminPackExceptionHelper.ThrowSpanOutOfRange(length);
                         return buffer;
         """ + "\n";
 

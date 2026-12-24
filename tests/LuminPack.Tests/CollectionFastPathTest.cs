@@ -59,6 +59,25 @@ public class CollectionFastPathTest
         Assert.Equal(LuminPackSerializer.Serialize(new[] { 33, 22, 11 }), LuminPackSerializer.Serialize(custom));
     }
 
+    /// <summary>Checks null framing, direct array and list storage and nested collections.</summary>
+    [Fact]
+    public void ScalarWrapperWritesRespectTheBacking()
+    {
+        Collection<int>? absent = null;
+        Assert.Equal(LuminPackSerializer.Serialize((int[]?)null), LuminPackSerializer.Serialize(absent));
+        foreach (int length in new[] { 0, 1, 8, 33, 257 })
+        {
+            var items = Ints(length);
+            var expected = LuminPackSerializer.Serialize(items);
+            var observed = new ObservableCollection<int>(items);
+            Assert.Equal(expected, LuminPackSerializer.Serialize(new Collection<int>(items)));
+            Assert.Equal(expected, LuminPackSerializer.Serialize(new Collection<int>(items.ToList())));
+            Assert.Equal(expected, LuminPackSerializer.Serialize(observed));
+            Assert.Equal(expected, LuminPackSerializer.Serialize(new ReadOnlyObservableCollection<int>(observed)));
+            Assert.Equal(expected, LuminPackSerializer.Serialize(new ReadOnlyCollection<int>(new Collection<int>(items))));
+        }
+    }
+
     /// <summary>Checks every sequence interface writes the bytes of the equivalent list, whatever its runtime implementation.</summary>
     [Fact]
     public void SequenceInterfacesMatchTheListWire()

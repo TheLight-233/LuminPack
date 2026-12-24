@@ -214,6 +214,10 @@ internal static partial class TypeModelFactory
                 type is INamedTypeSymbol { TypeArguments.Length: 1 } bag && IsKnownScalar(bag.TypeArguments[0]) &&
                 formatter.Arguments[0] is { RawCollection: true, Layout: null })
                 return new EntryShape(EntryKind.RawBag);
+            if (HasRetainedDirectWrite && member is SpecialMember { Formatter: { Arguments.Length: 1 } wrapper } &&
+                wrapper.Supports("WrapperArrayWrite") && wrapper.Arguments[0] is { RawCollection: true, Layout: null } &&
+                type is INamedTypeSymbol { TypeArguments.Length: 1 } container && IsKnownScalar(container.TypeArguments[0]))
+                return new EntryShape(EntryKind.RawWrapper, FormatterName(container.TypeArguments[0]));
             if (HasRetainedDirectWrite && type is INamedTypeSymbol { TypeArguments.Length: 1 } contiguous)
             {
                 var kind = contiguous.Name switch
@@ -274,7 +278,9 @@ internal static partial class TypeModelFactory
                 return new EntryShape(fixedRecord ? EntryKind.FixedRecord : EntryKind.DirectRecord);
             }
             if (type is INamedTypeSymbol { TypeArguments.Length: 1 } sequence &&
-                sequence.OriginalDefinition.ToDisplayString() == "System.Buffers.ReadOnlySequence<T>" && IsKnownScalar(sequence.TypeArguments[0]))
+                IsFrameworkCollection(sequence, "System.Buffers.ReadOnlySequence`1") && IsKnownScalar(sequence.TypeArguments[0]) &&
+                member is SpecialMember { Formatter: { Arguments.Length: 1 } segmented } &&
+                segmented.Arguments[0] is { RawCollection: true, Layout: null })
                 return new EntryShape(EntryKind.RawSequence, FormatterName(sequence.TypeArguments[0]));
             if (type is INamedTypeSymbol { TypeArguments.Length: 1, TypeKind: TypeKind.Interface } collection)
             {
@@ -363,6 +369,8 @@ internal static partial class TypeModelFactory
             if (!SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, _compilation.GetTypeByMetadataName(metadataName)))
                 return false;
             return SymbolEqualityComparer.Default.Equals(assembly, _compilation.GetSpecialType(SpecialType.System_Object).ContainingAssembly) ||
+                assembly.Identity.Name == "System.Memory" && assembly.Identity.PublicKeyToken.SequenceEqual(
+                    new byte[] { 0xcc, 0x7b, 0x13, 0xff, 0xcd, 0x2d, 0xdd, 0x51 }) ||
                 assembly.Identity.Name is "System.Collections" or "System.Collections.Immutable" && assembly.Identity.PublicKeyToken.SequenceEqual(
                     new byte[] { 0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a });
         }
