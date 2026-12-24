@@ -1157,6 +1157,22 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int WriteSmallUtf16Record(ref byte record, string value, int length)
         {
+            // Four compact characters and their header occupy one little-endian word.
+            if (length == 4 && System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+            {
+                ulong words = LuminPackReader.Read<ulong>(ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(value.AsSpan())));
+                if ((words & 0xFF00FF00FF00FF00UL) == 0)
+                {
+                    words |= words >> 8;
+                    words &= 0x0000FFFF0000FFFFUL;
+                    ulong compact = ((words | (words >> 16)) << 32) | (uint)StringSerializer.Latin1Header(4);
+                    Write(ref record, compact);
+                    return 8;
+                }
+                Write(ref record, 8);
+                Write(ref Unsafe.Add(ref record, sizeof(int)), words);
+                return 12;
+            }
             if (length != 0 && StringSerializer.WriteSmallUtf16Payload(ref Unsafe.Add(ref record, sizeof(int)), value, length, allowRaw: true))
             {
                 Write(ref record, StringSerializer.Latin1Header(length));
