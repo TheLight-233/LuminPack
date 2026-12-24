@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
 using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
 using LuminPack;
 using LuminPack.Code;
 using Xunit;
@@ -15,7 +16,7 @@ public sealed class ConcurrentDictionaryBuilderReadTest
     public void SupportedRuntimesUseTheUnpublishedBuilder()
     {
         if (System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeCompiled &&
-            System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.X64 &&
+            RuntimeInformation.ProcessArchitecture is (Architecture.X64 or Architecture.Arm64) &&
             Environment.Version is { Major: 10 or 11, Minor: 0 } && Type.GetType("Mono.RuntimeStructs") is null)
         {
             Assert.True(LuminPackCollectionAccess.ConcurrentDictionaryDirect<int, int>());

@@ -171,7 +171,7 @@ public static partial class LuminPackCollectionAccess
         /// <summary>Checks field types, node allocation and insertion without running user key or value methods.</summary>
         static ConcurrentConstruction()
         {
-            if (!RuntimeFeature.IsDynamicCodeCompiled || RuntimeInformation.ProcessArchitecture != Architecture.X64 ||
+            if (!RuntimeFeature.IsDynamicCodeCompiled || RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64) ||
                 Environment.Version.Major is not (10 or 11) ||
                 ConcurrentBucketStorage<TKey, TValue>.Node is not { } nodeType ||
                 !ConcurrentDictionaryStorage<TKey, TValue>.Available)
