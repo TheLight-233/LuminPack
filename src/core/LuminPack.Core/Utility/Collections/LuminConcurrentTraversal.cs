@@ -54,6 +54,7 @@ public static partial class LuminPackCollectionAccess
     /// <param name="writer">The binary writer.</param>
     /// <param name="stack">The nonnull source stack.</param>
     [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void WriteConcurrentStackTopFirst<T>(ref LuminPackWriter writer, ConcurrentStack<T> stack) where T : unmanaged =>
         WriteConcurrentStackCore(ref writer, stack, topFirst: true);
 
@@ -62,24 +63,23 @@ public static partial class LuminPackCollectionAccess
     /// <param name="writer">The binary writer.</param>
     /// <param name="stack">The nonnull source stack.</param>
     /// <param name="topFirst">Whether to retain capture order.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void WriteConcurrentStackCore<T>(ref LuminPackWriter writer, ConcurrentStack<T> stack, bool topFirst) where T : unmanaged
     {
         if (ConcurrentStackStorage<T>.Available && (Unsafe.SizeOf<IntPtr>() == 8 || Unsafe.SizeOf<T>() <= 4))
         {
-            int room = writer.RecordRoom() - sizeof(int);
-            if (room >= 0)
+            int room = writer.RecordRoom();
+            if (room >= sizeof(int))
             {
-                int capacity = room / Unsafe.SizeOf<T>();
+                int capacity = (room - sizeof(int)) / Unsafe.SizeOf<T>();
                 int next = ConcurrentStackStorage<T>.Next, value = ConcurrentStackStorage<T>.Value;
                 ref T items = ref Unsafe.As<byte, T>(ref Unsafe.Add(ref writer.CurrentReference, sizeof(int)));
                 object? node = Volatile.Read(ref LuminFieldLayout.Field<object?>(stack, ConcurrentStackStorage<T>.Head));
-                int count = 0;
-                while (node is not null && count < capacity)
-                {
-                    LuminPackWriter.Write(ref Unsafe.As<T, byte>(ref Unsafe.Add(ref items, count++)), LuminFieldLayout.Field<T>(node, value));
-                    node = LuminFieldLayout.Field<object?>(node, next);
-                }
-                if (node is null)
+                // Use fixed displacements for the dependent node loads only after verifying both offsets.
+                int count = Unsafe.SizeOf<IntPtr>() == 8 && next == 0 && value == sizeof(long)
+                    ? CopyConcurrentStackChain(node, ref items, capacity, 0, sizeof(long))
+                    : CopyConcurrentStackChain(node, ref items, capacity, next, value);
+                if (count >= 0)
                 {
                     if (!topFirst)
                     {
@@ -110,6 +110,28 @@ public static partial class LuminPackCollectionAccess
             }
         }
         WriteConcurrentStackSnapshot(ref writer, stack, topFirst);
+    }
+
+    /// <summary>Copies the immutable chain without committing a partially written record.</summary>
+    /// <typeparam name="T">The raw element storage.</typeparam>
+    /// <param name="node">The head acquired from the stack.</param>
+    /// <param name="items">The first payload slot after the count.</param>
+    /// <param name="capacity">The number of complete slots in the current record window.</param>
+    /// <param name="next">The verified offset of the following node.</param>
+    /// <param name="value">The verified offset of the element.</param>
+    /// <returns>The complete count, or a negative value if the chain exceeds the window.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CopyConcurrentStackChain<T>(object? node, ref T items, int capacity, int next, int value) where T : unmanaged
+    {
+        int count = 0;
+        while (node is not null)
+        {
+            if (count == capacity)
+                return -1;
+            LuminPackWriter.Write(ref Unsafe.As<T, byte>(ref Unsafe.Add(ref items, count++)), LuminFieldLayout.Field<T>(node, value));
+            node = LuminFieldLayout.Field<object?>(node, next);
+        }
+        return count;
     }
 
     /// <summary>Writes a leased snapshot of a stack, reserving its record as the contiguous writer does.</summary>

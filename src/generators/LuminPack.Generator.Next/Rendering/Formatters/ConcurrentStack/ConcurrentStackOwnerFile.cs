@@ -61,8 +61,9 @@ internal static class ConcurrentStackOwnerFile
                     break;
                 case FormatterSection.Roots:
                 {
+                    bool direct = set.FindFormatter(stack)?.Supports("WriteConcurrentStackTopFirst") == true;
                     w.Line(preserve);
-                    w.Line(w.MethodImpl("NoInlining"));
+                    w.Line(direct ? inline : w.MethodImpl("NoInlining"));
                     w.Line("internal static void RootWrite(");
                     w.Line("    scoped ref " + writer + " writer,");
                     w.Line("    " + stack + " input)");
@@ -76,7 +77,7 @@ internal static class ConcurrentStackOwnerFile
                     w.Line("return;");
                     w.Close();
                     w.Blank();
-                    if (set.FindFormatter(stack)?.Supports("WriteConcurrentStackTopFirst") == true)
+                    if (direct)
                     {
                         w.Line("global::LuminPack.Code.LuminPackCollectionAccess.WriteConcurrentStackTopFirst(ref writer, value);");
                         w.Close();

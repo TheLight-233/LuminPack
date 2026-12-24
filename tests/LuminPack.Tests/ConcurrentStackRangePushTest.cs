@@ -9,6 +9,51 @@ namespace LuminPackUnitTest;
 /// <summary>Checks the typed concurrent-stack range push against the framework range push.</summary>
 public sealed class ConcurrentStackRangePushTest
 {
+    /// <summary>Checks both raw stack orders at an odd offset with exact and undersized output windows.</summary>
+    [Fact]
+    public void RawStackWritersRespectOrderAndWindow()
+    {
+        foreach (int count in new[] { 0, 1, 2, 8, 17, 257 })
+        {
+            long[] values = Enumerable.Range(0, count).Select(i => (long)i << 41 | (uint)(i * 19 + 1)).ToArray();
+            var stack = new ConcurrentStack<long>(values);
+            foreach (bool topFirst in new[] { true, false })
+            {
+                long[] ordered = topFirst ? stack.ToArray() : values;
+                int width = sizeof(int) + count * sizeof(long);
+                foreach (int length in new[] { width, width - 1, sizeof(int) - 1 })
+                {
+                    byte[] storage = new byte[length + 2];
+                    storage[0] = storage[^1] = 0xA5;
+                    var span = storage.AsSpan(1, length);
+                    var writer = new global::LuminPack.Core.LuminPackWriter(ref span);
+                    Exception? failure = null;
+                    try
+                    {
+                        if (topFirst)
+                            LuminPackCollectionAccess.WriteConcurrentStackTopFirst(ref writer, stack);
+                        else
+                            LuminPackCollectionAccess.WriteConcurrentStack(ref writer, stack);
+                    }
+                    catch (Exception error) { failure = error; }
+                    Assert.Equal(0xA5, storage[0]);
+                    Assert.Equal(0xA5, storage[^1]);
+                    if (length < width)
+                    {
+                        Assert.NotNull(failure);
+                        Assert.StartsWith("Span out of range", failure.Message);
+                        Assert.Equal(0, writer.Position);
+                        continue;
+                    }
+                    Assert.Null(failure);
+                    Assert.Equal(width, writer.Position);
+                    Assert.Equal(count, BitConverter.ToInt32(span));
+                    Assert.True(span[sizeof(int)..].SequenceEqual(System.Runtime.InteropServices.MemoryMarshal.AsBytes(ordered.AsSpan())));
+                }
+            }
+        }
+    }
+
 #if NET10_0_OR_GREATER
     /// <summary>Checks top-first input at an odd offset with an existing tail and every incomplete window.</summary>
     [Fact]
