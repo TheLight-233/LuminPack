@@ -55,6 +55,14 @@ internal static class ReadOnlyObservableCollectionOwnerFile
         string observable = "global::System.Collections.ObjectModel.ObservableCollection<" + t + ">";
         w.Line("var observable = new " + observable + "();");
         w.Line("var view = global::LuminPack.Code.LuminPackMarshal.As<" + observable + ", global::LuminPack.Code.ObservableCollectionView<" + t + ">>(ref observable);");
+        if (!c.Counted && !c.ContiguousLayout && t != "bool" && c.Supports("ReadInitialListBlock"))
+        {
+            w.Line("if (global::LuminPack.Code.LuminPackMarshal.TryReadInitialListBlock(ref operationState, view.items!, length))");
+            w.Open();
+            w.Line("value = new " + c.Sequence + "(observable);");
+            w.Line("goto operationComplete_RootRead;");
+            w.Close();
+        }
         w.Line("var span = global::LuminPack.Code.LuminPackMarshal.GetListSpan(view.items!, length);");
         if (c.Text && c.Supports("WrapperJsonStorage"))
             WrapperTraversal.ReadObservableStrings(c, mutable: false);

@@ -290,6 +290,29 @@ public static partial class LuminPackMarshal
     }
 
 #if NET8_0_OR_GREATER
+    /// <summary>Fills a large first backing array privately before publishing it to an empty list.</summary>
+    /// <typeparam name="T">The callback-free native element type.</typeparam>
+    /// <param name="reader">The input at the start of the element block.</param>
+    /// <param name="list">The empty framework list backing an unobserved collection.</param>
+    /// <param name="count">The element count from the collection header.</param>
+    /// <returns>Whether the complete block was read. A declined block leaves both arguments unchanged.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool TryReadInitialListBlock<T>(scoped ref LuminPackReader reader, List<T> list, int count) where T : unmanaged
+    {
+        if (count <= 0 || (ulong)(uint)count * (uint)Unsafe.SizeOf<T>() < MemoryProfile.ZeroedArrayLimit ||
+            list.Capacity != 0 || list.GetType() != typeof(List<T>) || LuminCollectionLayouts.ListLayout.Items < 0)
+            return false;
+
+        int bytes = checked(count * Unsafe.SizeOf<T>());
+        reader.EnsureReadable(bytes);
+        var array = GC.AllocateUninitializedArray<T>(count);
+        reader.Read(ref Unsafe.As<T, byte>(ref MemoryMarshal.GetArrayDataReference(array)), bytes);
+        ListItems(list) = array;
+        CollectionsMarshal.SetCount(list, count);
+        return true;
+    }
+
     /// <summary>Publishes the requested count with the existing exact-capacity growth policy.</summary>
     /// <typeparam name="T">The element type.</typeparam>
     /// <param name="list">The list whose size is being published.</param>

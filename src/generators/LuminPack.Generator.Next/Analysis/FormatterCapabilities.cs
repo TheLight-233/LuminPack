@@ -134,6 +134,12 @@ internal static class FormatterCapabilities
             "System.Runtime.CompilerServices.ReadOnlyCollectionBuilder")
         {
             var element = named.TypeArguments[0];
+            if (modern && !unity && definition is ("System.Collections.ObjectModel.ObservableCollection" or
+                "System.Collections.ObjectModel.ReadOnlyObservableCollection") && element.IsUnmanagedType &&
+                compilation.GetTypeByMetadataName("System.Collections.Generic.List`1") is { } listType &&
+                FormatterRuntimeTraits.HasCollectionTransfer(compilation, listType, "LuminPack.Code.LuminPackMarshal",
+                    "TryReadInitialListBlock", "LuminPackReader", SpecialType.System_Boolean, takesCount: true))
+                result.Add("ReadInitialListBlock");
             if (definition == "System.Collections.ObjectModel.Collection" && FormatterRuntimeTraits.HasFixedCollectionBacking(compilation, named))
                 result.Add("FixedCollectionBacking");
             if (definition == "System.Collections.ObjectModel.ReadOnlyCollection" && modern && !unity &&

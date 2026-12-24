@@ -67,6 +67,13 @@ internal static class ObservableCollectionOwnerFile
         w.Indented(() => w.Line("goto operationComplete_RootRead;"));
         w.Blank();
         w.Line("var view = global::LuminPack.Code.LuminPackMarshal.As<" + c.Sequence + ", global::LuminPack.Code.ObservableCollectionView<" + t + ">>(ref value);");
+        if (!c.Counted && !c.ContiguousLayout && t != "bool" && c.Supports("ReadInitialListBlock"))
+        {
+            w.Line("if (global::LuminPack.Code.LuminPackMarshal.TryReadInitialListBlock(ref operationState, view.items!, length))");
+            w.Open();
+            w.Line("goto operationComplete_RootRead;");
+            w.Close();
+        }
         w.Line("var span = global::LuminPack.Code.LuminPackMarshal.GetListSpan(view.items!, length);");
         // Both the observed path and the direct span can declare packed or tagged transfer locals.
         if (c.ContiguousLayout)

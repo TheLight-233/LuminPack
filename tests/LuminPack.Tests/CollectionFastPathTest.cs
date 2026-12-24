@@ -78,6 +78,47 @@ public class CollectionFastPathTest
         }
     }
 
+#if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
+    /// <summary>Checks complete first arrays, truncated input and the public notification path after growth.</summary>
+    [Fact]
+    public void ObservableScalarGrowthPublishesOnlyCompleteArrays()
+    {
+        int[] items = Ints(4097);
+        var bytes = LuminPackSerializer.Serialize(items);
+        ObservableCollection<int>? target = null;
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref target));
+        Assert.Null(target);
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref target));
+        Assert.NotNull(target);
+        Assert.Equal(items, target);
+        ReadOnlyObservableCollection<int> readOnly = null!;
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref readOnly));
+        Assert.Equal(items, readOnly);
+
+        var observed = new ObservableCollection<int>();
+        int notifications = 0;
+        observed.CollectionChanged += (_, _) => notifications++;
+        var existing = observed;
+        LuminPackSerializer.Deserialize(bytes, ref existing);
+        Assert.Same(observed, existing);
+        Assert.Equal(items.Length + 1, notifications);
+        Assert.Equal(items, existing);
+
+        var span = bytes.AsSpan(sizeof(int));
+        var reader = new LuminPackReader(ref span);
+        var reserved = new List<int>(1);
+        Assert.False(LuminPack.Code.LuminPackMarshal.TryReadInitialListBlock(ref reader, reserved, items.Length));
+        Assert.Equal(0, reader.Position);
+        Assert.Empty(reserved);
+        var empty = new List<int>();
+        var enumerator = empty.GetEnumerator();
+        Assert.True(LuminPack.Code.LuminPackMarshal.TryReadInitialListBlock(ref reader, empty, items.Length));
+        Assert.Equal(span.Length, reader.Position);
+        Assert.Throws<InvalidOperationException>(() => enumerator.MoveNext());
+        Assert.Equal(items, empty);
+    }
+#endif
+
     /// <summary>Checks every sequence interface writes the bytes of the equivalent list, whatever its runtime implementation.</summary>
     [Fact]
     public void SequenceInterfacesMatchTheListWire()
