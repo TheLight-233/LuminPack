@@ -393,7 +393,8 @@ internal static class ContiguousOwnerFile
             {
                 fixedUnionReads = UnionEmitter.PlanFixedReads(freshUnion, w);
                 // The original fresh Union loop: a new list reads into its fresh storage array and expands the dispatch per element.
-                w.Line("if (value is null)");
+                w.Line("var existingList = value;");
+                w.Line("if (existingList is null)");
                 w.Open();
                 w.Line("int freshLength = reader.ReadLength(" + minimum + ");");
                 w.Line("if (freshLength < 0)");
@@ -430,7 +431,11 @@ internal static class ContiguousOwnerFile
                 shape is ContiguousShape.Memory or ContiguousShape.ArraySegment;
             if (set.Options?.Net8 == true && shape == ContiguousShape.ImmutableArray && element.Type == "string")
                 ReadImmutableStrings(w, json: false);
-            Prepare(w, directRawSlice);
+            // The fresh Union branch returned above. Keep its non-null list in a local across the length check.
+            if (fixedUnionReads != null)
+                w.Line("var items = " + Marshal + ".GetListSpan(existingList, length);");
+            else
+                Prepare(w, directRawSlice);
             if (raw)
             {
                 // The exact slice or new array proves the destination; ReadLength has checked the complete byte width.

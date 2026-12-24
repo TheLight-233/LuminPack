@@ -406,7 +406,9 @@ internal static class UnionEmitter
     /// <param name="w">The collection source writer.</param>
     /// <param name="fixedReads">The fixed case read plans.</param>
     /// <param name="listSlot">Whether to publish into an existing list slot after each element.</param>
-    private static void ReusedElementRead(PayloadRenderModel model, CodeWriter w, BinaryEmitter.UnionCaseRead[] fixedReads, bool listSlot)
+    /// <param name="cursorExit">The completion path for checked blocks and nulls in a mixed list.</param>
+    private static void ReusedElementRead(PayloadRenderModel model, CodeWriter w, BinaryEmitter.UnionCaseRead[] fixedReads, bool listSlot,
+        string cursorExit = null)
     {
         string target = listSlot ? "slot" : "value";
         string exit = listSlot ? "goto elementComplete;" : "return;";
@@ -417,9 +419,10 @@ internal static class UnionEmitter
         blocks.Declare(model, w, reuse: true);
         w.Line("switch (tag)");
         w.Open();
-        ReadArms(model, w, fixedReads, blocks, true, "reader", target, exit, listSlot);
+        cursorExit ??= exit;
+        ReadArms(model, w, fixedReads, blocks, true, "reader", target, exit, cursorExit, listSlot);
         w.Close();
-        blocks.Emit(w, "reader", reuse: true, target, exit);
+        blocks.Emit(w, "reader", reuse: true, target, cursorExit);
     }
 
     /// <summary>Emits the marked case switch of a read root, fresh or seeded from an existing instance.</summary>
@@ -431,9 +434,10 @@ internal static class UnionEmitter
     /// <param name="reader">The reader positioned at the input value.</param>
     /// <param name="target">The destination the cases publish.</param>
     /// <param name="exit">The statement that leaves a completed case.</param>
+    /// <param name="cursorExit">The completion path for checked blocks and nulls in a mixed list.</param>
     /// <param name="listSlot">Whether an unchanged class reference can skip a list write barrier.</param>
     private static void ReadArms(PayloadRenderModel model, CodeWriter w, BinaryEmitter.UnionCaseRead[] fixedReads,
-        SharedBlocks blocks, bool reuse, string reader, string target, string exit, bool listSlot = false)
+        SharedBlocks blocks, bool reuse, string reader, string target, string exit, string cursorExit, bool listSlot = false)
     {
         int instances = 0, cursors = 0;
         for (int member = 0; member < model.UnionCases.Length; member++)
@@ -483,13 +487,13 @@ internal static class UnionEmitter
             w.Line(reuse
                 ? "if (!global::System.Object.ReferenceEquals(" + target + ", member" + Number(member) + ")) " + target + " = " + assigned + ";"
                 : target + " = " + assigned + ";");
-            w.Line(exit);
+            w.Line(fixedRead.SharedBlock.HasValue ? cursorExit : exit);
             w.Close();
             w.Blank();
         }
         w.Line("default:");
         w.Open();
-        w.Line("if (tag == 0u) { " + target + " = default; " + exit + " }");
+        w.Line("if (tag == 0u) { " + target + " = default; " + cursorExit + " }");
         if (model.Registration)
         {
             w.Line("if (tag == uint.MaxValue)");
@@ -547,9 +551,10 @@ internal static class UnionEmitter
         w.Line("// Union cases");
         w.Line("switch (tag)");
         w.Open();
-        ReadArms(model, w, fixedReads, blocks, false, reader, target, "goto " + label + ";");
+        string exit = "goto " + label + ";";
+        ReadArms(model, w, fixedReads, blocks, false, reader, target, exit, exit);
         w.Close();
-        blocks.Emit(w, reader, reuse: false, target, "goto " + label + ";");
+        blocks.Emit(w, reader, reuse: false, target, exit);
     }
 
     /// <summary>Emits one traversal of existing list slots with the exact Union reader inside its loop.</summary>
@@ -567,10 +572,19 @@ internal static class UnionEmitter
         w.Line("state.CopyTo(ref reader);");
         w.Line("foreach (ref var slot in slots)");
         w.Open();
-        ReusedElementRead(model, w, fixedReads, listSlot: true);
+        // In a mixed switch choose the publication at generation time, before equal-width cases share a block.
+        bool allFixed = fixedReads.All(static read => read.SharedBlock.HasValue);
+        bool mixed = !allFixed && fixedReads.Any(static read => read.SharedBlock.HasValue);
+        ReusedElementRead(model, w, fixedReads, listSlot: true, mixed ? "goto cursorComplete;" : null);
+        if (mixed)
+        {
+            w.Line("cursorComplete:");
+            w.Line("state.Cursor = ref reader.Cursor;");
+            w.Line("continue;");
+        }
         w.Line("elementComplete:");
         // A checked fixed block can only advance the cursor. Registered readers can replace the whole state.
-        if (fixedReads.All(static read => read.SharedBlock.HasValue))
+        if (allFixed)
         {
             if (model.Registration)
                 w.Line("if (tag == uint.MaxValue) reader.CopyTo(ref state);");

@@ -196,6 +196,14 @@ internal static class SerializerUnionCursorRegression
             public partial interface IShape { }
             [LuminPackable] public sealed partial class Point : IShape { public int X, Y; }
             [LuminPackable] public sealed partial class Vector : IShape { public int X, Y; }
+            [LuminPackable, LuminPackUnion(1, typeof(Box)), LuminPackUnion(2, typeof(Size)),
+             LuminPackUnion(3, typeof(Shift)), LuminPackUnion(4, typeof(Description))]
+            public partial interface IDrawing { }
+            [LuminPackable] public sealed partial class Box : IDrawing { public int X, Y; }
+            [LuminPackable] public sealed partial class Size : IDrawing { public int Width, Height; }
+            [LuminPackable] public sealed partial class Shift : IDrawing { public long X, Y; }
+            [LuminPackable] public sealed partial class Description : IDrawing { public string Name; }
+            public sealed class Attachment : IDrawing { public int Tag; }
             [LuminPackable, LuminPackUnion(1, typeof(Offset)), LuminPackUnion(2, typeof(Rotation))]
             public partial interface ITransform { }
             public struct Direction { public float X, Y, Z; }
@@ -237,6 +245,7 @@ internal static class SerializerUnionCursorRegression
                 public static void Check()
                 {
                     CheckFixedSlots();
+                    CheckMixedSlots();
                     CheckUnionWindows();
                     CheckDictionaryWindow();
                     CheckRecordDictionaries();
@@ -452,6 +461,54 @@ internal static class SerializerUnionCursorRegression
                         throw new Exception("A variable Union slot lost its seed, replacement or null.");
                 }
 
+                private static void CheckMixedSlots()
+                {
+                    using var state = new LuminPackReaderOptionalState();
+                    LuminPackSerializer.Register<IDrawing, Attachment>(73,
+                        static (ref LuminPackWriter writer, ref IDrawing value) =>
+                        {
+                            writer.EnsureAdditionalCapacity(5);
+                            writer.WriteUnionHeader(73);
+                            writer.Write(((Attachment)value).Tag);
+                        },
+                        (ref LuminPackReader reader, ref IDrawing value) =>
+                        {
+                            value = new Attachment { Tag = reader.Read<int>() };
+                            reader.InputDepth = 5;
+                            reader.Options = state;
+                        },
+                        static (ref LuminPackJsonWriter writer, ref IDrawing value) => { },
+                        static (ref LuminPackJsonReader reader, ref IDrawing value) => { });
+                    var drawings = new List<IDrawing> { new Box { X = 19 }, new Attachment { Tag = 43 },
+                        new Size { Width = 7 }, null, new Description { Name = "caption" }, new Shift { Y = 23 } };
+                    byte[] wire = LuminPackSerializer.Serialize(drawings);
+                    int last = wire.Length - LuminPackSerializer.Serialize(drawings[5]).Length;
+                    for (int end = last; end <= wire.Length; end++)
+                    {
+                        var first = new Box();
+                        var retained = new Size();
+                        var label = new Description();
+                        var tail = new Box();
+                        var target = new List<IDrawing> { first, null, retained, new Shift(), label, tail };
+                        var alias = target;
+                        ReadOnlySpan<byte> input = wire.AsSpan(0, end);
+                        var reader = new LuminPackReader(ref input);
+                        bool failed = false;
+                        try { LuminPackSerializer.Deserialize(ref reader, ref target); }
+                        catch (Exception error) when (error is System.IO.InvalidDataException || error.GetType().Name == "LuminPackException")
+                        {
+                            failed = true;
+                        }
+                        if (failed != (end < wire.Length) || reader.Position != (failed ? last : end) ||
+                            !ReferenceEquals(reader.Options, state) || reader.InputDepth != 5 || !ReferenceEquals(alias, target) ||
+                            !ReferenceEquals(target[0], first) || first.X != 19 || target[1] is not Attachment { Tag: 43 } ||
+                            !ReferenceEquals(target[2], retained) || retained.Width != 7 || target[3] != null ||
+                            !ReferenceEquals(target[4], label) || label.Name != "caption" ||
+                            (failed ? !ReferenceEquals(target[5], tail) : target[5] is not Shift { Y: 23 }))
+                            throw new Exception("A mixed Union list lost the completed prefix, reader state or reused slot at " + end);
+                    }
+                }
+
                 private static void CheckFixedSlots()
                 {
                     var first = new Point();
@@ -525,6 +582,13 @@ internal static class SerializerUnionCursorRegression
         Require(generated.Contains("ReadExistingItems(", StringComparison.Ordinal) &&
             generated.Contains("state.Cursor = ref reader.Cursor;", StringComparison.Ordinal),
             "A reused fixed Union list must publish its checked cursor after each successful slot.");
+        var mixed = methods.Single(method => method.Identifier.ValueText == "Read" &&
+            method.Parent is StructDeclarationSyntax { Identifier.ValueText: "ListOfIDrawingFormatter" } &&
+            method.ToString().Contains("ReadExistingItems(", StringComparison.Ordinal)).ToString();
+        Require(mixed.Contains("goto cursorComplete;", StringComparison.Ordinal) &&
+            mixed.Contains("state.Cursor = ref reader.Cursor;", StringComparison.Ordinal) &&
+            mixed.Contains("reader.CopyTo(ref state);", StringComparison.Ordinal),
+            "A mixed Union list must publish the checked cursor for fixed blocks and all reader state for other cases.");
         Require(generated.Contains("room / (int)widest", StringComparison.Ordinal) &&
             generated.Contains("WriteFixed(ref writer, ref cursor, entry)", StringComparison.Ordinal) &&
             generated.Contains("writer.RecordRoom() < 4 || !WriteAvailable(ref writer, current)", StringComparison.Ordinal),
