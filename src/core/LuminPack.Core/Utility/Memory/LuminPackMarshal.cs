@@ -1758,6 +1758,12 @@ public static partial class LuminPackMarshal
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static uint FastMod(uint value, uint divisor, ulong multiplier)
     {
+#if NET8_0_OR_GREATER
+        // The upper half of the unsigned product directly recovers the remainder from
+        // the low half of the reciprocal product. ARM64 has a dedicated UMULH instruction.
+        if (System.Runtime.Intrinsics.Arm.ArmBase.Arm64.IsSupported)
+            return (uint)Math.BigMul(unchecked(multiplier * value), (ulong)divisor, out _);
+#endif
         // Equivalent to value % divisor.
         // The divisor is invariant throughout Rebuild, so compute the multiplier once.
         return (uint)(((((multiplier * value) >> 32) + 1) * divisor) >> 32);

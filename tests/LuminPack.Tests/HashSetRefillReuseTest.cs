@@ -10,6 +10,24 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class HashSetRefillReuseTest
 {
+    /// <summary>Checks unsigned reciprocal remainders for array lengths and lock stripes.</summary>
+    [Fact]
+    public void BucketRemaindersMatchUnsignedDivision()
+    {
+        var random = new Random(173);
+        foreach (uint divisor in new uint[] { 1, 2, 3, 4, 7, 8, 11, 17, 31, 32, 257, 293, 4096, 4861, 65537, int.MaxValue })
+        {
+            ulong multiplier = LuminPackMarshal.GetFastModMultiplier(divisor);
+            foreach (uint value in new uint[] { 0u, 1u, divisor - 1, divisor, divisor + 1, int.MaxValue, 1u << 31, uint.MaxValue })
+                Assert.Equal(value % divisor, LuminPackMarshal.FastMod(value, divisor, multiplier));
+            for (int i = 0; i < 1024; i++)
+            {
+                uint value = (uint)random.NextInt64(1L << 32);
+                Assert.Equal(value % divisor, LuminPackMarshal.FastMod(value, divisor, multiplier));
+            }
+        }
+    }
+
     /// <summary>Checks vector and scalar tails, failed comparisons and duplicate input in the retained set path.</summary>
     [Theory]
     [InlineData(16)]
