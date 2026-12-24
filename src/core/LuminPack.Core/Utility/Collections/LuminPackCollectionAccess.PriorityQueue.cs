@@ -241,6 +241,38 @@ public static partial class LuminPackCollectionAccess
         bool ordered = true;
         try
         {
+            // An empty heap has no text to compare. Leave the first exceptional record
+            // unconsumed so the normal reader publishes the same prefix on failure.
+            if (previous == 0)
+            {
+                ref var first = ref MemoryMarshal.GetArrayDataReference(nodes);
+                while (filled < count && remaining >= sizeof(int) + width)
+                {
+                    int header = LuminPackReader.Read<int>(ref cursor);
+                    bool compact = (header & 1) != 0;
+                    int bytes = compact ? header >> 1 : header;
+                    if (header <= 1 || bytes > remaining - sizeof(int) - width)
+                        break;
+                    ref byte payload = ref Unsafe.Add(ref cursor, sizeof(int));
+                    ref byte raw = ref Unsafe.Add(ref payload, (nint)(uint)bytes);
+                    TPriority priority = LuminPackReader.Read<TPriority>(ref raw);
+                    if (filled != 0 && Comparer<TPriority>.Default.Compare(priority, Unsafe.Add(ref first, (filled - 1) >> 2).Priority) < 0)
+                        break;
+                    ref var node = ref Unsafe.Add(ref first, filled);
+                    node.Element = compact
+                        ? global::LuminPack.Utility.StringSerializer.ReadLatin1Payload(ref payload, bytes, null)
+                        : global::LuminPack.Utility.StringSerializer.ReadUtf16Payload(ref payload, bytes, null);
+                    node.Priority = priority;
+                    cursor = ref Unsafe.Add(ref raw, width);
+                    remaining -= sizeof(int) + bytes + width;
+                    filled++;
+                }
+                if (filled == count)
+                {
+                    reader.Advance(room - remaining);
+                    return true;
+                }
+            }
             do
             {
                 ref var node = ref nodes[filled];

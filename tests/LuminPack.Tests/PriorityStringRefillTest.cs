@@ -51,6 +51,42 @@ public sealed class PriorityStringRefillTest
         CheckTail(reused, pairs.Length);
     }
 
+    /// <summary>Leaves every fully checked fresh pair visible at each truncated record boundary.</summary>
+    [Fact]
+    public void EmptyHeapChecksEveryPriorityBeforePublishing()
+    {
+        var entries = Enumerable.Range(0, 17).Select(i =>
+            (Element: i % 3 == 0 ? new string('\u6F22', 18) : "reading-" + i, Priority: i)).ToArray();
+        var bytes = new List<byte> { 0xBD };
+        var ends = new List<int>();
+        foreach (var pair in entries)
+        {
+            bytes.AddRange(LuminPackSerializer.Serialize(pair.Element));
+            bytes.AddRange(BitConverter.GetBytes(pair.Priority));
+            ends.Add(bytes.Count - 1);
+        }
+        var storage = bytes.ToArray();
+        var probe = new PriorityQueue<string, int>(entries.Length);
+        Span<byte> complete = storage.AsSpan(1);
+        var reader = new global::LuminPack.Core.LuminPackReader(ref complete);
+        if (!LuminPackCollectionAccess.TryReadPriorityStrings(ref reader, probe, entries.Length))
+            return;
+        Assert.Equal(entries, probe.UnorderedItems.ToArray());
+        for (int length = 0; length < complete.Length; length++)
+        {
+            var target = new PriorityQueue<string, int>(entries.Length);
+            Assert.ThrowsAny<Exception>(() => ReadPrefix(target, length));
+            Assert.Equal(entries.Take(ends.Count(end => end <= length)), target.UnorderedItems);
+        }
+
+        void ReadPrefix(PriorityQueue<string, int> target, int length)
+        {
+            Span<byte> partial = storage.AsSpan(1, length);
+            var state = new global::LuminPack.Core.LuminPackReader(ref partial);
+            LuminPackCollectionAccess.TryReadPriorityStrings(ref state, target, entries.Length);
+        }
+    }
+
     /// <summary>Ensures the checked owner retains its string quota on both fresh and equal-sized heap reads.</summary>
     [Fact]
     public void HeapMemberAlwaysHonorsTheEnclosingStringQuota()
