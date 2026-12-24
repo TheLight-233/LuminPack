@@ -387,6 +387,9 @@ internal static class FormatterCapabilities
             if (modern && !unity && FormatterConcurrentTraits.HasStableStringKeyCommit(compilation, named.OriginalDefinition) &&
                 FormatterConcurrentTraits.HasDictionaryView(compilation, named.OriginalDefinition, "TryGetDenseDictionaryView"))
                 result.Add("StableStringKeyCommit");
+            if (result.Contains("StableStringKeyCommit") && CanCompareImmutableBytes(compilation, named.TypeArguments[1]) &&
+                FormatterConcurrentTraits.HasOrderedDictionaryReader(compilation, named.OriginalDefinition))
+                result.Add("OrderedDictionaryValues");
         }
         if (definition == "System.Collections.Generic.Dictionary" && modern && !unity && CallbackFree(named.TypeArguments[0]))
         {

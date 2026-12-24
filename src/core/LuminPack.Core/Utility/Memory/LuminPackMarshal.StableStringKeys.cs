@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using LuminPack.Core;
 using LuminPack.Option;
+using LuminPack.Utility;
 
 namespace LuminPack.Code;
 
@@ -124,6 +125,126 @@ public static partial class LuminPackMarshal
     }
 
 #if NET8_0_OR_GREATER
+    /// <summary>Stages only raw values after matching each checked key against a dense dictionary in wire order.</summary>
+    /// <typeparam name="TValue">The direct unmanaged value with no domain-specific decoder.</typeparam>
+    /// <typeparam name="TOptions">The operation's compiled binary profile.</typeparam>
+    /// <param name="reader">The reader just after the validated collection header.</param>
+    /// <param name="destination">The existing dictionary selected for reuse.</param>
+    /// <param name="count">The positive number of entries to decode.</param>
+    /// <returns>True on complete publication, or false with the original cursor and dictionary unchanged.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static bool TryReadOrderedDictionaryValues<TValue, TOptions>(ref LuminPackReader reader,
+        Dictionary<string, TValue> destination, int count)
+        where TValue : unmanaged where TOptions : struct, ILuminPackOptions
+    {
+        if (Unsafe.SizeOf<IntPtr>() != 8 || UsesLegacyHashTableFreeEntryEncoding ||
+            (typeof(TOptions) != typeof(LuminPackUtf16LengthOptions) && typeof(TOptions) != typeof(LuminPackDefaultOptions) &&
+             typeof(TOptions) != typeof(LuminPackFixedOptions<LuminPackUtf16LengthOptions>) &&
+             typeof(TOptions) != typeof(LuminPackFixedOptions<LuminPackDefaultOptions>)) ||
+            count <= 0 || count > 4096 || Unsafe.SizeOf<TValue>() > 16 ||
+            destination is null || destination.GetType() != typeof(Dictionary<string, TValue>) ||
+            !ReferenceEquals(destination.Comparer, EqualityComparer<string>.Default) ||
+            !TryGetDenseDictionaryView(destination, out var view) || view._count != count || view._freeCount != 0 ||
+            view._entries is not { } entries || entries.Length < count)
+            return false;
+
+        reader.EnsureReadable(0);
+        int room = reader.Buffer.Length - reader.Position;
+        if (room < count * (sizeof(int) + Unsafe.SizeOf<TValue>()))
+            return false;
+
+        long policy = StableStringKeyVersion<TValue>.Policy;
+        int version = view._version;
+        TValue[] values = LuminStaging<TValue>.Rent(count);
+        try
+        {
+            ref byte cursor = ref reader.Cursor;
+            ref var entry = ref GetNotNullArrayReference(entries);
+            ref var firstValue = ref GetNotNullArrayReference(values);
+            int remaining = room;
+            int lastEnd = 0, chainBound = 0;
+            int changed = count;
+            int index = 0;
+            do
+            {
+                int next = entry.Next;
+                string key = entry.Key;
+                if (key is null || unchecked((uint)(next + 1)) > (uint)index || remaining < sizeof(int))
+                    return false;
+                bool disjoint = next >= lastEnd;
+                chainBound += disjoint ? 1 : 0;
+                lastEnd = disjoint ? index : lastEnd;
+
+                int header = LuminPackReader.Read<int>(ref cursor);
+                int length = header >> 1;
+                remaining -= sizeof(int) + Unsafe.SizeOf<TValue>();
+                if (length != key.Length || length > remaining || (header & 1) == 0 || length == 0)
+                    return false;
+                ref byte payload = ref Unsafe.Add(ref cursor, sizeof(int));
+                if (!MatchOrderedKey(ref payload, key))
+                    return false;
+
+                ref byte value = ref Unsafe.Add(ref payload, (nint)(uint)length);
+                TValue decoded = LuminPackReader.Read<TValue>(ref value);
+                if (changed == count && !SameScalarBits(ref entry.Value, ref decoded))
+                    changed = index;
+                Unsafe.Add(ref firstValue, (nint)(uint)index) = decoded;
+                cursor = ref Unsafe.Add(ref value, Unsafe.SizeOf<TValue>());
+                remaining -= length;
+                entry = ref Unsafe.Add(ref entry, 1);
+            } while (++index < count);
+
+            if (view._version != version || view._count != count || view._freeCount != 0 ||
+                !ReferenceEquals(view._entries, entries) || chainBound > 100 && !StableStringKeyChains(entries, count))
+                return false;
+            reader.Advance(room - remaining);
+            for (int i = changed; i < count; i++)
+                entries[i].Value = Unsafe.Add(ref firstValue, (nint)(uint)i);
+            view._freeList = -1;
+            view._version = unchecked(version + (int)(policy >> 32) + count * (int)policy);
+            return true;
+        }
+        finally
+        {
+            LuminStaging<TValue>.Return(values, count);
+        }
+    }
+
+    /// <summary>Checks the full bytes of a compact key, keeping longer comparisons outside the loop.</summary>
+    /// <param name="source">The first byte in the checked key.</param>
+    /// <param name="key">The prior key whose exact length was already matched.</param>
+    /// <returns>Whether the incoming bytes represent the complete prior key.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool MatchOrderedKey(ref byte source, string key)
+    {
+        if (System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated && (uint)(key.Length - 4) <= 12)
+            return StringSerializer.MatchesShortLatin1(ref source, key, key.Length);
+        return MatchOtherOrderedKey(ref source, key);
+    }
+
+    /// <summary>Checks all other compact key widths, including the scalar fallback.</summary>
+    /// <param name="source">The first byte of the checked, nonempty key.</param>
+    /// <param name="key">The equal-length string.</param>
+    /// <returns>Whether every byte matches.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool MatchOtherOrderedKey(ref byte source, string key) => StringSerializer.MatchesLatin1(ref source, key);
+
+    /// <summary>Checks common scalar widths bit-for-bit without invoking value equality.</summary>
+    /// <typeparam name="T">The raw value type.</typeparam>
+    /// <param name="left">The current stored value.</param>
+    /// <param name="right">The checked input value.</param>
+    /// <returns>Whether the old storage already represents every incoming bit.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool SameScalarBits<T>(ref T left, ref T right) where T : unmanaged => Unsafe.SizeOf<T>() switch
+    {
+        1 => Unsafe.As<T, byte>(ref left) == Unsafe.As<T, byte>(ref right),
+        2 => Unsafe.As<T, ushort>(ref left) == Unsafe.As<T, ushort>(ref right),
+        4 => Unsafe.As<T, uint>(ref left) == Unsafe.As<T, uint>(ref right),
+        8 => Unsafe.As<T, ulong>(ref left) == Unsafe.As<T, ulong>(ref right),
+        _ => false
+    };
+
     /// <summary>Publishes an already decoded dictionary record when the same keys occupy the same dense slots.</summary>
     /// <typeparam name="TValue">The complete staged value type, including any managed references.</typeparam>
     /// <param name="destination">The current destination after all key and value callbacks have returned.</param>

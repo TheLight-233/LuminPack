@@ -23,6 +23,11 @@ internal static class InputFormatterRenderer
                 // Keep the element owner call so the enclosing policy can redirect it to its checked payload.
                 if (owner.Definition == GenericIdentity.Nullable)
                     return ClosedGenericOwnerFile.Render(set, owner, GeneratedOperations.BinaryRead, allowFreshStruct: false);
+                if (owner.Supports("OrderedDictionaryValues") && FormatterRegistry.FindDictionary(owner.Type) is { } rawMap)
+                {
+                    var fact = new DictionaryOwnerFact(rawMap, owner.Type, owner.Arguments[0].Type, owner.Arguments[1].Type);
+                    return DictionaryOwnerFile.Render(set, fact, GeneratedOperations.BinaryRead, allowOrderedValues: false);
+                }
                 if (owner.Definition == "System.Collections.ObjectModel.ReadOnlyDictionary" &&
                     owner.Supports("StableReadOnlyDictionaryRead") && FormatterRegistry.FindDictionary(owner.Type) is { } wrapper)
                 {
@@ -53,6 +58,8 @@ internal static class InputFormatterRenderer
         foreach (DictionaryOwnerFact fact in set.DictionaryOwners ?? Array.Empty<DictionaryOwnerFact>())
             if (Matches(fact.DeclaredType, target))
             {
+                if (set.FindFormatter(fact.DeclaredType)?.Supports("OrderedDictionaryValues") == true)
+                    return DictionaryOwnerFile.Render(set, fact, GeneratedOperations.BinaryRead, allowOrderedValues: false);
                 if (set.FindFormatter(fact.DeclaredType)?.Supports("StableReadOnlyDictionaryRead") == true)
                     return ReadOnlyDictionaryOwnerFile.RenderInputRead(set, fact);
                 if (set.FindFormatter(fact.DeclaredType)?.Supports("SeededSortedListKeys") == true)

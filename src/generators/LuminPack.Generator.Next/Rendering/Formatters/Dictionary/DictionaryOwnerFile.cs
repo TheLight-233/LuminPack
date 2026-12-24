@@ -44,7 +44,16 @@ internal static class DictionaryOwnerFile
     /// <param name="fact">The closed dictionary owner.</param>
     /// <param name="operations">The operations requested for this owner.</param>
     /// <returns>The complete source.</returns>
-    internal static string Render(SharedFormatterSet set, DictionaryOwnerFact fact, GeneratedOperations operations)
+    internal static string Render(SharedFormatterSet set, DictionaryOwnerFact fact, GeneratedOperations operations) =>
+        Render(set, fact, operations, allowOrderedValues: true);
+
+    /// <summary>Renders the scalar dictionary with explicit control of the optional key comparison loop.</summary>
+    /// <param name="set">The shared formatter owner catalog.</param>
+    /// <param name="fact">The closed dictionary owner.</param>
+    /// <param name="operations">The requested operations.</param>
+    /// <param name="allowOrderedValues">False for enclosing checked projections that redirect string reads.</param>
+    /// <returns>The generated owner.</returns>
+    internal static string Render(SharedFormatterSet set, DictionaryOwnerFact fact, GeneratedOperations operations, bool allowOrderedValues)
     {
         using var w = new CodeWriter(set.AvailableAliases);
         string serializer = w.A("LuminPackSerializer");
@@ -561,6 +570,12 @@ internal static class DictionaryOwnerFile
                     }
                     if (set.FindFormatter(dictionary) is { } contract)
                         DictionarySlotReuseEmitter.Emit(w, set, contract, "operationState", "value", "length", pair);
+                    if (allowOrderedValues && completeRawValue && stableCommit && contractModel?.Supports("OrderedDictionaryValues") == true)
+                    {
+                        w.Line("if (global::LuminPack.Code.LuminPackMarshal.TryReadOrderedDictionaryValues<" + value +
+                            ", TLuminProfile>(ref operationState, value, length))");
+                        w.Indented(() => w.Line("goto operationComplete_RootRead;"));
+                    }
                     if (enumeratedStringKey)
                     {
                         // A comparer or a custom string codec can resize the dictionary while decoding a pair.

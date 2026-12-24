@@ -94,6 +94,29 @@ internal static class FormatterConcurrentTraits
         });
     }
 
+    /// <summary>Checks the optional checked ordered-key reader for direct raw values.</summary>
+    /// <param name="compilation">The actual consumer references.</param>
+    /// <param name="dictionary">The open framework dictionary type.</param>
+    /// <returns>Whether both generic constraints and all parameters match.</returns>
+    internal static bool HasOrderedDictionaryReader(Compilation compilation, INamedTypeSymbol dictionary)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader");
+        var profile = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        var key = compilation.GetSpecialType(SpecialType.System_String);
+        return owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && reader != null && profile != null &&
+            owner.GetMembers("TryReadOrderedDictionaryValues").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 2, ReturnsByRef: false, ReturnsByRefReadonly: false,
+                    ReturnType.SpecialType: SpecialType.System_Boolean, Parameters.Length: 3 } &&
+                method.TypeParameters[0] is { HasUnmanagedTypeConstraint: true, ConstraintTypes.Length: 0 } &&
+                method.TypeParameters[1] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
+                SymbolEqualityComparer.Default.Equals(method.TypeParameters[1].ConstraintTypes[0], profile) &&
+                method.Parameters[0].RefKind == RefKind.Ref && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, reader) &&
+                method.Parameters[1].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type,
+                    dictionary.Construct(key, method.TypeParameters[0])) &&
+                method.Parameters[2] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32 });
+    }
+
     /// <summary>Checks the optional value-only commit for a staged string-key dictionary.</summary>
     /// <param name="compilation">The consuming project's Core and framework references.</param>
     /// <param name="dictionary">The open framework dictionary definition.</param>

@@ -1,5 +1,7 @@
 using LuminPack;
 using LuminPack.Code;
+using LuminPack.Core;
+using LuminPack.Option;
 using Xunit;
 
 namespace LuminPackUnitTest;
@@ -167,6 +169,89 @@ public sealed class StableStringDictionaryTest
         else
             Assert.True(previous.MoveNext());
         Assert.Equal(items, target.ToArray());
+        if (IntPtr.Size == 8)
+            CheckOrdered(target, LuminPackSerializer.Serialize(target), expected);
+    }
+
+    /// <summary>Checks all short Latin-1 windows and ensures a failed probe never commits a prefix.</summary>
+    [Fact]
+    public void OrderedValuesRequireEveryKeyAndCompleteInput()
+    {
+        var source = Enumerable.Range(1, 24).ToDictionary(n => new string((char)(0xe0 + n), n), n => n * 3);
+        var target = source.ToDictionary(pair => new string(pair.Key.AsSpan()), _ => -1);
+        if (IntPtr.Size != 8 || !LuminPackMarshal.TryGetDenseDictionaryView(target, out var view))
+            return;
+
+        var keys = target.Keys.ToArray();
+        var before = target.ToArray();
+        int version = view._version;
+        byte[] bytes = LuminPackSerializer.Serialize(source);
+        int position = sizeof(int);
+        foreach (var key in keys)
+        {
+            position += sizeof(int);
+            for (int j = 0; j < key.Length; j++)
+            {
+                bytes[position + j] ^= 1;
+                CheckOrdered(target, bytes, false);
+                bytes[position + j] ^= 1;
+            }
+            position += key.Length + sizeof(int);
+        }
+        Assert.Equal(bytes.Length, position);
+        for (int end = sizeof(int); end < bytes.Length; end++)
+            CheckOrdered(target, bytes.AsSpan(0, end), false);
+
+        Assert.Equal(version, view._version);
+        Assert.Equal(before, target.ToArray());
+        var enumerator = target.GetEnumerator();
+        CheckOrdered(target, bytes, true);
+        Assert.Throws<InvalidOperationException>(() => enumerator.MoveNext());
+        Assert.Equal(source.ToArray(), target.ToArray());
+        int index = 0;
+        foreach (string stored in target.Keys)
+            Assert.Same(keys[index++], stored);
+        enumerator = target.GetEnumerator();
+        CheckOrdered(target, bytes, true);
+        Assert.Throws<InvalidOperationException>(() => enumerator.MoveNext());
+    }
+
+    /// <summary>Requires exact scalar bit changes and declines noncompact or mismatched keys.</summary>
+    [Fact]
+    public void OrderedValuesPreserveFloatingPointPayloads()
+    {
+        var target = new Dictionary<string, double> { ["same"] = 42, ["zero"] = 0.0, ["nan"] = double.NaN };
+        if (IntPtr.Size != 8 || !LuminPackMarshal.TryGetDenseDictionaryView(target, out _))
+            return;
+        var source = new Dictionary<string, double>(target)
+        {
+            ["zero"] = -0.0, ["nan"] = BitConverter.Int64BitsToDouble(0x7ff8000000001234L)
+        };
+        byte[] bytes = LuminPackSerializer.Serialize(source);
+        CheckOrdered(target, bytes, true);
+        foreach (var pair in source)
+            Assert.Equal(BitConverter.DoubleToInt64Bits(pair.Value), BitConverter.DoubleToInt64Bits(target[pair.Key]));
+
+        CheckOrdered(new Dictionary<string, double>(target, StringComparer.OrdinalIgnoreCase), bytes, false);
+        CheckOrdered(target.Reverse().ToDictionary(pair => pair.Key, pair => pair.Value), bytes, false);
+        var wide = new Dictionary<string, double> { ["\u6000"] = 1.5 };
+        CheckOrdered(wide, LuminPackSerializer.Serialize(wide), false);
+        Assert.Equal(1.5, wide.Values.Single());
+    }
+
+    /// <summary>Verifies that the probe consumes the whole record or none of the pairs.</summary>
+    /// <typeparam name="T">The native value type.</typeparam>
+    /// <param name="target">The dictionary to refill.</param>
+    /// <param name="wire">A full record or a truncated prefix with a complete header.</param>
+    /// <param name="expected">Whether every pair should match.</param>
+    private static void CheckOrdered<T>(Dictionary<string, T> target, ReadOnlySpan<byte> wire, bool expected)
+        where T : unmanaged
+    {
+        var pairs = wire.Slice(sizeof(int));
+        var reader = new LuminPackReader(ref pairs);
+        Assert.Equal(expected, LuminPackMarshal.TryReadOrderedDictionaryValues<T, LuminPackUtf16LengthOptions>(
+            ref reader, target, target.Count));
+        Assert.Equal(expected ? pairs.Length : 0, reader.Position);
     }
 
     /// <summary>Observes storage replacement and a new live value installed by the preceding element callback.</summary>
