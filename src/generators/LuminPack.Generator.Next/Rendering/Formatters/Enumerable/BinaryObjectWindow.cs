@@ -35,7 +35,7 @@ internal sealed class BinaryObjectWindow
     /// <param name="set">The shared formatter facts.</param>
     /// <param name="container">The sequence that owns the loop.</param>
     /// <param name="element">The element whose concrete fields the writer may access.</param>
-    /// <param name="variable">A record with a per-element bound for a concrete list or vector.</param>
+    /// <param name="variable">A record with a per-element bound for a concrete list, vector or verified set.</param>
     /// <returns>The fixed or nullable window, if available.</returns>
     internal static BinaryObjectWindow? Create(SharedFormatterSet set, FormatterModel? container, FormatterModel? element,
         out PayloadRenderModel? variable)
@@ -47,7 +47,7 @@ internal sealed class BinaryObjectWindow
             return null;
         if (BinaryEmitter.CanReserveFixedObject(rendered))
             return new BinaryObjectWindow(rendered, null);
-        if (container.Definition is FormatterDefinitions.Array or "System.Collections.Generic.List" &&
+        if ((container.Definition is FormatterDefinitions.Array or "System.Collections.Generic.List" || container.Supports("HashSetTraversal")) &&
             BinaryEmitter.CanWriteVariableRecord(rendered))
         {
             variable = rendered;
@@ -61,6 +61,32 @@ internal sealed class BinaryObjectWindow
             return null;
         string root = "global::LuminPack.LuminPackSerializer.LuminRoots_" + ReadableTypeName.Of(GeneratedNames.PayloadKey(element.Type));
         return new BinaryObjectWindow(rendered, root);
+    }
+
+    /// <summary>Emits a guarded record writer shared by contiguous and enumerated element loops.</summary>
+    /// <param name="w">The current source writer.</param>
+    /// <param name="record">The checked class or Union contract.</param>
+    /// <param name="type">The concrete declared element.</param>
+    internal static void WriteVariableHelper(CodeWriter w, PayloadRenderModel record, string type)
+    {
+        const string WriterType = "global::LuminPack.Core.LuminPackWriter";
+        w.Line(w.MethodImpl("AggressiveInlining"));
+        w.Line("static ref byte TryWriteRecord(scoped ref " + WriterType + " writer, ref byte start, int room, " + type + " item)");
+        w.Open();
+        w.Line("if (item is null)");
+        w.Open();
+        w.Line("if (room < " + (record.UnionRoot ? "4" : "1") + ") return ref " + Memory + ".NullRef<byte>();");
+        string marker = record.UnionRoot ? "0u" : "(byte)255";
+        w.Line("return ref " + WriterType + ".WriteReserved(ref start, " + marker + ");");
+        w.Close();
+        if (record.UnionRoot)
+            UnionEmitter.WriteVariableCases(record, w);
+        else
+        {
+            w.Line("var value = item;");
+            BinaryEmitter.WriteVariableRecord(record, w, null);
+        }
+        w.Close();
     }
 
     /// <summary>Emits a bounded loop and leaves a failed proof to the existing element writer.</summary>

@@ -590,6 +590,11 @@ internal static partial class SerializerIssueRegression
                     if (!records.SequenceEqual(LuminPackSerializer.Serialize(readings)) ||
                         !records.SequenceEqual(LuminPackSerializer.Serialize(readings.ToArray())))
                         throw new Exception("A mixed text window changed a record or lost the prefix on growth.");
+                    var set = readings.ToHashSet();
+                    if (!records.SequenceEqual(LuminPackSerializer.Serialize(set)) ||
+                        !records.SequenceEqual(LuminPackSerializer.Serialize((ISet<Reading>)set)) ||
+                        !records.SequenceEqual(LuminPackSerializer.Serialize((IReadOnlySet<Reading>)set)))
+                        throw new Exception("A set window lost the prefix or resumed at a wrong entry.");
                     var observed = new ObservedPoint();
                     LuminPackSerializer.Serialize(new List<ObservedPoint> { observed, null, observed });
                     if (observed.Number != 2)
@@ -610,6 +615,7 @@ internal static partial class SerializerIssueRegression
                     generated.Contains("int remainingRoom = operationState.RecordRoom(ref cursor);", StringComparison.Ordinal) != available ||
                     generated.Contains(".WriteBoundedNullableRoot(ref cursor, item)", StringComparison.Ordinal) != available ||
                     generated.Contains("string? DeviceSnapshot = value.Device;", StringComparison.Ordinal) != available ||
+                    generated.Contains("TryWriteRecord(ref operationState, ref cursor, operationState.RecordRoom(ref cursor),", StringComparison.Ordinal) != available ||
                     generated.Contains("TryWriteRecord(ref writer, ref cursor, room,", StringComparison.Ordinal) != available)
                     throw new InvalidOperationException("Incorrect bounded writer availability with RecordRoom = " + available);
             });

@@ -108,6 +108,54 @@ public sealed class BoundedObjectCollectionTest
         Assert.Equal(expected, LuminPackSerializer.Serialize((ICollection<WindowRecord?>)items));
         Assert.Equal(expected, LuminPackSerializer.Serialize(new Stack<WindowRecord?>(items)));
     }
+
+    /// <summary>Compares partial dense prefixes, holes, growth and the exact byte limit with individual writes.</summary>
+    [Fact]
+    public void VariableSetRecordsResumeAtTheFirstUnwrittenSlot()
+    {
+        var values = new HashSet<WindowRecord?> { null };
+        for (int i = 0; i < 161; i++)
+            values.Add(new WindowRecord
+            {
+                Id = i,
+                Name = i == 72 ? new string('\u4E2D', 32_767) : i % 3 == 0 ? null : "entry-" + i,
+                Values = i % 5 == 2 ? null : [i, -i, i * 11]
+            });
+        Check(values);
+        values.RemoveWhere(item => item?.Id % 5 == 1);
+        Check(values);
+
+        static void Check(HashSet<WindowRecord?> items)
+        {
+            byte[] expected = BitConverter.GetBytes(items.Count)
+                .Concat(items.SelectMany(item => LuminPackSerializer.Serialize(item))).ToArray();
+            Assert.Equal(expected, LuminPackSerializer.Serialize(items));
+            Assert.Equal(expected, LuminPackSerializer.Serialize((ISet<WindowRecord?>)items));
+            Assert.Equal(expected, LuminPackSerializer.Serialize((IReadOnlySet<WindowRecord?>)items));
+
+            var guarded = Enumerable.Repeat((byte)0xBD, expected.Length + 2).ToArray();
+            var span = guarded.AsSpan(1, expected.Length);
+            var writer = new LuminPackWriter(ref span);
+            LuminPackSerializer.Serialize(ref writer, in items);
+            Assert.Equal(expected.Length, writer.Position);
+            Assert.True(span.SequenceEqual(expected));
+            Assert.Equal(0xBD, guarded[0]);
+            Assert.Equal(0xBD, guarded[^1]);
+
+            Array.Fill(guarded, (byte)0xBD);
+            Assert.ThrowsAny<Exception>(() => WriteShort(items, guarded));
+            Assert.Equal(0xBD, guarded[0]);
+            Assert.Equal(0xBD, guarded[^2]);
+            Assert.Equal(0xBD, guarded[^1]);
+        }
+
+        static void WriteShort(HashSet<WindowRecord?> items, byte[] guarded)
+        {
+            var span = guarded.AsSpan(1, guarded.Length - 3);
+            var writer = new LuminPackWriter(ref span);
+            LuminPackSerializer.Serialize(ref writer, in items);
+        }
+    }
 #endif
 
     /// <summary>Combines short, empty and growth-forcing memory segments without duplicating the outer count.</summary>

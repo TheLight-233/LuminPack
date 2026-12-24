@@ -86,7 +86,7 @@ internal static class HashSetOwnerFile
                 c.W.Indented(() => c.W.Line("goto operationComplete_RootWrite;"));
             }
             if (entryStorage)
-                WriteEntries(c);
+                WriteEntries(c, "value", c.VariableSetElement());
             if (entryStorage || stringStorage)
                 c.CountedWriteFallback("value");
             else
@@ -98,18 +98,40 @@ internal static class HashSetOwnerFile
 
     /// <summary>Writes checked live entries, retaining the enumerator's behavior across callbacks.</summary>
     /// <param name="c">The element formatter and output context.</param>
-    private static void WriteEntries(EnumerableOwnerContext c)
+    /// <param name="source">The exact or checked framework set expression.</param>
+    /// <param name="record">The eligible variable-width element, if any.</param>
+    internal static void WriteEntries(EnumerableOwnerContext c, string source, PayloadRenderModel? record)
     {
         var w = c.W;
-        w.Line("if (global::LuminPack.Code.LuminPackMarshal.TryGetHashSetTraversal(value, out var view))");
+        w.Line("if (global::LuminPack.Code.LuminPackMarshal.TryGetHashSetTraversal(" + source + ", out var view))");
         w.Open();
         w.Line("int version = view._version;");
-        w.Line("int expected = value.Count;");
+        w.Line("int expected = " + source + ".Count;");
         w.Line("operationState.EnsureAdditionalCapacity(sizeof(int));");
         w.Line("int position = operationState.Position;");
         w.Line("operationState.WriteCollectionHeader(expected);");
         w.Line("int written = 0;");
-        var window = c.ObjectWindow;
+        if (record != null)
+        {
+            // No user code runs in the dense prefix. Commit it before a growth or profile fallback,
+            // then resume with the live version check even when the last record filled the window.
+            w.Line("if (global::System.IntPtr.Size == 8 && " + BinaryEmitter.Utf16RecordProfiles(w, "TLuminProfile") +
+                " && view._version == version && view._count == expected && view._freeCount == 0)");
+            w.Open();
+            w.Line("ref byte cursor = ref operationState.Cursor;");
+            w.Line("var entries = view._entries;");
+            w.Line("while (written < expected)");
+            w.Open();
+            w.Line("ref byte next = ref TryWriteRecord(ref operationState, ref cursor, operationState.RecordRoom(ref cursor), entries[written].Value);");
+            w.Line("if (" + c.Memory + ".IsNullRef(ref next)) break;");
+            w.Line("cursor = ref next;");
+            w.Line("written++;");
+            w.Close();
+            w.Line("operationState.Cursor = ref cursor;");
+            BinaryObjectWindow.WriteVariableHelper(w, record, c.Scalar);
+            w.Close();
+        }
+        var window = record == null ? c.ObjectWindow : null;
         if (window != null)
         {
             w.Line("if (operationState.RecordRoom() >= (long)expected * " + window.Width + ")");
@@ -130,7 +152,7 @@ internal static class HashSetOwnerFile
         {
             c.WriteElement("item");
             w.Line("written++;");
-        });
+        }, resume: record != null);
         // Remove and Clear can succeed without invalidating a modern HashSet enumerator.
         w.Line("if (written != expected) operationState.EndCollection(position, written);");
         w.Line("operationState.CheckBuffer();");
@@ -141,9 +163,10 @@ internal static class HashSetOwnerFile
     /// <summary>Writes each live item in the checked layout view's current enumeration order.</summary>
     /// <param name="w">The generated source writer.</param>
     /// <param name="writeItem">Emits the original element operation for the captured item.</param>
-    internal static void WriteLiveEntries(CodeWriter w, Action writeItem)
+    /// <param name="resume">Whether to skip the prefix of dense records already written.</param>
+    internal static void WriteLiveEntries(CodeWriter w, Action writeItem, bool resume = false)
     {
-        w.Line("for (int index = 0; ; index++)");
+        w.Line("for (int index = " + (resume ? "written" : "0") + "; ; index++)");
         w.Open();
         w.Line("if (version != view._version)");
         w.Indented(() => w.Line("global::LuminPack.Code.LuminPackExceptionHelper.ThrowCollectionModifiedDuringSerialization();"));

@@ -92,7 +92,7 @@ internal static class FormatterCapabilities
                 "System.Collections.Concurrent.ConcurrentStack" or "System.Collections.Concurrent.ConcurrentBag" or "System.Collections.Frozen.FrozenSet") &&
             FormatterRuntimeTraits.HasStaging(compilation))
             result.Add("CollectionStaging");
-        if (definition == "System.Collections.Generic.HashSet" &&
+        if (definition is "System.Collections.Generic.HashSet" or "System.Collections.Generic.ISet" or "System.Collections.Generic.IReadOnlySet" &&
             named.TypeArguments[0].IsReferenceType && named.TypeArguments[0].SpecialType != SpecialType.System_String &&
             FormatterOrderedCollectionTraits.HasHashSetTraversal(compilation))
             result.Add("HashSetTraversal");

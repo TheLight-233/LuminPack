@@ -33,6 +33,16 @@ internal sealed partial class EnumerableOwnerContext
     internal BinaryObjectWindow? ObjectWindow => BinaryObjectWindow.Create(_set, _set.FindFormatter(Sequence),
         _element ?? (Payload == null ? null : _set.FindFormatter(Scalar)));
 
+    /// <summary>Finds a positional reference record whose variable fields can be captured without callbacks.</summary>
+    /// <returns>The per-element bound, or null when this formatter requires the normal traversal.</returns>
+    internal PayloadRenderModel? VariableSetElement()
+    {
+        if (!Forwarded || !Supports("HashSetTraversal"))
+            return null;
+        BinaryObjectWindow.Create(_set, _set.FindFormatter(Sequence), _element, out var record);
+        return record;
+    }
+
     /// <summary>Finds a concrete record that the legacy exact List writer can reserve and write together.</summary>
     /// <returns>The resulting <c>PayloadRenderModel</c>, or null when unavailable.</returns>
     internal PayloadRenderModel? ReservableListElement() => FormatterElementEmitter.ReservableCollectionElement(_set, _element);

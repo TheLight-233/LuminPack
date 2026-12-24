@@ -261,23 +261,7 @@ internal static class ContiguousOwnerFile
             w.Line("if (index == items.Length) return;");
             w.Line("items = items.Slice(index);");
             w.Close();
-            w.Line(w.MethodImpl("AggressiveInlining"));
-            w.Line("static ref byte TryWriteRecord(scoped ref " + WriterType + " writer, ref byte start, int room, " + element.Type + " item)");
-            w.Open();
-            w.Line("if (item is null)");
-            w.Open();
-            w.Line("if (room < " + (record.UnionRoot ? "4" : "1") + ") return ref " + Unsafe + ".NullRef<byte>();");
-            string marker = record.UnionRoot ? "0u" : "(byte)255";
-            w.Line("return ref " + WriterType + ".WriteReserved(ref start, " + marker + ");");
-            w.Close();
-            if (record.UnionRoot)
-                UnionEmitter.WriteVariableCases(record, w);
-            else
-            {
-                w.Line("var value = item;");
-                BinaryEmitter.WriteVariableRecord(record, w, null);
-            }
-            w.Close();
+            BinaryObjectWindow.WriteVariableHelper(w, record, element.Type);
         }
 
         void RawSequenceWrite(CodeWriter w)

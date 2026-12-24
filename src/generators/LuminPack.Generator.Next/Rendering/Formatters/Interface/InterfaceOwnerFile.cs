@@ -98,6 +98,8 @@ internal static class InterfaceOwnerFile
             w.Line("global::System.ReadOnlySpan<" + scalar + "> items;");
         w.Line("if (value.GetType() == typeof(" + type + "))");
         w.Open();
+        if (setInterface && c.VariableSetElement() is { } variable)
+            HashSetOwnerFile.WriteEntries(c, c.Memory + ".As<" + type + ">(value)", variable);
         if (setInterface && c.ObjectWindow is { } setWindow)
         {
             w.Line("var records = " + c.Memory + ".As<" + type + ">(value);");
