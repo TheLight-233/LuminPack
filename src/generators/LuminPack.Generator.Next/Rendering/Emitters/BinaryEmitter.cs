@@ -63,11 +63,21 @@ internal static partial class BinaryEmitter
     /// <param name="model">The child reader that owns the object marker.</param>
     /// <returns>Whether the child can consume its marker once before reading into a local.</returns>
     internal static bool CanReadStagedSlot(PayloadRenderModel model) =>
-        CanReadTextSlot(model) || HasPlainObjectBoundary(model) && RenderModelFactory.Covered(model) &&
+        CanReadTextSlot(model) || CanReadListSlot(model) || HasPlainObjectBoundary(model) && RenderModelFactory.Covered(model) &&
         model.DeclaredProfile == null && model.ConstructorArguments == null && model.Limits?.Bounded != true &&
         model.Members.Any(field => field.Kind == RenderMemberKind.Object) &&
         model.Members.All(field => !field.Property && !field.Mirrored && !field.Volatile && field.ScopeProfile == null &&
             (field.IsFixed || field.Kind == RenderMemberKind.Object));
+
+    /// <summary>Checks whether an ordinary record with raw list fields owns a single checked slot marker.</summary>
+    /// <param name="model">The positional record being read.</param>
+    /// <returns>Whether the checked marker may clear the destination before any field operation.</returns>
+    internal static bool CanReadListSlot(PayloadRenderModel model) =>
+        HasPlainObjectBoundary(model) && model.DeclaredProfile == null && model.ConstructorArguments == null &&
+        model.Limits?.Bounded != true && model.Members.Any(member => member.ReservableSpan) &&
+        model.Members.All(member => !member.Property && !member.Mirrored && !member.Volatile && member.ScopeProfile == null &&
+            (member.IsFixed || member.Kind == RenderMemberKind.Text || member.ReservableSpan &&
+             member.TypeName.StartsWith("global::System.Collections.Generic.List<", StringComparison.Ordinal)));
 
     /// <summary>Emits the complete binary file body.</summary>
     /// <param name="model">The covered type.</param>

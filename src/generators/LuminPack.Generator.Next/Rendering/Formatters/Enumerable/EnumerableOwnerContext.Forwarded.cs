@@ -7,6 +7,21 @@ internal sealed partial class EnumerableOwnerContext
 {
     private const string PackMarshal = "global::LuminPack.Code.LuminPackMarshal";
 
+    /// <summary>Finds an ordinary class whose fields can reuse an unobserved list slot without invoking user code.</summary>
+    /// <returns>The concrete record with a single checked slot marker, when available.</returns>
+    internal PayloadRenderModel? ObservableSlot()
+    {
+        if (!Supports("UnobservedObservableList") || _set.Options?.Net8 != true ||
+            _element is not { OrdinaryObject: true, Definition: FormatterDefinitions.PayloadReference,
+                Payload: RecordModel { Policy.TrackReferences: false, Derived: false, CollectionBase: null } record } ||
+            !FormatterElementEmitter.CanSkipEmptySlotPeek(_element) ||
+            RenderModelFactory.Create(record, _set.Options) is not { } model)
+            return null;
+        if (BinaryEmitter.CanReadTextSlot(model) || BinaryEmitter.CanReadFixedSlot(model))
+            return model;
+        return BinaryEmitter.CanReadListSlot(model) && ReservableListElement() != null ? model : null;
+    }
+
     /// <summary>Gets the fixed or nullable class window available for this concrete sequence.</summary>
     internal BinaryObjectWindow? ObjectWindow => BinaryObjectWindow.Create(_set, _set.FindFormatter(Sequence),
         _element ?? (Payload == null ? null : _set.FindFormatter(Scalar)));

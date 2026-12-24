@@ -31,6 +31,7 @@ internal static class ObservableCollectionOwnerFile
         string t = c.Scalar;
         if (c.Text && c.Supports("UnobservedObservableList"))
             WrapperTraversal.ReadObservableStrings(c, mutable: true);
+        var slot = c.ObservableSlot();
         w.Line("if (value is null)");
         w.Indented(() => w.Line("value = new " + c.Sequence + "();"));
         w.Line("else");
@@ -52,7 +53,14 @@ internal static class ObservableCollectionOwnerFile
             w.Line("goto operationComplete_RootRead;");
             w.Close();
         }
-        w.Line("value.Clear();");
+        if (slot != null && BinaryEmitter.HasReadProfile(slot))
+        {
+            // A custom profile may invoke user code during decoding. Keep its cleared slots.
+            ImmutableInterfaceOwnerFile.TextProbeGuard(w, minimum: 1);
+            w.Line("if (!track) value.Clear();");
+        }
+        else
+            w.Line(slot != null ? "if (length == 0) value.Clear();" : "value.Clear();");
         w.Close();
         w.Blank();
         w.Line("if (length == 0)");
@@ -63,9 +71,37 @@ internal static class ObservableCollectionOwnerFile
         // Both the observed path and the direct span can declare packed or tagged transfer locals.
         if (c.ContiguousLayout)
             w.Open();
-        WrapperTraversal.ReadSpan(c, "span");
+        if (slot == null)
+            WrapperTraversal.ReadSpan(c, "span");
+        else
+            ReadRecords(c, slot);
         if (c.ContiguousLayout)
             w.Close();
+    }
+
+    /// <summary>Refills verified ordinary object slots and drops the unfinished tail on failure.</summary>
+    /// <param name="c">The binary observable collection context.</param>
+    /// <param name="slot">The concrete record owning the checked null marker.</param>
+    private static void ReadRecords(EnumerableOwnerContext c, PayloadRenderModel slot)
+    {
+        var w = c.W;
+        string profile = BinaryEmitter.HasReadProfile(slot) ? "<TLuminProfile>" : "";
+        w.Line("ref var first = ref " + c.Marshal + ".GetReference(span);");
+        w.Line("int filled = 0;");
+        w.Line("try");
+        w.Open();
+        w.Line("do");
+        w.Open();
+        w.Line("global::LuminPack.LuminPackSerializer.LuminRoots_" + slot.Readable + ".RootReadSlot" + profile +
+            "(ref operationState, ref " + c.Memory + ".Add(ref first, (nint)(uint)filled));");
+        w.Close();
+        w.Line("while (++filled < length);");
+        w.Close();
+        w.Line("catch");
+        w.Open();
+        w.Line("span.Slice(filled).Clear();");
+        w.Line("throw;");
+        w.Close();
     }
 
     /// <summary>Reads into an observed or derived destination using the framework's notification and reentrancy rules.</summary>
