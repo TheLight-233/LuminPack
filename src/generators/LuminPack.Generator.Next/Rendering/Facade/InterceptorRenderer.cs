@@ -636,7 +636,7 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
             return RawSpanWrite(shape);
         if (FixedRoot(shape) is { } fixedRoot)
         {
-            if (shape.Kind is not (EntryKind.RawArray or EntryKind.BigInteger or EntryKind.BitArray))
+            if (shape.Kind is not (EntryKind.RawArray or EntryKind.RawRectangle or EntryKind.BigInteger or EntryKind.BitArray))
                 return fixedRoot.Prepare + "                var buffer = new byte[length];\n" +
                     "                ref byte destination = ref global::System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(buffer);\n" +
                     fixedRoot.Store + "                return buffer;\n";
@@ -761,6 +761,8 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
                     "                int length = checked(sizeof(int) + byteCount);\n",
                     "                LuminPackWriter.Write(ref destination, byteCount);\n" +
                     "                value.TryWriteBytes(global::System.Runtime.InteropServices.MemoryMarshal.CreateSpan(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref destination, sizeof(int)), byteCount), out _);\n");
+            case EntryKind.RawRectangle:
+                return RawRectangle(shape);
             case EntryKind.RawArray:
                 return ("                var items = value;\n" +
                     "                int length = LuminPackWriter.SpanRecordBound<" + shape.Element + ">(items is null, items?.Length ?? 0);\n",
@@ -768,6 +770,33 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
             default:
                 return null;
         }
+    }
+
+    /// <summary>Reserves the fixed dimensions and count with the rectangular array's native payload.</summary>
+    /// <param name="shape">The native element and width of the marker, dimensions and count.</param>
+    /// <returns>Validation and storage for both allocating and retained roots.</returns>
+    private static (string Prepare, string Store) RawRectangle(EntryShape shape)
+    {
+        const string memory = "global::System.Runtime.CompilerServices.Unsafe";
+        int header = shape.Width!.Value;
+        int rank = (header - 1) / sizeof(int) - 1;
+        var axes = Enumerable.Range(0, rank).Select(axis => axis.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        string bounds = string.Join(" || ", axes.Select(axis => "items.GetLowerBound(" + axis + ") != 0"));
+        string dimensions = string.Concat(axes.Select(axis =>
+            "                    LuminPackWriter.Write(ref " + memory + ".Add(ref destination, 1 + sizeof(int) * " + axis + "), items.GetLength(" + axis + "));\n"));
+        string size = header.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return ("                var items = value;\n" +
+            "                if (items is not null && (" + bounds + "))\n" +
+            "                    global::LuminPack.Code.LuminPackExceptionHelper.ThrowNotSupportedException(\"Binary multidimensional arrays require zero lower bounds.\");\n" +
+            "                int length = items is null ? 1 : checked(" + size + " + items.Length * " + memory + ".SizeOf<" + shape.Element + ">());\n",
+            "                if (items is null) destination = LuminPackCode.NullObject;\n" +
+            "                else\n                {\n" +
+            "                    destination = 0;\n" + dimensions +
+            "                    LuminPackWriter.Write(ref " + memory + ".Add(ref destination, " + size + " - sizeof(int)), items.Length);\n" +
+            "                    if (items.Length != 0)\n" +
+            "                        global::LuminPack.Code.LuminPackMarshal.CopyBlockUnaligned(ref " + memory + ".Add(ref destination, " + size + "),\n" +
+            "                            ref global::LuminPack.Code.LuminPackMarshal.DangerousGetArrayDataReference<" + shape.Element + ">(items), (uint)(length - " + size + "));\n" +
+            "                }\n");
     }
 
     /// <summary>Uses the existing retained window for state-free fixed records and bounded text roots.</summary>

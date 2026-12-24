@@ -127,6 +127,35 @@ public sealed class RectangularArrayReuseTest
         Assert.Equal(-2, secondAlias.Id);
     }
 
+    /// <summary>Checks the allocating and retained root writers against the complete rectangular record.</summary>
+    [Fact]
+    public void RawRectangleWritesExactAxesAndPayload()
+    {
+        long[,,] source = new long[2, 1, 3] { { { long.MinValue, 17, 2 } }, { { -4, 33, long.MaxValue } } };
+        byte[] bytes = LuminPackSerializer.Serialize(source);
+        Assert.Equal(17 + source.Length * sizeof(long), bytes.Length);
+        Assert.Equal(0, bytes[0]);
+        Assert.Equal(new[] { 2, 1, 3, 6 }, Enumerable.Range(0, 4).Select(i => WireBytes.Read<int>(bytes.AsSpan(1 + i * 4))));
+        Assert.Equal(source.Cast<long>(), Enumerable.Range(0, source.Length).Select(i => WireBytes.Read<long>(bytes.AsSpan(17 + i * 8))));
+
+        var empty = new long[2, 0, 4];
+        byte[] header = LuminPackSerializer.Serialize(empty);
+        Assert.Equal(17, header.Length);
+        Assert.Equal(new[] { 2, 0, 4, 0 }, Enumerable.Range(0, 4).Select(i => WireBytes.Read<int>(header.AsSpan(1 + i * 4))));
+        long[,,] missing = null!;
+        Assert.Equal(new byte[] { 255 }, LuminPackSerializer.Serialize(missing));
+        using var buffer = new LuminBufferWriter(true);
+        LuminPackSerializer.Serialize(source, buffer);
+        LuminPackSerializer.Serialize(empty, buffer);
+        LuminPackSerializer.Serialize(missing, buffer);
+        Assert.Equal(bytes.Concat(header).Append((byte)255), buffer.GetSpan().ToArray());
+
+        var shifted = (long[,,])Array.CreateInstance(typeof(long), [2, 1, 3], [0, -1, 0]);
+        Assert.Throws<NotSupportedException>(() => LuminPackSerializer.Serialize(shifted));
+        Assert.Throws<NotSupportedException>(() => LuminPackSerializer.Serialize(shifted, buffer));
+        Assert.Equal(bytes.Concat(header).Append((byte)255), buffer.GetSpan().ToArray());
+    }
+
     /// <summary>Requires the full raw matrix payload before overwriting a matching array.</summary>
     [Fact]
     public void RawMatrixRequiresTheCompleteWindowBeforeOverwritingAliases()

@@ -186,6 +186,11 @@ internal static partial class TypeModelFactory
                 payload is RecordModel { Implicit: false, Derived: false } &&
                 RenderModelFactory.Create(payload, Options) is { } boundedRoot && BinaryEmitter.CanReserveBoundedNullableObject(boundedRoot))
                 return new EntryShape(EntryKind.BoundedNullableObject, boundedRoot.Readable);
+            if (type is IArrayTypeSymbol { Rank: > 1 } rectangle && HasRetainedDirectWrite &&
+                IsKnownScalar(rectangle.ElementType) &&
+                member is SpecialMember { Formatter: { Arguments.Length: 1 } rectangular } &&
+                rectangular.Arguments[0] is { RawCollection: true, Layout: null })
+                return new EntryShape(EntryKind.RawRectangle, FormatterName(rectangle.ElementType), 1 + sizeof(int) * (rectangle.Rank + 1));
             if (type is IArrayTypeSymbol { IsSZArray: true } array)
             {
                 if (HasRetainedDirectWrite && IsKnownScalar(array.ElementType))

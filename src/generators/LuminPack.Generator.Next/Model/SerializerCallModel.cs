@@ -118,6 +118,9 @@ internal enum EntryKind
     /// <summary>A count followed by a native contiguous payload.</summary>
     RawArray,
 
+    /// <summary>A rectangular array with dimensions, count and a contiguous native payload.</summary>
+    RawRectangle,
+
     /// <summary>A framework list with a count followed by a native contiguous payload.</summary>
     RawList,
 
@@ -206,7 +209,7 @@ internal readonly struct EntryShape : IEquatable<EntryShape>
 
     internal readonly string? Element;
 
-    /// <summary>The wire width when known independently of the element's native storage.</summary>
+    /// <summary>The known wire width, or the header width for a raw rectangular array.</summary>
     internal readonly int? Width;
 
     /// <summary>Whether binary span reads can omit the operation-state lease.</summary>
