@@ -477,7 +477,7 @@ public sealed class RawScalarSpanSafetyTest
         set.Remove(set.First());
         Check(set);
 
-        foreach (int count in new[] { 15, 16, 17, 63, 64, 65 })
+        foreach (int count in new[] { 0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 63, 64, 65 })
         {
             var pairs = Enumerable.Range(0, count).Select(i => i.ToString("D3").PadRight(4 + (i / 2) % 13, '\u00E9')).ToHashSet();
             Check(pairs);
