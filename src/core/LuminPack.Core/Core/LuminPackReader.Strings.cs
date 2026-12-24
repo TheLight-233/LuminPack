@@ -707,6 +707,92 @@ namespace LuminPack.Core
         private static bool IsShortLatin1Header(int header) =>
             (header & 1) != 0 && (uint)((header >> 1) - 4) <= 12;
 
+        /// <summary>Checks two equal-length compact records of four to seven bytes in one vector.</summary>
+        /// <param name="cursor">The start of the two complete checked records including their headers.</param>
+        /// <param name="a">The first equal-length candidate.</param>
+        /// <param name="b">The second equal-length candidate.</param>
+        /// <param name="back">The distance between the first and last four payload bytes.</param>
+        /// <returns>Whether both complete strings match.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool MatchSmallLatin1Pair(ref byte cursor, string a, string b, uint back)
+        {
+            // The last eight bytes of each record include one to four header bytes. The
+            // shuffle selects the first and last four payload bytes of each record only.
+            var tails = Vector128.Create(Vector64.LoadUnsafe(ref cursor, back), Vector64.LoadUnsafe(ref cursor, 8 + 2 * back));
+            var indices = Vector128.Create((byte)4, 5, 6, 7, 4, 5, 6, 7, 12, 13, 14, 15, 12, 13, 14, 15) -
+                Vector128.Create(0x01010101UL * back).AsByte();
+            var input = Internal.Simd128.Shuffle(tails, indices);
+            ref ushort left = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(a.AsSpan()));
+            ref ushort right = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(b.AsSpan()));
+            var first = Vector128.Create(Vector64.LoadUnsafe(ref left), Vector64.LoadUnsafe(ref left, back));
+            var second = Vector128.Create(Vector64.LoadUnsafe(ref right), Vector64.LoadUnsafe(ref right, back));
+            var high = (first | second) & Vector128.Create((ushort)0xff00);
+            return ((StringSerializer.NarrowValidatedLatin1(first, second) ^ input) | high.AsByte()) == Vector128<byte>.Zero;
+        }
+
+        /// <summary>Checks the unchanged prefix locally before publishing its complete byte count once.</summary>
+        /// <param name="slots">Candidate strings in collection order.</param>
+        /// <param name="header">The first checked compact header.</param>
+        /// <param name="remaining">The complete validated input window.</param>
+        /// <param name="consumed">The width of all matched records.</param>
+        /// <returns>The number of unchanged strings.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
+        private int MatchShortLatin1Prefix(scoped Span<string?> slots, int header, uint remaining, out uint consumed)
+        {
+            uint initial = remaining;
+            ref byte cursor = ref Current;
+            ref string? first = ref MemoryMarshal.GetReference(slots);
+            int count = 0;
+            // Read adjacent equal-width records under a single bound. Check each header before
+            // using the common stride, then resume at the first width change or unmatched slot.
+            do
+            {
+                int length = header >> 1;
+                uint stride = (uint)(sizeof(int) + length);
+                uint pairBytes = 2 * stride;
+                while (count <= slots.Length - 2 && remaining >= pairBytes &&
+                       Read<int>(ref cursor) == header && Read<int>(ref Unsafe.Add(ref cursor, (nint)stride)) == header)
+                {
+                    string? a = Unsafe.Add(ref first, (nint)(uint)count);
+                    string? b = Unsafe.Add(ref first, (nint)(uint)(count + 1));
+                    if (a is null || b is null || a.Length != length || b.Length != length)
+                        break;
+                    ref byte bytes = ref Unsafe.Add(ref cursor, sizeof(int));
+                    if (length < 8 && Internal.Simd128.CanShuffle && BitConverter.IsLittleEndian)
+                    {
+                        if (!MatchSmallLatin1Pair(ref cursor, a, b, (uint)(length - 4)))
+                            break;
+                    }
+                    else if (!(StringSerializer.MatchesShortLatin1(ref bytes, a, length) &
+                               StringSerializer.MatchesShortLatin1(ref Unsafe.Add(ref bytes, (nint)stride), b, length)))
+                        break;
+                    cursor = ref Unsafe.Add(ref cursor, (nint)pairBytes);
+                    remaining -= pairBytes;
+                    count += 2;
+                }
+                if (count == slots.Length || remaining < sizeof(int))
+                    break;
+                int next = Read<int>(ref cursor);
+                if (next == header)
+                {
+                    string? text = Unsafe.Add(ref first, (nint)(uint)count);
+                    if (text is null || text.Length != length || stride > remaining ||
+                        !StringSerializer.MatchesShortLatin1(ref Unsafe.Add(ref cursor, sizeof(int)), text, length))
+                        break;
+                    count++;
+                    cursor = ref Unsafe.Add(ref cursor, (nint)stride);
+                    remaining -= stride;
+                    if (count == slots.Length || remaining < sizeof(int))
+                        break;
+                    next = Read<int>(ref cursor);
+                }
+                header = next;
+            } while (IsShortLatin1Header(header));
+            consumed = initial - remaining;
+            AdvanceInStringWindow((int)consumed, initial);
+            return count;
+        }
+
         /// <summary>Reads consecutive short Latin-1 length records with one captured input window.</summary>
         /// <param name="slots">The destination slots, including any candidates for reuse.</param>
         /// <param name="header">The first short Latin-1 header, already read at the cursor.</param>
@@ -717,6 +803,16 @@ namespace LuminPack.Core
         {
             int i = 0;
             ref string? first = ref MemoryMarshal.GetReference(slots);
+            if (slots.Length >= 4 && first is not null)
+            {
+                i = MatchShortLatin1Prefix(slots, header, remaining, out uint consumed);
+                remaining -= consumed;
+                if (i == slots.Length || remaining < sizeof(int))
+                    return i;
+                header = Read<int>(ref Current);
+                if (!IsShortLatin1Header(header))
+                    return i;
+            }
             do
             {
                 int length = header >> 1;

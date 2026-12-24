@@ -13,6 +13,60 @@ namespace LuminPackUnitTest;
 public sealed class CompactStringRecordTest
 {
 #if NET8_0_OR_GREATER
+    /// <summary>Checks both windows of each paired record, including differences only in the UTF-16 high byte.</summary>
+    [Fact]
+    public void RetainedPrefixRequiresEveryCharacterAndHeader()
+    {
+        for (int width = 4; width <= 16; width++)
+        {
+            string[] values = Enumerable.Range(0, 7).Select(i =>
+                new string(Enumerable.Range(0, width).Select(j => (char)((37 * i + 67 * j) & 255)).ToArray())).ToArray();
+            byte[] wire = LuminPackSerializer.Serialize(values);
+            for (int slot = 0; slot < values.Length; slot++)
+            {
+                for (int index = 0; index < width; index++)
+                {
+                    foreach (int mask in new[] { 1, 256 })
+                    {
+                        var copy = (string[])values.Clone();
+                        char[] chars = copy[slot].ToCharArray();
+                        chars[index] = (char)(chars[index] ^ mask);
+                        var stale = copy[slot] = new string(chars);
+                        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref copy));
+                        Assert.NotSame(stale, copy![slot]);
+                        Assert.Equal(values[slot], copy[slot]);
+                        for (int i = 0; i < values.Length; i++)
+                            if (i != slot)
+                                Assert.Same(values[i], copy[i]);
+                    }
+                }
+            }
+
+            // The first two pairs match. The last header or its payload may be incomplete.
+            for (int end = wire.Length - width - sizeof(int); end < wire.Length; end++)
+            {
+                var copy = (string[])values.Clone();
+                Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(wire.AsSpan(0, end), ref copy));
+                for (int i = 0; i < values.Length; i++)
+                    Assert.Same(values[i], copy![i]);
+            }
+        }
+    }
+
+    /// <summary>Exercises width changes, null slots and a wide second record after a matched run.</summary>
+    [Fact]
+    public void RetainedPairsResumeAtTheFirstDifferentWidth()
+    {
+        string?[] values = ["abcd", "efgh", "abcde", "fghij", "klmno", "abcdefg", "hijklmn", "A\u0100BCDEF", null,
+            "01234567", "89abcdef", new string('x', 23), string.Empty];
+        var copy = values.Select(s => s is null ? null : new string(s.AsSpan())).ToArray();
+        var before = copy.ToArray();
+        byte[] wire = LuminPackSerializer.Serialize(values);
+        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref copy));
+        for (int i = 0; i < values.Length; i++)
+            Assert.Same(before[i], copy![i]);
+    }
+
     /// <summary>Checks compact strings between fixed fields in exact-size tuple and pair entries.</summary>
     [Fact]
     public void EmbeddedShortStringsLeaveAdjacentFieldsIntact()
