@@ -693,7 +693,7 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
         public void ReadStrings<TOptions>(Span<string?> strings) where TOptions : struct, ILuminPackOptions => default(TOptions).ReadSlots(ref this, strings);
 
-        /// <summary>Consumes checked short Latin-1 slots before the remaining UTF-16 length records.</summary>
+        /// <summary>Consumes checked compact and medium runs before the remaining UTF-16 length records.</summary>
         /// <param name="strings">The destination slots, in wire order.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void ReadUtf16LengthSlots(scoped Span<string?> strings)
@@ -708,6 +708,9 @@ namespace LuminPack.Core
                     int header = Read<int>(ref Current);
                     if (IsShortLatin1Header(header))
                         strings = strings.Slice(ReadShortLatin1Prefix(strings, header, (uint)available));
+                    else if (System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported &&
+                        (uint)(header - 34) <= 15 && strings[0] is not null)
+                        strings = strings.Slice(ReadMediumPrefix(strings, header, (uint)available));
                 }
             }
 #endif
@@ -732,6 +735,63 @@ namespace LuminPack.Core
         }
 
 #if NET8_0_OR_GREATER
+        /// <summary>Decodes a run of 17 to 24 characters in either UTF-16 length encoding.</summary>
+        /// <param name="slots">The candidate strings in collection order.</param>
+        /// <param name="header">The first checked header, from 34 through 49.</param>
+        /// <param name="remaining">The validated bytes from the current header to the end.</param>
+        /// <returns>The number of complete records published to the destination.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
+        private int ReadMediumPrefix(scoped Span<string?> slots, int header, uint remaining)
+        {
+            int index = 0;
+            do
+            {
+                bool compact = (header & 1) != 0;
+                int bytes = compact ? header >> 1 : header;
+                int width = sizeof(int) + bytes;
+                ref byte payload = ref Unsafe.Add(ref Current, sizeof(int));
+                AdvanceInStringWindow(width, remaining);
+                remaining -= (uint)width;
+                ref string? slot = ref slots[index++];
+                string? current = slot;
+                int length = header >> 1;
+                nuint tail = (uint)(length - 8);
+                Vector128<ushort> first, middle, last;
+                if (compact)
+                {
+                    (first, middle) = Vector128.Widen(Vector128.LoadUnsafe(ref payload));
+                    last = System.Runtime.Intrinsics.Arm.AdvSimd.ZeroExtendWideningLower(Vector64.LoadUnsafe(ref payload, tail));
+                }
+                else
+                {
+                    first = Vector128.LoadUnsafe(ref payload).AsUInt16();
+                    middle = Vector128.LoadUnsafe(ref payload, 16).AsUInt16();
+                    last = Vector128.LoadUnsafe(ref payload, tail * 2).AsUInt16();
+                }
+                // Reuse the three decoded blocks on a miss. Publish a replacement only after all its stores.
+                bool match = false;
+                if (current is not null && current.Length == length)
+                {
+                    ref ushort previous = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(current.AsSpan()));
+                    match = ((first ^ Vector128.LoadUnsafe(ref previous)) | (middle ^ Vector128.LoadUnsafe(ref previous, 8)) |
+                        (last ^ Vector128.LoadUnsafe(ref previous, tail))) == Vector128<ushort>.Zero;
+                }
+                if (!match)
+                {
+                    string result = FastString.Allocate(length);
+                    ref ushort destination = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in result.GetPinnableReference()));
+                    first.StoreUnsafe(ref destination);
+                    middle.StoreUnsafe(ref destination, 8);
+                    last.StoreUnsafe(ref destination, tail);
+                    slot = result;
+                }
+                if (index == slots.Length || remaining < sizeof(int))
+                    break;
+                header = Read<int>(ref Current);
+            } while ((uint)(header - 34) <= 15);
+            return index;
+        }
+
         /// <summary>Tests for a compact length header carrying four to sixteen Latin-1 bytes.</summary>
         /// <param name="header">The complete length header.</param>
         /// <returns>Whether the short decoder can consume the payload.</returns>

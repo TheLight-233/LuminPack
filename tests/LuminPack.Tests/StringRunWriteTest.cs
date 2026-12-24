@@ -181,14 +181,27 @@ public sealed class StringRunWriteTest
     }
 
     /// <summary>Checks the cursor, published slots and retained references at every truncation of a mixed string run.</summary>
-    [Fact]
-    public void StringSpanReadsPublishTheSamePrefixAsSingleRecords()
+    /// <param name="medium">Whether to start with occupied medium-width compact and raw slots.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StringSpanReadsPublishTheSamePrefixAsSingleRecords(bool medium)
     {
         string?[] values = ["four", "se\u00ffven!", "12345678", "123456789", new string('\u00e9', 16), "keep",
             "replace", new string('x', 17), "abc", "\u4e2d\u6587", null, "", "z"];
+        if (medium)
+            values = [new string('x', 17), new string('界', 17), new string('á', 24), new string('字', 24),
+                new string('ÿ', 20), new string('語', 22), new string('a', 18), new string('x', 25), null, "", "end"];
         byte[] records = Records(values).ToArray();
         var initial = new string?[values.Length];
-        initial[5] = new string("keep".ToCharArray());
+        if (medium)
+        {
+            initial[0] = new string('x', 17);
+            initial[1] = new string('界', 16) + "x";
+            initial[2] = new string('á', 23) + "y";
+            initial[3] = new string('字', 24);
+        }
+        initial[5] = new string(values[5]!.ToCharArray());
         initial[6] = "previous";
         for (int length = 0; length <= records.Length; length++)
         {
