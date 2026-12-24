@@ -7,6 +7,39 @@ namespace LuminPackUnitTest;
 /// <summary>Protects checked hash-tree copying across leaf shapes, collisions and element storage.</summary>
 public sealed class ImmutableHashTraversalTest
 {
+    /// <summary>Checks signed traversal, verified prefixes and the indexed fallback for duplicates or unsorted keys.</summary>
+    [Fact]
+    public void OrderedIntegerSetsPreserveAllDefaultHashSemantics()
+    {
+        foreach (int count in new[] { 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 127, 128, 255, 256, 257, 4097 })
+        {
+            var items = Enumerable.Range(-count / 2, count + 1).Select(i => 13 * i).ToArray();
+            items[count - 1] = int.MaxValue;
+            items[count] = 99;
+            if (count > 1)
+                items[0] = int.MinValue;
+            Check(items, count);
+            if (count < 2)
+                continue;
+            (items[0], items[1]) = (items[1], items[0]);
+            Check(items, count);
+            items[0] = items[1];
+            Check(items, count);
+        }
+
+        static void Check(int[] items, int count)
+        {
+            var expected = ImmutableHashSet.CreateRange(items.Take(count));
+            var actual = LuminTreeStorage.CreateFrameworkImmutableHashSet(items, count);
+            Assert.Equal(expected.ToArray(), actual.ToArray());
+            var builder = actual.ToBuilder();
+            builder.ExceptWith(items.Where((_, index) => index % 3 == 0));
+            builder.Add(17);
+            Assert.Equal(expected.Except(items.Where((_, index) => index % 3 == 0)).Add(17).ToArray(), builder.ToImmutable().ToArray());
+            Assert.Equal(expected.ToArray(), actual.ToArray());
+        }
+    }
+
     /// <summary>Preserves the collection's enumeration order with either distinct or colliding hash codes.</summary>
     /// <param name="count">The number of distinct items.</param>
     [Theory]

@@ -1627,10 +1627,28 @@ public static partial class LuminTreeStorage
     private static object CreateHashNode<T>(object emptyList, in HashOffsets offsets, T[] items, long indexedHash,
         object left, object right, int count)
     {
-        object node = offsets.Tree.New();
-        Field<int>(node, offsets.Tree.Key) = (int)(indexedHash >> 32);
+        return InitializeHashNode(offsets.Tree.New(), emptyList, in offsets, (int)(indexedHash >> 32),
+            items[(int)(uint)indexedHash], left, right, count);
+    }
+
+    /// <summary>Fills one private, collision-free bucket and freezes the completed subtree.</summary>
+    /// <typeparam name="T">The item or dictionary pair.</typeparam>
+    /// <param name="node">The verified unpublished node.</param>
+    /// <param name="emptyList">The framework sentinel for an empty collision list.</param>
+    /// <param name="offsets">The verified node and bucket layout.</param>
+    /// <param name="hash">The signed primary hash.</param>
+    /// <param name="item">The only item with this hash.</param>
+    /// <param name="left">The subtree of smaller hashes.</param>
+    /// <param name="right">The subtree of larger hashes.</param>
+    /// <param name="count">The element count of this median split.</param>
+    /// <returns>The completed frozen node.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static object InitializeHashNode<T>(object node, object emptyList, in HashOffsets offsets, int hash,
+        T item, object left, object right, int count)
+    {
+        Field<int>(node, offsets.Tree.Key) = hash;
         ref byte bucket = ref Field<byte>(node, offsets.Tree.Value);
-        Field<T>(ref bucket, offsets.First) = items[(int)(uint)indexedHash];
+        Field<T>(ref bucket, offsets.First) = item;
         Field<object>(ref bucket, offsets.Additional) = emptyList;
         Field<object>(node, offsets.Tree.Left) = left;
         Field<object>(node, offsets.Tree.Right) = right;
@@ -2012,6 +2030,9 @@ public static partial class LuminTreeStorage
         internal readonly bool Counted;
         internal readonly Type? Type;
         private readonly Func<object>? _factory;
+
+        /// <summary>Whether the supplied allocator returned exactly the expected framework node type.</summary>
+        internal bool HasFactory => _factory is not null;
 
         /// <summary>Locates the named fields of a node type.</summary>
         /// <param name="node">The node type, or null when its metadata is unavailable.</param>

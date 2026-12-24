@@ -201,6 +201,35 @@ public static partial class LuminTreeStorage
         return 2;
     }
 
+#if NET10_0_OR_GREATER
+    /// <summary>Links signed integers in verified hash order without a separate index array.</summary>
+    /// <param name="items">The strictly increasing prefix of decoded values.</param>
+    /// <param name="start">First index in this subtree.</param>
+    /// <param name="count">Number of items in this subtree, at least two.</param>
+    /// <param name="empty">The framework's empty tree node.</param>
+    /// <param name="emptyList">The framework's empty collision list.</param>
+    /// <returns>The frozen root in the same lower-median shape as the indexed builder.</returns>
+    private static object LinkOrderedIntegers(int[] items, int start, int count, object empty, object emptyList)
+    {
+        int before = (count - 1) >> 1;
+        int middle = start + before;
+        int after = count - before - 1;
+        object left = before == 0 ? empty : before == 1
+            ? Node(items[start], empty, empty, emptyList, 1)
+            : LinkOrderedIntegers(items, start, before, empty, emptyList);
+        object right = after == 1 ? Node(items[middle + 1], empty, empty, emptyList, 1)
+            : LinkOrderedIntegers(items, middle + 1, after, empty, emptyList);
+        return Node(items[middle], left, right, emptyList, count);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static object Node(int value, object left, object right, object emptyList, int count)
+        {
+            return InitializeHashNode(NodeAllocators.ImmutableHashSetNode<int>.New(), emptyList,
+                in ImmutableHashSetLayout<int>.Hash, value, value, left, right, count);
+        }
+    }
+#endif
+
     /// <summary>Orders hashes and constructs only the final nodes, preserving the first element of each equality class.</summary>
     /// <typeparam name="T">The validated framework element type.</typeparam>
     /// <param name="items">The original decoded element storage, never modified or retained.</param>
@@ -208,6 +237,19 @@ public static partial class LuminTreeStorage
     /// <returns>The completed immutable hash set.</returns>
     private static ImmutableHashSet<T> BuildFrameworkHash<T>(T[] items, int count)
     {
+#if NET10_0_OR_GREATER
+        // Int32 is its own default hash. A strictly increasing prefix already is a
+        // collision-free traversal in signed hash order, including Int32.MinValue.
+        if (typeof(T) == typeof(int) && count >= 8 && ImmutableHashSetLayout<int>.Hash.Tree.HasFactory &&
+            IsStrictlyAscending(items, count) &&
+            ImmutableHashSetConstructors<int>.Wrap is { } wrap && ImmutableHashSetConstructorLayout.Available)
+        {
+            object root = LinkOrderedIntegers((int[])(object)items, 0, count,
+                ImmutableHashSetConstructors<int>.EmptyTree!, ImmutableHashSetConstructors<int>.EmptyList!);
+            return (ImmutableHashSet<T>)(object)wrap(root, ImmutableHashSetConstructors<int>.Comparer, count);
+        }
+#endif
+
         long[] keys = ArrayPool<long>.Shared.Rent(count);
         try
         {
