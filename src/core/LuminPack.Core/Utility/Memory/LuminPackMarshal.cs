@@ -2232,6 +2232,8 @@ public static partial class LuminPackMarshal
                 : 0;
 
         var comparer = view._comparer;
+        if (!typeof(T).IsValueType)
+            comparer ??= EqualityComparer<T?>.Default;
         int uniqueCount = 0;
         try
         {
@@ -2244,7 +2246,11 @@ public static partial class LuminPackMarshal
 #if NETSTANDARD2_1
                 hashCode &= 0x7FFFFFFF;
 #endif
-                ref int bucket = ref Unsafe.Add(ref bucketsRef, (nint)(nuint)GetBucketIndex(hashCode, bucketCount, fastModMultiplier));
+                // Reference hashes normally need reduction. Avoid a range branch before the multiply.
+                uint position = Unsafe.SizeOf<IntPtr>() == 8 && !typeof(T).IsValueType
+                    ? FastMod(hashCode, bucketCount, fastModMultiplier)
+                    : GetBucketIndex(hashCode, bucketCount, fastModMultiplier);
+                ref int bucket = ref Unsafe.Add(ref bucketsRef, (int)position);
                 int previous = bucket - 1;
                 if (previous >= 0 && ContainsHashSetEntry(ref entriesRef, previous, hashCode, item, comparer))
                     continue;
