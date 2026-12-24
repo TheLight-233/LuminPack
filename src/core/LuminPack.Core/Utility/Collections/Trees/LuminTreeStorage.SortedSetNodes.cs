@@ -21,7 +21,8 @@ public static partial class LuminTreeStorage
         /// <returns>The verified constructor, or null on unsupported runtimes or shapes.</returns>
         private static BuildTree? Probe()
         {
-            if (!RuntimeFeature.IsDynamicCodeSupported || !RuntimeFeature.IsDynamicCodeCompiled || RuntimeInformation.ProcessArchitecture != Architecture.X64 ||
+            if (!RuntimeFeature.IsDynamicCodeSupported || !RuntimeFeature.IsDynamicCodeCompiled ||
+                RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64) ||
                 Environment.Version.Major is not (10 or 11) || !SortedSetLayout<T>.Available)
                 return null;
             try

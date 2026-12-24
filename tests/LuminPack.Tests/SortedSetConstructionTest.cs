@@ -58,6 +58,7 @@ public sealed class SortedSetConstructionTest
         {
             Check(Enumerable.Range(0, count).Select(index => index * 17 - 3000).ToArray());
             Check(Enumerable.Range(0, count).Select(index => (long)index * 7919 - 50000).ToArray());
+            Check(Enumerable.Range(0, count).Select(index => new Version(index, 1)).ToArray());
             Check(Enumerable.Range(0, count).Select(index => new Guid(index, 17, 29, 3, 5, 7, 11, 13, 17, 19, 23)).ToArray());
         }
     }
