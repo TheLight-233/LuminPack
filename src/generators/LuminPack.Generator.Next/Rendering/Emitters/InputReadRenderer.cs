@@ -69,6 +69,26 @@ internal sealed class InputRedirect
     /// <returns>The redirected statement, or the original one.</returns>
     internal string Apply(string line)
     {
+        // A staged object slot uses the payload root directly. Request its checked copy before the
+        // ordinary owner projection so a retained string cannot bypass an enclosing quota.
+        const string slotRoot = "global::LuminPack.LuminPackSerializer.LuminRoots_";
+        const string slotCall = ".RootReadSlot<";
+        int slot = line.IndexOf(slotCall, StringComparison.Ordinal);
+        if (slot >= 0)
+        {
+            int start = line.LastIndexOf(slotRoot, slot, StringComparison.Ordinal);
+            if (start >= 0)
+            {
+                int name = start + slotRoot.Length;
+                string target = line.Substring(name, slot - name);
+                if (target != Root && _copyable.Contains(target) && _unchanged?.Contains(target) != true)
+                {
+                    Request(target, InputReadKind.Ordinary);
+                    line = line.Substring(0, start) + Request(target, InputReadKind.Slot) + "<" +
+                        line.Substring(slot + slotCall.Length);
+                }
+            }
+        }
         int search = 0;
         while ((search = line.IndexOf(OwnerPrefix, search, StringComparison.Ordinal)) >= 0)
         {
@@ -114,6 +134,7 @@ internal sealed class InputRedirect
             Targets.Add((target, kind));
         return Helpers + (kind switch
         {
+            InputReadKind.Slot => ".ReadSlot_",
             InputReadKind.Compressed => ".ReadCompressed_",
             InputReadKind.UnionCase => ".ReadUnionCase_",
             _ => ".Read_",
@@ -172,6 +193,7 @@ internal sealed class InputRedirect
 internal enum InputReadKind
 {
     Ordinary,
+    Slot,
     Compressed,
     UnionCase,
 }
@@ -480,7 +502,18 @@ internal static class InputReadRenderer
                 _writer.Line("internal static partial class " + _helpers);
                 _writer.Open();
             }
-            if (model.UnionRoot)
+            if (kind == InputReadKind.Slot)
+            {
+                // The ordinary root preserves the destination on null. A slot clears it.
+                _writer.Line("internal static void ReadSlot_" + model.Readable + "<TLuminProfile>(scoped ref " +
+                    _writer.A("LuminPackReader") + " reader, scoped ref " + model.GlobalName + "? value)");
+                _writer.Indented(() => _writer.Line("where TLuminProfile : struct, " + _writer.A("ILuminPackOptions")));
+                _writer.Open();
+                _writer.Line("if (reader.PeekIsNullObject()) value = default!;");
+                _writer.Line("Read_" + model.Readable + "<TLuminProfile>(ref reader, ref value);");
+                _writer.Close();
+            }
+            else if (model.UnionRoot)
                 UnionEmitter.EmitCheckedMemberRead(model, _writer);
             else
                 BinaryEmitter.EmitCheckedPayloadRead(model, _writer, unionCase: kind == InputReadKind.UnionCase,
