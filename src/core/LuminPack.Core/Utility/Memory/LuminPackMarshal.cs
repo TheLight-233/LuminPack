@@ -2129,7 +2129,11 @@ public static partial class LuminPackMarshal
             // Hash the value from a register; storing it first and reloading it lengthens every element's dependency chain.
             T item = LuminPackReader.Read<T>(ref source);
             uint hashCode = unchecked((uint)item!.GetHashCode());
-            ref int bucket = ref Unsafe.Add(ref firstBucket, (nint)(nuint)GetBucketIndex(hashCode, bucketCount, multiplier));
+            // The divisor is constant for this refill. Avoid a range branch on each full-width integer.
+            uint slot = hashDefinesEquality && Unsafe.SizeOf<IntPtr>() == 8
+                ? FastMod(hashCode, bucketCount, multiplier)
+                : GetBucketIndex(hashCode, bucketCount, multiplier);
+            ref int bucket = ref Unsafe.Add(ref firstBucket, (int)slot);
             int previous = bucket - 1;
             if (previous < 0 || !ContainsHashSetEntry(ref firstEntry, previous, hashCode, item, null, hashDefinesEquality))
             {
