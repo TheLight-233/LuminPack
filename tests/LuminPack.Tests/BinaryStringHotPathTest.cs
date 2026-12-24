@@ -65,6 +65,37 @@ public partial class BinaryStringHotPathTest
         }
     }
 
+    /// <summary>Checks adjacent compact records with no spare bytes at the end of an unaligned slice.</summary>
+    [Fact]
+    public void PairedStringsUseExactWindowsAcrossVectorWidths()
+    {
+        int[] widths = [1, 3, 4, 7, 8, 16, 17, 31, 32, 33, 63, 64, 65, 129];
+        foreach (int leftWidth in widths)
+        foreach (int rightWidth in widths)
+        {
+            string a = new string('\u00e9', leftWidth);
+            string b = new string('\u00ff', rightWidth - 1) + "x";
+            byte[] storage = new byte[1 + LuminPackWriter.Utf16RecordBound(a) + LuminPackWriter.Utf16RecordBound(b)];
+            int offset = 1 + LuminPackWriter.WriteReservedUtf16Record(ref storage[1], a);
+            int end = offset + LuminPackWriter.WriteReservedUtf16Record(ref storage[offset], b);
+            ReadOnlySpan<byte> input = storage.AsSpan(1, end - 1);
+            var reader = new LuminPackReader(ref input);
+            string? first = null, second = null;
+            reader.ReadStringPair<LuminPackUtf16LengthOptions>(ref first, ref second);
+            Assert.Equal(a, first);
+            Assert.Equal(b, second);
+            Assert.Equal(input.Length, reader.Position);
+
+            reader.Position = 0;
+            first = a;
+            second = b;
+            reader.ReadStringPair<LuminPackUtf16LengthOptions>(ref first, ref second);
+            Assert.Same(a, first);
+            Assert.Same(b, second);
+            Assert.Equal(input.Length, reader.Position);
+        }
+    }
+
     /// <summary>Checks every truncated tail after a long compact record and sequential writes to one slot.</summary>
     [Fact]
     public void PairedStringsCommitTheFirstSlotBeforeTheTail()

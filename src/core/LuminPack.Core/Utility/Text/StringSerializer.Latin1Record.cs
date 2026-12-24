@@ -630,13 +630,29 @@ public static partial class StringSerializer
     /// <param name="length">The positive character count, equal to the payload width.</param>
     /// <param name="current">The immutable storage available for reuse.</param>
     /// <returns>The existing equal string or a fresh one.</returns>
-    /// <remarks>Only 4 to 16 characters are handled inline. Other lengths use the outlined decoder.</remarks>
+    /// <remarks>New strings skip the reuse checks. The short comparison stays inline for an occupied slot.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static string ReadLatin1Payload(ref byte payload, int length, string? current)
     {
 #if NET8_0_OR_GREATER
-        if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 4) <= 12)
-            return ReadShortLatin1Payload(ref payload, length, current);
+        if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && length >= 4)
+        {
+            if (current is null)
+            {
+                // Allocate once before selecting a widening width. Keep the input out of SIMD registers across allocation.
+                string value = FastString.Allocate(length);
+                ref ushort destination = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in value.GetPinnableReference()));
+                if (length <= 16)
+                    WidenShortLatin1(ref payload, ref destination, length);
+                else if (length <= 32 || Vector256.IsHardwareAccelerated && length <= 64)
+                    Latin1Medium(ref payload, ref destination, length, compare: false);
+                else
+                    WidenLatin1Long(ref payload, ref destination, (nuint)(uint)length);
+                return value;
+            }
+            if (length <= 16)
+                return ReadShortLatin1Payload(ref payload, length, current);
+        }
 #endif
         return ReadLatin1PayloadSlow(ref payload, length, current);
     }

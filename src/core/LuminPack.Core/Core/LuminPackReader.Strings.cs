@@ -584,20 +584,21 @@ namespace LuminPack.Core
 #if NET8_0_OR_GREATER
             if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8)
             {
-                // A variable first payload may precede a short second field. Keep room for the entire second
-                // short record before advancing or publishing the first, even when the first exceeds 16 bytes.
-                const int overhead = 2 * sizeof(int) + 16;
+                // Reserve both headers, then prove each payload against the same window. The second header
+                // is read only after the first slot has been published, even when the two slots alias.
+                const int overhead = 2 * sizeof(int);
                 nint available = Unsafe.ByteOffset(ref Cursor, ref _end);
                 if (available >= overhead && available <= _buffer.Length)
                 {
                     int firstHeader = Read<int>(ref Current);
                     if (firstHeader > 1 && (firstHeader & 1) != 0 && (firstHeader >> 1) <= available - overhead)
                     {
-                        ReadProvenLatin1String(firstHeader, ref first, false);
+                        ReadProvenLatin1String(firstHeader, ref first);
                         int secondHeader = Read<int>(ref Current);
-                        if (IsShortLatin1Header(secondHeader))
+                        if (secondHeader > 1 && (secondHeader & 1) != 0 &&
+                            (secondHeader >> 1) <= available - overhead - (firstHeader >> 1))
                         {
-                            ReadProvenLatin1String(secondHeader, ref second, true);
+                            ReadProvenLatin1String(secondHeader, ref second);
                             return;
                         }
                         ReadStringPairTail<LuminPackUtf16LengthOptions>(ref second);
@@ -609,7 +610,7 @@ namespace LuminPack.Core
             ReadStringPairFallback<LuminPackUtf16LengthOptions>(ref first, ref second);
         }
 
-        /// <summary>Reads each field through its individual decoder when the pair has no checked short-string window.</summary>
+        /// <summary>Reads each field through its individual decoder when the first compact record and the next header do not fit.</summary>
         /// <typeparam name="TOptions">The compiled string profile.</typeparam>
         /// <param name="first">The first destination, published before reading the second.</param>
         /// <param name="second">The second destination.</param>
@@ -632,17 +633,14 @@ namespace LuminPack.Core
         /// <summary>Publishes one Latin-1 payload whose complete byte range has been checked.</summary>
         /// <param name="header">The validated Latin-1 header.</param>
         /// <param name="slot">The destination and optional retained string.</param>
-        /// <param name="shortPayload">Whether the header already proves a payload of four to sixteen bytes.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void ReadProvenLatin1String(int header, scoped ref string? slot, bool shortPayload)
+        private void ReadProvenLatin1String(int header, scoped ref string? slot)
         {
             int length = header >> 1;
             ref byte payload = ref Unsafe.Add(ref Current, sizeof(int));
             AdvanceValidated(sizeof(int) + length);
             string? current = slot;
-            string decoded = shortPayload
-                ? StringSerializer.ReadShortLatin1Payload(ref payload, length, current)
-                : StringSerializer.ReadLatin1Payload(ref payload, length, current);
+            string decoded = StringSerializer.ReadLatin1Payload(ref payload, length, current);
             if (!ReferenceEquals(current, decoded))
                 slot = decoded;
         }
