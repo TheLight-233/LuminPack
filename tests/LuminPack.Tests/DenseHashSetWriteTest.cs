@@ -13,7 +13,7 @@ public sealed class DenseHashSetWriteTest
     [Fact]
     public void DenseAndSparseSetsKeepTheirWireBytes()
     {
-        foreach (int count in new[] { 15, 16, 17, 18, 19, 20, 256, 4096 })
+        foreach (int count in Enumerable.Range(15, 21).Concat(new[] { 256, 257, 4096 }))
         {
             var set = new HashSet<int>(Enumerable.Range(0, count).Select(index => unchecked((index + 1) * 486187739)));
             CheckBinaryRecord(set);

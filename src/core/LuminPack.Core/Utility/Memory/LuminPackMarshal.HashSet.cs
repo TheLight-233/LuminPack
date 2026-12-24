@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 #endif
 using LuminPack.Core;
@@ -151,6 +152,26 @@ public static partial class LuminPackMarshal
             }
         }
 
+        if (AdvSimd.Arm64.IsSupported)
+        {
+            // Four independent lookups cover 192 input bytes and let the JIT pair the output stores.
+            while (count >= 16)
+            {
+                var a = ReadFourDenseHashSetInt32(ref source);
+                var b = ReadFourDenseHashSetInt32(ref Unsafe.Add(ref source, 48));
+                var c = ReadFourDenseHashSetInt32(ref Unsafe.Add(ref source, 96));
+                var d = ReadFourDenseHashSetInt32(ref Unsafe.Add(ref source, 144));
+                ref uint target = ref Unsafe.As<byte, uint>(ref destination);
+                a.StoreUnsafe(ref target);
+                b.StoreUnsafe(ref target, 4);
+                c.StoreUnsafe(ref target, 8);
+                d.StoreUnsafe(ref target, 12);
+                source = ref Unsafe.Add(ref source, 192);
+                destination = ref Unsafe.Add(ref destination, 16 * sizeof(uint));
+                count -= 16;
+            }
+        }
+
         while (count >= 4 && (Sse.IsSupported || Internal.Simd128.CanShuffle))
         {
             Vector128.StoreUnsafe(ReadFourDenseHashSetInt32(ref source), ref Unsafe.As<byte, uint>(ref destination));
@@ -193,6 +214,12 @@ public static partial class LuminPackMarshal
         var second = Vector128.LoadUnsafe(ref Unsafe.Add(ref source, 32));
         if (Sse.IsSupported)
             return Sse.Shuffle(first.AsSingle(), second.AsSingle(), 0xCC).AsUInt32();
+        if (AdvSimd.Arm64.IsSupported)
+        {
+            // Take lanes zero and three from each complete pair of entries.
+            var indices = Vector128.Create((byte)0, 1, 2, 3, 12, 13, 14, 15, 16, 17, 18, 19, 28, 29, 30, 31);
+            return AdvSimd.Arm64.VectorTableLookup((first, second), indices).AsUInt32();
+        }
         var mask = Vector128.Create((byte)0, 1, 2, 3, 12, 13, 14, 15, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80);
         return Vector128.Create(Internal.Simd128.Shuffle(first, mask).GetLower(),
             Internal.Simd128.Shuffle(second, mask).GetLower()).AsUInt32();
