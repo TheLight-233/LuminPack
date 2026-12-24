@@ -99,8 +99,9 @@ internal static partial class BinaryEmitter
                 string span = member.VersionTextSequence == RenderMemberKind.List
                     ? w.A("LuminPackMarshal") + ".GetListSpan(" + items + ")" : items;
                 // A short header window must still reserve the length before invoking the original collection writer.
-                body.Add("if (" + Utf16RecordProfiles(w, profile) + " && global::System.IntPtr.Size == 8 && " +
-                    field + " is { } " + items + " && writer.RecordRoom() >= 8 && unchecked((nuint)" + w.A("Unsafe") +
+                string room = "sequenceRoom" + VersionNumber(index);
+                body.Add("if (writer.TryGetObjectRecordRoom(" + Utf16RecordProfiles(w, profile) + ", out int " + room + ") && " +
+                    field + " is { } " + items + " && " + room + " >= 8 && unchecked((nuint)" + w.A("Unsafe") +
                     ".ByteOffset(ref " + w.A("MemoryMarshal") + ".GetReference(writer.Buffer), ref writer.Cursor)) <= (uint)writer.Buffer.Length)");
                 body.Add("{");
                 body.Add("WriteTextSequence(ref writer, " + span + ");");

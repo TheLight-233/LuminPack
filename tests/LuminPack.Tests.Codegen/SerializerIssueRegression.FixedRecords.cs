@@ -413,6 +413,10 @@ internal static partial class SerializerIssueRegression
             [LuminPackable] public sealed class OptionalPoint { public int X; public long? Y; }
             [LuminPackable] public sealed class Sample { public short A; public int B; public double C; public Guid? Key; }
             [LuminPackable] public sealed class Name { public byte Marker; public string Text; }
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)] public sealed partial class Labels
+            {
+                [LuminPackOrder(0)] public string[] Items;
+            }
             [LuminPackable] public sealed class ObservedPoint
             {
                 public int Number;
@@ -451,6 +455,9 @@ internal static partial class SerializerIssueRegression
                     var immutable = System.Collections.Immutable.ImmutableQueue.Create(1, 7, -11);
                     if (!LuminPackSerializer.Serialize(new[] { 1, 7, -11 }).SequenceEqual(LuminPackSerializer.Serialize(immutable)))
                         throw new Exception("Incorrect raw queue bytes without cursor helpers.");
+                    var labels = new Labels { Items = ["alpha", "", null] };
+                    if (!LuminPackSerializer.Deserialize<Labels>(LuminPackSerializer.Serialize(labels)).Items.SequenceEqual(labels.Items))
+                        throw new Exception("A versioned sequence depended on an optional collection window.");
                     var observed = new ObservedPoint();
                     LuminPackSerializer.Serialize(new List<ObservedPoint> { observed, null, observed });
                     if (observed.Number != 2)
