@@ -16,7 +16,7 @@ internal static class SerializerQueueObservationRegression
             .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
-        string[] operations = ["TryWriteConcurrentQueueItems", "TryBeginPriorityStringRefill", "PriorityStringRefill`1.Enqueue", "PriorityStringRefill`1.Finish"];
+        string[] operations = ["TryWriteConcurrentQueueItems", "TryBeginPriorityStringRefill", "PriorityStringRefill`1.Enqueue", "PriorityStringRefill`1.Finish", "TryReadRawConcurrentQueue"];
         var variants = operations.Select(name => MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, name))).ToArray();
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -39,8 +39,12 @@ internal static class SerializerQueueObservationRegression
                     throw new InvalidOperationException("Stale queue observation capability in " + mode);
                 string all = string.Join("\n", generated);
                 bool expected = missing != 0;
-                if (all.Contains(".TryBeginPriorityStringRefill(", StringComparison.Ordinal) != (missing == 0 || input == current))
+                if (all.Contains(".TryBeginPriorityStringRefill(", StringComparison.Ordinal) != (missing is not (1 or 2 or 3)))
                     throw new InvalidOperationException("Unexpected priority queue refill after changing helper " + missing + " in " + mode);
+                if (all.Contains(".TryReadRawConcurrentQueue<int>(ref operationState,", StringComparison.Ordinal) != (missing != 4) ||
+                    all.Contains(".TryReadRawConcurrentQueue<int>(ref reader,", StringComparison.Ordinal) != (missing != 4) ||
+                    all.Contains(".TryReadRawConcurrentQueue<bool>", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Incorrect raw queue reader selection in " + mode + " with omission " + missing);
                 if (all.Contains(".TryWriteConcurrentQueueItems(ref operationState,", StringComparison.Ordinal) != expected ||
                     !all.Contains(".Write(ref writer, value.Numbers)", StringComparison.Ordinal) ||
                     !all.Contains("foreach (var item in value)", StringComparison.Ordinal) ||
@@ -83,6 +87,14 @@ internal static class SerializerQueueObservationRegression
                 LuminPackSerializer.Deserialize(data, ref queue);
                 LuminPackSerializer.DeserializeJson(json, ref queue);
                 LuminPackSerializer.DeserializeJson(json, ref words);
+            }
+
+            public static void Read(byte[] data, ref ConcurrentQueue<int> numbers, ref ConcurrentQueue<bool> flags,
+                ref BlockingCollection<int> blocking)
+            {
+                LuminPackSerializer.Deserialize(data, ref numbers);
+                LuminPackSerializer.Deserialize(data, ref flags);
+                LuminPackSerializer.Deserialize(data, ref blocking);
             }
 
             public static void Check(Queues value)

@@ -210,6 +210,14 @@ internal static class ConcurrentQueueOwnerFile
                     w.Blank();
                     w.Line("if (value is null)");
                     w.Open();
+                    if (!ownerRead && set.FindFormatter(queue)?.Supports("ReadRawQueue") == true)
+                    {
+                        w.Line("if (global::LuminPack.Code.LuminPackCollectionAccess.TryReadRawConcurrentQueue<" + scalar + ">(ref operationState, length) is { } fresh)");
+                        w.Open();
+                        w.Line("value = fresh;");
+                        w.Line("goto operationComplete_RootRead;");
+                        w.Close();
+                    }
                     w.Line("var pooled = global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Rent(length);");
                     w.Line("try");
                     w.Open();

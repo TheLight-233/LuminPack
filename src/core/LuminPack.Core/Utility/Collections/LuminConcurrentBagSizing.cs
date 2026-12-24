@@ -68,6 +68,41 @@ public static partial class LuminPackCollectionAccess
             bag.GetType() != typeof(ConcurrentBag<T>) || !ConcurrentBagSizing<T>.Available)
             return false;
 
+        return TryAppendBagTail(bag, new ReadOnlySpan<T>(staged, 0, count));
+    }
+
+    /// <summary>Builds a new bag from a validated raw block without staging a second copy.</summary>
+    /// <typeparam name="T">The callback-free scalar element.</typeparam>
+    /// <param name="reader">The input at the first item.</param>
+    /// <param name="count">The element count from the collection header.</param>
+    /// <returns>A complete bag, or null without consuming input when the normal path is required.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static ConcurrentBag<T>? TryReadRawConcurrentBag<T>(
+        scoped ref global::LuminPack.Core.LuminPackReader reader, int count)
+        where T : unmanaged
+    {
+        if (count < 8 || (uint)count >= 1U << 30 || !ConcurrentBagSizing<T>.Available)
+            return null;
+        int bytes = checked(count * Unsafe.SizeOf<T>());
+        reader.EnsureReadable(bytes);
+        var items = MemoryMarshal.Cast<byte, T>(MemoryMarshal.CreateReadOnlySpan(ref reader.CurrentReference, bytes));
+        var bag = new ConcurrentBag<T>();
+        bag.Add(items[0]);
+        if (!TryAppendBagTail(bag, items))
+            for (int i = 1; i < count; i++)
+                bag.Add(items[i]);
+        reader.Advance(bytes);
+        return bag;
+    }
+
+    /// <summary>Appends the complete tail after one ordinary Add under the normal queue freeze.</summary>
+    /// <typeparam name="T">The stored element type.</typeparam>
+    /// <param name="bag">The exact bag after its first add.</param>
+    /// <param name="staged">The complete validated input, including the first element.</param>
+    /// <returns>Whether the entire tail has been published.</returns>
+    private static bool TryAppendBagTail<T>(ConcurrentBag<T> bag, ReadOnlySpan<T> staged)
+    {
+        int count = staged.Length;
         using var frozen = new FrozenBag<T>(bag);
         if (!TryGetFirstBagQueue(in frozen, out object queue))
             return false;
@@ -85,7 +120,7 @@ public static partial class LuminPackCollectionAccess
             target = new T[BitOperations.RoundUpToPowerOf2((uint)count + 1)];
             target[0] = array[0];
         }
-        new ReadOnlySpan<T>(staged, 1, count - 1).CopyTo(target.AsSpan(1));
+        staged.Slice(1).CopyTo(target.AsSpan(1));
         if (!ReferenceEquals(target, array))
         {
             array = target;

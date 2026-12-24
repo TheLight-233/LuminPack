@@ -159,6 +159,19 @@ public static partial class LuminPackCollectionAccess
         writer.EnsureAdditionalCapacity(checked(bytes + 4));
         writer.WriteCollectionHeader(frozen.Count);
         Span<byte> payload = writer.Buffer.Slice(writer.Position, bytes);
+        CopyFrozenBag(in frozen, payload, addOrder);
+        writer.Advance(bytes);
+        writer.CheckBuffer();
+    }
+
+    /// <summary>Copies a validated snapshot into an exact payload, preserving the requested queue order.</summary>
+    /// <typeparam name="T">The raw element type.</typeparam>
+    /// <param name="frozen">The snapshot held for the entire copy.</param>
+    /// <param name="payload">The output without the count header.</param>
+    /// <param name="addOrder">Whether to reverse the public snapshot order.</param>
+    private static void CopyFrozenBag<T>(in FrozenBag<T> frozen, Span<byte> payload, bool addOrder) where T : unmanaged
+    {
+        int width = Unsafe.SizeOf<T>(), bytes = payload.Length;
         // Assign each queue its final slice from the end. Each ring contributes at most two forward copies.
         int written = 0;
         for (object? queue = frozen.Head; queue is not null; queue = LuminFieldLayout.Field<object?>(queue, ConcurrentBagStorage<T>.Next))
@@ -193,11 +206,27 @@ public static partial class LuminPackCollectionAccess
                 LuminPackMarshal.CopyBlockUnaligned(ref target[(addOrder ? offset : size - 1 - offset) * width], ref Unsafe.As<T, byte>(ref item), (uint)width);
             }
         }
-        writer.Advance(bytes);
-        writer.CheckBuffer();
     }
 
 #if NET10_0_OR_GREATER
+    /// <summary>Allocates a complete scalar bag record from a single frozen snapshot in add order.</summary>
+    /// <typeparam name="T">The callback-free raw element type.</typeparam>
+    /// <param name="bag">The source bag.</param>
+    /// <returns>The complete record, or null when the formatter must use its ordinary writer.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static byte[]? TryAllocateBagRecord<T>(ConcurrentBag<T> bag) where T : unmanaged
+    {
+        if (bag is null || !ConcurrentBagStorage<T>.Available || bag.GetType() != typeof(ConcurrentBag<T>))
+            return null;
+        using var frozen = new FrozenBag<T>(bag);
+        int length = LuminPackWriter.SpanRecordBound<T>(false, frozen.Count);
+        var record = LuminPackMarshal.AllocateUninitializedArray<byte>(length);
+        Span<byte> payload = record.AsSpan(sizeof(int));
+        Unsafe.WriteUnaligned(ref MemoryMarshal.GetArrayDataReference(record), frozen.Count);
+        CopyFrozenBag(in frozen, payload, addOrder: true);
+        return record;
+    }
+
     /// <summary>Writes a complete raw bag root when the retained writer has an empty, sufficient window.</summary>
     /// <typeparam name="T">The callback-free raw scalar.</typeparam>
     /// <param name="writer">The retained destination, unchanged on failure.</param>

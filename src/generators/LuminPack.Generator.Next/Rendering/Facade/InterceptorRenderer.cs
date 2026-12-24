@@ -632,6 +632,10 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
             return AllocatingTextWrite(shape.Kind);
         if (shape.Kind == EntryKind.RawScalar)
             return RawWrite;
+        if (shape.Kind == EntryKind.RawBagRecord)
+            return "                if (global::LuminPack.Code.LuminPackCollectionAccess.TryAllocateBagRecord(value) is { } record) return record;\n" +
+                "                return WriteBagSlow(in value);\n\n                [MethodImpl(MethodImplOptions.NoInlining)]\n" +
+                "                static byte[] WriteBagSlow(in %TYPE% value)\n                {\n" + Indent(PooledWrite) + "                }\n";
         if (shape.Kind == EntryKind.RawWrapper)
             return RawWrapperWrite.Replace("%ELEMENT%", shape.Element!) + Indent(PooledWrite) + "                }\n";
         if (shape.Kind == EntryKind.RawSequence && shape.RetainedDirect)
@@ -814,7 +818,7 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
         string hot;
         if (textRecord != null)
             hot = Indent(BinaryEmitter.RetainedTextObject(textRecord), "                ");
-        else if (shape.Kind == EntryKind.RawBag)
+        else if (shape.Kind is EntryKind.RawBag or EntryKind.RawBagRecord)
             hot = "                if (global::LuminPack.Code.LuminPackCollectionAccess.TryWriteRetainedBag(writerBuffer, value)) return;\n";
         else if (shape.Kind is EntryKind.RootString or EntryKind.RootUri or EntryKind.RootCulture or EntryKind.LazyString)
         {

@@ -213,7 +213,7 @@ internal static partial class TypeModelFactory
                 formatter.Supports("BagRetainedWrite") && formatter.Supports("BagRawWrite") &&
                 type is INamedTypeSymbol { TypeArguments.Length: 1 } bag && IsKnownScalar(bag.TypeArguments[0]) &&
                 formatter.Arguments[0] is { RawCollection: true, Layout: null })
-                return new EntryShape(EntryKind.RawBag);
+                return new EntryShape(formatter.Supports("BagRecord") ? EntryKind.RawBagRecord : EntryKind.RawBag);
             if (HasRetainedDirectWrite && member is SpecialMember { Formatter: { Arguments.Length: 1 } wrapper } &&
                 wrapper.Supports("WrapperArrayWrite") && wrapper.Arguments[0] is { RawCollection: true, Layout: null } &&
                 type is INamedTypeSymbol { TypeArguments.Length: 1 } container && IsKnownScalar(container.TypeArguments[0]))

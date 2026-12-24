@@ -897,6 +897,26 @@ internal static class FormatterConcurrentTraits
                 SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, stack.OriginalDefinition.Construct(method.TypeParameters[0])));
     }
 
+    /// <summary>Checks an optional fresh collection reader over a raw scalar block.</summary>
+    /// <param name="compilation">The referenced Core and framework types.</param>
+    /// <param name="collection">The framework collection to construct.</param>
+    /// <returns>Whether a checked raw block can be read directly into this collection.</returns>
+    internal static bool HasRawConcurrentRead(Compilation compilation, string collection)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader");
+        var result = compilation.GetTypeByMetadataName("System.Collections.Concurrent." + collection + "`1");
+        return owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && reader != null && result != null &&
+            owner.GetMembers("TryReadRaw" + collection).OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1 } &&
+                !method.ReturnsByRef && !method.ReturnsByRefReadonly &&
+                method.TypeParameters[0].HasUnmanagedTypeConstraint && method.TypeParameters[0].ConstraintTypes.IsEmpty &&
+                method.Parameters.Length == 2 && method.Parameters[0].RefKind == RefKind.Ref &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, reader) &&
+                method.Parameters[1].RefKind == RefKind.None && method.Parameters[1].Type.SpecialType == SpecialType.System_Int32 &&
+                SymbolEqualityComparer.Default.Equals(method.ReturnType, result.Construct(method.TypeParameters[0])));
+    }
+
     /// <summary>Checks the optional direct read of a top-first native stack payload.</summary>
     /// <param name="compilation">The consumer's referenced runtime.</param>
     /// <param name="stack">The closed framework stack.</param>
@@ -969,6 +989,23 @@ internal static class FormatterConcurrentTraits
                 return true;
         }
         return false;
+    }
+
+    /// <summary>Checks the exact callback-free allocating bag writer signature.</summary>
+    /// <param name="compilation">The consumer compilation.</param>
+    /// <param name="bag">The closed framework bag.</param>
+    /// <returns>Whether the runtime exposes the optional allocating writer.</returns>
+    internal static bool HasBagRecord(Compilation compilation, INamedTypeSymbol bag)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
+        return owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } &&
+            owner.GetMembers("TryAllocateBagRecord").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1 } &&
+                !method.ReturnsByRef && !method.ReturnsByRefReadonly &&
+                method.ReturnType is IArrayTypeSymbol { IsSZArray: true, ElementType.SpecialType: SpecialType.System_Byte } &&
+                method.TypeParameters[0].HasUnmanagedTypeConstraint && method.TypeParameters[0].ConstraintTypes.IsEmpty &&
+                method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, bag.OriginalDefinition.Construct(method.TypeParameters[0])));
     }
 
     /// <summary>Checks the optional initial work-queue sizing operation.</summary>

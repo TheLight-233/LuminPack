@@ -323,7 +323,8 @@ public static partial class LuminPackCollectionAccess
         /// <param name="items">The fully decoded items.</param>
         /// <param name="count">The validated number of items.</param>
         /// <returns>Whether the actual segment size matches the requested capacity.</returns>
-        internal static bool Initialize(object segment, T[] items, int count)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool Initialize(object segment, ReadOnlySpan<T> items, int count)
         {
             var slots = LuminFieldLayout.Field<Array>(segment, Slots);
             if (slots.Length < count || LuminFieldLayout.Field<int>(segment, Mask) != slots.Length - 1)

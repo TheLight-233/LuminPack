@@ -588,6 +588,11 @@ internal static class FormatterCapabilities
         {
             if (modern && !unity && FormatterConcurrentTraits.HasBagTransfer(compilation, named, write: true))
                 result.Add("BagRetainedWrite");
+            if (modern && !unity && FormatterConcurrentTraits.HasBagRecord(compilation, named))
+                result.Add("BagRecord");
+            if (modern && !unity && named.TypeArguments[0].IsUnmanagedType &&
+                FormatterConcurrentTraits.HasRawConcurrentRead(compilation, "ConcurrentBag"))
+                result.Add("ReadRawBag");
             if (modern && !unity && FormatterConcurrentTraits.HasBagTransfer(compilation, named, write: false))
                 result.Add("BagStagedAppend");
             else if (modern && !unity && FormatterConcurrentTraits.HasBagFreshSizing(compilation, named))
@@ -612,6 +617,8 @@ internal static class FormatterCapabilities
             string factory = "Create" + named.Name;
             if (FormatterConcurrentTraits.HasCountedQueueFactory(compilation, named, factory))
                 result.Add(factory);
+            if (named.TypeArguments[0].IsUnmanagedType && FormatterConcurrentTraits.HasRawConcurrentRead(compilation, "ConcurrentQueue"))
+                result.Add("ReadRawQueue");
         }
 
         if (definition == "System.Collections.Concurrent.ConcurrentQueue" && modern && !unity &&

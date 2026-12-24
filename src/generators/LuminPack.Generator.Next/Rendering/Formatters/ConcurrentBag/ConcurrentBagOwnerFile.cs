@@ -244,6 +244,14 @@ internal static class ConcurrentBagOwnerFile
                     w.Blank();
                     bool append = set.FindFormatter(bag)?.Supports("BagStagedAppend") == true;
                     bool presize = set.FindFormatter(bag)?.Supports("BagFreshSizing") == true;
+                    if (scalar != "bool" && set.FindFormatter(bag)?.Supports("ReadRawBag") == true)
+                    {
+                        w.Line("if (value is null && global::LuminPack.Code.LuminPackCollectionAccess.TryReadRawConcurrentBag<" + scalar + ">(ref operationState, length) is { } created)");
+                        w.Open();
+                        w.Line("value = created;");
+                        w.Line("goto operationComplete_RootRead;");
+                        w.Close();
+                    }
                     if (presize)
                         w.Line(bag + "? fresh = null;");
                     w.Line("if (value is null)");

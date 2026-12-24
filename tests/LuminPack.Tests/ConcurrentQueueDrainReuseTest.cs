@@ -10,6 +10,61 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class ConcurrentQueueDrainReuseTest
 {
+#if NET10_0_OR_GREATER
+    /// <summary>Checks unaligned fresh reads at segment boundaries and the fallback cursor contract.</summary>
+    [Fact]
+    public void RawQueueConsumesOnlyCompletePrefixes()
+    {
+        foreach (int count in new[] { 0, 1, 7, 31, 32, 33, 64, 65, 257, 4097 })
+        {
+            long[] expected = Enumerable.Range(0, count).Select(i => long.MinValue + i * 17L).ToArray();
+            byte[] bytes = new byte[2 + count * sizeof(long)];
+            System.Runtime.InteropServices.MemoryMarshal.AsBytes(expected.AsSpan()).CopyTo(bytes.AsSpan(1));
+            var span = bytes.AsSpan(1);
+            var reader = new LuminPack.Core.LuminPackReader(ref span);
+            var queue = LuminPackCollectionAccess.TryReadRawConcurrentQueue<long>(ref reader, count);
+            if (queue is null)
+            {
+                Assert.Equal(0, reader.Position);
+                Assert.False(System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeCompiled &&
+                    System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture is
+                        (System.Runtime.InteropServices.Architecture.X64 or System.Runtime.InteropServices.Architecture.Arm64) &&
+                    Environment.Version is { Major: 10 or 11, Minor: 0 } && Type.GetType("Mono.RuntimeStructs") is null);
+                continue;
+            }
+            Assert.Equal(span.Length - 1, reader.Position);
+            Array.Clear(bytes);
+            using var snapshot = queue.GetEnumerator();
+            queue.Enqueue(91);
+            foreach (long item in expected)
+            {
+                Assert.True(queue.TryDequeue(out long actual));
+                Assert.Equal(item, actual);
+                Assert.True(snapshot.MoveNext());
+                Assert.Equal(item, snapshot.Current);
+            }
+            Assert.False(snapshot.MoveNext());
+            Assert.Equal(91L, Assert.Single(queue));
+            if (count > 0)
+                Assert.ThrowsAny<Exception>(() => ReadShort(bytes, count));
+        }
+
+        Span<byte> empty = default;
+        var input = new LuminPack.Core.LuminPackReader(ref empty);
+        Assert.Null(LuminPackCollectionAccess.TryReadRawConcurrentQueue<long>(ref input, -1));
+        Assert.Null(LuminPackCollectionAccess.TryReadRawConcurrentQueue<long>(ref input, 1_048_577));
+        Assert.Equal(0, input.Position);
+
+        static void ReadShort(byte[] bytes, int count)
+        {
+            var span = bytes.AsSpan(1, count * sizeof(long) - 1);
+            var reader = new LuminPack.Core.LuminPackReader(ref span);
+            try { LuminPackCollectionAccess.TryReadRawConcurrentQueue<long>(ref reader, count); }
+            finally { Assert.Equal(0, reader.Position); }
+        }
+    }
+#endif
+
     /// <summary>Checks a partially populated lease, ring wrap, growth, frozen snapshots and exact reference identity.</summary>
     /// <param name="count">The live prefix of the source array.</param>
     [Theory]
@@ -62,6 +117,8 @@ public sealed class ConcurrentQueueDrainReuseTest
     [Fact]
     public void ManagedStructQueuePreservesValuesAndRejectsInvalidCounts()
     {
+        object[] covariant = Enumerable.Range(0, 65).Select(i => i.ToString()).ToArray();
+        Assert.Equal(covariant, LuminPackCollectionAccess.CreateConcurrentQueue(covariant, covariant.Length).ToArray());
         var data = Enumerable.Range(0, 257).Select(i => (i, i.ToString())).ToArray();
         var queue = LuminPackCollectionAccess.CreateConcurrentQueue(data, 256);
         Assert.Equal(data[..256], queue.ToArray());

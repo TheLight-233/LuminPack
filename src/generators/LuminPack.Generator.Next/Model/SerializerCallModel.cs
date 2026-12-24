@@ -201,6 +201,9 @@ internal enum EntryKind
 
     /// <summary>A callback-free raw bag eligible for a retained binary destination.</summary>
     RawBag,
+
+    /// <summary>A raw bag with both retained and allocating snapshot writers.</summary>
+    RawBagRecord,
 }
 
 /// <summary>The write and read forms of a closed binary entry.</summary>

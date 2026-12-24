@@ -30,6 +30,46 @@ public sealed class ConcurrentBagSnapshotTest
         RuntimeInformation.ProcessArchitecture is (Architecture.X64 or Architecture.Arm64) &&
         Environment.Version is { Major: 10 or 11, Minor: 0 } && Type.GetType("Mono.RuntimeStructs") is null;
 
+    /// <summary>Checks direct unaligned input, ownership of the decoded ring and exact allocating snapshots.</summary>
+    [Fact]
+    public void FreshScalarBagsOwnTheirPayload()
+    {
+        foreach (int count in new[] { 7, 8, 31, 32, 33, 64, 255, 256, 257 })
+        {
+            int[] expected = Enumerable.Range(-5, count).ToArray();
+            var bytes = new byte[2 + count * sizeof(int)];
+            MemoryMarshal.AsBytes(expected.AsSpan()).CopyTo(bytes.AsSpan(1));
+            var span = bytes.AsSpan(1);
+            var reader = new LuminPackReader(ref span);
+            var bag = LuminPackCollectionAccess.TryReadRawConcurrentBag<int>(ref reader, count);
+            if (count < 8 || !ExpectsSingleQueue)
+            {
+                Assert.Null(bag);
+                Assert.Equal(0, reader.Position);
+                continue;
+            }
+            Assert.NotNull(bag);
+            Assert.Equal(span.Length - 1, reader.Position);
+            Array.Clear(bytes);
+            Assert.Equal(expected.Reverse(), bag.ToArray());
+            bag.Add(107);
+            Assert.True(bag.TryTake(out int item));
+            Assert.Equal(107, item);
+            var record = LuminPackCollectionAccess.TryAllocateBagRecord(bag);
+            Assert.NotNull(record);
+            Assert.Equal(count, BitConverter.ToInt32(record));
+            Assert.True(MemoryMarshal.Cast<byte, int>(record.AsSpan(sizeof(int))).SequenceEqual(expected));
+            Assert.ThrowsAny<Exception>(() => ReadShort(bytes, count));
+        }
+
+        static void ReadShort(byte[] bytes, int count)
+        {
+            var span = bytes.AsSpan(1, count * sizeof(int) - 1);
+            var reader = new LuminPackReader(ref span);
+            LuminPackCollectionAccess.TryReadRawConcurrentBag<int>(ref reader, count);
+        }
+    }
+
     /// <summary>Freezes a foreign owner's single queue during push and pop without publishing partial records.</summary>
     [Fact]
     public void SingleQueueSnapshotsObserveCompleteOwnerOperations()
@@ -182,6 +222,10 @@ public sealed class ConcurrentBagSnapshotTest
             {
                 Assert.Equal(window.Length, writer.Position);
                 Assert.Equal(count, BitConverter.ToInt32(window));
+#if NET10_0_OR_GREATER
+                if (LuminPackCollectionAccess.TryAllocateBagRecord(bag) is { } allocated)
+                    Assert.True(window.SequenceEqual(allocated));
+#endif
                 Assert.True(window.Slice(sizeof(int)).SequenceEqual(MemoryMarshal.AsBytes(lease.AsSpan(0, count))));
             }
         }

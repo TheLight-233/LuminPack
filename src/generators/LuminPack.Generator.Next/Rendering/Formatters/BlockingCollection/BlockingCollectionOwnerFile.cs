@@ -94,6 +94,14 @@ internal static class BlockingCollectionOwnerFile
             w.Line("value = null;");
             w.Line("return;");
             w.Close();
+            if (raw && item != "bool" && set.FindFormatter(type)?.Supports("ReadRawQueue") == true)
+            {
+                w.Line("if (global::LuminPack.Code.LuminPackCollectionAccess.TryReadRawConcurrentQueue<" + item + ">(ref reader, length) is { } fresh)");
+                w.Open();
+                w.Line("value = new " + type + "(fresh);");
+                w.Line("return;");
+                w.Close();
+            }
             if (nativeNullable)
                 FormatterElementEmitter.ValidateNativeNullableCollection(w, itemContract!, "length", "reader");
             w.Line("var pool = global::System.Buffers.ArrayPool<" + item + ">.Shared;");

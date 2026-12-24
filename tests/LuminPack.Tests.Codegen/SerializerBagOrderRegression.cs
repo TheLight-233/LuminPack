@@ -15,6 +15,8 @@ internal static class SerializerBagOrderRegression
         const string Raw = "TryWriteConcurrentBagRawInAddOrder";
         const string Lease = "RentConcurrentBagInAddOrder";
         const string Root = "TryWriteRetainedBag";
+        const string Record = "TryAllocateBagRecord";
+        const string Fresh = "TryReadRawConcurrentBag";
         const string Append = "TryAppendStagedBag";
         const string ReadRange = "TryReadConcurrentStackRange";
         const string Top = "WriteConcurrentStackTopFirst";
@@ -27,11 +29,11 @@ internal static class SerializerBagOrderRegression
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         const string Publish = "PublishConcurrentStack";
-        string[] helpers = [Raw, Lease, Root, Append, Top, Traverse, Push, ReadRange, Seed, Publish];
+        string[] helpers = [Raw, Lease, Root, Append, Top, Traverse, Push, ReadRange, Seed, Publish, Record, Fresh];
         string[] scalar = ["TryBeginConcurrentDictionaryKeyRefill", "ReadScalarKey", "ReadJsonKey", "StageScalar", "RestorePrefix"];
         string[] queue = ["DrainConcurrentQueueStrings", "AppendConcurrentQueueStrings"];
         string[][] omissions = [[], [Raw, Top, scalar[0], queue[0]], [Lease, Traverse, scalar[1], queue[1]], [Root, Push, scalar[2]],
-            [Append, Seed, ReadRange, scalar[3]], [Publish, scalar[4]], [.. helpers, .. scalar, .. queue], []];
+            [Append, Seed, ReadRange, scalar[3]], [Publish, scalar[4], Record], [Fresh], [.. helpers, .. scalar, .. queue], []];
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("BagOrder" + mode,
@@ -54,8 +56,9 @@ internal static class SerializerBagOrderRegression
                     throw new InvalidOperationException("Stale concurrent order capability in " + mode);
                 string all = string.Join("\n", generated);
                 foreach (string helper in helpers)
-                    if (all.Contains("." + helper + "(", StringComparison.Ordinal) ==
-                        (missing.Contains(helper) || helper == Root && missing.Contains(Raw)))
+                    if (all.Contains("." + helper + (helper == Fresh ? "<int>(" : "("), StringComparison.Ordinal) ==
+                        (missing.Contains(helper) || helper == Root && missing.Contains(Raw) ||
+                            helper == Record && (missing.Contains(Raw) || missing.Contains(Root))))
                         throw new InvalidOperationException("Incorrect selection of " + helper + " in " + mode);
                 foreach (string helper in queue)
                     if (all.Contains("." + helper + "(", StringComparison.Ordinal) == missing.Any(queue.Contains))

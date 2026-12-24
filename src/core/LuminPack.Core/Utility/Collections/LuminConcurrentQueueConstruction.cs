@@ -25,6 +25,43 @@ public static partial class LuminPackCollectionAccess
         return true;
     }
 
+    /// <summary>Fills a fresh, unpublished queue directly from a complete native block on a verified runtime.</summary>
+    /// <typeparam name="T">The raw scalar storage selected by the formatter.</typeparam>
+    /// <param name="reader">The reader immediately after the nonnegative count.</param>
+    /// <param name="count">The number of elements to decode.</param>
+    /// <returns>The new queue, or null without consuming input when the leased path is required.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static ConcurrentQueue<T>? TryReadRawConcurrentQueue<T>(
+        scoped ref global::LuminPack.Core.LuminPackReader reader, int count)
+        where T : unmanaged
+    {
+        if (count == 0)
+            return new ConcurrentQueue<T>();
+        if ((uint)count > 1_048_576u || !SizedConcurrentQueue<T>.CanConstruct)
+            return null;
+
+        int bytes = checked(count * Unsafe.SizeOf<T>());
+        reader.EnsureReadable(bytes);
+        // Only verified x64 and ARM64 queues reach this point. The span may start at an odd address.
+        var items = MemoryMarshal.Cast<byte, T>(MemoryMarshal.CreateReadOnlySpan(ref reader.CurrentReference, bytes));
+        ConcurrentQueue<T>? queue;
+        if (count <= 32)
+        {
+            queue = new ConcurrentQueue<T>();
+            var segment = LuminFieldLayout.Field<object>(queue, ConcurrentQueueSegments<T>.Tail);
+            if (!ConcurrentQueueSegments<T>.Initialize(segment, items, count))
+                return null;
+        }
+        else
+        {
+            queue = SizedConcurrentQueue<T>.Create(items, count);
+            if (queue is null)
+                return null;
+        }
+        reader.Advance(bytes);
+        return queue;
+    }
+
     /// <summary>Binds the checked CoreLib queue reset for one closed element type.</summary>
     /// <typeparam name="T">The queue element type.</typeparam>
     private static class SizedConcurrentQueue<T>
@@ -133,7 +170,7 @@ public static partial class LuminPackCollectionAccess
         /// <param name="items">The decoded source.</param>
         /// <param name="count">The number of items, between 33 and the framework segment limit.</param>
         /// <returns>The unpublished queue, or null if the new segment has unexpected storage.</returns>
-        internal static ConcurrentQueue<T>? Create(T[] items, int count)
+        internal static ConcurrentQueue<T>? Create(ReadOnlySpan<T> items, int count)
         {
             object segment = CreateSegment((int)BitOperations.RoundUpToPowerOf2((uint)count));
             if (!ConcurrentQueueSegments<T>.Initialize(segment, items, count))
