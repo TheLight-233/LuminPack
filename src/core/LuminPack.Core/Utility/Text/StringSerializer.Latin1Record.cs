@@ -703,29 +703,7 @@ public static partial class StringSerializer
         {
             // The widened blocks live only inside this comparison: keeping vectors across the allocation call below
             // spills them on System V targets, which preserve no XMM registers across calls.
-            int back = length - (length >= 8 ? 8 : 4);
-            ref ushort chars = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(current.AsSpan()));
-            // Both windows are inside the validated payload. Combining their differences keeps the comparison
-            // to a single zero test even when the windows overlap or cover the same characters.
-            bool equal;
-            if (length >= 8)
-            {
-                var first = Vector128.WidenLower(Vector128.CreateScalarUnsafe(LuminPackReader.Read<ulong>(ref payload)).AsByte());
-                var last = Vector128.WidenLower(Vector128.CreateScalarUnsafe(LuminPackReader.Read<ulong>(ref Unsafe.Add(ref payload, (nint)(uint)back))).AsByte());
-                var differences = (last ^ Vector128.LoadUnsafe(ref chars, (nuint)(uint)back)) |
-                    (first ^ Vector128.LoadUnsafe(ref chars));
-                equal = Vector128.EqualsAll(differences, Vector128<ushort>.Zero);
-            }
-            else
-            {
-                ulong first = WidenFourLatin1(LuminPackReader.Read<uint>(ref payload)).AsUInt64().ToScalar();
-                ulong last = WidenFourLatin1(LuminPackReader.Read<uint>(ref Unsafe.Add(ref payload, (nint)(uint)back))).AsUInt64().ToScalar();
-                ulong differences = (last ^ LuminPackReader.Read<ulong>(ref Unsafe.As<ushort, byte>(ref Unsafe.Add(ref chars, (nint)(uint)back)))) |
-                    (first ^ LuminPackReader.Read<ulong>(ref Unsafe.As<ushort, byte>(ref chars)));
-                equal = differences == 0;
-            }
-
-            if (equal)
+            if (MatchesShortLatin1(ref payload, current, length))
                 return current;
         }
 
@@ -733,6 +711,39 @@ public static partial class StringSerializer
         string result = FastString.Allocate(length);
         WidenShortLatin1(ref payload, ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in result.GetPinnableReference())), length);
         return result;
+    }
+
+    /// <summary>Widens a complete eight-byte input directly from the low SIMD lane on ARM64.</summary>
+    /// <param name="source">The first of eight checked bytes.</param>
+    /// <returns>Eight zero-extended UTF-16 characters.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<ushort> WidenEightLatin1(ref byte source) =>
+        AdvSimd.Arm64.IsSupported ? AdvSimd.ZeroExtendWideningLower(Vector64.LoadUnsafe(ref source)) :
+            Vector128.WidenLower(Vector128.CreateScalarUnsafe(LuminPackReader.Read<ulong>(ref source)).AsByte());
+
+    /// <summary>Checks both ends of an equal-length short Latin-1 record with one reduction.</summary>
+    /// <param name="source">The first byte in the complete checked payload.</param>
+    /// <param name="text">The equal-length candidate string.</param>
+    /// <param name="length">The checked length, from four through sixteen.</param>
+    /// <returns>Whether every widened byte equals its corresponding code unit.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool MatchesShortLatin1(ref byte source, string text, int length)
+    {
+        int back = length - (length >= 8 ? 8 : 4);
+        ref ushort chars = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(text.AsSpan()));
+        // Even when the windows overlap, both loads end within the validated payload.
+        if (length >= 8)
+        {
+            var first = WidenEightLatin1(ref source);
+            var last = WidenEightLatin1(ref Unsafe.Add(ref source, (nint)(uint)back));
+            var difference = (last ^ Vector128.LoadUnsafe(ref chars, (nuint)(uint)back)) | (first ^ Vector128.LoadUnsafe(ref chars));
+            return Vector128.EqualsAll(difference, Vector128<ushort>.Zero);
+        }
+
+        ulong head = WidenFourLatin1(LuminPackReader.Read<uint>(ref source)).AsUInt64().ToScalar();
+        ulong tail = WidenFourLatin1(LuminPackReader.Read<uint>(ref Unsafe.Add(ref source, (nint)(uint)back))).AsUInt64().ToScalar();
+        return ((tail ^ LuminPackReader.Read<ulong>(ref Unsafe.As<ushort, byte>(ref Unsafe.Add(ref chars, (nint)(uint)back)))) |
+            (head ^ LuminPackReader.Read<ulong>(ref Unsafe.As<ushort, byte>(ref chars)))) == 0;
     }
 
     /// <summary>Widens four bounded bytes without consuming more of the payload.</summary>
@@ -895,10 +906,8 @@ public static partial class StringSerializer
         if (length >= 8)
         {
             // 8 to 16 bytes: the first eight and the last eight.
-            var first = Vector128.CreateScalarUnsafe(LuminPackReader.Read<ulong>(ref source)).AsByte();
-            var last = Vector128.CreateScalarUnsafe(LuminPackReader.Read<ulong>(ref Unsafe.Add(ref source, (nint)(uint)(length - 8)))).AsByte();
-            Vector128.WidenLower(first).StoreUnsafe(ref destination);
-            Vector128.WidenLower(last).StoreUnsafe(ref destination, (nuint)(uint)(length - 8));
+            WidenEightLatin1(ref source).StoreUnsafe(ref destination);
+            WidenEightLatin1(ref Unsafe.Add(ref source, (nint)(uint)(length - 8))).StoreUnsafe(ref destination, (nuint)(uint)(length - 8));
         }
         else
         {
@@ -978,10 +987,7 @@ public static partial class StringSerializer
         {
             if (length > 16)
                 return MatchesLatin1Long(ref source, ref chars, (nuint)(uint)length);
-            var first = Vector128.WidenLower(Vector128.CreateScalarUnsafe(LuminPackReader.Read<ulong>(ref source)).AsByte());
-            var last = Vector128.WidenLower(Vector128.CreateScalarUnsafe(LuminPackReader.Read<ulong>(ref Unsafe.Add(ref source, (nint)(uint)(length - 8)))).AsByte());
-            return Vector128.EqualsAll(first, Vector128.LoadUnsafe(ref chars)) &&
-                Vector128.EqualsAll(last, Vector128.LoadUnsafe(ref chars, (nuint)(uint)(length - 8)));
+            return MatchesShortLatin1(ref source, text, length);
         }
 
         if (Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 4) < 4)
