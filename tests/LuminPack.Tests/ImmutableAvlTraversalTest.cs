@@ -9,6 +9,28 @@ public sealed class ImmutableAvlTraversalTest
 {
     private delegate void Copy<T>(Span<T> destination);
 
+    /// <summary>Checks narrow and wide element layouts, including hash-bucket collision lists.</summary>
+    [Fact]
+    public void ClosedNodeOffsetsKeepTheirOwnTraversal()
+    {
+        var bytes = Enumerable.Range(1, 71).Select(i => (byte)(i * 3)).ToImmutableList();
+        var values = bytes.Select(i => ((long)i << 40) | i).ToImmutableSortedSet();
+        var map = bytes.ToImmutableDictionary(i => (int)i, i => (int)~i, new SharedBucketComparer());
+        Check(bytes.ToArray(), byte.MaxValue, output => LuminTreeStorage.CopyTo(bytes, output));
+        Check(values.ToArray(), -1L, output => LuminTreeStorage.CopyTo(values, output));
+        Check(map.ToArray(), new KeyValuePair<int, int>(-1, 0), output => LuminTreeStorage.CopyTo(map, output));
+    }
+
+    /// <summary>Forces several collision trees below the main hash tree.</summary>
+    private sealed class SharedBucketComparer : IEqualityComparer<int>
+    {
+        /// <inheritdoc/>
+        public bool Equals(int x, int y) => x == y;
+
+        /// <inheritdoc/>
+        public int GetHashCode(int obj) => obj % 7;
+    }
+
     /// <summary>Builds asymmetric trees by insertion and removal, including one-child branches and empty roots.</summary>
     /// <param name="count">The number of retained entries.</param>
     [Theory]

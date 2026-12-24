@@ -1224,8 +1224,19 @@ public static partial class LuminTreeStorage
         return index;
     }
 
-    // An AVL subtree of height two has at most two leaves. Handle these small subtrees in place,
-    // keeping checked stores in order. Typed item and pair loads avoid per-node dispatch on shared generics.
+    /// <summary>Data-relative field offsets for the compact AVL shape shared by lists and ordered sets.</summary>
+    private readonly struct CompactAvlNode
+    {
+        internal const int Left = 0, Right = 8, Key = 16, Height = 25;
+
+        /// <summary>Verifies the four offsets consumed by the specialized walk.</summary>
+        /// <param name="offsets">The runtime layout of this closed node type.</param>
+        /// <returns>Whether constant offsets can be used for the complete traversal.</returns>
+        internal static bool Matches(in NodeOffsets offsets) =>
+            Unsafe.SizeOf<IntPtr>() == 8 && offsets.Left == Left && offsets.Right == Right &&
+            offsets.Key == Key && offsets.Height == Height;
+    }
+
     /// <summary>Copies an AVL subtree in order, skipping the shared empty node.</summary>
     /// <typeparam name="T">The element type.</typeparam>
     /// <param name="node">The current node; the shared empty node has no children.</param>
@@ -1233,10 +1244,31 @@ public static partial class LuminTreeStorage
     /// <param name="destination">Storage receiving the items in enumeration order.</param>
     /// <param name="index">The next destination index, advanced past each copied item.</param>
     /// <returns>The next destination index after this subtree.</returns>
-    [MethodImpl(LuminPackJit.Optimized)]
     private static int WalkAvl<T>(object node, in NodeOffsets offsets, Span<T> destination, int index)
     {
-        int left = offsets.Left, right = offsets.Right, key = offsets.Key, height = offsets.Height;
+        if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && CompactAvlNode.Matches(in offsets))
+            return WalkAvl<T, CompactAvlNode>(node, in offsets, destination, index);
+        return WalkAvl<T, NodeOffsets>(node, in offsets, destination, index);
+    }
+
+    // An AVL subtree of height two has at most two leaves. Handle these small subtrees in place,
+    // keeping checked stores in order. Typed item and pair loads avoid per-node dispatch on shared generics.
+    /// <summary>Copies an AVL subtree in order, skipping the shared empty node.</summary>
+    /// <typeparam name="T">The element type.</typeparam>
+    /// <typeparam name="TLayout">The verified fixed offsets or the runtime offsets.</typeparam>
+    /// <param name="node">The current node; the shared empty node has no children.</param>
+    /// <param name="offsets">The field offsets of the collection's node type.</param>
+    /// <param name="destination">Storage receiving the items in enumeration order.</param>
+    /// <param name="index">The next destination index, advanced past each copied item.</param>
+    /// <returns>The next destination index after this subtree.</returns>
+    [MethodImpl(LuminPackJit.Optimized)]
+    private static int WalkAvl<T, TLayout>(object node, in NodeOffsets offsets, Span<T> destination, int index)
+    {
+        bool compact = typeof(TLayout) == typeof(CompactAvlNode);
+        int left = compact ? CompactAvlNode.Left : offsets.Left;
+        int right = compact ? CompactAvlNode.Right : offsets.Right;
+        int key = compact ? CompactAvlNode.Key : offsets.Key;
+        int height = compact ? CompactAvlNode.Height : offsets.Height;
         while (Field<object?>(node, left) is { } child)
         {
             byte childHeight = Field<byte>(child, height);
@@ -1253,7 +1285,7 @@ public static partial class LuminTreeStorage
                     destination[index++] = Field<T>(branch, key);
             }
             else if (childHeight > 2)
-                index = WalkAvl(child, in offsets, destination, index);
+                index = WalkAvl<T, TLayout>(child, in offsets, destination, index);
             destination[index++] = Field<T>(node, key);
             node = Field<object>(node, right);
         }
@@ -1306,6 +1338,21 @@ public static partial class LuminTreeStorage
     private static KeyValuePair<TKey, TValue> ReadAvlPair<TKey, TValue>(object node, int key, int value) =>
         new(Field<TKey>(node, key), Field<TValue>(node, value));
 
+    /// <summary>Offsets relative to object data and to the embedded bucket, checked for the closed node types.</summary>
+    private readonly struct CompactHashNode
+    {
+        internal const int Left = 0, Right = 8, Height = 21, Value = 24;
+        internal const int First = 8, Additional = 0, ListLeft = 0;
+
+        /// <summary>Checks every constant used in the specialized walk against the resolved fields.</summary>
+        /// <param name="offsets">The verified runtime layout.</param>
+        /// <returns>Whether the branch and collision list have the compact layout.</returns>
+        internal static bool Matches(in HashOffsets offsets) =>
+            Unsafe.SizeOf<IntPtr>() == 8 && offsets.Tree.Left == Left && offsets.Tree.Right == Right &&
+            offsets.Tree.Height == Height && offsets.Tree.Value == Value && offsets.First == First &&
+            offsets.Additional == Additional && offsets.List.Left == ListLeft;
+    }
+
     /// <summary>Copies a hash tree in order of hash code, each bucket's first value before its additional values.</summary>
     /// <typeparam name="T">The element type.</typeparam>
     /// <param name="node">The current node; the shared empty node has no children.</param>
@@ -1314,10 +1361,28 @@ public static partial class LuminTreeStorage
     /// <param name="length">The complete checked destination length.</param>
     /// <param name="index">The next destination index.</param>
     /// <returns>The next destination index after copying this subtree.</returns>
-    [MethodImpl(LuminPackJit.Optimized)]
     private static int WalkHash<T>(object node, in HashOffsets offsets, ref T destination, int length, int index)
     {
-        int left = offsets.Tree.Left, right = offsets.Tree.Right;
+        if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && CompactHashNode.Matches(in offsets))
+            return WalkHash<T, CompactHashNode>(node, in offsets, ref destination, length, index);
+        return WalkHash<T, HashOffsets>(node, in offsets, ref destination, length, index);
+    }
+
+    /// <summary>Copies a hash tree in order of hash code, each bucket's first value before its additional values.</summary>
+    /// <typeparam name="T">The element type.</typeparam>
+    /// <typeparam name="TLayout">The verified fixed offsets or the runtime offsets.</typeparam>
+    /// <param name="node">The current node; the shared empty node has no children.</param>
+    /// <param name="offsets">The field offsets of the collection's node type.</param>
+    /// <param name="destination">The first destination element.</param>
+    /// <param name="length">The complete checked destination length.</param>
+    /// <param name="index">The next destination index.</param>
+    /// <returns>The next destination index after copying this subtree.</returns>
+    [MethodImpl(LuminPackJit.Optimized)]
+    private static int WalkHash<T, TLayout>(object node, in HashOffsets offsets, ref T destination, int length, int index)
+    {
+        bool compact = typeof(TLayout) == typeof(CompactHashNode);
+        int left = compact ? CompactHashNode.Left : offsets.Tree.Left;
+        int right = compact ? CompactHashNode.Right : offsets.Tree.Right;
         object? child;
         while ((child = Field<object?>(node, left)) is not null)
         {
@@ -1328,30 +1393,30 @@ public static partial class LuminTreeStorage
                 {
                     // Empty nodes have null child links. A leaf contributes one bucket without another recursive frame.
                     if (Field<object?>(grandchild, left) is null && Field<object?>(Field<object>(child, right), left) is null)
-                        index = CopyHashBucket(child, in offsets, ref destination, length, index);
+                        index = CopyHashBucket<T, TLayout>(child, in offsets, ref destination, length, index);
                     else
-                        index = WalkHash(child, in offsets, ref destination, length, index);
+                        index = WalkHash<T, TLayout>(child, in offsets, ref destination, length, index);
                 }
             }
             else
             {
-                byte height = Field<byte>(child, offsets.Tree.Height);
+                byte height = Field<byte>(child, compact ? CompactHashNode.Height : offsets.Tree.Height);
                 if (height == 1)
-                    index = CopyHashBucket(child, in offsets, ref destination, length, index);
+                    index = CopyHashBucket<T, TLayout>(child, in offsets, ref destination, length, index);
                 else if (height == 2)
                 {
                     object branch = Field<object>(child, left);
                     if (Field<object?>(branch, left) is not null)
-                        index = CopyHashBucket(branch, in offsets, ref destination, length, index);
-                    index = CopyHashBucket(child, in offsets, ref destination, length, index);
+                        index = CopyHashBucket<T, TLayout>(branch, in offsets, ref destination, length, index);
+                    index = CopyHashBucket<T, TLayout>(child, in offsets, ref destination, length, index);
                     branch = Field<object>(child, right);
                     if (Field<object?>(branch, left) is not null)
-                        index = CopyHashBucket(branch, in offsets, ref destination, length, index);
+                        index = CopyHashBucket<T, TLayout>(branch, in offsets, ref destination, length, index);
                 }
                 else if (height > 2)
-                    index = WalkHash(child, in offsets, ref destination, length, index);
+                    index = WalkHash<T, TLayout>(child, in offsets, ref destination, length, index);
             }
-            index = CopyHashBucket(node, in offsets, ref destination, length, index);
+            index = CopyHashBucket<T, TLayout>(node, in offsets, ref destination, length, index);
             node = Field<object>(node, right);
         }
         return index;
@@ -1359,6 +1424,7 @@ public static partial class LuminTreeStorage
 
     /// <summary>Copies one hash bucket using the same checked element store and collision subtree.</summary>
     /// <typeparam name="T">The element type.</typeparam>
+    /// <typeparam name="TLayout">The verified fixed offsets or the runtime offsets.</typeparam>
     /// <param name="node">The current nonempty hash node.</param>
     /// <param name="offsets">The node and collision layouts.</param>
     /// <param name="destination">The first destination element.</param>
@@ -1366,12 +1432,13 @@ public static partial class LuminTreeStorage
     /// <param name="index">The next destination index.</param>
     /// <returns>The next destination index after copying the bucket.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int CopyHashBucket<T>(object node, in HashOffsets offsets, ref T destination, int length, int index)
+    private static int CopyHashBucket<T, TLayout>(object node, in HashOffsets offsets, ref T destination, int length, int index)
     {
-        ref byte bucket = ref Field<byte>(node, offsets.Tree.Value);
-        MemoryMarshal.CreateSpan(ref destination, length)[index++] = Field<T>(ref bucket, offsets.First);
-        object list = Field<object>(ref bucket, offsets.Additional);
-        if (Field<object?>(list, offsets.List.Left) is not null)
+        bool compact = typeof(TLayout) == typeof(CompactHashNode);
+        ref byte bucket = ref Field<byte>(node, compact ? CompactHashNode.Value : offsets.Tree.Value);
+        MemoryMarshal.CreateSpan(ref destination, length)[index++] = Field<T>(ref bucket, compact ? CompactHashNode.First : offsets.First);
+        object list = Field<object>(ref bucket, compact ? CompactHashNode.Additional : offsets.Additional);
+        if (Field<object?>(list, compact ? CompactHashNode.ListLeft : offsets.List.Left) is not null)
             index = WalkHashAdditional(list, in offsets.List, ref destination, length, index);
         return index;
     }
