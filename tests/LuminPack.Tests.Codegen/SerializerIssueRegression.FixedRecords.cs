@@ -59,6 +59,20 @@ internal static partial class SerializerIssueRegression
                 [LuminPackOrder(8)] public double Average;
             }
 
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)] public sealed partial class VersionLabel
+            {
+                [LuminPackOrder(0)] public short Row;
+                [LuminPackOrder(1)] public byte Column;
+                [LuminPackOrder(2)] public long Key;
+                [LuminPackOrder(3)] public string Name;
+                [LuminPackOrder(4)] public string Text;
+            }
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)] public sealed partial class OldLabel
+            {
+                [LuminPackOrder(0)] public long Key;
+                [LuminPackOrder(1)] public string Name;
+            }
+
             [LuminPackable] public sealed class PositionalRecord
             {
                 public string Text { get; set; }
@@ -341,6 +355,42 @@ internal static partial class SerializerIssueRegression
                         throw new Exception("A versioned vector lost its individual length or changed its payload.");
                     CheckVersionTextSequences();
                     CheckVersionScalarRuns();
+                    CheckVersionPrefixReuse();
+                }
+
+                private static void CheckVersionPrefixReuse()
+                {
+                    var item = new VersionLabel { Row = -2, Column = 251, Key = long.MaxValue, Name = "line", Text = "\u03bb" };
+                    var original = new VersionLabel { Row = 7, Name = new string(item.Name.ToCharArray()), Text = "old" };
+                    var target = original;
+                    var name = original.Name;
+                    byte[] bytes = LuminPackSerializer.Serialize(item);
+                    for (int end = 11 + 5 * sizeof(long); end < bytes.Length; end++)
+                    {
+                        ReadOnlySpan<byte> input = bytes.AsSpan(0, end);
+                        // A fresh receiver uses the original staged reader for the same truncated input.
+                        VersionLabel fresh = null;
+                        var baseline = new LuminPackReader(ref input);
+                        var reader = new LuminPackReader(ref input);
+                        Exception expected = null, actual = null;
+                        try { LuminPackSerializer.Deserialize(ref baseline, ref fresh); }
+                        catch (Exception error) { expected = error; }
+                        try { LuminPackSerializer.Deserialize(ref reader, ref target); }
+                        catch (Exception error) { actual = error; }
+                        if (expected == null || expected.GetType() != actual?.GetType() || reader.Position != baseline.Position ||
+                            fresh != null || !ReferenceEquals(original, target) || target.Row != 7 || target.Column != 0 ||
+                            target.Key != 0 || !ReferenceEquals(name, target.Name) || target.Text != "old")
+                            throw new Exception($"Truncated version prefix at {end} changed publication or cursor {baseline.Position} to {reader.Position}.");
+                    }
+                    LuminPackSerializer.Deserialize(bytes, ref target);
+                    if (!ReferenceEquals(original, target) || target.Row != item.Row || target.Column != item.Column ||
+                        target.Key != item.Key || !ReferenceEquals(name, target.Name) || target.Text != item.Text)
+                        throw new Exception("A positional prefix changed its field values or string reuse.");
+                    bytes = LuminPackSerializer.Serialize(new OldLabel { Key = 19, Name = "legacy" });
+                    LuminPackSerializer.Deserialize(bytes, ref target);
+                    if (!ReferenceEquals(original, target) || target.Row != 0 || target.Column != 0 || target.Key != 19 ||
+                        target.Name != "legacy" || target.Text != null)
+                        throw new Exception("A mapped label used positional field offsets.");
                 }
 
                 private static void CheckVersionScalarRuns()

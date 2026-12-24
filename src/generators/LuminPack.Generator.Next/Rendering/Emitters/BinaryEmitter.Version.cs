@@ -425,6 +425,7 @@ internal static partial class BinaryEmitter
             body.Add("}");
             body.Add("");
         }
+        bool reusePrefix = !exact && pair == null && AppendVersionPrefixReuse(model, w, body, profile);
         bool prepareReceiver = withNull && !model.IsStruct && model.ConstructorArguments == null && model.Rent == null &&
             Array.Exists(model.ReadBefore, IsInstanceCallback);
         if (prepareReceiver)
@@ -511,7 +512,96 @@ internal static partial class BinaryEmitter
         }
         for (int index = 0; index < members.Length; index++)
             AppendVersionFieldRead(model, w, body, fieldsType, index, temps[index], outlineStrings);
+        if (reusePrefix)
+            body.Add("}");
         return body;
+    }
+
+    /// <summary>Finds a positional run whose descriptor widths match the scalar storage reads.</summary>
+    /// <param name="model">The receiving version contract.</param>
+    /// <param name="first">The first candidate field.</param>
+    /// <param name="width">The total byte width of the scanned scalars.</param>
+    /// <returns>The first unconsumed index, or the original index for a short run.</returns>
+    private static int VersionScalarRun(PayloadRenderModel model, int first, out int width)
+    {
+        width = 0;
+        int end = first;
+        while (end < model.Members.Length && model.Members[end] is { IsFixed: true, Raw: false, Volatile: false,
+            Property: false, Mirrored: false, IsBoolean: false, ScopeProfile: null, Size: > 0 } member &&
+            model.Version.Width(end) == member.Size && !model.Version.FixedNullable[end])
+        {
+            width += member.Size;
+            end++;
+        }
+        // Shorter runs do not amortize the non-throwing probe and the checked advance.
+        return end - first >= 3 ? end : first;
+    }
+
+    /// <summary>Stages each scalar from a complete, previously checked input range.</summary>
+    /// <param name="w">The source writer.</param>
+    /// <param name="body">The generated read statements.</param>
+    /// <param name="members">The ordered version fields.</param>
+    /// <param name="first">The first field in the range.</param>
+    /// <param name="end">The exclusive upper field index.</param>
+    /// <param name="target">The staging field prefix or local declaration prefix.</param>
+    private static void AppendVersionScalarLoads(CodeWriter w, List<string> body, RenderMember[] members, int first, int end,
+        string target)
+    {
+        int offset = 0;
+        for (int i = first; i < end; i++)
+        {
+            string source = offset == 0 ? "start" : w.A("Unsafe") + ".Add(ref start, " + VersionNumber(offset) + ")";
+            body.Add(target + VersionNumber(i) + " = " + w.A("LuminPackReader") + ".Read<" + members[i].Scalar + ">(ref " + source + ");");
+            offset += members[i].Size;
+        }
+    }
+
+    /// <summary>Reuses a plain receiver without passing its staged scalar values through the mapped reader.</summary>
+    /// <param name="model">The receiving class.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="body">The generated read statements after the validated version header.</param>
+    /// <param name="profile">The selected record profile.</param>
+    /// <returns>Whether the remaining body is enclosed in a separate fallback method.</returns>
+    private static bool AppendVersionPrefixReuse(PayloadRenderModel model, CodeWriter w, List<string> body, string profile)
+    {
+        if (!model.Net8 || model.IsStruct || model.HasCallbacks || model.Rent != null || model.ConstructorArguments != null ||
+            model.Mirror != null || model.Bounded != null || model.Limits?.Explicit == true || model.Redirect != null ||
+            model.TypeParameters.Length != 0 || OutlineVersionStrings(model))
+            return false;
+
+        var members = model.Members;
+        int count = VersionScalarRun(model, 0, out int width);
+        if (count == 0 || members.Skip(count).Any(m => m.Kind != RenderMemberKind.Text || m.Property || m.Volatile ||
+                m.Mirrored || m.ScopeProfile != null))
+            return false;
+
+        body.Add("if (record.Map is null && !record.IsLegacy && value is { } receiver && " + Utf16RecordProfiles(w, profile) + ")");
+        body.Add("{");
+        body.Add("ref byte start = ref reader.PeekInput(" + VersionNumber(width) + ", out bool available);");
+        body.Add("if (available)");
+        body.Add("{");
+        body.Add("reader.Advance(" + VersionNumber(width) + ");");
+        // Built-in text reads cannot replace the input. Keep just its checked start live across decoding,
+        // then stage every scalar before the first receiver store, including when input and storage overlap.
+        for (int i = count; i < members.Length; i++)
+            body.Add("string? staged" + VersionNumber(i) + " = reader.Read<" + profile + ">(receiver." + members[i].Name + ");");
+        AppendVersionScalarLoads(w, body, members, 0, count, "var staged");
+        for (int i = 0; i < members.Length; i++)
+        {
+            string slot = "receiver." + members[i].Name;
+            string staged = "staged" + VersionNumber(i);
+            string assignment = slot + " = " + staged + "!;";
+            body.Add(i < count ? assignment : "if (!global::System.Object.ReferenceEquals(" + slot + ", " + staged + ")) " + assignment);
+        }
+        body.Add("return;");
+        body.Add("}");
+        body.Add("}");
+        body.Add("ReadOther(ref reader, ref value, record);");
+        body.Add(w.MethodImpl("NoInlining"));
+        body.Add("static void ReadOther(scoped ref " + w.A("LuminPackReader") + " reader, scoped ref " +
+            model.GlobalName + "? value, " + VersionCore + "LuminPackVersionRecord record)");
+        body.Add("{");
+        return true;
     }
 
     /// <summary>Reads a complete run of known-width staged scalar fields in the positional schema.</summary>
@@ -526,16 +616,8 @@ internal static partial class BinaryEmitter
         if (!model.Net8 || model.Bounded != null || model.Limits?.Explicit == true || model.Redirect != null)
             return first;
         var members = model.Members;
-        int end = first, width = 0;
-        while (end < members.Length && members[end] is { IsFixed: true, Raw: false, Volatile: false,
-            Property: false, Mirrored: false, IsBoolean: false, ScopeProfile: null, Size: > 0 } member &&
-            model.Version.Width(end) == member.Size && !model.Version.FixedNullable[end])
-        {
-            width += member.Size;
-            end++;
-        }
-        // Shorter runs do not amortize the non-throwing probe and the checked advance.
-        if (end - first < 3)
+        int end = VersionScalarRun(model, first, out int width);
+        if (end == first)
             return first;
         string reader = w.A("LuminPackReader");
         // Preserve the individual failure position and exception when a complete run is unavailable.
@@ -545,13 +627,7 @@ internal static partial class BinaryEmitter
         body.Add("if (complete)");
         body.Add("{");
         body.Add("reader.Advance(" + VersionNumber(width) + ");");
-        int offset = 0;
-        for (int i = first; i < end; i++)
-        {
-            string source = offset == 0 ? "start" : w.A("Unsafe") + ".Add(ref start, " + VersionNumber(offset) + ")";
-            body.Add("fields.F" + VersionNumber(i) + " = " + reader + ".Read<" + members[i].Scalar + ">(ref " + source + ");");
-            offset += members[i].Size;
-        }
+        AppendVersionScalarLoads(w, body, members, first, end, "fields.F");
         body.Add("}");
         body.Add("else");
         body.Add("\t" + fallback + "(ref reader, ref fields);");
