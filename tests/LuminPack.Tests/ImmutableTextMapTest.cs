@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using LuminPack;
 using LuminPack.Option;
+using LuminPack.Utility;
 using Xunit;
 
 namespace LuminPackUnitTest;
@@ -120,6 +121,41 @@ public sealed class ImmutableTextMapTest
         var same = integers;
         LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(next), ref integers);
         Assert.Same(same, integers);
+    }
+
+    /// <summary>Only identical keys in bucket order may borrow hashes from an earlier immutable tree.</summary>
+    [Fact]
+    public void ChangedKeysAndCustomSeedsKeepDefaultHashOrder()
+    {
+        var seed = Enumerable.Range(0, 131).ToImmutableDictionary(i => "key-" + i, i => i);
+        var pairs = seed.Select(pair => new KeyValuePair<string, int>(pair.Key, ~pair.Value)).ToArray();
+        Check(seed);
+        Check(seed.WithComparers(StringComparer.OrdinalIgnoreCase));
+        (pairs[0], pairs[1]) = (pairs[1], pairs[0]);
+        Check(seed);
+        Array.Reverse(pairs, 0, 2);
+        pairs[^1] = new KeyValuePair<string, int>("another", 7);
+        Check(seed);
+        pairs[^1] = new KeyValuePair<string, int>(pairs[0].Key, 42);
+        Assert.ThrowsAny<ArgumentException>(() => LuminTreeStorage.CreateSeededImmutableDictionary(pairs, pairs.Length, seed));
+        Assert.Equal(131, seed.Count);
+        Assert.False(seed.ContainsKey("another"));
+
+        void Check(ImmutableDictionary<string, int> candidate)
+        {
+            var result = LuminTreeStorage.CreateSeededImmutableDictionary(pairs, pairs.Length, candidate);
+            Assert.Equal(pairs.ToImmutableDictionary().ToArray(), result.ToArray());
+            Assert.Same(EqualityComparer<string>.Default, result.KeyComparer);
+            foreach (var pair in pairs)
+            {
+                Assert.True(result.TryGetKey(pair.Key, out var key));
+                Assert.Same(pair.Key, key);
+                Assert.Equal(pair.Value, result[key]);
+            }
+            var edited = result.Remove(pairs[0].Key).Add("more", 5);
+            Assert.False(edited.ContainsKey(pairs[0].Key));
+            Assert.True(result.ContainsKey(pairs[0].Key));
+        }
     }
 
     /// <summary>Rejects malformed tails, conflicting duplicates and null keys before publishing an immutable result.</summary>

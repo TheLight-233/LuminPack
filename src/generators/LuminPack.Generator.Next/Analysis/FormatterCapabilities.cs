@@ -263,6 +263,9 @@ internal static class FormatterCapabilities
             {
                 if (named.TypeArguments.Any(argument => argument.SpecialType == SpecialType.System_String))
                     result.Add("ImmutableTextPairs");
+                if (concrete == "ImmutableDictionary" && named.TypeArguments[0].SpecialType == SpecialType.System_String &&
+                    FormatterImmutableTraits.HasSeededDictionaryFactory(compilation))
+                    result.Add("SeededImmutableDictionary");
                 if (result.Contains("CollectionStaging") && FormatterImmutableTraits.HasStagedDictionaryFactory(compilation, concrete, json: true))
                     result.Add("JsonImmutableMap");
             }

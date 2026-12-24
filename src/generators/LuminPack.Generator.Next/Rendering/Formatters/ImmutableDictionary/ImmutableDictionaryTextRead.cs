@@ -42,7 +42,10 @@ internal static class ImmutableDictionaryTextRead
         w.Line("if (track && value is null) " + weak + ".TryGetTarget(out candidate);");
         c.ReadPairs(() =>
         {
-            w.Line("var completed = " + tree + ".Create" + family + "(pairs, length);");
+            if (!sorted && c.Key == "string" && c.Supports("SeededImmutableDictionary"))
+                w.Line("var completed = " + tree + ".CreateSeededImmutableDictionary(pairs, length, seedKeys ? candidate : null);");
+            else
+                w.Line("var completed = " + tree + ".Create" + family + "(pairs, length);");
             w.Line("if (track) " + weak + ".SetTarget(completed);");
             w.Line("value = completed;");
         }, knownNonEmpty: true, readInt32Value: true, seedStringKeys: c.Key == "string",

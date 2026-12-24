@@ -260,6 +260,27 @@ internal static class FormatterImmutableTraits
             SymbolEqualityComparer.Default.Equals(parameter.ConstraintTypes[0], contract);
     }
 
+    /// <summary>Checks that the string map factory accepts a completed pair prefix and a candidate map.</summary>
+    /// <param name="compilation">The referenced runtime and collection types.</param>
+    /// <returns>Whether the exact optional factory is available.</returns>
+    internal static bool HasSeededDictionaryFactory(Compilation compilation)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Utility.LuminTreeStorage");
+        var map = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableDictionary`2");
+        var pair = compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2");
+        var key = compilation.GetSpecialType(SpecialType.System_String);
+        return owner is { DeclaredAccessibility: Accessibility.Public, IsStatic: true } && map != null && pair != null &&
+            owner.GetMembers("CreateSeededImmutableDictionary").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
+                Unconstrained(method.TypeParameters[0]) && !method.TypeParameters[0].HasNotNullConstraint &&
+                method.Parameters.Length == 3 && method.Parameters.All(parameter => parameter.RefKind == RefKind.None) &&
+                method.Parameters[0].Type is IArrayTypeSymbol { IsSZArray: true } array &&
+                SymbolEqualityComparer.Default.Equals(array.ElementType, pair.Construct(key, method.TypeParameters[0])) &&
+                method.Parameters[1].Type.SpecialType == SpecialType.System_Int32 &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[2].Type, map.Construct(key, method.TypeParameters[0])) &&
+                SymbolEqualityComparer.Default.Equals(method.ReturnType, method.Parameters[2].Type));
+    }
+
     /// <summary>Checks the exact staged dictionary factory before emitting the selected construction policy.</summary>
     /// <param name="compilation">The consuming compilation.</param>
     /// <param name="family">The concrete immutable framework family.</param>

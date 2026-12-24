@@ -5,11 +5,71 @@ using System.Runtime.CompilerServices;
 using LuminPack.Code;
 using LuminPack.Core;
 using LuminPack.Option;
+using static LuminPack.Code.LuminFieldLayout;
 
 namespace LuminPack.Utility;
 
 public static partial class LuminTreeStorage
 {
+    /// <summary>Reuses the hash codes of a prior string map after matching every key by identity.</summary>
+    /// <typeparam name="TValue">The stored value type.</typeparam>
+    /// <param name="pairs">Fully decoded input pairs in wire order.</param>
+    /// <param name="count">The initialized prefix length.</param>
+    /// <param name="candidate">The default-key map that supplied the string seeds, when present.</param>
+    /// <returns>A new immutable map with the default comparers.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static ImmutableDictionary<string, TValue> CreateSeededImmutableDictionary<TValue>(
+        KeyValuePair<string, TValue>[] pairs, int count, ImmutableDictionary<string, TValue>? candidate)
+    {
+        if (candidate is not null && count >= 8 && count <= pairs.Length && count == candidate.Count &&
+            ReferenceEquals(candidate.KeyComparer, EqualityComparer<string>.Default) && ImmutableDictionaryLayout<string, TValue>.Available)
+        {
+            long[] hashes = LuminStaging<long>.Rent(count);
+            try
+            {
+                object root = Field<object>(candidate, ImmutableDictionaryLayout<string, TValue>.Root);
+                // One entry per tree node proves that none of the keys belong to a collision list.
+                if (CopySeedHashes(root, in ImmutableDictionaryLayout<string, TValue>.Hash, pairs, hashes, 0) == count)
+                    return BuildDistinctHashDictionary(pairs, count, hashes);
+            }
+            finally
+            {
+                LuminStaging<long>.Return(hashes, count);
+            }
+        }
+        return CreateImmutableDictionary(pairs, count);
+    }
+
+    /// <summary>Matches the first key in each hash bucket in ascending hash order.</summary>
+    /// <typeparam name="TValue">The stored value type.</typeparam>
+    /// <param name="node">The current hash node.</param>
+    /// <param name="offsets">Verified node and bucket field offsets.</param>
+    /// <param name="pairs">The decoded pairs.</param>
+    /// <param name="hashes">The private hash and input index storage.</param>
+    /// <param name="index">The next pair to match.</param>
+    /// <returns>The next index after this subtree, or minus one on a changed key.</returns>
+    private static int CopySeedHashes<TValue>(object node, in HashOffsets offsets,
+        KeyValuePair<string, TValue>[] pairs, long[] hashes, int index)
+    {
+        int left = offsets.Tree.Left, right = offsets.Tree.Right;
+        int first = offsets.Tree.Value + offsets.First, key = offsets.Tree.Key;
+        while (Field<object?>(node, left) is { } child)
+        {
+            if (Field<object?>(child, left) is not null)
+            {
+                index = CopySeedHashes(child, in offsets, pairs, hashes, index);
+                if (index < 0)
+                    return -1;
+            }
+            if (!ReferenceEquals(Field<KeyValuePair<string, TValue>>(node, first).Key, pairs[index].Key))
+                return -1;
+            hashes[index] = ((long)Field<int>(node, key) << 32) | (uint)index;
+            index++;
+            node = Field<object>(node, right);
+        }
+        return index;
+    }
+
     /// <summary>Reads a checked string map and links entries with distinct hashes directly.</summary>
     /// <typeparam name="TValue">The stored value type.</typeparam>
     /// <typeparam name="TReader">The generated reader for one fresh value.</typeparam>
