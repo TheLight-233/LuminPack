@@ -18,9 +18,22 @@ internal static class InterfaceOwnerFile
     private static readonly EnumerableOwnerSpec ListSpec = new EnumerableOwnerSpec(c => WriteLines(c, false), ReadList, "staged.Add(item);",
         interfaceListReuse: true, readInlining: "NoInlining", outlineJson: true);
 
-    private static readonly EnumerableOwnerSpec SetSpec = new EnumerableOwnerSpec(c => WriteLines(c, true), ReadSet, "staged.Add(item);",
-        PrepareJsonSet,
-        c => c.W.Line("value = staged;"), readInlining: "NoInlining", outlineJson: true, interfaceSetTraversal: true);
+    private static readonly EnumerableOwnerSpec SetSpec = CreateSetSpec(allowStringRefill: true);
+
+    /// <summary>Selects a per-element read when the enclosing root checks each string.</summary>
+    /// <param name="allowStringRefill">Whether the shared string loop can consume the payload.</param>
+    /// <returns>The set operations for the requested input policy.</returns>
+    private static EnumerableOwnerSpec CreateSetSpec(bool allowStringRefill) =>
+        new EnumerableOwnerSpec(c => WriteLines(c, true), c => ReadSet(c, allowStringRefill), "staged.Add(item);",
+            PrepareJsonSet,
+            c => c.W.Line("value = staged;"), readInlining: "NoInlining", outlineJson: true, interfaceSetTraversal: true);
+
+    /// <summary>Exposes individual string reads to the enclosing root's quota projection.</summary>
+    /// <param name="set">The shared owner catalog.</param>
+    /// <param name="fact">The closed string set.</param>
+    /// <returns>The projectable binary read body.</returns>
+    internal static string RenderInputRead(SharedFormatterSet set, SequenceOwnerFact fact) =>
+        EnumerableOwnerTemplate.Render(set, fact, GeneratedOperations.BinaryRead, CreateSetSpec(allowStringRefill: false));
 
     /// <summary>Renders an <c>IEnumerable&lt;T&gt;</c> owner, whose count is unknown.</summary>
     /// <param name="set">The required owners and the extension container.</param>
@@ -386,7 +399,8 @@ internal static class InterfaceOwnerFile
 
     /// <summary>Reads set.</summary>
     /// <param name="c">The case or formatter context in scope.</param>
-    private static void ReadSet(EnumerableOwnerContext c)
+    /// <param name="allowStringRefill">Whether the shared string loop can consume the payload.</param>
+    private static void ReadSet(EnumerableOwnerContext c, bool allowStringRefill)
     {
         var w = c.W;
         string set = "global::System.Collections.Generic.HashSet<" + c.Scalar + ">";
@@ -406,7 +420,7 @@ internal static class InterfaceOwnerFile
             w.Line("if (value is not null && global::LuminPack.Code.LuminPackMarshal.TryRetainIntegerSet(ref operationState, value as " + set + ", length))");
             w.Indented(() => w.Line("goto operationComplete_RootRead;"));
         }
-        if (c.HashSetRefill && c.Text && c.Supports("StringSetRefill"))
+        if (allowStringRefill && c.HashSetRefill && c.Text && c.Supports("StringSetRefill"))
         {
             w.Line("if (global::LuminPack.Code.LuminPackMarshal.TryRefillStringSet<TLuminProfile>(ref operationState, value as " + set + ", length))");
             w.Indented(() => w.Line("goto operationComplete_RootRead;"));

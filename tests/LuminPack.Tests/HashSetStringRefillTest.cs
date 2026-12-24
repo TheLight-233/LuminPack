@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
 using System.Text;
 using LuminPack;
+using LuminPack.Attribute;
 using LuminPack.Option;
 using Xunit;
 
@@ -10,6 +11,41 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class HashSetStringRefillTest
 {
+    /// <summary>Rejects oversized strings before and after the threshold for retaining an entire set.</summary>
+    /// <param name="kind">The concrete, mutable interface or read-only interface contract.</param>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void RetainedSetsHonorTheEnclosingStringLimit(int kind)
+    {
+        foreach (int count in new[] { 15, 16, 65 })
+        {
+            var bytes = LuminPackSerializer.Serialize(Create(count, "too-long"));
+            foreach (string? seed in new[] { null, "", "too-long" })
+            {
+                var target = seed == null ? null : Create(count, seed);
+                Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize(bytes, ref target));
+            }
+
+            var valid = LuminPackSerializer.Serialize(Create(count, "ab"));
+            var destination = Create(count, "");
+            Assert.Equal(valid.Length, LuminPackSerializer.Deserialize(valid, ref destination));
+            Assert.Equal(valid, LuminPackSerializer.Serialize(destination));
+        }
+
+        BoundedStringSets Create(int count, string suffix)
+        {
+            var values = Enumerable.Range(0, count).Select(i => i.ToString("D2") + suffix).ToHashSet();
+            return new BoundedStringSets
+            {
+                Set = kind == 0 ? values : null,
+                Mutable = kind == 1 ? values : null,
+                ReadOnly = kind == 2 ? values : null
+            };
+        }
+    }
+
     /// <summary>Repeated reads keep matching strings and invalidate old enumerators in both built-in encodings.</summary>
     /// <param name="utf8">Whether to use the UTF-8 length profile.</param>
     [Theory]
@@ -144,5 +180,14 @@ public sealed class HashSetStringRefillTest
         Assert.True(target.Add("KEY-0"));
         Assert.False(original.Add("KEY-0"));
     }
+}
+
+/// <summary>Applies a local limit to all three generated string set contracts.</summary>
+[LuminPackable, LuminPackOption(UntrustedData = true, MaxStringLength = 4)]
+public sealed class BoundedStringSets
+{
+    public HashSet<string>? Set;
+    public ISet<string>? Mutable;
+    public IReadOnlySet<string>? ReadOnly;
 }
 #endif

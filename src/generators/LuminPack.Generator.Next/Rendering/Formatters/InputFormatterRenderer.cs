@@ -23,6 +23,9 @@ internal static class InputFormatterRenderer
                 // Keep the element owner call so the enclosing policy can redirect it to its checked payload.
                 if (owner.Definition == GenericIdentity.Nullable)
                     return ClosedGenericOwnerFile.Render(set, owner, GeneratedOperations.BinaryRead, allowFreshStruct: false);
+                if (redirect.Limits.String != int.MaxValue && owner.Supports("StringSetRefill") &&
+                    FormatterRegistry.FindSequence(owner.Definition) is { } stringSet)
+                    return CheckedSet(SequenceOwnerFact.ForScalar(stringSet, owner.Type, "string"));
                 if (owner.Supports("PriorityStringBuild") && FormatterRegistry.FindDictionary(owner.Type) is { } queue)
                 {
                     var fact = new DictionaryOwnerFact(queue, owner.Type, owner.Arguments[0].Type, owner.Arguments[1].Type);
@@ -58,8 +61,13 @@ internal static class InputFormatterRenderer
                 return null;
             }
         foreach (SequenceOwnerFact fact in set.SequenceOwners ?? Array.Empty<SequenceOwnerFact>())
-            if (fact.Element != null && fact.Family.Payload != null && Matches(fact.DeclaredType, target))
-                return fact.Family.Payload(set, fact.WithInput(redirect), GeneratedOperations.BinaryRead);
+            if (Matches(fact.DeclaredType, target))
+            {
+                if (redirect.Limits.String != int.MaxValue && set.FindFormatter(fact.DeclaredType)?.Supports("StringSetRefill") == true)
+                    return CheckedSet(fact);
+                if (fact.Element != null && fact.Family.Payload != null)
+                    return fact.Family.Payload(set, fact.WithInput(redirect), GeneratedOperations.BinaryRead);
+            }
         foreach (DictionaryOwnerFact fact in set.DictionaryOwners ?? Array.Empty<DictionaryOwnerFact>())
             if (Matches(fact.DeclaredType, target))
             {
@@ -80,6 +88,10 @@ internal static class InputFormatterRenderer
                 }
             }
         return null;
+
+        string CheckedSet(SequenceOwnerFact fact) => fact.Family.Kind == CollectionKind.HashSet
+            ? HashSetOwnerFile.RenderInputRead(set, fact)
+            : InterfaceOwnerFile.RenderInputRead(set, fact);
 
         PayloadRenderModel? CheckedUnion(FormatterModel argument) =>
             argument.Definition != FormatterDefinitions.GenericUnion &&

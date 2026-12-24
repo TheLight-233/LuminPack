@@ -9,8 +9,21 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 /// can build the buckets while loading the entries. An empty payload reuses and clears a non-null destination.</remarks>
 internal static class HashSetOwnerFile
 {
-    private static readonly EnumerableOwnerSpec Spec = new EnumerableOwnerSpec(Write, Read, "value.Add(item);",
-        jsonBefore: PrepareJson, readInlining: "NoInlining", outlineJson: true);
+    private static readonly EnumerableOwnerSpec Spec = CreateSetSpec(allowStringRefill: true);
+
+    /// <summary>Selects a per-element read when the enclosing root checks each string.</summary>
+    /// <param name="allowStringRefill">Whether the shared string loop can consume the payload.</param>
+    /// <returns>The set operations for the requested input policy.</returns>
+    private static EnumerableOwnerSpec CreateSetSpec(bool allowStringRefill) =>
+        new EnumerableOwnerSpec(Write, c => Read(c, allowStringRefill), "value.Add(item);",
+            jsonBefore: PrepareJson, readInlining: "NoInlining", outlineJson: true);
+
+    /// <summary>Exposes individual string reads to the enclosing root's quota projection.</summary>
+    /// <param name="set">The shared owner catalog.</param>
+    /// <param name="fact">The closed string set.</param>
+    /// <returns>The projectable binary read body.</returns>
+    internal static string RenderInputRead(SharedFormatterSet set, SequenceOwnerFact fact) =>
+        EnumerableOwnerTemplate.Render(set, fact, GeneratedOperations.BinaryRead, CreateSetSpec(allowStringRefill: false));
 
     /// <summary>Renders the file.</summary>
     /// <param name="set">The required owners and the extension container.</param>
@@ -152,7 +165,8 @@ internal static class HashSetOwnerFile
 
     /// <summary>Handles read for <c>HashSetOwnerFile</c>.</summary>
     /// <param name="c">The case or formatter context in scope.</param>
-    private static void Read(EnumerableOwnerContext c)
+    /// <param name="allowStringRefill">Whether the shared string loop can consume the payload.</param>
+    private static void Read(EnumerableOwnerContext c, bool allowStringRefill)
     {
         var w = c.W;
         w.Line("if (length == 0)");
@@ -167,7 +181,7 @@ internal static class HashSetOwnerFile
             w.Line("if (value is not null && global::LuminPack.Code.LuminPackMarshal.TryRetainIntegerSet(ref operationState, value, length))");
             w.Indented(() => w.Line("goto operationComplete_RootRead;"));
         }
-        if (c.HashSetRefill && c.Text && c.Supports("StringSetRefill"))
+        if (allowStringRefill && c.HashSetRefill && c.Text && c.Supports("StringSetRefill"))
         {
             w.Line("if (global::LuminPack.Code.LuminPackMarshal.TryRefillStringSet<TLuminProfile>(ref operationState, value, length))");
             w.Indented(() => w.Line("goto operationComplete_RootRead;"));
