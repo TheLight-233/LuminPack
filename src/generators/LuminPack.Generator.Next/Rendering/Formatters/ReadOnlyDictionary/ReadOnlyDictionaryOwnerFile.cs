@@ -15,13 +15,21 @@ internal static class ReadOnlyDictionaryOwnerFile
     /// <param name="read">The selected binary read body.</param>
     /// <returns>The complete dictionary formatter specification.</returns>
     private static PairedDictionarySpec CreateSpec(System.Action<PairedDictionaryContext> read) =>
-        new PairedDictionarySpec(c => c.CountedWrite(allowMixedPairs: true,
-            unwrapReferenceDictionary: c.Supports("ReadOnlyStringDictionaryStorage"),
-            unwrapRawDictionary: c.Supports("BoundedReadOnlyRawPairs"),
-            unwrapTypedDictionary: c.Supports("ReadOnlyTypedDictionaryStorage")), read, "staged.Add(key!, itemValue);",
+        new PairedDictionarySpec(Write, read, "staged.Add(key!, itemValue);",
         c => c.W.Line("var staged = new global::System.Collections.Generic.Dictionary<" + c.Key + ", " + c.Value + ">(" +
             (c.Supports("JsonObjectCapacity") ? "reader.GetObjectCapacityHint<TLuminProfile>(1536)" : "") + ");"),
         c => c.W.Line("value = new " + c.Dictionary + "(staged);"), readsHeader: true);
+
+    /// <summary>Passes an exact verified backing to its concrete writer for standard string records.</summary>
+    /// <param name="c">The generated wrapper context.</param>
+    private static void Write(PairedDictionaryContext c)
+    {
+        if (c.UsesRawOrStringEntries && (c.Key == "string" || c.Value == "string") && c.Key != "bool" && c.Value != "bool" &&
+            c.Supports("ReadOnlyTypedDictionaryStorage"))
+            c.ForwardTextDictionary("global::LuminPack.Code.LuminPackCollectionAccess.GetReadOnlyDictionaryStorage(value)");
+        c.CountedWrite(allowMixedPairs: true, unwrapReferenceDictionary: c.Supports("ReadOnlyStringDictionaryStorage"),
+            unwrapRawDictionary: c.Supports("BoundedReadOnlyRawPairs"), unwrapTypedDictionary: c.Supports("ReadOnlyTypedDictionaryStorage"));
+    }
 
     /// <summary>Renders the file.</summary>
     /// <param name="set">The required owners and the extension container.</param>

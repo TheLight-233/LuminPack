@@ -127,6 +127,8 @@ internal static class DictionaryInterfaceOwnerFile
                 ? "value is " + wrapper + " readOnly ? global::LuminPack.Code.LuminPackCollectionAccess.GetReadOnlyDictionaryStorage(readOnly) : null"
                 : "null";
             w.Line("var dictionary = value.GetType() == typeof(" + concrete + ") ? " + c.Memory + ".As<" + concrete + ">(value) : " + other + ";");
+            if (denseTextCursor && textPair)
+                c.ForwardTextDictionary("dictionary");
             string profile = denseMixed ? "(typeof(TLuminProfile) == typeof(" + w.A("LuminPackUtf16LengthOptions") +
                 ") || typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackDefaultOptions)) && " : string.Empty;
             w.Line("if (dictionary is not null && " + profile + "TryWriteDense(ref operationState, dictionary))");

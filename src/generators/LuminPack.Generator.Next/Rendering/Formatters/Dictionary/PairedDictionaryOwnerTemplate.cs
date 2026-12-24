@@ -311,6 +311,19 @@ internal sealed partial class PairedDictionaryContext
         W.Close();
     }
 
+    /// <summary>Shares the concrete dictionary's checked pair loop under built-in UTF-16 length profiles.</summary>
+    /// <param name="expression">The exact backing dictionary, or null on a failed storage proof.</param>
+    internal void ForwardTextDictionary(string expression)
+    {
+        string concrete = "global::System.Collections.Generic.Dictionary<" + Key + ", " + Value + ">";
+        string owner = "global::LuminPack.Binary_" + Extension + "_" + ReadableTypeName.Of(GeneratedNames.PayloadKey(concrete));
+        W.Line("if (" + BinaryEmitter.Utf16RecordProfiles(W, "TLuminProfile") + " && " + expression + " is { } direct)");
+        W.Open();
+        W.Line(owner + ".Write<TLuminProfile>(ref operationState, in direct);");
+        W.Line("goto operationComplete_RootWrite;");
+        W.Close();
+    }
+
     /// <summary>Emits the counted enumeration write of a nonnull dictionary named <c>value</c>.</summary>
     /// <param name="allowMixedPairs">Whether the exact wrapper can write a captured native and string pair in one reservation.</param>
     /// <param name="unwrapReferenceDictionary">Whether a typed wrapper backing can enumerate the same pairs.</param>

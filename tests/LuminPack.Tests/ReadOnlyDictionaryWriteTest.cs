@@ -154,6 +154,29 @@ public sealed class ReadOnlyDictionaryWriteTest
         }
     }
 
+    /// <summary>Verifies a typed backing with a growth-forcing payload, holes and compact string values.</summary>
+    [Fact]
+    public void ExactTypedBackingRetainsTheConcreteBytes()
+    {
+        var backing = Enumerable.Range(0, 401).ToDictionary(i => i, i => i switch
+        {
+            10 => null!,
+            119 => new string('\u6f22', 35_000),
+            122 => "a\u00ff\u00f1b",
+            _ => "v" + i
+        });
+        var wrapped = new ReadOnlyDictionary<int, string>(backing);
+        for (int pass = 0; pass < 2; pass++)
+        {
+            var bytes = LuminPackSerializer.Serialize(backing);
+            Assert.Equal(bytes, LuminPackSerializer.Serialize(wrapped));
+            Assert.Equal(bytes, LuminPackSerializer.Serialize((IDictionary<int, string>)wrapped));
+            Assert.Equal(bytes, LuminPackSerializer.Serialize((IReadOnlyDictionary<int, string>)wrapped));
+            if (pass == 0)
+                Assert.True(backing.Remove(9));
+        }
+    }
+
     /// <summary>Writes sparse mixed pairs through both complete and short fixed windows.</summary>
     [Fact]
     public void BinaryMixedPairsKeepWireAcrossWriterWindows()
