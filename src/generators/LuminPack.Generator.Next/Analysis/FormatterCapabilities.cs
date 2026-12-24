@@ -218,7 +218,14 @@ internal static class FormatterCapabilities
                 named.TypeArguments[1].SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or
                     SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_Single or SpecialType.System_Double &&
                 FormatterOrderedCollectionTraits.HasPriorityStringRefill(compilation, named))
+            {
                 result.Add("PriorityStringSlots");
+                if (FormatterOrderedCollectionTraits.HasPriorityStringTransfer(compilation, named, write: false))
+                    result.Add("PriorityStringBuild");
+            }
+            if (result.Contains("PriorityStringSlots") &&
+                FormatterOrderedCollectionTraits.HasPriorityStringTransfer(compilation, named, write: true))
+                result.Add("PriorityUtf16Pair");
             if (FormatterOrderedCollectionTraits.HasPriorityReader(compilation, named))
                 result.Add("ReadPriorityQueueStorage");
             if (FormatterOrderedCollectionTraits.HasPriorityWriter(compilation, named))

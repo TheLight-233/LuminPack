@@ -122,6 +122,184 @@ public static partial class LuminPackCollectionAccess
     private static bool IsPackedPriorityInteger<T>() => typeof(T) == typeof(int) || typeof(T) == typeof(uint) ||
         typeof(T) == typeof(long) || typeof(T) == typeof(ulong);
 
+    /// <summary>Writes the checked heap order of an exact UTF-16 length queue with native priorities.</summary>
+    /// <typeparam name="TPriority">The callback-free raw priority storage.</typeparam>
+    /// <param name="writer">The advancing binary writer.</param>
+    /// <param name="queue">The non-null heap.</param>
+    /// <returns>Whether the record was written using the verified traversal.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static bool TryWritePriorityStrings<TPriority>(scoped ref LuminPackWriter writer,
+        PriorityQueue<string, TPriority> queue) where TPriority : unmanaged
+    {
+        if (IntPtr.Size != 8 || !Vector128.IsHardwareAccelerated || Unsafe.SizeOf<TPriority>() > sizeof(long) ||
+            queue.GetType() != typeof(PriorityQueue<string, TPriority>) ||
+            !TryGetPriorityQueueTraversal(queue, out var nodes, out int version))
+            return false;
+        int position = writer.BeginCollection();
+        int width = Unsafe.SizeOf<TPriority>();
+        ref byte cursor = ref writer.CurrentReference;
+        int room = writer.RecordRoom(ref cursor);
+        int index = 0;
+        ref var first = ref MemoryMarshal.GetReference(nodes);
+        while (index < nodes.Length)
+        {
+            CheckPriorityQueueTraversalVersion(queue, version);
+            var (text, priority) = Unsafe.Add(ref first, (nint)(uint)index);
+            if (room >= 2 * (sizeof(int) + 16 + width) && index + 1 < nodes.Length)
+            {
+                CheckPriorityQueueTraversalVersion(queue, version);
+                var (next, nextPriority) = Unsafe.Add(ref first, (nint)(uint)(index + 1));
+                if (text is not null && next is not null &&
+                    (uint)(text.Length - 8) <= 8 && (uint)(next.Length - 8) <= 8)
+                {
+                    int pair = LuminPackWriter.TryWriteShortLatin1Pair(ref cursor, text, next, width);
+                    if (pair != 0)
+                    {
+                        LuminPackWriter.Write(ref Unsafe.Add(ref cursor, (nint)(uint)(sizeof(int) + text.Length)), in priority);
+                        LuminPackWriter.Write(ref Unsafe.Add(ref cursor, (nint)(uint)(pair + width)), in nextPriority);
+                        cursor = ref Unsafe.Add(ref cursor, (nint)(uint)(pair + 2 * width));
+                        room -= pair + 2 * width;
+                        index += 2;
+                        continue;
+                    }
+                }
+            }
+            if (room >= sizeof(int) + width + 2L * (text?.Length ?? 0))
+            {
+                int bytes = LuminPackWriter.WriteReservedUtf16Record(ref cursor, text);
+                LuminPackWriter.Write(ref Unsafe.Add(ref cursor, (nint)(uint)bytes), in priority);
+                cursor = ref Unsafe.Add(ref cursor, (nint)(uint)(bytes + width));
+                room -= bytes + width;
+            }
+            else
+            {
+                writer.CommitRecords(ref cursor);
+                WritePriorityStringPair(ref writer, text, priority);
+                cursor = ref writer.CurrentReference;
+                room = writer.RecordRoom(ref cursor);
+            }
+            index++;
+        }
+        writer.CommitRecords(ref cursor);
+        CheckPriorityQueueTraversalVersion(queue, version);
+        writer.EndCollection(position, nodes.Length);
+        writer.CheckBuffer();
+        return true;
+    }
+
+    /// <summary>Grows or validates the destination between the two parts of a heap record.</summary>
+    /// <typeparam name="TPriority">The raw priority type.</typeparam>
+    /// <param name="writer">The writer at the pending pair.</param>
+    /// <param name="text">The captured heap element.</param>
+    /// <param name="priority">Its captured priority.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void WritePriorityStringPair<TPriority>(scoped ref LuminPackWriter writer,
+        string? text, TPriority priority) where TPriority : unmanaged
+    {
+        writer.CheckBuffer();
+        writer.Write<global::LuminPack.Option.LuminPackUtf16LengthOptions>(text);
+        writer.CheckBuffer();
+        writer.EnsureAdditionalCapacity(Unsafe.SizeOf<TPriority>());
+        writer.Write(in priority);
+    }
+
+    /// <summary>Builds the heap-ordered prefix of a new or equally sized UTF-16 length string queue.</summary>
+    /// <typeparam name="TPriority">A supported intrinsic priority type.</typeparam>
+    /// <param name="reader">The unrestricted built-in reader following the count.</param>
+    /// <param name="queue">The newly constructed or equally sized destination.</param>
+    /// <param name="count">The validated pair count.</param>
+    /// <returns>True after consuming every pair, or false before consuming input on an unsupported layout.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static bool TryReadPriorityStrings<TPriority>(scoped ref LuminPackReader reader,
+        PriorityQueue<string, TPriority> queue, int count) where TPriority : unmanaged
+    {
+        int previous = queue.Count;
+        if (IntPtr.Size != 8 || count < 8 || previous != 0 && previous != count ||
+            queue.GetType() != typeof(PriorityQueue<string, TPriority>) ||
+            (typeof(TPriority) != typeof(int) && typeof(TPriority) != typeof(long) &&
+             typeof(TPriority) != typeof(uint) && typeof(TPriority) != typeof(ulong) &&
+             typeof(TPriority) != typeof(float) && typeof(TPriority) != typeof(double)) ||
+            !ReferenceEquals(queue.Comparer, Comparer<TPriority>.Default) || !PriorityQueueTraversal.Available ||
+            !PriorityQueueParents.Available || !TryGetPriorityQueueNodes(queue, out var nodes, out _) || nodes!.Length < count)
+            return false;
+
+        reader.EnsureReadable(0);
+        ref byte cursor = ref reader.CurrentReference;
+        int room = reader.Buffer.Length - reader.Position;
+        int remaining = room;
+        int width = Unsafe.SizeOf<TPriority>();
+        int filled = 0;
+        ref int size = ref LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.PriorityQueueLayout.Size);
+        ref int version = ref LuminFieldLayout.Field<int>(queue, LuminCollectionLayouts.PriorityQueueLayout.Version);
+        if (previous != 0)
+        {
+            size = 0;
+            version = unchecked(version + 1);
+        }
+        bool ordered = true;
+        try
+        {
+            do
+            {
+                ref var node = ref nodes[filled];
+                string? item = node.Element;
+                TPriority priority;
+                int header = remaining >= sizeof(int) ? LuminPackReader.Read<int>(ref cursor) : -1;
+                bool compact = (header & 1) != 0;
+                int bytes = compact ? header >> 1 : header;
+                if (header > 1 && bytes <= remaining - sizeof(int) - width)
+                {
+                    ref byte payload = ref Unsafe.Add(ref cursor, sizeof(int));
+                    item = compact
+                        ? global::LuminPack.Utility.StringSerializer.ReadLatin1Payload(ref payload, bytes, item)
+                        : global::LuminPack.Utility.StringSerializer.ReadUtf16Payload(ref payload, bytes, item);
+                    ref byte raw = ref Unsafe.Add(ref payload, (nint)(uint)bytes);
+                    priority = LuminPackReader.Read<TPriority>(ref raw);
+                    cursor = ref Unsafe.Add(ref raw, width);
+                    remaining -= sizeof(int) + bytes + width;
+                }
+                else
+                {
+                    reader.Advance(room - remaining);
+                    item = reader.Read<global::LuminPack.Option.LuminPackUtf16LengthOptions>(item);
+                    priority = reader.Read<TPriority>();
+                    cursor = ref reader.CurrentReference;
+                    room = remaining = reader.Buffer.Length - reader.Position;
+                }
+
+                if (ordered)
+                {
+                    if (filled == 0 || Comparer<TPriority>.Default.Compare(priority, nodes[(filled - 1) >> 2].Priority) >= 0)
+                    {
+                        if (!ReferenceEquals(node.Element, item))
+                            node.Element = item!;
+                        node.Priority = priority;
+                        continue;
+                    }
+                    // The first upward move needs the public heap operation over the accepted prefix.
+                    size = filled;
+                    version = unchecked(version + filled);
+                    ordered = false;
+                }
+                queue.Enqueue(item!, priority);
+            } while (++filled < count);
+            reader.Advance(room - remaining);
+        }
+        finally
+        {
+            if (ordered)
+            {
+                size = filled;
+                version = unchecked(version + filled);
+            }
+            if (size < previous)
+                Array.Clear(nodes, size, previous - size);
+        }
+        return true;
+    }
+
     /// <summary>Starts a string refill of an exact numeric heap without copying its old element array.</summary>
     /// <typeparam name="TPriority">A supported intrinsic priority type.</typeparam>
     /// <param name="queue">The existing non-null destination.</param>

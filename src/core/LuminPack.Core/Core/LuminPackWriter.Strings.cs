@@ -1800,9 +1800,10 @@ namespace LuminPack.Core
         /// <param name="current">The start of a window proved large enough for both raw records.</param>
         /// <param name="first">The first string, eight to sixteen characters long.</param>
         /// <param name="second">The next string, eight to sixteen characters long.</param>
+        /// <param name="gap">The reserved bytes after the first string, excluded from the returned width.</param>
         /// <returns>The combined byte count, or zero with the window untouched if either string needs UTF-16.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int TryWriteShortLatin1Pair(ref byte current, string first, string second)
+        internal static int TryWriteShortLatin1Pair(ref byte current, string first, string second, int gap = 0)
         {
             nuint firstTail = (uint)(first.Length - 8);
             nuint secondTail = (uint)(second.Length - 8);
@@ -1821,7 +1822,7 @@ namespace LuminPack.Core
             ref byte leftBytes = ref Unsafe.Add(ref current, sizeof(int));
             Write(ref leftBytes, left.ToScalar());
             Write(ref Unsafe.Add(ref leftBytes, firstTail), left.GetElement(1));
-            ref byte next = ref Unsafe.Add(ref leftBytes, (nuint)(uint)first.Length);
+            ref byte next = ref Unsafe.Add(ref leftBytes, (nuint)(uint)(first.Length + gap));
             Write(ref next, StringSerializer.Latin1Header(second.Length));
             ref byte rightBytes = ref Unsafe.Add(ref next, sizeof(int));
             Write(ref rightBytes, right.ToScalar());

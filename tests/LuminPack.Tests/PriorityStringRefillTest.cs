@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
 using LuminPack;
 using LuminPack.Code;
+using LuminPack.Attribute;
 using Xunit;
 
 namespace LuminPackUnitTest;
@@ -11,6 +12,58 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class PriorityStringRefillTest
 {
+    /// <summary>Checks paired text records and the transition from heap order to ordinary insertion.</summary>
+    [Fact]
+    public void CheckedPairsPreserveEveryPriorityAndNonHeapSuffix()
+    {
+        var pairs = Enumerable.Range(0, 41).Select(i =>
+            (Text: i switch { 12 => null!, 20 => string.Empty, 28 => "\u0100-wide", _ => new string((char)(0xb0 + i), 8 + i % 9) },
+             Priority: i == 17 ? -1 : i % 23)).ToArray();
+        var expected = new PriorityQueue<string, int>();
+        var wire = new List<byte>(BitConverter.GetBytes(pairs.Length));
+        foreach (var pair in pairs)
+        {
+            wire.AddRange(LuminPackSerializer.Serialize(pair.Text));
+            wire.AddRange(BitConverter.GetBytes(pair.Priority));
+            expected.Enqueue(pair.Text, pair.Priority);
+        }
+        byte[] data = wire.ToArray();
+        PriorityQueue<string, int>? fresh = null;
+        Assert.Equal(data.Length, LuminPackSerializer.Deserialize(data, ref fresh));
+        Assert.Equal(expected.UnorderedItems.ToArray(), fresh!.UnorderedItems.ToArray());
+        var reused = Create(pairs.Length);
+        var alias = reused;
+        using var prior = reused.UnorderedItems.GetEnumerator();
+        Assert.Equal(data.Length, LuminPackSerializer.Deserialize(data, ref reused));
+        Assert.Same(alias, reused);
+        Assert.Throws<InvalidOperationException>(() => prior.MoveNext());
+        Assert.Equal(expected.UnorderedItems.ToArray(), reused!.UnorderedItems.ToArray());
+
+        var ordered = new List<byte>(BitConverter.GetBytes(pairs.Length));
+        foreach (var pair in expected.UnorderedItems)
+        {
+            ordered.AddRange(LuminPackSerializer.Serialize(pair.Element));
+            ordered.AddRange(BitConverter.GetBytes(pair.Priority));
+        }
+        Assert.Equal(ordered.ToArray(), LuminPackSerializer.Serialize(reused));
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(data.AsSpan(0, data.Length - 1), ref reused));
+        Assert.Equal(pairs.Length - 1, reused!.Count);
+        CheckTail(reused, pairs.Length);
+    }
+
+    /// <summary>Ensures the checked owner retains its string quota on both fresh and equal-sized heap reads.</summary>
+    [Fact]
+    public void HeapMemberAlwaysHonorsTheEnclosingStringQuota()
+    {
+        var input = new BoundedStringHeap { Values = Create(16) };
+        byte[] data = LuminPackSerializer.Serialize(input);
+        foreach (var original in new PriorityQueue<string, int>?[] { null, Create(16) })
+        {
+            var target = new BoundedStringHeap { Values = original! };
+            Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize(data, ref target));
+        }
+    }
+
     /// <summary>Preserves duplicate priorities and invalidates outstanding enumerators even on a full match.</summary>
     [Fact]
     public void MatchingHeapReusesCheckedStringsAndInvalidatesIterators()
@@ -149,5 +202,13 @@ public sealed class PriorityStringRefillTest
             for (int i = count; i < previous; i++)
                 Assert.Null(nodes![i].Element);
     }
+}
+
+/// <summary>Applies a member-specific string quota to a numeric-priority heap.</summary>
+[LuminPackable, LuminPackOption(UntrustedData = true, MaxStringLength = 4)]
+public partial class BoundedStringHeap
+{
+    /// <summary>Stores incoming string elements.</summary>
+    public PriorityQueue<string, int> Values = null!;
 }
 #endif

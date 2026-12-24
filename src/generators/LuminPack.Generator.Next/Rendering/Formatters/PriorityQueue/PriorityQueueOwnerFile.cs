@@ -7,7 +7,7 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 /// stored, which rebuilds the heap array that was written. The JSON form is an array of objects with Element and Priority properties.</remarks>
 internal static class PriorityQueueOwnerFile
 {
-    private static readonly PairedDictionarySpec Spec = new PairedDictionarySpec(Write, Read, "value.Enqueue(key!, itemValue);",
+    private static readonly PairedDictionarySpec Spec = new PairedDictionarySpec(Write, c => Read(c, true), "value.Enqueue(key!, itemValue);",
         source: "value.UnorderedItems", keyMember: "Element", valueMember: "Priority", outlineJson: true);
 
     /// <summary>Renders the file.</summary>
@@ -17,6 +17,15 @@ internal static class PriorityQueueOwnerFile
     /// <returns>The complete source.</returns>
     internal static string Render(SharedFormatterSet set, DictionaryOwnerFact fact, GeneratedOperations operations) =>
         PairedDictionaryOwnerTemplate.Render(set, fact, operations, Spec);
+
+    /// <summary>Renders the member-specific reader without bypassing scope limits on strings.</summary>
+    /// <param name="set">The shared formatter set.</param>
+    /// <param name="fact">The checked priority queue.</param>
+    /// <returns>The binary reader to redirect to the scoped profile.</returns>
+    internal static string RenderInputRead(SharedFormatterSet set, DictionaryOwnerFact fact) =>
+        PairedDictionaryOwnerTemplate.Render(set, fact, GeneratedOperations.BinaryRead,
+            new PairedDictionarySpec(Write, c => Read(c, false), "value.Enqueue(key!, itemValue);",
+                source: "value.UnorderedItems", keyMember: "Element", valueMember: "Priority", outlineJson: true));
 
     /// <summary>Writes heap order without allocating the unordered-items view when storage is recognized.</summary>
     /// <param name="c">The priority-queue formatter context.</param>
@@ -30,6 +39,13 @@ internal static class PriorityQueueOwnerFile
         else if (c.UsesRawOrStringEntries && (c.Key == "string") != (c.Value == "string") &&
                  c.Supports("BinaryTextPair") && c.Supports("PriorityQueueTraversal"))
         {
+            if (c.Key == "string" && c.Supports("PriorityUtf16Pair"))
+            {
+                c.W.Line("if ((typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf16LengthOptions) ||");
+                c.W.Line("    typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackDefaultOptions)) &&");
+                c.W.Line("    global::LuminPack.Code.LuminPackCollectionAccess.TryWritePriorityStrings(ref operationState, value))");
+                c.W.Indented(() => c.W.Line("goto operationComplete_RootWrite;"));
+            }
             WriteMixed(c);
             return;
         }
@@ -238,14 +254,33 @@ internal static class PriorityQueueOwnerFile
 
     /// <summary>Handles read for <c>PriorityQueueOwnerFile</c>.</summary>
     /// <param name="c">The case or formatter context in scope.</param>
-    private static void Read(PairedDictionaryContext c)
+    /// <param name="allowBuild">Whether the enclosing profile permits a direct string read.</param>
+    private static void Read(PairedDictionaryContext c, bool allowBuild)
     {
         var w = c.W;
+        bool build = allowBuild && c.UsesRawOrStringEntries && c.Key == "string" && c.Supports("PriorityStringBuild");
+        if (build)
+        {
+            w.Line("if (value is not null && length >= 8 && value.Count == length &&");
+            w.Line("    (typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf16LengthOptions) ||");
+            w.Line("     typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackDefaultOptions)) &&");
+            w.Line("    global::LuminPack.Code.LuminPackCollectionAccess.TryReadPriorityStrings(ref operationState, value, length))");
+            w.Indented(() => w.Line("goto operationComplete_RootRead;"));
+        }
         if (c.UsesRawOrStringEntries && c.Key == "string" && c.Supports("PriorityStringSlots"))
             RefillStrings(c);
         bool seedStrings = c.Key == "string" && c.Supports("PriorityQueueStringReuse");
         w.Line("if (value is null)");
-        w.Indented(() => w.Line("value = new " + c.Dictionary + "(length);"));
+        w.Open();
+        w.Line("value = new " + c.Dictionary + "(length);");
+        if (build)
+        {
+            w.Line("if (length >= 8 && (typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf16LengthOptions) ||");
+            w.Line("    typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackDefaultOptions)) &&");
+            w.Line("    global::LuminPack.Code.LuminPackCollectionAccess.TryReadPriorityStrings(ref operationState, value, length))");
+            w.Indented(() => w.Line("goto operationComplete_RootRead;"));
+        }
+        w.Close();
         if (seedStrings)
         {
             w.Line("else if (TryRefill(ref operationState, value, length))");

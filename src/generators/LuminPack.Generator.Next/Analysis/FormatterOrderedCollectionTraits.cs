@@ -133,6 +133,27 @@ internal static class FormatterOrderedCollectionTraits
                 method.Parameters[2].Type.SpecialType == SpecialType.System_Int32)) == true;
     }
 
+    /// <summary>Checks the optional checked builder for fresh string heaps.</summary>
+    /// <param name="compilation">The actual runtime references.</param>
+    /// <param name="collection">The priority queue declaration.</param>
+    /// <param name="write">Whether to check the heap writer instead of the binary reader.</param>
+    /// <returns>Whether this runtime supports the typed operation.</returns>
+    internal static bool HasPriorityStringTransfer(Compilation compilation, INamedTypeSymbol collection, bool write)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
+        var state = compilation.GetTypeByMetadataName(write ? "LuminPack.Core.LuminPackWriter" : "LuminPack.Core.LuminPackReader");
+        var text = compilation.GetSpecialType(SpecialType.System_String);
+        return state != null && owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } &&
+            owner.GetMembers(write ? "TryWritePriorityStrings" : "TryReadPriorityStrings").OfType<IMethodSymbol>().Any(m =>
+                m is { DeclaredAccessibility: Accessibility.Public, IsStatic: true, Arity: 1, RefKind: RefKind.None,
+                    ReturnType.SpecialType: SpecialType.System_Boolean } && m.Parameters.Length == (write ? 2 : 3) &&
+                m.TypeParameters[0].HasUnmanagedTypeConstraint && m.TypeParameters[0].ConstraintTypes.IsEmpty &&
+                m.Parameters[0].RefKind == RefKind.Ref && SymbolEqualityComparer.Default.Equals(m.Parameters[0].Type, state) &&
+                m.Parameters[1].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(m.Parameters[1].Type,
+                    collection.OriginalDefinition.Construct(text, m.TypeParameters[0])) &&
+                (write || m.Parameters[2] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32 }));
+    }
+
     /// <summary>Checks the complete typed contract for a string heap refill.</summary>
     /// <param name="compilation">The actual runtime metadata.</param>
     /// <param name="collection">The priority queue declaration.</param>

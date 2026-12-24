@@ -23,6 +23,11 @@ internal static class InputFormatterRenderer
                 // Keep the element owner call so the enclosing policy can redirect it to its checked payload.
                 if (owner.Definition == GenericIdentity.Nullable)
                     return ClosedGenericOwnerFile.Render(set, owner, GeneratedOperations.BinaryRead, allowFreshStruct: false);
+                if (owner.Supports("PriorityStringBuild") && FormatterRegistry.FindDictionary(owner.Type) is { } queue)
+                {
+                    var fact = new DictionaryOwnerFact(queue, owner.Type, owner.Arguments[0].Type, owner.Arguments[1].Type);
+                    return PriorityQueueOwnerFile.RenderInputRead(set, fact);
+                }
                 if (owner.Supports("OrderedDictionaryValues") && FormatterRegistry.FindDictionary(owner.Type) is { } rawMap)
                 {
                     var fact = new DictionaryOwnerFact(rawMap, owner.Type, owner.Arguments[0].Type, owner.Arguments[1].Type);
@@ -58,6 +63,8 @@ internal static class InputFormatterRenderer
         foreach (DictionaryOwnerFact fact in set.DictionaryOwners ?? Array.Empty<DictionaryOwnerFact>())
             if (Matches(fact.DeclaredType, target))
             {
+                if (set.FindFormatter(fact.DeclaredType)?.Supports("PriorityStringBuild") == true)
+                    return PriorityQueueOwnerFile.RenderInputRead(set, fact);
                 if (set.FindFormatter(fact.DeclaredType)?.Supports("OrderedDictionaryValues") == true)
                     return DictionaryOwnerFile.Render(set, fact, GeneratedOperations.BinaryRead, allowOrderedValues: false);
                 if (set.FindFormatter(fact.DeclaredType)?.Supports("StableReadOnlyDictionaryRead") == true)
