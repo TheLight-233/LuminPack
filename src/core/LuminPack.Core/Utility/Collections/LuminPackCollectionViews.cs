@@ -1014,11 +1014,11 @@ public static partial class LuminPackCollectionAccess
     {
         if (items is null)
             return null;
+        // A list subclass can reimplement IEnumerable<T>. Only an exact list has proven order.
         if (items.GetType() == typeof(List<T>))
             return Unsafe.As<List<T>>(items);
         switch (items)
         {
-            case List<T> list: return list;
             case ReadOnlyObservableCollection<T> readOnlyObservable:
                 depth++;
                 return GetUnderlyingIList(readOnlyObservable, ref depth);

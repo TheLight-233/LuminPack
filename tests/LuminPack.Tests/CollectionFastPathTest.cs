@@ -51,6 +51,14 @@ public class CollectionFastPathTest
     /// <returns>The strings.</returns>
     private static string?[] Strings(int length) => Enumerable.Range(0, length).Select(i => i % 7 == 3 ? null : "item_" + i + (i % 5 == 0 ? "\u00E9" : "")).ToArray();
 
+    /// <summary>Checks that a wrapper over a derived list keeps the public enumeration order.</summary>
+    [Fact]
+    public void ScalarWrapperEnumeratesDerivedBacking()
+    {
+        var custom = new Collection<int>(new ReorderedList { 11, 22, 33 });
+        Assert.Equal(LuminPackSerializer.Serialize(new[] { 33, 22, 11 }), LuminPackSerializer.Serialize(custom));
+    }
+
     /// <summary>Checks every sequence interface writes the bytes of the equivalent list, whatever its runtime implementation.</summary>
     [Fact]
     public void SequenceInterfacesMatchTheListWire()
