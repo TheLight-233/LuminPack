@@ -45,6 +45,20 @@ internal static partial class SerializerIssueRegression
                 [LuminPackOrder(4)] public Dictionary<int, string> Text;
             }
 
+            public enum Flag : ushort { Ready = 65531 }
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version)] public sealed partial class VersionSample
+            {
+                [LuminPackOrder(0)] public byte Index;
+                [LuminPackOrder(1)] public long Tick;
+                [LuminPackOrder(2)] public Flag State;
+                [LuminPackOrder(3)] public int Count;
+                [LuminPackOrder(4)] public string Label;
+                [LuminPackOrder(5)] public bool Valid;
+                [LuminPackOrder(6)] public float Peak;
+                [LuminPackOrder(7)] public short Low;
+                [LuminPackOrder(8)] public double Average;
+            }
+
             [LuminPackable] public sealed class PositionalRecord
             {
                 public string Text { get; set; }
@@ -326,6 +340,48 @@ internal static partial class SerializerIssueRegression
                         vectorCopy.Codes.Count != 2 || vectorCopy.Codes[1] != -17)
                         throw new Exception("A versioned vector lost its individual length or changed its payload.");
                     CheckVersionTextSequences();
+                    CheckVersionScalarRuns();
+                }
+
+                private static void CheckVersionScalarRuns()
+                {
+                    var sample = new VersionSample
+                    {
+                        Index = 251, Tick = long.MinValue, State = Flag.Ready, Count = -19, Label = "meter", Valid = true,
+                        Peak = 17.75f, Low = -127, Average = 4.25
+                    };
+                    byte[] bytes = LuminPackSerializer.Serialize(sample);
+                    const int start = 11 + 9 * sizeof(long);
+                    const int flag = start + 15 + sizeof(int) + 5;
+                    for (int end = start; end <= bytes.Length; end++)
+                    {
+                        var retained = new VersionSample { Count = 73, Label = new string("meter".ToCharArray()), Average = -1 };
+                        var target = retained;
+                        var label = retained.Label;
+                        ReadOnlySpan<byte> input = bytes.AsSpan(0, end);
+                        var reader = new LuminPackReader(ref input);
+                        bool failed = false;
+                        try { LuminPackSerializer.Deserialize(ref reader, ref target); }
+                        catch (Exception error) when (error is System.IO.InvalidDataException || error.GetType().Name == "LuminPackException")
+                        {
+                            failed = true;
+                        }
+                        if (failed != (end < bytes.Length) || !ReferenceEquals(retained, target) || !ReferenceEquals(label, target.Label))
+                            throw new Exception("A versioned scalar run changed completion or reuse.");
+                        if (failed && (target.Index != 0 || target.Tick != 0 || target.Count != 73 || target.Average != -1))
+                            throw new Exception("A truncated scalar run published its staging fields.");
+                        if (!failed && (reader.Position != end || target.Index != sample.Index || target.Tick != sample.Tick ||
+                            target.State != sample.State || target.Count != sample.Count || !target.Valid ||
+                            target.Peak != sample.Peak || target.Low != sample.Low || target.Average != sample.Average))
+                            throw new Exception("A versioned scalar run consumed the wrong width.");
+                    }
+                    bytes[flag] = 2;
+                    try
+                    {
+                        _ = LuminPackSerializer.Deserialize<VersionSample>(bytes);
+                        throw new Exception("A versioned scalar run skipped Boolean validation.");
+                    }
+                    catch (System.IO.InvalidDataException) { }
                 }
 
                 private static void CheckVersionTextSequences()
@@ -385,6 +441,12 @@ internal static partial class SerializerIssueRegression
                 throw new InvalidOperationException("The versioned formatter lost its outlined descriptor record write.");
             if (versioned.Split("scope = writer.EnterVersionScope();", StringSplitOptions.None).Length != 2)
                 throw new InvalidOperationException("Only the profile-dependent string dictionary should open a writer schema scope.");
+            string sample = files.Single(text => text.Contains("struct VersionSampleFormatter", StringComparison.Ordinal) &&
+                text.Contains("ReadVersionRecord", StringComparison.Ordinal));
+            if (!sample.Contains("reader.Advance(15);", StringComparison.Ordinal) ||
+                !sample.Contains("reader.Advance(14);", StringComparison.Ordinal) ||
+                !sample.Contains("ReadBoolean(ref reader)", StringComparison.Ordinal))
+                throw new InvalidOperationException("Expected separate checked scalar runs around a validated Boolean.");
             string vectors = files.Single(text => text.Contains("struct VersionVectorsFormatter", StringComparison.Ordinal) &&
                 text.Contains("WriteVersionRecord", StringComparison.Ordinal));
             if (!vectors.Contains("WriteScopedField0(ref writer, value.Names)", StringComparison.Ordinal) ||

@@ -480,7 +480,10 @@ internal static partial class BinaryEmitter
             }
             for (int index = 0; index < members.Length; index++)
             {
-                if (schema.Width(index) == 255)
+                int next = AppendFixedVersionRun(model, w, body, fieldsType, index);
+                if (next > index)
+                    index = next - 1;
+                else if (schema.Width(index) == 255)
                     body.Add("ReadFramed(ref reader, ref fields, " + VersionNumber(index) + ");");
                 else
                     body.Add("Read" + VersionMemberName(members[index]) + "(ref reader, ref fields" +
@@ -509,6 +512,57 @@ internal static partial class BinaryEmitter
         for (int index = 0; index < members.Length; index++)
             AppendVersionFieldRead(model, w, body, fieldsType, index, temps[index], outlineStrings);
         return body;
+    }
+
+    /// <summary>Reads a complete run of known-width staged scalar fields in the positional schema.</summary>
+    /// <param name="model">The receiving payload and its descriptors.</param>
+    /// <param name="w">The writer that resolves runtime aliases.</param>
+    /// <param name="body">The positional read statements.</param>
+    /// <param name="fieldsType">The type that stages values until every member has succeeded.</param>
+    /// <param name="first">The first candidate scalar.</param>
+    /// <returns>The first untouched member, or the original index when there is no eligible run.</returns>
+    private static int AppendFixedVersionRun(PayloadRenderModel model, CodeWriter w, List<string> body, string fieldsType, int first)
+    {
+        if (!model.Net8 || model.Bounded != null || model.Limits?.Explicit == true || model.Redirect != null)
+            return first;
+        var members = model.Members;
+        int end = first, width = 0;
+        while (end < members.Length && members[end] is { IsFixed: true, Raw: false, Volatile: false,
+            Property: false, Mirrored: false, IsBoolean: false, ScopeProfile: null, Size: > 0 } member &&
+            model.Version.Width(end) == member.Size && !model.Version.FixedNullable[end])
+        {
+            width += member.Size;
+            end++;
+        }
+        // Shorter runs do not amortize the non-throwing probe and the checked advance.
+        if (end - first < 3)
+            return first;
+        string reader = w.A("LuminPackReader");
+        // Preserve the individual failure position and exception when a complete run is unavailable.
+        string fallback = "ReadTruncatedFields" + VersionNumber(first);
+        body.Add("{");
+        body.Add("ref byte start = ref reader.PeekInput(" + VersionNumber(width) + ", out bool complete);");
+        body.Add("if (complete)");
+        body.Add("{");
+        body.Add("reader.Advance(" + VersionNumber(width) + ");");
+        int offset = 0;
+        for (int i = first; i < end; i++)
+        {
+            string source = offset == 0 ? "start" : w.A("Unsafe") + ".Add(ref start, " + VersionNumber(offset) + ")";
+            body.Add("fields.F" + VersionNumber(i) + " = " + reader + ".Read<" + members[i].Scalar + ">(ref " + source + ");");
+            offset += members[i].Size;
+        }
+        body.Add("}");
+        body.Add("else");
+        body.Add("\t" + fallback + "(ref reader, ref fields);");
+        body.Add(w.MethodImpl("NoInlining"));
+        body.Add("static void " + fallback + "(scoped ref " + reader + " reader, scoped ref " + fieldsType + " fields)");
+        body.Add("{");
+        for (int i = first; i < end; i++)
+            body.Add("Read" + VersionMemberName(members[i]) + "(ref reader, ref fields);");
+        body.Add("}");
+        body.Add("}");
+        return end;
     }
 
     /// <summary>Emits the common mapped loop for descriptor and legacy records.</summary>
