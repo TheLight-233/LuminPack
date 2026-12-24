@@ -1722,7 +1722,7 @@ namespace LuminPack.Core
                 return 0;
             ref string? first = ref MemoryMarshal.GetReference(values);
             uint remaining = room;
-            do
+            while (i < count)
             {
                 string? value = Unsafe.Add(ref first, (nint)(uint)i);
                 if (value is not { Length: >= 4 and <= 16 })
@@ -1740,6 +1740,31 @@ namespace LuminPack.Core
                     if (i + 1 < count && Unsafe.Add(ref first, (nint)(uint)(i + 1)) is { Length: >= 8 and <= 16 } next &&
                         remaining >= bound + sizeof(int) + (uint)next.Length * sizeof(char))
                     {
+                        if (System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported && length == next.Length)
+                        {
+                            // Recheck both lengths before every pair. A wide pair writes nothing and resumes at its first slot.
+                            int stride = 2 * (sizeof(int) + length);
+                            do
+                            {
+                                if (TryWriteLatin1Pair(ref current, value, next, length, length, 0) == 0)
+                                {
+                                    index = i;
+                                    return (int)(room - remaining) + WriteGeneralUtf16Run(ref current, remaining, values, ref index);
+                                }
+                                i += 2;
+                                current = ref Unsafe.Add(ref current, stride);
+                                remaining -= (uint)stride;
+                                if (i > count - 2 || remaining < (uint)stride)
+                                    break;
+                                string? left = Unsafe.Add(ref first, (nint)(uint)i);
+                                string? right = Unsafe.Add(ref first, (nint)(uint)(i + 1));
+                                if (left is null || right is null || left.Length != length || right.Length != length)
+                                    break;
+                                value = left;
+                                next = right;
+                            } while (true);
+                            continue;
+                        }
                         written = TryWriteShortLatin1Pair(ref current, value, next);
                         if (written == 0)
                         {
@@ -1776,7 +1801,8 @@ namespace LuminPack.Core
                 }
                 remaining -= (uint)written;
                 current = ref Unsafe.Add(ref current, (nint)(uint)written);
-            } while (++i < count);
+                i++;
+            }
 
             index = i;
             return (int)(room - remaining);
@@ -1819,31 +1845,55 @@ namespace LuminPack.Core
         /// <param name="gap">The reserved bytes after the first string, excluded from the returned width.</param>
         /// <returns>The combined byte count, or zero with the window untouched if either string needs UTF-16.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int TryWriteShortLatin1Pair(ref byte current, string first, string second, int gap = 0)
+        internal static int TryWriteShortLatin1Pair(ref byte current, string first, string second, int gap = 0) =>
+            TryWriteLatin1Pair(ref current, first, second, first.Length, second.Length, gap);
+
+        /// <summary>Stores a validated-width compact pair, leaving any gap untouched.</summary>
+        /// <param name="current">Room for both headers, the two compact payloads and the gap.</param>
+        /// <param name="first">The first immutable string.</param>
+        /// <param name="second">The second immutable string.</param>
+        /// <param name="firstLength">The verified length of the first string, from eight through sixteen.</param>
+        /// <param name="secondLength">The verified length of the second string, from eight through sixteen.</param>
+        /// <param name="gap">The reserved bytes between the records.</param>
+        /// <returns>The combined width excluding the gap, or zero without stores for a wide character.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int TryWriteLatin1Pair(ref byte current, string first, string second, int firstLength, int secondLength, int gap)
         {
-            nuint firstTail = (uint)(first.Length - 8);
-            nuint secondTail = (uint)(second.Length - 8);
+            nuint firstTail = (uint)(firstLength - 8);
+            nuint secondTail = (uint)(secondLength - 8);
             ref ushort firstChars = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in first.GetPinnableReference()));
             ref ushort secondChars = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in second.GetPinnableReference()));
             var a = Vector128.LoadUnsafe(ref firstChars);
-            var b = Vector128.LoadUnsafe(ref firstChars, firstTail);
             var c = Vector128.LoadUnsafe(ref secondChars);
+            if (System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported && (firstTail | secondTail) == 0)
+            {
+                if (((a | c) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
+                    return 0;
+                const int record = sizeof(int) + 8;
+                var both = StringSerializer.NarrowValidatedLatin1(a, c).AsUInt64();
+                Write(ref current, StringSerializer.Latin1Header(8));
+                Write(ref Unsafe.Add(ref current, sizeof(int)), both.ToScalar());
+                Write(ref Unsafe.Add(ref current, record + gap), StringSerializer.Latin1Header(8));
+                Write(ref Unsafe.Add(ref current, record + sizeof(int) + gap), both.GetElement(1));
+                return 2 * record;
+            }
+            var b = Vector128.LoadUnsafe(ref firstChars, firstTail);
             var d = Vector128.LoadUnsafe(ref secondChars, secondTail);
             if (((a | b | c | d) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
                 return 0;
 
             var left = StringSerializer.NarrowValidatedLatin1(a, b).AsUInt64();
             var right = StringSerializer.NarrowValidatedLatin1(c, d).AsUInt64();
-            Write(ref current, StringSerializer.Latin1Header(first.Length));
+            Write(ref current, StringSerializer.Latin1Header(firstLength));
             ref byte leftBytes = ref Unsafe.Add(ref current, sizeof(int));
             Write(ref leftBytes, left.ToScalar());
             Write(ref Unsafe.Add(ref leftBytes, firstTail), left.GetElement(1));
-            ref byte next = ref Unsafe.Add(ref leftBytes, (nuint)(uint)(first.Length + gap));
-            Write(ref next, StringSerializer.Latin1Header(second.Length));
+            ref byte next = ref Unsafe.Add(ref leftBytes, (nuint)(uint)(firstLength + gap));
+            Write(ref next, StringSerializer.Latin1Header(secondLength));
             ref byte rightBytes = ref Unsafe.Add(ref next, sizeof(int));
             Write(ref rightBytes, right.ToScalar());
             Write(ref Unsafe.Add(ref rightBytes, secondTail), right.GetElement(1));
-            return 2 * sizeof(int) + first.Length + second.Length;
+            return 2 * sizeof(int) + firstLength + secondLength;
         }
 
         /// <summary>Writes medium records within the validated window and resumes general encoding at the first other width.</summary>

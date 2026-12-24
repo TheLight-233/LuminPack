@@ -1045,6 +1045,9 @@ public static partial class StringSerializer
     {
         if (Sse2.IsSupported)
             return Sse2.PackUnsignedSaturate(lower.AsInt16(), upper.AsInt16());
+        // The caller has proved that all high bytes are zero, so one unzip selects both low-byte halves.
+        if (System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+            return System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.UnzipEven(lower.AsByte(), upper.AsByte());
         return Vector128.Narrow(lower, upper);
     }
 

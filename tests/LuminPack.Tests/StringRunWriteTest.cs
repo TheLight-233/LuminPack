@@ -108,6 +108,11 @@ public sealed class StringRunWriteTest
                 string a = new string('\u00ff', left);
                 string b = new string('\u00e9', right);
                 Check([a, b, a, b, a]);
+                if (left == right && left >= 8)
+                {
+                    Check([a, b, a, b, a, b, a, b, a, b, a, null, "end"]);
+                    Check([a, b, a, b, a, b, a, b[..^1] + '界', "change", a, b, a, b]);
+                }
                 Check([a, b, a, b[..^1] + '\u0100', null, "", "tail"]);
                 Check([a, b, '\u0100' + a[1..], b, new string('x', 17)]);
             }
