@@ -32,7 +32,7 @@ Roslyn 3.8 每次编译运行一次 `ISourceGenerator`。Next 先把固定入口
 
 核心算法位于必要适配方法之前。保留的序列化便捷 API 位于各类型文件末尾；空的生成扩展类及其空命名空间片段不会输出。文件内使用别名标识静态读写容器，JSON 操作使用 `Json` 后缀。调用方重定向后移除纯转发方法，包括 `WritePolymorphismValue` 和 `DeserializeUnion`。编译器拦截和类型化委托适配保留必要签名。生成的实现名称不是应用程序入口。
 
-普通对象与其 Union 载荷通过无状态 framing 类型参数共享算法。`LuminPackObjectFraming` 与 `LuminPackPayloadFraming` 位于 Core。不同封闭实例保留各自的 null／对象头处理、容量预留、读取检查和发布边界。异常时必须保留调用方游标的路径仍使用独立的 Reader／Writer 状态复制包装。
+Next 通常通过 Core 的无状态类型参数 `LuminPackObjectFraming` 和 `LuminPackPayloadFraming` 共享普通对象与 Union 载荷的二进制读写代码。对于不支持 .NET 8 的 Unity 目标，IL2CPP 可能在逐个处理对象时仍执行类型比较，因此 Next 从同一套字段操作生成独立的读写方法。两种生成方式都保留各自的空值标记、对象头、容量预留、读取检查和发布边界。异常时必须保留调用方游标的路径仍使用独立的 Reader／Writer 状态复制包装。
 
 Next 对不超过 32 个 case 的 Union 使用精确类型比较链，直接调用具体负载 writer，涵盖泛型 case。在 Unity 工程中，所有 case 都使用 `is Case` 类型模式替代 `GetType() == typeof(Case)`，派生 case 排在基类之前（因此未 sealed 的 case 也会匹配派生类型），避免 IL2CPP 未内联的类型查找调用。更大的 Union 使用虚槽传递编译期配置，并保留泛型 case 缓存。二进制读取对四字节类型名哈希进行边界检查后再通过 switch 分派。
 

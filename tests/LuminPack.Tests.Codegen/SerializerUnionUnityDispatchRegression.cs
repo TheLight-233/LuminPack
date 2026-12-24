@@ -4,7 +4,7 @@ using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
-/// <summary>Checks Unity type-pattern dispatch for sealed Union cases and exact fallbacks for open cases.</summary>
+/// <summary>Checks Unity Union dispatch and the binary framing of concrete objects and Union payloads.</summary>
 internal static class SerializerUnionUnityDispatchRegression
 {
     private const string Source = """
@@ -21,7 +21,7 @@ internal static class SerializerUnionUnityDispatchRegression
         [LuminPackable] public sealed partial class SealedCase : Root { public int Value; }
         [LuminPackable] public partial class OpenCase : Root { public int Value; }
         [LuminPackable] public sealed partial class OpenDerived : OpenCase { public int Extra; }
-        [LuminPackable] public sealed partial class TextCase : Root { public string Text = ""; }
+        [LuminPackable] public sealed partial class TextCase : Root { public int Id; public string Text = ""; }
         public sealed class UnknownOpen : OpenCase { }
 
         [LuminPackable]
@@ -36,12 +36,28 @@ internal static class SerializerUnionUnityDispatchRegression
         {
             public static void Check()
             {
+                var text = new TextCase { Id = 42, Text = "text" };
+                var ordinary = LuminPackSerializer.Serialize(text);
+                var tagged = LuminPackSerializer.Serialize<Root>(text);
+                if (ordinary[0] != 2 || !ordinary.AsSpan(1).SequenceEqual(tagged.AsSpan(4)))
+                    throw new Exception("The Union tag must replace the object header and retain the same fields.");
+                var seed = new TextCase();
+                var copy = seed;
+                LuminPackSerializer.Deserialize(ordinary, ref copy);
+                if (!ReferenceEquals(copy, seed) || copy is not { Id: 42, Text: "text" })
+                    throw new Exception("Concrete object reuse or field read changed.");
+                var empty = LuminPackSerializer.Serialize<TextCase>(null!);
+                if (empty is not [255] || LuminPackSerializer.Serialize<Root>(null!) is not [0, 0, 0, 0])
+                    throw new Exception("Null object or Union marker changed.");
+                LuminPackSerializer.Deserialize(empty, ref copy);
+                if (!ReferenceEquals(copy, seed))
+                    throw new Exception("A null object root discarded the seed.");
                 Root[] roots =
                 {
                     new SealedCase { Value = 11 },
                     new OpenCase { Value = 12 },
                     new OpenDerived { Value = 13, Extra = 14 },
-                    new TextCase { Text = "text" }
+                    text
                 };
                 foreach (Root root in roots)
                 {
@@ -56,6 +72,8 @@ internal static class SerializerUnionUnityDispatchRegression
                         throw new Exception("JSON case changed: " + root.GetType().Name + " -> " + (fromJson == null ? "null" : fromJson.GetType().Name));
                     if (root is OpenDerived && ((OpenDerived)restored).Extra != 14)
                         throw new Exception("OpenDerived payload changed.");
+                    if (root is TextCase && restored is not TextCase { Id: 42, Text: "text" })
+                        throw new Exception("Union payload field read changed.");
                 }
                 // UNKNOWN_CHECK
                 HiddenRoot hidden = new HiddenCase { Value = 21 };
@@ -77,7 +95,7 @@ internal static class SerializerUnionUnityDispatchRegression
     {
         Verify(references, unity: true, "UnionUnityDispatch");
         Verify(references, unity: false, "UnionDefaultDispatch");
-        Console.WriteLine("Passed Unity all-case type-pattern dispatch with derived-first order, non-Unity exact fallback, hidden GetType handling and binary/JSON wire parity.");
+        Console.WriteLine("Passed Unity and non-Unity dispatch, object and payload framing, root reuse and binary/JSON round trips.");
     }
 
     /// <summary>Verifies one generated fixture and its emitted runtime behavior.</summary>
@@ -117,6 +135,8 @@ internal static class SerializerUnionUnityDispatchRegression
         string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees);
         if (unity)
         {
+            Require(!generated.Contains("typeof(TLuminFraming)", StringComparison.Ordinal),
+                "Unity retained a runtime framing comparison in a binary record.");
             Require(generated.Contains("value is global::SealedCase", StringComparison.Ordinal) &&
                 generated.Contains("value is global::OpenCase", StringComparison.Ordinal) &&
                 generated.Contains("value is global::OpenDerived", StringComparison.Ordinal) &&
@@ -135,6 +155,8 @@ internal static class SerializerUnionUnityDispatchRegression
         }
         else
         {
+            Require(generated.Contains("typeof(TLuminFraming)", StringComparison.Ordinal),
+                "Non-Unity records lost their shared framing implementation.");
             foreach (string sealedCase in new[] { "SealedCase", "OpenCase", "OpenDerived", "TextCase" })
                 Require(generated.Contains("GetType() == typeof(global::" + sealedCase + ")", StringComparison.Ordinal),
                     "Non-Unity lost the exact comparison for " + sealedCase + ".");

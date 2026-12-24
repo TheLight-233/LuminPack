@@ -576,6 +576,9 @@ internal static partial class BinaryEmitter
                 VersionRoots();
                 return;
             }
+            // IL2CPP resolves each framing type comparison at runtime. Keep the two prepared entry points
+            // separate on Unity's .NET Standard target, where neither tagged prefixes nor slot readers are needed.
+            bool separateFraming = model.Unity && !model.Net8;
             if (writes)
             {
                 var write = Mirrored(model, w, WriteBody(model, w, union: false, boundedFields: boundedFields), writes: true, union: false);
@@ -600,19 +603,28 @@ internal static partial class BinaryEmitter
                     if (model.Proven && members.Length != 1)
                         payloadWrite = ProvenWriteBody(model, w, payloadWrite, union: true);
                     payloadWrite = AddCallbacks(payloadWrite, model.WriteBefore, model.WriteAfter);
-                    var merged = FramingMerger.Share(Prepare(write, "RootWrite", writeParameters), Prepare(payloadWrite, "RootWriteUnion", writeParameters));
-                    if (CanWriteTaggedPrefix(model))
+                    if (separateFraming)
                     {
-                        Method(merged, "WriteWithPrefix", true, "(scoped ref " + writer + " writer, " + type + "? input, uint? tag)",
-                            WriteHint(write, union: false), framing: true, prepared: true);
+                        Method(write, "RootWrite", genericWrite, writeParameters, WriteHint(write, union: false));
                         w.Blank();
-                        Method(new List<string> { "WriteWithPrefix<" + Profile + ", TLuminFraming>(ref writer, input, null);" },
-                            "Write", true, writeParameters, inline, framing: true, prepared: true);
+                        Method(payloadWrite, "RootWriteUnion", genericWrite, writeParameters, WriteHint(payloadWrite, union: true));
                     }
                     else
-                        Method(merged, "Write", genericWrite, writeParameters, WriteHint(write, union: false), framing: true, prepared: true);
-                    RootAdapter("RootWrite", "Write", genericWrite, writeParameters, "ref writer, input", "LuminPackObjectFraming");
-                    RootAdapter("RootWriteUnion", "Write", genericWrite, writeParameters, "ref writer, input", "LuminPackPayloadFraming");
+                    {
+                        var merged = FramingMerger.Share(Prepare(write, "RootWrite", writeParameters), Prepare(payloadWrite, "RootWriteUnion", writeParameters));
+                        if (CanWriteTaggedPrefix(model))
+                        {
+                            Method(merged, "WriteWithPrefix", true, "(scoped ref " + writer + " writer, " + type + "? input, uint? tag)",
+                                WriteHint(write, union: false), framing: true, prepared: true);
+                            w.Blank();
+                            Method(new List<string> { "WriteWithPrefix<" + Profile + ", TLuminFraming>(ref writer, input, null);" },
+                                "Write", true, writeParameters, inline, framing: true, prepared: true);
+                        }
+                        else
+                            Method(merged, "Write", genericWrite, writeParameters, WriteHint(write, union: false), framing: true, prepared: true);
+                        RootAdapter("RootWrite", "Write", genericWrite, writeParameters, "ref writer, input", "LuminPackObjectFraming");
+                        RootAdapter("RootWriteUnion", "Write", genericWrite, writeParameters, "ref writer, input", "LuminPackPayloadFraming");
+                    }
                 }
                 w.Blank();
             }
@@ -624,27 +636,36 @@ internal static partial class BinaryEmitter
                 string stateParameter = "(scoped ref " + reader + " reader, ";
                 string targetParameter = "scoped ref " + type + "? value)";
                 string readParameters = stateParameter + targetParameter;
-                bool slot = CanReadStagedSlot(model) || CanReadFixedSlot(model);
-                if (slot)
+                if (separateFraming)
                 {
-                    // A null root keeps its seed. A null field or collection element clears its slot.
-                    string frames = genericRead ? Arguments(Profile, "TLuminFraming") : Arguments("TLuminFraming");
-                    string constraint = genericRead ? ConstraintLine(true) + " " : string.Empty;
-                    w.Line(inline);
-                    w.Line("internal static void Read" + frames + readParameters);
-                    w.Indented(() => w.Line(constraint + "where TLuminFraming : struct => Read" + frames + "(ref reader, false, ref value);"));
+                    Method(read, "RootRead", genericRead, readParameters, ReadHint(read));
                     w.Blank();
-                    w.Line(inline);
-                    w.Line("internal static void " + Root("RootReadSlot", genericRead) + readParameters);
-                    w.Indented(() => w.Line(constraint + "=> Read<" + (genericRead ? Profile + ", " : string.Empty) +
-                        "global::LuminPack.Code.LuminPackObjectFraming>(ref reader, true, ref value);"));
-                    w.Blank();
+                    Method(payloadRead, "RootReadUnion", genericRead, readParameters, ReadHint(payloadRead));
                 }
-                Method(FramingMerger.Share(Prepare(read, "RootRead", readParameters), Prepare(payloadRead, "RootReadUnion", readParameters)),
-                    "Read", genericRead, slot ? stateParameter + "bool clearSlot, " + targetParameter : readParameters,
-                    ReadHint(read), framing: true, prepared: true);
-                RootAdapter("RootRead", "Read", genericRead, readParameters, "ref reader, ref value", "LuminPackObjectFraming");
-                RootAdapter("RootReadUnion", "Read", genericRead, readParameters, "ref reader, ref value", "LuminPackPayloadFraming");
+                else
+                {
+                    bool slot = CanReadStagedSlot(model) || CanReadFixedSlot(model);
+                    if (slot)
+                    {
+                        // A null root keeps its seed. A null field or collection element clears its slot.
+                        string frames = genericRead ? Arguments(Profile, "TLuminFraming") : Arguments("TLuminFraming");
+                        string constraint = genericRead ? ConstraintLine(true) + " " : string.Empty;
+                        w.Line(inline);
+                        w.Line("internal static void Read" + frames + readParameters);
+                        w.Indented(() => w.Line(constraint + "where TLuminFraming : struct => Read" + frames + "(ref reader, false, ref value);"));
+                        w.Blank();
+                        w.Line(inline);
+                        w.Line("internal static void " + Root("RootReadSlot", genericRead) + readParameters);
+                        w.Indented(() => w.Line(constraint + "=> Read<" + (genericRead ? Profile + ", " : string.Empty) +
+                            "global::LuminPack.Code.LuminPackObjectFraming>(ref reader, true, ref value);"));
+                        w.Blank();
+                    }
+                    Method(FramingMerger.Share(Prepare(read, "RootRead", readParameters), Prepare(payloadRead, "RootReadUnion", readParameters)),
+                        "Read", genericRead, slot ? stateParameter + "bool clearSlot, " + targetParameter : readParameters,
+                        ReadHint(read), framing: true, prepared: true);
+                    RootAdapter("RootRead", "Read", genericRead, readParameters, "ref reader, ref value", "LuminPackObjectFraming");
+                    RootAdapter("RootReadUnion", "Read", genericRead, readParameters, "ref reader, ref value", "LuminPackPayloadFraming");
+                }
             }
             w.Suppressed = false;
             w.Close();

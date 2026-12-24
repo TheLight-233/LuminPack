@@ -19,6 +19,11 @@ try
         SerializerIssueRegression.RunUnion(references);
         return 0;
     }
+    if (args is ["--verify-unity-union"])
+    {
+        SerializerUnionUnityDispatchRegression.Run(references);
+        return 0;
+    }
     if (args is ["--verify-derived-type-inclusion"])
     {
         SerializerIssueRegression.RunDerivedTypeInclusion(references);
