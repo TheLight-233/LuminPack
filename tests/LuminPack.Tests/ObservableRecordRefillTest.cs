@@ -61,6 +61,27 @@ public sealed class ObservableRecordRefillTest
         }
     }
 
+    /// <summary>Compiling two payload element types must not replace their unobserved slot reads with a clear.</summary>
+    [Fact]
+    public void MultipleClosedOwnersRetainTheirConcreteSlots()
+    {
+        var slot = new ObservableCaption { Text = new string('x', 8) };
+        var text = slot.Text;
+        var target = new ObservableCollection<ObservableCaption> { slot };
+        bool supported = LuminPackCollectionAccess.GetUnobservedObservableList(target) is not null;
+        var bytes = LuminPackSerializer.Serialize(new ObservableCollection<ObservableCaption>
+        {
+            new() { Id = 14, Text = new string('x', 8) }
+        });
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref target));
+        Assert.Equal(14, target[0].Id);
+        if (supported)
+        {
+            Assert.Same(slot, target[0]);
+            Assert.Same(text, slot.Text);
+        }
+    }
+
     /// <summary>Rejects a truncated nested list without keeping unread slots from the previous collection.</summary>
     [Fact]
     public void FailedRecordClearsUnfinishedSlots()
@@ -113,6 +134,14 @@ public sealed class ObservableRecordRefillTest
             base.InsertItem(index, item);
         }
     }
+}
+
+/// <summary>Supplies a second ordinary record shape in the same observable family.</summary>
+[LuminPackable]
+public sealed class ObservableCaption
+{
+    public int Id;
+    public string Text = "";
 }
 
 /// <summary>Supplies a plain binary record that owns variable text and contiguous storage.</summary>

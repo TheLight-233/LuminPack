@@ -304,6 +304,11 @@ internal static class GenericFormatterReuse
                     FormatterCapabilities.SequenceInterface(shape.Definition) &&
                     FormatterElementEmitter.ReservableCollectionElement(_set, item) != null)
                 ? GeneratedOperations.BinaryWrite : GeneratedOperations.None;
+            // A placeholder loses the concrete fields required to distinguish reusable slots from
+            // observed collections. Adding a second element type must not change object identity.
+            if ((operations & GeneratedOperations.BinaryRead) != 0 && model.Supports("UnobservedObservableList") &&
+                EnumerableOwnerContext.ObservableSlot(_set, item) != null)
+                closedOperations |= GeneratedOperations.BinaryRead;
             // An array of arrays or of forwarded collections is published by the array forwarding template, and an array or list
             // of single-rank arrays also publishes compressed roots that compress each element.
             bool forwarding = shape == ArrayFamily && item.Definition is FormatterDefinitions.Array or "$forwarded";
@@ -690,6 +695,8 @@ internal static class GenericFormatterReuse
             var availableRoots = new HashSet<string>(StringComparer.Ordinal);
             if ((plan.ClosedOperations & GeneratedOperations.BinaryWrite) != 0)
                 availableRoots.Add("RootWrite");
+            if ((plan.ClosedOperations & GeneratedOperations.BinaryRead) != 0)
+                availableRoots.Add("RootRead");
             string? array = plan.Family.Rank == 0 ? null : plan.Family.Spell(plan.Family.Parameters);
             foreach (GeneratedText.Method method in methods)
             {

@@ -9,17 +9,24 @@ internal sealed partial class EnumerableOwnerContext
 
     /// <summary>Finds an ordinary class whose fields can reuse an unobserved list slot without invoking user code.</summary>
     /// <returns>The concrete record with a single checked slot marker, when available.</returns>
-    internal PayloadRenderModel? ObservableSlot()
+    internal PayloadRenderModel? ObservableSlot() =>
+        Supports("UnobservedObservableList") ? ObservableSlot(_set, _element) : null;
+
+    /// <summary>Detects the same slot contract before replacing a closed element with a generic strategy.</summary>
+    /// <param name="set">The concrete formatter inventory.</param>
+    /// <param name="element">The original observable collection element.</param>
+    /// <returns>The record whose unobserved refill needs its concrete slot reader, if eligible.</returns>
+    internal static PayloadRenderModel? ObservableSlot(SharedFormatterSet set, FormatterModel? element)
     {
-        if (!Supports("UnobservedObservableList") || _set.Options?.Net8 != true ||
-            _element is not { OrdinaryObject: true, Definition: FormatterDefinitions.PayloadReference,
+        if (set.Options?.Net8 != true ||
+            element is not { OrdinaryObject: true, Definition: FormatterDefinitions.PayloadReference,
                 Payload: RecordModel { Policy.TrackReferences: false, Derived: false, CollectionBase: null } record } ||
-            !FormatterElementEmitter.CanSkipEmptySlotPeek(_element) ||
-            RenderModelFactory.Create(record, _set.Options) is not { } model)
+            !FormatterElementEmitter.CanSkipEmptySlotPeek(element) ||
+            RenderModelFactory.Create(record, set.Options) is not { } model)
             return null;
         if (BinaryEmitter.CanReadTextSlot(model) || BinaryEmitter.CanReadFixedSlot(model))
             return model;
-        return BinaryEmitter.CanReadListSlot(model) && ReservableListElement() != null ? model : null;
+        return BinaryEmitter.CanReadListSlot(model) && FormatterElementEmitter.ReservableCollectionElement(set, element) != null ? model : null;
     }
 
     /// <summary>Gets the fixed or nullable class window available for this concrete sequence.</summary>
