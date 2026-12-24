@@ -120,6 +120,7 @@ internal static class RenderModelFactory
             trackReferences: model.Policy.TrackReferences, referenceConstruction: record?.ReferenceConstruction!,
             generatedPropertyHeads: model.Policy.TrackReferences && options.GeneratedJsonPropertyWriter && options.CSharpVersion >= 1100,
             sequenceBase: record?.SequenceBase!, sequenceElement: record?.SequenceElement!, scalarHeader: record?.ScalarHeader ?? false,
+            matchedStringWindow: !json && record != null && options.MatchedStringWindow,
             stringPairs: !json && record?.StringPairs == true, collectionBase: record?.CollectionBase?.Type!,
             requiredConstruction: model.RequiredConstruction, protobuf: json ? null : model.Policy.Protobuf,
             protobufUnknown: json ? null : model.Policy.ProtobufUnknown, unity: options.Unity);

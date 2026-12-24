@@ -6,6 +6,73 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Emitters;
 
 internal static partial class BinaryEmitter
 {
+    /// <summary>Tries a fixed prefix and a retained string before the original scalar path.</summary>
+    /// <param name="body">The generated read statements.</param>
+    /// <param name="model">The positional record with direct fields.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="payload">Whether the caller already consumed a Union discriminator and obtained an instance.</param>
+    /// <returns>The last member of a payload fallback to close in the field loop, or -1 for an ordinary body.</returns>
+    private static int BeginMatchedStringWindow(List<string> body, PayloadRenderModel model, CodeWriter w, bool payload)
+    {
+        if (!model.MatchedStringWindow || !CanReadTextSlot(model) && (payload || !CanReadListSlot(model)))
+            return -1;
+
+        // A Boolean in the prefix could fail before the string is read. Preserve its publication boundary.
+        var fields = model.Members;
+        int text = 0, width = 0;
+        while (text < fields.Length && fields[text].IsFixed)
+        {
+            var member = fields[text++];
+            if (member.Raw || member.IsBoolean || member.Size <= 0 || text > 8)
+                return -1;
+            width += member.Size;
+        }
+        if (width == 0 || width > 256 || text == fields.Length || fields[text].Kind != RenderMemberKind.Text ||
+            !payload && (fields.Length > 254 || fields.Length - text > 2))
+            return -1;
+
+        // The object shortcut finishes the operation. A final list keeps its own checked read, while a
+        // final fixed value is covered by this window. The payload rejoins its existing field loop.
+        var suffix = !payload && text + 1 < fields.Length ? fields[text + 1] : null;
+        bool list = suffix?.ReservableSpan == true &&
+            suffix.TypeName.StartsWith("global::System.Collections.Generic.List<", System.StringComparison.Ordinal);
+        if (suffix != null && !list && (!suffix.IsFixed || suffix.Raw || suffix.Size <= 0))
+            return -1;
+        int tail = list ? 0 : suffix?.Size ?? 0;
+        string owner = payload ? "instance" : "prior";
+        string memory = w.A("Unsafe");
+        string proof = text > 1 ? Proof(w, fields, 0, text - 1, owner, readOnly: false, coreLayout: true) + " && " : "";
+        string marker = payload ? "0" : fields.Length.ToString(CultureInfo.InvariantCulture);
+        string start = payload ? "textStart" : memory + ".Add(ref textStart, 1)";
+        string bytes = width.ToString(CultureInfo.InvariantCulture);
+        string tailBytes = tail.ToString(CultureInfo.InvariantCulture);
+        if (!payload)
+            body.Add("var prior = value;");
+        body.Add("ref byte textStart = ref reader.Cursor;");
+        body.Add("if (" + (payload ? "" : "prior is not null && ") + proof + "reader.TryReadMatchedStringWindow<" +
+            Profile + ">(" + owner + "." + fields[text].Name + ", " + marker + ", " + bytes + ", " + tailBytes + "))");
+        body.Add("{");
+        body.Add(w.A("LuminPackMarshal") + ".CopyBlockUnaligned(ref " + Bytes(w, fields[0], owner, false) +
+            ", ref " + start + ", " + bytes + "u);");
+        if (payload)
+        {
+            body.Add("}");
+            body.Add("else");
+            body.Add("{");
+            return text;
+        }
+        if (list)
+            AddMemberRead(body, model, suffix, w, "reader", "prior." + suffix.Name);
+        else if (suffix != null)
+            body.Add("prior." + suffix.Name + " = " + (suffix.IsBoolean && !model.Trusted
+                ? w.A("LuminPackInputPolicy") + ".ReadBoolean"
+                : w.A("LuminPackReader") + ".Read<" + suffix.Scalar + ">") +
+                "(ref " + memory + ".Subtract(ref reader.Cursor, " + tailBytes + "));");
+        body.Add("return;");
+        body.Add("}");
+        return -1;
+    }
+
     /// <summary>Groups two consecutive wire string reads with direct field destinations and one compiled profile.</summary>
     /// <param name="body">The receiving method statements.</param>
     /// <param name="model">The enclosing payload facts.</param>

@@ -96,6 +96,9 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <summary>Whether the referenced Core exposes the two-field binary string reader.</summary>
     internal readonly bool BinaryStringPairReader;
 
+    /// <summary>Whether Core can validate a positional window containing a retained string.</summary>
+    internal readonly bool MatchedStringWindow;
+
     /// <summary>Whether the referenced Core validates compressed List storage before allocating it.</summary>
     internal readonly bool CompressedListReader;
 
@@ -183,6 +186,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <param name="sequenceStagingCapacity">Whether Core can rent a sized sequence staging lease.</param>
     /// <param name="denseDictionaryView">Whether Core exposes its 64-bit dense dictionary probe.</param>
     /// <param name="generatedJsonInt32Writer">Whether Core exposes checked windows for Int32 property groups.</param>
+    /// <param name="matchedStringWindow">Whether Core exposes a checked window for a retained string.</param>
     internal GeneratorOptions(bool net8, int csharpVersion, bool @unsafe, bool unity, RegisterMode registerMode, int availableAliases,
         string assemblyName, bool interceptors, bool ilRewrite = false, bool pointerCursor = false, TypeNameAmbiguities? ambiguousNames = null,
         int formatterInterfaces = 0, bool knownFormatters = false, QuotedScalarSupport quotedScalarReader = QuotedScalarSupport.None, bool spanCursor = false,
@@ -193,7 +197,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         bool concurrentStackSeed = false, bool binaryStringPairReader = false, bool framedGroupings = false, bool checkCultureInfo = false,
         bool requireCompleteBinaryInput = false, bool compressedListReader = false, string[]? readOnlyReferenceBridgeSymbols = null,
         bool sequenceStagingCapacity = false, bool denseDictionaryView = false, bool followingJsonProperty = false,
-        bool generatedJsonInt32Writer = false, bool nativeTimestamp = false)
+        bool generatedJsonInt32Writer = false, bool nativeTimestamp = false, bool matchedStringWindow = false)
     {
         DenseDictionaryView = denseDictionaryView;
         ReadOnlyReferenceBridgeSymbols = readOnlyReferenceBridgeSymbols;
@@ -203,6 +207,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         CheckCultureInfo = checkCultureInfo;
         FramedGroupings = framedGroupings;
         BinaryStringPairReader = binaryStringPairReader;
+        MatchedStringWindow = matchedStringWindow;
         ConcurrentStackSeed = concurrentStackSeed;
         ConcurrentDictionaryRefill = concurrentDictionaryRefill;
         ConcurrentDictionaryRefillCleanup = concurrentDictionaryRefillCleanup;
@@ -243,6 +248,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         NativeTimestamp == other.NativeTimestamp && KnownFormatters == other.KnownFormatters && QuotedScalarReader == other.QuotedScalarReader &&
         GeneratedJsonPropertyWriter == other.GeneratedJsonPropertyWriter && GeneratedJsonInt32Reader == other.GeneratedJsonInt32Reader &&
         GeneratedJsonInt32Writer == other.GeneratedJsonInt32Writer && FollowingJsonProperty == other.FollowingJsonProperty &&
+        MatchedStringWindow == other.MatchedStringWindow &&
         FramedGroupings == other.FramedGroupings && BinaryStringPairReader == other.BinaryStringPairReader && CheckCultureInfo == other.CheckCultureInfo &&
         RequireCompleteBinaryInput == other.RequireCompleteBinaryInput && CompressedListReader == other.CompressedListReader &&
         SequenceStagingCapacity == other.SequenceStagingCapacity &&

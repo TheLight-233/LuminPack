@@ -3228,6 +3228,8 @@ internal static partial class BinaryEmitter
         bool trusted = model.Trusted;
         // The Union discriminator already framed the payload. No member-count marker precedes its fields.
         bool fixedSlot = freshPayload && CanReadFixedSlot(model);
+        if (freshPayload && !union)
+            BeginMatchedStringWindow(body, model, w, payload: false);
         if (!union)
         {
             body.Add(trusted ? "if (reader.Read<byte>() == 255)" : "if (" + Policy() + ".ReadNullMarker(ref reader, " +
@@ -3257,10 +3259,17 @@ internal static partial class BinaryEmitter
         }
         else
             AddReadInstance(body, model);
+        int prefixEnd = union && freshPayload ? BeginMatchedStringWindow(body, model, w, payload: true) : -1;
         int cursors = 0, strings = 0;
         for (int index = 0; index < members.Length; index++)
         {
             var member = members[index];
+            if (index == prefixEnd)
+            {
+                AddMemberRead(body, model, member, w, "reader", "instance." + member.Name);
+                body.Add("}");
+                continue;
+            }
             if (member.IsFixed)
             {
                 int last = RunEnd(members, index);

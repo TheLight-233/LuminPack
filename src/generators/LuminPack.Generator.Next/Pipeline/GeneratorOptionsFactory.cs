@@ -106,6 +106,7 @@ internal static class GeneratorOptionsFactory
             concurrentDictionaryRefillCleanup: FormatterConcurrentTraits.HasConcurrentDictionaryRefillCleanup(compilation),
             concurrentStackSeed: FormatterConcurrentTraits.HasConcurrentStackSeed(compilation),
             binaryStringPairReader: net8 && !unity && HasBinaryStringPairReader(compilation),
+            matchedStringWindow: net8 && !unity && HasMatchedStringWindow(compilation),
             nativeTimestamp: TypeModelFactory.NativeTimestamp(compilation),
             framedGroupings: AssemblySwitch(compilation, "FramedGroupings"), checkCultureInfo: HasCheckedCultureResolver(compilation),
             requireCompleteBinaryInput: AssemblySwitch(compilation, "RequireCompleteBinaryInput"),
@@ -191,6 +192,21 @@ internal static class GeneratorOptionsFactory
             method.DeclaredAccessibility == Accessibility.Public && !method.ReturnsByRef && !method.ReturnsByRefReadonly &&
             method.ReturnType.ToDisplayString() == "System.Globalization.CultureInfo" && method.Parameters.Length == 1 &&
             method.Parameters[0].RefKind == RefKind.None && method.Parameters[0].Type.SpecialType == SpecialType.System_String);
+
+    /// <summary>Checks that a retained text window can be consumed by the referenced reader.</summary>
+    /// <param name="compilation">The compilation binding the referenced Core.</param>
+    /// <returns>Whether the profile and the four by-value arguments match.</returns>
+    private static bool HasMatchedStringWindow(Compilation compilation) =>
+        compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader")?.GetMembers("TryReadMatchedStringWindow")
+            .OfType<IMethodSymbol>().Any(method => !method.IsStatic && method.Arity == 1 &&
+                method.DeclaredAccessibility == Accessibility.Public && method.ReturnType.SpecialType == SpecialType.System_Boolean &&
+                method.TypeParameters[0].HasValueTypeConstraint && method.TypeParameters[0].ConstraintTypes.Length == 1 &&
+                method.TypeParameters[0].ConstraintTypes[0].ToDisplayString() == "LuminPack.Option.ILuminPackOptions" &&
+                method.Parameters.Length == 4 && method.Parameters.All(p => p.RefKind == RefKind.None) &&
+                method.Parameters[0].Type.SpecialType == SpecialType.System_String &&
+                method.Parameters[1].Type.SpecialType == SpecialType.System_Byte &&
+                method.Parameters[2].Type.SpecialType == SpecialType.System_Int32 &&
+                method.Parameters[3].Type.SpecialType == SpecialType.System_Int32) == true;
 
     /// <summary>Checks the complete shape of the optional binary reader entry.</summary>
     /// <param name="compilation">The compilation binding the referenced Core.</param>

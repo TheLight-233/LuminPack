@@ -468,6 +468,8 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
     internal readonly bool ScalarHeader;
     /// <summary>Whether the ordinary record can group direct string field reads.</summary>
     internal readonly bool StringPairs;
+    /// <summary>Whether the referenced runtime exposes checked retained string windows.</summary>
+    internal readonly bool MatchedStringWindow;
 
     /// <summary>Whether the fixed case can carry a managed output cursor.</summary>
     internal bool ManagedFixedUnionCase => FixedUnionCase && Net8 && Bounded == null;
@@ -720,6 +722,7 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
     /// <param name="sequenceBase">The list base whose contents are the payload's body.</param>
     /// <param name="sequenceElement">The list base's element spelling.</param>
     /// <param name="scalarHeader">Whether the writer and class shape allow a combined marker and scalar.</param>
+    /// <param name="matchedStringWindow">Whether the reader exposes checked retained string windows.</param>
     /// <param name="stringPairs">Whether this record can group direct string field reads.</param>
     /// <param name="referenceConstruction">Creates the instance before its members are read.</param>
     /// <param name="collectionBase">The type of the appended list record.</param>
@@ -744,12 +747,13 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
         string sequenceBase = null, string sequenceElement = null, bool scalarHeader = false, bool stringPairs = false,
         string referenceConstruction = null, string collectionBase = null, RequiredConstructionModel requiredConstruction = null,
         bool followingJsonProperty = false, bool generatedInt32Writes = false, ProtobufField[] protobuf = null, string protobufUnknown = null,
-        bool unity = false)
+        bool unity = false, bool matchedStringWindow = false)
     {
         Unity = unity;
         Protobuf = protobuf;
         ProtobufUnknown = protobufUnknown;
         StringPairs = stringPairs;
+        MatchedStringWindow = matchedStringWindow;
         SequenceBase = sequenceBase;
         SequenceElement = sequenceElement;
         CollectionBase = collectionBase;
@@ -844,6 +848,7 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
         DeclaredProfile == other.DeclaredProfile &&
         Same(ConstructorArguments, other.ConstructorArguments) && Same(ConstructorMembers, other.ConstructorMembers) &&
         Same(DeclaredOrder, other.DeclaredOrder) && Bounded == other.Bounded &&
+        MatchedStringWindow == other.MatchedStringWindow &&
         StringPairs == other.StringPairs && Net8 == other.Net8 && Unity == other.Unity && Utf8Literals == other.Utf8Literals && GeneratedPropertyHeads == other.GeneratedPropertyHeads &&
         GeneratedInt32Runs == other.GeneratedInt32Runs && GeneratedInt32Writes == other.GeneratedInt32Writes &&
         FollowingJsonProperty == other.FollowingJsonProperty &&

@@ -566,6 +566,40 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public string? Read(string? current = null) => Read<LuminPackDefaultOptions>(current);
 
+#if NET8_0_OR_GREATER
+        /// <summary>Consumes a checked positional window when its compact string matches an occupied slot.</summary>
+        /// <typeparam name="TOptions">The compiled record profile.</typeparam>
+        /// <param name="text">The current immutable field value.</param>
+        /// <param name="members">The expected non-null object marker, or zero for a framed payload.</param>
+        /// <param name="prefix">The fixed bytes between the marker and string header.</param>
+        /// <param name="suffix">The fixed bytes following the string in this window.</param>
+        /// <returns>Whether the checked window matched. A miss leaves the cursor unchanged.</returns>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool TryReadMatchedStringWindow<TOptions>(string? text, byte members, int prefix, int suffix)
+            where TOptions : struct, ILuminPackOptions
+        {
+            if (typeof(TOptions) != typeof(LuminPackUtf16LengthOptions) || Unsafe.SizeOf<IntPtr>() != 8 ||
+                !Vector128.IsHardwareAccelerated || text is null || unchecked((uint)(text.Length - 4)) > 28 ||
+                unchecked((uint)prefix) > 256 || unchecked((uint)suffix) > 256 || members == LuminPackCode.NullObject)
+                return false;
+            int headerOffset = members == 0 ? prefix : 1 + prefix;
+            int width = headerOffset + sizeof(int) + text.Length + suffix;
+            nint available = Unsafe.ByteOffset(ref Cursor, ref _end);
+            if (available < width || available > _buffer.Length || members != 0 && Current != members)
+                return false;
+            ref byte header = ref Unsafe.Add(ref Current, headerOffset);
+            if (Read<int>(ref header) != text.Length * 2 + 1)
+                return false;
+            ref byte payload = ref Unsafe.Add(ref header, sizeof(int));
+            if (text.Length <= 16 ? !StringSerializer.MatchesShortLatin1(ref payload, text, text.Length)
+                                  : !StringSerializer.MatchesLatin1(ref payload, text))
+                return false;
+            AdvanceValidated(width);
+            return true;
+        }
+#endif
+
         /// <summary>Reads two consecutive string records, publishing each field at its original boundary.</summary>
         /// <typeparam name="TOptions">The compiled string profile.</typeparam>
         /// <param name="first">The first string field.</param>
