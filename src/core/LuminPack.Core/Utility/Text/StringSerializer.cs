@@ -575,6 +575,26 @@ public static partial class StringSerializer
             CopyShortUtf16(ref destination, ref payload, (uint)bytes);
             return result;
         }
+        // Three overlapping vectors cover 17 to 24 code units without reading the next record.
+        if (System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(bytes - 34) <= 14)
+        {
+            int length = bytes >> 1;
+            nuint tail = (uint)(bytes - 16);
+            if (current is not null && current.Length == length)
+            {
+                ref byte previous = ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(current.AsSpan()));
+                if (((Vector128.LoadUnsafe(ref payload) ^ Vector128.LoadUnsafe(ref previous)) |
+                    (Vector128.LoadUnsafe(ref payload, 16) ^ Vector128.LoadUnsafe(ref previous, 16)) |
+                    (Vector128.LoadUnsafe(ref payload, tail) ^ Vector128.LoadUnsafe(ref previous, tail))) == Vector128<byte>.Zero)
+                    return current;
+            }
+            string result = FastString.Allocate(length);
+            ref byte destination = ref Unsafe.As<char, byte>(ref Unsafe.AsRef(in result.GetPinnableReference()));
+            Vector128.LoadUnsafe(ref payload).StoreUnsafe(ref destination);
+            Vector128.LoadUnsafe(ref payload, 16).StoreUnsafe(ref destination, 16);
+            Vector128.LoadUnsafe(ref payload, tail).StoreUnsafe(ref destination, tail);
+            return result;
+        }
 #endif
         return ReadUtf16PayloadCore(ref payload, bytes, current);
     }

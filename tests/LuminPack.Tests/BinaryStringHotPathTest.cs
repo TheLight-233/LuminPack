@@ -42,7 +42,7 @@ public partial class BinaryStringHotPathTest
     [Fact]
     public void ShortLatin1ReuseComparesBothBytesOfEveryCharacter()
     {
-        for (int length = 4; length <= 16; length++)
+        for (int length = 4; length <= 33; length++)
         {
             var chars = Enumerable.Range(0, length).Select(i => (char)(0xFF - i)).ToArray();
             string expected = new string(chars);
@@ -60,6 +60,30 @@ public partial class BinaryStringHotPathTest
                 chars[index] = expected[index];
                 reader.Position = 0;
                 Assert.Equal(expected, reader.Read<LuminPackUtf16LengthOptions>(candidate));
+                Assert.Equal(input.Length, reader.Position);
+            }
+        }
+    }
+
+    /// <summary>Checks the middle and overlapping tails of unaligned raw UTF-16 records.</summary>
+    [Fact]
+    public void MediumUtf16ComparesEveryCodeUnit()
+    {
+        for (int length = 16; length <= 25; length++)
+        {
+            string expected = new string('\u6F22', length);
+            var bytes = new byte[1 + sizeof(int) + 2 * length];
+            WireBytes.Write<int>(bytes.AsSpan(1), 2 * length);
+            MemoryMarshal.AsBytes(expected.AsSpan()).CopyTo(bytes.AsSpan(1 + sizeof(int)));
+            ReadOnlySpan<byte> input = bytes.AsSpan(1);
+            var reader = new LuminPackReader(ref input);
+            Assert.Same(expected, reader.Read<LuminPackUtf16LengthOptions>(expected));
+            for (int index = 0; index < length; index++)
+            {
+                char[] candidate = expected.ToCharArray();
+                candidate[index] ^= (char)0x0101;
+                reader.Position = 0;
+                Assert.Equal(expected, reader.Read<LuminPackUtf16LengthOptions>(new string(candidate)));
                 Assert.Equal(input.Length, reader.Position);
             }
         }

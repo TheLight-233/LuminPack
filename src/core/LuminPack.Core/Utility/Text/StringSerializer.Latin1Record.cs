@@ -637,6 +637,14 @@ public static partial class StringSerializer
 #if NET8_0_OR_GREATER
         if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && length >= 4)
         {
+            // Keep the common medium comparison next to the allocation path on ARM64.
+            if (AdvSimd.Arm64.IsSupported && current is not null && (uint)(length - 17) <= 15)
+            {
+                if (current.Length == length &&
+                    Latin1Medium(ref payload, ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(current.AsSpan())), length, compare: true))
+                    return current;
+                current = null;
+            }
             if (current is null)
             {
                 // Allocate once before selecting a widening width. Keep the input out of SIMD registers across allocation.
@@ -799,6 +807,18 @@ public static partial class StringSerializer
             }
 
             var (a, b) = Vector128.Widen(Vector128.LoadUnsafe(ref source));
+            if (AdvSimd.Arm64.IsSupported && length <= 24)
+            {
+                nuint end = (uint)(length - 8);
+                var last = WidenEightLatin1(ref Unsafe.Add(ref source, end));
+                if (compare)
+                    return ((a ^ Vector128.LoadUnsafe(ref chars)) | (b ^ Vector128.LoadUnsafe(ref chars, 8)) |
+                        (last ^ Vector128.LoadUnsafe(ref chars, end))) == Vector128<ushort>.Zero;
+                a.StoreUnsafe(ref chars);
+                b.StoreUnsafe(ref chars, 8);
+                last.StoreUnsafe(ref chars, end);
+                return true;
+            }
             var (c, d) = Vector128.Widen(Vector128.LoadUnsafe(ref source, back));
             if (compare)
                 return ((a ^ Vector128.LoadUnsafe(ref chars)) | (b ^ Vector128.LoadUnsafe(ref chars, 8)) |
