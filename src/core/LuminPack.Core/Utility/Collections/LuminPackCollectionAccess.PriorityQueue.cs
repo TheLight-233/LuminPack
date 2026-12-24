@@ -161,6 +161,27 @@ public static partial class LuminPackCollectionAccess
                         cursor = ref Unsafe.Add(ref cursor, (nint)(uint)(pair + 2 * width));
                         room -= pair + 2 * width;
                         index += 2;
+                        if (System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported && text.Length == next.Length)
+                        {
+                            // The compact pair reserves a priority gap. Keep checking the queue before each node load.
+                            int length = text.Length;
+                            int stride = sizeof(int) + length + width;
+                            while (index <= nodes.Length - 2 && room >= 2 * stride)
+                            {
+                                CheckPriorityQueueTraversalVersion(queue, version);
+                                var (left, leftPriority) = Unsafe.Add(ref first, (nint)(uint)index);
+                                CheckPriorityQueueTraversalVersion(queue, version);
+                                var (right, rightPriority) = Unsafe.Add(ref first, (nint)(uint)(index + 1));
+                                if (left is null || right is null || left.Length != length || right.Length != length ||
+                                    LuminPackWriter.TryWriteLatin1Pair(ref cursor, left, right, length, length, width) == 0)
+                                    break;
+                                LuminPackWriter.Write(ref Unsafe.Add(ref cursor, stride - width), in leftPriority);
+                                LuminPackWriter.Write(ref Unsafe.Add(ref cursor, 2 * stride - width), in rightPriority);
+                                cursor = ref Unsafe.Add(ref cursor, 2 * stride);
+                                room -= 2 * stride;
+                                index += 2;
+                            }
+                        }
                         continue;
                     }
                 }

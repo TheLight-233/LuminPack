@@ -12,6 +12,30 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class PriorityStringRefillTest
 {
+    /// <summary>Checks the priority gaps at equal-width runs and the first raw or different-width record.</summary>
+    [Fact]
+    public void CompactPairsLeaveEachPriorityInItsOwnGap()
+    {
+        foreach (int length in new[] { 8, 9, 12, 16 })
+        {
+            var queue = new PriorityQueue<string, long>();
+            for (int i = 0; i < 35; i++)
+            {
+                string value = new string((char)('a' + i % 20), length);
+                if (i == 11) value = value[..^1] + '界';
+                if (i == 22) value += "!";
+                queue.Enqueue(value, (1L << 47) + 3 * i);
+            }
+            var expected = new List<byte>(BitConverter.GetBytes(queue.Count));
+            foreach (var pair in queue.UnorderedItems)
+            {
+                expected.AddRange(LuminPackSerializer.Serialize(pair.Element));
+                expected.AddRange(BitConverter.GetBytes(pair.Priority));
+            }
+            Assert.Equal(expected.ToArray(), LuminPackSerializer.Serialize(queue));
+        }
+    }
+
     /// <summary>Checks paired text records and the transition from heap order to ordinary insertion.</summary>
     [Fact]
     public void CheckedPairsPreserveEveryPriorityAndNonHeapSuffix()
