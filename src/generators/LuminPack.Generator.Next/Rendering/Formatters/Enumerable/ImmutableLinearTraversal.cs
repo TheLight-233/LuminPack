@@ -25,6 +25,12 @@ internal static class ImmutableLinearTraversal
             w.Line("if (!stack.IsEmpty && !stack.Pop().IsEmpty)");
             w.Indented(() => w.Line("return " + CoreAccess + ".WriteImmutableRawStack(ref operationState, stack, true);"));
         }
+        if (c.Text && c.Supports("ImmutableQueueTextCursor"))
+        {
+            w.Line("if (typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf16LengthOptions) ||");
+            w.Line("    typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackDefaultOptions))");
+            w.Indented(() => w.Line("return " + CoreAccess + ".WriteImmutableStringStack(ref operationState, stack);"));
+        }
         w.Line("int count = 0;");
         BinaryObjectWindow.Enumerate(w, c.ObjectWindow, "operationState", "stack", () =>
         {

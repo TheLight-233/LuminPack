@@ -12,6 +12,35 @@ namespace LuminPackUnitTest;
 /// <summary>Verifies stack links and queue reversals at exact and split output limits.</summary>
 public sealed partial class ImmutableLinearWindowTest
 {
+#if NET10_0_OR_GREATER
+    /// <summary>Checks the complete forward string stack with compact pairs and individual wide records.</summary>
+    [Fact]
+    public void StringStackHonorsExactAndShortOutputWindows()
+    {
+        string[] inputs = ["abcdefgh", "0123456789ab", null!, "x", "a\u0100bcdefg", new string('é', 16),
+            "123456789", "", new string('w', 57), "abcdefgh", "87654321"];
+        var stack = ImmutableStack.CreateRange(inputs.Reverse());
+        byte[] expected = inputs.SelectMany(item => LuminPackSerializer.Serialize(item)).ToArray();
+        var output = new byte[expected.Length + 2];
+        Assert.Equal(inputs.Length, Write(expected.Length));
+        Assert.Equal(expected, output[1..^1]);
+        foreach (int room in new[] { 0, 3, 8, 39, 40, 41, expected.Length - 1 })
+        {
+            Array.Fill(output, (byte)0x87);
+            Assert.ThrowsAny<Exception>(() => Write(room));
+            Assert.Equal(0x87, output[0]);
+            Assert.All(output[(1 + room)..], value => Assert.Equal(0x87, value));
+        }
+
+        int Write(int size)
+        {
+            var window = output.AsSpan(1, size);
+            var writer = new LuminPackWriter(ref window);
+            return LuminPackCollectionAccess.WriteImmutableStringStack(ref writer, stack);
+        }
+    }
+#endif
+
     /// <summary>Rejects every incomplete element without touching the next slice.</summary>
     [Fact]
     public void RawStackHelperChecksCallerSpanEvenWithDefaultCapacityPolicy()

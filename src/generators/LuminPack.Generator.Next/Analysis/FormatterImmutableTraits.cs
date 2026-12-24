@@ -365,4 +365,21 @@ internal static class FormatterImmutableTraits
 
         return access.GetMembers("Rent" + family).OfType<IMethodSymbol>().Any(method => Matches(method, true)) && access.GetMembers("Return" + family).OfType<IMethodSymbol>().Any(method => Matches(method, false));
     }
+
+    /// <summary>Checks the bounded writer for the forward string stack of an immutable queue.</summary>
+    /// <param name="compilation">The actual runtime references.</param>
+    /// <returns>Whether the complete closed signature is available.</returns>
+    internal static bool HasStringStackWriter(Compilation compilation)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
+        var writer = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackWriter");
+        var stack = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableStack`1");
+        return writer != null && stack != null && owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } &&
+            owner.GetMembers("WriteImmutableStringStack").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 0, RefKind: RefKind.None,
+                    ReturnType.SpecialType: SpecialType.System_Int32, Parameters.Length: 2 } &&
+                method.Parameters[0].RefKind == RefKind.Ref && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, writer) &&
+                method.Parameters[1].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type,
+                    stack.Construct(compilation.GetSpecialType(SpecialType.System_String))));
+    }
 }

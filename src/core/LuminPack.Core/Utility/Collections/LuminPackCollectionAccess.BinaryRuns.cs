@@ -192,6 +192,67 @@ public static partial class LuminPackCollectionAccess
     }
 
 #if NET10_0_OR_GREATER
+    /// <summary>Writes an immutable stack as checked UTF-16 length records in its enumeration order.</summary>
+    /// <param name="writer">The binary writer after the collection header.</param>
+    /// <param name="stack">The stack to traverse without exposing its nodes.</param>
+    /// <returns>The total number of records written.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.NoInlining | global::LuminPack.Utility.LuminPackJit.Optimized)]
+    public static int WriteImmutableStringStack(ref LuminPackWriter writer, ImmutableStack<string> stack)
+    {
+        int count = 0;
+        if (!ImmutableStackStorage<string>.Available || IntPtr.Size != 8 ||
+            !System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated)
+        {
+            foreach (var item in stack)
+            {
+                writer.CheckBuffer();
+                writer.Write<global::LuminPack.Option.LuminPackUtf16LengthOptions>(item);
+                count++;
+            }
+            return count;
+        }
+
+        ref byte cursor = ref writer.CurrentReference;
+        int room = writer.RecordRoom(ref cursor);
+        while (ImmutableStackStorage<string>.Tail(stack) is { } next)
+        {
+            string? text = ImmutableStackStorage<string>.Head(stack);
+            if (text is { Length: >= 8 and <= 16 } && room >= 40 &&
+                ImmutableStackStorage<string>.Tail(next) is { } rest &&
+                ImmutableStackStorage<string>.Head(next) is { Length: >= 8 and <= 16 } second)
+            {
+                int pair = LuminPackWriter.TryWriteShortLatin1Pair(ref cursor, text, second);
+                if (pair != 0)
+                {
+                    cursor = ref Unsafe.Add(ref cursor, (nint)(uint)pair);
+                    room -= pair;
+                    stack = rest;
+                    count += 2;
+                    continue;
+                }
+            }
+            if (room >= sizeof(int) + 2L * (text?.Length ?? 0))
+            {
+                int width = LuminPackWriter.WriteReservedUtf16Record(ref cursor, text);
+                cursor = ref Unsafe.Add(ref cursor, (nint)(uint)width);
+                room -= width;
+            }
+            else
+            {
+                writer.CommitRecords(ref cursor);
+                writer.CheckBuffer();
+                writer.Write<global::LuminPack.Option.LuminPackUtf16LengthOptions>(text);
+                cursor = ref writer.CurrentReference;
+                room = writer.RecordRoom(ref cursor);
+            }
+            stack = next;
+            count++;
+        }
+        writer.CommitRecords(ref cursor);
+        return count;
+    }
+
     /// <summary>Validates typed access to the closed framework stack before walking any payload.</summary>
     /// <typeparam name="T">The original stack element type.</typeparam>
     private static class ImmutableStackStorage<T>

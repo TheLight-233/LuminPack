@@ -1802,7 +1802,7 @@ namespace LuminPack.Core
         /// <param name="second">The next string, eight to sixteen characters long.</param>
         /// <returns>The combined byte count, or zero with the window untouched if either string needs UTF-16.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int TryWriteShortLatin1Pair(ref byte current, string first, string second)
+        internal static int TryWriteShortLatin1Pair(ref byte current, string first, string second)
         {
             nuint firstTail = (uint)(first.Length - 8);
             nuint secondTail = (uint)(second.Length - 8);
