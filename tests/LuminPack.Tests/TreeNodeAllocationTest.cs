@@ -11,6 +11,80 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed partial class TreeNodeAllocationTest
 {
+#if NET10_0_OR_GREATER
+    /// <summary>Checks both tree medians, incomplete vector tails and every adjacent ordering violation.</summary>
+    [Fact]
+    public void FrozenTreesRespectTheOrderedPrefix()
+    {
+        foreach (int count in new[] { 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 65, 256, 257 })
+        {
+            int[] items = Enumerable.Range(-count, count + 1).Select(i => i * 2).ToArray();
+            items[0] = int.MinValue;
+            items[count - 1] = int.MaxValue;
+            items[count] = int.MinValue;
+            var ordered = LuminTreeStorage.CreateImmutableSortedSet(items, count);
+            var list = LuminTreeStorage.CreateImmutableList(items, count);
+            Assert.Equal(items[..count], ordered.ToArray());
+            Assert.Equal(items[..count], list.ToArray());
+            Assert.Equal(count - 1, ordered.Remove(items[count / 2]).Count);
+            Assert.Equal(count - 1, list.RemoveAt(count / 2).Count);
+            Assert.Equal(items[count / 2], list[count / 2]);
+            Assert.True(ordered.Contains(items[count / 2]));
+            for (int i = 1; i < count; i++)
+            {
+                int saved = items[i];
+                items[i] = items[i - 1];
+                Assert.Null(LuminTreeStorage.CreateOrderedSetIfSupported(items, count));
+                Assert.Equal(count - 1, LuminTreeStorage.CreateImmutableSortedSet(items, count).Count);
+                items[i] = saved;
+                (items[i - 1], items[i]) = (items[i], items[i - 1]);
+                Assert.Null(LuminTreeStorage.CreateOrderedSetIfSupported(items, count));
+                (items[i - 1], items[i]) = (items[i], items[i - 1]);
+            }
+        }
+    }
+#endif
+
+#if NET10_0_OR_GREATER
+    /// <summary>Checks the count, height, child direction and persistence of both compact trees.</summary>
+    [Fact]
+    public void CompactScalarNodesMatchFrameworkUpdates()
+    {
+        foreach (int count in new[] { 8, 9, 10, 15, 16, 17, 31, 32, 33, 127, 256, 4097 })
+        {
+            var values = Enumerable.Range(0, count).Select(i => (uint)(i * 3 + 5)).ToArray();
+            var list = LuminTreeStorage.CreateImmutableList(values, count);
+            var set = LuminTreeStorage.CreateImmutableSortedSet(values, count);
+            var listBuilder = list.ToBuilder();
+            var setBuilder = set.ToBuilder();
+            Array.Clear(values);
+            for (int i = count - 1; i >= 0; i--)
+            {
+                uint item = (uint)(i * 3 + 5);
+                Assert.Equal(item, set[i]);
+                Assert.Equal(item, list[i]);
+                if ((i & 1) != 0)
+                {
+                    Assert.True(setBuilder.Remove(item));
+                    listBuilder.RemoveAt(i);
+                }
+            }
+            listBuilder.Insert(0, 0);
+            Assert.True(setBuilder.Add(0));
+            Assert.Equal(listBuilder.ToArray(), setBuilder.ToArray());
+            Assert.Equal(count, set.Count);
+            Assert.Equal(count, list.Count);
+            Assert.Equal(list.ToArray(), set.ToArray());
+            Assert.Equal(5u, list[0]);
+            Assert.Equal(8u, set[1]);
+        }
+        var floating = new[] { float.NaN, float.NegativeInfinity, -4f, -0f, 1f, 2f, 5f, float.PositiveInfinity };
+        Assert.Equal(floating, LuminTreeStorage.CreateImmutableSortedSet(floating, floating.Length).ToArray());
+        var flags = Enumerable.Range(0, 83).Select(i => i % 3 == 0).ToArray();
+        Assert.Equal(flags, LuminTreeStorage.CreateImmutableList(flags, flags.Length).ToArray());
+    }
+#endif
+
     /// <summary>Reads a private static field of a nested layout type.</summary>
     /// <param name="layout">The open layout type name.</param>
     /// <param name="arguments">The closed type arguments.</param>

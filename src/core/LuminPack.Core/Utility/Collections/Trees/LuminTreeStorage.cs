@@ -950,6 +950,25 @@ public static partial class LuminTreeStorage
                     return false;
             return true;
         }
+#if NET8_0_OR_GREATER
+        if (typeof(T) == typeof(int) && System.Numerics.Vector.IsHardwareAccelerated &&
+            count > System.Numerics.Vector<int>.Count && (uint)count <= (uint)items.Length)
+        {
+            var integers = (int[])(object)items;
+            int last = count - System.Numerics.Vector<int>.Count - 1;
+            int start = 0;
+            do
+            {
+                int index = Math.Min(start, last);
+                if (!System.Numerics.Vector.LessThanAll(new System.Numerics.Vector<int>(integers, index),
+                    new System.Numerics.Vector<int>(integers, index + 1)))
+                    return false;
+                if (index == last)
+                    return true;
+                start += System.Numerics.Vector<int>.Count;
+            } while (true);
+        }
+#endif
         var comparer = Comparer<T>.Default;
         for (int i = 1; i < count; i++)
             if (comparer.Compare(items[i - 1], items[i]) >= 0)
@@ -2098,11 +2117,17 @@ public static partial class LuminTreeStorage
             }
         }
 
-        /// <summary>Links frozen nodes through the node constructor, which computes each height and count itself.</summary>
+        /// <summary>Links verified compact scalar trees or uses the framework constructor for each frozen node.</summary>
         /// <typeparam name="T">The element type.</typeparam>
         internal static class ImmutableSortedSet<T>
         {
             private const string Node = "System.Collections.Immutable.ImmutableSortedSet`1+Node[[!0]], " + Immutable;
+
+            /// <summary>Creates a private empty node before linking verified scalar storage.</summary>
+            /// <returns>A new node of this closed set type.</returns>
+            [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+            [return: UnsafeAccessorType(Node)]
+            internal static extern object Allocate();
 
             /// <summary>Calls the node constructor.</summary>
             /// <param name="key">The item.</param>
@@ -2119,7 +2144,7 @@ public static partial class LuminTreeStorage
             /// <param name="comparer">The comparer.</param>
             /// <returns>The set.</returns>
             [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-            private static extern System.Collections.Immutable.ImmutableSortedSet<T> Wrap([UnsafeAccessorType(Node)] object root, IComparer<T> comparer);
+            internal static extern System.Collections.Immutable.ImmutableSortedSet<T> Wrap([UnsafeAccessorType(Node)] object root, IComparer<T> comparer);
 
             private static readonly object? Empty = ImmutableSortedSetLayout<T>.Root >= 0
                 ? Field<object>(System.Collections.Immutable.ImmutableSortedSet<T>.Empty, ImmutableSortedSetLayout<T>.Root) : null;
@@ -2131,7 +2156,9 @@ public static partial class LuminTreeStorage
             /// <param name="count">The number of items, at least one.</param>
             /// <returns>The set.</returns>
             internal static System.Collections.Immutable.ImmutableSortedSet<T> Build(T[] items, int count) =>
-                Wrap(Link(items, 0, count - 1, Empty!), Comparer<T>.Default);
+                Wrap(count >= 8 && CompactTree<T, SetShape>.Available
+                    ? CompactTree<T, SetShape>.Link(items, 0, count, Empty!)
+                    : Link(items, 0, count - 1, Empty!), Comparer<T>.Default);
 
             /// <summary>Links a balanced subtree.</summary>
             /// <param name="items">The items.</param>

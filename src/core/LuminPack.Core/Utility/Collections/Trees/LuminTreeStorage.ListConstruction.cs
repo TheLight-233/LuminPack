@@ -46,13 +46,16 @@ public static partial class LuminTreeStorage
         /// <param name="root">The completed subtree.</param>
         /// <returns>The list.</returns>
         [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-        private static extern ImmutableList<T> Wrap([UnsafeAccessorType(Node)] object root);
+        internal static extern ImmutableList<T> Wrap([UnsafeAccessorType(Node)] object root);
 
         /// <summary>Links the complete nonempty prefix without recursively visiting singleton subtrees.</summary>
         /// <param name="items">The staged items.</param>
         /// <param name="count">The prefix length.</param>
         /// <returns>The immutable list.</returns>
-        internal static ImmutableList<T> Build(T[] items, int count) => Wrap(Link(items, 0, count, Empty!));
+        internal static ImmutableList<T> Build(T[] items, int count) =>
+            Wrap(CompactTree<T, ListShape>.Available
+                ? CompactTree<T, ListShape>.Link(items, 0, count, Empty!)
+                : Link(items, 0, count, Empty!));
 
         /// <summary>Builds a subtree using the framework's median, with the extra item on the left.</summary>
         /// <param name="items">The staged prefix.</param>
@@ -62,6 +65,11 @@ public static partial class LuminTreeStorage
         /// <returns>The subtree root.</returns>
         private static object Link(T[] items, int start, int count, object empty)
         {
+            // Complete both leaves in the current frame for a full three-node subtree.
+            if (count == 3)
+                return New(items[start + 1],
+                    New(items[start], empty, empty, true),
+                    New(items[start + 2], empty, empty, true), true);
             int left = count >> 1;
             int middle = start + left;
             int right = count - left - 1;
