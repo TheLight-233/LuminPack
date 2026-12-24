@@ -895,6 +895,22 @@ internal static partial class BinaryEmitter
         return first != index && width.IndexOf('+') >= 0 ? "(" + width + ")" : width;
     }
 
+    /// <summary>Uses the stored width of a captured string when a caller-supplied buffer cannot grow.</summary>
+    /// <param name="model">The positional record owning the reservation.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="state">The binary writer for the complete record.</param>
+    /// <param name="profile">The field's resolved string profile.</param>
+    /// <param name="snapshot">The immutable string captured for both measurement and writing.</param>
+    /// <returns>The exact width for a fixed UTF-16 length destination, otherwise the profile's original bound.</returns>
+    private static string ReservedStringWidth(PayloadRenderModel model, CodeWriter w, string state, string profile, string snapshot)
+    {
+        string bound = state + ".RecordBound<" + profile + ">(" + snapshot + ")";
+        if (!model.Net8 || model.Unity || profile != Profile)
+            return bound;
+        return "(" + state + ".Owner is null && " + Utf16RecordProfiles(w, Profile) +
+            " ? default(" + Profile + ").Measure(" + snapshot + ") : " + bound + ")";
+    }
+
     /// <summary>Folds the marker and known widths before checking the length of a captured text run.</summary>
     /// <param name="model">The contract containing the reserved fields.</param>
     /// <param name="w">The generated source writer.</param>
@@ -902,12 +918,13 @@ internal static partial class BinaryEmitter
     /// <param name="captures">The snapshot name of each variable field, indexed from the first field.</param>
     /// <param name="header">Whether this run contains the object header.</param>
     /// <param name="terms">The original ordered size expressions, including custom profile calls.</param>
+    /// <param name="state">The binary writer whose owner controls whether the raw bound can grow.</param>
     /// <returns>The complete checked record width.</returns>
     private static string CapturedWidth(PayloadRenderModel model, CodeWriter w, int first, string[] captures, bool header,
-        List<string> terms)
+        List<string> terms, string state)
     {
         string original = "checked(" + string.Join(" + ", terms) + ")";
-        if (!model.Net8 || model.DeclaredProfile != null || captures.Length < 2)
+        if (!model.Net8 || model.Unity || model.DeclaredProfile != null || captures.Length < 2)
             return original;
         long width = header ? 1 : 0;
         var lengths = new List<string>();
@@ -929,7 +946,7 @@ internal static partial class BinaryEmitter
         // Even the largest member table of Int32 string lengths fits in Int64. Check only the final
         // reservation against the writer's Int32 limit, including in projects with checked arithmetic.
         string bound = width.ToString(CultureInfo.InvariantCulture) + "L + 2L * (" + string.Join(" + ", lengths) + ")";
-        return Utf16RecordProfiles(w, Profile) + " ? checked((int)unchecked(" + bound + ")) : " + original;
+        return state + ".Owner is not null && " + Utf16RecordProfiles(w, Profile) + " ? checked((int)unchecked(" + bound + ")) : " + original;
     }
 
     /// <summary>Counts the runtime-size calls of raw struct widths in a root body, which the inlining budget counts as calls.</summary>
@@ -1210,7 +1227,7 @@ internal static partial class BinaryEmitter
             else if (member.Kind == RenderMemberKind.Text)
             {
                 body.Add("string " + snapshot + " = value." + member.Name + ";");
-                terms.Add("writer.RecordBound<" + WriteProfile(model, w, member) + ">(" + snapshot + ")");
+                terms.Add(ReservedStringWidth(model, w, "writer", WriteProfile(model, w, member), snapshot));
             }
             else
             {
@@ -2055,7 +2072,7 @@ internal static partial class BinaryEmitter
             if (member.Kind == RenderMemberKind.Text)
             {
                 body.Add("string " + snapshot + " = " + owner + "." + member.Name + ";");
-                terms.Add(state + ".RecordBound<" + Profile + ">(" + snapshot + ")");
+                terms.Add(ReservedStringWidth(element, w, state, Profile, snapshot));
             }
             else
             {
@@ -2064,7 +2081,7 @@ internal static partial class BinaryEmitter
             }
         }
         body.Add(elementCursor + " = ref " + state + ".ReserveRecord(ref " + elementCursor + ", " +
-            CapturedWidth(element, w, 0, captures, true, terms) + ");");
+            CapturedWidth(element, w, 0, captures, true, terms, state) + ");");
         body.Add(elementCursor + " = (byte)" + count + ";");
         body.Add(elementCursor + " = ref " + w.A("Unsafe") + ".Add(ref " + elementCursor + ", 1);");
         for (int index = 0; index < members.Length; index++)
@@ -2272,7 +2289,7 @@ internal static partial class BinaryEmitter
             if (member.Kind == RenderMemberKind.Text)
             {
                 body.Add("string " + snapshot + " = value." + member.Name + ";");
-                terms.Add("writer.RecordBound<" + WriteProfile(model, w, member) + ">(" + snapshot + ")");
+                terms.Add(ReservedStringWidth(model, w, "writer", WriteProfile(model, w, member), snapshot));
             }
             else
             {
@@ -2281,7 +2298,7 @@ internal static partial class BinaryEmitter
                 inlineSpans |= member.ReservableSpan;
             }
         }
-        body.Add("cursor = ref writer.ReserveRecord(ref cursor, " + CapturedWidth(model, w, first, captures, header, terms) + ");");
+        body.Add("cursor = ref writer.ReserveRecord(ref cursor, " + CapturedWidth(model, w, first, captures, header, terms, "writer") + ");");
         if (header)
         {
             body.Add("cursor = (byte)" + members.Length.ToString(CultureInfo.InvariantCulture) + ";");
