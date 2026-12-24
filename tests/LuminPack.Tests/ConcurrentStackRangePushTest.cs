@@ -9,6 +9,42 @@ namespace LuminPackUnitTest;
 /// <summary>Checks the typed concurrent-stack range push against the framework range push.</summary>
 public sealed class ConcurrentStackRangePushTest
 {
+#if NET10_0_OR_GREATER
+    /// <summary>Checks top-first input at an odd offset with an existing tail and every incomplete window.</summary>
+    [Fact]
+    public void RawRangeChecksTheCompleteWindowBeforePublication()
+    {
+        foreach (int count in new[] { 2, 3, 8, 17, 257 })
+        {
+            long[] values = Enumerable.Range(0, count).Select(i => (long)i << 39 | (uint)(i * 31)).ToArray();
+            var input = new byte[1 + count * sizeof(long)];
+            System.Runtime.InteropServices.MemoryMarshal.AsBytes(values.AsSpan()).CopyTo(input.AsSpan(1));
+            var stack = new ConcurrentStack<long>([-2, -1]);
+            var span = input.AsSpan(1);
+            var reader = new global::LuminPack.Core.LuminPackReader(ref span);
+            if (!LuminPackCollectionAccess.TryReadConcurrentStackRange(ref reader, stack, count))
+            {
+                Assert.Equal(0, reader.Position);
+                Assert.Equal(new long[] { -1, -2 }, stack.ToArray());
+                continue;
+            }
+            Assert.Equal(span.Length, reader.Position);
+            Assert.Equal(values.Concat(new long[] { -1, -2 }), stack.ToArray());
+            for (int end = 0; end < span.Length; end++)
+            {
+                var partial = span[..end];
+                var truncated = new global::LuminPack.Core.LuminPackReader(ref partial);
+                Exception? failure = null;
+                try { LuminPackCollectionAccess.TryReadConcurrentStackRange(ref truncated, stack, count); }
+                catch (Exception error) { failure = error; }
+                Assert.NotNull(failure);
+                Assert.Equal(0, truncated.Position);
+                Assert.Equal(count + 2, stack.Count);
+            }
+        }
+    }
+#endif
+
     /// <summary>Pushes staged ranges onto empty and populated stacks and compares contents and order.</summary>
     [Fact]
     public void RangePushMatchesFrameworkPushRange()

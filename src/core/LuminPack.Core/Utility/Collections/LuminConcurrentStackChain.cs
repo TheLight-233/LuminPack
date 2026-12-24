@@ -9,6 +9,7 @@ using System.Threading;
 #if NET10_0_OR_GREATER
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection.Emit;
+using LuminPack.Core;
 #endif
 
 namespace LuminPack.Code;
@@ -37,6 +38,67 @@ public static partial class LuminPackCollectionAccess
     }
 
 #if NET10_0_OR_GREATER
+    /// <summary>Publishes a validated top-first native block as one detached chain in push order.</summary>
+    /// <typeparam name="T">The unmanaged element whose wire layout is the native layout.</typeparam>
+    /// <param name="reader">The input immediately after the checked count.</param>
+    /// <param name="stack">The destination stack, already cleared when reused.</param>
+    /// <param name="count">The number of complete elements to push.</param>
+    /// <returns>False without consuming the input if the runtime requires the staged path.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool TryReadConcurrentStackRange<T>(scoped ref LuminPackReader reader, ConcurrentStack<T> stack, int count)
+        where T : unmanaged
+    {
+        if (count <= 1 || count > int.MaxValue / Unsafe.SizeOf<T>() || stack is null ||
+            RawStackChain<T>.Factory is not { } push)
+            return false;
+
+        int bytes = count * Unsafe.SizeOf<T>();
+        ref byte source = ref reader.Cursor;
+        reader.Advance(bytes);
+        push(stack, ref Unsafe.Add(ref source, bytes - Unsafe.SizeOf<T>()), count);
+        return true;
+    }
+
+    /// <summary>Binds a separate reverse input traversal only for raw unmanaged stack readers.</summary>
+    /// <typeparam name="T">The raw element type.</typeparam>
+    private static class RawStackChain<T> where T : unmanaged
+    {
+        internal delegate void Push(ConcurrentStack<T> stack, ref byte bottom, int count);
+        internal static readonly Push? Factory = Probe();
+
+        /// <summary>Checks the emitted unaligned load order on a nonempty stack before using the new traversal.</summary>
+        /// <returns>The raw transfer or null for the original staged path.</returns>
+        private static Push? Probe()
+        {
+            if (!RuntimeFeature.IsDynamicCodeSupported || !RuntimeFeature.IsDynamicCodeCompiled ||
+                Unsafe.SizeOf<T>() > 256 || typeof(T) == typeof(bool) || ConcurrentStackChain<T>.Factory is null)
+                return null;
+            try
+            {
+                var push = ConcurrentStackChain<T>.Create<Push>(reverse: true);
+                if (push is null)
+                    return null;
+                int size = Unsafe.SizeOf<T>();
+                var stack = new ConcurrentStack<T>();
+                stack.Push(default);
+                byte[] input = new byte[1 + 3 * size];
+                input[1] = 1;
+                input[1 + size] = 2;
+                input[1 + 2 * size] = 3;
+                push(stack, ref input[1 + 2 * size], 3);
+                for (int i = 1; i <= 3; ++i)
+                    if (!stack.TryPop(out var value) || Unsafe.As<T, byte>(ref value) != i)
+                        return null;
+                return stack.TryPop(out _) && stack.IsEmpty ? push : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+    }
+
     /// <summary>Emits the framework's range push over its actual private node type.</summary>
     /// <typeparam name="T">The stored element type.</typeparam>
     private static class ConcurrentStackChain<T>
@@ -54,7 +116,7 @@ public static partial class LuminPackCollectionAccess
                 return null;
             try
             {
-                var push = Create();
+                var push = Create<Push>(reverse: false);
                 if (push is null)
                     return null;
                 var items = new T[17];
@@ -98,9 +160,11 @@ public static partial class LuminPackCollectionAccess
         }
 
         /// <summary>Binds the closed framework node and emits the range push loop.</summary>
+        /// <typeparam name="TDelegate">The staged or raw push signature.</typeparam>
+        /// <param name="reverse">Whether the input starts at the final element of a checked top-first block.</param>
         /// <returns>The builder, or null when a closed framework signature differs.</returns>
         [RequiresDynamicCode("The verified chain builder emits a DynamicMethod.")]
-        private static Push? Create()
+        internal static TDelegate? Create<TDelegate>(bool reverse) where TDelegate : Delegate
         {
             var stackType = typeof(ConcurrentStack<T>);
             const BindingFlags Instance = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
@@ -119,8 +183,9 @@ public static partial class LuminPackCollectionAccess
                 .Single(m => m.Name == nameof(Interlocked.CompareExchange) && m.IsGenericMethodDefinition)
                 .MakeGenericMethod(node);
 
-            var method = new DynamicMethod("LuminConcurrentStackChain_" + typeof(T).Name, null,
-                [stackType, typeof(T[]), typeof(int)], typeof(ConcurrentStackChain<T>).Module, true);
+            var source = reverse ? typeof(byte).MakeByRefType() : typeof(T[]);
+            var method = new DynamicMethod((reverse ? "LuminRawStackChain_" : "LuminConcurrentStackChain_") + typeof(T).Name, null,
+                [stackType, source, typeof(int)], typeof(ConcurrentStackChain<T>).Module, true);
             var il = method.GetILGenerator();
             var first = il.DeclareLocal(node);
             var last = il.DeclareLocal(node);
@@ -130,9 +195,7 @@ public static partial class LuminPackCollectionAccess
             Label loop = il.DefineLabel(), condition = il.DefineLabel(), done = il.DefineLabel();
 
             // head = tail = new Node(items[0]);
-            il.Emit(OpCodes.Ldarg_1);
-            il.Emit(OpCodes.Ldc_I4_0);
-            il.Emit(OpCodes.Ldelem, typeof(T));
+            LoadItem(initial: true);
             il.Emit(OpCodes.Newobj, constructors[0]);
             il.Emit(OpCodes.Dup);
             il.Emit(OpCodes.Stloc, first);
@@ -143,9 +206,7 @@ public static partial class LuminPackCollectionAccess
 
             // node = new Node(items[i]); node._next = head; head = node;
             il.MarkLabel(loop);
-            il.Emit(OpCodes.Ldarg_1);
-            il.Emit(OpCodes.Ldloc, index);
-            il.Emit(OpCodes.Ldelem, typeof(T));
+            LoadItem(initial: false);
             il.Emit(OpCodes.Newobj, constructors[0]);
             il.Emit(OpCodes.Stloc, current);
             il.Emit(OpCodes.Ldloc, current);
@@ -184,7 +245,33 @@ public static partial class LuminPackCollectionAccess
             il.Emit(OpCodes.Call, pushCore);
             il.MarkLabel(done);
             il.Emit(OpCodes.Ret);
-            return method.CreateDelegate<Push>();
+            return method.CreateDelegate<TDelegate>();
+
+            void LoadItem(bool initial)
+            {
+                il.Emit(OpCodes.Ldarg_1);
+                if (!reverse)
+                {
+                    if (initial)
+                        il.Emit(OpCodes.Ldc_I4_0);
+                    else
+                        il.Emit(OpCodes.Ldloc, index);
+                    il.Emit(OpCodes.Ldelem, typeof(T));
+                    return;
+                }
+
+                // The first load uses the bottom element. Each later node moves exactly one element
+                // toward the start, so even the final iteration never forms an out-of-range byref.
+                if (!initial)
+                {
+                    il.Emit(OpCodes.Sizeof, typeof(T));
+                    il.Emit(OpCodes.Sub);
+                    il.Emit(OpCodes.Dup);
+                    il.Emit(OpCodes.Starg_S, (byte)1);
+                }
+                il.Emit(OpCodes.Unaligned, (byte)1);
+                il.Emit(OpCodes.Ldobj, typeof(T));
+            }
         }
     }
 #endif

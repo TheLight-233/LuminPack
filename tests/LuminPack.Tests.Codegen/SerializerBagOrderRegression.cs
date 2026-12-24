@@ -16,6 +16,7 @@ internal static class SerializerBagOrderRegression
         const string Lease = "RentConcurrentBagInAddOrder";
         const string Root = "TryWriteRetainedBag";
         const string Append = "TryAppendStagedBag";
+        const string ReadRange = "TryReadConcurrentStackRange";
         const string Top = "WriteConcurrentStackTopFirst";
         const string Traverse = "EnumerateConcurrentStack";
         const string Push = "PushConcurrentStackRange";
@@ -26,11 +27,11 @@ internal static class SerializerBagOrderRegression
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         const string Publish = "PublishConcurrentStack";
-        string[] helpers = [Raw, Lease, Root, Append, Top, Traverse, Push, Seed, Publish];
+        string[] helpers = [Raw, Lease, Root, Append, Top, Traverse, Push, ReadRange, Seed, Publish];
         string[] scalar = ["TryBeginConcurrentDictionaryKeyRefill", "ReadScalarKey", "ReadJsonKey", "StageScalar", "RestorePrefix"];
         string[] queue = ["DrainConcurrentQueueStrings", "AppendConcurrentQueueStrings"];
         string[][] omissions = [[], [Raw, Top, scalar[0], queue[0]], [Lease, Traverse, scalar[1], queue[1]], [Root, Push, scalar[2]],
-            [Append, Seed, scalar[3]], [Publish, scalar[4]], [.. helpers, .. scalar, .. queue], []];
+            [Append, Seed, ReadRange, scalar[3]], [Publish, scalar[4]], [.. helpers, .. scalar, .. queue], []];
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("BagOrder" + mode,

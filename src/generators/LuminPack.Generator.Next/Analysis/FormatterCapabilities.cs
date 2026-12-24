@@ -638,6 +638,10 @@ internal static class FormatterCapabilities
             result.Add("StageConcurrentStack");
         if (definition == "System.Collections.Concurrent.ConcurrentStack" && FormatterConcurrentTraits.HasStackRangePush(compilation, named))
             result.Add("PushConcurrentStackRange");
+        if (definition == "System.Collections.Concurrent.ConcurrentStack" && modern && !unity &&
+            named.TypeArguments[0].IsUnmanagedType && named.TypeArguments[0].SpecialType != SpecialType.System_Boolean &&
+            FormatterConcurrentTraits.HasStackRangeRead(compilation, named))
+            result.Add("ReadConcurrentStackRange");
         if (definition == "System.Collections.Concurrent.ConcurrentStack" && named.TypeArguments[0].IsUnmanagedType &&
             FormatterConcurrentTraits.HasStackRawWrite(compilation, named))
             result.Add("WriteConcurrentStackTopFirst");

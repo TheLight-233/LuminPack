@@ -161,6 +161,8 @@ internal static class ConcurrentStackOwnerFile
                     w.Line("return;");
                     w.Close();
                     w.Blank();
+                    if (set.FindFormatter(stack)?.Supports("ReadConcurrentStackRange") == true)
+                        w.Line("if (global::LuminPack.Code.LuminPackCollectionAccess.TryReadConcurrentStackRange(ref reader, value, length)) return;");
                     w.Line("var pooled = global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Rent(length);");
                     w.Line("try");
                     w.Open();
