@@ -3307,14 +3307,6 @@ internal static partial class BinaryEmitter
                 for (int item = index; freshBlock && item <= last; item++)
                     freshBlock = !members[item].Mirrored && !members[item].Property;
                 bool useFieldProof = !union || fixedUnionBlock || freshBlock;
-                int width = 0;
-                var offsets = new List<int>();
-                for (int item = index; item <= last; item++)
-                {
-                    if (members[item].IsBoolean)
-                        offsets.Add(width);
-                    width += members[item].Size;
-                }
                 string cursor = "cursor" + (cursors++ == 0 ? string.Empty : cursors.ToString(CultureInfo.InvariantCulture));
                 string widthText = Width(members, index, last);
                 // A runtime-sized advance is spelled as the unsigned native offset of the cursor projection.
@@ -3324,7 +3316,8 @@ internal static partial class BinaryEmitter
                 {
                     body.Add("if (" + (freshBlock ? "freshInstance && " : string.Empty) + Proof(w, members, index, last, "instance", readOnly: false, coreLayout: true) + ")");
                     string block = Bytes(w, member, "instance", readOnly: false, plain: true);
-                    if (offsets.Count == 0 || trusted)
+                    string batch = BatchMask(members, index, last, out bool hasBooleans);
+                    if (!hasBooleans || trusted)
                     {
                         // Sharing requires exactly one run, immediately after the instance declaration, with no later work.
                         if (union && fixedUnionBlock && index == 0 && last == members.Length - 1 &&
@@ -3332,7 +3325,7 @@ internal static partial class BinaryEmitter
                             sharedBlock = new CheckedUnionBlock(member, widthText, body.Count);
                         body.Add("\treader.Read(ref " + block + ", " + widthText + ");");
                     }
-                    else if (BatchMask(offsets, width) is { } batch)
+                    else if (batch != null)
                         body.Add("\t" + Policy() + ".ReadBatch(ref reader, ref " + block + ", " + widthText + ", " + batch + ");");
                     else
                     {
@@ -3622,14 +3615,6 @@ internal static partial class BinaryEmitter
                     ? Policy() + ".ReadBoolean(ref reader);" : "reader.Read<" + member.Scalar + ">();"));
                 continue;
             }
-            int width = 0;
-            var offsets = new List<int>();
-            for (int item = index; item <= last; item++)
-            {
-                if (members[item].IsBoolean)
-                    offsets.Add(width);
-                width += members[item].Size;
-            }
             string cursor = "cursor" + (cursors++ == 0 ? string.Empty : cursors.ToString(CultureInfo.InvariantCulture));
             string widthText = Width(members, index, last);
             // A runtime-sized advance is spelled as the unsigned native offset of the cursor projection.
@@ -3639,9 +3624,10 @@ internal static partial class BinaryEmitter
             {
                 body.Add("if (" + Proof(w, members, index, last, owner, readOnly: false, coreLayout: true) + ")");
                 string block = Bytes(w, member, owner, readOnly: false, plain: true);
-                if (offsets.Count == 0 || trusted)
+                string batch = BatchMask(members, index, last, out bool hasBooleans);
+                if (!hasBooleans || trusted)
                     body.Add("\treader.Read(ref " + block + ", " + widthText + ");");
-                else if (BatchMask(offsets, width) is { } batch)
+                else if (batch != null)
                     body.Add("\t" + Policy() + ".ReadBatch(ref reader, ref " + block + ", " + widthText + ", " + batch + ");");
                 else
                 {
@@ -3831,30 +3817,56 @@ internal static partial class BinaryEmitter
     /// <returns>Whether the input has batch mask.</returns>
     internal static bool HasBatchMask(RenderMember[] members, int first, int last)
     {
-        var offsets = new List<int>();
-        int width = 0;
-        for (int index = first; index <= last; index++)
-        {
-            if (members[index].IsBoolean)
-                offsets.Add(width);
-            width += members[index].Size;
-        }
-        return offsets.Count == 0 || BatchMask(offsets, width) != null;
+        return BatchMask(members, first, last, out bool hasBooleans) != null || !hasBooleans;
     }
 
-    /// <summary>Selects one four- or eight-byte window holding every Boolean of a batch and its rejection mask.</summary>
-    /// <param name="offsets">The offsets supplied to <c>BatchMask</c>.</param>
-    /// <param name="length">The length of the requested range.</param>
-    /// <returns>The resulting text.</returns>
-    private static string BatchMask(List<int> offsets, int length)
+    /// <summary>Selects a checked window inside one contiguous run of statically sized fields.</summary>
+    /// <param name="members">The fields in wire order.</param>
+    /// <param name="first">The first field of the batch.</param>
+    /// <param name="last">The last field of the batch.</param>
+    /// <param name="hasBooleans">Whether the batch needs Boolean validation.</param>
+    /// <returns>The window offset and mask, or null if no single window applies.</returns>
+    private static string BatchMask(RenderMember[] members, int first, int last, out bool hasBooleans)
     {
+        // Raw widths are Unsafe.SizeOf expressions. They can shift the whole window at runtime,
+        // but a raw field between two Booleans prevents a constant mask from covering both.
+        int start = first, length = 0;
+        var offsets = new List<int>();
+        hasBooleans = false;
+        for (int index = first; index <= last; index++)
+        {
+            if (members[index].Raw)
+            {
+                if (hasBooleans)
+                {
+                    for (int rest = index + 1; rest <= last; rest++)
+                        if (members[rest].IsBoolean)
+                            return null;
+                    break;
+                }
+                start = index + 1;
+                length = 0;
+                continue;
+            }
+            if (members[index].IsBoolean)
+            {
+                hasBooleans = true;
+                offsets.Add(length);
+            }
+            length += members[index].Size;
+        }
+        if (!hasBooleans)
+            return null;
         int low = offsets.Min(), high = offsets.Max();
         int width = length >= 8 && high - low < 8 ? 8 : length >= 4 && high - low < 4 ? 4 : 0;
         if (width == 0)
             return null;
         int window = Math.Min(low, length - width);
         ulong mask = offsets.Aggregate(0UL, (bits, value) => bits | 0xFEUL << (8 * (value - window)));
-        return window.ToString(CultureInfo.InvariantCulture) + ", 0x" + mask.ToString(width == 8 ? "X16" : "X8", CultureInfo.InvariantCulture) + (width == 8 ? "UL" : "U");
+        string offset = window.ToString(CultureInfo.InvariantCulture);
+        if (start > first)
+            offset = Add(Width(members, first, start - 1), offset);
+        return offset + ", 0x" + mask.ToString(width == 8 ? "X16" : "X8", CultureInfo.InvariantCulture) + (width == 8 ? "UL" : "U");
     }
 }
 

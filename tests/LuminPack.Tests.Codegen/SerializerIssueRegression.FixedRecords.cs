@@ -26,6 +26,24 @@ internal static partial class SerializerIssueRegression
                 public Guid Tag;
             }
 
+            [LuminPackable, System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+            public sealed class TimedFlag
+            {
+                public int Id, Group;
+                public DateTime Stamp;
+                public int Score;
+                public bool Active;
+            }
+
+            [LuminPackable, System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack = 1)]
+            public sealed class SplitFlags
+            {
+                public int Id;
+                public bool First;
+                public Guid Token;
+                public bool Last;
+            }
+
             [LuminPackable] public sealed class ShortRecord { public int A, B, C, D, E, F; }
             [LuminPackable] public sealed class LongerRecord { public int A, B, C, D, E, F, G; }
 
@@ -240,6 +258,7 @@ internal static partial class SerializerIssueRegression
             {
                 public static void Check()
                 {
+                    CheckBooleanOffsets();
                     var shortBytes = LuminPackSerializer.Serialize(new ShortRecord { F = -13 });
                     var longerBytes = LuminPackSerializer.Serialize(new LongerRecord { G = 37 });
                     if (LuminPackSerializer.Deserialize<ShortRecord>(shortBytes).F != -13 ||
@@ -356,6 +375,47 @@ internal static partial class SerializerIssueRegression
                     CheckVersionTextSequences();
                     CheckVersionScalarRuns();
                     CheckVersionPrefixReuse();
+                }
+
+                private static void CheckBooleanOffsets()
+                {
+                    // The byte a mask would inspect if it skipped the DateTime is deliberately noncanonical.
+                    var timed = new TimedFlag { Id = 1, Group = 2, Stamp = new DateTime(0x42424242424242L), Score = 7, Active = true };
+                    byte[] bytes = LuminPackSerializer.Serialize(timed);
+                    var reused = new TimedFlag();
+                    var original = reused;
+                    LuminPackSerializer.Deserialize(bytes, ref reused);
+                    if (!ReferenceEquals(original, reused) || !reused.Active || reused.Stamp != timed.Stamp ||
+                        !LuminPackSerializer.Deserialize<TimedFlag>(bytes).Active)
+                        throw new Exception("A Boolean mask included bytes from a preceding timestamp.");
+
+                    // Zero bytes at the old offset must not hide an invalid Boolean at the real offset.
+                    timed.Stamp = default;
+                    bytes = LuminPackSerializer.Serialize(timed);
+                    bytes[^1] = 2;
+                    try
+                    {
+                        LuminPackSerializer.Deserialize(bytes, ref reused);
+                        throw new Exception("An invalid Boolean after a timestamp was accepted.");
+                    }
+                    catch (System.IO.InvalidDataException) { }
+
+                    var split = new SplitFlags { First = true, Token = Guid.Empty, Last = true };
+                    bytes = LuminPackSerializer.Serialize(split);
+                    var copy = LuminPackSerializer.Deserialize<SplitFlags>(bytes);
+                    if (!copy.First || !copy.Last || copy.Token != split.Token)
+                        throw new Exception("A raw field separated two incorrectly decoded Booleans.");
+                    foreach (int offset in new[] { 1 + sizeof(int), bytes.Length - 1 })
+                    {
+                        bytes[offset] = 0xff;
+                        try
+                        {
+                            _ = LuminPackSerializer.Deserialize<SplitFlags>(bytes);
+                            throw new Exception("An invalid Boolean adjacent to raw storage was accepted.");
+                        }
+                        catch (System.IO.InvalidDataException) { }
+                        bytes[offset] = 1;
+                    }
                 }
 
                 private static void CheckVersionPrefixReuse()
