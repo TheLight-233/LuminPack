@@ -20,7 +20,7 @@ public static partial class LuminPackCollectionAccess
     /// <param name="stack">The nonnull destination stack.</param>
     /// <param name="items">The staged elements, bottom first.</param>
     /// <param name="count">The number of staged elements to push.</param>
-    /// <remarks>On verified x64 .NET 10 and 11 layouts the chain is built by a JIT-compiled copy of the framework
+    /// <remarks>On verified x64 and ARM64 .NET 10 and 11 layouts the chain is built by a JIT-compiled copy of the framework
     /// loop that calls the actual node constructor, links the nodes in the same order and publishes them with the same
     /// compare-exchange and private contention path. Other runtimes and layouts call <c>PushRange</c>.</remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
@@ -48,7 +48,8 @@ public static partial class LuminPackCollectionAccess
         /// <returns>The verified builder, or null on unsupported runtimes or layouts.</returns>
         private static Push? Probe()
         {
-            if (!RuntimeFeature.IsDynamicCodeSupported || !RuntimeFeature.IsDynamicCodeCompiled || RuntimeInformation.ProcessArchitecture != Architecture.X64 ||
+            if (!RuntimeFeature.IsDynamicCodeSupported || !RuntimeFeature.IsDynamicCodeCompiled ||
+                RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64) ||
                 Environment.Version.Major is not (10 or 11) || !ConcurrentStackStorage<T>.Available)
                 return null;
             try
