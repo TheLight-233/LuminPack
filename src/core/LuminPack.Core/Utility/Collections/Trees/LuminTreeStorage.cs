@@ -1209,9 +1209,15 @@ public static partial class LuminTreeStorage
         int left = offsets.Left, right = offsets.Right, key = offsets.Key;
         while (node is not null)
         {
-            object? child = Field<object?>(node, left);
-            if (child is not null)
-                index = WalkRedBlackValue(child, in offsets, ref destination, length, index);
+            if (Field<object?>(node, left) is { } child)
+            {
+                // Visit the left child here so a leaf never needs its own recursive frame.
+                if (Field<object?>(child, left) is { } before)
+                    index = WalkRedBlackValue(before, in offsets, ref destination, length, index);
+                MemoryMarshal.CreateSpan(ref destination, length)[index++] = Field<T>(child, key);
+                if (Field<object?>(child, right) is { } after)
+                    index = WalkRedBlackValue(after, in offsets, ref destination, length, index);
+            }
             MemoryMarshal.CreateSpan(ref destination, length)[index++] = Field<T>(node, key);
             node = Field<object?>(node, right);
         }
