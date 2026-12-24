@@ -8,6 +8,54 @@ using Xunit;
 /// <summary>Verifies the isolated proposal's scalar destination selection and input boundaries.</summary>
 public sealed class ScalarStorageReuseTest
 {
+    /// <summary>Verifies null ref targets receive a checked fresh list and subsequent reads retain identity.</summary>
+    [Fact]
+    public void FreshListsRequireTheCompletePayload()
+    {
+        foreach (int count in new[] { 0, 1, 8, 17, 257 })
+        {
+            var values = Enumerable.Range(0, count).Select(i => long.MinValue + i).ToList();
+            var bytes = LuminPackSerializer.Serialize(values);
+            List<long>? target = null;
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref target));
+            Assert.Null(target);
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref target));
+            Assert.NotNull(target);
+            Assert.Equal(values, target);
+            var identity = target;
+            target.Add(97);
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref target));
+            Assert.Same(identity, target);
+            Assert.Equal(values, target);
+        }
+    }
+
+    /// <summary>Checks the capacity, initial references and subsequent version transitions of fresh list storage.</summary>
+    [Fact]
+    public void InitialListStorageContainsOnlyDefaultItems()
+    {
+        Span<byte> span = default;
+        var reader = new LuminPack.Core.LuminPackReader(ref span);
+        foreach (int length in new[] { 0, 1, 2, 8, 63, 4097 })
+        {
+            var storage = reader.CreateFreshListArray<string>(length, out var list);
+            Assert.Equal(length, list.Count);
+            Assert.Equal(length, list.Capacity);
+            Assert.Equal(length, storage.Length);
+            Assert.All(storage, item => Assert.Null(item));
+            if (length > 0)
+            {
+                storage[length - 1] = "tail";
+                Assert.Equal("tail", list[length - 1]);
+            }
+            var iterator = list.GetEnumerator();
+            list.Add("new");
+            Assert.Throws<InvalidOperationException>(() => iterator.MoveNext());
+            Assert.Equal("new", list[^1]);
+        }
+        Assert.Equal(0, reader.Position);
+    }
+
     /// <summary>Checks unchanged raw bits across the supported scalar storage widths.</summary>
     [Fact]
     public void FrameworkWidthsKeepTheirCompleteRawPayload()

@@ -290,6 +290,32 @@ public static partial class LuminPackMarshal
     }
 
 #if NET8_0_OR_GREATER
+    /// <summary>Initializes the exact backing array and logical size of a fresh list before returning it.</summary>
+    /// <typeparam name="T">The decoded element type.</typeparam>
+    /// <param name="count">The positive element count.</param>
+    /// <param name="list">The fresh list, assigned only when its layout is available.</param>
+    /// <param name="items">The zeroed storage to be filled by the reader.</param>
+    /// <returns>Whether the framework field offsets are verified.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool TryCreateFreshList<T>(int count, out List<T> list, out T[] items)
+    {
+        if ((LuminCollectionLayouts.ListLayout.Items | LuminCollectionLayouts.ListLayout.Size |
+            LuminCollectionLayouts.ListLayout.Version) < 0)
+        {
+            list = null!;
+            items = null!;
+            return false;
+        }
+
+        items = new T[count];
+        var fresh = new List<T>();
+        LuminFieldLayout.Field<T[]>(fresh, LuminCollectionLayouts.ListLayout.Items) = items;
+        LuminFieldLayout.Field<int>(fresh, LuminCollectionLayouts.ListLayout.Size) = count;
+        LuminFieldLayout.Field<int>(fresh, LuminCollectionLayouts.ListLayout.Version)++;
+        list = fresh;
+        return true;
+    }
+
     /// <summary>Fills a large first backing array privately before publishing it to an empty list.</summary>
     /// <typeparam name="T">The callback-free native element type.</typeparam>
     /// <param name="reader">The input at the start of the element block.</param>

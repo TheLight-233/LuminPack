@@ -171,6 +171,28 @@ internal static class ListScalarOwnerFile
             }
         }
 
+        void FreshPayload(CodeWriter w)
+        {
+            w.Line("var items = reader.CreateFreshListArray<" + scalar + ">(length, out value);");
+            if (!nullable && scalar != "bool" && set.Options is { Net8: true, PointerCursor: false, SpanCursor: false })
+            {
+                w.Line("if (length != 0)");
+                w.Open();
+                w.Line("int bytes = unchecked(length * " + memory + ".SizeOf<" + scalar + ">());");
+                w.Line("ref byte first = ref " + memory + ".As<" + scalar + ", byte>(ref " + formatter + ".GetNotNullArrayReference(items));");
+                w.Line(formatter + ".CopyBlockUnaligned(ref first, ref reader.Cursor, (uint)bytes);");
+                w.Line("reader.Cursor = ref " + memory + ".Add(ref reader.Cursor, (nint)(uint)bytes);");
+                w.Close();
+            }
+            else
+            {
+                w.Line("if (length != 0)");
+                w.Line("    reader.Read(");
+                w.Line("        ref " + memory + ".As<" + scalar + ", byte>(ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(items)),");
+                w.Line("        unchecked(length * " + memory + ".SizeOf<" + scalar + ">()));");
+            }
+        }
+
         void EmitBinaryRead(FormatterSection section)
         {
             switch (section)
@@ -230,7 +252,16 @@ internal static class ListScalarOwnerFile
                     w.Line("return;");
                     w.Close();
                     w.Blank();
-                    w.Line("value ??= new " + collection + "(length);");
+                    if (!nullable && scalar != "bool" && set.Options is { Net8: true, PointerCursor: false, SpanCursor: false })
+                    {
+                        w.Line("if (value is null)");
+                        w.Open();
+                        FreshPayload(w);
+                        w.Line("return;");
+                        w.Close();
+                    }
+                    else
+                        w.Line("value ??= new " + collection + "(length);");
                     // ReadLength proved the complete byte width; changing list size does not change reader state.
                     w.Line("var payload = " + formatter + ".GetListSpan(value, length);");
                     w.Line("if (length != 0)");
@@ -304,11 +335,7 @@ internal static class ListScalarOwnerFile
                     w.Line("return;");
                     w.Close();
                     w.Blank();
-                    w.Line("var items = reader.CreateFreshListArray<" + scalar + ">(length, out value);");
-                    w.Line("if (length != 0)");
-                    w.Line("    reader.Read(");
-                    w.Line("        ref " + memory + ".As<" + scalar + ", byte>(ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(items)),");
-                    w.Line("        unchecked(length * " + memory + ".SizeOf<" + scalar + ">()));");
+                    FreshPayload(w);
                     w.Close();
                     w.Blank();
                     break;

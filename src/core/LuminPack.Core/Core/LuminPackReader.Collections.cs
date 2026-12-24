@@ -66,6 +66,10 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public T? [] CreateFreshListArray<T>(int count, out List<T?> value)
         {
+#if NET8_0_OR_GREATER
+            if (count > 0 && LuminPackMarshal.TryCreateFreshList(count, out value, out var items))
+                return items;
+#endif
             value = new List<T?>(count);
             return LuminPackMarshal.DangerousGetFreshListArray(value, count);
         }
