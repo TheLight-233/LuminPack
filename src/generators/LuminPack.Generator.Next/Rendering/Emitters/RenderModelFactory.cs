@@ -226,10 +226,19 @@ internal static class RenderModelFactory
             rendered.VersionDenseDictionary = true;
         if (options.Net8 && !member.Compressed && !member.Policy.Declared && rendered is { Property: false, Volatile: false })
         {
-            rendered.VersionTextContainer =
-                rendered is { Kind: RenderMemberKind.List or RenderMemberKind.Array, Nested: null, Scalar: "string" } ||
-                member is SpecialMember { Formatter: { Definition: "System.Collections.Generic.List" or FormatterDefinitions.Array,
-                    Arguments.Length: 1 } strings } && strings.Arguments[0].Type == "string" ||
+            RenderMemberKind? sequence = null;
+            if (rendered is { Kind: RenderMemberKind.List or RenderMemberKind.Array, Nested: null, Scalar: "string" })
+                sequence = rendered.Kind;
+            else if (member is SpecialMember { Formatter: { Arguments.Length: 1 } strings } && strings.Arguments[0].Type == "string")
+                sequence = strings.Definition switch
+                {
+                    "System.Collections.Generic.List" => RenderMemberKind.List,
+                    FormatterDefinitions.Array => RenderMemberKind.Array,
+                    _ => null,
+                };
+            if (!options.PointerCursor && !options.SpanCursor)
+                rendered.VersionTextSequence = sequence;
+            rendered.VersionTextContainer = sequence != null ||
                 rendered is { Kind: RenderMemberKind.Dictionary, Dictionary: { KeyText: true, ValueText: true } } ||
                 member is SpecialMember { Formatter: { Definition: "System.Collections.Generic.Dictionary", Arguments.Length: 2 } pairs } &&
                 pairs.Arguments.All(entry => entry.Type == "string");

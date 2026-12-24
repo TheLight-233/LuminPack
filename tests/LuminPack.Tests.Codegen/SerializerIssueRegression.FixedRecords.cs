@@ -56,6 +56,12 @@ internal static partial class SerializerIssueRegression
                 [LuminPackOrder(0)] public List<string> Names;
                 [LuminPackOrder(1)] public string[] Notes;
                 [LuminPackOrder(2)] public List<int> Codes;
+                [LuminPackOrder(3)] public string Title;
+                [LuminPackOrder(4)] public string Summary;
+                [LuminPackOrder(5)] public string Label;
+                [LuminPackOrder(6)] public string Source;
+                [LuminPackOrder(7)] public string Group;
+                [LuminPackOrder(8)] public string Footer;
             }
 
             public readonly struct ObservingProfile : ILuminPackOptions
@@ -319,6 +325,34 @@ internal static partial class SerializerIssueRegression
                     if (vectorCopy.Names.Count != 3 || vectorCopy.Names[2] != null || !vectorCopy.Notes.AsSpan().SequenceEqual(vectors.Notes) ||
                         vectorCopy.Codes.Count != 2 || vectorCopy.Codes[1] != -17)
                         throw new Exception("A versioned vector lost its individual length or changed its payload.");
+                    CheckVersionTextSequences();
+                }
+
+                private static void CheckVersionTextSequences()
+                {
+                    using var output = new LuminBufferWriter(true);
+                    int initial = output.TotalLength;
+                    var value = new VersionVectors
+                    {
+                        Names = [null, "", "first", new string('\u03bb', initial + 33), "tail"],
+                        Notes = ["next", new string('x', 2 * initial + 127), null, "\u4e16\u754c"],
+                        Codes = [17, -11],
+                        Title = "name", Summary = "", Label = null, Source = "\u4e2d\u6587", Group = "group", Footer = new string('z', 65)
+                    };
+                    byte[] expected = LuminPackSerializer.Serialize<VersionVectors, ObservingProfile>(value);
+                    LuminPackSerializer.Serialize(in value, output);
+                    if (output.TotalLength <= initial || !output.GetSpan().SequenceEqual(expected))
+                        throw new Exception("A growing versioned text sequence lost its completed prefix or its length.");
+                    output.Reset();
+                    _ = ((IBufferWriter<byte>)output).GetSpan(2 * expected.Length);
+                    LuminPackSerializer.Serialize(in value, output);
+                    if (!output.GetSpan().SequenceEqual(expected))
+                        throw new Exception("A retained text window changed a versioned list or array record.");
+                    value.Names = [];
+                    value.Notes = null;
+                    expected = LuminPackSerializer.Serialize<VersionVectors, ObservingProfile>(value);
+                    if (!LuminPackSerializer.Serialize(value).AsSpan().SequenceEqual(expected))
+                        throw new Exception("A versioned text sequence changed a null or empty header.");
                 }
             }
             """;
@@ -355,6 +389,7 @@ internal static partial class SerializerIssueRegression
                 text.Contains("WriteVersionRecord", StringComparison.Ordinal));
             if (!vectors.Contains("WriteScopedField0(ref writer, value.Names)", StringComparison.Ordinal) ||
                 !vectors.Contains("WriteScopedField1(ref writer, value.Notes)", StringComparison.Ordinal) ||
+                vectors.Split("WriteTextSequence(ref writer,", StringSplitOptions.None).Length != 3 ||
                 vectors.Split("scope = writer.EnterVersionScope();", StringSplitOptions.None).Length != 3)
                 throw new InvalidOperationException("Only the two custom text vector paths should open a writer schema scope.");
         });

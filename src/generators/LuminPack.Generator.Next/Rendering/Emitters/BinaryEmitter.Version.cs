@@ -60,6 +60,7 @@ internal static partial class BinaryEmitter
             !member.VersionTextContainer && NeedsVersionWriteScope(member)).ToArray();
         if (schema.Descriptors.Any(word => word >> 56 == 255))
             body.Add("int length;");
+        bool emitTextSequence = false;
         bool hasScope = scoped.Any(needsScope => needsScope);
         if (hasScope)
         {
@@ -82,6 +83,7 @@ internal static partial class BinaryEmitter
             }
             string field = "value." + member.Name;
             bool tryDenseDictionary = member.VersionDenseDictionary && !scoped[index] && !model.HasCallbacks;
+            bool textSequence = member.VersionTextSequence.HasValue && !model.HasCallbacks && model.Mirror == null && model.Bounded == null;
             if (tryDenseDictionary)
             {
                 string captured = "versionDictionary" + VersionNumber(index);
@@ -89,6 +91,22 @@ internal static partial class BinaryEmitter
                 body.Add("if (!global::LuminPack.Code.LuminPackMarshal.TryWriteVersionDenseRawDictionary(ref writer, " + captured + "))");
                 body.Add("{");
                 field = captured;
+            }
+            else if (textSequence)
+            {
+                emitTextSequence = true;
+                string items = "items" + VersionNumber(index);
+                string span = member.VersionTextSequence == RenderMemberKind.List
+                    ? w.A("LuminPackMarshal") + ".GetListSpan(" + items + ")" : items;
+                // A short header window must still reserve the length before invoking the original collection writer.
+                body.Add("if (" + Utf16RecordProfiles(w, profile) + " && global::System.IntPtr.Size == 8 && " +
+                    field + " is { } " + items + " && writer.RecordRoom() >= 8 && unchecked((nuint)" + w.A("Unsafe") +
+                    ".ByteOffset(ref " + w.A("MemoryMarshal") + ".GetReference(writer.Buffer), ref writer.Cursor)) <= (uint)writer.Buffer.Length)");
+                body.Add("{");
+                body.Add("WriteTextSequence(ref writer, " + span + ");");
+                body.Add("}");
+                body.Add("else");
+                body.Add("{");
             }
             body.Add("length = writer.ReserveVersionLength();");
             if (scoped[index])
@@ -110,7 +128,7 @@ internal static partial class BinaryEmitter
                 body.Add("scope = -1;");
             }
             body.Add("writer.CompleteVersionLength(length);");
-            if (tryDenseDictionary)
+            if (tryDenseDictionary || textSequence)
                 body.Add("}");
         }
         if (hasScope)
@@ -127,6 +145,8 @@ internal static partial class BinaryEmitter
 
         body.Add("");
         string writerType = w.A("LuminPackWriter");
+        if (emitTextSequence)
+            AddVersionTextSequence(w, body, profile);
         bool outlineStrings = OutlineVersionStrings(model);
         if (outlineStrings)
         {
@@ -254,6 +274,25 @@ internal static partial class BinaryEmitter
         }
     }
 
+    /// <summary>Writes a framed text sequence after proving room for its length and count.</summary>
+    /// <param name="w">The writer that resolves runtime aliases.</param>
+    /// <param name="body">The generated versioned write body.</param>
+    /// <param name="profile">The selected built-in UTF-16 length profile.</param>
+    private static void AddVersionTextSequence(CodeWriter w, List<string> body, string profile)
+    {
+        body.Add(w.MethodImpl("AggressiveInlining"));
+        body.Add("static void WriteTextSequence(scoped ref " + w.A("LuminPackWriter") + " state, scoped global::System.ReadOnlySpan<string?> slots)");
+        body.Add("{");
+        body.Add("int position = state.Position;");
+        body.Add("state.Advance(4);");
+        body.Add("state.Write(slots.Length);");
+        body.Add("state.WriteStrings<" + profile + ">(slots);");
+        body.Add("state.CheckBuffer();");
+        body.Add("state.CompleteVersionLength(position);");
+        body.Add("}");
+        body.Add("");
+    }
+
     /// <summary>Captures the text snapshots, proves the complete run and emits its reserved stores.</summary>
     /// <param name="model">The versioned payload.</param>
     /// <param name="w">The source writer.</param>
@@ -268,7 +307,7 @@ internal static partial class BinaryEmitter
         var members = model.Members;
         string profile = VersionProfile(model, w);
         string writer = w.A("LuminPackWriter");
-        bool shareText = textCount >= VersionStringOutlineThreshold;
+        bool shareText = textCount > VersionWindowInlineLimit;
         if (shareText)
         {
             body.Add(w.MethodImpl("NoInlining"));
@@ -337,6 +376,8 @@ internal static partial class BinaryEmitter
     }
 
     private const int VersionStringOutlineThreshold = 5;
+    // A proven window expands just the reserved codec, without the growth paths of individual version fields.
+    private const int VersionWindowInlineLimit = 8;
 
     /// <summary>Keeps repeated string codec expansion inside one closed method for larger records.</summary>
     /// <param name="model">The version-tolerant payload.</param>
