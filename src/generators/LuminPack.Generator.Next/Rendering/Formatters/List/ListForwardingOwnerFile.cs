@@ -60,7 +60,8 @@ internal static class ListForwardingOwnerFile
             switch (section)
             {
                 case FormatterSection.Roots:
-                    WriteBinary(w, collection, writer, options, marshal, element, "RootWrite", compressed: false, stringElements: stringElement);
+                    WriteBinary(w, collection, writer, options, marshal, element, "RootWrite", compressed: false, stringElements: stringElement,
+                        unityStrings: stringElement && set.Options is { Unity: true, Net8: false });
                     WriteBinary(w, collection, writer, options, marshal, compressElements ? serializer : element,
                         "RootWriteCompressed", compressElements);
                     break;
@@ -226,10 +227,21 @@ internal static class ListForwardingOwnerFile
     /// <param name="method">The generated method name.</param>
     /// <param name="compressed">Whether the element uses its compressed operation.</param>
     /// <param name="stringElements">Whether to transfer the normal string payload as a span.</param>
+    /// <param name="unityStrings">Whether to write short UTF-16 lists directly on Unity.</param>
     private static void WriteBinary(CodeWriter w, string collection, string writer, string options,
-        string marshal, string element, string method, bool compressed, bool stringElements = false)
+        string marshal, string element, string method, bool compressed, bool stringElements = false, bool unityStrings = false)
     {
         string operation = compressed ? "SerializeWithCompress" : "Write";
+        if (unityStrings)
+        {
+            // IL2CPP otherwise resolves both the array element type and the codec framing on every list.
+            w.Line("private static class StringListProfile<TOptions>");
+            w.Open();
+            w.Line("internal static readonly bool Utf16Length = typeof(TOptions) == typeof(" + w.A("LuminPackUtf16LengthOptions") + ") ||");
+            w.Line("    typeof(TOptions) == typeof(" + w.A("LuminPackDefaultOptions") + ") || typeof(TOptions) == typeof(" + w.A("LuminPackDeclaredOptions") + ");");
+            w.Close();
+            w.Blank();
+        }
         w.Line(w.Preserve);
         if (stringElements)
             w.Line(w.MethodImpl("NoInlining"));
@@ -242,6 +254,31 @@ internal static class ListForwardingOwnerFile
         w.Line("writer.WriteNullCollectionHeader();");
         w.Line("return;");
         w.Close();
+        if (unityStrings)
+        {
+            // Keep the span and paired Burst run for longer lists. Before growth, hand the entire remaining
+            // segment to the ordinary codec so it captures the original storage across buffer callbacks.
+            w.Line("int count = value.Count;");
+            w.Line("if (count <= 8 && StringListProfile<TOptions>.Utf16Length)");
+            w.Open();
+            w.Line("writer.Write(count);");
+            w.Line("int room = writer.RecordRoom();");
+            w.Line("for (int i = 0; i < count; i++)");
+            w.Open();
+            w.Line("var item = value[i];");
+            w.Line("int bound = " + writer + ".Utf16RecordBound(item);");
+            w.Line("if (bound < 0 || bound > room)");
+            w.Open();
+            w.Line("writer.WriteStrings<TOptions>(" + marshal + ".GetListSpan(value).Slice(i));");
+            w.Line("break;");
+            w.Close();
+            w.Line("writer.Write<TOptions>(item, capacityReserved: true);");
+            w.Line("room -= bound;");
+            w.Close();
+            w.Line("writer.CheckBuffer();");
+            w.Line("return;");
+            w.Close();
+        }
         w.Line("var span = " + marshal + ".GetListSpan(value);");
         w.Line("writer.Write(span.Length);");
         if (stringElements)

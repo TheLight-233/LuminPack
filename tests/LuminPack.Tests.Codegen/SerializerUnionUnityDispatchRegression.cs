@@ -4,13 +4,15 @@ using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
-/// <summary>Checks Unity Union dispatch and the binary framing of concrete objects and Union payloads.</summary>
+/// <summary>Checks Unity Union dispatch, record framing and string list writes against non-Unity targets.</summary>
 internal static class SerializerUnionUnityDispatchRegression
 {
     private const string Source = """
         using System;
+        using System.Collections.Generic;
         using LuminPack;
         using LuminPack.Attribute;
+        using LuminPack.Option;
 
         [LuminPackable]
         [LuminPackUnion(1, typeof(SealedCase))]
@@ -34,8 +36,31 @@ internal static class SerializerUnionUnityDispatchRegression
 
         public static class Entry
         {
+            private static void CheckLists<TOptions>() where TOptions : struct, ILuminPackOptions
+            {
+                string[] values = { null!, "", "a", "é", "漢字", "abcdefgh", "12345678", "last", "extra" };
+                foreach (int count in new[] { 0, 1, 7, 8, 9 })
+                    Check(values[..count]);
+                Check(new[] { "before", new string('界', 131072), "after" });
+
+                static void Check(string[] items)
+                {
+                    var expected = LuminPackSerializer.Serialize<string[], TOptions>(items);
+                    var list = LuminPackSerializer.Serialize<List<string>, TOptions>(new List<string>(items));
+                    if (!expected.AsSpan().SequenceEqual(list))
+                        throw new Exception("List and array string framing differ for " + typeof(TOptions));
+                }
+            }
+
             public static void Check()
             {
+                CheckLists<LuminPackDefaultOptions>();
+                CheckLists<LuminPackUtf16LengthOptions>();
+                CheckLists<LuminPackUtf8LengthOptions>();
+                CheckLists<LuminPackUtf16VarIntOptions>();
+                CheckLists<LuminPackUtf8VarIntOptions>();
+                CheckLists<LuminPackUtf16TokenOptions>();
+                CheckLists<LuminPackUtf8TokenOptions>();
                 var text = new TextCase { Id = 42, Text = "text" };
                 var ordinary = LuminPackSerializer.Serialize(text);
                 var tagged = LuminPackSerializer.Serialize<Root>(text);
@@ -93,20 +118,22 @@ internal static class SerializerUnionUnityDispatchRegression
     /// <param name="references">Platform and runtime references.</param>
     internal static void Run(MetadataReference[] references)
     {
-        Verify(references, unity: true, "UnionUnityDispatch");
-        Verify(references, unity: false, "UnionDefaultDispatch");
-        Console.WriteLine("Passed Unity and non-Unity dispatch, object and payload framing, root reuse and binary/JSON round trips.");
+        Verify(references, "UnionUnityDispatch", unity: true, modern: false);
+        Verify(references, "UnionStandardDispatch", unity: false, modern: false);
+        Verify(references, "UnionDefaultDispatch", unity: false, modern: true);
+        Console.WriteLine("Passed Unity and non-Unity dispatch, object and payload framing, root reuse, string lists and binary/JSON round trips.");
     }
 
     /// <summary>Verifies one generated fixture and its emitted runtime behavior.</summary>
     /// <param name="references">Platform and runtime references.</param>
-    /// <param name="unity">Whether the consuming project defines Unity symbols.</param>
     /// <param name="name">The unique compilation name.</param>
-    private static void Verify(MetadataReference[] references, bool unity, string name)
+    /// <param name="unity">Whether the consuming project defines Unity symbols.</param>
+    /// <param name="modern">Whether the consumer targets .NET 8 or newer.</param>
+    private static void Verify(MetadataReference[] references, string name, bool unity, bool modern)
     {
         string[] symbols = unity
-            ? ["NET5_0_OR_GREATER", "UNITY_2022_3_OR_NEWER"]
-            : ["NET5_0_OR_GREATER", "NET8_0_OR_GREATER", "NET9_0_OR_GREATER"];
+            ? ["NETSTANDARD2_1", "UNITY_2022_3_OR_NEWER"]
+            : modern ? ["NET5_0_OR_GREATER", "NET8_0_OR_GREATER", "NET9_0_OR_GREATER"] : ["NETSTANDARD2_1"];
         var parse = new CSharpParseOptions(LanguageVersion.Preview, DocumentationMode.Parse, preprocessorSymbols: symbols);
         const string unityUnknown = """
                 Root unknown = new UnknownOpen { Value = 15 };
@@ -133,6 +160,8 @@ internal static class SerializerUnionUnityDispatchRegression
         var errors = diagnostics.Concat(output.GetDiagnostics()).Where(item => item.Severity == DiagnosticSeverity.Error).ToArray();
         Require(errors.Length == 0, string.Join(Environment.NewLine, errors));
         string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees);
+        Require(generated.Contains("StringListProfile<TOptions>.Utf16Length", StringComparison.Ordinal) == unity,
+            "The direct short string list writer must be confined to Unity.");
         if (unity)
         {
             Require(!generated.Contains("typeof(TLuminFraming)", StringComparison.Ordinal),

@@ -38,6 +38,8 @@ A source generic method whose serializer call uses an open payload type runs its
 
 Next normally shares the binary code for ordinary records and Union payloads through Core's stateless `LuminPackObjectFraming` and `LuminPackPayloadFraming` type arguments. For Unity targets without .NET 8 support, Next emits separate methods from the same field operations because IL2CPP can leave the framing type comparisons in the object loop. Both forms preserve the respective null markers, headers, reservations, checked reads and publication boundaries. Wrappers that copy reader or writer state remain separate where failures must preserve the caller's cursor.
 
+On the same Unity targets, the binary `List<string>` writer checks the compiled profile once per closed type. For a short list with a built-in UTF-16 length profile, it checks each string’s raw size against the remaining space before writing the record. When a record might require growth, the span writer takes over from that element. Larger lists and other profiles use the span writer for the entire list.
+
 Next writes up to 32 Union cases through an exact type comparison chain to concrete payload writers, including generic cases. In Unity projects, every case uses an `is Case` type pattern instead of `GetType() == typeof(Case)`, with derived cases ordered before their bases (so non-sealed cases also match derived subtypes), avoiding IL2CPP's non-inlined type lookups. Larger Unions pass the compiled options through virtual slots and retain the generic case cache. Binary readers use a checked four-byte type-name hash and a case switch.
 
 ## Owner structs and shared generic formatters

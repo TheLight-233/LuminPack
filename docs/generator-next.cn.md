@@ -34,6 +34,8 @@ Roslyn 3.8 每次编译运行一次 `ISourceGenerator`。Next 先把固定入口
 
 Next 通常通过 Core 的无状态类型参数 `LuminPackObjectFraming` 和 `LuminPackPayloadFraming` 共享普通对象与 Union 载荷的二进制读写代码。对于不支持 .NET 8 的 Unity 目标，IL2CPP 可能在逐个处理对象时仍执行类型比较，因此 Next 从同一套字段操作生成独立的读写方法。两种生成方式都保留各自的空值标记、对象头、容量预留、读取检查和发布边界。异常时必须保留调用方游标的路径仍使用独立的 Reader／Writer 状态复制包装。
 
+在这些 Unity 目标上，`List<string>` 二进制写入器对每个封闭的配置类型只判断一次。对于采用内置 UTF-16 定长头的短列表，写入器先逐项检查剩余空间能否容纳未压缩的字符串记录，再直接写入。遇到可能需要扩容的元素时，从该元素起交给原有的 Span 写入器处理。较长列表和其他配置仍由 Span 写入器处理整个列表。
+
 Next 对不超过 32 个 case 的 Union 使用精确类型比较链，直接调用具体负载 writer，涵盖泛型 case。在 Unity 工程中，所有 case 都使用 `is Case` 类型模式替代 `GetType() == typeof(Case)`，派生 case 排在基类之前（因此未 sealed 的 case 也会匹配派生类型），避免 IL2CPP 未内联的类型查找调用。更大的 Union 使用虚槽传递编译期配置，并保留泛型 case 缓存。二进制读取对四字节类型名哈希进行边界检查后再通过 switch 分派。
 
 ## Owner 结构体与共享泛型 Formatter
