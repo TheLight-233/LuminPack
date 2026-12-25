@@ -285,7 +285,7 @@ internal sealed class PayloadBinding : IEquatable<PayloadBinding>
     internal readonly Diagnostics.DiagnosticInfo[] Diagnostics;
 
     /// <summary>The framework slice whose binary root writes a contiguous count-prefixed payload.</summary>
-    internal FormatterModel? RawSlice => Shape.Kind == EntryKind.DirectRecord &&
+    internal FormatterModel? RawSlice => Shape.Kind is EntryKind.DirectRecord or EntryKind.RawMemory or EntryKind.RawSegment &&
         Root is SpecialMember { Formatter: { Arguments.Length: 1 } formatter } &&
         formatter.Definition is Rendering.Formatters.GenericIdentity.Memory or Rendering.Formatters.GenericIdentity.ReadOnlyMemory or
             Rendering.Formatters.GenericIdentity.ArraySegment &&
