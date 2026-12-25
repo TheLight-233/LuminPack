@@ -104,10 +104,10 @@ internal static class ObservableCollectionOwnerFile
         w.Close();
         w.Line("while (++filled < length);");
         w.Close();
-        w.Line("catch");
+        w.Line("catch (global::System.Exception error)");
         w.Open();
         w.Line("span.Slice(filled).Clear();");
-        w.Line("throw;");
+        w.Line("global::LuminPack.Code.LuminPackExceptionHelper.Rethrow(error);");
         w.Close();
     }
 
