@@ -37,11 +37,12 @@ internal static class SerializerBclTextRegression
                     throw new InvalidOperationException(string.Join("\n", emit.Diagnostics.Concat(diagnostics)
                         .Where(item => item.Severity == DiagnosticSeverity.Error)));
                 string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()));
+                bool reservedWrite = generated.Contains(".WriteReservedUtf16Record(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref start,", StringComparison.Ordinal) ||
+                    generated.Contains(".WriteReservedUtf16Record(ref Unsafe.Add(ref start,", StringComparison.Ordinal);
                 if (generated.Contains("." + helper + "(", StringComparison.Ordinal) != present ||
                     generated.Contains(".AllocateUtf16Field(", StringComparison.Ordinal) != present ||
                     generated.Contains(".AllocateCompound_", StringComparison.Ordinal) != present ||
-                    generated.Contains(".WriteReservedUtf16Record(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref start,", StringComparison.Ordinal)
-                        != (runtime == original))
+                    reservedWrite != (runtime == original))
                     throw new InvalidOperationException("Incorrect text allocation capability in " + mode);
                 Assembly.Load(image.ToArray()).GetType("TextCases")!.GetMethod("Check")!.Invoke(null, null);
             }

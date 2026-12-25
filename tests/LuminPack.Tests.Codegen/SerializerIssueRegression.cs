@@ -158,8 +158,10 @@ internal static partial class SerializerIssueRegression
         var listWrite = Operation("ListOfProbeRouteBaseFormatter", "Write");
         var listRead = Operation("ListOfProbeRouteBaseFormatter", "Read");
         string writeOptions = listWrite.AttributeLists.ToString();
-        if (!writeOptions.Contains("NoInlining", StringComparison.Ordinal) || !writeOptions.Contains("AggressiveOptimization", StringComparison.Ordinal))
-            throw new InvalidOperationException("The Union list writer did not retain its optimized loop boundary.");
+        if (!writeOptions.Contains("AggressiveInlining", StringComparison.Ordinal) ||
+            writeOptions.Contains("NoInlining", StringComparison.Ordinal) ||
+            writeOptions.Contains("AggressiveOptimization", StringComparison.Ordinal))
+            throw new InvalidOperationException("The local Union list writer did not inline its traversal.");
         if (listWrite.DescendantTokens().Any(token => token.ValueText == "loopWriter") ||
             listRead.DescendantTokens().Any(token => token.ValueText == "loopReader"))
             throw new InvalidOperationException("The Union list copied its operation state around case dispatch.");
