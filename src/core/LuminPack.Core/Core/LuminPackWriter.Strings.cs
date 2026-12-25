@@ -15,6 +15,7 @@ using static LuminPack.Code.LuminPackMarshal;
 
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Numerics;
 using System.Text.Unicode;
 
@@ -1158,7 +1159,7 @@ namespace LuminPack.Core
         private static int WriteSmallUtf16Record(ref byte record, string value, int length)
         {
             // Four compact characters and their header occupy one little-endian word.
-            if (length == 4 && System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+            if (length == 4 && AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
             {
                 ulong words = LuminPackReader.Read<ulong>(ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(value.AsSpan())));
                 if ((words & 0xFF00FF00FF00FF00UL) == 0)
@@ -1740,7 +1741,7 @@ namespace LuminPack.Core
                     if (i + 1 < count && Unsafe.Add(ref first, (nint)(uint)(i + 1)) is { Length: >= 8 and <= 16 } next &&
                         remaining >= bound + sizeof(int) + (uint)next.Length * sizeof(char))
                     {
-                        if (System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported && length == next.Length)
+                        if (AdvSimd.Arm64.IsSupported && length == next.Length)
                         {
                             // Recheck both lengths before every pair. A wide pair writes nothing and resumes at its first slot.
                             int stride = 2 * (sizeof(int) + length);
@@ -1865,7 +1866,7 @@ namespace LuminPack.Core
             ref ushort secondChars = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in second.GetPinnableReference()));
             var a = Vector128.LoadUnsafe(ref firstChars);
             var c = Vector128.LoadUnsafe(ref secondChars);
-            if (System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported && (firstTail | secondTail) == 0)
+            if (AdvSimd.Arm64.IsSupported && (firstTail | secondTail) == 0)
             {
                 if (((a | c) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
                     return 0;

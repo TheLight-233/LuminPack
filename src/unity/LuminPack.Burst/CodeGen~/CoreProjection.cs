@@ -156,7 +156,7 @@ internal static class CoreProjection
             or "WriteSmallUtf16Payload" or "WriteUtf16RecordPayloadSlow" or "WriteLongUtf16RecordPayload"
             or "WriteLongUtf16Blocks" or "WriteRawUtf16RecordPayload" or "WriteMediumUtf16RecordPayload128"
             or "WriteMediumUtf16RecordPayload256" or "CopyMediumUtf16PayloadOutlined" or "CopyMediumUtf16Payload"
-            or "Latin1Medium"))
+            or "WidenEightLatin1" or "MatchesShortLatin1" or "Latin1Medium"))
         {
             // Mapping the string forwarder to a span would duplicate the canonical span overload.
             if (hasSpanClassifier && method.Identifier.ValueText == "IsLatin1" &&
@@ -168,7 +168,7 @@ internal static class CoreProjection
         const string writer = "Core/LuminPackWriter.Strings.cs";
         AppendOrigin(output, root, writer);
         foreach (var method in Read(root, writer, Modern).DescendantNodes().OfType<MethodDeclarationSyntax>()
-            .Where(m => m.Identifier.ValueText is "WriteShortUtf16Record" or "WriteMediumUtf16Record" or "TryWriteShortLatin1Pair"))
+            .Where(m => m.Identifier.ValueText is "WriteShortUtf16Record" or "WriteMediumUtf16Record" or "TryWriteShortLatin1Pair" or "TryWriteLatin1Pair"))
         {
             string code = Rewrite(method).Replace("private static ", "internal static ")
                 .Replace("Write(ref ", "KernelMemory.WriteUnaligned(ref ")

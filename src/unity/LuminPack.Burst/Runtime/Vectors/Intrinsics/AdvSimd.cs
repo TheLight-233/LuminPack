@@ -23,6 +23,13 @@ namespace LuminPack.Burst
 
         internal static bool IsSupported => Arm.Neon.IsNeonSupported;
 
+        /// <summary>Zero-extends the low eight bytes to eight unsigned words.</summary>
+        /// <param name="value">Eight bytes.</param>
+        /// <returns>Eight widened words.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static Vector128<ushort> ZeroExtendWideningLower(Vector64<byte> value) =>
+            Vector128.WidenLower(Vector128.Create(value, default));
+
         /// <summary>Narrows unsigned code units to bytes, saturating values above 255.</summary>
         /// <param name="value">Eight unsigned UTF-16 units.</param>
         /// <returns>Eight saturated bytes.</returns>

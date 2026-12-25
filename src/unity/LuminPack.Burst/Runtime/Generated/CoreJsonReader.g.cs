@@ -1122,7 +1122,7 @@ namespace LuminPack.Burst
         private const int DenseLiteralProbe = 16;
         // After the scanner consumes \u, wait past all four hex digits before searching again.
         private const int EarlyLiteralProbe = 5;
-        // Core source SHA256: Core/Json/LuminPackJsonReader.Strings.cs 95046EFE7EAAE9A2F758386D72461A218474854188CCE2CE99E93B3DD047D375
+        // Core source SHA256: Core/Json/LuminPackJsonReader.Strings.cs 1EDC274515AB725F7EB1E0846312E75CCC91FAC7AA72DFFD3D8BA8FA8AD56EE1
         /// <summary>Writes utf8 scalar to the current output.</summary>
         /// <param name="destination">The destination receiving the result.</param>
         /// <param name="index">The position at which the operation starts.</param>

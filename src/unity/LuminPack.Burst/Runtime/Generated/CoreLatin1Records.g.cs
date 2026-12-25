@@ -10,7 +10,7 @@ namespace LuminPack.Burst
 {
     using LuminPackMarshal = global::LuminPack.Burst.KernelMemory;
 
-    // Core source SHA256: Utility/Text/StringSerializer.Latin1Record.cs 90A32F259D87EB60E47AF17C44FEFB41DEC44AFD3186B52BD4E91F9A26CE30D7
+    // Core source SHA256: Utility/Text/StringSerializer.Latin1Record.cs 1E37B8BC0A5934340A5371B39E6C9A8FE5AD051CEE894F4B642FDB82A4E7DD37
     internal static unsafe class CoreLatin1Records
     {
         /// <summary>Encodes the compact record header of a Latin-1 payload.</summary>
@@ -548,6 +548,35 @@ namespace LuminPack.Burst
             }
         }
 
+        /// <summary>Widens a complete eight-byte input directly from the low SIMD lane on ARM64.</summary>
+        /// <param name="source">The first of eight checked bytes.</param>
+        /// <returns>Eight zero-extended UTF-16 characters.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe Vector128<ushort> WidenEightLatin1(ref byte source) => AdvSimd.Arm64.IsSupported ? AdvSimd.ZeroExtendWideningLower(Vector64.LoadUnsafe(ref source)) : Vector128.WidenLower(Vector128.CreateScalarUnsafe(KernelMemory.ReadUnaligned<ulong>(ref source)).AsByte());
+        /// <summary>Checks both ends of an equal-length short Latin-1 record with one reduction.</summary>
+        /// <param name="source">The first byte in the complete checked payload.</param>
+        /// <param name="text">The equal-length candidate string.</param>
+        /// <param name="length">The checked length, from four through sixteen.</param>
+        /// <returns>Whether every widened byte equals its corresponding code unit.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe bool MatchesShortLatin1(ref byte source, ReadOnlySpan<char> text, int length)
+        {
+            int back = length - (length >= 8 ? 8 : 4);
+            ref ushort chars = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(text));
+            // Even when the windows overlap, both loads end within the validated payload.
+            if (length >= 8)
+            {
+                var first = WidenEightLatin1(ref source);
+                var last = WidenEightLatin1(ref Unsafe.Add(ref source, (nint)(uint)back));
+                var difference = (last ^ Vector128.LoadUnsafe(ref chars, (nuint)(uint)back)) | (first ^ Vector128.LoadUnsafe(ref chars));
+                return Vector128.EqualsAll(difference, Vector128<ushort>.Zero);
+            }
+
+            ulong head = WidenFourLatin1(KernelMemory.ReadUnaligned<uint>(ref source)).AsUInt64().ToScalar();
+            ulong tail = WidenFourLatin1(KernelMemory.ReadUnaligned<uint>(ref Unsafe.Add(ref source, (nint)(uint)back))).AsUInt64().ToScalar();
+            return ((tail ^ KernelMemory.ReadUnaligned<ulong>(ref Unsafe.As<ushort, byte>(ref Unsafe.Add(ref chars, (nint)(uint)back)))) | (head ^ KernelMemory.ReadUnaligned<ulong>(ref Unsafe.As<ushort, byte>(ref chars)))) == 0;
+        }
+
         /// <summary>Widens four bounded bytes without consuming more of the payload.</summary>
         /// <param name="bytes">The four input bytes.</param>
         /// <returns>The widened characters in the low half; the upper half is unspecified.</returns>
@@ -580,6 +609,18 @@ namespace LuminPack.Burst
                 }
 
                 var(a, b) = Vector128.Widen(Vector128.LoadUnsafe(ref source));
+                if (AdvSimd.Arm64.IsSupported && length <= 24)
+                {
+                    nuint end = (uint)(length - 8);
+                    var last = WidenEightLatin1(ref Unsafe.Add(ref source, end));
+                    if (compare)
+                        return ((a ^ Vector128.LoadUnsafe(ref chars)) | (b ^ Vector128.LoadUnsafe(ref chars, 8)) | (last ^ Vector128.LoadUnsafe(ref chars, end))) == Vector128<ushort>.Zero;
+                    a.StoreUnsafe(ref chars);
+                    b.StoreUnsafe(ref chars, 8);
+                    last.StoreUnsafe(ref chars, end);
+                    return true;
+                }
+
                 var(c, d) = Vector128.Widen(Vector128.LoadUnsafe(ref source, back));
                 if (compare)
                     return ((a ^ Vector128.LoadUnsafe(ref chars)) | (b ^ Vector128.LoadUnsafe(ref chars, 8)) | (c ^ Vector128.LoadUnsafe(ref chars, back)) | (d ^ Vector128.LoadUnsafe(ref chars, back + 8))) == Vector128<ushort>.Zero;
@@ -662,10 +703,8 @@ namespace LuminPack.Burst
             if (length >= 8)
             {
                 // 8 to 16 bytes: the first eight and the last eight.
-                var first = Vector128.CreateScalarUnsafe(KernelMemory.ReadUnaligned<ulong>(ref source)).AsByte();
-                var last = Vector128.CreateScalarUnsafe(KernelMemory.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, (nint)(uint)(length - 8)))).AsByte();
-                Vector128.WidenLower(first).StoreUnsafe(ref destination);
-                Vector128.WidenLower(last).StoreUnsafe(ref destination, (nuint)(uint)(length - 8));
+                WidenEightLatin1(ref source).StoreUnsafe(ref destination);
+                WidenEightLatin1(ref Unsafe.Add(ref source, (nint)(uint)(length - 8))).StoreUnsafe(ref destination, (nuint)(uint)(length - 8));
             }
             else
             {
@@ -741,9 +780,7 @@ namespace LuminPack.Burst
             {
                 if (length > 16)
                     return MatchesLatin1Long(ref source, ref chars, (nuint)(uint)length);
-                var first = Vector128.WidenLower(Vector128.CreateScalarUnsafe(KernelMemory.ReadUnaligned<ulong>(ref source)).AsByte());
-                var last = Vector128.WidenLower(Vector128.CreateScalarUnsafe(KernelMemory.ReadUnaligned<ulong>(ref Unsafe.Add(ref source, (nint)(uint)(length - 8)))).AsByte());
-                return Vector128.EqualsAll(first, Vector128.LoadUnsafe(ref chars)) && Vector128.EqualsAll(last, Vector128.LoadUnsafe(ref chars, (nuint)(uint)(length - 8)));
+                return MatchesShortLatin1(ref source, text, length);
             }
 
             if (Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 4) < 4)
@@ -810,7 +847,7 @@ namespace LuminPack.Burst
             return ((tailLower ^ Vector128.LoadUnsafe(ref chars, last128)) | (tailUpper ^ Vector128.LoadUnsafe(ref chars, last128 + 8))) == Vector128<ushort>.Zero;
         }
 
-        // Core source SHA256: Core/LuminPackWriter.Strings.cs 19AA8F8D0F5E507EB132BF20110E176451CE9818FC6FB7894C743FF349D2C7CF
+        // Core source SHA256: Core/LuminPackWriter.Strings.cs 0B77BD0E9C63787815CDBCF34AB679BAB12B9D1A57472FD43432F6C8F2F2968E
         /// <summary>Writes a compact or raw short record from the same two bounded input loads.</summary>
         /// <param name="record">The first record byte, followed by room for the raw form.</param>
         /// <param name="value">The captured string, on 64-bit targets with accelerated 128-bit vectors.</param>
@@ -843,32 +880,56 @@ namespace LuminPack.Burst
         /// <param name="current">The start of a window proved large enough for both raw records.</param>
         /// <param name="first">The first string, eight to sixteen characters long.</param>
         /// <param name="second">The next string, eight to sixteen characters long.</param>
+        /// <param name="gap">The reserved bytes after the first string, excluded from the returned width.</param>
         /// <returns>The combined byte count, or zero with the window untouched if either string needs UTF-16.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int TryWriteShortLatin1Pair(ref byte current, ReadOnlySpan<char> first, ReadOnlySpan<char> second)
+        internal static int TryWriteShortLatin1Pair(ref byte current, ReadOnlySpan<char> first, ReadOnlySpan<char> second, int gap = 0) => TryWriteLatin1Pair(ref current, first, second, first.Length, second.Length, gap);
+        /// <summary>Stores a validated-width compact pair, leaving any gap untouched.</summary>
+        /// <param name="current">Room for both headers, the two compact payloads and the gap.</param>
+        /// <param name="first">The first immutable string.</param>
+        /// <param name="second">The second immutable string.</param>
+        /// <param name="firstLength">The verified length of the first string, from eight through sixteen.</param>
+        /// <param name="secondLength">The verified length of the second string, from eight through sixteen.</param>
+        /// <param name="gap">The reserved bytes between the records.</param>
+        /// <returns>The combined width excluding the gap, or zero without stores for a wide character.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int TryWriteLatin1Pair(ref byte current, ReadOnlySpan<char> first, ReadOnlySpan<char> second, int firstLength, int secondLength, int gap)
         {
-            nuint firstTail = (uint)(first.Length - 8);
-            nuint secondTail = (uint)(second.Length - 8);
+            nuint firstTail = (uint)(firstLength - 8);
+            nuint secondTail = (uint)(secondLength - 8);
             ref ushort firstChars = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(first));
             ref ushort secondChars = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(second));
             var a = Vector128.LoadUnsafe(ref firstChars);
-            var b = Vector128.LoadUnsafe(ref firstChars, firstTail);
             var c = Vector128.LoadUnsafe(ref secondChars);
+            if (AdvSimd.Arm64.IsSupported && (firstTail | secondTail) == 0)
+            {
+                if (((a | c) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
+                    return 0;
+                const int record = sizeof(int) + 8;
+                var both = CoreStringSerializer.NarrowValidatedLatin1(a, c).AsUInt64();
+                KernelMemory.WriteUnaligned(ref current, Latin1Header(8));
+                KernelMemory.WriteUnaligned(ref Unsafe.Add(ref current, sizeof(int)), both.ToScalar());
+                KernelMemory.WriteUnaligned(ref Unsafe.Add(ref current, record + gap), Latin1Header(8));
+                KernelMemory.WriteUnaligned(ref Unsafe.Add(ref current, record + sizeof(int) + gap), both.GetElement(1));
+                return 2 * record;
+            }
+
+            var b = Vector128.LoadUnsafe(ref firstChars, firstTail);
             var d = Vector128.LoadUnsafe(ref secondChars, secondTail);
             if (((a | b | c | d) & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
                 return 0;
             var left = CoreStringSerializer.NarrowValidatedLatin1(a, b).AsUInt64();
             var right = CoreStringSerializer.NarrowValidatedLatin1(c, d).AsUInt64();
-            KernelMemory.WriteUnaligned(ref current, Latin1Header(first.Length));
+            KernelMemory.WriteUnaligned(ref current, Latin1Header(firstLength));
             ref byte leftBytes = ref Unsafe.Add(ref current, sizeof(int));
             KernelMemory.WriteUnaligned(ref leftBytes, left.ToScalar());
             KernelMemory.WriteUnaligned(ref Unsafe.Add(ref leftBytes, firstTail), left.GetElement(1));
-            ref byte next = ref Unsafe.Add(ref leftBytes, (nuint)(uint)first.Length);
-            KernelMemory.WriteUnaligned(ref next, Latin1Header(second.Length));
+            ref byte next = ref Unsafe.Add(ref leftBytes, (nuint)(uint)(firstLength + gap));
+            KernelMemory.WriteUnaligned(ref next, Latin1Header(secondLength));
             ref byte rightBytes = ref Unsafe.Add(ref next, sizeof(int));
             KernelMemory.WriteUnaligned(ref rightBytes, right.ToScalar());
             KernelMemory.WriteUnaligned(ref Unsafe.Add(ref rightBytes, secondTail), right.GetElement(1));
-            return 2 * sizeof(int) + first.Length + second.Length;
+            return 2 * sizeof(int) + firstLength + secondLength;
         }
 
         /// <summary>Writes one reserved 17-to-32-character record.</summary>
@@ -908,7 +969,7 @@ namespace LuminPack.Burst
             return sizeof(int) + bytes;
         }
 
-        // Core source SHA256: Core/LuminPackReader.Strings.cs BE69B788F4F1AFFFDC3DA9F01D4B7A02A4E219BCCACE39D07CF8DD109F568EAE
+        // Core source SHA256: Core/LuminPackReader.Strings.cs 208DDF58F7C8A68D3BF93E4397E87BFDC72A6AB2408A522A9A92D8CD6709B59D
         internal static bool ValidateTokenSurrogatesAvx2(ReadOnlySpan<char> suffix)
         {
             var mask = Vector256.Create((ushort)0xfc00);

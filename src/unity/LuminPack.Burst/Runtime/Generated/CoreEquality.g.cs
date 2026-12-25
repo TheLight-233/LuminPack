@@ -10,7 +10,7 @@ namespace LuminPack.Burst
 {
     internal static unsafe class CoreEquality
     {
-        // Core source SHA256: Utility/Memory/LuminPackMarshal.cs FB6F36E69E7D76CA4BF6040101084CA029B2BEF141C9F83BEDFF41DE6874D662
+        // Core source SHA256: Utility/Memory/LuminPackMarshal.cs B7B3DFAC45F6FCF1CE43EC04FADB8C69B843BC77571B018AE311891D52E03F5E
         /// <summary>Compares equal-length ranges using bounded vector groups or native words.</summary>
         /// <param name="a">First input.</param>
         /// <param name="b">Second input of the same size.</param>

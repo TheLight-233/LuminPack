@@ -16,7 +16,7 @@ namespace LuminPack.Burst
 
     internal static unsafe class CoreStringSerializer
     {
-        // Core source SHA256: Utility/Text/StringSerializer.cs 2AA092D3A54A1E33A8D6BF99065429F7559127BB329DAE87DB7B663DB5B3E185
+        // Core source SHA256: Utility/Text/StringSerializer.cs 83932015DAAED2F56A189040A832CD1E6ABAC2B50595F6F0E1419A0EFFC94A41
         /// <summary>Performs the prefer custom simd step for the current operation.</summary>
         /// <param name="source">The input data to process.</param>
         /// <param name="destinationLength">The destination length used by this operation.</param>
@@ -185,6 +185,9 @@ namespace LuminPack.Burst
         {
             if (Sse2.IsSupported)
                 return Sse2.PackUnsignedSaturate(lower.AsInt16(), upper.AsInt16());
+            // The caller has proved that all high bytes are zero, so one unzip selects both low-byte halves.
+            if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+                return AdvSimd.Arm64.UnzipEven(lower.AsByte(), upper.AsByte());
             return Vector128.Narrow(lower, upper);
         }
 

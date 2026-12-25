@@ -12,6 +12,7 @@ using LuminPack.Option;
 
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 
 #endif
@@ -576,7 +577,7 @@ public static partial class StringSerializer
             return result;
         }
         // Three overlapping vectors cover 17 to 24 code units without reading the next record.
-        if (System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(bytes - 34) <= 14)
+        if (AdvSimd.Arm64.IsSupported && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(bytes - 34) <= 14)
         {
             int length = bytes >> 1;
             nuint tail = (uint)(bytes - 16);
@@ -1046,8 +1047,8 @@ public static partial class StringSerializer
         if (Sse2.IsSupported)
             return Sse2.PackUnsignedSaturate(lower.AsInt16(), upper.AsInt16());
         // The caller has proved that all high bytes are zero, so one unzip selects both low-byte halves.
-        if (System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
-            return System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.UnzipEven(lower.AsByte(), upper.AsByte());
+        if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+            return AdvSimd.Arm64.UnzipEven(lower.AsByte(), upper.AsByte());
         return Vector128.Narrow(lower, upper);
     }
 

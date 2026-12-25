@@ -140,7 +140,7 @@ namespace LuminPack.Burst
             return true;
         }
 
-        // Core source SHA256: Utility/Collections/LuminPackCollectionAccess.PriorityQueue.cs A18EAE4323B99B47627E4AEF5ADF3281355AA218D26C8617D9AF5F913C3E848F
+        // Core source SHA256: Utility/Collections/LuminPackCollectionAccess.PriorityQueue.cs 833A59C7C3869D2BC33E6D2487F66DB159C86007615692DF31E96FEC69E3C91F
         internal static int AcceptPackedInt32Children(ref byte pairs, ref byte nodes, int childCount)
         {
             ref byte children = ref Unsafe.Add(ref pairs, 8);
@@ -344,7 +344,7 @@ namespace LuminPack.Burst
             }
         }
 
-        // Core source SHA256: Utility/Collections/LuminConcurrentBagSnapshot.cs 61E44B8F93CC988FF80836FB94DD6345E8F84B69CCF48DFA21C8EE8A0B2FD6AB
+        // Core source SHA256: Utility/Collections/LuminConcurrentBagSnapshot.cs 191F95001A014EFA502EE0133EE517A16A9E7D8D54533D2D06DD7FD160CA6448
         /// <summary>Checks the storage width and the minimum instruction set for at least one group.</summary>
         /// <param name="width">The element width.</param>
         /// <returns>Whether this target can reverse groups of complete elements.</returns>
@@ -455,7 +455,7 @@ namespace LuminPack.Burst
             }
         }
 
-        // Core source SHA256: Utility/Memory/LuminPackMarshal.HashSet.cs E1EF42A8D73E25EAB1D7533BBABAF6F146EC5D3FB396BFA9C0908C5C7AE4F3EB
+        // Core source SHA256: Utility/Memory/LuminPackMarshal.HashSet.cs 04E3C5156CDF9D20F04A2E16AB77F4DE60CE652F265457C365085A4340E4EF12
         internal static void WriteDenseHashSetInt32(ref byte destination, ref byte source, int count)
         {
             if (Avx512F.IsSupported)
@@ -487,6 +487,26 @@ namespace LuminPack.Burst
                     source = ref Unsafe.Add(ref source, 96);
                     destination = ref Unsafe.Add(ref destination, 8 * sizeof(uint));
                     count -= 8;
+                }
+            }
+
+            if (AdvSimd.Arm64.IsSupported)
+            {
+                // Four independent lookups cover 192 input bytes and let the JIT pair the output stores.
+                while (count >= 16)
+                {
+                    var a = ReadFourDenseHashSetInt32(ref source);
+                    var b = ReadFourDenseHashSetInt32(ref Unsafe.Add(ref source, 48));
+                    var c = ReadFourDenseHashSetInt32(ref Unsafe.Add(ref source, 96));
+                    var d = ReadFourDenseHashSetInt32(ref Unsafe.Add(ref source, 144));
+                    ref uint target = ref Unsafe.As<byte, uint>(ref destination);
+                    a.StoreUnsafe(ref target);
+                    b.StoreUnsafe(ref target, 4);
+                    c.StoreUnsafe(ref target, 8);
+                    d.StoreUnsafe(ref target, 12);
+                    source = ref Unsafe.Add(ref source, 192);
+                    destination = ref Unsafe.Add(ref destination, 16 * sizeof(uint));
+                    count -= 16;
                 }
             }
 
@@ -531,6 +551,13 @@ namespace LuminPack.Burst
             var second = Vector128.LoadUnsafe(ref Unsafe.Add(ref source, 32));
             if (Sse.IsSupported)
                 return Sse.Shuffle(first.AsSingle(), second.AsSingle(), 0xCC).AsUInt32();
+            if (AdvSimd.Arm64.IsSupported)
+            {
+                // Take lanes zero and three from each complete pair of entries.
+                var indices = Vector128.Create((byte)0, 1, 2, 3, 12, 13, 14, 15, 16, 17, 18, 19, 28, 29, 30, 31);
+                return AdvSimd.Arm64.VectorTableLookup((first, second), indices).AsUInt32();
+            }
+
             var mask = Vector128.Create((byte)0, 1, 2, 3, 12, 13, 14, 15, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80);
             return Vector128.Create(Internal.Simd128.Shuffle(first, mask).GetLower(), Internal.Simd128.Shuffle(second, mask).GetLower()).AsUInt32();
         }

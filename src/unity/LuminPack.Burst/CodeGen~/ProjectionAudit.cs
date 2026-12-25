@@ -201,7 +201,7 @@ internal sealed class ProjectionAudit(string root)
             value = value.Replace("Vector <", "Vector128 <").Replace("Vector .", "Vector128 .");
         if (name == "HashInternalLoop")
             value = value.Replace("Debug . Assert ( length > 240 ) ; ", "");
-        if (name is "WriteShortUtf16Record" or "WriteMediumUtf16Record" or "TryWriteShortLatin1Pair")
+        if (name is "WriteShortUtf16Record" or "WriteMediumUtf16Record" or "TryWriteShortLatin1Pair" or "TryWriteLatin1Pair")
         {
             value = value.Replace("Write ( ref ", "KernelMemory . WriteUnaligned ( ref ")
                 .Replace("StringSerializer . Latin1Header (", "Latin1Header (")
