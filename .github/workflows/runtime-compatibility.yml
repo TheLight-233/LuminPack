@@ -150,7 +150,8 @@ jobs:
           cache: false
       - uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          # OpenJDK 21 from the Microsoft build; independent of the Adoptium API used by temurin.
+          distribution: microsoft
           java-version: '21'
       - uses: actions/setup-node@v4
         with:
