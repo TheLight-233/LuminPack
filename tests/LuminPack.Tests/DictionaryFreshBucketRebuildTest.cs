@@ -47,7 +47,16 @@ public class DictionaryFreshBucketRebuildTest
         Assert.Throws<ArgumentException>(() => LuminPackSerializer.Deserialize(bytes, ref target));
         Assert.Null(target);
         var truncated = Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref target));
-        Assert.IsNotType<ArgumentException>(truncated);
+        // The 64-bit entry view reads every record before rebuilding buckets, so the missing byte wins.
+        // The 32-bit fallback adds each record as it is read and reports the duplicate key first.
+        if (global::LuminPack.Code.LuminPackMarshal.CanPopulateDictionaryEntries<int, string>())
+            Assert.IsNotType<ArgumentException>(truncated);
+        else
+            Assert.IsType<ArgumentException>(truncated);
+        Assert.Null(target);
+        var complete = LuminPackSerializer.Serialize(source);
+        var missing = Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(complete.AsSpan(0, complete.Length - 1), ref target));
+        Assert.IsNotType<ArgumentException>(missing);
         Assert.Null(target);
     }
 
