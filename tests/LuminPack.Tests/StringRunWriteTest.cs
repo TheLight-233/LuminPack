@@ -111,7 +111,7 @@ public sealed class StringRunWriteTest
                 if (left == right && left >= 8)
                 {
                     Check([a, b, a, b, a, b, a, b, a, b, a, null, "end"]);
-                    Check([a, b, a, b, a, b, a, b[..^1] + '界', "change", a, b, a, b]);
+                    Check([a, b, a, b, a, b, a, b[..^1] + '\u754c', "change", a, b, a, b]);
                 }
                 Check([a, b, a, b[..^1] + '\u0100', null, "", "tail"]);
                 Check([a, b, '\u0100' + a[1..], b, new string('x', 17)]);
@@ -195,16 +195,16 @@ public sealed class StringRunWriteTest
         string?[] values = ["four", "se\u00ffven!", "12345678", "123456789", new string('\u00e9', 16), "keep",
             "replace", new string('x', 17), "abc", "\u4e2d\u6587", null, "", "z"];
         if (medium)
-            values = [new string('x', 17), new string('界', 17), new string('á', 24), new string('字', 24),
-                new string('ÿ', 20), new string('語', 22), new string('a', 18), new string('x', 25), null, "", "end"];
+            values = [new string('x', 17), new string('\u754c', 17), new string('á', 24), new string('\u5b57', 24),
+                new string('ÿ', 20), new string('\u8a9e', 22), new string('a', 18), new string('x', 25), null, "", "end"];
         byte[] records = Records(values).ToArray();
         var initial = new string?[values.Length];
         if (medium)
         {
             initial[0] = new string('x', 17);
-            initial[1] = new string('界', 16) + "x";
+            initial[1] = new string('\u754c', 16) + "x";
             initial[2] = new string('á', 23) + "y";
-            initial[3] = new string('字', 24);
+            initial[3] = new string('\u5b57', 24);
         }
         initial[5] = new string(values[5]!.ToCharArray());
         initial[6] = "previous";

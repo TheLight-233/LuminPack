@@ -101,7 +101,7 @@ public sealed class QueueRefillReuseTest
     [Fact]
     public void MixedStringSlotsPublishOnlyCompleteQueues()
     {
-        string[] values = [new string('a', 17), new string('界', 24), new string('é', 23), new string('y', 25)];
+        string[] values = [new string('a', 17), new string('\u754c', 24), new string('é', 23), new string('y', 25)];
         byte[] wire = LuminPackSerializer.Serialize(new Queue<string>(values));
         var target = new Queue<string>(values.Select(value => new string(value.ToCharArray())));
         string[] previous = target.ToArray();

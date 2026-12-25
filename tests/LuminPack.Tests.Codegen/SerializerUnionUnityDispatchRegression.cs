@@ -38,10 +38,10 @@ internal static class SerializerUnionUnityDispatchRegression
         {
             private static void CheckLists<TOptions>() where TOptions : struct, ILuminPackOptions
             {
-                string[] values = { null!, "", "a", "é", "漢字", "abcdefgh", "12345678", "last", "extra" };
+                string[] values = { null!, "", "a", "é", "\u6f22\u5b57", "abcdefgh", "12345678", "last", "extra" };
                 foreach (int count in new[] { 0, 1, 7, 8, 9 })
                     Check(values[..count]);
-                Check(new[] { "before", new string('界', 131072), "after" });
+                Check(new[] { "before", new string('\u754c', 131072), "after" });
 
                 static void Check(string[] items)
                 {

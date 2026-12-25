@@ -69,7 +69,7 @@ public sealed partial class ImmutableLinearWindowTest
     /// <param name="items">Values in wire order.</param>
     private static void CheckStack<T>(T[] items) where T : unmanaged
     {
-        var stack = ImmutableStack.CreateRange(items.Reverse());
+        var stack = ImmutableStack.CreateRange(Enumerable.Reverse(items));
         var wire = MemoryMarshal.AsBytes(items.AsSpan()).ToArray();
         foreach (bool check in new[] { true, false })
             Verify(wire, (ref LuminPackWriter writer) =>

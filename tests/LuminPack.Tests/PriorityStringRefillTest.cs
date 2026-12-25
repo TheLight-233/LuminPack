@@ -22,7 +22,7 @@ public sealed class PriorityStringRefillTest
             for (int i = 0; i < 35; i++)
             {
                 string value = new string((char)('a' + i % 20), length);
-                if (i == 11) value = value[..^1] + '界';
+                if (i == 11) value = value[..^1] + '\u754c';
                 if (i == 22) value += "!";
                 queue.Enqueue(value, (1L << 47) + 3 * i);
             }
