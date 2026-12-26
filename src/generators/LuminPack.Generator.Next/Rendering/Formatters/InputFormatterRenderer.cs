@@ -14,6 +14,8 @@ internal static class InputFormatterRenderer
     /// <returns>The read-only owner source, or null when this owner uses its published read body.</returns>
     internal static string? Render(SharedFormatterSet set, string target, InputRedirect redirect)
     {
+        if (redirect.Limits.String != int.MaxValue && Matches("System.TimeZoneInfo", target))
+            return TimeZoneInfoOwnerFile.RenderInputRead(set);
         if (set.Options.CheckCultureInfo && Matches(FormatterRegistry.CultureInfo, target))
             return CultureInfoOwnerFile.Render(set, GeneratedOperations.BinaryRead, checkInput: true);
         // General contracts take precedence over family specializations in the original publisher. Preserve that choice.

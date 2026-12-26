@@ -74,7 +74,7 @@ C# `union` declarations use `(byte tag, value)` for indices 0 to 249 and `(250, 
 
 `Nullable<T>` scalars, reference `Tuple`, `Lazy`, `Version`, `Uri`, `CultureInfo`, `TimeZoneInfo` and `Type` write a non-null marker before their payload; `null` is the single byte `255`.
 
-A binary `TimeZoneInfo` record with marker `0` carries the sender’s complete serialized snapshot. Marker `1` carries the system zone identifier as a string in the current profile. The Next writer selects marker `1` for `TimeZoneInfo.Utc` and for values whose exact runtime instance belongs to the system catalog. Custom zones preserve the full snapshot, including custom names and rules for a catalog ID. The receiver resolves a system identifier using its own rules. A missing identifier raises `TimeZoneNotFoundException`. Use a reader with marker `1` support to consume these records. JSON carries the complete snapshot.
+A binary `TimeZoneInfo` record with marker `0` carries the sender’s complete serialized snapshot. Marker `1` carries the system zone identifier as a string in the current profile. The Next writer selects marker `1` for `TimeZoneInfo.Utc` and exact system catalog instances. On .NET 8 and later the current `TimeZoneInfo.Local` instance also qualifies when its identifier, base offset, rules and names match the catalog entry. Custom zones preserve the full snapshot, including custom names and rules for a catalog ID. The receiver resolves a system identifier using its own rules. A missing identifier raises `TimeZoneNotFoundException`. Use a reader with marker `1` support to consume these records. JSON carries the complete snapshot.
 
 ## JSON
 

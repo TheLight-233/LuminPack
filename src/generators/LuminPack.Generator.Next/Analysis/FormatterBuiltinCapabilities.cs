@@ -138,19 +138,23 @@ internal static class FormatterBuiltinCapabilities
                 result.Add("BinaryTimeZoneCatalog");
                 var binary = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader");
                 var cache = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackTimeZoneInfoCache");
-                if (binary is not null && options is not null &&
-                    cache?.GetMembers("GetCatalogIdentifierSeed").OfType<IMethodSymbol>().Any(method =>
+                bool HasReader(string name, SpecialType returnType, RefKind zoneRef) =>
+                    binary is not null && options is not null &&
+                    cache?.GetMembers(name).OfType<IMethodSymbol>().Any(method =>
                         method is { IsStatic: true, Arity: 1, DeclaredAccessibility: Accessibility.Public, ReturnsByRef: false,
-                            ReturnsByRefReadonly: false, ReturnType.SpecialType: SpecialType.System_String } &&
+                            ReturnsByRefReadonly: false } && method.ReturnType.SpecialType == returnType &&
                         method.Parameters.Length == 2 &&
                         method.Parameters[0].RefKind == RefKind.Ref &&
                         SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, binary) &&
-                        method.Parameters[1].RefKind == RefKind.None &&
+                        method.Parameters[1].RefKind == zoneRef &&
                         SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, type) &&
                         method.TypeParameters[0].HasValueTypeConstraint && !method.TypeParameters[0].HasUnmanagedTypeConstraint &&
                         method.TypeParameters[0].ConstraintTypes.Length == 1 &&
-                        SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options)) == true)
+                        SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options)) == true;
+                if (HasReader("GetCatalogIdentifierSeed", SpecialType.System_String, RefKind.None))
                     result.Add("CanSeedBinaryTimeZoneIdentifier");
+                if (HasReader("TryReadShortSystemTimeZone", SpecialType.System_Boolean, RefKind.Out))
+                    result.Add("CanReadShortSystemTimeZone");
             }
             var methods = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader")?.GetMembers("ReadTimeZoneInfo").OfType<IMethodSymbol>().Where(method => !method.IsStatic && method.DeclaredAccessibility == Accessibility.Public && method.Parameters.Length == 0 && !method.ReturnsByRef && !method.ReturnsByRefReadonly && SymbolEqualityComparer.Default.Equals(method.ReturnType, type) && (method.Arity == 0 || method.Arity == 1 && method.TypeParameters[0].HasValueTypeConstraint && !method.TypeParameters[0].HasUnmanagedTypeConstraint && method.TypeParameters[0].ConstraintTypes.Length == 1 && SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options))).ToArray();
             if (methods != null && methods.Any(method => method.Arity == 0) && methods.Any(method => method.Arity == 1))

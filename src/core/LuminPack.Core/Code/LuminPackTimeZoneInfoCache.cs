@@ -16,6 +16,8 @@ public static class LuminPackTimeZoneInfoCache
     /// <summary>The binary marker followed by an operating-system time-zone identifier.</summary>
     public const byte SystemTimeZoneMarker = 1;
 
+    // System marker, compact three-character length and three Latin-1 bytes in wire order.
+    private const ulong UtcRecord = 0x4354550000000701;
     internal const int ShortTextLimit = 256;
     private const int ExtendedTextLimit = 4096;
     private static readonly ConditionalWeakTable<TimeZoneInfo, string> Texts = new();
@@ -25,8 +27,30 @@ public static class LuminPackTimeZoneInfoCache
     private static int _victim;
     private static Entry? _extended;
 #if NET8_0_OR_GREATER
-    // Only a proven snapshot is remembered. Positive catalog entries must be rechecked after ClearCachedData.
+    // ClearCachedData replaces Local along with the system catalog. Only a verified Local pair is retained.
+    private static LocalCatalog? _localCatalog;
     private static readonly WeakReference<TimeZoneInfo> LastSnapshot = new(null!);
+
+    /// <summary>Holds one verified local instance and its system counterpart from the same catalog.</summary>
+    private sealed class LocalCatalog
+    {
+        internal readonly TimeZoneInfo Local;
+        internal readonly TimeZoneInfo SystemZone;
+        internal readonly ulong ShortRecord;
+
+        /// <summary>Precomputes the complete record only for IDs that occupy exactly one word.</summary>
+        /// <param name="local">The current local instance.</param>
+        /// <param name="systemZone">The verified catalog instance.</param>
+        internal LocalCatalog(TimeZoneInfo local, TimeZoneInfo systemZone)
+        {
+            Local = local;
+            SystemZone = systemZone;
+            string id = systemZone.Id;
+            if (id.Length == 3 && (id[0] | id[1] | id[2]) <= byte.MaxValue)
+                ShortRecord = SystemTimeZoneMarker | (ulong)(uint)StringSerializer.Latin1Header(3) << 8 |
+                    (ulong)id[0] << 40 | (ulong)id[1] << 48 | (ulong)id[2] << 56;
+        }
+    }
 #endif
 
     /// <summary>An atomically published complete text and its immutable parsed value.</summary>
@@ -66,7 +90,7 @@ public static class LuminPackTimeZoneInfoCache
             return null;
         if (ReferenceEquals(value, TimeZoneInfo.Utc)
 #if NET8_0_OR_GREATER
-            || IsSystemInstance(value)
+            || IsCurrentLocal(value) || IsSystemInstance(value)
 #endif
            )
         {
@@ -77,6 +101,32 @@ public static class LuminPackTimeZoneInfoCache
     }
 
 #if NET8_0_OR_GREATER
+    /// <summary>Checks a verified local instance against the current catalog generation.</summary>
+    /// <param name="value">The source zone.</param>
+    /// <returns>Whether this instance still represents the verified local zone.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsCurrentLocal(TimeZoneInfo value)
+    {
+        var entry = Volatile.Read(ref _localCatalog);
+        return entry is not null && ReferenceEquals(entry.Local, value) && ReferenceEquals(value, TimeZoneInfo.Local);
+    }
+
+    /// <summary>Pairs only the platform's own local instance with its identical catalog zone.</summary>
+    /// <param name="local">The proposed local instance.</param>
+    /// <param name="system">The catalog lookup result.</param>
+    /// <returns>Whether the pair can share a system record.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool RememberLocal(TimeZoneInfo local, TimeZoneInfo system)
+    {
+        if (!ReferenceEquals(local, TimeZoneInfo.Local) || local.Id != system.Id ||
+            local.BaseUtcOffset != system.BaseUtcOffset || !local.HasSameRules(system) ||
+            local.DisplayName != system.DisplayName || local.StandardName != system.StandardName ||
+            local.DaylightName != system.DaylightName)
+            return false;
+        Volatile.Write(ref _localCatalog, new LocalCatalog(local, system));
+        return true;
+    }
+
     /// <summary>Checks the current platform instance without treating same-name custom zones as system zones.</summary>
     /// <param name="value">The source zone.</param>
     /// <returns>Whether the current catalog resolves this exact immutable instance.</returns>
@@ -87,7 +137,7 @@ public static class LuminPackTimeZoneInfoCache
             return false;
         if (!TimeZoneInfo.TryFindSystemTimeZoneById(value.Id, out var system))
             return false;
-        if (ReferenceEquals(system, value))
+        if (ReferenceEquals(system, value) || RememberLocal(value, system))
             return true;
         // A distinct instance cannot be inserted into the system catalog by its caller. Missing zones
         // and transient lookup failures never populate the hint. The weak reference keeps neither zone alive.
@@ -105,8 +155,32 @@ public static class LuminPackTimeZoneInfoCache
     {
         if (string.IsNullOrEmpty(id))
             LuminPackExceptionHelper.ThrowFormatException("A system time-zone record requires a nonempty identifier.");
-        return string.Equals(id, TimeZoneInfo.Utc.Id, StringComparison.Ordinal) ? TimeZoneInfo.Utc : TimeZoneInfo.FindSystemTimeZoneById(id);
+        if (string.Equals(id, TimeZoneInfo.Utc.Id, StringComparison.Ordinal))
+            return TimeZoneInfo.Utc;
+#if NET8_0_OR_GREATER
+        var entry = Volatile.Read(ref _localCatalog);
+        if (entry is not null && entry.SystemZone.Id == id && ReferenceEquals(entry.Local, TimeZoneInfo.Local))
+            return entry.SystemZone;
+        return Lookup(id);
+#else
+        return TimeZoneInfo.FindSystemTimeZoneById(id);
+#endif
     }
+
+#if NET8_0_OR_GREATER
+    /// <summary>Checks Local before and after the lookup to avoid caching across a catalog reset.</summary>
+    /// <param name="id">The received identifier.</param>
+    /// <returns>The catalog entry for this identifier.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static TimeZoneInfo Lookup(string id)
+    {
+        TimeZoneInfo local = TimeZoneInfo.Local;
+        var system = TimeZoneInfo.FindSystemTimeZoneById(id);
+        if (local.Id == id)
+            RememberLocal(local, system);
+        return system;
+    }
+#endif
 
     /// <summary>Looks up repeated writers while avoiding weak-table registration for one-use instances.</summary>
     /// <param name="value">The immutable source zone.</param>
@@ -176,8 +250,7 @@ public static class LuminPackTimeZoneInfoCache
             ref byte cursor = ref writer.CurrentReference;
             if (writer.RecordRoom(ref cursor) >= sizeof(ulong))
             {
-                // System marker, compact UTF-16 length header (3 << 1 | 1), then the three ASCII bytes of UTC.
-                ulong utcRecord = 0x4354550000000701;
+                ulong utcRecord = UtcRecord;
                 writer.CommitRecords(ref LuminPackWriter.WriteReserved(ref cursor, in utcRecord));
                 return;
             }
@@ -187,7 +260,40 @@ public static class LuminPackTimeZoneInfoCache
         writer.WriteTimeZoneText<TOptions>(text, marker);
     }
 
-    /// <summary>Selects an existing catalog identifier only when it can match the fixed-width prefix.</summary>
+    /// <summary>Checks an entire one-word system record before decoding a string or looking up its zone.</summary>
+    /// <typeparam name="TOptions">The binary profile. Only the built-in UTF-16 length profile uses this path.</typeparam>
+    /// <param name="reader">The input positioned at the object marker.</param>
+    /// <param name="zone">The current catalog entry on a complete match, otherwise null.</param>
+    /// <returns>Whether the complete catalog record was consumed.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool TryReadShortSystemTimeZone<TOptions>(scoped ref LuminPackReader reader, out TimeZoneInfo? zone)
+        where TOptions : struct, ILuminPackOptions
+    {
+        zone = null;
+#if NET8_0_OR_GREATER
+        if (typeof(TOptions) == typeof(LuminPackUtf16LengthOptions) && BitConverter.IsLittleEndian &&
+            reader.CanReadRectangularRecord(sizeof(ulong)))
+        {
+            ulong record = LuminPackReader.Read<ulong>(ref reader.CurrentReference);
+            if (record == UtcRecord)
+                zone = TimeZoneInfo.Utc;
+            else
+            {
+                if ((byte)record != SystemTimeZoneMarker)
+                    return false;
+                var entry = Volatile.Read(ref _localCatalog);
+                if (entry is null || entry.ShortRecord != record || !ReferenceEquals(entry.Local, TimeZoneInfo.Local))
+                    return false;
+                zone = entry.SystemZone;
+            }
+            reader.Advance(sizeof(ulong));
+            return true;
+        }
+#endif
+        return false;
+    }
+
+    /// <summary>Selects an identifier hint for the string codec, which validates the complete text.</summary>
     /// <typeparam name="TOptions">The stateless binary profile.</typeparam>
     /// <param name="reader">The input state positioned at the identifier.</param>
     /// <param name="current">The zone already stored by the caller.</param>
@@ -196,6 +302,12 @@ public static class LuminPackTimeZoneInfoCache
     public static string GetCatalogIdentifierSeed<TOptions>(scoped ref LuminPackReader reader, TimeZoneInfo? current)
         where TOptions : struct, ILuminPackOptions
     {
+#if NET8_0_OR_GREATER
+        var entry = Volatile.Read(ref _localCatalog);
+        if (entry is not null && (typeof(TOptions) == typeof(LuminPackUtf16LengthOptions) ||
+            typeof(TOptions) == typeof(LuminPackDefaultOptions)))
+            return entry.SystemZone.Id;
+#endif
         TimeZoneInfo utc = TimeZoneInfo.Utc;
         if (current is null || ReferenceEquals(utc, current) ||
             (typeof(TOptions) != typeof(LuminPackUtf16LengthOptions) && typeof(TOptions) != typeof(LuminPackDefaultOptions)))

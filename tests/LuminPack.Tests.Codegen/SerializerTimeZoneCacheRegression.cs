@@ -109,7 +109,14 @@ internal static class SerializerTimeZoneCacheRegression
             {
                 public static bool RejectsLongIdentifier()
                 {
-                    byte[] bytes = LuminPackSerializer.Serialize(new ShortIdentifier { Zone = TimeZoneInfo.Utc });
+                    var zone = TimeZoneInfo.CreateCustomTimeZone("Small", TimeSpan.Zero, "Display", "Standard");
+                    _ = LuminPack.Code.LuminPackTimeZoneInfoCache.Parse(zone.ToSerializedString());
+                    return Rejects(TimeZoneInfo.Utc) && Rejects(zone);
+                }
+
+                private static bool Rejects(TimeZoneInfo zone)
+                {
+                    byte[] bytes = LuminPackSerializer.Serialize(new ShortIdentifier { Zone = zone });
                     try { _ = LuminPackSerializer.Deserialize<ShortIdentifier>(bytes.AsSpan()); }
                     catch (Exception) { return true; }
                     return false;
@@ -120,6 +127,8 @@ internal static class SerializerTimeZoneCacheRegression
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
         Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
+        Require(driver.GetRunResult().GeneratedTrees.Any(tree => tree.ToString().Contains("TryReadShortSystemTimeZone<TLuminProfile>", StringComparison.Ordinal)),
+            "The Next binary time-zone reader did not check the complete compact record in " + compilation.AssemblyName);
         Require(driver.GetRunResult().GeneratedTrees.Any(tree => tree.ToString().Contains("ResolveSystemTimeZone", StringComparison.Ordinal)),
             "The Next binary time-zone reader did not select the receiving catalog in " + compilation.AssemblyName);
         using var image = new MemoryStream();
@@ -132,7 +141,7 @@ internal static class SerializerTimeZoneCacheRegression
         Require(bytes.AsSpan().SequenceEqual(new byte[] { 1, 7, 0, 0, 0, (byte)'U', (byte)'T', (byte)'C' }),
             "The Next system time-zone marker or compact identifier changed in " + compilation.AssemblyName);
         Require((bool)assembly.GetType("BoundedCatalog")!.GetMethod("RejectsLongIdentifier")!.Invoke(null, null)!,
-            "The Next system time-zone identifier bypassed its enclosing string length limit in " + compilation.AssemblyName);
+            "A Next time-zone identifier or cached snapshot bypassed its enclosing string length limit in " + compilation.AssemblyName);
     }
 
     /// <summary>Keeps compatibility-runtime pins inside synchronous scopes of newer async consumers.</summary>

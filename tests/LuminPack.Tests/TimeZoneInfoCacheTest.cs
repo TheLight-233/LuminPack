@@ -30,8 +30,13 @@ public class TimeZoneInfoCacheTest
             Assert.Equal(text, fromRaw!.ToSerializedString());
 #if LUMINPACK_NEXT_GENERATOR
             if (ReferenceEquals(zone, TimeZoneInfo.Utc) ||
-                TimeZoneInfo.TryFindSystemTimeZoneById(zone.Id, out var system) && ReferenceEquals(zone, system))
+                TimeZoneInfo.TryFindSystemTimeZoneById(zone.Id, out var system) && (ReferenceEquals(zone, system) ||
+                    ReferenceEquals(zone, TimeZoneInfo.Local) && zone.Id == system.Id && zone.HasSameRules(system) &&
+                    zone.DisplayName == system.DisplayName && zone.StandardName == system.StandardName && zone.DaylightName == system.DaylightName))
+            {
+                Assert.Equal((byte[])[1, ..LuminPackSerializer.Serialize(zone.Id)], LuminPackSerializer.Serialize(zone));
                 continue;
+            }
 #endif
             byte[] expected = raw;
             if (text.All(character => character <= 'ÿ'))
@@ -94,6 +99,63 @@ public class TimeZoneInfoCacheTest
             Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref copy));
             Assert.Same(system, copy);
         }
+    }
+
+    /// <summary>Checks full-record matching, cursor ownership and invalidation of a verified local pair.</summary>
+    [Fact]
+    public void LocalCatalogTracksClearCachedDataAndRejectsCustomInstances()
+    {
+        var local = TimeZoneInfo.Local;
+        var custom = TimeZoneInfo.CreateCustomTimeZone(local.Id, local.BaseUtcOffset, local.DisplayName, local.StandardName);
+        byte[] bytes = LuminPackSerializer.Serialize(local);
+        Assert.Equal((byte)0, LuminPackSerializer.Serialize(custom)[0]);
+        if (bytes[0] != LuminPackTimeZoneInfoCache.SystemTimeZoneMarker)
+            return;
+
+        Assert.Equal((byte[])[1, ..LuminPackSerializer.Serialize(local.Id)], bytes);
+        var system = TimeZoneInfo.FindSystemTimeZoneById(local.Id);
+        TimeZoneInfo? target = custom;
+        byte[] window = [9, ..bytes, 11];
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(window.AsSpan(1), ref target));
+        Assert.Same(system, target);
+        for (int length = 0; length < bytes.Length; ++length)
+        {
+            target = custom;
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(window.AsSpan(1, length), ref target));
+            Assert.Same(custom, target);
+        }
+
+        TimeZoneInfo.ClearCachedData();
+        var current = TimeZoneInfo.FindSystemTimeZoneById(local.Id);
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes.AsSpan(), ref target));
+        Assert.Same(current, target);
+        Assert.Equal((byte)0, LuminPackSerializer.Serialize(custom)[0]);
+        if (!ReferenceEquals(local, TimeZoneInfo.Local) && !ReferenceEquals(local, current) &&
+            !ReferenceEquals(local, TimeZoneInfo.Utc))
+            Assert.Equal((byte)0, LuminPackSerializer.Serialize(local)[0]);
+    }
+
+    /// <summary>Checks every byte of a compact one-word record before committing the input cursor.</summary>
+    [Fact]
+    public void ShortSystemProbeRequiresTheWholeCanonicalRecord()
+    {
+        byte[] bytes = LuminPackSerializer.Serialize(TimeZoneInfo.Utc);
+        for (int index = 0; index < bytes.Length; ++index)
+        {
+            byte[] changed = (byte[])bytes.Clone();
+            changed[index] ^= 0x80;
+            Span<byte> buffer = changed;
+            var reader = new LuminPackReader(ref buffer);
+            Assert.False(LuminPackTimeZoneInfoCache.TryReadShortSystemTimeZone<LuminPackUtf16LengthOptions>(ref reader, out _));
+            Assert.Equal(0, reader.Position);
+        }
+        Span<byte> input = bytes;
+        var other = new LuminPackReader(ref input);
+        Assert.False(LuminPackTimeZoneInfoCache.TryReadShortSystemTimeZone<LuminPackUtf8LengthOptions>(ref other, out _));
+        Assert.Equal(0, other.Position);
+        TimeZoneInfo? otherZone = null;
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes.AsSpan(), ref otherZone));
+        Assert.Same(TimeZoneInfo.Utc, otherZone);
     }
 
     /// <summary>Leaves the caller's zone intact when a catalog reference cannot be resolved.</summary>

@@ -14,7 +14,14 @@ internal static class TimeZoneInfoOwnerFile
     /// <returns>The complete source.</returns>
     internal static string Render(SharedFormatterSet set, GeneratedOperations operations) =>
         SpecialOwnerFile.Render(set, operations, "TimeZoneInfo", "global::System.TimeZoneInfo", true, BinaryWrite,
-            BinaryRead, JsonWrite, JsonRead);
+            static (w, context) => BinaryRead(w, context, checkStrings: false), JsonWrite, JsonRead);
+
+    /// <summary>Routes all identifiers and snapshots through the enclosing input policy before cache reuse.</summary>
+    /// <param name="set">The required owners and the extension container.</param>
+    /// <returns>The binary owner with individually checked string reads.</returns>
+    internal static string RenderInputRead(SharedFormatterSet set) =>
+        SpecialOwnerFile.Render(set, GeneratedOperations.BinaryRead, "TimeZoneInfo", "global::System.TimeZoneInfo", true,
+            BinaryWrite, static (w, context) => BinaryRead(w, context, checkStrings: true), JsonWrite, JsonRead);
 
     /// <summary>Handles binary write for <c>TimeZoneInfoOwnerFile</c>.</summary>
     /// <param name="w">The generated source writer.</param>
@@ -33,9 +40,19 @@ internal static class TimeZoneInfoOwnerFile
     /// <summary>Handles binary read for <c>TimeZoneInfoOwnerFile</c>.</summary>
     /// <param name="w">The generated source writer.</param>
     /// <param name="context">The context in scope for the operation.</param>
-    private static void BinaryRead(CodeWriter w, SpecialOwnerContext context)
+    /// <param name="checkStrings">Whether the enclosing policy must see each string before publication.</param>
+    private static void BinaryRead(CodeWriter w, SpecialOwnerContext context, bool checkStrings)
     {
         bool catalog = context.Supports("BinaryTimeZoneCatalog");
+        if (!checkStrings && context.Supports("CanReadShortSystemTimeZone"))
+        {
+            w.Line("if (" + Cache + ".TryReadShortSystemTimeZone<" + context.Profile + ">(ref reader, out var systemZone))");
+            w.Open();
+            w.Line("value = systemZone;");
+            w.Line("return;");
+            w.Close();
+            w.Blank();
+        }
         w.Line("if (!reader.TryReadObjectHead(" + (catalog ? "out byte marker" : string.Empty) + "))");
         w.Open();
         w.Line("value = null;");
@@ -56,12 +73,15 @@ internal static class TimeZoneInfoOwnerFile
             w.Blank();
         }
         w.Line("var candidate = reader.GetTimeZoneCandidate<" + context.Profile + ">();");
-        w.Line("if (reader.TryReadTimeZoneInfo<" + context.Profile + ">(candidate, out var cached))");
-        w.Open();
-        w.Line("value = cached;");
-        w.Line("return;");
-        w.Close();
-        w.Blank();
+        if (!checkStrings)
+        {
+            w.Line("if (reader.TryReadTimeZoneInfo<" + context.Profile + ">(candidate, out var cached))");
+            w.Open();
+            w.Line("value = cached;");
+            w.Line("return;");
+            w.Close();
+            w.Blank();
+        }
         w.Line("var source = reader.Read<" + context.Profile + ">(candidate?.Text);");
         w.Line("if (string.IsNullOrEmpty(source))");
         w.Open();
