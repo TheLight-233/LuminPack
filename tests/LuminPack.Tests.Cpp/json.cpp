@@ -661,6 +661,32 @@ void checked_numbers()
         malformed([&] { (void)read_json_document<numeric_dictionary, Encoding>(bytes(std::basic_string_view<unit>(input))); },
             "Invalid quoted integer key.");
     }
+
+    using levels = luminpack::json_dictionary_codec<number, number>;
+    const auto pairs = document(R"({"0":0,"9":99,"123":4,"9999":9999,"9":11,"10000":-1,"\u0039":1,"-2":2147483647})");
+    const auto result = read_json_document<levels, Encoding>(bytes(std::basic_string_view<unit>(pairs)));
+    require(result && result->size() == 6 && result->at(0) == 0 && result->at(9) == 1 && result->at(123) == 4 &&
+        result->at(9999) == 9999 && result->at(10000) == -1 && result->at(-2) == 2147483647,
+        "Resume ordinary property parsing after compact integer entries and replace duplicate keys.");
+
+    const auto full = document(R"({"1234":4321})");
+    const auto full_bytes = bytes(std::basic_string_view<unit>(full));
+    require(read_json_document<levels, Encoding>(full_bytes)->at(1234) == 4321, "Read an exact final entry.");
+    for (std::size_t i = 0; i < full_bytes.size(); ++i)
+        malformed([&] { (void)read_json_document<levels, Encoding>(full_bytes.first(i)); }, "Truncated integer entry.");
+    for (auto invalid : {R"({"1":2,"012":1234,"3":4})", R"({"1":2,"4":0123,"3":4})", R"({"1":2,"3":4,})",
+        R"({"1":2,"4":1234.0,"3":4})", R"({"0":0,"1":2147483648})", R"({"0":0,"2147483648":1})"})
+    {
+        const auto input = document(invalid);
+        malformed([&] { (void)read_json_document<levels, Encoding>(bytes(std::basic_string_view<unit>(input))); },
+            "Invalid property after compact integer entries.");
+    }
+    using small = json_codec<luminpack::scalar_codec<std::uint8_t>>;
+    malformed([&] {
+        const auto input = document(R"({"1":256,"2":3})");
+        (void)read_json_document<luminpack::json_dictionary_codec<number, small>, Encoding>(
+            bytes(std::basic_string_view<unit>(input)));
+    }, "A narrow integer still checks its own range.");
 }
 
 void validation()

@@ -229,6 +229,36 @@ struct json_dictionary_codec
         return result;
     }
 
+private:
+    // Commit one complete short integer property at a time. After a comma
+    // the ordinary key reader resumes at the first unrecognized property.
+    static bool read_integer_prefix(basic_json_reader<json_encoding::utf8>& input, auto& entries)
+    {
+        // Four key digits, four value digits, two quotes, a colon and one delimiter.
+        while (input.input_.size() - input.position_ >= 12)
+        {
+            const auto* start = reinterpret_cast<const unsigned char*>(input.input_.data() + input.position_);
+            if (*start != '"')
+                break;
+            auto* cursor = start + 1;
+            const auto key = input.short_integer(cursor);
+            if (key >= 10000 || cursor[0] != '"' || cursor[1] != ':')
+                break;
+            cursor += 2;
+            const auto value = input.short_integer(cursor);
+            if (value >= 10000 || (*cursor != ',' && *cursor != '}'))
+                break;
+            const bool complete = *cursor == '}';
+            input.position_ += static_cast<std::size_t>(cursor - start);
+            entries.insert_or_assign(static_cast<key_type>(key), static_cast<typename Value::value_type>(value));
+            ++input.position_;
+            if (complete)
+                return true;
+        }
+        return false;
+    }
+
+public:
     static void read_into(auto& input, value_type& destination)
     {
         if (input.consume_null())
@@ -246,6 +276,14 @@ struct json_dictionary_codec
                 const auto container = input.begin('{');
                 if (input.consume('}'))
                     return;
+                if constexpr (integer_keys && detail::json_integer_key<Value> && sizeof(key_type) >= 2 &&
+                    sizeof(typename Value::value_type) >= 2 && std::same_as<Hash, detail::key_hash<key_type>> &&
+                    std::same_as<Equal, detail::key_equal<key_type>> &&
+                    std::same_as<std::remove_cvref_t<decltype(input)>, basic_json_reader<json_encoding::utf8>>)
+                {
+                    if (read_integer_prefix(input, entries))
+                        return;
+                }
                 do
                 {
                     auto key = [&] {

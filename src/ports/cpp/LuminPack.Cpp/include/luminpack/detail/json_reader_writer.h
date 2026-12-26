@@ -368,6 +368,27 @@ private:
     friend struct json_dictionary_codec;
     friend struct detail::integral_single_record;
 
+    // Caller proves five accessible UTF-8 bytes. Leave the delimiter to
+    // the enclosing field or entry so a longer number retries the full codec.
+    static unsigned short_integer(const unsigned char*& p) noexcept
+    {
+        auto value = *p++ - static_cast<unsigned>('0');
+        if (value > 9)
+            return 10000;
+        if (value != 0)
+        {
+            for (int i = 1; i < 4; ++i)
+            {
+                const auto digit = *p - static_cast<unsigned>('0');
+                if (digit > 9)
+                    break;
+                value = value * 10 + digit;
+                ++p;
+            }
+        }
+        return value;
+    }
+
     static bool number_end(std::uint32_t code) noexcept
     {
         return code == ',' || code == '}' || code == ']' || code == detail::json_end_of_input ||
