@@ -146,6 +146,30 @@ public sealed class ScalarStorageReuseTest
         }
     }
 
+    /// <summary>Publishes a complete, exact-capacity list for fresh scalar list interfaces.</summary>
+    [Fact]
+    public void RawListInterfacesPublishCompleteStorage()
+    {
+        foreach (int count in new[] { 0, 1, 8, 9, 17, 32, 33, 64, 128, 129, 1024 })
+        {
+            int[] source = Enumerable.Range(0, count).Select(i => ~i).ToArray();
+            byte[] data = LuminPackSerializer.Serialize(source);
+            IList<int>? target = null;
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(data.AsSpan(0, data.Length - 1), ref target));
+            Assert.Null(target);
+            Assert.Equal(data.Length, LuminPackSerializer.Deserialize(data, ref target));
+            var list = Assert.IsType<List<int>>(target);
+            Assert.Equal(count, list.Capacity);
+            Assert.Equal(source, list);
+            var enumerator = list.GetEnumerator();
+            Assert.Equal(data.Length, LuminPackSerializer.Deserialize(data, ref target));
+            Assert.Same(list, target);
+            Assert.Throws<InvalidOperationException>(() => enumerator.MoveNext());
+            list.Add(37);
+            Assert.Equal(37, list[^1]);
+        }
+    }
+
     /// <summary>Preserves exact mutable slice offsets and surrounding storage.</summary>
     [Fact]
     public void MutableSlicesKeepOffsetsAndCanaries()

@@ -19,7 +19,7 @@ internal static class QueueOwnerFile
     /// <param name="operations">The operations requested for this owner.</param>
     /// <returns>The complete source.</returns>
     internal static string Render(SharedFormatterSet set, SequenceOwnerFact fact, GeneratedOperations operations) =>
-        EnumerableOwnerTemplate.Render(set, fact, operations, Spec, nonEmptyRawHeaderBytes: 4 * sizeof(int));
+        EnumerableOwnerTemplate.Render(set, fact, operations, Spec, nonEmptyRawHeaderBytes: 4 * sizeof(int), inlineRawRead: true);
 
     /// <summary>Sizes a fresh queue or prepares a reused queue for its streaming element loop.</summary>
     /// <param name="c">The queue owner's JSON read context.</param>
@@ -200,14 +200,12 @@ internal static class QueueOwnerFile
             return;
         }
         w.Line("#if NET8_0_OR_GREATER");
-        w.Line("var span = global::LuminPack.Code.LuminPackMarshal.GetQueueSpan(value, length);");
-        w.Line("int normalizedTail = global::LuminPack.Code.LuminPackMarshal.GetQueueSpan(value).Length == length ? 0 : length;");
-        w.Line("operationState.Read(");
-        w.Indented(() =>
-        {
-            w.Line("ref " + c.Memory + ".As<" + scalar + ", byte>(ref " + c.Marshal + ".GetReference(span)),");
-            w.Line("unchecked(length * " + c.Memory + ".SizeOf<" + scalar + ">()));");
-        });
+        // Construction or EnsureCapacity already reserved the complete range. Keep the capacity
+        // of the same array for the wrap point when publishing the new tail.
+        w.Line("var buffer = global::LuminPack.Code.LuminPackMarshal.GetQueueSpan(value);");
+        w.Line("int normalizedTail = buffer.Length == length ? 0 : length;");
+        w.Line("var span = buffer.Slice(0, length);");
+        c.ReadBlock("span");
         w.Line("global::LuminPack.Code.LuminPackMarshal.SetQueueSize(value, normalizedTail, 0, length);");
         w.Line("#else");
         EnqueueItems();

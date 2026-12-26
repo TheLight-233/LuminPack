@@ -41,7 +41,7 @@ internal static class InterfaceOwnerFile
     /// <param name="operations">The operations requested for this owner.</param>
     /// <returns>The complete source.</returns>
     internal static string RenderEnumerable(SharedFormatterSet set, SequenceOwnerFact fact, GeneratedOperations operations) =>
-        EnumerableOwnerTemplate.Render(set, fact, operations, ArraySpec);
+        EnumerableOwnerTemplate.Render(set, fact, operations, ArraySpec, inlineRawRead: true);
 
     /// <summary>Renders a collection or read-only collection owner, which reads into an array.</summary>
     /// <param name="set">The required owners and the extension container.</param>
@@ -49,7 +49,7 @@ internal static class InterfaceOwnerFile
     /// <param name="operations">The operations requested for this owner.</param>
     /// <returns>The complete source.</returns>
     internal static string RenderCollection(SharedFormatterSet set, SequenceOwnerFact fact, GeneratedOperations operations) =>
-        EnumerableOwnerTemplate.Render(set, fact, operations, CountedArraySpec);
+        EnumerableOwnerTemplate.Render(set, fact, operations, CountedArraySpec, inlineRawRead: true);
 
     /// <summary>Renders a list or read-only list owner, which reads into a list.</summary>
     /// <param name="set">The required owners and the extension container.</param>
@@ -57,7 +57,7 @@ internal static class InterfaceOwnerFile
     /// <param name="operations">The operations requested for this owner.</param>
     /// <returns>The complete source.</returns>
     internal static string RenderList(SharedFormatterSet set, SequenceOwnerFact fact, GeneratedOperations operations) =>
-        EnumerableOwnerTemplate.Render(set, fact, operations, ListSpec);
+        EnumerableOwnerTemplate.Render(set, fact, operations, ListSpec, inlineRawRead: true);
 
     /// <summary>Renders a set or read-only set owner, which reads into a hash set.</summary>
     /// <param name="set">The required owners and the extension container.</param>
@@ -376,10 +376,19 @@ internal static class InterfaceOwnerFile
         if (c.NativeNullableElement)
             c.ValidateNativeNullableElements();
         c.ReadInterfaceTargets(nativeValidated: c.NativeNullableElement);
-        w.Line("var list = new global::System.Collections.Generic.List<" + c.Scalar + ">(length);");
+        // Exact reuse targets have already returned. A fresh scalar list can expose its
+        // zeroed array directly, with the count and version set by the concrete list reader.
+        bool raw = !c.Counted && !c.NativeNullableElement && c.Scalar != "bool" && c.Supports("InterfaceTargetReuse");
+        if (raw)
+            w.Line("var items = operationState.CreateFreshListArray<" + c.Scalar + ">(length, out var list);");
+        else
+            w.Line("var list = new global::System.Collections.Generic.List<" + c.Scalar + ">(length);");
         w.Line("if (length != 0)");
         w.Open();
-        w.Line("global::System.Span<" + c.Scalar + "> span = global::LuminPack.Code.LuminPackMarshal.GetListSpan(list, length);");
+        if (raw)
+            w.Line("var span = global::LuminPack.Code.LuminPackMarshal.CreateSpan(ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(items), length);");
+        else
+            w.Line("global::System.Span<" + c.Scalar + "> span = global::LuminPack.Code.LuminPackMarshal.GetListSpan(list, length);");
         Block(c);
         w.Close();
         w.Line("value = list;");

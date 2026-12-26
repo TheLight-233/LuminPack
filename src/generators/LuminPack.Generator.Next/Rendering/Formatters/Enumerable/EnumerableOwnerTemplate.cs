@@ -353,12 +353,9 @@ internal sealed partial class EnumerableOwnerContext
             W.Close();
             return;
         }
-        W.Line("operationState.Read(");
-        W.Indented(() =>
-        {
-            W.Line("ref " + Memory + ".As<" + Scalar + ", byte>(ref " + Marshal + ".GetReference(" + span + ")),");
-            W.Line("unchecked(length * " + Memory + ".SizeOf<" + Scalar + ">()));");
-        });
+        W.Line("operationState.Read(global::LuminPack.Code.LuminPackMarshal.CreateSpan(ref " + Memory + ".As<" +
+            Scalar + ", byte>(ref " + Marshal + ".GetReference(" + span + ")), unchecked(length * " +
+            Memory + ".SizeOf<" + Scalar + ">())));");
     }
 
     /// <summary>Processes the current formatter contract.</summary>

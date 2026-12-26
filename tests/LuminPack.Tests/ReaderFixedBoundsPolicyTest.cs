@@ -571,6 +571,34 @@ public class ReaderFixedBoundsPolicyTest
         Assert.Null(destination);
     }
 
+    /// <summary>Publishes the next queue insertion slot correctly for full and partially used backing arrays.</summary>
+    [Fact]
+    public void RawQueueRefillsKeepTheNextInsertionSlot()
+    {
+        foreach (int count in new[] { 1, 3, 4, 8, 9, 16, 17, 32, 33, 47, 48, 64, 127, 128, 129, 256 })
+        {
+            var source = new Queue<int>(Enumerable.Range(0, count));
+            for (int i = 0; i < count / 2; i++)
+                source.Enqueue(source.Dequeue());
+            byte[] wire = LuminPackSerializer.Serialize(source);
+            foreach (int capacity in new[] { count, count + 13 })
+            {
+                var original = new Queue<int>(capacity);
+                for (int i = 0; i < capacity; i++)
+                    original.Enqueue(~i);
+                original.Enqueue(original.Dequeue());
+                Queue<int>? target = original;
+                Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref target));
+                Assert.Same(original, target);
+                Assert.Equal(capacity, original.EnsureCapacity(0));
+                Assert.Equal(source.ToArray(), original.ToArray());
+                Assert.Equal(source.Peek(), original.Dequeue());
+                original.Enqueue(-1);
+                Assert.Equal(source.Skip(1).Append(-1), original);
+            }
+        }
+    }
+
     /// <summary>Retains Queue framing and fresh/reused storage across empty, small and larger records.</summary>
     /// <param name="count">The number of values in the complete record.</param>
     [Theory]
