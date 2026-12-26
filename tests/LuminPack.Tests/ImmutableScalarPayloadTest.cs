@@ -400,6 +400,39 @@ public sealed class ImmutableScalarPayloadTest
         Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(buffer.AsSpan(1, record.Length - 1), ref stack));
     }
 
+    /// <summary>Checks tiny alternating hash sets, including duplicate values and a changed middle key.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void TinyHashSetReplacementsKeepDistinctRoots(int length)
+    {
+        int[] a = Enumerable.Range(-length, length).ToArray();
+        int[] b = Enumerable.Range(1, length).ToArray();
+        byte[] left = LuminPackSerializer.Serialize(a);
+        byte[] right = LuminPackSerializer.Serialize(b);
+        var target = ImmutableHashSet<int>.Empty;
+        var saved = new List<ImmutableHashSet<int>>();
+        for (int i = 0; i < 10; i++)
+        {
+            var record = i % 2 == 0 ? left : right;
+            Assert.Equal(record.Length, LuminPackSerializer.Deserialize(record, ref target));
+            if (i >= 2)
+                Assert.NotSame(saved[i - 2], target);
+            Assert.True(target.SetEquals(i % 2 == 0 ? a : b));
+            saved.Add(target);
+        }
+
+        var changed = a.ToArray();
+        changed[length / 2] = b[0];
+        LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(changed), ref target);
+        Assert.True(target.SetEquals(changed));
+        LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(Enumerable.Repeat(9, length).ToArray()), ref target);
+        Assert.Equal(9, Assert.Single(target));
+        for (int i = 0; i < saved.Count; i++)
+            Assert.True(saved[i].SetEquals(i % 2 == 0 ? a : b));
+    }
+
     /// <summary>Switches live destinations without returning a peer root or accepting an incomplete match.</summary>
     [Fact]
     public void ReplacingAnImmutableRootPreservesBothPreviousValues()

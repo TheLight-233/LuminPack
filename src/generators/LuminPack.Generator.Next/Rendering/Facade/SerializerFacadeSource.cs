@@ -429,7 +429,7 @@ namespace LuminPack
             // Every caller proved a nonempty record. Sample the middle as well as the
             // ends to avoid repeatedly copying records that only change in the interior.
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            private static bool AdmitSampledTree(global::System.ReadOnlySpan<byte> payload, int count, bool replacing)
+            private static bool AdmitSampledTree(global::System.ReadOnlySpan<byte> payload, int count, bool both = true)
             {
                 uint bits = payload.Length < 4
                     ? (uint)(payload[0] | payload[payload.Length >> 1] << 8 | payload[payload.Length - 1] << 16)
@@ -437,7 +437,7 @@ namespace LuminPack
                         payload.Slice((payload.Length - 4) >> 1));
                 long sample = ((long)count << 32) | bits;
                 var prior = s_last ??= new LuminImmutablePayload();
-                bool repeat = prior._sequenceProbe == sample || ((!replacing || count >= 4) && prior._secondProbe == sample);
+                bool repeat = prior._sequenceProbe == sample || (both && prior._secondProbe == sample);
                 prior._secondProbe = prior._sequenceProbe;
                 prior._sequenceProbe = sample;
                 return repeat;
@@ -450,7 +450,7 @@ namespace LuminPack
             private static bool AdmitTree(global::System.ReadOnlySpan<byte> payload, int count, bool replacing)
             {
                 if (count < MinimumTreeCount || (!replacing && count < MinimumSequenceCount))
-                    return AdmitSampledTree(payload, count, replacing);
+                    return AdmitSampledTree(payload, count, both: !replacing || count >= 4);
                 return AdmitSequence(Sample(payload), count, replacing ? int.MaxValue : MinimumSequenceCount);
             }
 
@@ -510,8 +510,9 @@ namespace LuminPack
                     return true;
                 var source = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(items.AsSpan(0, count));
                 bool cold = hashed && (s_last is null || s_last._secondProbe >> 32 != count);
+                // Even a singleton hash set needs a bucket. Both samples can qualify a replacement.
                 bool admit = hashed
-                    ? AdmitSampledTree(source, count, replacing) || (cold && !replacing && count >= MinimumSequenceCount)
+                    ? AdmitSampledTree(source, count) || (cold && !replacing && count >= MinimumSequenceCount)
                     : AdmitTree(source, count, replacing);
                 if (admit)
                     Store(value, source);
@@ -529,7 +530,7 @@ namespace LuminPack
                     count > Limit / global::System.Runtime.CompilerServices.Unsafe.SizeOf<T>())
                     return;
                 var source = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(items.AsSpan(0, count));
-                if (confirmed || count >= MinimumSequenceCount || AdmitSampledTree(source, count, replacing: false))
+                if (confirmed || count >= MinimumSequenceCount || AdmitSampledTree(source, count))
                     Store(value, source);
             }
 
