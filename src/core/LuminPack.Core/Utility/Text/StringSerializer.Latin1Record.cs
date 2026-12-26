@@ -1103,6 +1103,88 @@ public static partial class StringSerializer
     }
 
 #if NET8_0_OR_GREATER
+    /// <summary>Compares a checked payload in 32-character blocks with an overlapping final block.</summary>
+    /// <param name="source">The validated compact or raw bytes on little-endian ARM64.</param>
+    /// <param name="value">An equal-length candidate longer than 32 characters.</param>
+    /// <param name="compact">Whether each input character occupies one byte.</param>
+    /// <returns>Whether all UTF-16 code units match.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool MatchesLongRunPayload(ref byte source, string value, bool compact)
+    {
+        ref ushort chars = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(value.AsSpan()));
+        nuint tail = (uint)value.Length - 32;
+        nuint at = 0;
+        for (; at < tail; at += 32)
+        {
+            var diff = RunBlockDifference(ref source, ref chars, at, compact) |
+                RunBlockDifference(ref source, ref chars, at + 16, compact);
+            if (diff != Vector128<byte>.Zero)
+                return false;
+        }
+        return (RunBlockDifference(ref source, ref chars, tail, compact) |
+                RunBlockDifference(ref source, ref chars, tail + 16, compact)) == Vector128<byte>.Zero;
+    }
+
+    /// <summary>Combines all differences in sixteen consecutive characters.</summary>
+    /// <param name="source">The first byte of the checked text.</param>
+    /// <param name="chars">The candidate characters.</param>
+    /// <param name="at">The start of a complete block in both ranges, in characters.</param>
+    /// <param name="compact">Whether the input is Latin-1.</param>
+    /// <returns>Zero in all lanes for an exact match.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<byte> RunBlockDifference(ref byte source, ref ushort chars, nuint at, bool compact)
+    {
+        if (compact)
+            return Latin1Difference(ref source, ref chars, at);
+        ref byte old = ref Unsafe.As<ushort, byte>(ref chars);
+        nuint offset = at * 2;
+        return (Vector128.LoadUnsafe(ref old, offset) ^ Vector128.LoadUnsafe(ref source, offset)) |
+            (Vector128.LoadUnsafe(ref old, offset + 16) ^ Vector128.LoadUnsafe(ref source, offset + 16));
+    }
+
+    /// <summary>Decodes a checked payload in 32-character blocks with an overlapping final block.</summary>
+    /// <param name="source">The validated compact or raw bytes on little-endian ARM64.</param>
+    /// <param name="length">The number of characters, greater than 32.</param>
+    /// <param name="compact">Whether each input character occupies one byte.</param>
+    /// <returns>The complete, newly allocated string.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static string CreateLongRunString(ref byte source, int length, bool compact)
+    {
+        string value = FastString.Allocate(length);
+        ref ushort dest = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in value.GetPinnableReference()));
+        nuint at = 0;
+        nuint tail = (uint)length - 32;
+        do
+        {
+            StoreRunBlock(ref source, ref dest, at, compact);
+            StoreRunBlock(ref source, ref dest, at + 16, compact);
+            at += 32;
+        }
+        while (at < tail);
+        StoreRunBlock(ref source, ref dest, tail, compact);
+        StoreRunBlock(ref source, ref dest, tail + 16, compact);
+        return value;
+    }
+
+    /// <summary>Writes sixteen consecutive characters without crossing the checked ranges.</summary>
+    /// <param name="source">The first byte of the payload.</param>
+    /// <param name="dest">The first character in the new string.</param>
+    /// <param name="at">The start of a complete block, in characters.</param>
+    /// <param name="compact">Whether the input is Latin-1.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void StoreRunBlock(ref byte source, ref ushort dest, nuint at, bool compact)
+    {
+        if (compact)
+        {
+            WidenLatin1Block128(ref source, ref dest, at);
+            return;
+        }
+        ref byte output = ref Unsafe.As<ushort, byte>(ref dest);
+        nuint offset = at * 2;
+        Vector128.LoadUnsafe(ref source, offset).StoreUnsafe(ref output, offset);
+        Vector128.LoadUnsafe(ref source, offset + 16).StoreUnsafe(ref output, offset + 16);
+    }
+
     /// <summary>Compares sixteen low bytes while rejecting every nonzero high byte on little-endian ARM64.</summary>
     /// <param name="source">The first payload byte.</param>
     /// <param name="chars">The first candidate character.</param>

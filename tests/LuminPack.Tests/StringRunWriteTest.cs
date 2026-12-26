@@ -258,7 +258,6 @@ public sealed class StringRunWriteTest
         if (medium)
             values = [new string('x', 17), new string('\u754c', 17), new string('á', 24), new string('\u5b57', 24),
                 new string('ÿ', 20), new string('\u8a9e', 22), new string('a', 18), new string('x', 25), null, "", "end"];
-        byte[] records = Records(values).ToArray();
         var initial = new string?[values.Length];
         if (medium)
         {
@@ -269,6 +268,89 @@ public sealed class StringRunWriteTest
         }
         initial[5] = new string(values[5]!.ToCharArray());
         initial[6] = "previous";
+        CheckStringPrefix(values, initial);
+    }
+
+    /// <summary>Compares compact and raw records with a changed high or low byte in each lane.</summary>
+    [Fact]
+    public void ExtendedRunsRetainOnlyExactStrings()
+    {
+        foreach (int length in new[] { 25, 31, 32, 33, 40, 47, 48, 49, 56, 63, 64, 65, 79, 95, 96, 97, 128, 161 })
+        {
+            foreach (char fill in new[] { '\u00ff', '\u5b57' })
+            {
+                string text = new(fill, length);
+                var bytes = new byte[3 + sizeof(int) + length * (fill > 255 ? 2 : 1)];
+                LuminPackSerializer.Serialize(text).CopyTo(bytes, 3);
+                ReadOnlySpan<byte> payload = bytes.AsSpan(3);
+                var slot = new string?[1];
+                char[] chars = text.ToCharArray();
+                for (int i = 0; i < length; i++)
+                {
+                    foreach (int mask in new[] { 1, 256 })
+                    {
+                        chars[i] = (char)(fill ^ mask);
+                        slot[0] = new string(chars);
+                        chars[i] = fill;
+                        var first = new LuminPackReader(ref payload);
+                        first.ReadStrings<LuminPackUtf16LengthOptions>(slot);
+                        Assert.Equal(payload.Length, first.Position);
+                        Assert.Equal(text, slot[0]);
+                        string? same = slot[0];
+                        var again = new LuminPackReader(ref payload);
+                        again.ReadStrings<LuminPackUtf16LengthOptions>(slot);
+                        Assert.Same(same, slot[0]);
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>Rejects an impossible compact or raw width after publishing a valid long string.</summary>
+    /// <param name="header">A length word whose payload cannot fit in the input.</param>
+    [Theory]
+    [InlineData(int.MaxValue)]
+    [InlineData(int.MaxValue - 1)]
+    [InlineData(int.MaxValue - 3)]
+    public void ExtendedRunsRejectOversizedRecords(int header)
+    {
+        string value = new('a', 68);
+        byte[] bytes = LuminPackSerializer.Serialize(value).Concat(new byte[sizeof(int)]).ToArray();
+        int offset = bytes.Length - sizeof(int);
+        WireBytes.WriteInt32LittleEndian(bytes.AsSpan(offset), header);
+        ReadOnlySpan<byte> input = bytes;
+        var reader = new LuminPackReader(ref input);
+        string?[] slots = [null, "previous"];
+        Exception? failure = null;
+        try { reader.ReadStrings<LuminPackUtf16LengthOptions>(slots); }
+        catch (Exception error) { failure = error; }
+        Assert.NotNull(failure);
+        Assert.IsNotType<OverflowException>(failure);
+        Assert.Equal(offset, reader.Position);
+        Assert.Equal(value, slots[0]);
+        Assert.Equal("previous", slots[1]);
+    }
+
+    /// <summary>Checks reuse and partial publication at every byte across successive width and encoding changes.</summary>
+    [Fact]
+    public void ExtendedRunsRespectEveryRecordBoundary()
+    {
+        string?[] values = [new string('a', 25), new string('\u5b57', 32), new string('b', 33), new string('c', 48),
+            new string('d', 49), new string('\u5b57', 64), new string('e', 65), new string('\u754c', 80),
+            new string('f', 129), new string('g', 41), new string('h', 26), null, "", "end"];
+        var initial = new string?[values.Length];
+        for (int i = 0; i < 11; i++)
+            initial[i] = i % 3 == 0 ? new string(values[i]!.ToCharArray()) : i % 3 == 1 ? null : "old";
+        initial[5] = new string(values[5]!.ToCharArray());
+        CheckStringPrefix(values, initial);
+    }
+
+    /// <summary>Compares batch and individual cursor, failure and slot publication at all input lengths.</summary>
+    /// <param name="values">The records to read.</param>
+    /// <param name="initial">Prior slots, with a matching candidate at index five.</param>
+    private static void CheckStringPrefix(string?[] values, string?[] initial)
+    {
+        byte[] records = Records(values).ToArray();
         for (int length = 0; length <= records.Length; length++)
         {
             string?[] expected = (string?[])initial.Clone();

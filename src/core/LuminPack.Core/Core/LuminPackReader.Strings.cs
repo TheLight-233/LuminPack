@@ -718,7 +718,7 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
         public void ReadStrings<TOptions>(Span<string?> strings) where TOptions : struct, ILuminPackOptions => default(TOptions).ReadSlots(ref this, strings);
 
-        /// <summary>Consumes checked compact and medium runs before the remaining UTF-16 length records.</summary>
+        /// <summary>Consumes checked runs of strings before the remaining UTF-16 length records.</summary>
         /// <param name="strings">The destination slots, in wire order.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void ReadUtf16LengthSlots(scoped Span<string?> strings)
@@ -737,6 +737,8 @@ namespace LuminPack.Core
                         (uint)(header - 34) <= 15)
                         strings = strings.Slice(strings[0] is null ? ReadEmptyMediumPrefix(strings, header, (uint)available) :
                             ReadMediumPrefix(strings, header, (uint)available));
+                    else if (header >= 50 && System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+                        strings = strings.Slice(ReadExtendedPrefix(strings, header, (uint)available));
                 }
             }
 #endif
@@ -761,6 +763,182 @@ namespace LuminPack.Core
         }
 
 #if NET8_0_OR_GREATER
+        /// <summary>Selects a decoder for each run of records at least 25 characters long.</summary>
+        /// <param name="slots">Destination slots in input order.</param>
+        /// <param name="header">The first checked header, at least 50.</param>
+        /// <param name="remaining">The validated input window.</param>
+        /// <returns>The number of complete records read.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
+        private int ReadExtendedPrefix(scoped Span<string?> slots, int header, uint remaining)
+        {
+            int count = 0;
+            do
+            {
+                ref byte start = ref Current;
+                // Empty longer slots allocate before loading the text. Occupied slots up to 48
+                // characters can keep the comparison vectors for the store on a mismatch.
+                int filled = header <= 65 ? Read32UnitPrefix(slots, header, remaining) :
+                    header <= 97 && slots[0] is not null ? Read48UnitPrefix(slots, header, remaining) :
+                    ReadLongPrefix(slots, header, remaining);
+                count += filled;
+                if (filled == slots.Length)
+                    break;
+                remaining -= (uint)Unsafe.ByteOffset(ref start, ref Current);
+                if (remaining < sizeof(int))
+                    break;
+                slots = slots.Slice(filled);
+                header = Read<int>(ref Current);
+            } while (header >= 50);
+            return count;
+        }
+
+        /// <summary>Consumes a run of checked strings containing 17 to 32 UTF-16 code units.</summary>
+        /// <param name="slots">The destination slots in collection order.</param>
+        /// <param name="header">The first checked length header.</param>
+        /// <param name="remaining">Bytes from the current header to the end of the input.</param>
+        /// <returns>The number of records published.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
+        private int Read32UnitPrefix(scoped Span<string?> slots, int header, uint remaining)
+            => ReadBlockSlots(slots, header, remaining, 32);
+
+        /// <summary>Consumes a run of checked strings containing 33 to 48 UTF-16 code units.</summary>
+        /// <param name="slots">The destination slots in collection order.</param>
+        /// <param name="header">The first checked length header.</param>
+        /// <param name="remaining">Bytes from the current header to the end of the input.</param>
+        /// <returns>The number of records published.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
+        private int Read48UnitPrefix(scoped Span<string?> slots, int header, uint remaining)
+            => ReadBlockSlots(slots, header, remaining, 48);
+
+        /// <summary>Validates the complete record before computing the next cursor in the captured window.</summary>
+        /// <param name="cursor">The local copy of the current cursor.</param>
+        /// <param name="width">The record size, including the length word.</param>
+        /// <param name="remaining">Bytes still readable at this cursor.</param>
+        /// <returns>The next header position.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private ref byte NextStringCursor(ref byte cursor, int width, uint remaining)
+        {
+            if (unchecked((uint)width) > remaining)
+                LuminPackExceptionHelper.ThrowReaderSpanOutOfRange(
+                    Unsafe.ByteOffset(ref MemoryMarshal.GetReference(_buffer), ref cursor), width);
+            return ref Unsafe.Add(ref cursor, (nint)(uint)width);
+        }
+
+        /// <summary>Reads a run of checked records using overlapping blocks of sixteen characters.</summary>
+        /// <param name="slots">The destination slots in collection order.</param>
+        /// <param name="header">The first checked length header.</param>
+        /// <param name="remaining">Bytes from the current header to the end of the input.</param>
+        /// <param name="limit">The supported character count rounded up to sixteen.</param>
+        /// <returns>The number of complete records published.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private int ReadBlockSlots(scoped Span<string?> slots, int header, uint remaining, int limit)
+        {
+            ref string? first = ref MemoryMarshal.GetReference(slots);
+            ref byte cursor = ref Current;
+            int i = 0;
+            do
+            {
+                int length = header >> 1;
+                bool compact = (header & 1) != 0;
+                int width = sizeof(int) + (compact ? length : header);
+                ref byte payload = ref Unsafe.Add(ref cursor, sizeof(int));
+                cursor = ref NextStringCursor(ref cursor, width, remaining);
+                Cursor = ref cursor;
+                remaining -= (uint)width;
+                ref string? slot = ref Unsafe.Add(ref first, (nint)(uint)i++);
+                string? old = slot;
+                nuint tail = (uint)length - 16;
+                // For (limit - 16, limit] characters the final load overlaps only the preceding
+                // block. The same bytes are written twice in the overlap, always inside the string.
+                Vector128<ushort> a, b, c = default, d = default, e, f;
+                if (compact)
+                {
+                    (a, b) = Vector128.Widen(Vector128.LoadUnsafe(ref payload));
+                    if (limit > 32)
+                        (c, d) = Vector128.Widen(Vector128.LoadUnsafe(ref payload, 16));
+                    (e, f) = Vector128.Widen(Vector128.LoadUnsafe(ref payload, tail));
+                }
+                else
+                {
+                    ref ushort units = ref Unsafe.As<byte, ushort>(ref payload);
+                    a = Vector128.LoadUnsafe(ref units);
+                    b = Vector128.LoadUnsafe(ref units, 8);
+                    if (limit > 32)
+                    {
+                        c = Vector128.LoadUnsafe(ref units, 16);
+                        d = Vector128.LoadUnsafe(ref units, 24);
+                    }
+                    e = Vector128.LoadUnsafe(ref units, tail);
+                    f = Vector128.LoadUnsafe(ref units, tail + 8);
+                }
+                bool match = false;
+                if (old is not null && old.Length == length)
+                {
+                    ref ushort prev = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(old.AsSpan()));
+                    var diff = (a ^ Vector128.LoadUnsafe(ref prev)) | (b ^ Vector128.LoadUnsafe(ref prev, 8));
+                    if (limit > 32)
+                        diff |= (c ^ Vector128.LoadUnsafe(ref prev, 16)) | (d ^ Vector128.LoadUnsafe(ref prev, 24));
+                    match = (diff | (e ^ Vector128.LoadUnsafe(ref prev, tail)) |
+                        (f ^ Vector128.LoadUnsafe(ref prev, tail + 8))) == Vector128<ushort>.Zero;
+                }
+                if (!match)
+                {
+                    string next = FastString.Allocate(length);
+                    ref ushort dest = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in next.GetPinnableReference()));
+                    a.StoreUnsafe(ref dest);
+                    b.StoreUnsafe(ref dest, 8);
+                    if (limit > 32)
+                    {
+                        c.StoreUnsafe(ref dest, 16);
+                        d.StoreUnsafe(ref dest, 24);
+                    }
+                    e.StoreUnsafe(ref dest, tail);
+                    f.StoreUnsafe(ref dest, tail + 8);
+                    slot = next;
+                }
+                if (i == slots.Length || remaining < sizeof(int))
+                    break;
+                header = Read<int>(ref cursor);
+            } while (unchecked((uint)((header >> 1) - (limit - 15))) < 16);
+            return i;
+        }
+
+        /// <summary>Consumes a run of checked strings containing at least 33 UTF-16 code units.</summary>
+        /// <param name="slots">The destination slots in collection order.</param>
+        /// <param name="header">The first checked length header.</param>
+        /// <param name="remaining">Bytes from the current header to the end of the input.</param>
+        /// <returns>The number of records published.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
+        private int ReadLongPrefix(scoped Span<string?> slots, int header, uint remaining)
+        {
+            ref string? first = ref MemoryMarshal.GetReference(slots);
+            ref byte cursor = ref Current;
+            int i = 0;
+            do
+            {
+                int length = header >> 1;
+                bool compact = (header & 1) != 0;
+                int width = unchecked(sizeof(int) + (compact ? length : header));
+                ref byte payload = ref Unsafe.Add(ref cursor, sizeof(int));
+                cursor = ref NextStringCursor(ref cursor, width, remaining);
+                Cursor = ref cursor;
+                remaining -= (uint)width;
+                ref string? slot = ref Unsafe.Add(ref first, (nint)(uint)i++);
+                string? old = slot;
+                if (compact)
+                {
+                    if (old is null || old.Length != length || !StringSerializer.MatchesLongRunPayload(ref payload, old, true))
+                        slot = StringSerializer.CreateLongRunString(ref payload, length, true);
+                }
+                else if (old is null || old.Length != length || !StringSerializer.MatchesLongRunPayload(ref payload, old, false))
+                    slot = StringSerializer.CreateLongRunString(ref payload, length, false);
+                if (i == slots.Length || remaining < sizeof(int))
+                    break;
+                header = Read<int>(ref cursor);
+            } while (header >= 66);
+            return i;
+        }
+
         /// <summary>Decodes a run of 17 to 24 characters in either UTF-16 length encoding.</summary>
         /// <param name="slots">The candidate strings in collection order.</param>
         /// <param name="header">The first checked header, from 34 through 49.</param>
@@ -1168,10 +1346,7 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private void AdvanceInStringWindow(int byteCount, uint available)
         {
-            if (unchecked((uint)byteCount) > available)
-                LuminPackExceptionHelper.ThrowReaderSpanOutOfRange(
-                    Unsafe.ByteOffset(ref MemoryMarshal.GetReference(_buffer), ref Cursor), byteCount);
-            AdvanceValidated(byteCount);
+            Cursor = ref NextStringCursor(ref Cursor, byteCount, available);
         }
 #endif
 
