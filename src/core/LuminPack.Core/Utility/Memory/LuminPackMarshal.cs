@@ -1136,17 +1136,29 @@ public static partial class LuminPackMarshal
         ref byte right = ref MemoryMarshal.GetReference(b);
         int i = 0;
 #if NET8_0_OR_GREATER
-        if (AdvSimd.Arm64.IsSupported && a.Length >= 16 && a.Length <= 32)
+        if (AdvSimd.Arm64.IsSupported && a.Length >= 16)
         {
-            // Both 16-byte windows are inside the inputs and together cover the complete range.
-            nuint last = (nuint)(a.Length - 16);
-            var head = Vector128.LoadUnsafe(ref left) ^ Vector128.LoadUnsafe(ref right);
-            var tail = Vector128.LoadUnsafe(ref left, last) ^ Vector128.LoadUnsafe(ref right, last);
-            return (head | tail) == Vector128<byte>.Zero;
+            if (a.Length > 128)
+                return EqualBlocks(ref left, ref right, (nuint)a.Length);
+            // The first and last windows together cover every byte, including an unaligned tail.
+            if (a.Length <= 32)
+            {
+                nuint end = (nuint)(a.Length - 16);
+                var head = Vector128.LoadUnsafe(ref left) ^ Vector128.LoadUnsafe(ref right);
+                var tail = Vector128.LoadUnsafe(ref left, end) ^ Vector128.LoadUnsafe(ref right, end);
+                return (head | tail) == Vector128<byte>.Zero;
+            }
+            // A 256-bit operation splits into two NEON vectors on ARM64.
+            nuint last = (nuint)(a.Length - 32);
+            var a0 = Vector256.LoadUnsafe(ref left) ^ Vector256.LoadUnsafe(ref right);
+            var b0 = Vector256.LoadUnsafe(ref left, last) ^ Vector256.LoadUnsafe(ref right, last);
+            if (a.Length <= 64)
+                return (a0 | b0) == Vector256<byte>.Zero;
+            var a1 = Vector256.LoadUnsafe(ref left, 32) ^ Vector256.LoadUnsafe(ref right, 32);
+            var b1 = Vector256.LoadUnsafe(ref left, last - 32) ^ Vector256.LoadUnsafe(ref right, last - 32);
+            return ((a0 | b0) | (a1 | b1)) == Vector256<byte>.Zero;
         }
-        // On ARM64 the portable 256-bit operations lower to pairs of NEON registers.
-        if (a.Length >= 256 && (AdvSimd.Arm64.IsSupported ||
-            Vector256.IsHardwareAccelerated && !Vector512.IsHardwareAccelerated))
+        if (a.Length >= 256 && Vector256.IsHardwareAccelerated && !Vector512.IsHardwareAccelerated)
             return EqualBlocks(ref left, ref right, (nuint)a.Length);
         if (Vector512.IsHardwareAccelerated)
         {
@@ -1196,7 +1208,7 @@ public static partial class LuminPackMarshal
     /// <summary>Compares bounded 128-byte groups, including an overlapping final group for an incomplete tail.</summary>
     /// <param name="a">The first input.</param>
     /// <param name="b">The second input.</param>
-    /// <param name="length">The shared validated byte count, at least 256.</param>
+    /// <param name="length">The shared validated byte count, greater than 128.</param>
     /// <returns>Whether every byte matches.</returns>
     private static bool EqualBlocks(ref byte a, ref byte b, nuint length)
     {
