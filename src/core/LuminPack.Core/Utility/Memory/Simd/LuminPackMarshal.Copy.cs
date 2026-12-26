@@ -31,8 +31,9 @@ public static partial class LuminPackMarshal
     /// <summary>Copies a validated reader payload into a slice that may overlap the input.</summary>
     /// <param name="destination">The first byte of a writable range at least as long as the payload.</param>
     /// <param name="payload">The complete reference-free input range.</param>
+    /// <param name="destinationIsNew">Whether the reader allocated the destination for this copy.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void CopyBlockUnaligned(ref byte destination, scoped ReadOnlySpan<byte> payload)
+    internal static void CopyBlockUnaligned(ref byte destination, scoped ReadOnlySpan<byte> payload, bool destinationIsNew = false)
     {
         uint count = (uint)payload.Length;
         if (count == 0)
@@ -71,12 +72,15 @@ public static partial class LuminPackMarshal
             return;
         }
 #endif
-        nint displacement = Unsafe.ByteOffset(ref source, ref destination);
-        // Equal-size ranges overlap for displacements in [1 - count, count - 1].
-        if (unchecked((nuint)displacement + count - 1) < count * 2 - 1)
+        if (!destinationIsNew)
         {
-            payload.CopyTo(CreateSpan(ref destination, payload.Length));
-            return;
+            nint displacement = Unsafe.ByteOffset(ref source, ref destination);
+            // Equal-size ranges overlap for displacements in [1 - count, count - 1].
+            if (unchecked((nuint)displacement + count - 1) < count * 2 - 1)
+            {
+                payload.CopyTo(CreateSpan(ref destination, payload.Length));
+                return;
+            }
         }
 
 #if NET8_0_OR_GREATER
@@ -95,7 +99,7 @@ public static partial class LuminPackMarshal
             return;
         }
 #endif
-        CopyBlockUnaligned(ref destination, ref source, count);
+        CopyBlockUnaligned(ref destination, ref source, count, destinationIsNew);
     }
 
 #if NET8_0_OR_GREATER

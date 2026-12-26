@@ -9,6 +9,73 @@ namespace LuminPackUnitTest;
 /// <summary>Exercises immutable storage reuse through generated binary and JSON entries.</summary>
 public sealed class ImmutableArrayStorageReuseTest
 {
+    /// <summary>Checks unaligned records and every possible single-byte difference in short immutable storage.</summary>
+    [Fact]
+    public void RawImmutableArrayComparesTheCompletePayload()
+    {
+        foreach (int length in Enumerable.Range(1, 139).Concat(new[] { 255, 256, 257, 511, 512, 513 }))
+        {
+            var original = Enumerable.Range(0, length).Select(i => unchecked((byte)(i * 17))).ToImmutableArray();
+            var backing = ImmutableCollectionsMarshal.AsArray(original);
+            var storage = new byte[sizeof(int) + length + 2];
+            Span<byte> record = storage.AsSpan(1, sizeof(int) + length);
+            BitConverter.TryWriteBytes(record, length);
+            var bytes = record.Slice(sizeof(int));
+            original.AsSpan().CopyTo(bytes);
+            for (int index = -1; index < length; index++)
+            {
+                if (index >= 0)
+                    bytes[index] ^= 0x80;
+                var reader = new LuminPack.Core.LuminPackReader(ref record);
+                var value = reader.ReadRawImmutableArray(original);
+                Assert.Equal(record.Length, reader.Position);
+                Assert.True(value.AsSpan().SequenceEqual(bytes));
+                if (index < 0)
+                    Assert.Same(backing, ImmutableCollectionsMarshal.AsArray(value));
+                else
+                {
+                    Assert.NotSame(backing, ImmutableCollectionsMarshal.AsArray(value));
+                    bytes[index] ^= 0x80;
+                    Assert.True(original.AsSpan().SequenceEqual(bytes));
+                }
+            }
+        }
+    }
+
+    /// <summary>Rejects truncated raw records and forged widths without publishing storage or moving the cursor.</summary>
+    [Fact]
+    public void RawImmutableArrayRejectsInvalidWidthsBeforeReading()
+    {
+        var current = ImmutableArray.CreateRange(Enumerable.Range(0, 33));
+        var backing = ImmutableCollectionsMarshal.AsArray(current);
+        byte[] data = LuminPackSerializer.Serialize(current);
+        for (int length = 0; length < data.Length; length++)
+        {
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(data.AsSpan(0, length), ref current));
+            Assert.Same(backing, ImmutableCollectionsMarshal.AsArray(current));
+        }
+
+        foreach (int count in new[] { -2, int.MinValue, 1, int.MaxValue / sizeof(int), int.MaxValue })
+        {
+            ReadOnlySpan<byte> header = BitConverter.GetBytes(count);
+            var reader = new LuminPack.Core.LuminPackReader(ref header);
+            Exception? error = null;
+            try
+            {
+                current = reader.ReadRawImmutableArray(current);
+            }
+            catch (Exception exception)
+            {
+                error = exception;
+            }
+            Assert.NotNull(error);
+            if (count >= int.MaxValue / sizeof(int))
+                Assert.IsType<OverflowException>(error);
+            Assert.Equal(0, reader.Position);
+            Assert.Same(backing, ImmutableCollectionsMarshal.AsArray(current));
+        }
+    }
+
     /// <summary>Retains the exact backing array only when every incoming byte matches.</summary>
     [Fact]
     public void RawImmutableArrayReusesIdenticalStorage()
