@@ -82,7 +82,8 @@ final class JsonNumberFormatter {
         return length;
     }
 
-    private static int writePackedHead(byte[] output, int offset, int value) {
+    // Callers provide four writable bytes and an integer in [0, 9999].
+    static int writePackedHead(byte[] output, int offset, int value) {
         QUAD.set(output, offset, PACKED_HEADS[value]);
         return HEAD_LENGTHS[value];
     }

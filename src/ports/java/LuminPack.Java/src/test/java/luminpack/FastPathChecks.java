@@ -28,6 +28,7 @@ public final class FastPathChecks {
         checkIntegerKeys();
         checkNamedJson();
         checkFloatingJson();
+        checkFloatRows();
     }
 
     private static void checkPositionalRecord() {
@@ -112,6 +113,27 @@ public final class FastPathChecks {
         block.remove(1);
         require(block.equals(List.of(23, 60)), "Scalar block remains writable");
         require(block.raw("int", Integer.BYTES) == null, "Modified block must be encoded from its values");
+        var random = new SplittableRandom(531);
+        for (int count : new int[]{0, 1, 2, 41, 42, 43, 100, 1025}) {
+            var binary = new BinaryCursor.Writer();
+            var expected = new StringBuilder();
+            for (int i = 0; i < count; i++) {
+                int value = i == 0 ? Integer.MIN_VALUE : i == 1 ? Integer.MAX_VALUE : random.nextInt();
+                binary.writeI32(value);
+                if (i > 0) expected.append(',');
+                expected.append(value);
+            }
+            var values = new ScalarBlock("int", Integer.BYTES, binary.toByteArray());
+            var output = new JsonUtf8Writer();
+            for (int repeat = 0; repeat < 2; repeat++) {
+                output.token('[');
+                require(values.writeJsonInt32(output), "Write an unmodified Int32 block");
+                output.token(']');
+            }
+            String row = "[" + expected + "]";
+            require(Arrays.equals(output.finish(), (row + row).getBytes(StandardCharsets.US_ASCII)),
+                "Int32 blocks preserve signs and delimiter positions across growth");
+        }
     }
 
     private static void checkScalarRoot() {
@@ -295,6 +317,31 @@ public final class FastPathChecks {
                     throw new AssertionError("Accepted invalid integer key");
                 } catch (IllegalArgumentException | ArithmeticException expected) {
                     // Both readers enforce the declared integer width and spelling.
+                }
+            }
+        }
+    }
+
+    private static void checkFloatRows() {
+        for (String key : List.of("y", "abcd", "a\"b", "\u00e9", "\u96ea", "longer")) {
+            var schema = new Schema("""
+                {"version":1,"root":"Point","contracts":[{"id":"Point","type":"Point","kind":"Struct",
+                 "profile":{},"members":[
+                  {"name":"x","profile":{},"wire":{"kind":"scalar","type":"float"}},
+                  {"name":%s,"profile":{},"wire":{"kind":"scalar","type":"float"}}]}]}
+                """.formatted(Json.write(key, 1)));
+            var direct = new JsonDirect(schema, new LuminPack.Bindings(Map.of(), Map.of()));
+            for (Object y : new Object[]{0f, 9f, 10f, 999f, 9999f, 10000f, -0f, -2f, 3.125f, Float.MIN_VALUE, 8, null}) {
+                var point = new PositionalRecord(schema.root.positions, new Object[]{42f, y});
+                byte[] expected = direct.write(new LinkedHashMap<>(point));
+                require(Arrays.equals(expected, direct.write(point)), "A row miss restarts before the opening brace");
+            }
+            for (float y : new float[]{Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY}) {
+                try {
+                    direct.write(new PositionalRecord(schema.root.positions, new Object[]{42f, y}));
+                    throw new AssertionError("Accepted non-finite Single after an integral field");
+                } catch (IllegalArgumentException expected) {
+                    // The ordinary writer still validates every field after a miss.
                 }
             }
         }

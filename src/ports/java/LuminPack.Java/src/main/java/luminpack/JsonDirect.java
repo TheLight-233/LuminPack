@@ -244,9 +244,11 @@ final class JsonDirect {
         }
         checkDepth(depth);
         Map<?, ?> record = Schema.object(value);
-        output.token('{');
         Schema.Field[] fields = type.jsonFields;
         Object[] slots = PositionalRecord.slots(record, type.positions);
+        if (type.shortFloatHeads != null && slots != null &&
+            output.tryFloatRow(type.shortFloatHeads, fields, slots)) return;
+        output.token('{');
         if (type.floatRow && slots != null) {
             for (int i = 0; i < fields.length; i++) {
                 Schema.Field field = fields[i];

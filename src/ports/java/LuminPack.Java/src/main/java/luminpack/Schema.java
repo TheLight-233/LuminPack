@@ -82,6 +82,7 @@ final class Schema {
         final Field[] jsonFields;
         final PositionalRecord.Fields positions;
         final boolean floatRow;
+        final long[] shortFloatHeads;
         final Map<String, Field> names = new HashMap<>();
         final Map<Integer, Field> versionNames = new HashMap<>();
         final Field[] versionFields;
@@ -116,6 +117,7 @@ final class Schema {
             positions = new PositionalRecord.Fields(members.stream().map(field -> field.name).toArray(String[]::new));
             floatRow = kind.equals("Struct") && !members.isEmpty() && members.stream().allMatch(
                 field -> field.wire != null && field.wire.kind == Wire.SCALAR && field.wire.type.equals("float"));
+            shortFloatHeads = floatRow ? packFloatHeads(jsonFields) : null;
             versionFields = versioned ? members.toArray(Field[]::new) : null;
             versionDescriptors = versioned ? new long[versionFields.length] : null;
             for (int index = 0; index < members.size(); index++) {
@@ -155,6 +157,20 @@ final class Schema {
                     throw fail("Invalid LuminPack Union case in " + id);
                 target.resolve(contracts);
             }
+        }
+
+        // Keep the existing escaped UTF-8 bytes. Only the first separator changes.
+        private static long[] packFloatHeads(Field[] fields) {
+            if (fields.length > 16) return null;
+            long[] heads = new long[fields.length];
+            for (int i = 0; i < fields.length; i++) {
+                byte[] head = fields[i].nextJsonHead;
+                if (head.length > Long.BYTES) return null;
+                long word = i == 0 ? '{' : ',';
+                for (int j = 1; j < head.length; j++) word |= (head[j] & 255L) << (j * 8);
+                heads[i] = word;
+            }
+            return heads;
         }
 
         int maximumRegisteredTag() { return wideTags ? 65535 : 255; }

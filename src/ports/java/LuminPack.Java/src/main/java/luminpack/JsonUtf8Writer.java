@@ -69,6 +69,20 @@ final class JsonUtf8Writer {
         position += JsonNumberFormatter.signed32(buffer, position, value);
     }
 
+    // A block stays in its original little-endian storage until the list is modified.
+    boolean tryInt32Array(byte[] data) {
+        int count = data.length / Integer.BYTES;
+        if (data.length % Integer.BYTES != 0 ||
+            count > (buffer.length - position) / (JsonNumberFormatter.MAX_SIGNED32_BYTES + 1)) return false;
+        int cursor = position;
+        for (int i = 0; i < data.length; i += Integer.BYTES) {
+            if (i != 0) buffer[cursor++] = ',';
+            cursor += JsonNumberFormatter.signed32(buffer, cursor, (int) Json.HALF.get(data, i));
+        }
+        position = cursor;
+        return true;
+    }
+
     void unsignedInteger32(long value) {
         reserve(JsonNumberFormatter.MAX_UNSIGNED32_BYTES);
         position += JsonNumberFormatter.unsigned32(buffer, position, value);
@@ -82,6 +96,26 @@ final class JsonUtf8Writer {
     void unsignedInteger(long value) {
         reserve(JsonNumberFormatter.MAX_INTEGER64_BYTES);
         position += JsonNumberFormatter.unsigned64(buffer, position, value);
+    }
+
+    // Reserve room for one word and four digits per field, plus the closing brace.
+    // A miss leaves position at the start of the row for the ordinary field writers.
+    boolean tryFloatRow(long[] heads, Schema.Field[] fields, Object[] values) {
+        int cursor = position;
+        if (heads.length * (Long.BYTES + Integer.BYTES) + 1 > buffer.length - cursor) return false;
+        byte[] target = buffer;
+        for (int i = 0; i < heads.length; i++) {
+            if (!(values[i] instanceof Float f)) return false;
+            float value = f;
+            int whole = (int) value;
+            if (whole != value || whole >= 10_000 || Float.floatToRawIntBits(value) < 0) return false;
+            Json.WORD.set(target, cursor, heads[i]);
+            cursor += fields[i].nextJsonHead.length;
+            cursor += JsonNumberFormatter.writePackedHead(target, cursor, whole);
+        }
+        target[cursor] = '}';
+        position = cursor + 1;
+        return true;
     }
 
     void floating(float value) {
