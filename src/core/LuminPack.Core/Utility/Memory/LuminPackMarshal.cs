@@ -219,24 +219,23 @@ public static partial class LuminPackMarshal
         }
 
 #if NET8_0_OR_GREATER
-        // A default observable collection starts with an empty list. Install its first string
-        // array once and publish the same count and version as an exact growth followed by SetCount.
-        if (typeof(T) == typeof(string) && length > 0 && list.Capacity == 0 && list.GetType() == typeof(List<string>) &&
+        if (list.Count == length && LuminCollectionLayouts.ListLayout.Version >= 0)
+            LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.ListLayout.Version)++;
+        else if (length > 0 && list.Capacity == 0 && list.GetType() == typeof(List<T>) &&
             (LuminCollectionLayouts.ListLayout.Items | LuminCollectionLayouts.ListLayout.Size |
                 LuminCollectionLayouts.ListLayout.Version) >= 0)
         {
+            // Constructors often initialize list members with zero capacity. Install their first
+            // array once and publish the same count and version as exact growth followed by SetCount.
             var entries = new T?[length];
             LuminFieldLayout.Field<T?[]>(list, LuminCollectionLayouts.ListLayout.Items) = entries;
             LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.ListLayout.Size) = length;
             LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.ListLayout.Version)++;
             return entries;
         }
-
-        if (LuminCollectionLayouts.ListLayout.Version >= 0)
-            SetListSize(list, length);
         else
             ResizeList(list, length);
-        // Both sizing paths establish this exact count; AsSpan still validates the backing array.
+        // AsSpan still validates the existing backing array.
         return CollectionsMarshal.AsSpan(list);
 #else
         if (list.Capacity < length)

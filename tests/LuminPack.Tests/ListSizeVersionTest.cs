@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using LuminPack.Code;
 using Xunit;
 
@@ -56,6 +57,36 @@ public class ListSizeVersionTest
         Assert.All(list, Assert.Null);
         slots[^1] = "last";
         Assert.Equal("last", list[^1]);
+    }
+
+    /// <summary>Uses the original list and exact storage for native and reference-containing elements.</summary>
+    [Fact]
+    public void FirstArrayPreservesTheListAndSupportsSubsequentGrowth()
+    {
+        Check(42);
+        Check<long?>(123);
+        Check(new KeyValuePair<int, string>(1, "member"));
+        Check(new object());
+
+        static void Check<T>(T item)
+        {
+            var list = new List<T?>();
+            using var before = list.GetEnumerator();
+            var slots = LuminPackMarshal.GetListSpan(list, 3);
+            Assert.Equal(3, list.Capacity);
+            Assert.Equal(new T?[3], list);
+            Assert.Throws<InvalidOperationException>(() => before.MoveNext());
+            slots[0] = item;
+            slots[1] = item;
+            list.Add(item);
+            Assert.Equal(new T?[] { item, item, default, item }, list);
+            // SetCount clears discarded references but can retain unmanaged values.
+            var expected = new List<T?>(list);
+            CollectionsMarshal.SetCount(expected, 1);
+            CollectionsMarshal.SetCount(expected, 3);
+            LuminPackMarshal.GetListSpan(list, 1);
+            Assert.Equal(expected, LuminPackMarshal.GetListSpan(list, 3).ToArray());
+        }
     }
 
     /// <summary>Checks exact growth and clearing of reference slots when a resized span is requested.</summary>
