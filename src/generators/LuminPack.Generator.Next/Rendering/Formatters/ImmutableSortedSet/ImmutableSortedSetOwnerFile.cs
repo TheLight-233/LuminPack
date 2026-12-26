@@ -176,7 +176,7 @@ internal static class ImmutableSortedSetOwnerFile
                         w.Line("var patched = " + tree + ".ReplaceImmutableSetItem(priorSet, removed, pooled[change]);");
                         w.Line("if (patched.Count == length)");
                         w.Open();
-                        w.Line("if (LuminImmutablePayload.RecordSortedSet(patched, pooled, length, replacing: !fromCache))");
+                        w.Line("if (LuminImmutablePayload.RecordScalarSet(patched, pooled, length, replacing: !fromCache))");
                         w.Indented(() => w.Line(candidate + ".Last.SetTarget(patched);"));
                         w.Line("value = patched;");
                         w.Line("return;");
@@ -190,7 +190,9 @@ internal static class ImmutableSortedSetOwnerFile
                     w.Line("    candidate.Count == length &&");
                     w.Line("    object.ReferenceEquals(candidate.KeyComparer, global::System.Collections.Generic.Comparer<" + scalar +
                         ">.Default) &&");
-                    w.Line("    (!fromCache || CandidateHasFirst(candidate, pooled[0])))");
+                    w.Line(remember
+                        ? "    (!fromCache || length < LuminImmutablePayload.MinimumTreeCount || CandidateHasFirst(candidate, pooled[0])))"
+                        : "    (!fromCache || CandidateHasFirst(candidate, pooled[0])))");
                     w.Open();
                     bool directMatch = GenericIdentity.IsRaw(scalar) && set.FindFormatter(sequence)?.Supports("MatchRawSet") == true;
                     if (directMatch)
@@ -212,7 +214,7 @@ internal static class ImmutableSortedSetOwnerFile
                     w.Open();
                     if (remember)
                     {
-                        w.Line("if (length >= LuminImmutablePayload.MinimumTreeCount && " + candidate + ".Last.TryGetTarget(out var built) && object.ReferenceEquals(candidate, built))");
+                        w.Line("if (" + candidate + ".Last.TryGetTarget(out var built) && object.ReferenceEquals(candidate, built))");
                         w.Line("    LuminImmutablePayload.Record(candidate, pooled, length, tree: true);");
                     }
                     w.Line(candidate + ".Last.SetTarget(candidate);");
@@ -232,7 +234,7 @@ internal static class ImmutableSortedSetOwnerFile
                     w.Line("var completed = " + tree + ".CreateImmutableSortedSet(pooled, length);");
                     if (remember)
                     {
-                        w.Line("if (LuminImmutablePayload.RecordSortedSet(completed, pooled, length, replacing: !fromCache))");
+                        w.Line("if (LuminImmutablePayload.RecordScalarSet(completed, pooled, length, replacing: !fromCache))");
                         w.Indented(() => w.Line(candidate + ".Last.SetTarget(completed);"));
                     }
                     else

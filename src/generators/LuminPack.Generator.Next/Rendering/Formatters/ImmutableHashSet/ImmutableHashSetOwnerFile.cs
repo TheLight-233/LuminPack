@@ -172,7 +172,10 @@ internal static class ImmutableHashSetOwnerFile
                 {
                     bool remember = set.FindFormatter(sequence)?.Supports("ImmutableScalarPayload") == true;
                     ImmutableInterfaceOwnerFile.BeginTreeRead(w, sequence, scalar, remember);
-                    w.Line("var pooled = global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Rent(length);");
+                    bool staging = remember && set.FindFormatter(sequence)?.Supports("CollectionStaging") == true;
+                    w.Line(staging
+                        ? "var pooled = global::LuminPack.Utility.LuminStaging<" + scalar + ">.Rent(length);"
+                        : "var pooled = global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Rent(length);");
                     w.Line("try");
                     w.Open();
                     // Other raw elements may execute user code in the default hash comparer.
@@ -196,9 +199,18 @@ internal static class ImmutableHashSetOwnerFile
                     w.Line("    candidate.Count == length &&");
                     w.Line("    object.ReferenceEquals(candidate.KeyComparer, global::System.Collections.Generic.EqualityComparer<" + scalar +
                         ">.Default) &&");
-                    w.Line(wireComparison
-                        ? "    CandidateHasFirst(candidate, " + reader + ".Read<" + scalar + ">(ref " + marshal + ".GetReference(input))))"
-                        : "    (value is not null || CandidateHasFirst(candidate, pooled[0])))");
+                    if (wireComparison && remember)
+                    {
+                        // Reject missing sampled elements cheaply. Only a full byte comparison permits reuse.
+                        w.Line("    CandidateContains(candidate, " + reader + ".Read<" + scalar + ">(ref " + marshal + ".GetReference(input))) &&");
+                        w.Line("    (length < LuminImmutablePayload.MinimumTreeCount || CandidateContains(candidate, " + reader +
+                            ".Read<" + scalar + ">(ref " + memory + ".Add(ref " + marshal + ".GetReference(input),");
+                        w.Line("        unchecked((length >> 1) * " + memory + ".SizeOf<" + scalar + ">()))))))");
+                    }
+                    else
+                        w.Line(wireComparison
+                            ? "    CandidateContains(candidate, " + reader + ".Read<" + scalar + ">(ref " + marshal + ".GetReference(input))))"
+                            : "    (value is not null || CandidateContains(candidate, pooled[0])))");
                     w.Open();
                     if (!wireComparison)
                     {
@@ -213,7 +225,7 @@ internal static class ImmutableHashSetOwnerFile
                     w.Open();
                     if (remember)
                     {
-                        w.Line("if (length >= LuminImmutablePayload.MinimumTreeCount && length < LuminImmutablePayload.MinimumSequenceCount && " + candidate + ".Last.TryGetTarget(out var built) && object.ReferenceEquals(candidate, built))");
+                        w.Line("if (" + candidate + ".Last.TryGetTarget(out var built) && object.ReferenceEquals(candidate, built))");
                         w.Line("    LuminImmutablePayload.Record(candidate, pooled, length, tree: true);");
                     }
                     w.Line(candidate + ".Last.SetTarget(candidate);");
@@ -234,22 +246,28 @@ internal static class ImmutableHashSetOwnerFile
                         w.Line("global::LuminPack.Code.LuminPackMarshal.CopyBlockUnaligned(ref " + memory + ".As<" + scalar + ", byte>(ref " +
                             "global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(pooled)), ref " + marshal + ".GetReference(input), (uint)byteCount);");
                     w.Line("var completed = " + tree + ".CreateFrameworkImmutableHashSet(pooled, length);");
-                    w.Line(candidate + ".Last.SetTarget(completed);");
-                    w.Line("value = completed;");
                     if (remember)
-                        w.Line("LuminImmutablePayload.Record(value, pooled, length, tree: true);");
+                    {
+                        w.Line("if (LuminImmutablePayload.RecordScalarSet(completed, pooled, length, replacing: value is not null, hashed: true))");
+                        w.Indented(() => w.Line(candidate + ".Last.SetTarget(completed);"));
+                    }
+                    else
+                        w.Line(candidate + ".Last.SetTarget(completed);");
+                    w.Line("value = completed;");
                     w.Close();
                     w.Line("finally");
                     w.Open();
-                    w.Line("global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Return(pooled, false);");
+                    w.Line(staging
+                        ? "global::LuminPack.Utility.LuminStaging<" + scalar + ">.Return(pooled, length);"
+                        : "global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Return(pooled, false);");
                     w.Close();
                     w.Blank();
                     w.Line(w.MethodImpl("NoInlining"));
-                    w.Line("static bool CandidateHasFirst(");
+                    w.Line("static bool CandidateContains(");
                     w.Indented(() =>
                     {
                         w.Line(sequence + " candidate2,");
-                        w.Line(scalar + " wireFirst) => candidate2.Contains(wireFirst);");
+                        w.Line(scalar + " wireItem) => candidate2.Contains(wireItem);");
                     });
                     w.Close();
                     w.Blank();

@@ -400,7 +400,7 @@ internal static partial class ImmutableInterfaceOwnerFile
         w.Line("int length = reader.ReadLength(" + memory + ".SizeOf<" + scalar + ">());");
         if (remember)
         {
-            w.Line("if (length >= LuminImmutablePayload.MinimumTreeCount &&");
+            w.Line("if (length > 0 &&");
             w.Line("    LuminImmutablePayload.TryRead<" + sequence + ">(ref reader, value, checked(length * " +
                 memory + ".SizeOf<" + scalar + ">()), out var same))");
             w.Open();
@@ -572,13 +572,16 @@ internal static partial class ImmutableInterfaceOwnerFile
             TryReadPayload(w, Namespace + family + "<" + c.Scalar + ">", c.Memory, c.Scalar, isolated: true);
         if (buildHashTree || buildFrameworkInterface)
         {
-            w.Line("if (length == 1)");
-            w.Open();
-            w.Line(c.Scalar + " item = default!;");
-            c.ReadElement("item");
-            w.Line("value = global::System.Collections.Immutable.ImmutableHashSet.Create(item);");
-            w.Line("goto operationComplete_RootRead;");
-            w.Close();
+            if (!remember)
+            {
+                w.Line("if (length == 1)");
+                w.Open();
+                w.Line(c.Scalar + " item = default!;");
+                c.ReadElement("item");
+                w.Line("value = global::System.Collections.Immutable.ImmutableHashSet.Create(item);");
+                w.Line("goto operationComplete_RootRead;");
+                w.Close();
+            }
             if (buildFrameworkInterface)
             {
                 c.PooledRead(() =>

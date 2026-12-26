@@ -141,8 +141,10 @@ internal static class ImmutableListOwnerFile
                 case FormatterSection.Roots:
                 {
                     bool remember = set.FindFormatter(sequence)?.Supports("ImmutableScalarPayload") == true;
+                    bool spanFactory = remember && GenericIdentity.IsRaw(scalar) &&
+                        set.FindFormatter(sequence)?.Supports("ImmutableListSpanConstruction") == true;
                     ImmutableInterfaceOwnerFile.BeginTreeRead(w, sequence, scalar, remember);
-                    if (remember && GenericIdentity.IsRaw(scalar) && set.FindFormatter(sequence)?.Supports("ImmutableListSpanConstruction") == true)
+                    if (spanFactory)
                     {
                         w.Line("if (" + memory + ".SizeOf<global::System.IntPtr>() == 8 && length >= LuminImmutablePayload.MinimumTreeCount)");
                         w.Open();
@@ -166,9 +168,19 @@ internal static class ImmutableListOwnerFile
                         string condition = remember ? "length < LuminImmutablePayload.MinimumTreeCount && " : "";
                         w.Line("if (" + condition + "reader.TryReadSmallNativeSpan<" + scalar + ">(length, out var borrowed))");
                         w.Open();
-                        w.Line(set.FindFormatter(sequence)?.Supports("ImmutableListSpanConstruction") == true
-                            ? "value = global::LuminPack.Utility.LuminTreeStorage.CreateImmutableList<" + scalar + ">(borrowed);"
-                            : "value = global::System.Collections.Immutable.ImmutableList.Create(borrowed);");
+                        if (remember)
+                        {
+                            string create = spanFactory
+                                ? "global::LuminPack.Utility.LuminTreeStorage.CreateImmutableList"
+                                : "global::System.Collections.Immutable.ImmutableList.Create";
+                            w.Line("var staged = LuminImmutablePayload.StageTreeMiss(" + marshal +
+                                ".AsBytes(borrowed), length, value is not null, out var owned);");
+                            w.Line("var result = " + create + "<" + scalar + ">(" + marshal + ".Cast<byte, " + scalar + ">(staged));");
+                            w.Line("owned?.PublishSequence(result, staged.Length);");
+                            w.Line("value = result;");
+                        }
+                        else
+                            w.Line("value = global::System.Collections.Immutable.ImmutableList.Create(borrowed);");
                         w.Line("return;");
                         w.Close();
                     }

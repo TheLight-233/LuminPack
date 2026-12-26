@@ -221,8 +221,13 @@ namespace LuminPack
             {
                 value = null!;
                 if (_length == 0 || _length != decoded.Length || !_result.TryGetTarget(out object? target) ||
-                    target is not T same || (current is not null && !global::System.Object.ReferenceEquals(current, same)) ||
-                    !global::LuminPack.Code.LuminPackMarshal.MemoryCompare(decoded, _bytes.AsSpan(0, decoded.Length)))
+                    target is not T same || (current is not null && !global::System.Object.ReferenceEquals(current, same)))
+                    return false;
+                var snapshot = _bytes.AsSpan(0, decoded.Length);
+                bool equal = decoded.Length < 16
+                    ? global::System.MemoryExtensions.SequenceEqual<byte>(decoded, snapshot)
+                    : global::LuminPack.Code.LuminPackMarshal.MemoryCompare(decoded, snapshot);
+                if (!equal)
                     return false;
                 value = same;
                 return true;
@@ -324,19 +329,35 @@ namespace LuminPack
                 s_last = this;
             }
 
-            // Trees and raw sequences require at least eight elements before sampling.
+            // Small records use a bounded middle sample. Persistent tree edits start at eight items.
             internal const int MinimumTreeCount = 8;
             internal const int MinimumSequenceCount = 16;
 
+            // Every caller proved a nonempty record. Sample the middle as well as the
+            // ends to avoid repeatedly copying records that only change in the interior.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static bool AdmitSampledTree(global::System.ReadOnlySpan<byte> payload, int count, bool replacing)
+            {
+                uint bits = payload.Length < 4
+                    ? (uint)(payload[0] | payload[payload.Length >> 1] << 8 | payload[payload.Length - 1] << 16)
+                    : Sample(payload) ^ global::System.Runtime.InteropServices.MemoryMarshal.Read<uint>(
+                        payload.Slice((payload.Length - 4) >> 1));
+                long sample = ((long)count << 32) | bits;
+                var prior = s_last ??= new LuminImmutablePayload();
+                bool repeat = prior._sequenceProbe == sample || (!replacing && prior._secondProbe == sample);
+                prior._secondProbe = prior._sequenceProbe;
+                prior._sequenceProbe = sample;
+                return repeat;
+            }
+
             // A supplied destination must itself be the cached result. Wait for a repeated
-            // endpoint sample after a miss. Fresh alternating inputs can use both weak slots.
+            // sample after a miss. Fresh alternating inputs can use both weak slots.
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             private static bool AdmitTree(global::System.ReadOnlySpan<byte> payload, int count, bool replacing)
             {
-                if (replacing)
-                    return AdmitShort(payload);
-                return (count < MinimumSequenceCount && AdmitShort(payload)) ||
-                    AdmitSequence(payload, count, MinimumSequenceCount);
+                if (count < MinimumSequenceCount)
+                    return AdmitSampledTree(payload, count, replacing);
+                return replacing ? AdmitShort(payload) : AdmitSequence(payload, count, MinimumSequenceCount);
             }
 
             // A prior result can seed a persistent edit only when all other storage matches.
@@ -378,37 +399,38 @@ namespace LuminPack
                 int count, bool replacing, out LuminImmutablePayload? snapshot)
             {
                 snapshot = null;
-                if (count < MinimumTreeCount || payload.Length > Limit || !AdmitTree(payload, count, replacing))
+                if (payload.IsEmpty || payload.Length > Limit || !AdmitTree(payload, count, replacing))
                     return payload;
                 return Capture(payload, out snapshot);
             }
 
-            // Return true when the completed set should also become a cross-profile candidate.
+            // A verified set may also supply a weak candidate for other profiles.
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            internal static bool RecordSortedSet<T>(object value, T[] items, int count, bool replacing) where T : unmanaged
+            internal static bool RecordScalarSet<T>(object value, T[] items, int count, bool replacing, bool hashed = false) where T : unmanaged
             {
-                if (count < MinimumTreeCount || count > Limit / global::System.Runtime.CompilerServices.Unsafe.SizeOf<T>())
+                if (count <= 0 || count > Limit / global::System.Runtime.CompilerServices.Unsafe.SizeOf<T>())
                     return true;
                 var source = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(items.AsSpan(0, count));
-                if (AdmitTree(source, count, replacing))
-                {
+                bool cold = hashed && (s_last is null || s_last._secondProbe >> 32 != count);
+                bool admit = hashed
+                    ? AdmitSampledTree(source, count, replacing) || (cold && !replacing && count >= MinimumSequenceCount)
+                    : AdmitTree(source, count, replacing);
+                if (admit)
                     Store(value, source);
-                    return !replacing;
-                }
-                // Keep the cross-profile candidate on cold reads, then avoid replacing it
-                // with every result in a changing stream of the same size.
-                return !replacing && s_last!._secondProbe >> 32 != count;
+                // The typed weak candidate must survive an intervening failed read even
+                // before a repeated sample qualifies for a private byte snapshot.
+                return hashed || count < MinimumTreeCount ||
+                    (!replacing && (admit || s_last!._secondProbe >> 32 != count));
             }
 
             internal static void Record<T>(object value, T[] items, int count, bool tree = false) where T : unmanaged
             {
-                if (count < (tree ? MinimumTreeCount : MinimumSequenceCount) ||
+                if (count < (tree ? 1 : MinimumSequenceCount) ||
                     count > Limit / global::System.Runtime.CompilerServices.Unsafe.SizeOf<T>())
                     return;
                 var source = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(items.AsSpan(0, count));
-                if (count < MinimumSequenceCount && !AdmitShort(source))
-                    return;
-                Store(value, source);
+                if (count >= MinimumSequenceCount || AdmitSampledTree(source, count, replacing: false))
+                    Store(value, source);
             }
 
             private static void Store(object value, global::System.ReadOnlySpan<byte> source)

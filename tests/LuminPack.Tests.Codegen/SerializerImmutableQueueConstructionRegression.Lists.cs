@@ -75,8 +75,13 @@ internal static partial class SerializerImmutableQueueConstructionRegression
             string generated = string.Join("\n", Trees(driver));
             Require(generated.Contains("TryReadSmallNativeSpan<long>(length", StringComparison.Ordinal) == available,
                 "The raw list reader did not match the available signatures.");
-            Require(generated.Contains(".StageTreeMiss(", StringComparison.Ordinal) == (current != withoutListWindow && current != withoutFactory),
+            Require(generated.Contains(".StageTreeMiss(reader.Buffer.Slice(", StringComparison.Ordinal) ==
+                (current != withoutListWindow && current != withoutFactory),
                 "The checked list window did not track the span overload.");
+            Require(generated.Contains(".StageTreeMiss(MemoryMarshal.AsBytes(borrowed)", StringComparison.Ordinal) == available,
+                "The short list snapshot did not track the checked borrow and span factory.");
+            Require(generated.Contains("ImmutableList.Create<long>(MemoryMarshal.Cast<byte, long>(staged))", StringComparison.Ordinal) ==
+                (current == withoutListWindow), "The short list fallback did not build from the verified window.");
             Require(generated.Contains(".ReplaceImmutableSetItem(", StringComparison.Ordinal) == (current != withoutSetEdit),
                 "The sorted set edit did not track the optional factory.");
             Require(!generated.Contains("TryReadSmallNativeSpan<bool>", StringComparison.Ordinal) &&

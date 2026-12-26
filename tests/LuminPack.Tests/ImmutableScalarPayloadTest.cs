@@ -14,7 +14,9 @@ public sealed class ImmutableScalarPayloadTest
     /// <param name="count">The number of integers in the record.</param>
     /// <param name="shared">Whether a live result is eligible for exact byte reuse.</param>
     [Theory]
-    [InlineData(7, false)]
+    [InlineData(1, true)]
+    [InlineData(3, true)]
+    [InlineData(7, true)]
     [InlineData(8, true)]
     [InlineData(15, true)]
     [InlineData(16, true)]
@@ -44,6 +46,65 @@ public sealed class ImmutableScalarPayloadTest
             Assert.NotSame(first, second);
             Assert.Equal(~index, second[index]);
             Assert.Equal(index, first[index]);
+        }
+    }
+
+    /// <summary>Reads one fully checked scalar tree into an optional destination.</summary>
+    /// <typeparam name="T">The closed list or set type.</typeparam>
+    /// <param name="source">The complete record or a deliberately truncated prefix.</param>
+    /// <param name="value">The candidate and decoded result.</param>
+    /// <returns>The number of bytes consumed.</returns>
+    private delegate int ReadTree<T>(ReadOnlySpan<byte> source, ref T value);
+
+    /// <summary>Checks sub-word samples, shifted inputs, type identity and complete byte comparisons.</summary>
+    [Fact]
+    public void ShortTreeSnapshotsCheckEveryByte()
+    {
+        for (int count = 1; count < 8; count++)
+        {
+            byte[] items = Enumerable.Range(0, count).Select(i => (byte)(i * 8 + 3)).ToArray();
+            Check(static (ReadOnlySpan<byte> bytes, ref ImmutableList<byte> target) =>
+                LuminPackSerializer.Deserialize(bytes, ref target), () => items.ToImmutableList());
+            Check(static (ReadOnlySpan<byte> bytes, ref ImmutableHashSet<byte> target) =>
+                LuminPackSerializer.Deserialize(bytes, ref target), () => items.ToImmutableHashSet());
+            Check(static (ReadOnlySpan<byte> bytes, ref ImmutableSortedSet<byte> target) =>
+                LuminPackSerializer.Deserialize(bytes, ref target), () => items.ToImmutableSortedSet());
+            Check<IImmutableSet<byte>>(static (ReadOnlySpan<byte> bytes, ref IImmutableSet<byte> target) =>
+                LuminPackSerializer.Deserialize(bytes, ref target), () => items.ToImmutableHashSet());
+
+            void Check<T>(ReadTree<T> read, Func<T> create) where T : class, IEnumerable<byte>
+            {
+                byte[] record = LuminPackSerializer.Serialize(items);
+                byte[] buffer = new byte[record.Length + 5];
+                record.CopyTo(buffer, 3);
+                T warm = null!;
+                T first = null!;
+                T next = null!;
+                Assert.Equal(record.Length, read(record, ref warm));
+                Assert.Equal(record.Length, read(record, ref first));
+                Assert.Equal(record.Length, read(buffer.AsSpan(3, record.Length), ref next));
+                Assert.Same(first, next);
+                Assert.Equal(items, first.ToArray());
+                T supplied = create();
+                Assert.NotSame(first, supplied);
+                Assert.Equal(record.Length, read(record, ref supplied));
+                Assert.NotSame(first, supplied);
+                Assert.Equal(items, supplied.ToArray());
+                Assert.ThrowsAny<Exception>(() => read(buffer.AsSpan(3, record.Length - 1), ref next));
+                Assert.Same(first, next);
+
+                for (int i = 0; i < count; i++)
+                {
+                    int offset = 3 + sizeof(int) + i;
+                    buffer[offset]++;
+                    next = first;
+                    Assert.Equal(record.Length, read(buffer.AsSpan(3, record.Length), ref next));
+                    Assert.NotSame(first, next);
+                    Assert.Equal(items[i] + 1, next.ElementAt(i));
+                    Assert.Equal(items, first.ToArray());
+                    buffer[offset]--;
+                }
+            }
         }
     }
 
