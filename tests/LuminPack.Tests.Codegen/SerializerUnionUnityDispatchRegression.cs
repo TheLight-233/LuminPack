@@ -12,6 +12,7 @@ internal static class SerializerUnionUnityDispatchRegression
         using System.Collections.Generic;
         using LuminPack;
         using LuminPack.Attribute;
+        using LuminPack.Core;
         using LuminPack.Option;
 
         [LuminPackable]
@@ -20,12 +21,18 @@ internal static class SerializerUnionUnityDispatchRegression
         [LuminPackUnion(3, typeof(OpenDerived))]
         [LuminPackUnion(4, typeof(TextCase))]
         [LuminPackUnion(5, typeof(OpenLeaf))]
+        [LuminPackUnion(6, typeof(MixedCase))]
         public abstract partial class Root { }
         [LuminPackable] public sealed partial class SealedCase : Root { public int Value; }
         [LuminPackable] public partial class OpenCase : Root { public int Value; }
         [LuminPackable] public sealed partial class OpenDerived : OpenCase { public int Extra; }
         [LuminPackable] public sealed partial class TextCase : Root { public int Id; public string Text = ""; }
         [LuminPackable] public partial class OpenLeaf : Root { public int Value; }
+        [LuminPackable] public sealed partial class MixedCase : Root
+        {
+            public string Label = "";
+            public List<int> Items = new();
+        }
         public sealed class UnlistedLeaf : OpenLeaf { }
         public sealed class UnknownOpen : OpenCase { }
 
@@ -39,6 +46,31 @@ internal static class SerializerUnionUnityDispatchRegression
 
         public static class Entry
         {
+            private static byte[] WriteOpen<T>(T value) => LuminPackSerializer.Serialize(value);
+
+            private static void CheckProfiles()
+            {
+                var mixed = new MixedCase { Label = "edge", Items = new List<int> { 1, 10, 100 } };
+                var standard = LuminPackSerializer.Serialize(mixed);
+                var utf8 = LuminPackSerializer.Serialize<MixedCase, LuminPackUtf8LengthOptions>(mixed);
+                var payload = LuminPackSerializer.Serialize<Root, LuminPackUtf8LengthOptions>(mixed);
+                if (standard.AsSpan().SequenceEqual(utf8) || !utf8.AsSpan(1).SequenceEqual(payload.AsSpan(4)))
+                    throw new Exception("Storage reservation lost the compiled string profile.");
+                Root restored = null!;
+                LuminPackSerializer.Deserialize<Root, LuminPackUtf8LengthOptions>(payload, ref restored);
+                if (restored is not MixedCase { Label: "edge", Items: [1, 10, 100] })
+                    throw new Exception("Mixed case fields changed.");
+
+                Func<MixedCase, byte[]> open = WriteOpen<MixedCase>;
+                if (!standard.AsSpan().SequenceEqual(open(mixed)))
+                    throw new Exception("The default generic formatter changed.");
+                LuminPackSerializer.Register<MixedCase>(
+                    static (ref LuminPackWriter writer, in MixedCase value) => writer.Write((byte)77),
+                    static (ref LuminPackReader reader, ref MixedCase value) => reader.Advance(1));
+                if (open(mixed) is not [77])
+                    throw new Exception("A late explicit registration was hidden by the cached key.");
+            }
+
             private static void CheckCaseReuse(Root input, Root seed, bool reuse)
             {
                 Root binary = seed;
@@ -130,6 +162,7 @@ internal static class SerializerUnionUnityDispatchRegression
                 LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(hidden), ref hiddenJson);
                 if (hiddenJson is not HiddenCase { Value: 21 })
                     throw new Exception("Hidden GetType JSON dispatch failed.");
+                CheckProfiles();
             }
         }
         """;
@@ -180,6 +213,9 @@ internal static class SerializerUnionUnityDispatchRegression
         var errors = diagnostics.Concat(output.GetDiagnostics()).Where(item => item.Severity == DiagnosticSeverity.Error).ToArray();
         Require(errors.Length == 0, string.Join(Environment.NewLine, errors));
         string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees);
+        Require(generated.Contains("StorageProfile<TLuminProfile>.ReserveNativeSpans", StringComparison.Ordinal) == unity &&
+            generated.Contains("GeneratedLookup<T, TOptions>.Key", StringComparison.Ordinal) == unity,
+            "Only Unity should cache closed profile and formatter keys.");
         Require(generated.Contains("as global::SealedCase", StringComparison.Ordinal) == unity &&
             generated.Contains("AsExact<global::OpenLeaf>", StringComparison.Ordinal),
             "Only sealed Unity cases can use an assignability check for reuse.");

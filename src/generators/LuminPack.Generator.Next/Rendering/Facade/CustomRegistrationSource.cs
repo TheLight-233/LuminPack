@@ -35,12 +35,13 @@ internal static class CustomRegistrationSource
     /// <param name="checkedKnown">The built-in types whose local read delegate carries the assembly's input policy.</param>
     /// <param name="nativeTimestamp">Whether to use native timestamp delegates in this assembly.</param>
     /// <param name="shareStructPayloads">Whether multiple closed struct payloads can share their table insertion.</param>
+    /// <param name="unity">Whether to resolve the immutable type keys once for IL2CPP.</param>
     /// <returns>The generated registry source.</returns>
     internal static string Render(IReadOnlyList<string> custom,
         IEnumerable<(string Type, string BinarySuffix, string JsonSuffix, string Arguments, GeneratedOperations Operations, bool CheckedFrameworkRead, bool StructPayload)> generated,
         string profile, string jsonReadProfile, string assemblyName, bool known,
         IReadOnlyList<(string Definition, string Tags)>? openUnionTags = null,
-        IEnumerable<(string Type, string Readable)>? checkedKnown = null, bool shareStructPayloads = false, bool nativeTimestamp = false)
+        IEnumerable<(string Type, string Readable)>? checkedKnown = null, bool shareStructPayloads = false, bool nativeTimestamp = false, bool unity = false)
     {
         string assembly = Sanitize(assemblyName);
         string? registryNamespace = assembly == "Unknown" ? null : "LuminPackRegisters." + assembly;
@@ -98,19 +99,36 @@ internal static class CustomRegistrationSource
                     .Append(tags).Append(" });\n");
             file.Append("        }\n\n");
         }
-        file.Append("""
+        const string declared = "typeof(TOptions) == typeof(global::LuminPack.Option.LuminPackDeclaredOptions)";
+        const string key = "global::LuminPack.Code.LuminPackMarshal.GetMethodTable(typeof(T))";
+        if (unity)
+        {
+            // These identities cannot change. Keep table selection and lookup outside the initializer
+            // so facade reentry and registrations published after the first call stay observable.
+            file.Append($$"""
+                        private static class GeneratedLookup<T, TOptions>
+                        {
+                            internal static readonly bool Declared = {{declared}};
+                            internal static readonly nint Key = {{key}};
+                        }
+
+                """).Append('\n');
+        }
+        string useDefault = unity ? "GeneratedLookup<T, TOptions>.Declared" : declared;
+        string payloadKey = unity ? "GeneratedLookup<T, TOptions>.Key" : key;
+        file.Append($$"""
                     private static global::LuminPack.Code.LuminPackFormatter FindGeneratedFormatter<T, TOptions>()
                         where TOptions : struct, global::LuminPack.Option.ILuminPackOptions
                     {
-                        var table = typeof(TOptions) == typeof(global::LuminPack.Option.LuminPackDeclaredOptions)
+                        var table = {{useDefault}}
                             ? DefaultGeneratedFormatters
                             : GeneratedFormatters<TOptions>.Table;
-                        var key = global::LuminPack.Code.LuminPackMarshal.GetMethodTable(typeof(T));
+                        var key = {{payloadKey}};
                         if (table.TryGetValue(key, out var formatter))
                             return formatter;
             """).Append('\n');
         if (known)
-            file.Append("            var known = typeof(TOptions) == typeof(global::LuminPack.Option.LuminPackDeclaredOptions)\n")
+            file.Append("            var known = ").Append(useDefault).Append('\n')
                 .Append("                ? global::LuminPack.Code.LuminPackKnownFormatters.Register<").Append(jsonReadProfile).Append(">()\n")
                 .Append("                : global::LuminPack.Code.LuminPackKnownFormatters.Register<TOptions>();\n")
                 .Append("            known.TryGetValue(key, out formatter);\n");

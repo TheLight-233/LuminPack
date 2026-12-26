@@ -1184,7 +1184,7 @@ internal static partial class BinaryEmitter
         {
             if (model.DeclaredProfile == null && members.Any(member => member.Kind == RenderMemberKind.Text && member.ScopeProfile == null) &&
                 members.Any(member => member.ReservableSpan && !member.OriginalSpanReservation))
-                AddStorageProfileBranches(model, w, body, AppendSegments);
+                AddStorageProfileBranches(model, w, body, union, AppendSegments);
             else
                 AppendSegments(body, reserveNativeSpans: true);
             CloseBound();
@@ -1446,14 +1446,29 @@ internal static partial class BinaryEmitter
     /// <param name="model">The complete positional or versioned contract.</param>
     /// <param name="w">The generated source writer.</param>
     /// <param name="body">The receiving operation body.</param>
+    /// <param name="union">Whether the payload writer shares its ordinary writer's profile decision.</param>
     /// <param name="append">Emits a segment with or without native field batching.</param>
-    private static void AddStorageProfileBranches(PayloadRenderModel model, CodeWriter w, List<string> body, Action<List<string>, bool> append)
+    private static void AddStorageProfileBranches(PayloadRenderModel model, CodeWriter w, List<string> body, bool union, Action<List<string>, bool> append)
     {
         const string standard = "LuminPackUtf16LengthOptions", fallback = "LuminPackDefaultOptions";
         const string matches = "typeof(" + Profile + ") == typeof(";
         string profile = matches + w.A(standard) + ") || " + matches + w.A(fallback) + ") || " +
             matches + ScopedProfile(w, standard) + ") || " + matches + ScopedProfile(w, fallback) + ") || " +
             matches + w.A("LuminPackDeclaredOptions") + ")";
+        if (model.Unity)
+        {
+            // IL2CPP leaves these type comparisons in the record loop. Only the identity of the closed
+            // profile is constant. Keep field capture and all user-defined profile calls in the writer.
+            if (!union)
+            {
+                w.Line("private static class StorageProfile<" + Profile + ">");
+                w.Open();
+                w.Line("internal static readonly bool ReserveNativeSpans = " + profile + ";");
+                w.Close();
+                w.Blank();
+            }
+            profile = "StorageProfile<" + Profile + ">.ReserveNativeSpans";
+        }
         bool mirrored = model.Mirror != null && model.Members.Any(member => member.Mirrored);
         body.Add("if (" + profile + ")");
         body.Add("{");
