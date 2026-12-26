@@ -281,6 +281,10 @@ internal static class InputReadRenderer
         if (limits.String != int.MaxValue)
         {
             string limit = Literal(limits.String);
+            // A suffix that the UTF-16 kernel would consume internally still needs the
+            // enclosing character limit. Expose the regular span read to Strings below.
+            if (line.IndexOf(ContiguousOwnerFile.ChangedStringsKernel, StringComparison.Ordinal) >= 0)
+                line = line.Replace(ContiguousOwnerFile.ChangedStringsKernel, ContiguousOwnerFile.ChangedStringsFallback);
             if (line.IndexOf("_String.Read<", StringComparison.Ordinal) >= 0)
                 line = StringOwners.Replace(line, match => policy + ".ReadStringRecord<" + match.Groups[1].Value + ">(ref " +
                     match.Groups[2].Value + ", " + match.Groups[3].Value + ", " + limit + ");");

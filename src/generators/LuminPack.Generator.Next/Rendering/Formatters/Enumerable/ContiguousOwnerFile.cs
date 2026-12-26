@@ -18,6 +18,12 @@ internal enum ContiguousShape
 /// <summary>Renders contiguous containers using their element storage contract and static element formatter.</summary>
 internal static class ContiguousOwnerFile
 {
+    // Keep the optimized statement and its checked projection together. The input
+    // renderer redirects the exposed span read to the enclosing root's string policy.
+    internal const string ChangedStringsKernel = "changed = reader.ReadChangedUtf16LengthStrings(prior, i, decoded);";
+    internal const string ChangedStringsFallback = "changed = prior.ToArray(); changed[i] = decoded!; " +
+        "reader.ReadStrings<TLuminProfile>(new global::System.Span<string>(changed).Slice(i + 1));";
+
     private const string Marshal = "global::LuminPack.Code.LuminPackMarshal";
     private const string WriterType = "global::LuminPack.Core.LuminPackWriter";
     private const string Unsafe = "global::System.Runtime.CompilerServices.Unsafe";
@@ -528,13 +534,11 @@ internal static class ContiguousOwnerFile
                     w.Line("    " + profile + " == typeof(" + options + "LuminPackFixedOptions<" + options + "LuminPackUtf16LengthOptions>) ||");
                     w.Line("    " + profile + " == typeof(" + options + "LuminPackFixedOptions<" + options + "LuminPackDefaultOptions>))");
                     w.Open();
-                    w.Line("changed = reader.ReadChangedUtf16LengthStrings(prior, i, decoded);");
+                    w.Line(ChangedStringsKernel);
                     w.Line("break;");
                     w.Close();
                 }
-                w.Line("changed = prior.ToArray();");
-                w.Line("changed[i] = decoded!;");
-                w.Line("reader.ReadStrings<TLuminProfile>(new global::System.Span<string>(changed).Slice(i + 1));");
+                w.Line(ChangedStringsFallback);
                 w.Line("break;");
                 w.Close();
                 w.Line("changed = new string[length];");

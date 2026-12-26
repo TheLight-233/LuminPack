@@ -149,6 +149,12 @@ internal static partial class SerializerCompiledOptionRegression
             public class BoundedDocument { public bool Flag; }
             [LuminPackable, LuminPackOption(UntrustedData = false, MaxStringLength = 2)]
             public class BoundedText { public string Value; }
+            [LuminPackable, LuminPackOption(UntrustedData = false, MaxStringLength = 4)]
+            public class BoundedNames { public ImmutableArray<string> Names; }
+            [LuminPackable, LuminPackOption(UntrustedData = false, MaxCollectionLength = 2)]
+            public class BoundedStack { public ImmutableStack<int> Values; }
+            [LuminPackable, LuminPackOption(UntrustedData = true, MaxCollectionLength = 2)]
+            public class BoundedQueue { public IImmutableQueue<int> Values; }
             [LuminPackable, LuminPackOption(UntrustedData = false, MaxStringLength = 2)]
             public class BoundedSet { public ImmutableHashSet<string> Items; public IImmutableSet<string> View; }
             [LuminPackable, LuminPackOption(UntrustedData = false, MaxStringLength = 2)]
@@ -160,6 +166,7 @@ internal static partial class SerializerCompiledOptionRegression
                 public static void Check()
                 {
                     CheckCollectionReuse();
+                    CheckImmutableReads();
                     var document = new BoundedDocument { Flag = true };
                     var binary = LuminPackSerializer.Serialize(document);
                     LuminPackSerializer.Deserialize(binary, ref document);
@@ -190,6 +197,31 @@ internal static partial class SerializerCompiledOptionRegression
                     var recursive = new BoundedDepth { Child = new BoundedDepth() };
                     Reject(() => LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(recursive), ref recursive),
                         "The declared depth limit was lost in a trusted scope.");
+                }
+
+                private static void CheckImmutableReads()
+                {
+                    var stack = new BoundedStack { Values = ImmutableStack.Create(1) };
+                    var queue = new BoundedQueue { Values = ImmutableQueue.Create(1) };
+                    byte[] items = LuminPackSerializer.Serialize(new BoundedStack { Values = ImmutableStack.Create(1, 2, 3) });
+                    byte[] view = LuminPackSerializer.Serialize(new BoundedQueue { Values = ImmutableQueue.Create(1, 2, 3) });
+                    Reject(() => LuminPackSerializer.Deserialize(items, ref stack), "Accepted an oversized immutable stack.");
+                    Reject(() => LuminPackSerializer.Deserialize(view, ref queue), "Accepted an oversized immutable queue.");
+                    var original = ImmutableArray.CreateRange(Enumerable.Repeat("same", 12));
+                    var names = new BoundedNames { Names = original };
+                    var changed = original.SetItem(0, "next");
+                    foreach (string extra in new[] { "abcde", "漢字abc", new string('x', 24) })
+                    {
+                        var input = new BoundedNames { Names = changed.SetItem(9, extra) };
+                        byte[] data = LuminPackSerializer.Serialize(input);
+                        Reject(() => LuminPackSerializer.Deserialize(data, ref names), "Accepted an oversized string after an immutable array edit.");
+                        if (names.Names != original)
+                            throw new Exception("Published immutable strings before checking the complete suffix.");
+                    }
+                    byte[] exact = LuminPackSerializer.Serialize(new BoundedNames { Names = changed });
+                    LuminPackSerializer.Deserialize(exact, ref names);
+                    if (!names.Names.SequenceEqual(changed) || !ReferenceEquals(names.Names[9], original[9]))
+                        throw new Exception("Lost immutable string reuse at the declared limit.");
                 }
 
                 private static void CheckCollectionReuse()
