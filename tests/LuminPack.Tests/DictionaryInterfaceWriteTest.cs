@@ -58,9 +58,9 @@ public sealed class DictionaryInterfaceWriteTest
         }
     }
 
-    /// <summary>Requires a dense framework backing, plain values and the original enumeration order.</summary>
+    /// <summary>Requires a known framework backing, plain values and the original enumeration order.</summary>
     [Fact]
-    public void StringMapFallbackKeepsCustomEnumerationAndSparseStorage()
+    public void StringMapKeepsCustomEnumerationAndSparseStorage()
     {
         var source = new ReverseTextMap { ["a"] = 4, ["b"] = 7 };
         IReadOnlyDictionary<string, int> readOnly = source;
@@ -74,9 +74,61 @@ public sealed class DictionaryInterfaceWriteTest
 
         var sparse = new Dictionary<string, int> { ["b"] = 7, ["removed"] = 5, ["a"] = 4 };
         sparse.Remove("removed");
-        Assert.Null(LuminPackCollectionAccess.TryAllocateStringMapRecord(sparse));
+        if (LuminPackMarshal.CanPopulateDictionaryEntries<string, int>())
+            Assert.Equal(expected, LuminPackCollectionAccess.TryAllocateStringMapRecord(sparse));
         Assert.Equal(expected, LuminPackSerializer.Serialize(sparse));
         Assert.Equal(expected, LuminPackSerializer.Serialize<IReadOnlyDictionary<string, int>>(sparse));
+    }
+
+    /// <summary>Checks removed slots, replacement order and private writer growth across a sparse traversal.</summary>
+    [Fact]
+    public void SparseStringKeysPreserveOrderAndStorageAcrossGrowth()
+    {
+        foreach (int count in new[] { 8, 64, 65, 512, 4096 })
+        {
+            var pairs = new Dictionary<string, string?>(count, StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < count; i++)
+                pairs.Add(i.ToString(), i % 5 == 0 ? null : new string((char)(i + 48), i % 32));
+            string[] keys = pairs.Keys.ToArray();
+            pairs.Remove(keys[0]);
+            pairs.Remove(keys[count / 2]);
+            pairs.Remove(keys[count - 1]);
+            Check(pairs);
+            for (int index = count / 4; index < count / 2; index++)
+                pairs.Remove(keys[index]);
+            pairs.Add("replacement", new string('a', 1400));
+            pairs.Add("after", new string('\u0100', 70_000));
+            Check(pairs);
+            foreach (string key in keys)
+                pairs.Remove(key);
+            Check(pairs);
+        }
+
+        static void Check(Dictionary<string, string?> pairs)
+        {
+            var contents = pairs.ToArray();
+            byte[] expected = BitConverter.GetBytes(contents.Length).Concat(contents.SelectMany(pair =>
+                LuminPackSerializer.Serialize(pair.Key).Concat(LuminPackSerializer.Serialize(pair.Value)))).ToArray();
+            var active = pairs.GetEnumerator();
+            byte[] output = LuminPackSerializer.Serialize(pairs);
+            Assert.Equal(expected, output);
+            Assert.Equal(expected, LuminPackSerializer.Serialize<IDictionary<string, string?>>(pairs));
+            Assert.Equal(expected, LuminPackSerializer.Serialize<IReadOnlyDictionary<string, string?>>(pairs));
+            Assert.Equal(expected, LuminPackSerializer.Serialize(new ReadOnlyDictionary<string, string?>(pairs)));
+            if (LuminPackMarshal.CanPopulateDictionaryEntries<string, string?>())
+                Assert.Equal(expected, LuminPackCollectionAccess.TryAllocateStringMapRecord(pairs));
+
+            foreach (var (key, value) in contents)
+            {
+                Assert.True(active.MoveNext());
+                Assert.Same(key, active.Current.Key);
+                Assert.Same(value, active.Current.Value);
+            }
+            Assert.False(active.MoveNext());
+            var original = (byte[])output.Clone();
+            _ = LuminPackSerializer.Serialize(new Dictionary<string, string?> { ["other"] = "data" });
+            Assert.Equal(original, output);
+        }
     }
 
     /// <summary>Exposes a reversed interface view of string keys.</summary>

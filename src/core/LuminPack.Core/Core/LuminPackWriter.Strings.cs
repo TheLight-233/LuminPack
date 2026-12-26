@@ -1157,6 +1157,40 @@ namespace LuminPack.Core
         }
 
 #if NET8_0_OR_GREATER
+        /// <summary>Writes one or two UTF-16 code units in their compact or native form on little-endian 64-bit targets.</summary>
+        /// <param name="current">The first byte of the record with room for the raw payload.</param>
+        /// <param name="value">The captured text.</param>
+        /// <param name="length">The validated length of one or two characters.</param>
+        /// <returns>The complete record width.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int WriteTinyUtf16Record(ref byte current, string value, int length)
+        {
+            if (length == 1)
+            {
+                char unit = value[0];
+                if (unit <= 0xFF)
+                {
+                    Write(ref current, StringSerializer.Latin1Header(1));
+                    Unsafe.Add(ref current, sizeof(int)) = (byte)unit;
+                    return sizeof(int) + 1;
+                }
+                Write(ref current, sizeof(char));
+                Write(ref Unsafe.Add(ref current, sizeof(int)), unit);
+                return sizeof(int) + sizeof(char);
+            }
+
+            uint pair = LuminPackReader.Read<uint>(ref Unsafe.As<char, byte>(ref Unsafe.AsRef(in value.GetPinnableReference())));
+            if ((pair & 0xFF00FF00U) == 0)
+            {
+                Write(ref current, StringSerializer.Latin1Header(2));
+                Write(ref Unsafe.Add(ref current, sizeof(int)), (ushort)(pair | (pair >> 8)));
+                return sizeof(int) + 2;
+            }
+            // Both UTF-16 units follow their four-byte header in one little-endian store.
+            Write(ref current, ((ulong)pair << 32) | sizeof(uint));
+            return 2 * sizeof(int);
+        }
+
         /// <summary>Writes the header of a bounded scalar record with room for both forms.</summary>
         /// <param name="record">The start of the reserved record.</param>
         /// <param name="value">The captured string on a 64-bit target.</param>
@@ -1798,37 +1832,9 @@ namespace LuminPack.Core
                     Write(ref current, value is null ? LuminPackCode.NullCollection : 0);
                     written = sizeof(int);
                 }
-                else if (length == 1)
+                else if (length <= 2 && BitConverter.IsLittleEndian)
                 {
-                    char unit = value![0];
-                    if (unit <= 0xFF)
-                    {
-                        Write(ref current, StringSerializer.Latin1Header(1));
-                        Unsafe.Add(ref current, sizeof(int)) = (byte)unit;
-                        written = sizeof(int) + 1;
-                    }
-                    else
-                    {
-                        Write(ref current, sizeof(char));
-                        Write(ref Unsafe.Add(ref current, sizeof(int)), unit);
-                        written = sizeof(int) + sizeof(char);
-                    }
-                }
-                else if (length == 2 && BitConverter.IsLittleEndian)
-                {
-                    uint pair = LuminPackReader.Read<uint>(ref Unsafe.As<char, byte>(ref Unsafe.AsRef(in value!.GetPinnableReference())));
-                    if ((pair & 0xFF00FF00U) == 0)
-                    {
-                        Write(ref current, StringSerializer.Latin1Header(2));
-                        Write(ref Unsafe.Add(ref current, sizeof(int)), (ushort)(pair | (pair >> 8)));
-                        written = sizeof(int) + 2;
-                    }
-                    else
-                    {
-                        // Both UTF-16 units follow their four-byte header in one little-endian store.
-                        Write(ref current, ((ulong)pair << 32) | sizeof(uint));
-                        written = 2 * sizeof(int);
-                    }
+                    written = WriteTinyUtf16Record(ref current, value!, length);
                 }
                 else
                 {
