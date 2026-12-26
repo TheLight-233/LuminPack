@@ -14,6 +14,7 @@ internal static class SerializerImmutablePayloadRegression
     internal static void Run(MetadataReference[] references)
     {
         const string StringMap = "ReadImmutableStringDictionary";
+        const string StringSet = "TryReadImmutableStringSet";
         const string IdentitySet = "TryCreateIdentityImmutableHashSet";
         const string List = "CreateImmutableList";
         const string Dictionary = "CreateImmutableDictionary";
@@ -30,8 +31,8 @@ internal static class SerializerImmutablePayloadRegression
             .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
-        string[][] omissions = [[], [StringMap], [IdentitySet], [List], [Dictionary], [Queue], [Traversal], [Reversal], [StackWriter], [RecordWriter], [Borrow],
-            [JsonHash], [JsonSorted], [StringMap, IdentitySet, List, Dictionary, Queue, Traversal, Reversal, StackWriter, RecordWriter, Borrow, JsonHash, JsonSorted], []];
+        string[][] omissions = [[], [StringMap], [StringSet], [IdentitySet], [List], [Dictionary], [Queue], [Traversal], [Reversal], [StackWriter], [RecordWriter], [Borrow],
+            [JsonHash], [JsonSorted], [StringMap, StringSet, IdentitySet, List, Dictionary, Queue, Traversal, Reversal, StackWriter, RecordWriter, Borrow, JsonHash, JsonSorted], []];
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("ImmutablePayload" + mode,
@@ -59,6 +60,8 @@ internal static class SerializerImmutablePayloadRegression
                         throw new InvalidOperationException("Incorrect selection of " + helper + " in " + mode);
                 if (all.Contains("." + StringMap + "<", StringComparison.Ordinal) == missing.Contains(StringMap))
                     throw new InvalidOperationException("Stale string-key map reader in " + mode);
+                if (all.Contains("." + StringSet + "<", StringComparison.Ordinal) == missing.Contains(StringSet))
+                    throw new InvalidOperationException("Stale immutable string set reader in " + mode);
                 bool traversal = !missing.Contains(Traversal) && !missing.Contains(Reversal);
                 if (all.Contains(".WriteImmutableRawStack(ref operationState, forwards!", StringComparison.Ordinal) !=
                     (traversal && !missing.Contains(StackWriter)) ||
@@ -153,6 +156,16 @@ internal static class SerializerImmutablePayloadRegression
                 if (objectView.Count != 3 || objectCopy.Count != 3 || objectCopy["key-1"] != null ||
                     objectView["key-0"].Number != 7 || objectCopy["key-2"].Number != 7)
                     throw new Exception("String-key immutable object map changed.");
+                var previousSet = Enumerable.Range(0, 33).Select(i => "item-" + i).ToImmutableHashSet();
+                var setValues = previousSet.ToArray();
+                setValues[9] = setValues[15];
+                ImmutableHashSet<string> concreteSet = previousSet;
+                IImmutableSet<string> setView = previousSet;
+                byte[] setBytes = LuminPackSerializer.Serialize(setValues);
+                LuminPackSerializer.Deserialize(setBytes, ref concreteSet);
+                LuminPackSerializer.Deserialize(setBytes, ref setView);
+                if (concreteSet.Count != 32 || !concreteSet.SetEquals(setValues) || !concreteSet.SequenceEqual(setView) || previousSet.Count != 33)
+                    throw new Exception("Immutable string set candidate or duplicate handling changed.");
                 var prior = set;
                 bool truncated = false;
                 try { LuminPackSerializer.Deserialize(members.AsSpan(0, members.Length - 1), ref set); }

@@ -385,7 +385,12 @@ internal static class FormatterCapabilities
             {
                 if (concrete == "ImmutableHashSet" &&
                     FormatterImmutableTraits.HasStagedFactory(compilation, concrete, "CreateFrameworkImmutableHashSet"))
+                {
                     result.Add("BuildFrameworkImmutableHashSet");
+                    if (modern && !unity && element.SpecialType == SpecialType.System_String &&
+                        FormatterImmutableTraits.HasStringSetReader(compilation))
+                        result.Add("ImmutableStringSetReader");
+                }
                 if (concrete == "ImmutableSortedSet" &&
                     FormatterImmutableTraits.HasStagedFactory(compilation, concrete, "CreateOrderedSetIfSupported"))
                     result.Add("BuildOrderedImmutableSortedSet");

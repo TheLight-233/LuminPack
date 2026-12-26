@@ -56,6 +56,72 @@ public sealed class ImmutableStringSetReuseTest
         Assert.Null(b);
     }
 
+    /// <summary>Checks the two seed policies across subtree boundaries, including a pooled staging buffer.</summary>
+    [Theory]
+    [InlineData(3)]
+    [InlineData(16)]
+    [InlineData(31)]
+    [InlineData(128)]
+    [InlineData(4097)]
+    public void ChangedSetPreservesOnlyEligibleStringReferences(int count)
+    {
+        var source = Enumerable.Range(0, count).Select(i => "element-" + i.ToString("D7")).ToImmutableHashSet();
+        var ordered = source.ToArray();
+        foreach (int index in new[] { 0, count / 2, count - 1 })
+        {
+            var input = ordered.ToArray();
+            input[index] = "different-\u4E2D-" + index;
+            var bytes = LuminPackSerializer.Serialize(input);
+            var expected = input.ToImmutableHashSet();
+            var target = source;
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref target));
+            Assert.NotSame(source, target);
+            Assert.Equal(expected.ToArray(), target.ToArray());
+            Assert.Equal(ordered, source.ToArray());
+            int other = index == count - 1 ? 0 : index + 1;
+            Assert.True(target.TryGetValue(ordered[other], out string? retained));
+            Assert.Same(ordered[other], retained);
+            Assert.Equal(expected.Remove(input[index]).Add("added").ToArray(), target.Remove(input[index]).Add("added").ToArray());
+
+            if (count < 16)
+                continue;
+            IImmutableSet<string> view = source;
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref view));
+            Assert.Equal(expected.ToArray(), view.ToArray());
+            Assert.True(view.TryGetValue(ordered[other], out string? selected));
+            if (other < index)
+                Assert.Same(ordered[other], selected);
+            else
+                Assert.NotSame(ordered[other], selected);
+        }
+    }
+
+    /// <summary>Rebuilds out-of-order duplicate groups and publishes the candidate only after the final checked string.</summary>
+    [Fact]
+    public void ReorderedStringGroupsKeepFirstOccurrenceAndFailureBoundary()
+    {
+        var input = Enumerable.Range(0, 257).Select(i => "group-" + i).ToArray();
+        var source = input.ToImmutableHashSet();
+        input = source.ToArray();
+        Array.Reverse(input);
+        input[3] = null!;
+        input[5] = null!;
+        input[7] = input[2];
+        input[^1] = input[1];
+        var expected = input.ToImmutableHashSet();
+        byte[] bytes = LuminPackSerializer.Serialize(input);
+        var target = source;
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref target));
+        Assert.Same(source, target);
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref target));
+        Assert.Equal(expected.ToArray(), target.ToArray());
+        Assert.Equal(expected.Remove(input[2]).ToArray(), target.Remove(input[2]).ToArray());
+        var previous = target;
+        byte[] complete = LuminPackSerializer.Serialize(previous);
+        Assert.Equal(complete.Length, LuminPackSerializer.Deserialize(complete, ref target));
+        Assert.Same(previous, target);
+    }
+
     /// <summary>Rejects complete-header, partial-payload and malformed string records before publication.</summary>
     [Fact]
     public void TruncationAndMalformedStringsKeepOriginalSets()

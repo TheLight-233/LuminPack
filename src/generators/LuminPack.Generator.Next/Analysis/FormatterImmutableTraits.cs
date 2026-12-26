@@ -254,11 +254,38 @@ internal static class FormatterImmutableTraits
                 method.Parameters[2] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Boolean } &&
                 SymbolEqualityComparer.Default.Equals(method.ReturnType, result.Construct(
                     compilation.GetSpecialType(SpecialType.System_String), method.TypeParameters[0])));
-
-        static bool StructParameter(ITypeParameterSymbol parameter, ITypeSymbol contract) =>
-            parameter.HasValueTypeConstraint && !parameter.HasUnmanagedTypeConstraint && parameter.ConstraintTypes.Length == 1 &&
-            SymbolEqualityComparer.Default.Equals(parameter.ConstraintTypes[0], contract);
     }
+
+    /// <summary>Checks the public string-set reader and the exact closed candidate type.</summary>
+    /// <param name="compilation">The consumer's framework and runtime references.</param>
+    /// <returns>Whether the generator can call the optional reader.</returns>
+    internal static bool HasStringSetReader(Compilation compilation)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Utility.LuminTreeStorage");
+        var set = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableHashSet`1")
+            ?.Construct(compilation.GetSpecialType(SpecialType.System_String));
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader");
+        var profile = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        return owner is { DeclaredAccessibility: Accessibility.Public, IsStatic: true } && set != null && reader != null &&
+            profile != null && owner.GetMembers("TryReadImmutableStringSet").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
+                StructParameter(method.TypeParameters[0], profile) &&
+                method.Parameters.Length == 5 && method.Parameters[0].RefKind == RefKind.Ref &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, reader) &&
+                method.Parameters[1] is { RefKind: RefKind.None, Type: IArrayTypeSymbol { IsSZArray: true, ElementType.SpecialType: SpecialType.System_String } } &&
+                method.Parameters[2] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32 } &&
+                method.Parameters[3].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(method.Parameters[3].Type, set) &&
+                method.Parameters[4] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Boolean } &&
+                SymbolEqualityComparer.Default.Equals(method.ReturnType, set));
+    }
+
+    /// <summary>Checks an options or strategy type parameter for exactly one interface constraint.</summary>
+    /// <param name="parameter">The helper's generic parameter.</param>
+    /// <param name="contract">The required interface.</param>
+    /// <returns>Whether the generated struct argument can satisfy this declaration.</returns>
+    private static bool StructParameter(ITypeParameterSymbol parameter, ITypeSymbol contract) =>
+        parameter.HasValueTypeConstraint && !parameter.HasUnmanagedTypeConstraint && parameter.ConstraintTypes.Length == 1 &&
+        SymbolEqualityComparer.Default.Equals(parameter.ConstraintTypes[0], contract);
 
     /// <summary>Checks that the string map factory accepts a completed pair prefix and a candidate map.</summary>
     /// <param name="compilation">The referenced runtime and collection types.</param>

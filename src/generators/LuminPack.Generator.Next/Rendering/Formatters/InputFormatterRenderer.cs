@@ -26,6 +26,9 @@ internal static class InputFormatterRenderer
                 // Keep the element owner call so the enclosing policy can redirect it to its checked payload.
                 if (owner.Definition == GenericIdentity.Nullable)
                     return ClosedGenericOwnerFile.Render(set, owner, GeneratedOperations.BinaryRead, allowFreshStruct: false);
+                if (redirect.Limits.String != int.MaxValue && owner.Supports("ImmutableStringSetReader") &&
+                    FormatterRegistry.FindSequence(owner.Definition) is { } immutableSet)
+                    return ImmutableInterfaceOwnerFile.RenderInputRead(set, SequenceOwnerFact.ForScalar(immutableSet, owner.Type, "string"));
                 if (redirect.Limits.String != int.MaxValue && owner.Supports("StringSetRefill") &&
                     FormatterRegistry.FindSequence(owner.Definition) is { } stringSet)
                     return CheckedSet(SequenceOwnerFact.ForScalar(stringSet, owner.Type, "string"));
@@ -74,8 +77,13 @@ internal static class InputFormatterRenderer
         foreach (SequenceOwnerFact fact in set.SequenceOwners ?? Array.Empty<SequenceOwnerFact>())
             if (Matches(fact.DeclaredType, target))
             {
-                if (redirect.Limits.String != int.MaxValue && set.FindFormatter(fact.DeclaredType)?.Supports("StringSetRefill") == true)
-                    return CheckedSet(fact);
+                if (redirect.Limits.String != int.MaxValue && set.FindFormatter(fact.DeclaredType) is { } sequence)
+                {
+                    if (sequence.Supports("ImmutableStringSetReader"))
+                        return ImmutableInterfaceOwnerFile.RenderInputRead(set, fact);
+                    if (sequence.Supports("StringSetRefill"))
+                        return CheckedSet(fact);
+                }
                 if (fact.Element != null && fact.Family.Payload != null)
                     return fact.Family.Payload(set, fact.WithInput(redirect), GeneratedOperations.BinaryRead);
             }

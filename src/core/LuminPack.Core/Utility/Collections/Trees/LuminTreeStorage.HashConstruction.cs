@@ -121,6 +121,12 @@ public static partial class LuminTreeStorage
             var comparer = ImmutableHashSetConstructors<T>.Comparer;
             if (preserveFirstHashCallback && items[0] is { } first)
                 _ = comparer.GetHashCode(first);
+            if (typeof(T) == typeof(string) && count >= 3 && ImmutableHashSetLayout<string>.Hash.Tree.HasFactory)
+            {
+                object stringRoot = LinkStringHash((string[])(object)items, keys, 0, count,
+                    ImmutableHashSetConstructors<T>.EmptyTree!, ImmutableHashSetConstructors<T>.EmptyList!);
+                return wrap(stringRoot, comparer, count);
+            }
             object root = LinkHash(ImmutableHashSetConstructors<T>.EmptyTree!, ImmutableHashSetConstructors<T>.EmptyList!,
                 in ImmutableHashSetLayout<T>.Hash, items, keys, 0, count - 1);
             return wrap(root, comparer, count);
@@ -228,6 +234,34 @@ public static partial class LuminTreeStorage
                 in ImmutableHashSetLayout<int>.Hash, value, value, left, right, count);
         }
     }
+
+    /// <summary>Links distinct string buckets through the verified closed node constructor.</summary>
+    /// <param name="items">The decoded elements in input order.</param>
+    /// <param name="keys">Strictly ordered hashes and their original element indices.</param>
+    /// <param name="start">The first sorted index in this subtree.</param>
+    /// <param name="count">The number of elements in this subtree, at least two.</param>
+    /// <param name="empty">The shared empty tree.</param>
+    /// <param name="emptyList">The shared empty collision list.</param>
+    /// <returns>The root of the frozen lower-median subtree.</returns>
+    private static object LinkStringHash(string[] items, long[] keys, int start, int count, object empty, object emptyList)
+    {
+        int before = (count - 1) >> 1;
+        int middle = start + before;
+        int after = count - before - 1;
+        object left = before == 0 ? empty : before == 1
+            ? Node(items, keys[start], empty, empty, emptyList, 1)
+            : LinkStringHash(items, keys, start, before, empty, emptyList);
+        object right = after == 1 ? Node(items, keys[middle + 1], empty, empty, emptyList, 1)
+            : LinkStringHash(items, keys, middle + 1, after, empty, emptyList);
+        return Node(items, keys[middle], left, right, emptyList, count);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static object Node(string[] items, long key, object left, object right, object emptyList, int count)
+        {
+            return InitializeHashNode(NodeAllocators.ImmutableHashSetNode<string>.New(), emptyList,
+                in ImmutableHashSetLayout<string>.Hash, (int)(key >> 32), items[(int)(uint)key], left, right, count);
+        }
+    }
 #endif
 
     /// <summary>Orders hashes and constructs only the final nodes, preserving the first element of each equality class.</summary>
@@ -256,48 +290,60 @@ public static partial class LuminTreeStorage
             if (TrySortHashes(items, count, keys))
                 return BuildDistinctHashSet(items, count, keys, preserveFirstHashCallback: false);
 
-            // TrySortHashes leaves all packed hash/index keys ordered even when hashes collide.
-            int[] groups = ArrayPool<int>.Shared.Rent(count);
-            try
-            {
-                int unique = 0, groupCount = 0;
-                var comparer = EqualityComparer<T>.Default;
-                for (int start = 0; start < count;)
-                {
-                    int hash = (int)(keys[start] >> 32);
-                    int end = start + 1;
-                    while (end < count && (int)(keys[end] >> 32) == hash)
-                        end++;
-                    int first = unique;
-                    groups[groupCount++] = first;
-                    for (int index = start; index < end; index++)
-                    {
-                        long key = keys[index];
-                        T item = items[(int)(uint)key];
-                        int prior = first;
-                        while (prior < unique && !comparer.Equals(items[(int)(uint)keys[prior]], item))
-                            prior++;
-                        if (prior == unique)
-                            keys[unique++] = key;
-                    }
-                    start = end;
-                }
-                var result = ImmutableHashSet.Create(items[0]);
-                object root = Field<object>(result, ImmutableHashSetLayout<T>.Root);
-                var offsets = ImmutableHashSetLayout<T>.Hash;
-                object empty = Field<object>(root, offsets.Tree.Left);
-                object emptyList = Field<object>(ref Field<byte>(root, offsets.Tree.Value), offsets.Additional);
-                FillGroupedHash(root, empty, emptyList, in offsets, items, keys, groups, groupCount, unique, 0, groupCount - 1);
-                Field<int>(result, ImmutableHashSetLayout<T>.Count) = unique;
-                return result;
-            }
-            finally
-            {
-                ArrayPool<int>.Shared.Return(groups); }
+            return BuildGroupedHashSet(items, count, keys);
         }
         finally
         {
-            ArrayPool<long>.Shared.Return(keys); }
+            ArrayPool<long>.Shared.Return(keys);
+        }
+    }
+
+    /// <summary>Compacts ordered collision groups while preserving the first value of each equality class.</summary>
+    /// <typeparam name="T">The framework element type.</typeparam>
+    /// <param name="items">The decoded elements in input order.</param>
+    /// <param name="count">The complete checked element count.</param>
+    /// <param name="keys">Ordered packed hashes and original indices, compacted in place.</param>
+    /// <returns>The completed default-comparer set.</returns>
+    private static ImmutableHashSet<T> BuildGroupedHashSet<T>(T[] items, int count, long[] keys)
+    {
+        int[] groups = ArrayPool<int>.Shared.Rent(count);
+        try
+        {
+            int unique = 0, groupCount = 0;
+            var comparer = EqualityComparer<T>.Default;
+            for (int start = 0; start < count;)
+            {
+                int hash = (int)(keys[start] >> 32);
+                int end = start + 1;
+                while (end < count && (int)(keys[end] >> 32) == hash)
+                    end++;
+                int first = unique;
+                groups[groupCount++] = first;
+                for (int index = start; index < end; index++)
+                {
+                    long key = keys[index];
+                    T item = items[(int)(uint)key];
+                    int prior = first;
+                    while (prior < unique && !comparer.Equals(items[(int)(uint)keys[prior]], item))
+                        prior++;
+                    if (prior == unique)
+                        keys[unique++] = key;
+                }
+                start = end;
+            }
+            var result = ImmutableHashSet.Create(items[0]);
+            object root = Field<object>(result, ImmutableHashSetLayout<T>.Root);
+            var offsets = ImmutableHashSetLayout<T>.Hash;
+            object empty = Field<object>(root, offsets.Tree.Left);
+            object emptyList = Field<object>(ref Field<byte>(root, offsets.Tree.Value), offsets.Additional);
+            FillGroupedHash(root, empty, emptyList, in offsets, items, keys, groups, groupCount, unique, 0, groupCount - 1);
+            Field<int>(result, ImmutableHashSetLayout<T>.Count) = unique;
+            return result;
+        }
+        finally
+        {
+            ArrayPool<int>.Shared.Return(groups);
+        }
     }
 
     /// <summary>Completes one unpublished hash node and its balanced child subtrees.</summary>

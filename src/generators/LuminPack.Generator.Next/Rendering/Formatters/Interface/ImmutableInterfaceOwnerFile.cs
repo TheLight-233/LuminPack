@@ -11,8 +11,21 @@ internal static partial class ImmutableInterfaceOwnerFile
 {
     private const string Namespace = "global::System.Collections.Immutable.";
 
-    private static readonly EnumerableOwnerSpec ListSpec = new EnumerableOwnerSpec(Write, c => Read(c, Builder),
-        "staged.Add(item);", BeforeBuilder, AfterBuilder, readInlining: "NoInlining", outlineJson: true);
+    private static readonly EnumerableOwnerSpec ListSpec = CreateListSpec(allowStringSetReader: true);
+
+    /// <summary>Selects the projectable element loop when the enclosing read limits individual strings.</summary>
+    /// <param name="allowStringSetReader">Whether a helper can own the checked string reads.</param>
+    /// <returns>The list and set operations for the current read policy.</returns>
+    private static EnumerableOwnerSpec CreateListSpec(bool allowStringSetReader) =>
+        new EnumerableOwnerSpec(Write, c => Read(c, Builder, allowStringSetReader), "staged.Add(item);",
+            BeforeBuilder, AfterBuilder, readInlining: "NoInlining", outlineJson: true);
+
+    /// <summary>Leaves individual string reads visible to the requesting root's limit projection.</summary>
+    /// <param name="set">The shared owner catalog.</param>
+    /// <param name="fact">The closed concrete or interface string set.</param>
+    /// <returns>The projectable binary read body.</returns>
+    internal static string RenderInputRead(SharedFormatterSet set, SequenceOwnerFact fact) =>
+        EnumerableOwnerTemplate.Render(set, fact, GeneratedOperations.BinaryRead, CreateListSpec(allowStringSetReader: false));
 
     private static readonly EnumerableOwnerSpec QueueSpec = new EnumerableOwnerSpec(QueueWrite, c => Read(c, Queue),
         "staged = staged.Enqueue(item);", c => c.W.Line("var staged = " + Namespace + "ImmutableQueue<" + c.Scalar + ">.Empty;"),
@@ -512,7 +525,8 @@ internal static partial class ImmutableInterfaceOwnerFile
     /// <summary>Handles read for <c>ImmutableInterfaceOwnerFile</c>.</summary>
     /// <param name="c">The case or formatter context in scope.</param>
     /// <param name="build">The action used to process build.</param>
-    private static void Read(EnumerableOwnerContext c, System.Action<EnumerableOwnerContext> build)
+    /// <param name="allowStringSetReader">Whether the enclosing policy permits a shared string-set reader.</param>
+    private static void Read(EnumerableOwnerContext c, System.Action<EnumerableOwnerContext> build, bool allowStringSetReader = true)
     {
         var w = c.W;
         w.Line("if (length == 0)");
@@ -524,7 +538,7 @@ internal static partial class ImmutableInterfaceOwnerFile
         if (c.Text && (c.Sequence.StartsWith(Namespace + "ImmutableHashSet<", System.StringComparison.Ordinal) ||
             c.Sequence.StartsWith(Namespace + "ImmutableSortedSet<", System.StringComparison.Ordinal)))
         {
-            CandidateTextSetRead(c);
+            CandidateTextSetRead(c, allowStringSetReader);
             return;
         }
         if (c.Supports("BuildBinaryImmutableSortedSet"))
@@ -540,7 +554,7 @@ internal static partial class ImmutableInterfaceOwnerFile
             TextProbeGuard(w);
             w.Line("if (track)");
             w.Open();
-            CandidateTextSetRead(c);
+            CandidateTextSetRead(c, allowStringSetReader);
             w.Line("goto operationComplete_RootRead;");
             w.Close();
         }
@@ -596,7 +610,8 @@ internal static partial class ImmutableInterfaceOwnerFile
     /// last completed set is kept when every decoded string is the same instance it already holds (and a sorted set is still in
     /// its comparer's order); otherwise the decoded strings build a new set, which becomes the next candidate.</summary>
     /// <param name="c">The case or formatter context in scope.</param>
-    private static void CandidateTextSetRead(EnumerableOwnerContext c)
+    /// <param name="allowStringSetReader">Whether an optional helper may consume complete string records.</param>
+    private static void CandidateTextSetRead(EnumerableOwnerContext c, bool allowStringSetReader)
     {
         var w = c.W;
         bool sorted = c.Sequence.StartsWith(Namespace + "ImmutableSortedSet<", System.StringComparison.Ordinal);
@@ -615,6 +630,18 @@ internal static partial class ImmutableInterfaceOwnerFile
         w.Line("var candidate = value as " + concrete + ";");
         w.Line("if (value is null)");
         w.Line("    " + candidate + ".Last.TryGetTarget(out candidate);");
+        if (allowStringSetReader && !sorted && c.Supports("ImmutableStringSetReader"))
+        {
+            if (!throughInterface)
+                TextProbeGuard(w, minimum: 3);
+            w.Line("if (track && " + tree + ".TryReadImmutableStringSet<TLuminProfile>(");
+            w.Line("    ref operationState, items, length, candidate, probeFirst) is { } decoded)");
+            w.Open();
+            w.Line(candidate + ".Last.SetTarget(decoded);");
+            w.Line("value = decoded;");
+            w.Line("goto operationComplete_RootRead;");
+            w.Close();
+        }
         w.Line("bool same = candidate is not null &&");
         w.Line("    candidate.Count == length &&");
         w.Line("    object.ReferenceEquals(candidate.KeyComparer, " + comparer + ");");

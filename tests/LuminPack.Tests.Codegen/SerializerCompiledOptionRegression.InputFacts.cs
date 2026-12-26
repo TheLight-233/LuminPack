@@ -131,6 +131,8 @@ internal static partial class SerializerCompiledOptionRegression
         const string source = """
             using System;
             using System.Collections.Generic;
+            using System.Collections.Immutable;
+            using System.Linq;
             using System.IO;
             using LuminPack;
             using LuminPack.Attribute;
@@ -144,6 +146,8 @@ internal static partial class SerializerCompiledOptionRegression
             public class BoundedDocument { public bool Flag; }
             [LuminPackable, LuminPackOption(UntrustedData = false, MaxStringLength = 2)]
             public class BoundedText { public string Value; }
+            [LuminPackable, LuminPackOption(UntrustedData = false, MaxStringLength = 2)]
+            public class BoundedSet { public ImmutableHashSet<string> Items; public IImmutableSet<string> View; }
             [LuminPackable, LuminPackOption(MaxDepth = 1)]
             public class BoundedDepth { public BoundedDepth Child; }
             public static class Entry
@@ -162,6 +166,15 @@ internal static partial class SerializerCompiledOptionRegression
                     var text = new BoundedText { Value = "abc" };
                     Reject(() => LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(text), ref text),
                         "The declared string limit was lost in a trusted scope.");
+                    var names = Enumerable.Range(0, 24).Select(i => i.ToString()).ToImmutableHashSet();
+                    var bounded = new BoundedSet { Items = names, View = names };
+                    var longer = names.Remove("0").Add("abc");
+                    byte[] items = LuminPackSerializer.Serialize(new BoundedSet { Items = longer, View = names });
+                    byte[] view = LuminPackSerializer.Serialize(new BoundedSet { Items = names, View = longer });
+                    Reject(() => LuminPackSerializer.Deserialize(items, ref bounded), "Accepted an oversized immutable set element.");
+                    Reject(() => LuminPackSerializer.Deserialize(view, ref bounded), "Accepted an oversized immutable set interface element.");
+                    if (!ReferenceEquals(bounded.Items, names) || !ReferenceEquals(bounded.View, names))
+                        throw new Exception("An immutable set was replaced before validation completed.");
                     var recursive = new BoundedDepth { Child = new BoundedDepth() };
                     Reject(() => LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(recursive), ref recursive),
                         "The declared depth limit was lost in a trusted scope.");
