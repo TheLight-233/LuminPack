@@ -97,6 +97,15 @@ class Codec:
                 c.POINTER(c.c_size_t), c.c_char_p, c.c_size_t,
             ]
             lib.lp_transcode.restype = c.c_int
+            if sys.implementation.name == "cpython":
+                # The extension borrows the library, capsule name and function as one unit.
+                capsule = c.PYFUNCTYPE(c.py_object, c.c_void_p, c.c_char_p, c.c_void_p)(
+                    ("PyCapsule_New", c.pythonapi)
+                )
+                name = b"luminpack.lp_transcode.1"
+                self._native_transcode = (
+                    Codec, Codec._transcode, lib, name, capsule(lib.lp_transcode, name, None)
+                )
         else:
             self._transcode = None
 
@@ -115,6 +124,8 @@ class Codec:
             capacity, target_format, c.byref(written), error, len(error),
         ):
             raise ValueError(error.value.decode(errors="replace"))
+        if written.value > capacity:
+            raise ValueError("Invalid native result length")
         return written.value
 
     def decode(self, data: bytes, fmt=Format.BINARY):

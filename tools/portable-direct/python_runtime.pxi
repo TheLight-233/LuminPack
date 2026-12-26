@@ -1,7 +1,11 @@
 # Shared runtime embedded into each generated Cython model module.
-from libc.stdint cimport int32_t, int64_t, uint32_t, uint8_t
-from libc.string cimport memcpy
+from libc.stdint cimport int32_t, int64_t, uint32_t, uint8_t, uint64_t
+from libc.string cimport memcpy, memset
+from cpython.list cimport PyList_New, PyList_SET_ITEM
+from cpython.ref cimport Py_INCREF
 from cpython.bytes cimport PyBytes_AS_STRING, PyBytes_FromStringAndSize
+from cpython.pycapsule cimport PyCapsule_IsValid, PyCapsule_GetPointer
+from cpython.buffer cimport Py_buffer, PyObject_GetBuffer, PyBuffer_Release, PyBUF_WRITABLE, PyBUF_SIMPLE
 from cpython.unicode cimport PyUnicode_DecodeLatin1
 import sys
 
@@ -128,16 +132,19 @@ cdef class Reader:
             return PyUnicode_DecodeLatin1(self.take(h >> 1), h >> 1, NULL)
         return self.take(h)[:h].decode('utf-16-le','surrogatepass')
 
-cdef inline void write_int(DirectBytes& out, int32_t v) except *:
+cdef inline int write_int(DirectBytes& out, int32_t v) except -1:
     out.append(<const char*>&v, 4)
+    return 0
 
-cdef inline void write_long(DirectBytes& out, int64_t v) except *:
+cdef inline int write_long(DirectBytes& out, int64_t v) except -1:
     out.append(<const char*>&v, 8)
+    return 0
 
-cdef inline void write_float(DirectBytes& out, float v) except *:
+cdef inline int write_float(DirectBytes& out, float v) except -1:
     out.append(<const char*>&v, 4)
+    return 0
 
-cdef inline void write_text(DirectBytes& out, object text) except *:
+cdef inline int write_text(DirectBytes& out, object text) except -1:
     cdef bytes data
     cdef Py_ssize_t n
     if text is None:
@@ -155,3 +162,102 @@ cdef inline void write_text(DirectBytes& out, object text) except *:
             raise ValueError("String too large")
         write_int(out, <int32_t>len(data))
         out.append(PyBytes_AS_STRING(data), len(data))
+    return 0
+
+
+# Exact integers in the byte domain cannot collide. At the first other
+# key, materialize the prefix once so Python subclasses retain equality
+# and hashing against every prior key.
+cdef inline set track_key(uint64_t* bits, set seen, object key):
+    cdef int64_t number
+    cdef uint64_t bit
+    if seen is None:
+        if type(key) is int:
+            number = key
+            if <uint64_t>number < 256:
+                bit = (<uint64_t>1) << (number & 63)
+                if bits[number >> 6] & bit:
+                    raise ValueError("Duplicate key")
+                bits[number >> 6] |= bit
+                return None
+        seen = expand_keys(bits)
+    if key in seen:
+        raise ValueError("Duplicate key")
+    seen.add(key)
+    return seen
+
+
+cdef set expand_keys(uint64_t* bits):
+    cdef set seen = set()
+    cdef int word, i
+    for word in range(4):
+        if bits[word]:
+            for i in range(64):
+                if bits[word] & ((<uint64_t>1) << i):
+                    seen.add((word << 6) + i)
+    return seen
+
+
+ctypedef int (*Convert)(const char*, size_t, int, char*, size_t, int, size_t*, char*, size_t) noexcept nogil
+
+
+# Hold the binding and export the destination for the whole native call.
+# A concurrent resize must fail while the library is using the buffer.
+cdef Py_ssize_t native_convert(tuple binding, bytes data, int source, bytearray output, int target) except -1:
+    cdef Convert convert = <Convert>PyCapsule_GetPointer(binding[4], "luminpack.lp_transcode.1")
+    cdef char error[256]
+    cdef size_t written = 0
+    cdef int status
+    cdef Py_buffer view
+    cdef const char* begin = PyBytes_AS_STRING(data)
+    cdef size_t length = len(data)
+    memset(error, 0, sizeof(error))
+    PyObject_GetBuffer(output, &view, PyBUF_WRITABLE)
+    try:
+        with nogil:
+            status = convert(begin, length, source, <char*>view.buf, view.len, target,
+                             &written, error, sizeof(error))
+        if status:
+            raise ValueError(error[:256].split(b'\0', 1)[0].decode(errors='replace'))
+        if written > <size_t>view.len:
+            raise ValueError("Invalid native result length")
+        return <Py_ssize_t>written
+    finally:
+        PyBuffer_Release(&view)
+
+
+cdef Py_ssize_t transcode(codec, bytes data, source, bytearray output, target, bint reading) except -1:
+    cdef Py_ssize_t size
+    convert = getattr(codec, '_transcode', None)
+    if convert is None:
+        if reading:
+            size = codec.decode(data, source).encode_into(output)
+        else:
+            size = codec.decode(data).encode_into(output, target)
+    else:
+        # Third-party codecs keep their own converter, including any custom
+        # attribute access. Only inspect the built-in class for the capsule.
+        module = sys.modules.get('luminpack')
+        binding = getattr(codec, '_native_transcode', None) if type(codec) is getattr(module, 'Codec', None) else None
+        if (type(data) is bytes and type(output) is bytearray and
+                type(binding) is tuple and len(binding) == 5 and type(codec) is binding[0] and
+                getattr(convert, '__func__', None) is binding[1] and
+                getattr(convert, '__self__', None) is codec and getattr(codec, '_lib', None) is binding[2] and
+                PyCapsule_IsValid(binding[4], "luminpack.lp_transcode.1")):
+            return native_convert(binding, data, source, output, target)
+        size = convert(data, source, output, target)
+    if output is None or size < 0 or size > len(output):
+        raise ValueError('Invalid native result length')
+    return size
+
+
+cdef bytes copy_binary(bytearray scratch, Py_ssize_t size):
+    # Keep the immutable snapshot used by the generated binary reader.
+    cdef Py_buffer view
+    PyObject_GetBuffer(scratch, &view, PyBUF_SIMPLE)
+    try:
+        if size < 0 or size > view.len:
+            raise ValueError("Invalid native result length")
+        return PyBytes_FromStringAndSize(<const char*>view.buf, size)
+    finally:
+        PyBuffer_Release(&view)

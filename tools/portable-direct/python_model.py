@@ -101,7 +101,7 @@ def emit(s):
             wr = [
                 "if v is None:",
                 "    write_int(out,-1)",
-                "    return",
+                "    return 0",
                 "if not isinstance(v,"
                 + ("dict" if strings else "(list,tuple)")
                 + "): raise TypeError('Invalid collection')",
@@ -110,38 +110,60 @@ def emit(s):
             ]
             if dic:
                 key = s.shape(w["key"])
-                rd += ["result=" + ("{}" if strings else "[]")]
-                if not strings:
-                    rd += ["seen=set()"]
-                    wr += ["seen=set()"]
-                rd += [
-                    "for i in range(count):",
-                    f"    key=rd_{key}(r)",
-                    "    if key is None: raise ValueError('Null key')",
-                    "    if key in "
-                    + ("result" if strings else "seen")
-                    + ": raise ValueError('Duplicate key')",
-                ]
                 if strings:
-                    rd += [f"    result[key]=rd_{ch}(r)"]
-                else:
-                    rd += ["    seen.add(key)", f"    result.append([key,rd_{ch}(r)])"]
-                wr += [
-                    "for key,x in " + ("(<dict>v).items()" if strings else "v") + ":",
-                    "    if key is None: raise ValueError('Null key')",
-                ]
-                if not strings:
-                    wr += [
-                        "    if key in seen: raise ValueError('Duplicate key')",
-                        "    seen.add(key)",
+                    rd += [
+                        "result={}",
+                        "for i in range(count):",
+                        f"    key=rd_{key}(r)",
+                        "    if key is None: raise ValueError('Null key')",
+                        "    if key in result: raise ValueError('Duplicate key')",
+                        f"    result[key]=rd_{ch}(r)",
+                        "return result",
                     ]
-                wr += [f"    wr_{key}(out,key)", f"    wr_{ch}(out,x)"]
-                rd += ["return result"]
+                    wr += [
+                        "for key,x in (<dict>v).items():",
+                        "    if key is None: raise ValueError('Null key')",
+                        f"    wr_{key}(out,key)",
+                        f"    wr_{ch}(out,x)",
+                    ]
+                else:
+                    track = [
+                        "cdef uint64_t bits[4]",
+                        "cdef set seen=None",
+                        "memset(bits,0,sizeof(bits))",
+                    ]
+                    rd += track + [
+                        "result=[]",
+                        "for i in range(count):",
+                        f"    key=rd_{key}(r)",
+                        "    seen=track_key(bits,seen,key)",
+                        f"    result.append([key,rd_{ch}(r)])",
+                        "return result",
+                    ]
+                    wr += track + [
+                        "for key,x in v:",
+                        "    if key is None: raise ValueError('Null key')",
+                        "    seen=track_key(bits,seen,key)",
+                        f"    wr_{key}(out,key)",
+                        f"    wr_{ch}(out,x)",
+                    ]
             else:
-                rd += [f"return [rd_{ch}(r) for i in range(count)]"]
+                # count() validated the input and limits. Cap speculative list
+                # storage and transfer one owned reference into each fresh slot.
+                rd += [
+                    "cdef list values",
+                    "if count > 1024:",
+                    f"    return [rd_{ch}(r) for i in range(count)]",
+                    "values=PyList_New(count)",
+                    "for i in range(count):",
+                    f"    item=rd_{ch}(r)",
+                    "    Py_INCREF(item)",
+                    "    PyList_SET_ITEM(values,i,item)",
+                    "return values",
+                ]
                 wr += ["for x in v:", f"    wr_{ch}(out,x)"]
         fn(f"cdef inline object rd_{n}(Reader r)", rd)
-        fn(f"cdef inline void wr_{n}(DirectBytes& out,object v) except *", wr)
+        fn(f"cdef inline int wr_{n}(DirectBytes& out,object v) except -1", wr + ["return 0"])
     for t, c in s.contracts.items():
         n = s.names[t]
         fields = c["members"]
@@ -152,7 +174,7 @@ def emit(s):
                 "cdef uint32_t tag",
                 "if v is None:",
                 "    write_int(out,0)",
-                "    return",
+                "    return 0",
                 "raw_tag=v['$type']",
                 "if type(raw_tag) is not int: raise TypeError('Expected Union tag')",
                 "tag=raw_tag",
@@ -165,7 +187,7 @@ def emit(s):
                     f"if tag=={h}:",
                     f"    write_int(out,<int32_t><uint32_t>{h})",
                     f"    store_{case}(out,v['$value'])",
-                    "    return",
+                    "    return 0",
                 ]
             rd += ["raise ValueError('Unknown Union tag')"]
             wr += ["raise ValueError('Unknown Union tag')"]
@@ -176,8 +198,8 @@ def emit(s):
                 ["return {" + ",".join(f"{f}:rd_{ch}(r)" for f, ch in pairs) + "}"],
             )
             fn(
-                f"cdef inline void store_{n}(DirectBytes& out,dict v) except *",
-                store_fields(pairs),
+                f"cdef inline int store_{n}(DirectBytes& out,dict v) except -1",
+                store_fields(pairs) + ["return 0"],
             )
             rd = []
             wr = []
@@ -190,13 +212,15 @@ def emit(s):
                 wr = [
                     "if v is None:",
                     "    out.push_back(<char>255)",
-                    "    return",
+                    "    return 0",
                     f"out.push_back(<char>{len(fields)})",
                 ]
             rd += [f"return body_{n}(r)"]
             wr += [f"store_{n}(out,v)"]
         fn(f"cdef inline object rd_{n}(Reader r)", rd)
-        fn(f"cdef inline void wr_{n}(DirectBytes& out,object v) except *", wr)
+        if c["kind"] != "Union":
+            wr.append("return 0")
+        fn(f"cdef inline int wr_{n}(DirectBytes& out,object v) except -1", wr)
     root = s.names[s.root]
     rd = [
         f"if data is None or len(data)>{s.limits[0]}: raise ValueError('Invalid binary input')",
@@ -223,22 +247,15 @@ def emit(s):
     fn(
         "def decode_json(codec,bytes data,bytearray binary_scratch,fmt=1)",
         [
-            "convert=getattr(codec,'_transcode',None)",
-            "if convert is None:",
-            "    doc=codec.decode(data,fmt)",
-            "    size=doc.encode_into(binary_scratch)",
-            "else:",
-            "    size=convert(data,fmt,binary_scratch,0)",
-            "return decode_binary(bytes(memoryview(binary_scratch)[:size]))",
+            "cdef Py_ssize_t size=transcode(codec,data,fmt,binary_scratch,0,True)",
+            "return decode_binary(copy_binary(binary_scratch,size))",
         ],
     )
     fn(
         "def encode_json_into(codec,value,bytearray output,fmt=1)",
         [
             "data=encode_binary(value)",
-            "convert=getattr(codec,'_transcode',None)",
-            "if convert is None: return codec.decode(data).encode_into(output,fmt)",
-            "return convert(data,0,output,fmt)",
+            "return transcode(codec,data,0,output,fmt,False)",
         ],
     )
     out.extend(["serialize = encode_binary", "deserialize = decode_binary"])
