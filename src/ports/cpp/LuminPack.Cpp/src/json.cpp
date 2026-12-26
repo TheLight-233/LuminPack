@@ -9,8 +9,6 @@ namespace luminpack
 {
 namespace
 {
-constexpr auto end_of_input = std::uint32_t{0x110000};
-
 bool digit(std::uint32_t value) noexcept { return value >= '0' && value <= '9'; }
 bool white(std::uint32_t value) noexcept { return value == ' ' || value == '\n' || value == '\r' || value == '\t'; }
 bool escaped(std::uint32_t value) noexcept { return value < 0x20 || value == '"' || value == '\\'; }
@@ -37,19 +35,6 @@ int hex_value(std::uint32_t value) noexcept
     if (value >= 'A' && value <= 'F')
         return static_cast<int>(value - 'A' + 10);
     return -1;
-}
-
-template<json_encoding Encoding>
-std::uint32_t load_json_unit(const std::byte* source) noexcept
-{
-    if constexpr (Encoding == json_encoding::utf8)
-        return std::to_integer<unsigned char>(*source);
-    else
-    {
-        char16_t value;
-        std::memcpy(&value, source, sizeof(value));
-        return value;
-    }
 }
 
 template<json_encoding Encoding>
@@ -299,14 +284,6 @@ basic_json_reader<Encoding>::basic_json_reader(std::span<const std::byte> input,
 }
 
 template<json_encoding Encoding>
-std::uint32_t basic_json_reader<Encoding>::at(std::size_t offset) const noexcept
-{
-    if (offset == input_.size())
-        return end_of_input;
-    return load_json_unit<Encoding>(input_.data() + offset);
-}
-
-template<json_encoding Encoding>
 std::uint32_t basic_json_reader<Encoding>::next_unit()
 {
     if (position_ == input_.size())
@@ -332,23 +309,6 @@ char basic_json_reader<Encoding>::peek()
 }
 
 template<json_encoding Encoding>
-bool basic_json_reader<Encoding>::consume(char token)
-{
-    skip_whitespace();
-    if (at(position_) != static_cast<unsigned char>(token))
-        return false;
-    position_ += sizeof(unit);
-    return true;
-}
-
-template<json_encoding Encoding>
-void basic_json_reader<Encoding>::expect(char token)
-{
-    if (!consume(token))
-        throw wire_error("Unexpected delimiter in LuminPack JSON.");
-}
-
-template<json_encoding Encoding>
 bool basic_json_reader<Encoding>::consume_literal(std::string_view literal)
 {
     skip_whitespace();
@@ -363,12 +323,6 @@ bool basic_json_reader<Encoding>::consume_literal(std::string_view literal)
     }
     position_ = offset;
     return true;
-}
-
-template<json_encoding Encoding>
-bool basic_json_reader<Encoding>::consume_null()
-{
-    return consume_literal("null");
 }
 
 template<json_encoding Encoding>
@@ -420,7 +374,7 @@ std::span<const std::byte> basic_json_reader<Encoding>::number_token()
         while (digit(at(offset)));
     }
     const auto end = at(offset);
-    if (end != end_of_input && end != ',' && end != ']' && end != '}' && !white(end))
+    if (!number_end(end))
         throw wire_error("Invalid numeric token boundary in LuminPack JSON.");
     position_ = offset;
     return input_.subspan(start, offset - start);
@@ -522,6 +476,16 @@ std::u16string basic_json_reader<Encoding>::read_string()
     if (at(end) == '"')
     {
         const auto payload = source.first(length);
+        if constexpr (Encoding == json_encoding::utf8)
+        {
+            if (length < 16)
+            {
+                const auto* first = reinterpret_cast<const unsigned char*>(payload.data());
+                std::u16string text(first, first + length);
+                position_ = end + sizeof(unit);
+                return text;
+            }
+        }
         std::u16string text(length / sizeof(unit), u'\0');
         if constexpr (Encoding == json_encoding::utf8)
             detail::widen_latin1(payload, std::span(text));
@@ -553,22 +517,6 @@ json_property_name<Encoding> basic_json_reader<Encoding>::read_name()
     std::u16string text;
     read_text_content([&](char16_t unit) { text.push_back(unit); });
     return json_property_name<Encoding>(std::move(text));
-}
-
-template<json_encoding Encoding>
-void basic_json_reader<Encoding>::check_depth(std::size_t depth) const
-{
-    if (max_depth_ != 0 && depth > max_depth_)
-        throw wire_error("LuminPack JSON exceeds the configured depth.");
-}
-
-template<json_encoding Encoding>
-typename basic_json_reader<Encoding>::container basic_json_reader<Encoding>::begin(char opening)
-{
-    check_depth(depth_ + 1);
-    expect(opening);
-    ++depth_;
-    return container(*this);
 }
 
 template<json_encoding Encoding>
@@ -658,13 +606,6 @@ void basic_json_reader<Encoding>::require_end()
     skip_whitespace();
     if (position_ != input_.size())
         throw wire_error("Trailing bytes after a LuminPack JSON document.");
-}
-
-template<json_encoding Encoding>
-void basic_json_writer<Encoding>::token(char value)
-{
-    auto* target = output_.reserve(sizeof(unit)).data();
-    store_json_unit<Encoding>(target, static_cast<unsigned char>(value));
 }
 
 template<json_encoding Encoding>

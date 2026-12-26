@@ -120,6 +120,13 @@ void dotnet_fixtures(const std::filesystem::path& directory)
         bytes("{\"$value\":{\"Value\":123,\"skip\":[{}]}, \"ignore\": {}, \"$type\":4012061332}"));
     require(reversed == tagged, "Read a deferred Union payload before the type property.");
     require(!read_json_document<choice, utf8>(bytes("null")), "Read a null JSON Union.");
+    require(read_json_document<choice, utf8>(bytes(
+        R"({"$type":4012061332,"$value":{"Value":123},"extra":[false,null]})")) == tagged,
+        "Continue after an ordered Union prefix with an unknown property.");
+    malformed([&] {
+        (void)read_json_document<choice, utf8>(bytes(
+            R"({"$type":4012061332,"$value":{"Value":123},"\u0024value":{}})"));
+    }, "Reject an escaped duplicate after the ordered Union payload.");
 
     constexpr auto utf16 = json_encoding::utf16;
     require(read_json_document<choice, utf8>(
@@ -591,6 +598,69 @@ void custom_json()
     malformed([] {
         (void)read_json_document<luminpack::detail::registered_custom_json_codec<coordinate>>(bytes(u"[-45,72]"));
     }, "A Binary-only Custom contract has no registered JSON reader.");
+}
+
+template<json_encoding Encoding>
+void checked_numbers()
+{
+    using unit = luminpack::json_code_unit<Encoding>;
+    const auto document = [](std::string_view text) { return std::basic_string<unit>(text.begin(), text.end()); };
+    const auto read = [&]<class T>(std::string_view text) {
+        const auto input = document(text);
+        basic_json_reader<Encoding> reader(input);
+        const auto value = reader.template read_number<T>();
+        reader.expect(']');
+        reader.require_end();
+        return value;
+    };
+
+    require(read.template operator()<std::int32_t>("-2147483648]") == std::numeric_limits<std::int32_t>::min() &&
+        read.template operator()<std::uint32_t>("4294967295]") == std::numeric_limits<std::uint32_t>::max() &&
+        read.template operator()<std::int64_t>("-9223372036854775808]") == std::numeric_limits<std::int64_t>::min() &&
+        read.template operator()<std::uint64_t>("18446744073709551615]") == std::numeric_limits<std::uint64_t>::max(),
+        "Read exact integer bounds with a following delimiter.");
+    for (auto invalid : {"-9223372036854775809]", "9223372036854775808]", "0123456789]", "12345678.0]"})
+        malformed([&] { (void)read.template operator()<std::int64_t>(invalid); }, "Invalid decimal integer.");
+    malformed([&] { (void)read.template operator()<std::uint64_t>("18446744073709551616]"); }, "UInt64 overflow.");
+
+    const auto digits = document("-123456789]");
+    for (std::size_t index = 0; index < 8; ++index)
+    {
+        auto bad = digits;
+        for (unsigned value = 0; value < 256; ++value)
+        {
+            if (value >= '0' && value <= '9')
+                continue;
+            bad[index + 1] = static_cast<unit>(value);
+            malformed([&] {
+                basic_json_reader<Encoding> reader(bad);
+                (void)reader.template read_number<std::int32_t>();
+                reader.expect(']');
+                reader.require_end();
+            }, "Reject non-digits in each byte of an eight-digit block.");
+        }
+    }
+
+    require(std::signbit(read.template operator()<float>("-0.00]")) &&
+        std::signbit(read.template operator()<double>("-0]")), "Preserve the sign of floating-point zero.");
+    require(read.template operator()<float>("1677721.6]") == 1677721.6f &&
+        read.template operator()<float>("1677721.7]") == 1677721.7f &&
+        read.template operator()<double>("900719925474099.3]") == 900719925474099.3 &&
+        read.template operator()<double>("0.00000000000000001]") == 1e-17 &&
+        read.template operator()<float>("1.25e2]") == 125.0f, "Round exact quotients and longer floating-point tokens.");
+    for (auto invalid : {"-]", ".2]", "0.]", "01.0]", "2.0e-]", "0.0.0]", "1e999]"})
+        malformed([&] { (void)read.template operator()<float>(invalid); }, "Invalid decimal token.");
+
+    const auto keys = document(R"({"-2147483648":true,"2147483647":false,"\u0031":true,"1":false})");
+    const auto map = read_json_document<numeric_dictionary, Encoding>(bytes(std::basic_string_view<unit>(keys)));
+    require(map && map->size() == 3 && map->at(std::numeric_limits<std::int32_t>::min()) &&
+        !map->at(std::numeric_limits<std::int32_t>::max()) && !map->at(1), "Check quoted keys and escaped duplicates.");
+    for (auto invalid : {R"({"00":true})", R"({"-0":true})", R"({"-2147483649":false})", R"({"2147483648":true})"})
+    {
+        const auto input = document(invalid);
+        malformed([&] { (void)read_json_document<numeric_dictionary, Encoding>(bytes(std::basic_string_view<unit>(input))); },
+            "Invalid quoted integer key.");
+    }
 }
 
 void validation()
@@ -1070,6 +1140,8 @@ int main(int argc, char** argv)
         unicode_property_heads();
         dense_property_lookup();
         ordered_int32_runs();
+        checked_numbers<json_encoding::utf8>();
+        checked_numbers<json_encoding::utf16>();
         validation();
         custom_json();
         generated_opening_heads();

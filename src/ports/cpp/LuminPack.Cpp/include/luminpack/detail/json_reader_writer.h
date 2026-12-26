@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include <cfenv>
+#include <cfloat>
 #include <charconv>
 #include <cmath>
 #include <luminpack/detail/json_number_format.h>
@@ -30,6 +32,7 @@ using json_code_unit = std::conditional_t<Encoding == json_encoding::utf8, char,
 
 namespace detail
 {
+inline constexpr auto json_end_of_input = std::uint32_t{0x110000};
 std::size_t json_utf8_encoded_length(std::u16string_view name) noexcept;
 
 template<auto Name>
@@ -279,11 +282,38 @@ public:
     }
 
     /// Enters an object or array, checking its delimiter and the depth limit.
-    [[nodiscard]] container begin(char opening);
+    [[nodiscard]] container begin(char opening)
+    {
+        check_depth(depth_ + 1);
+        expect(opening);
+        ++depth_;
+        return container(*this);
+    }
+
     [[nodiscard]] char peek();
-    [[nodiscard]] bool consume(char token);
-    void expect(char token);
-    [[nodiscard]] bool consume_null();
+
+    [[nodiscard]] bool consume(char token)
+    {
+        if (at(position_) <= ' ')
+            skip_whitespace();
+        if (at(position_) != static_cast<unsigned char>(token))
+            return false;
+        position_ += sizeof(unit);
+        return true;
+    }
+
+    void expect(char token)
+    {
+        if (!consume(token))
+            throw wire_error("Unexpected delimiter in LuminPack JSON.");
+    }
+
+    [[nodiscard]] bool consume_null()
+    {
+        const auto code = at(position_);
+        return (code == 'n' || code <= ' ') && consume_literal("null");
+    }
+
     [[nodiscard]] bool read_bool();
     [[nodiscard]] char16_t read_character();
     [[nodiscard]] std::u16string read_string();
@@ -302,13 +332,15 @@ public:
         else
         {
             constexpr const auto& head = detail::json_property_head<Encoding, Name>;
-            const auto skip = first ? std::size_t{1} : std::size_t{0};
-            const auto width = (head.size() - skip) * sizeof(unit);
-            if (width > input_.size() - position_ ||
-                std::memcmp(input_.data() + position_, head.data() + skip, width) != 0)
-                return false;
-            position_ += width;
-            return true;
+            const auto match = [&]<std::size_t Skip>() {
+                constexpr auto width = (head.size() - Skip) * sizeof(unit);
+                if (width > input_.size() - position_ ||
+                    std::memcmp(input_.data() + position_, head.data() + Skip, width) != 0)
+                    return false;
+                position_ += width;
+                return true;
+            };
+            return first ? match.template operator()<1>() : match.template operator()<0>();
         }
     }
 
@@ -316,46 +348,167 @@ public:
     requires scalar<T> && (!std::same_as<T, char16_t>)
     [[nodiscard]] T read_number()
     {
-        if constexpr (Encoding == json_encoding::utf8)
+        T number;
+        if constexpr (std::floating_point<T>)
         {
-            // from_chars can find the end and convert in one pass. Restrict its
-            // wider grammar to JSON before publishing the cursor.
-            const auto bytes = input_.subspan(position_);
-            if (!bytes.empty())
-            {
-                const auto* first = reinterpret_cast<const char*>(bytes.data());
-                const auto* end = first + bytes.size();
-                const auto* digits = first + (*first == '-');
-                if (digits != end && *digits >= '0' && *digits <= '9' &&
-                    (*digits != '0' || digits + 1 == end || digits[1] < '0' || digits[1] > '9'))
-                {
-                    T value;
-                    const auto result = [&] {
-                        if constexpr (std::floating_point<T>)
-                            return std::from_chars(first, end, value, std::chars_format::fixed);
-                        else
-                            return std::from_chars(first, end, value);
-                    }();
-                    const auto* stop = result.ptr;
-                    if (result.ec == std::errc{} && (stop == end || *stop == ',' || *stop == '}' ||
-                        *stop == ']' || *stop == ' ' || *stop == '\t' || *stop == '\r' || *stop == '\n'))
-                    {
-                        if constexpr (std::floating_point<T>)
-                        {
-                            // Fixed format excludes exponents; from_chars also accepts "1.".
-                            if (stop[-1] == '.')
-                                return parse_checked_number<T>();
-                        }
-                        position_ += static_cast<std::size_t>(stop - first);
-                        return value;
-                    }
-                }
-            }
+            if (try_read_exact_decimal(number))
+                return number;
+        }
+        else
+        {
+            if (try_read_integer<false>(number))
+                return number;
         }
         return parse_checked_number<T>();
     }
 
 private:
+    template<class, class, class, class>
+    friend struct json_dictionary_codec;
+
+    static bool number_end(std::uint32_t code) noexcept
+    {
+        return code == ',' || code == '}' || code == ']' || code == detail::json_end_of_input ||
+            code == ' ' || code == '\t' || code == '\r' || code == '\n';
+    }
+
+    // Read only after proving that eight UTF-8 bytes remain. On little-endian
+    // targets the first invalid byte sets a high bit in at least one range check.
+    static bool eight_digits(const std::byte* input, std::uint64_t& magnitude) noexcept
+    {
+        std::uint64_t word;
+        std::memcpy(&word, input, sizeof(word));
+        const auto digits = word - 0x3030303030303030ull;
+        if (((digits | (word + 0x4646464646464646ull)) & 0x8080808080808080ull) != 0)
+            return false;
+        const auto pairs = (digits * 10 + (digits >> 8)) & 0x00ff00ff00ff00ffull;
+        const auto quads = (pairs * 100 + (pairs >> 16)) & 0x0000ffff0000ffffull;
+        magnitude = (quads & 0xffff) * 10000 + (quads >> 32);
+        return true;
+    }
+
+    template<bool Quoted, class T>
+    bool try_read_integer(T& value) noexcept
+    {
+        constexpr auto step = sizeof(unit);
+        auto cursor = position_;
+        if constexpr (Quoted)
+        {
+            if (at(cursor) != '"')
+                return false;
+            cursor += step;
+        }
+        auto code = at(cursor);
+        const bool negative = std::is_signed_v<T> && code == '-';
+        if (negative)
+        {
+            cursor += step;
+            code = at(cursor);
+        }
+        if (code - '0' > 9 || (Quoted && negative && code == '0'))
+            return false;
+
+        const auto start = cursor;
+        std::uint64_t magnitude = 0;
+        if constexpr (Encoding == json_encoding::utf8 && sizeof(T) >= 4 && sizeof(void*) == 8)
+        {
+            if (code != '0' && input_.size() - cursor >= 8 && eight_digits(input_.data() + cursor, magnitude))
+                cursor += 8;
+        }
+        if (cursor == start)
+        {
+            magnitude = code - '0';
+            cursor += step;
+        }
+        code = at(cursor);
+        if (magnitude != 0)
+        {
+            while (code - '0' <= 9)
+            {
+                // Nineteen digits always fit. Let from_chars check the full UInt64 range.
+                if (cursor - start == 19 * step)
+                    return false;
+                magnitude = magnitude * 10 + (code - '0');
+                cursor += step;
+                code = at(cursor);
+            }
+        }
+        if constexpr (Quoted)
+        {
+            if (code != '"')
+                return false;
+            cursor += step;
+        }
+        else if (!number_end(code))
+            return false;
+        const auto limit = static_cast<std::uint64_t>(std::numeric_limits<T>::max());
+        if (magnitude > limit + negative)
+            return false;
+        value = static_cast<T>(negative ? 0 - magnitude : magnitude);
+        position_ = cursor;
+        return true;
+    }
+
+    // A short decimal is a quotient of two exactly representable integers.
+    // A single nearest-mode division then rounds directly to the target precision.
+    template<class T>
+    bool try_read_exact_decimal(T& result) noexcept
+    {
+        constexpr auto step = sizeof(unit);
+        auto cursor = position_;
+        const bool negative = at(cursor) == '-';
+        if (negative)
+            cursor += step;
+        const auto digit = at(cursor) - '0';
+        if (digit > 9)
+            return false;
+        constexpr std::uint64_t bound = std::uint64_t{1} << std::numeric_limits<T>::digits;
+        std::uint64_t magnitude = digit;
+        cursor += step;
+        auto code = at(cursor);
+        if (digit != 0)
+        {
+            while (code - '0' <= 9)
+            {
+                magnitude = magnitude * 10 + (code - '0');
+                if (magnitude > bound)
+                    return false;
+                cursor += step;
+                code = at(cursor);
+            }
+        }
+        std::uint64_t divisor = 1;
+#if defined(FE_TONEAREST) && defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0 && !defined(__FAST_MATH__) && !defined(_M_FP_FAST)
+        if (code == '.')
+        {
+            cursor += step;
+            code = at(cursor);
+            if (code - '0' > 9)
+                return false;
+            do
+            {
+                magnitude = magnitude * 10 + (code - '0');
+                divisor *= 10;
+                if (magnitude > bound || divisor > bound)
+                    return false;
+                cursor += step;
+                code = at(cursor);
+            }
+            while (code - '0' <= 9);
+            if (std::fegetround() != FE_TONEAREST)
+                return false;
+        }
+#endif
+        if (!number_end(code))
+            return false;
+        T value = static_cast<T>(magnitude);
+        if (divisor != 1)
+            value /= static_cast<T>(divisor);
+        result = negative ? -value : value;
+        position_ = cursor;
+        return true;
+    }
+
     template<class T>
     [[nodiscard]] T parse_checked_number()
     {
@@ -391,7 +544,19 @@ private:
         return value;
     }
 
-    [[nodiscard]] std::uint32_t at(std::size_t offset) const noexcept;
+    [[nodiscard]] std::uint32_t at(std::size_t offset) const noexcept
+    {
+        if (offset == input_.size())
+            return detail::json_end_of_input;
+        if constexpr (Encoding == json_encoding::utf8)
+            return std::to_integer<unsigned char>(input_[offset]);
+        else
+        {
+            char16_t code;
+            std::memcpy(&code, input_.data() + offset, sizeof(code));
+            return code;
+        }
+    }
     [[nodiscard]] std::uint32_t next_unit();
     void skip_whitespace() noexcept;
     [[nodiscard]] bool consume_literal(std::string_view literal);
@@ -401,7 +566,11 @@ private:
     void read_text(Put&& put);
     template<class Put>
     void read_text_content(Put&& put);
-    void check_depth(std::size_t depth) const;
+    void check_depth(std::size_t depth) const
+    {
+        if (max_depth_ != 0 && depth > max_depth_)
+            throw wire_error("LuminPack JSON exceeds the configured depth.");
+    }
 
     std::span<const std::byte> input_;
     std::size_t position_ = 0;
@@ -419,9 +588,21 @@ public:
     explicit basic_json_writer(std::span<std::byte> output) noexcept : output_(output) {}
 
     [[nodiscard]] std::span<const std::byte> written() const noexcept { return output_.written(); }
-    void token(char value);
+    void token(char value)
+    {
+        const auto code = static_cast<unit>(static_cast<unsigned char>(value));
+        std::memcpy(output_.reserve(sizeof(unit)).data(), &code, sizeof(code));
+    }
+
     void write_null() { ascii("null"); }
-    void write_bool(bool value) { ascii(value ? "true" : "false"); }
+    void write_bool(bool value)
+    {
+        if (value)
+            literal("true", u"true");
+        else
+            literal("false", u"false");
+    }
+
     void write_character(char16_t value);
     void write_string(std::u16string_view value);
 
@@ -563,6 +744,18 @@ private:
     }
 
     void ascii(std::string_view value);
+
+    template<std::size_t Size>
+    void literal(const char (&text)[Size], const char16_t (&wide)[Size])
+    {
+        constexpr auto length = (Size - 1) * sizeof(unit);
+        auto* target = output_.reserve(length).data();
+        if constexpr (Encoding == json_encoding::utf8)
+            std::memcpy(target, text, length);
+        else
+            std::memcpy(target, wide, length);
+    }
+
     writer output_;
 };
 }

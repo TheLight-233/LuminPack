@@ -250,7 +250,15 @@ struct json_dictionary_codec
                 {
                     auto key = [&] {
                         if constexpr (integer_keys)
+                        {
+                            key_type result;
+                            if constexpr (requires { input.template try_read_integer<true>(result); })
+                            {
+                                if (input.template try_read_integer<true>(result))
+                                    return result;
+                            }
                             return detail::read_integer_key<key_type>(input.read_string());
+                        }
                         else
                             return input.read_string();
                     }();
@@ -715,6 +723,26 @@ Value read_json_union_envelope(auto& input, ReadCase read_case)
     Value result;
     if (input.consume('}'))
         throw wire_error("Incomplete LuminPack JSON Union.");
+    // Commit only the recognized prefix. Unknown or repeated names resume the usual checks.
+    if constexpr (requires {
+        input.template try_read_ordered_property<json_union_type_name>(true);
+        input.template try_read_ordered_property<json_union_value_name>(false);
+    })
+    {
+        if (input.template try_read_ordered_property<json_union_type_name>(true))
+        {
+            hash = input.template read_number<std::uint32_t>();
+            if (input.template try_read_ordered_property<json_union_value_name>(false))
+                result = read_case(input, *hash);
+            if (input.consume('}'))
+            {
+                if (!result)
+                    throw wire_error("LuminPack JSON Union has no payload.");
+                return result;
+            }
+            input.expect(',');
+        }
+    }
     do
     {
         const auto name = input.read_name();
