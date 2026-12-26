@@ -287,6 +287,13 @@ internal static class FormatterCapabilities
                 "ImmutableSortedSet" or "ImmutableDictionary" or "ImmutableSortedDictionary") &&
                 named.TypeArguments.All(argument => CanCompareImmutableBytes(compilation, argument)))
                 result.Add("ImmutableScalarPayload");
+            if (concrete is ("ImmutableQueue" or "ImmutableStack") && result.Contains("ImmutableScalarPayload") &&
+                FormatterImmutableTraits.HasSpanFactory(compilation, concrete))
+            {
+                result.Add("ImmutableFrontConstruction");
+                if (concrete == "ImmutableQueue" && FormatterImmutableTraits.HasQueueRewrap(compilation))
+                    result.Add("ImmutableQueueRewrap");
+            }
             if (definition == "System.Collections.Immutable.ImmutableSortedSet" && result.Contains("ImmutableScalarPayload") &&
                 FormatterImmutableTraits.HasSetReplacement(compilation))
                 result.Add("ImmutableSetReplacement");
@@ -325,7 +332,7 @@ internal static class FormatterCapabilities
                     concrete, "CreateImmutableList"))
                     result.Add("ImmutableListConstruction");
                 if (definition == "System.Collections.Immutable.ImmutableList" && result.Contains("ImmutableScalarPayload") &&
-                    FormatterImmutableTraits.HasSpanListFactory(compilation))
+                    FormatterImmutableTraits.HasSpanFactory(compilation, concrete))
                     result.Add("ImmutableListSpanConstruction");
                 if (definition is "System.Collections.Immutable.ImmutableList" or "System.Collections.Immutable.ImmutableQueue" &&
                     named.TypeArguments[0] is

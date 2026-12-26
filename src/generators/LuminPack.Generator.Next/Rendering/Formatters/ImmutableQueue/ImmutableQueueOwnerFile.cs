@@ -142,7 +142,8 @@ internal static class ImmutableQueueOwnerFile
                 case FormatterSection.Roots:
                 {
                     w.Line(preserve);
-                    w.Line(w.MethodImpl("NoInlining"));
+                    bool front = set.FindFormatter(queue)?.Supports("ImmutableFrontConstruction") == true;
+                    w.Line(w.MethodImpl(front ? "AggressiveInlining" : "NoInlining"));
                     w.Line("internal static void RootRead(");
                     w.Line("    scoped ref " + reader + " reader,");
                     w.Line("    scoped ref " + queue + " value)");
@@ -170,7 +171,8 @@ internal static class ImmutableQueueOwnerFile
                         w.Close();
                     }
                     if (remember && set.FindFormatter(queue)?.Supports("ImmutableSpan") == true)
-                        ImmutableInterfaceOwnerFile.ReadRawQueue(w, memory, scalar, isolated: false);
+                        ImmutableInterfaceOwnerFile.ReadRawQueue(w, memory, scalar, isolated: false, front: front,
+                            rewrap: set.FindFormatter(queue)?.Supports("ImmutableQueueRewrap") == true);
                     if (remember)
                         ImmutableInterfaceOwnerFile.TryReadPayload(w, queue, memory, scalar);
                     w.Line("var pooled = global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Rent(length);");

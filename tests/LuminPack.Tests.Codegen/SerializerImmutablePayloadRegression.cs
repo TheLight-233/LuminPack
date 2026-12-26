@@ -23,6 +23,8 @@ internal static class SerializerImmutablePayloadRegression
         const string List = "CreateImmutableList";
         const string Dictionary = "CreateImmutableDictionary";
         const string Queue = "CreateImmutableQueue";
+        const string Stack = "CreateImmutableStack";
+        const string Rewrap = "RewrapImmutableQueue";
         const string Traversal = "TryGetImmutableQueueTraversal";
         const string Reversal = "RentImmutableQueueReversal";
         const string StackWriter = "WriteImmutableRawStack";
@@ -36,8 +38,9 @@ internal static class SerializerImmutablePayloadRegression
             .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
-        string[][] omissions = [[], [StringMap], [StringSet], [IdentitySet], [List], [Dictionary], [Queue], [Traversal], [Reversal], [StackWriter], [RecordWriter], [Borrow],
-            [ChangedStrings], [JsonHash], [JsonSorted], [StringMap, StringSet, IdentitySet, List, Dictionary, Queue, Traversal, Reversal,
+        string[][] omissions = [[], [StringMap], [StringSet], [IdentitySet], [List], [Dictionary], [Queue], [Stack], [Rewrap],
+            [Traversal], [Reversal], [StackWriter], [RecordWriter], [Borrow],
+            [ChangedStrings], [JsonHash], [JsonSorted], [StringMap, StringSet, IdentitySet, List, Dictionary, Queue, Stack, Rewrap, Traversal, Reversal,
                 StackWriter, RecordWriter, Borrow, ChangedStrings, JsonHash, JsonSorted], []];
         bool checkCandidate = true;
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
@@ -69,6 +72,10 @@ internal static class SerializerImmutablePayloadRegression
                     throw new InvalidOperationException("Stale string-key map reader in " + mode);
                 if (all.Contains("." + StringSet + "<", StringComparison.Ordinal) == missing.Contains(StringSet))
                     throw new InvalidOperationException("Stale immutable string set reader in " + mode);
+                if (all.Contains("." + Queue + "<int>(", StringComparison.Ordinal) == missing.Contains(Queue) ||
+                    all.Contains("." + Stack + "(", StringComparison.Ordinal) == missing.Contains(Stack) ||
+                    all.Contains("." + Rewrap + "(", StringComparison.Ordinal) != (!missing.Contains(Queue) && !missing.Contains(Rewrap)))
+                    throw new InvalidOperationException("Stale scalar queue or stack construction in " + mode);
                 bool traversal = !missing.Contains(Traversal) && !missing.Contains(Reversal);
                 if (all.Contains(".WriteImmutableRawStack(ref operationState, forwards!", StringComparison.Ordinal) !=
                     (traversal && !missing.Contains(StackWriter)) ||

@@ -152,7 +152,8 @@ internal static class ImmutableStackOwnerFile
                 case FormatterSection.Roots:
                 {
                     w.Line(preserve);
-                    w.Line(w.MethodImpl("NoInlining"));
+                    bool front = set.FindFormatter(sequence)?.Supports("ImmutableFrontConstruction") == true;
+                    w.Line(w.MethodImpl(front ? "AggressiveInlining" : "NoInlining"));
                     w.Line("internal static void RootRead(");
                     w.Line("    scoped ref " + reader + " reader,");
                     w.Line("    scoped ref " + sequence + " value)");
@@ -172,7 +173,7 @@ internal static class ImmutableStackOwnerFile
                     w.Line("goto operationComplete_RootRead;");
                     w.Close();
                     ImmutableInterfaceOwnerFile.ReadRawStack(w, sequence, memory, scalar,
-                        set.FindFormatter(sequence)?.Supports("ImmutableScalarPayload") == true);
+                        set.FindFormatter(sequence)?.Supports("ImmutableScalarPayload") == true, front);
                     w.Blank();
                     w.Line("operationComplete_RootRead:");
                     w.Indented(() => w.Line(";"));

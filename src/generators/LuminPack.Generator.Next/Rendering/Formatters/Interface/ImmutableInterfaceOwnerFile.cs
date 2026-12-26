@@ -57,7 +57,8 @@ internal static partial class ImmutableInterfaceOwnerFile
     /// <param name="operations">The operations requested for this owner.</param>
     /// <returns>The complete source.</returns>
     internal static string RenderQueue(SharedFormatterSet set, SequenceOwnerFact fact, GeneratedOperations operations) =>
-        EnumerableOwnerTemplate.Render(set, fact, operations, QueueSpec);
+        EnumerableOwnerTemplate.Render(set, fact, operations, QueueSpec,
+            inlineRawRead: set.FindFormatter(fact.DeclaredType)?.Supports("ImmutableFrontConstruction") == true);
 
     /// <summary>Renders an immutable stack owner.</summary>
     /// <param name="set">The required owners and the extension container.</param>
@@ -65,7 +66,8 @@ internal static partial class ImmutableInterfaceOwnerFile
     /// <param name="operations">The operations requested for this owner.</param>
     /// <returns>The complete source.</returns>
     internal static string RenderStack(SharedFormatterSet set, SequenceOwnerFact fact, GeneratedOperations operations) =>
-        EnumerableOwnerTemplate.Render(set, fact, operations, StackSpec);
+        EnumerableOwnerTemplate.Render(set, fact, operations, StackSpec,
+            inlineRawRead: set.FindFormatter(fact.DeclaredType)?.Supports("ImmutableFrontConstruction") == true);
 
     // Use the outer family, since an element can itself be another immutable collection.
     /// <summary>Handles concrete for <c>ImmutableInterfaceOwnerFile</c>.</summary>
@@ -461,7 +463,9 @@ internal static partial class ImmutableInterfaceOwnerFile
     /// <param name="isolated">Whether the caller has a local reader.</param>
     /// <param name="eager">The count at which new sequences can be admitted on first use, or zero to skip retention.</param>
     /// <param name="stack">Whether a replacement can rebuild the top node with public stack operations.</param>
-    private static void SequenceWindow(CodeWriter w, string target, string memory, string scalar, bool isolated, int eager, bool stack = false)
+    /// <param name="rewrap">Whether a queue can share a matched forward chain through its constructor.</param>
+    private static void SequenceWindow(CodeWriter w, string target, string memory, string scalar, bool isolated, int eager,
+        bool stack = false, bool rewrap = false)
     {
         string reader = isolated ? "operationState" : "reader";
         w.Line("int bytes = checked(length * " + memory + ".SizeOf<" + scalar + ">());");
@@ -485,16 +489,21 @@ internal static partial class ImmutableInterfaceOwnerFile
             w.Line("goto operationComplete_RootRead;");
             w.Close();
         }
-        w.Line("int position = " + reader + ".Position;");
+        w.Line("ref byte origin = ref " + reader + ".PeekInput(0, out _);");
         w.Line(reader + ".Advance(bytes);");
-        w.Line("var window = LuminImmutablePayload.SelectSequence<" + target + ">(");
-        w.Line("    " + reader + ".Buffer.Slice(position, bytes), length, " + memory + ".SizeOf<" + scalar + ">(), " +
-            eager + ", value, out var completed, out var snapshot" +
-            (stack ? ", static source => source.Pop().Push(source.Peek())" : "") + ");");
+        w.Line("var window = global::System.Runtime.InteropServices.MemoryMarshal.CreateReadOnlySpan(ref origin, bytes);");
+        w.Line("LuminImmutablePayload? snapshot = null;");
+        w.Line("if (LuminImmutablePayload.AdmitWindow(window, length, " + memory + ".SizeOf<" + scalar + ">(), " + eager + "))");
+        w.Open();
+        string rebuild = stack ? ", static source => source.Pop().Push(source.Peek())" :
+            rewrap ? ", static source => global::LuminPack.Code.LuminPackCollectionAccess.RewrapImmutableQueue(source)" : "";
+        w.Line("window = LuminImmutablePayload.SelectSequence<" + target + ">(");
+        w.Line("    window, value, out var completed, out snapshot" + rebuild + ");");
         w.Line("if (completed is not null)");
         w.Open();
         w.Line("value = completed;");
         w.Line(isolated ? "goto operationComplete_RootRead;" : "return;");
+        w.Close();
         w.Close();
     }
 
@@ -503,12 +512,16 @@ internal static partial class ImmutableInterfaceOwnerFile
     /// <param name="memory">The alias for Unsafe.</param>
     /// <param name="scalar">The raw scalar element.</param>
     /// <param name="isolated">Whether the caller has a local reader.</param>
-    internal static void ReadRawQueue(CodeWriter w, string memory, string scalar, bool isolated)
+    /// <param name="front">Whether Core can construct a checked forward chain.</param>
+    /// <param name="rewrap">Whether the referenced runtime can rewrap a matched queue.</param>
+    internal static void ReadRawQueue(CodeWriter w, string memory, string scalar, bool isolated, bool front, bool rewrap)
     {
         w.Line("if (" + memory + ".SizeOf<global::System.IntPtr>() == 8)");
         w.Open();
-        SequenceWindow(w, Namespace + "ImmutableQueue<" + scalar + ">", memory, scalar, isolated, 16);
-        w.Line("var result = global::System.Collections.Immutable.ImmutableQueue.Create<" + scalar + ">(");
+        SequenceWindow(w, Namespace + "ImmutableQueue<" + scalar + ">", memory, scalar, isolated, 16, rewrap: rewrap);
+        string create = front ? "global::LuminPack.Code.LuminPackCollectionAccess.CreateImmutableQueue" :
+            "global::System.Collections.Immutable.ImmutableQueue.Create";
+        w.Line("var result = " + create + "<" + scalar + ">(");
         w.Line("    global::System.Runtime.InteropServices.MemoryMarshal.Cast<byte, " + scalar + ">(window));");
         w.Line("snapshot?.PublishSequence(result, bytes);");
         w.Line("value = result;");
@@ -522,7 +535,8 @@ internal static partial class ImmutableInterfaceOwnerFile
     /// <param name="memory">The alias for Unsafe.</param>
     /// <param name="scalar">The raw element type.</param>
     /// <param name="remember">Whether this scalar permits byte-exact immutable reuse.</param>
-    internal static void ReadRawStack(CodeWriter w, string target, string memory, string scalar, bool remember)
+    /// <param name="front">Whether Core can construct a checked forward chain.</param>
+    internal static void ReadRawStack(CodeWriter w, string target, string memory, string scalar, bool remember, bool front)
     {
         SequenceWindow(w, target, memory, scalar, isolated: true, eager: remember ? 128 : 0, stack: true);
         if (remember)
@@ -532,9 +546,17 @@ internal static partial class ImmutableInterfaceOwnerFile
             w.Line("snapshot?.PublishSequence(stack, bytes);");
         w.Line("value = stack;");
         w.Blank();
-        w.Line(w.MethodImpl("NoInlining"));
+        w.Line(w.MethodImpl(front ? "AggressiveInlining" : "NoInlining"));
         w.Line("static " + target + " BuildStack(ref byte payload, int offset)");
         w.Open();
+        if (front)
+        {
+            w.Line("var source = global::System.Runtime.InteropServices.MemoryMarshal.CreateReadOnlySpan(ref payload, offset);");
+            w.Line("return global::LuminPack.Code.LuminPackCollectionAccess.CreateImmutableStack(");
+            w.Line("    global::System.Runtime.InteropServices.MemoryMarshal.Cast<byte, " + scalar + ">(source));");
+            w.Close();
+            return;
+        }
         w.Line("int width = " + memory + ".SizeOf<" + scalar + ">();");
         w.Line("var result = " + target + ".Empty;");
         w.Line("do");
@@ -593,7 +615,8 @@ internal static partial class ImmutableInterfaceOwnerFile
         bool remember = c.RawTreeElements && c.Supports("ImmutableScalarPayload") &&
             (family is "ImmutableList" or "ImmutableQueue" || buildFrameworkInterface);
         if (remember && family == "ImmutableQueue" && c.Supports("ImmutableSpan"))
-            ReadRawQueue(w, c.Memory, c.Scalar, isolated: true);
+            ReadRawQueue(w, c.Memory, c.Scalar, isolated: true, front: c.Supports("ImmutableFrontConstruction"),
+                rewrap: c.Supports("ImmutableQueueRewrap"));
         if (remember)
             TryReadPayload(w, Namespace + family + "<" + c.Scalar + ">", c.Memory, c.Scalar, isolated: true);
         if (buildHashTree || buildFrameworkInterface)
@@ -622,7 +645,7 @@ internal static partial class ImmutableInterfaceOwnerFile
         if (family == "ImmutableStack" && c.RawTreeElements)
         {
             ReadRawStack(w, Namespace + "ImmutableStack<" + c.Scalar + ">", c.Memory, c.Scalar,
-                c.Supports("ImmutableScalarPayload"));
+                c.Supports("ImmutableScalarPayload"), c.Supports("ImmutableFrontConstruction"));
             return;
         }
         c.PooledRead(() =>

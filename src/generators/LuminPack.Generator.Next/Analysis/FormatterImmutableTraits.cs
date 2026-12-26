@@ -192,21 +192,40 @@ internal static class FormatterImmutableTraits
             SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, pairs));
     }
 
-    /// <summary>Checks the exact immutable list overload that accepts a read-only span.</summary>
+    /// <summary>Checks the immutable sequence factory that accepts a read-only span.</summary>
     /// <param name="compilation">The consuming project's references.</param>
-    /// <returns>Whether the list can be built directly from a validated native window.</returns>
-    internal static bool HasSpanListFactory(Compilation compilation)
+    /// <param name="family">The concrete immutable sequence name.</param>
+    /// <returns>Whether the sequence can be built directly from a validated native window.</returns>
+    internal static bool HasSpanFactory(Compilation compilation, string family)
     {
-        var storage = compilation.GetTypeByMetadataName("LuminPack.Utility.LuminTreeStorage");
-        var list = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableList`1");
+        bool list = family == "ImmutableList";
+        var storage = compilation.GetTypeByMetadataName(list ? "LuminPack.Utility.LuminTreeStorage" : "LuminPack.Code.LuminPackCollectionAccess");
+        var sequence = compilation.GetTypeByMetadataName("System.Collections.Immutable." + family + "`1");
         var span = compilation.GetTypeByMetadataName("System.ReadOnlySpan`1");
-        return storage is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && list != null && span != null &&
-            storage.GetMembers("CreateImmutableList").OfType<IMethodSymbol>().Any(method =>
+        return storage is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && sequence != null && span != null &&
+            storage.GetMembers("Create" + family).OfType<IMethodSymbol>().Any(method =>
                 method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
                 method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None &&
-                Unconstrained(method.TypeParameters[0]) && !method.TypeParameters[0].HasNotNullConstraint &&
+                (list ? Unconstrained(method.TypeParameters[0]) && !method.TypeParameters[0].HasNotNullConstraint :
+                    method.TypeParameters[0].HasUnmanagedTypeConstraint && method.TypeParameters[0].ConstraintTypes.IsEmpty) &&
                 SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, span.Construct(method.TypeParameters[0])) &&
-                SymbolEqualityComparer.Default.Equals(method.ReturnType, list.Construct(method.TypeParameters[0])));
+                SymbolEqualityComparer.Default.Equals(method.ReturnType, sequence.Construct(method.TypeParameters[0])));
+    }
+
+    /// <summary>Checks the typed root copy for a queue with a verified forward chain.</summary>
+    /// <param name="compilation">The consumer's framework and runtime references.</param>
+    /// <returns>Whether a matched immutable queue can be rewrapped directly.</returns>
+    internal static bool HasQueueRewrap(Compilation compilation)
+    {
+        var queue = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableQueue`1");
+        return queue != null && compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess") is
+            { IsStatic: true, DeclaredAccessibility: Accessibility.Public } access &&
+            access.GetMembers("RewrapImmutableQueue").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
+                method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None &&
+                method.TypeParameters[0].HasUnmanagedTypeConstraint && method.TypeParameters[0].ConstraintTypes.IsEmpty &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, queue.Construct(method.TypeParameters[0])) &&
+                SymbolEqualityComparer.Default.Equals(method.ReturnType, method.Parameters[0].Type));
     }
 
     /// <summary>Checks the default-comparer immutable sorted set replacement helper.</summary>

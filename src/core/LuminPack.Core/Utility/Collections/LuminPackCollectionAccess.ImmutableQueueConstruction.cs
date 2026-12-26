@@ -6,11 +6,106 @@ using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using LuminPack.Core;
 
 namespace LuminPack.Code;
 
 public static partial class LuminPackCollectionAccess
 {
+    /// <summary>Builds a queue from a validated front-first scalar window.</summary>
+    /// <typeparam name="T">An unmanaged element with the native wire layout.</typeparam>
+    /// <param name="items">The complete input, which is never retained.</param>
+    /// <returns>A queue in the original element order.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ImmutableQueue<T> CreateImmutableQueue<T>(scoped ReadOnlySpan<T> items) where T : unmanaged
+    {
+        if (items.IsEmpty)
+            return ImmutableQueue<T>.Empty;
+        if (!ImmutableFrontQueue<T>.Available)
+            return ImmutableQueue.Create(items);
+        return ImmutableFrontQueue<T>.Wrap(CreateImmutableStack(items), ImmutableStack<T>.Empty);
+    }
+
+    /// <summary>Creates a distinct queue root over a previously verified immutable forward chain.</summary>
+    /// <typeparam name="T">An unmanaged element with the native wire layout.</typeparam>
+    /// <param name="source">The queue that matched the entire incoming record.</param>
+    /// <returns>A new queue, or null when the caller must use its ordinary root copy.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static ImmutableQueue<T>? RewrapImmutableQueue<T>(ImmutableQueue<T> source) where T : unmanaged
+    {
+        if (!ImmutableFrontQueue<T>.Available || source is null ||
+            !TryGetImmutableQueueStacks(source, out var front, out var back) ||
+            front is not { IsEmpty: false } || back is not { IsEmpty: true })
+            return null;
+        return ImmutableFrontQueue<T>.Wrap(front, ImmutableStack<T>.Empty);
+    }
+
+    /// <summary>Builds the immutable forward chain from a validated top-first scalar window.</summary>
+    /// <typeparam name="T">An unmanaged element with the native wire layout.</typeparam>
+    /// <param name="items">The complete input, which may be unaligned.</param>
+    /// <returns>A stack that enumerates the supplied elements in input order.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static ImmutableStack<T> CreateImmutableStack<T>(scoped ReadOnlySpan<T> items) where T : unmanaged
+    {
+        var result = ImmutableStack<T>.Empty;
+        ref T first = ref MemoryMarshal.GetReference(items);
+        int offset = items.Length;
+        // A front chain links the input from the end. Consume only complete
+        // groups and leave at most three elements at the start of the span.
+        while (offset >= 4)
+        {
+            offset -= 4;
+            result = result.Push(Read(ref first, offset + 3));
+            result = result.Push(Read(ref first, offset + 2));
+            result = result.Push(Read(ref first, offset + 1));
+            result = result.Push(Read(ref first, offset));
+        }
+        while (offset != 0)
+            result = result.Push(Read(ref first, --offset));
+        return result;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static T Read(ref T first, int index) =>
+            LuminPackReader.Read<T>(ref Unsafe.As<T, byte>(ref Unsafe.Add(ref first, index)));
+    }
+
+    /// <summary>Checks the queue constructor and its two stack arguments for each closed scalar type.</summary>
+    /// <typeparam name="T">The queue element type.</typeparam>
+    private static class ImmutableFrontQueue<T> where T : unmanaged
+    {
+        internal static readonly bool Available = Probe();
+
+        /// <summary>Wraps an immutable forward chain with the verified constructor.</summary>
+        /// <param name="forwards">The complete forward chain.</param>
+        /// <param name="backwards">The empty stack.</param>
+        /// <returns>The new immutable queue.</returns>
+        [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+        internal static extern ImmutableQueue<T> Wrap(ImmutableStack<T> forwards, ImmutableStack<T> backwards);
+
+        /// <summary>Checks the closed binding before using it with application data.</summary>
+        /// <returns>Whether forward storage and public dequeue order agree.</returns>
+        private static bool Probe()
+        {
+            if (!RuntimeFeature.IsDynamicCodeSupported || !RuntimeFeature.IsDynamicCodeCompiled)
+                return false;
+            try
+            {
+                var front = ImmutableStack<T>.Empty.Push(default).Push(default);
+                var queue = Wrap(front, ImmutableStack<T>.Empty);
+                return TryGetImmutableQueueStacks(queue, out var forwards, out var backwards) &&
+                    ReferenceEquals(front, forwards) && backwards is { IsEmpty: true } &&
+                    !queue.IsEmpty && !queue.Dequeue().IsEmpty && queue.Dequeue().Dequeue().IsEmpty;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
     /// <summary>Builds a queue from the completed prefix of a staging array.</summary>
     /// <typeparam name="T">The queue element type.</typeparam>
     /// <param name="items">The staging array, which is neither changed nor retained.</param>

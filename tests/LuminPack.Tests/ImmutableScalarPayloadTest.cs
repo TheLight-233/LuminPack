@@ -194,6 +194,45 @@ public sealed class ImmutableScalarPayloadTest
         Assert.Equal(distinct, sorted);
     }
 
+    /// <summary>Checks unaligned groups, scalar tails, adjacent records and changes outside the sampled words.</summary>
+    [Fact]
+    public void LinearSequencesRequireTheCompleteWindow()
+    {
+        foreach (int count in new[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 127, 128, 129 })
+        {
+            long[] values = Enumerable.Range(0, count).Select(i => long.MinValue + i * 131L).ToArray();
+            long[] changed = (long[])values.Clone();
+            // The middle element is sampled through its first four bytes. A high
+            // bit in the second element leaves all three samples intact from eight entries.
+            changed[count == 1 ? 0 : 1] ^= 1L << 49;
+            byte[] first = LuminPackSerializer.Serialize(values);
+            byte[] second = LuminPackSerializer.Serialize(changed);
+            Check(static (ReadOnlySpan<byte> bytes, ref ImmutableStack<long> value) => LuminPackSerializer.Deserialize(bytes, ref value));
+            Check(static (ReadOnlySpan<byte> bytes, ref IImmutableStack<long> value) => LuminPackSerializer.Deserialize(bytes, ref value));
+            Check(static (ReadOnlySpan<byte> bytes, ref ImmutableQueue<long> value) => LuminPackSerializer.Deserialize(bytes, ref value));
+            Check(static (ReadOnlySpan<byte> bytes, ref IImmutableQueue<long> value) => LuminPackSerializer.Deserialize(bytes, ref value));
+
+            void Check<T>(ReadTree<T> read) where T : class, IEnumerable<long>
+            {
+                byte[] input = new byte[3 + first.Length + second.Length];
+                first.CopyTo(input, 3);
+                second.CopyTo(input, 3 + first.Length);
+                T target = null!;
+                for (int i = 0; i < 3; i++)
+                    Assert.Equal(first.Length, read(input.AsSpan(3), ref target));
+                var prior = target;
+                Assert.Equal(values, prior);
+                Assert.ThrowsAny<Exception>(() => read(input.AsSpan(3 + first.Length, second.Length - 1), ref target));
+                Assert.Same(prior, target);
+                Assert.Equal(second.Length, read(input.AsSpan(3 + first.Length), ref target));
+                Assert.NotSame(prior, target);
+                Array.Clear(input);
+                Assert.Equal(changed, target);
+                Assert.Equal(values, prior);
+            }
+        }
+    }
+
     /// <summary>Checks reverse construction, cross-entry hits, byte limits and failed suffix validation.</summary>
     /// <param name="count">The number of elements in the top-first record.</param>
     /// <param name="retained">Whether the payload is within the stack's retention window.</param>

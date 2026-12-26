@@ -251,7 +251,7 @@ namespace LuminPack
             // Only a binary replacement of a verified result can reuse another immutable root's nodes.
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static bool TryMatch<T>(object? current, global::System.ReadOnlySpan<byte> payload,
-                out T value, bool binary = false, global::System.Func<T, T>? rebuild = null) where T : class
+                out T value, bool binary = false, global::System.Func<T, T?>? rebuild = null) where T : class
             {
                 var slot = s_last;
                 if (slot is not null)
@@ -275,7 +275,7 @@ namespace LuminPack
             // The most recent match already failed. An unrelated instance always uses the normal builder.
             [MethodImpl(MethodImplOptions.NoInlining)]
             private static bool TryPair<T>(object current, global::System.ReadOnlySpan<byte> payload, LuminImmutablePayload first,
-                LuminImmutablePayload second, global::System.Func<T, T>? rebuild, out T value) where T : class
+                LuminImmutablePayload second, global::System.Func<T, T?>? rebuild, out T value) where T : class
             {
                 value = null!;
                 if (!first._result.TryGetTarget(out var known) || !global::System.Object.ReferenceEquals(current, known))
@@ -298,7 +298,7 @@ namespace LuminPack
                     return false;
 
                 // A replacement has distinct identity. Only immutable descendants are shared.
-                value = rebuild is null ? (T)CopyRoot(matched) : rebuild(matched);
+                value = rebuild?.Invoke(matched) ?? (T)CopyRoot(matched);
                 second._result.SetTarget(value);
                 return true;
             }
@@ -378,28 +378,34 @@ namespace LuminPack
                 return admit;
             }
 
-            // The caller has advanced over the complete window. Only a private copy can supply a
-            // future hit, and the nodes must be built from exactly that copy.
+            // Advance over the complete window before sampling. A changing sequence
+            // can bypass snapshot and replacement delegate setup entirely.
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            internal static global::System.ReadOnlySpan<byte> SelectSequence<T>(global::System.ReadOnlySpan<byte> payload,
-                int count, int width, int eager, object? current, out T? cached, out LuminImmutablePayload? snapshot,
-                global::System.Func<T, T>? rebuild = null) where T : class
+            internal static bool AdmitWindow(global::System.ReadOnlySpan<byte> payload, int count, int width, int eager)
             {
-                cached = null;
-                snapshot = null;
                 if (count < MinimumTreeCount || payload.Length > Limit)
-                    return payload;
+                    return false;
                 // The checked payload has at least four bytes from the middle item.
                 // An odd count can put the byte midpoint inside that item.
                 uint bits = Sample(payload) ^ global::System.Runtime.InteropServices.MemoryMarshal.Read<uint>(
                     payload.Slice((count >> 1) * width));
-                if (!AdmitSequence(bits, count, eager))
-                    return payload;
+                return AdmitSequence(bits, count, eager);
+            }
+
+            // Only a full match can authorize reuse. New candidates must build
+            // their nodes from exactly the same private copy they publish.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static global::System.ReadOnlySpan<byte> SelectSequence<T>(global::System.ReadOnlySpan<byte> payload,
+                object? current, out T? cached, out LuminImmutablePayload? snapshot,
+                global::System.Func<T, T?>? rebuild = null) where T : class
+            {
+                snapshot = null;
                 if (TryMatch<T>(current, payload, out var same, binary: true, rebuild: rebuild))
                 {
                     cached = same;
                     return payload;
                 }
+                cached = null;
                 return Capture(payload, out snapshot);
             }
 
