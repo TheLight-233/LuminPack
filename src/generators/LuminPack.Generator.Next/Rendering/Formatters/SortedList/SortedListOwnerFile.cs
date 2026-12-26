@@ -68,9 +68,15 @@ internal static partial class SortedListOwnerFile
         w.Line("if ((uint)count > (uint)storedKeys!.Length || (uint)count > (uint)storedValues!.Length)");
         w.Indented(() => w.Line("global::LuminPack.Code.LuminPackExceptionHelper.ThrowCollectionModifiedDuringSerialization();"));
         bool interleave = c.RawPairStorage && c.Supports("InterleavedRawPairs");
+        bool keyRuns = c.Key == "string" && c.Supports("SortedListStringKeyRuns") && ParallelDictionaryWrite.SupportsMixed(c);
         if (interleave)
         {
             w.Line("if (!global::LuminPack.Utility.LuminFrozenConstruction.TryWriteInterleavedPairs(ref operationState, storedKeys, storedValues, count))");
+            w.Open();
+        }
+        else if (keyRuns)
+        {
+            w.Line("if (!operationState.TryWriteStringKeyRuns<TLuminProfile, " + c.Value + ">(storedKeys, storedValues, count))");
             w.Open();
         }
         w.Line("ref var firstKey = ref " + ArrayReference + "(storedKeys);");
@@ -80,7 +86,7 @@ internal static partial class SortedListOwnerFile
         ParallelDictionaryWrite.Emit(c, "count", allowBoundedKey: true);
         if (fused)
             w.Close();
-        if (interleave)
+        if (interleave || keyRuns)
             w.Close();
         w.Close();
         w.Line("else");

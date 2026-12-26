@@ -383,6 +383,72 @@ public class CollectionStorageLayoutTest
         Assert.Throws<ArgumentException>(() => LuminPackSerializer.Deserialize(new ImmutableSortedDictionaryDuplicateSource().Bytes.AsSpan(), ref duplicate));
     }
 
+    /// <summary>Checks paired, single and growing string-key records against scalar writes in storage order.</summary>
+    [Fact]
+    public void SortedListScalarKeysPreserveWriterWindows()
+    {
+        Check<LuminPackDefaultOptions>();
+        Check<LuminPackUtf16LengthOptions>();
+        Check<LuminPackFixedOptions<LuminPackUtf16LengthOptions>>();
+        Check<LuminPackUtf8LengthOptions>();
+        Check<LuminPackUtf16TokenOptions>();
+        Check<LuminPackUtf8TokenOptions>();
+        Check<LuminPackUtf16VarIntOptions>();
+
+        static void Check<TOptions>() where TOptions : struct, ILuminPackOptions
+        {
+            foreach (int count in new[] { 1, 2, 3, 17, 257 })
+            {
+                var entries = new SortedList<string, long>(count + 3, StringComparer.Ordinal);
+                for (int i = 0; i < count; i++)
+                {
+                    int length = (i % 15) switch { 10 => 7, 11 => 17, 12 => 65, 13 => 4, _ => 8 + i % 9 };
+                    entries.Add(i.ToString("D3").PadRight(length, i % 15 == 9 ? '\u4e2d' : '\u00e9'), long.MinValue + i);
+                }
+                Span<byte> raw = new byte[sizeof(int) + count * 256];
+                var scalar = new global::LuminPack.Core.LuminPackWriter(ref raw);
+                scalar.Write(count);
+                foreach (var entry in entries)
+                {
+                    scalar.Write<TOptions>(entry.Key);
+                    scalar.Write(entry.Value);
+                }
+                byte[] expected = raw[..scalar.Position].ToArray();
+                Assert.Equal(expected, LuminPackSerializer.Serialize<SortedList<string, long>, TOptions>(entries));
+                foreach (int capacity in new[] { expected.Length, expected.Length + 128 })
+                {
+                    byte[] bytes = Enumerable.Repeat((byte)0xa3, capacity + 2).ToArray();
+                    Span<byte> window = bytes.AsSpan(1, capacity);
+                    var writer = new global::LuminPack.Core.LuminPackWriter(ref window);
+                    LuminPackSerializer.Serialize<SortedList<string, long>, TOptions>(ref writer, entries);
+                    Assert.Equal(expected.Length, writer.Position);
+                    Assert.True(window[..writer.Position].SequenceEqual(expected));
+                    Assert.Equal((byte)0xa3, bytes[0]);
+                    Assert.False(bytes.AsSpan(1 + writer.Position).ContainsAnyExcept((byte)0xa3));
+                }
+            }
+        }
+    }
+
+    /// <summary>Declines unsupported profiles and incomplete storage before writing either half of a record.</summary>
+    [Fact]
+    public void SortedListScalarKeyRunRejectsIncompleteStorage()
+    {
+        byte[] bytes = Enumerable.Repeat((byte)0xa3, 128).ToArray();
+        Span<byte> window = bytes;
+        var writer = new global::LuminPack.Core.LuminPackWriter(ref window);
+        string[] keys = { "abcdefgh", "ijklmnop" };
+        int[] values = { 3, 7 };
+        Assert.False(writer.TryWriteStringKeyRuns<LuminPackUtf16LengthOptions, int>(keys, values, -1));
+        Assert.False(writer.TryWriteStringKeyRuns<LuminPackUtf16LengthOptions, int>(keys, values[..1], 2));
+        Assert.False(writer.TryWriteStringKeyRuns<LuminPackUtf16LengthOptions, int>(keys[..1], values, 2));
+        Assert.False(writer.TryWriteStringKeyRuns<LuminPackUtf16LengthOptions, Guid>(keys, new Guid[2], 2));
+        Assert.False(writer.TryWriteStringKeyRuns<LuminPackUtf8LengthOptions, int>(keys, values, 2));
+        Assert.False(writer.TryWriteStringKeyRuns<LuminPackUtf16TokenOptions, int>(keys, values, 2));
+        Assert.Equal(0, writer.Position);
+        Assert.False(window.ContainsAnyExcept((byte)0xa3));
+    }
+
     /// <summary>Checks the string-key object wire through bounded and per-member sorted-list writes.</summary>
     [Fact]
     public void SortedListObjectWritesKeepWireAcrossWriterWindows()

@@ -49,6 +49,49 @@ internal static partial class SerializerIssueRegression
         }
     }
 
+    /// <summary>Checks the optional sorted string-key writer and its scalar fallback in each generation mode.</summary>
+    /// <param name="references">Platform and runtime references.</param>
+    private static void VerifySortedListStringKeys(MetadataReference[] references)
+    {
+        const string source = """
+            using System;
+            using System.Collections.Generic;
+            using LuminPack;
+            using LuminPack.Attribute;
+            using LuminPack.Option;
+            [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
+            public static class Entry
+            {
+                public static void Check()
+                {
+                    var rows = new SortedList<string, int>(StringComparer.Ordinal) { ["abcdefgh"] = -2, ["ijklmnopq"] = 5 };
+                    var small = new SortedList<string, byte> { ["a"] = 13 };
+                    var text = new SortedList<string, string> { ["a"] = "b" };
+                    if (!LuminPackSerializer.Serialize(rows).AsSpan().SequenceEqual(LuminPackSerializer.Serialize(new Dictionary<string, int>(rows))) ||
+                        LuminPackSerializer.Deserialize<SortedList<string, byte>>(LuminPackSerializer.Serialize(small))["a"] != 13 ||
+                        LuminPackSerializer.Deserialize<SortedList<string, string>>(LuminPackSerializer.Serialize(text))["a"] != "b")
+                        throw new InvalidOperationException("Sorted keys or values changed.");
+                }
+            }
+            """;
+        string path = typeof(LuminPack.Core.LuminPackWriter).Assembly.Location;
+        var runtime = references.Single(item => string.Equals(item.Display, path, StringComparison.OrdinalIgnoreCase));
+        var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackWriter.TryWriteStringKeyRuns"));
+        foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
+        foreach (bool available in new[] { true, false })
+        {
+            var input = available ? references : references.Select(item => item == runtime ? reduced : item).ToArray();
+            Execute(input, source.Replace("MODE", mode, StringComparison.Ordinal), "SortedListKeys" + mode + available, result =>
+            {
+                string generated = string.Join("\n", result.GeneratedTrees.Select(tree => tree.GetText().ToString()));
+                if (generated.Contains(".TryWriteStringKeyRuns<TLuminProfile, int>(", StringComparison.Ordinal) != available ||
+                    generated.Contains(".TryWriteStringKeyRuns<TLuminProfile, byte>(", StringComparison.Ordinal) != available ||
+                    generated.Contains(".TryWriteStringKeyRuns<TLuminProfile, string>(", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Incorrect sorted key writer availability for " + mode);
+            });
+        }
+    }
+
     /// <summary>Checks raw list reads and the fallback for a runtime without that entry.</summary>
     /// <param name="references">Platform and runtime references.</param>
     private static void VerifyRawListReader(MetadataReference[] references)
@@ -203,6 +246,7 @@ internal static partial class SerializerIssueRegression
         VerifyMemoryStorageInitializer(references);
         VerifyBlockingScalarWriter(references);
         VerifyRawListReader(references);
+        VerifySortedListStringKeys(references);
         Console.WriteLine("Passed framework scalar arrays, lists and nested collections across four generation modes.");
     }
 

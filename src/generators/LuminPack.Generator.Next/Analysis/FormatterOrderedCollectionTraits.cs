@@ -133,6 +133,26 @@ internal static class FormatterOrderedCollectionTraits
                 method.Parameters[2].Type.SpecialType == SpecialType.System_Int32)) == true;
     }
 
+    /// <summary>Checks the profiled writer for sorted string keys and native scalar values.</summary>
+    /// <param name="compilation">The actual runtime references.</param>
+    /// <returns>Whether the writer accepts both storage arrays and their common count.</returns>
+    internal static bool HasStringKeyRuns(Compilation compilation)
+    {
+        var writer = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackWriter");
+        var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        return options != null && writer?.GetMembers("TryWriteStringKeyRuns").OfType<IMethodSymbol>().Any(m =>
+            m is { DeclaredAccessibility: Accessibility.Public, IsStatic: false, Arity: 2, RefKind: RefKind.None,
+                ReturnType.SpecialType: SpecialType.System_Boolean, Parameters.Length: 3 } &&
+            m.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
+            SymbolEqualityComparer.Default.Equals(m.TypeParameters[0].ConstraintTypes[0], options) &&
+            m.TypeParameters[1].HasUnmanagedTypeConstraint && m.TypeParameters[1].ConstraintTypes.IsEmpty &&
+            m.Parameters.All(p => p.RefKind == RefKind.None) &&
+            m.Parameters[0].Type is IArrayTypeSymbol { IsSZArray: true, ElementType.SpecialType: SpecialType.System_String } &&
+            m.Parameters[1].Type is IArrayTypeSymbol { IsSZArray: true } values &&
+            SymbolEqualityComparer.Default.Equals(values.ElementType, m.TypeParameters[1]) &&
+            m.Parameters[2].Type.SpecialType == SpecialType.System_Int32) == true;
+    }
+
     /// <summary>Checks the optional checked builder for fresh string heaps.</summary>
     /// <param name="compilation">The actual runtime references.</param>
     /// <param name="collection">The priority queue declaration.</param>

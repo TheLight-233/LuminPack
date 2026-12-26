@@ -1403,6 +1403,94 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int RecordRoom() => (int)RecordDistance();
 
+#if NET8_0_OR_GREATER
+        /// <summary>Writes a contiguous string-keyed block with a native value after each checked record.</summary>
+        /// <typeparam name="TOptions">The compiled binary profile.</typeparam>
+        /// <typeparam name="TValue">The native scalar stored after each key.</typeparam>
+        /// <param name="keys">The key storage in entry order.</param>
+        /// <param name="values">The corresponding value storage.</param>
+        /// <param name="count">The populated prefix of both arrays.</param>
+        /// <returns>True after writing all entries, or false without writing when the run is ineligible.</returns>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public bool TryWriteStringKeyRuns<TOptions, TValue>(string?[] keys, TValue[] values, int count)
+            where TOptions : struct, ILuminPackOptions
+            where TValue : unmanaged
+        {
+            if (!ConstantStringProfile<TOptions>() || !UsesUtf16LengthRecords<TOptions>() ||
+                !Vector128.IsHardwareAccelerated || IntPtr.Size != 8 || Unsafe.SizeOf<TValue>() > sizeof(long) ||
+                count <= 0 || count > keys.Length || count > values.Length)
+                return false;
+
+            int width = Unsafe.SizeOf<TValue>();
+            ref byte cursor = ref Current;
+            int room = RecordRoom(ref cursor);
+            ref string? firstKey = ref MemoryMarshal.GetArrayDataReference(keys);
+            ref TValue firstValue = ref MemoryMarshal.GetArrayDataReference(values);
+            int index = 0;
+            do
+            {
+                // Pair only the compact prefix of each window. A wide or irregular key switches
+                // the rest of this window to single records without probing each key twice.
+                while (room >= 2 * (sizeof(int) + 16 + width) && index <= count - 2)
+                {
+                    string? left = Unsafe.Add(ref firstKey, index);
+                    string? right = Unsafe.Add(ref firstKey, index + 1);
+                    if (left is null || right is null || (uint)(left.Length - 8) > 8 || (uint)(right.Length - 8) > 8)
+                        break;
+                    int written = TryWriteShortLatin1Pair(ref cursor, left, right, width);
+                    if (written == 0)
+                        break;
+                    Write(ref Unsafe.Add(ref cursor, sizeof(int) + left.Length), in Unsafe.Add(ref firstValue, index));
+                    Write(ref Unsafe.Add(ref cursor, written + width), in Unsafe.Add(ref firstValue, index + 1));
+                    cursor = ref Unsafe.Add(ref cursor, written + 2 * width);
+                    room -= written + 2 * width;
+                    index += 2;
+                }
+                while (index < count)
+                {
+                    string? text = Unsafe.Add(ref firstKey, index);
+                    if (room >= sizeof(int) + width + 2L * (text?.Length ?? 0))
+                    {
+                        int written = WriteReservedUtf16Record(ref cursor, text);
+                        Write(ref Unsafe.Add(ref cursor, written), in Unsafe.Add(ref firstValue, index));
+                        cursor = ref Unsafe.Add(ref cursor, written + width);
+                        room -= written + width;
+                    }
+                    else
+                    {
+                        CommitRecords(ref cursor);
+                        WriteStringKeySlow<TOptions, TValue>(text, ref Unsafe.Add(ref firstValue, index));
+                        cursor = ref Current;
+                        room = RecordRoom(ref cursor);
+                        index++;
+                        break;
+                    }
+                    index++;
+                }
+            } while (index < count);
+            CommitRecords(ref cursor);
+            return true;
+        }
+
+        /// <summary>Writes the key before loading its value across buffer growth.</summary>
+        /// <typeparam name="TOptions">The compiled binary profile.</typeparam>
+        /// <typeparam name="TValue">The native scalar stored after the key.</typeparam>
+        /// <param name="key">The current key.</param>
+        /// <param name="slot">The value location to load once the key has been written.</param>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void WriteStringKeySlow<TOptions, TValue>(string? key, scoped ref TValue slot)
+            where TOptions : struct, ILuminPackOptions
+            where TValue : unmanaged
+        {
+            Write<TOptions>(key);
+            TValue value = slot;
+            CheckBuffer();
+            EnsureAdditionalCapacity(Unsafe.SizeOf<TValue>());
+            Advance(Write(ref Current, in value));
+        }
+#endif
+
         /// <summary>Writes key and value strings as alternating records using the default compiled profile.</summary>
         /// <param name = "keys">The keys.</param>
         /// <param name = "values">The values, at least as many as the keys.</param>
