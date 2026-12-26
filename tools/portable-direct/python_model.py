@@ -14,6 +14,9 @@ NATIVE_TYPES = {
     "bool": "uint8_t",
 }
 
+# Every bit pattern is valid for these codecs. Booleans must still be validated.
+NUMERIC_TYPES = ("byte", "int", "long", "float")
+
 
 def exact_type(shape):
     return shape if shape in ("float", "bool") else "int"
@@ -103,6 +106,33 @@ def ordered_fields(pairs):
         + [f"        {line}" for line in stores]
         + ["        out.advance(width)", "        return 0"]
     )
+
+
+def load_fields(pairs):
+    """Read adjacent numeric fields from one checked, unaligned window."""
+    # A fresh compact dictionary can hold five Unicode keys before resizing.
+    initial = f"_PyDict_NewPresized({len(pairs)})" if len(pairs) >= 6 else "{}"
+    declarations, body = [], [f"cdef dict value={initial}"]
+    for index, (numeric, run) in enumerate(
+        groupby(pairs, key=lambda pair: pair[1] in NUMERIC_TYPES)
+    ):
+        fields = list(run)
+        if not numeric or len(fields) == 1:
+            body.extend(f"value[{key}]=rd_{ch}(r)" for key, ch in fields)
+            continue
+        if not declarations:
+            declarations.append("cdef const char* data")
+        width = sum(SCALARS[ch][3] for _, ch in fields)
+        body.append(f"data=r.take({width})")
+        offset = 0
+        for key, ch in fields:
+            name = f"field{index}_{offset}"
+            size = SCALARS[ch][3]
+            declarations.append(f"cdef {NATIVE_TYPES[ch]} {name}")
+            body.append(f"memcpy(&{name},data+{offset},{size})")
+            body.append(f"value[{key}]={name}")
+            offset += size
+    return declarations + body + ["return value"]
 
 
 def store_fields(pairs):
@@ -211,7 +241,7 @@ def emit(s):
                     ]
                     # A complete integer or Single cannot fail validation. In
                     # that case the insertion itself can detect duplicates.
-                    if ch in ("byte", "int", "long", "float"):
+                    if ch in NUMERIC_TYPES:
                         width = SCALARS[ch][3]
                         rd += [
                             f"    if r.remaining < {width} and key in result: raise ValueError('Duplicate key')",
@@ -263,8 +293,20 @@ def emit(s):
                     "if count > 1024:",
                     f"    return [rd_{ch}(r) for i in range(count)]",
                     "values=PyList_New(count)",
-                    "for i in range(count):",
-                    f"    item=rd_{ch}(r)",
+                ]
+                if ch in NUMERIC_TYPES:
+                    width = SCALARS[ch][3]
+                    rd += [
+                        "cdef object item",
+                        f"cdef {NATIVE_TYPES[ch]} raw",
+                        f"cdef const char* data=r.take(count*{width})",
+                        "for i in range(count):",
+                        f"    memcpy(&raw,data+i*{width},{width})",
+                        "    item=raw",
+                    ]
+                else:
+                    rd += ["for i in range(count):", f"    item=rd_{ch}(r)"]
+                rd += [
                     "    Py_INCREF(item)",
                     "    PyList_SET_ITEM(values,i,item)",
                     "return values",
@@ -307,15 +349,7 @@ def emit(s):
             wr += ["raise ValueError('Unknown Union tag')"]
         else:
             pairs = [(repr(m["name"]), s.shape(m["wire"])) for m in fields]
-            # A fresh compact dictionary can hold five Unicode keys before
-            # resizing. Request the known capacity for wider records.
-            if len(pairs) >= 6:
-                construct = [f"cdef dict value=_PyDict_NewPresized({len(pairs)})"]
-                construct.extend(f"value[{key}]=rd_{ch}(r)" for key, ch in pairs)
-                construct.append("return value")
-            else:
-                construct = ["return {" + ",".join(f"{key}:rd_{ch}(r)" for key, ch in pairs) + "}"]
-            fn(f"cdef inline object body_{n}(Reader r)", construct)
+            fn(f"cdef inline object body_{n}(Reader r)", load_fields(pairs))
             fn(
                 f"cdef inline int store_{n}(DirectBytes& out,dict v) except -1",
                 store_fields(pairs) + ["return 0"],

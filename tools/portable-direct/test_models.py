@@ -179,6 +179,14 @@ def rejected(f, x, errors):
 assert message.encode_binary(value) == wire
 owned=message.decode_binary(wire)
 assert message.encode_binary(owned) == wire
+for end in range(len(wire)):
+    rejected(message.decode_binary, wire[:end], ValueError)
+# The first Boolean follows the unaligned numeric window. Its validation
+# must run before any attempt to read the following string.
+flag = 2 + struct.calcsize('<Biqf')
+try: message.decode_binary(wire[:flag] + bytes([2]))
+except ValueError as error: assert str(error) == 'Invalid boolean'
+else: raise AssertionError('Accepted an invalid record Boolean')
 assert message.encode_binary(dict(owned, row=dict(reversed(owned['row'].items())))) == wire
 for name in ('byte','int','long','float','bool'):
     assert message.encode_binary(dict(owned, **{name:tuple(owned[name])})) == wire
@@ -192,8 +200,13 @@ for text in [None,'','a'*1000,'b\\xffc','\\u96ea',chr(0xd800)]:
     first=message.encode_binary(obj)
     assert message.encode_binary(message.decode_binary(first)) == first
 for size in [0,1,1024,1025,2048]:
-    obj=dict(owned, int=list(range(size)), map={str(i):i for i in range(size)})
-    assert message.decode_binary(message.encode_binary(obj))==obj
+    obj=dict(owned, byte=[255]*size, int=list(range(size)), long=[-(2**63)]*size,
+             float=[-0.0]*size, map={str(i):i for i in range(size)})
+    data=message.encode_binary(obj)
+    decoded=message.decode_binary(data)
+    assert decoded==obj and message.encode_binary(decoded)==data
+    rejected(message.decode_binary, data[:len(data)//2], ValueError)
+rejected(message.decode_binary, message.encode_binary(dict(owned, long=[0]*2049)), ValueError)
 rejected(message.decode_binary, wire[:-13]+struct.pack('<i',2)+wire[-9:]*2, ValueError)
 
 class Number(int): pass
