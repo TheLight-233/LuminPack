@@ -368,6 +368,8 @@ struct counted_record_codec
     }
 
 private:
+    friend struct detail::native_transcode_access;
+
     static bool read_marker(reader& input)
     {
         const auto count = input.read<std::uint8_t>();

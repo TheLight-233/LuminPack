@@ -367,6 +367,7 @@ private:
     template<class, class, class, class>
     friend struct json_dictionary_codec;
     friend struct detail::integral_single_record;
+    friend struct detail::native_transcode_access;
 
     // Caller proves five accessible UTF-8 bytes. Leave the delimiter to
     // the enclosing field or entry so a longer number retries the full codec.
@@ -606,6 +607,7 @@ template<json_encoding Encoding = json_encoding::utf16>
 class basic_json_writer
 {
     friend struct detail::integral_single_record;
+    friend struct detail::native_transcode_access;
 
 public:
     using unit = json_code_unit<Encoding>;

@@ -6,6 +6,10 @@
 #include <limits>
 #include <stdexcept>
 
+#ifdef LP_ORDERED_TRANSCODE
+#include "ordered_transcode.h"
+#endif
+
 namespace model = LP_ROOT;
 namespace lp = luminpack;
 #ifdef LP_GRAPH
@@ -137,7 +141,17 @@ LP_EXPORT int lp_transcode(const std::byte* input, size_t size, int source_encod
         if (!written) throw std::invalid_argument("Missing written length");
         check_buffer(input, size);
         check_buffer(target, capacity);
-        const auto value = read({input, size}, static_cast<format>(source_encoding));
-        *written = write({target, capacity}, value, static_cast<format>(target_encoding)).size();
+        const auto source = static_cast<format>(source_encoding);
+        const auto destination = static_cast<format>(target_encoding);
+#ifdef LP_ORDERED_TRANSCODE
+        if (((source == format::binary && destination == format::utf8) ||
+             (source == format::utf8 && destination == format::binary)) &&
+            lp::detail::ordered_transcode::try_convert<model::root_binary, model::root_json,
+                model::root_binary_requires_complete_input>({input, size}, {target, capacity}, source == format::utf8,
+                    model::root_binary_limits, model::root_json_options, *written))
+            return;
+#endif
+        const auto value = read({input, size}, source);
+        *written = write({target, capacity}, value, destination).size();
     });
 }

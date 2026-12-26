@@ -27,6 +27,16 @@ endif()
 string(REPLACE "namespace " "" namespace "${namespace}")
 file(STRINGS "${header}" graph REGEX "root_requires_reference_graph = true")
 file(STRINGS "${header}" facade REGEX "inline auto read_root_binary")
+# Match the entire generated facade. A wrapper may run custom checks before
+# returning the same document, even when the return statement is unchanged.
+file(READ "${header}" model_source)
+string(FIND "${model_source}" [=[
+[[nodiscard]] inline auto read_root_binary(std::span<const std::byte> input)
+{
+    return luminpack::read_binary_document<root_binary, root_binary_requires_complete_input>(input, root_binary_limits);
+}
+]=] document_reader)
+unset(model_source)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 add_subdirectory(../LuminPack.Cpp cpp)
 add_library(luminpack_model SHARED model.cpp)
@@ -39,6 +49,10 @@ if(graph)
 endif()
 if(facade)
     target_compile_definitions(luminpack_model PRIVATE LP_FACADE)
+endif()
+if(facade AND NOT document_reader EQUAL -1 AND NOT graph AND NOT LUMINPACK_RTTI AND
+        NOT LUMINPACK_BINDINGS AND NOT LUMINPACK_REGISTRATION)
+    target_compile_definitions(luminpack_model PRIVATE LP_ORDERED_TRANSCODE)
 endif()
 if(LUMINPACK_BINDINGS)
     get_filename_component(bindings "${LUMINPACK_BINDINGS}" ABSOLUTE)

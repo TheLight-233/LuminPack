@@ -411,7 +411,18 @@ public:
     template<class... Context>
     static void read_into(reader& input, value_type& destination, Context&... context)
     {
-        reader next = input;
+        read_map(input, destination, context...);
+    }
+
+private:
+    friend struct detail::native_transcode_access;
+
+    // Native conversion can supply the same map with a bounded local allocator.
+    template<class Map, class... Context>
+    static void read_map(reader& input, std::optional<Map>& destination, Context&... context)
+    {
+        // Keep repeated paired loads of the cursor inside a single page.
+        alignas(32) reader next = input;
         auto transaction = detail::version_transaction(context...);
         const auto count = next.read_collection_count(pair_minimum_size);
         if (!count)
@@ -453,6 +464,7 @@ public:
         transaction.commit();
     }
 
+public:
     template<class... Context>
     static void write(writer& output, const value_type& value, Context&... context)
     {
@@ -467,7 +479,7 @@ public:
     requires std::ranges::sized_range<const Entries>
     static void write_entries(writer& output, const Entries& entries, Context&... context)
     {
-        writer next = output;
+        alignas(32) writer next = output;
         auto transaction = detail::version_transaction(context...);
         next.write(detail::collection_count(std::ranges::size(entries)));
 #if defined(LUMINPACK_CPP_INLINE_SSE2)
@@ -490,7 +502,7 @@ public:
     }
 
 private:
-    static void read_scalar_pairs(reader& input, dictionary_type& entries, std::size_t count)
+    static void read_scalar_pairs(reader& input, auto& entries, std::size_t count)
     {
         const auto* source = input.take(count * pair_minimum_size).data();
         for (std::size_t index = 0; index < count; ++index, source += pair_minimum_size)

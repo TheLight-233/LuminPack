@@ -90,6 +90,8 @@ template<class Write>
     }
 }
 
+struct native_transcode_access;
+
 [[noreturn]] void truncated_input();
 [[noreturn]] void short_output();
 

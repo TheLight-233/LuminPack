@@ -314,6 +314,7 @@ The history of individual approvals lives in Git. When this document, the code a
 
 ### Optional modules
 
+- **Native model conversion.** `LuminPack.Native` may convert binary and UTF-8 JSON field by field in `lp_transcode` only for stateless generated records whose two codecs, fields and closed Union tags match at compile time. Retain both codecs, every input and output check, document boundaries and dictionary traversal order. Use at most 48 KiB of private output storage and 8 KiB of additional scratch for a temporary dictionary. Publish only a complete result, including when buffers overlap. On a noncanonical shape, an unsupported mechanism, exhausted scratch or any failed check, retry the ordinary document path from the original input. Preserve its errors, output behavior, ABI and wire bytes.
 - Core references neither `LuminPack.Unity` nor `LuminPack.Burst`.
 - The `LuminPackBurst` hook table exists only for `netstandard2.1` and follows the [hook ABI](burst-hooks.md). Null slots keep the Core implementation. Burst code is projected from Core sources, never maintained as a second algorithm.
 - **Burst Boolean transfer.** ABI version five can dispatch already validated Boolean payloads of at least 128 bytes on netstandard2.1. The native loop is projected from the existing fused copy and validation method. It preserves the copied bytes, canonicality result, bounded tail and exact-alias behavior. Older tables and short inputs keep the managed fallback. Native targets without vectors retain the same word and scalar paths.

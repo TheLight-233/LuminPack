@@ -46,6 +46,12 @@ add_executable(luminpack_cpp_document_limits document_limits.cpp)
 target_link_libraries(luminpack_cpp_document_limits PRIVATE LuminPack::Cpp)
 add_test(NAME luminpack_cpp_document_limits COMMAND luminpack_cpp_document_limits)
 
+set(native_include "${CMAKE_CURRENT_SOURCE_DIR}/../../src/ports/cpp/LuminPack.Native")
+add_executable(luminpack_cpp_native_transcode native_transcode.cpp)
+target_include_directories(luminpack_cpp_native_transcode PRIVATE "${native_include}")
+target_link_libraries(luminpack_cpp_native_transcode PRIVATE LuminPack::Cpp)
+add_test(NAME luminpack_cpp_native_transcode COMMAND luminpack_cpp_native_transcode)
+
 add_executable(luminpack_cpp_utf8_ascii_read utf8_ascii_read.cpp)
 target_link_libraries(luminpack_cpp_utf8_ascii_read PRIVATE LuminPack::Cpp)
 add_test(NAME luminpack_cpp_utf8_ascii_read
@@ -62,7 +68,7 @@ add_test(NAME luminpack_cpp_tagged_tuple_booleans COMMAND luminpack_cpp_tagged_t
 set(LUMINPACK_CPP_MODEL_FIXTURES "" CACHE PATH "Generated benchmark headers and .NET model documents")
 if(LUMINPACK_CPP_MODEL_FIXTURES)
     add_executable(luminpack_cpp_models benchmark_models.cpp)
-    target_include_directories(luminpack_cpp_models PRIVATE "${LUMINPACK_CPP_MODEL_FIXTURES}")
+    target_include_directories(luminpack_cpp_models PRIVATE "${LUMINPACK_CPP_MODEL_FIXTURES}" "${native_include}")
     target_link_libraries(luminpack_cpp_models PRIVATE LuminPack::Cpp)
     add_test(NAME luminpack_cpp_models COMMAND luminpack_cpp_models "${LUMINPACK_CPP_MODEL_FIXTURES}")
 endif()

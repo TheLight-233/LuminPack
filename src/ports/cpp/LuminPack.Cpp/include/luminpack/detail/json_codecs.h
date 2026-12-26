@@ -261,6 +261,15 @@ private:
 public:
     static void read_into(auto& input, value_type& destination)
     {
+        read_map(input, destination);
+    }
+
+private:
+    friend struct detail::native_transcode_access;
+
+    template<class Map>
+    static void read_map(auto& input, std::optional<Map>& destination)
+    {
         if (input.consume_null())
         {
             destination.reset();
@@ -323,6 +332,7 @@ public:
         input.expect(']');
     }
 
+public:
     static void write(auto& output, const value_type& value)
     {
         if (value)
@@ -689,6 +699,8 @@ protected:
     }
 
 private:
+    friend struct detail::native_transcode_access;
+
     template<class Member, class Input>
     static constexpr bool can_read_ordered = requires(Input& input, T& value) {
         { Member::try_read_ordered(input, value, true) } -> std::same_as<bool>;
