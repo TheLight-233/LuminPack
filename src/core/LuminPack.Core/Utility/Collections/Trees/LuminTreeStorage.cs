@@ -482,9 +482,17 @@ public static partial class LuminTreeStorage
         {
             object root = Field<object>(set, ImmutableSortedSetLayout<T>.Root);
             ref readonly var offsets = ref ImmutableSortedSetLayout<T>.Nodes;
-            return items.Length == 1
-                ? RawEqual(Field<T>(root, offsets.Key), items[0])
-                : MatchAvl(root, in offsets, items, 0) == items.Length;
+            if (items.Length == 1)
+                return RawEqual(Field<T>(root, offsets.Key), items[0]);
+            if (items.Length == 2)
+            {
+                object left = Field<object>(root, offsets.Left);
+                // Either key can be the root after an edit. The empty sentinel has a null left link.
+                bool rootFirst = Field<object?>(left, offsets.Left) is null;
+                return RawEqual(Field<T>(rootFirst ? root : left, offsets.Key), items[0]) &&
+                    RawEqual(Field<T>(rootFirst ? Field<object>(root, offsets.Right) : root, offsets.Key), items[1]);
+            }
+            return MatchAvl(root, in offsets, items, 0) == items.Length;
         }
         int index = 0;
         foreach (var item in set)
@@ -825,6 +833,14 @@ public static partial class LuminTreeStorage
             return ImmutableSortedSet.Create<T>(items[0]);
         }
 #if NET10_0_OR_GREATER
+        if (count == 2 && typeof(T).IsPrimitive && items is { Length: >= 2 } && BclTrees.ImmutableSortedSet<T>.Available)
+        {
+            T first = items[0];
+            T last = items[1];
+            if (Comparer<T>.Default.Compare(first, last) < 0)
+                return BclTrees.ImmutableSortedSet<T>.Pair(first, last);
+            return ImmutableSortedSet.CreateRange(new ArraySegment<T>(items, 0, count));
+        }
         if (count > 1 && BclTrees.ImmutableSortedSet<T>.Available && IsStrictlyAscending(items, count))
             return BclTrees.ImmutableSortedSet<T>.Build(items, count);
 #endif
@@ -2252,6 +2268,14 @@ public static partial class LuminTreeStorage
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static System.Collections.Immutable.ImmutableSortedSet<T> Single(T item) =>
                 Wrap(NewNode(item, Empty!, Empty!, true), Comparer<T>.Default);
+
+            /// <summary>Links a strictly ascending pair using the lower median as root.</summary>
+            /// <param name="first">The smaller key.</param>
+            /// <param name="last">The larger key.</param>
+            /// <returns>A persistent set using the default comparer.</returns>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static System.Collections.Immutable.ImmutableSortedSet<T> Pair(T first, T last) =>
+                Wrap(NewNode(first, Empty!, NewNode(last, Empty!, Empty!, true), true), Comparer<T>.Default);
 
             /// <summary>Builds a default-comparer set of strictly ascending items.</summary>
             /// <param name="items">The items.</param>

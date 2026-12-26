@@ -9,6 +9,29 @@ public sealed class ImmutableAvlTraversalTest
 {
     private delegate void Copy<T>(Span<T> destination);
 
+    /// <summary>Checks two-key trees after edits in either direction, including signed zero.</summary>
+    [Fact]
+    public void SortedPairsCheckBothRootPositionsAndEveryBit()
+    {
+        double[] keys = [-0.0, 7.0];
+        foreach (var set in new[]
+        {
+            ImmutableSortedSet.Create(keys[0]).Add(keys[1]),
+            ImmutableSortedSet.Create(keys[1]).Add(keys[0]),
+            LuminTreeStorage.CreateImmutableSortedSet(keys, 2)
+        })
+        {
+            Assert.True(LuminTreeStorage.MatchesRaw<double>(set, keys));
+            Assert.False(LuminTreeStorage.MatchesRaw<double>(set, [0.0, 7.0]));
+            Assert.False(LuminTreeStorage.MatchesRaw<double>(set, [-0.0, 8.0]));
+            Assert.False(LuminTreeStorage.MatchesRaw<double>(set, [7.0, -0.0]));
+            Assert.Equal(new[] { -1.0, 7.0 }, set.Remove(0.0).Add(-1.0));
+            Assert.True(LuminTreeStorage.MatchesRaw<double>(set, keys));
+        }
+        Assert.Equal(new[] { 1, 3 }, LuminTreeStorage.CreateImmutableSortedSet(new[] { 3, 1, 0 }, 2));
+        Assert.Equal(new[] { 3 }, LuminTreeStorage.CreateImmutableSortedSet(new[] { 3, 3, 1 }, 2));
+    }
+
     /// <summary>Checks narrow and wide element layouts, including hash-bucket collision lists.</summary>
     [Fact]
     public void ClosedNodeOffsetsKeepTheirOwnTraversal()
