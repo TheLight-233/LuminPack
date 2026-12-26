@@ -479,7 +479,13 @@ public static partial class LuminTreeStorage
         if (set.Count != items.Length)
             return false;
         if (ImmutableSortedSetLayout<T>.Available)
-            return MatchAvl(Field<object>(set, ImmutableSortedSetLayout<T>.Root), in ImmutableSortedSetLayout<T>.Nodes, items, 0) == items.Length;
+        {
+            object root = Field<object>(set, ImmutableSortedSetLayout<T>.Root);
+            ref readonly var offsets = ref ImmutableSortedSetLayout<T>.Nodes;
+            return items.Length == 1
+                ? RawEqual(Field<T>(root, offsets.Key), items[0])
+                : MatchAvl(root, in offsets, items, 0) == items.Length;
+        }
         int index = 0;
         foreach (var item in set)
             if (!RawEqual(item, items[index++]))
@@ -814,7 +820,7 @@ public static partial class LuminTreeStorage
         {
 #if NET10_0_OR_GREATER
             if (typeof(T).IsPrimitive && BclTrees.ImmutableSortedSet<T>.Available)
-                return BclTrees.ImmutableSortedSet<T>.Build(items, count);
+                return BclTrees.ImmutableSortedSet<T>.Single(items[0]);
 #endif
             return ImmutableSortedSet.Create<T>(items[0]);
         }
@@ -2239,6 +2245,13 @@ public static partial class LuminTreeStorage
                 }
                 return NewNode(replacement, left, right, true);
             }
+
+            /// <summary>Links the sole key between the shared empty children.</summary>
+            /// <param name="item">The only key.</param>
+            /// <returns>The frozen singleton.</returns>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static System.Collections.Immutable.ImmutableSortedSet<T> Single(T item) =>
+                Wrap(NewNode(item, Empty!, Empty!, true), Comparer<T>.Default);
 
             /// <summary>Builds a default-comparer set of strictly ascending items.</summary>
             /// <param name="items">The items.</param>
