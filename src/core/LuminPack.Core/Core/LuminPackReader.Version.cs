@@ -40,24 +40,29 @@ public ref partial struct LuminPackReader
         LuminPackVersionMapCache cache)
         where TOptions : struct, ILuminPackStringCodec
     {
-        if (!IsOutOfRange(Position, 3, _buffer.Length))
+        // Keep the map and flags separate until the return so inlined short records need no temporary result.
+        bool isNull = false, isLegacy = false;
+        LuminPackDescriptorMap? map;
+        ref byte source = ref Current;
+        if (!IsOutOfRange(Position, 3, _buffer.Length) && source == LuminPackVersionRecord.Marker &&
+            (uint)(Unsafe.Add(ref source, 1) - LuminPackVersionRecord.Short) <= 5)
         {
-            ref byte source = ref Current;
-            byte form = Unsafe.Add(ref source, 1);
-            if (source == LuminPackVersionRecord.Marker && (uint)(form - LuminPackVersionRecord.Short) <= 5)
-            {
-                if (form != (byte)(LuminPackVersionRecord.Short | default(TOptions).BinaryProfile))
-                    ThrowVersionHeader();
-                uint ordinal = Unsafe.Add(ref Current, 2);
-                if (ordinal < 128 && _options is { } state && state.VersionRegistry.TryGetOwnerMap(ordinal, cache, out var map))
-                {
-                    AdvanceValidated(3);
-                    return new LuminPackVersionRecord(map);
-                }
-                return ReadShortVersionRecord(schema, descriptors, cache);
-            }
+            if (Unsafe.Add(ref source, 1) != (byte)(LuminPackVersionRecord.Short | default(TOptions).BinaryProfile))
+                ThrowVersionHeader();
+            uint ordinal = Unsafe.Add(ref Current, 2);
+            if (ordinal < 128 && _options is { } state && state.VersionRegistry.TryGetOwnerMap(ordinal, cache, out map))
+                AdvanceValidated(3);
+            else
+                map = ReadShortVersionMap(schema, descriptors, cache);
         }
-        return ReadVersionRecordSlow<TOptions>(schema, descriptors, cache);
+        else
+        {
+            var record = ReadVersionRecordSlow<TOptions>(schema, descriptors, cache);
+            isNull = record.IsNull;
+            isLegacy = record.IsLegacy;
+            map = record.Map;
+        }
+        return new LuminPackVersionRecord(map, isNull, isLegacy);
     }
 
     /// <summary>Resolves full, mapped, extended, legacy and invalid versioned headers.</summary>
@@ -90,7 +95,7 @@ public ref partial struct LuminPackReader
 
         byte profile = default(TOptions).BinaryProfile;
         if (form == (byte)(LuminPackVersionRecord.Short | profile))
-            return ReadShortVersionRecord(schema, descriptors, cache);
+            return new LuminPackVersionRecord(ReadShortVersionMap(schema, descriptors, cache));
         if (form == (byte)(LuminPackVersionRecord.Full | profile))
             return ReadFullVersionRecord(schema, descriptors, cache);
 
@@ -137,9 +142,9 @@ public ref partial struct LuminPackReader
     /// <param name="schema">The receiving model's schema.</param>
     /// <param name="descriptors">The receiving model's immutable descriptors.</param>
     /// <param name="cache">The receiving model's descriptor cache.</param>
-    /// <returns>The positional or mapped framing for the record.</returns>
+    /// <returns>The resolved descriptor map, or null for a positional record.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private LuminPackVersionRecord ReadShortVersionRecord(ulong schema, scoped ReadOnlySpan<byte> descriptors,
+    private LuminPackDescriptorMap? ReadShortVersionMap(ulong schema, scoped ReadOnlySpan<byte> descriptors,
         LuminPackVersionMapCache cache)
     {
         int start = Position;
@@ -161,7 +166,7 @@ public ref partial struct LuminPackReader
             map = cache.ResolveOwned(entry.Schema, entry.Descriptors).Map;
 
         AdvanceValidated(consumed);
-        return new LuminPackVersionRecord(map);
+        return map;
     }
 
     /// <summary>Decodes a canonical multi-byte schema ordinal within the current input boundary.</summary>
