@@ -331,7 +331,13 @@ internal static class FormatterCapabilities
             if (concrete is "ImmutableStack" or "ImmutableQueue" &&
                 modern && !unity && named.TypeArguments[0].IsUnmanagedType && FormatterConcurrentTraits.HasRawCollectionWriter(compilation,
                     "WriteImmutableRawStack", "System.Collections.Immutable.ImmutableStack`1", SpecialType.System_Int32, checksCapacity: true))
+            {
                 result.Add("BoundedImmutableRawStack");
+                if ((concrete == "ImmutableStack" || result.Contains("ImmutableQueueTraversal")) &&
+                    compilation.GetTypeByMetadataName("System.Collections.Immutable.I" + concrete + "`1") is { } contract &&
+                    FormatterRuntimeTraits.HasRawRecordWriter(compilation, contract, "TryAllocateImmutableRecord"))
+                    result.Add("ImmutableRawRecord");
+            }
             if (definition == "System.Collections.Immutable.ImmutableList" && FormatterImmutableTraits.HasRawListWriter(compilation))
                 result.Add("ImmutableRawListWrite");
             if (concrete == "ImmutableList" && FormatterImmutableTraits.HasTreeCopy(compilation, concrete, 1))

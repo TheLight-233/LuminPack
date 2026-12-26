@@ -632,10 +632,13 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
             return AllocatingTextWrite(shape.Kind);
         if (shape.Kind == EntryKind.RawScalar)
             return RawWrite;
-        if (shape.Kind == EntryKind.RawBagRecord)
-            return "                if (global::LuminPack.Code.LuminPackCollectionAccess.TryAllocateBagRecord(value) is { } record) return record;\n" +
-                "                return WriteBagSlow(in value);\n\n                [MethodImpl(MethodImplOptions.NoInlining)]\n" +
-                "                static byte[] WriteBagSlow(in %TYPE% value)\n                {\n" + Indent(PooledWrite) + "                }\n";
+        if (shape.Kind is EntryKind.RawBagRecord or EntryKind.RawImmutableRecord)
+        {
+            string family = shape.Kind == EntryKind.RawBagRecord ? "Bag" : "Immutable";
+            return "                if (global::LuminPack.Code.LuminPackCollectionAccess.TryAllocate" + family + "Record(value) is { } record) return record;\n" +
+                "                return Write" + family + "Slow(in value);\n\n                [MethodImpl(MethodImplOptions.NoInlining)]\n" +
+                "                static byte[] Write" + family + "Slow(in %TYPE% value)\n                {\n" + Indent(PooledWrite) + "                }\n";
+        }
         if (shape.Kind == EntryKind.RawWrapper)
             return RawWrapperWrite.Replace("%ELEMENT%", shape.Element!) + Indent(PooledWrite) + "                }\n";
         if (shape.Kind == EntryKind.RawSequence && shape.RetainedDirect)

@@ -1048,18 +1048,8 @@ internal static class FormatterConcurrentTraits
     /// <param name="compilation">The consumer compilation.</param>
     /// <param name="bag">The closed framework bag.</param>
     /// <returns>Whether the runtime exposes the optional allocating writer.</returns>
-    internal static bool HasBagRecord(Compilation compilation, INamedTypeSymbol bag)
-    {
-        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
-        return owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } &&
-            owner.GetMembers("TryAllocateBagRecord").OfType<IMethodSymbol>().Any(method =>
-                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1 } &&
-                !method.ReturnsByRef && !method.ReturnsByRefReadonly &&
-                method.ReturnType is IArrayTypeSymbol { IsSZArray: true, ElementType.SpecialType: SpecialType.System_Byte } &&
-                method.TypeParameters[0].HasUnmanagedTypeConstraint && method.TypeParameters[0].ConstraintTypes.IsEmpty &&
-                method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None &&
-                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, bag.OriginalDefinition.Construct(method.TypeParameters[0])));
-    }
+    internal static bool HasBagRecord(Compilation compilation, INamedTypeSymbol bag) =>
+        FormatterRuntimeTraits.HasRawRecordWriter(compilation, bag, "TryAllocateBagRecord");
 
     /// <summary>Checks the optional initial work-queue sizing operation.</summary>
     /// <param name="compilation">The consumer's Core and framework references.</param>

@@ -204,6 +204,9 @@ internal enum EntryKind
 
     /// <summary>A raw bag with both retained and allocating snapshot writers.</summary>
     RawBagRecord,
+
+    /// <summary>A counted native immutable queue or stack of raw scalars.</summary>
+    RawImmutableRecord,
 }
 
 /// <summary>The write and read forms of a closed binary entry.</summary>

@@ -7,6 +7,24 @@ namespace LuminPack.SourceGenerator.Next.Analysis;
 /// <summary>Checks optional formatter runtime APIs against the consumer metadata.</summary>
 internal static class FormatterRuntimeTraits
 {
+    /// <summary>Checks the exact callback-free allocating collection writer signature.</summary>
+    /// <param name="compilation">The consumer compilation.</param>
+    /// <param name="type">The expected framework collection type.</param>
+    /// <param name="name">The allocating helper name.</param>
+    /// <returns>Whether the runtime exposes the optional allocating writer.</returns>
+    internal static bool HasRawRecordWriter(Compilation compilation, INamedTypeSymbol type, string name)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
+        return owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } &&
+            owner.GetMembers(name).OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1 } &&
+                !method.ReturnsByRef && !method.ReturnsByRefReadonly &&
+                method.ReturnType is IArrayTypeSymbol { IsSZArray: true, ElementType.SpecialType: SpecialType.System_Byte } &&
+                method.TypeParameters[0].HasUnmanagedTypeConstraint && method.TypeParameters[0].ConstraintTypes.IsEmpty &&
+                method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, type.OriginalDefinition.Construct(method.TypeParameters[0])));
+    }
+
     /// <summary>Checks whether the referenced version cache can publish an exact alternate table marker.</summary>
     /// <param name="compilation">The consumer's referenced Core metadata.</param>
     /// <returns>Whether the paired cache and its mapped result are available.</returns>

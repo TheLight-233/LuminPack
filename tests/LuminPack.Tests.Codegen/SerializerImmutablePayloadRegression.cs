@@ -21,6 +21,7 @@ internal static class SerializerImmutablePayloadRegression
         const string Traversal = "TryGetImmutableQueueTraversal";
         const string Reversal = "RentImmutableQueueReversal";
         const string StackWriter = "WriteImmutableRawStack";
+        const string RecordWriter = "TryAllocateImmutableRecord";
         const string Borrow = "TryReadSmallNativeSpan";
         const string JsonHash = "CreateJsonImmutableDictionary";
         const string JsonSorted = "CreateJsonImmutableSortedDictionary";
@@ -29,8 +30,8 @@ internal static class SerializerImmutablePayloadRegression
             .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
-        string[][] omissions = [[], [StringMap], [IdentitySet], [List], [Dictionary], [Queue], [Traversal], [Reversal], [StackWriter], [Borrow],
-            [JsonHash], [JsonSorted], [StringMap, IdentitySet, List, Dictionary, Queue, Traversal, Reversal, StackWriter, Borrow, JsonHash, JsonSorted], []];
+        string[][] omissions = [[], [StringMap], [IdentitySet], [List], [Dictionary], [Queue], [Traversal], [Reversal], [StackWriter], [RecordWriter], [Borrow],
+            [JsonHash], [JsonSorted], [StringMap, IdentitySet, List, Dictionary, Queue, Traversal, Reversal, StackWriter, RecordWriter, Borrow, JsonHash, JsonSorted], []];
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("ImmutablePayload" + mode,
@@ -63,6 +64,9 @@ internal static class SerializerImmutablePayloadRegression
                     (traversal && !missing.Contains(StackWriter)) ||
                     missing.Contains(StackWriter) && all.Contains("." + StackWriter + "(", StringComparison.Ordinal))
                     throw new InvalidOperationException("Stale immutable stack writer in " + mode);
+                if (all.Contains("." + RecordWriter + "(", StringComparison.Ordinal) !=
+                    (!missing.Contains(RecordWriter) && !missing.Contains(StackWriter)))
+                    throw new InvalidOperationException("Stale allocating immutable record writer in " + mode);
                 if (all.Contains("." + Traversal + "(", StringComparison.Ordinal) != traversal ||
                     all.Contains("." + Reversal + "(", StringComparison.Ordinal) != traversal ||
                     all.Contains("." + Borrow + "<", StringComparison.Ordinal) != (traversal && !missing.Contains(Borrow)))
