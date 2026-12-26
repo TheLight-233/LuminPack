@@ -17,7 +17,8 @@ Crossbeam's bounded MPMC queue maintains FIFO positions and per-slot publication
 | Internal `ObjectPool<T>` | One item per closed `T` and thread, shared among pool instances with identity checks | `maxSize` per pool, default 16 |
 | `LuminBufferWriterPool` | One writer per thread in the ordinary build | At most 32 writers |
 | Immutable framework builders | One cleared builder per closed builder type and thread | At most eight builders per closed builder type |
-| Immutable scalar payloads | One buffer of up to 32 KiB and one weak result per generated serializer and thread, shared across closed types | None |
+| Immutable scalar payloads | Up to two weak results per generated serializer and thread, sharing a combined buffer capacity of 32 KiB across closed types | None |
+| String keys in new binary dictionaries | None | One weak index across value types, with at most 4096 keys, 65536 UTF-16 code units and 8192 bucket heads. The index holds no values or returned dictionaries. |
 | Strict UTF-8 JSON string runs | Three weak admission samples and one weak record for up to 512 strings and 64 KiB of private encoded content, shared across supported profiles | None |
 | Frozen construction storage | None | At most four containers per closed type, subject to capacity admission limits |
 
