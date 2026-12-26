@@ -31,9 +31,11 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "TryReadFreshPayloadMap")));
         var noMapRecord = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "TryAllocateStringMapRecord")));
+        var noPayloadWindow = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+            FrameworkRuntimeMetadata.WithoutMethods(path, "WriteReservedUtf16Record")));
         string? transcript = null;
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-        foreach (var input in new[] { compilation, previous, noCapacity, noProperty, noFreshMap, noPayloadMap, noMapRecord, compilation })
+        foreach (var input in new[] { compilation, previous, noCapacity, noProperty, noFreshMap, noPayloadMap, noMapRecord, noPayloadWindow, compilation })
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
             using var stream = new MemoryStream();
@@ -46,6 +48,8 @@ internal static class SerializerStableStringDictionaryRegression
             bool expected = input != previous;
             if (generated.Contains(".TryAllocateStringMapRecord(value)", StringComparison.Ordinal) != (input != noMapRecord) ||
                 generated.Contains(".TryReadFreshPayloadMap<", StringComparison.Ordinal) != (input != noPayloadMap) ||
+                generated.Contains("TryWritePayloadEntries(ref operationState, map)", StringComparison.Ordinal) != (input != noPayloadWindow) ||
+                generated.Contains("WriteAtBoundary(scoped ref LuminPackWriter operationState, string? key, global::Entry ", StringComparison.Ordinal) ||
                 generated.Contains(".ReadFreshStringMap<int, TLuminProfile>", StringComparison.Ordinal) != (input != noFreshMap) ||
                 generated.Contains(".ReadFreshStringMap<string, TLuminProfile>", StringComparison.Ordinal) != (input != noFreshMap) ||
                 generated.Contains(".TryReadCompactProperty<", StringComparison.Ordinal) != (input != noProperty) ||
@@ -255,6 +259,14 @@ internal static class SerializerStableStringDictionaryRegression
             LuminPack.Option.LuminPackGeneralFormat, LuminPack.Option.LuminPackDefaultDepth, LuminPack.Option.LuminPackStrictJson>;
 
         [LuminPackable]
+        public sealed class PlainEntry
+        {
+            public int Number;
+            public string Text;
+            public List<int> Values;
+        }
+
+        [LuminPackable]
         public sealed class Entry
         {
             public int Number;
@@ -278,6 +290,12 @@ internal static class SerializerStableStringDictionaryRegression
         {
             public static void CheckLimitedMap()
             {
+                var entries = new Dictionary<string, PlainEntry> { ["first"] = new PlainEntry { Values = new List<int>() },
+                    ["removed"] = null, ["end"] = null };
+                entries.Remove("removed");
+                var direct = LuminPackSerializer.Serialize(entries);
+                if (!System.Linq.Enumerable.SequenceEqual(direct, LuminPackSerializer.Serialize<IReadOnlyDictionary<string, PlainEntry>>(entries)))
+                    throw new System.Exception("The interface and concrete object pairs diverged.");
                 foreach (bool longKeys in new[] { false, true })
                 {
                     var items = new Dictionary<string, Entry>();

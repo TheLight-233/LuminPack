@@ -762,6 +762,14 @@ internal static class FormatterCapabilities
             "System.Collections.Immutable.IImmutableDictionary" &&
             FormatterConcurrentTraits.HasBinaryRawPairWriter(compilation))
             result.Add("BinaryRawPairs");
+        if (definition is "System.Collections.Generic.Dictionary" or "System.Collections.Generic.IDictionary" or
+            "System.Collections.Generic.IReadOnlyDictionary" or "System.Collections.ObjectModel.ReadOnlyDictionary" &&
+            modern && !unity && named.TypeArguments[0].SpecialType == SpecialType.System_String &&
+            named.TypeArguments[1].IsReferenceType && named.TypeArguments[1].SpecialType != SpecialType.System_String &&
+            compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") is { } payloadDictionary &&
+            FormatterConcurrentTraits.HasDictionaryView(compilation, payloadDictionary, "TryGetDenseDictionaryView") &&
+            FormatterConcurrentTraits.HasObjectWindow(compilation, set: true) && FormatterConcurrentTraits.HasTextFieldWriter(compilation))
+            result.Add("StringPayloadWindow");
         if (definition == "System.Collections.Generic.Dictionary" && modern && !unity &&
             named.TypeArguments[0].IsUnmanagedType && named.TypeArguments[0].SpecialType != SpecialType.System_Boolean &&
             named.TypeArguments[1].IsReferenceType && named.TypeArguments[1].SpecialType != SpecialType.System_String &&

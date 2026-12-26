@@ -232,7 +232,7 @@ internal static class GenericFormatterReuse
             bool entries = categories[0] != Category.Element && categories[1] != Category.Element;
             // The reserved writer addresses fields on the concrete value. Reads and JSON can still share their owner.
             GeneratedOperations closedOperations = (operations & GeneratedOperations.BinaryWrite) != 0 &&
-                PairedDictionaryContext.ObjectWindow(_set, model) != null
+                (PairedDictionaryContext.ObjectWindow(_set, model) != null || PairedDictionaryContext.StringPayloadWindow(_set, model) != null)
                 ? GeneratedOperations.BinaryWrite : GeneratedOperations.None;
             _plans.Add(new Plan
             {

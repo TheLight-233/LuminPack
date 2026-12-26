@@ -114,6 +114,72 @@ public sealed class ReadOnlyDictionaryWriteTest
         }
     }
 
+    /// <summary>Compares dense, removed and reused slots with separately encoded keys and object records.</summary>
+    [Fact]
+    public void PayloadPairsResumeAtTheFirstIncompleteField()
+    {
+        var map = new Dictionary<string, ReadOnlyDictionaryWritePayload>(StringComparer.OrdinalIgnoreCase);
+        Check(map);
+        Check(new Dictionary<string, ReadOnlyDictionaryWritePayload> { [""] = null! });
+        Check(new Dictionary<string, ReadOnlyDictionaryWritePayload> { ["key"] = null! });
+        for (int i = 0; i < 79; i++)
+            map.Add("item" + i, new() { Id = -i, Name = "text" + i, Values = [i, -i] });
+        Check(map);
+        for (int i = 0; i < 79; i++)
+            if (i % 17 != 2)
+                map.Remove("ITEM" + i);
+        Check(map);
+        map.Add("", null!);
+        map.Add(new string('\u754c', 70_000), new() { Id = 83, Name = null!, Values = null! });
+        map.Add("grow-after-key", new() { Id = 84, Name = new string('\u00ff', 70_000), Values = Enumerable.Range(0, 40_000).ToList() });
+        map.Add("tail", new() { Id = 85, Name = "end" });
+        Check(map);
+
+        static void Check(Dictionary<string, ReadOnlyDictionaryWritePayload> source)
+        {
+            var expected = BitConverter.GetBytes(source.Count).Concat(source.SelectMany(pair =>
+                LuminPackSerializer.Serialize(pair.Key).Concat(LuminPackSerializer.Serialize(pair.Value)))).ToArray();
+            var wrapper = new ReadOnlyDictionary<string, ReadOnlyDictionaryWritePayload>(source);
+            var active = source.GetEnumerator();
+            Assert.Equal(expected, LuminPackSerializer.Serialize(source));
+            Assert.Equal(expected, LuminPackSerializer.Serialize(wrapper));
+            Assert.Equal(expected, LuminPackSerializer.Serialize<IDictionary<string, ReadOnlyDictionaryWritePayload>>(source));
+            Assert.Equal(expected, LuminPackSerializer.Serialize<IReadOnlyDictionary<string, ReadOnlyDictionaryWritePayload>>(wrapper));
+            foreach (var pair in source)
+            {
+                Assert.True(active.MoveNext());
+                Assert.Equal(pair, active.Current);
+            }
+            Assert.False(active.MoveNext());
+
+            var alternate = BitConverter.GetBytes(source.Count).Concat(source.SelectMany(pair =>
+                LuminPackSerializer.Serialize<string, LuminPackUtf8LengthOptions>(pair.Key).Concat(
+                    LuminPackSerializer.Serialize<ReadOnlyDictionaryWritePayload, LuminPackUtf8LengthOptions>(pair.Value))));
+            Assert.Equal(alternate, LuminPackSerializer.Serialize<IReadOnlyDictionary<string, ReadOnlyDictionaryWritePayload>,
+                LuminPackUtf8LengthOptions>(source));
+
+            var guarded = new byte[expected.Length + 2];
+            Array.Fill(guarded, (byte)0xa3);
+            Assert.Equal(expected.Length, Write(guarded, expected.Length, source));
+            Assert.Equal(expected, guarded[1..^1]);
+            Assert.Equal((byte)0xa3, guarded[0]);
+            Assert.Equal((byte)0xa3, guarded[^1]);
+            Array.Fill(guarded, (byte)0xb7);
+            Assert.ThrowsAny<Exception>(() => Write(guarded, expected.Length - 1, source));
+            Assert.Equal((byte)0xb7, guarded[0]);
+            Assert.Equal((byte)0xb7, guarded[^2]);
+            Assert.Equal((byte)0xb7, guarded[^1]);
+        }
+
+        static int Write(byte[] storage, int length, IReadOnlyDictionary<string, ReadOnlyDictionaryWritePayload> source)
+        {
+            var window = storage.AsSpan(1, length);
+            var writer = new LuminPackWriter(ref window);
+            LuminPackSerializer.Serialize(ref writer, in source);
+            return writer.Position;
+        }
+    }
+
     /// <summary>A key callback can replace dictionary entries and mutate the captured object's fields.</summary>
     [Fact]
     public void CustomStringProfileKeepsTheCapturedObjectPair()

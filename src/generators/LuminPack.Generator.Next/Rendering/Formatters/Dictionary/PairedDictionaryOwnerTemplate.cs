@@ -965,6 +965,7 @@ internal static class PairedDictionaryOwnerTemplate
                     w.Line("goto operationComplete_RootWrite;");
                     w.Close();
                     w.Blank();
+                    context.WriteStringPayloadWindow();
                     spec.WriteBody(context);
                     w.Blank();
                     w.Line("operationComplete_RootWrite:");
