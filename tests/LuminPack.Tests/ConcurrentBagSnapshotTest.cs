@@ -34,7 +34,7 @@ public sealed class ConcurrentBagSnapshotTest
     [Fact]
     public void FreshScalarBagsOwnTheirPayload()
     {
-        foreach (int count in new[] { 7, 8, 31, 32, 33, 64, 255, 256, 257 })
+        foreach (int count in new[] { 0, 1, 2, 3, 4, 7, 8, 31, 32, 33, 64, 255, 256, 257, 4095, 4096, 8191, 8192 })
         {
             int[] expected = Enumerable.Range(-5, count).ToArray();
             var bytes = new byte[2 + count * sizeof(int)];
@@ -42,7 +42,7 @@ public sealed class ConcurrentBagSnapshotTest
             var span = bytes.AsSpan(1);
             var reader = new LuminPackReader(ref span);
             var bag = LuminPackCollectionAccess.TryReadRawConcurrentBag<int>(ref reader, count);
-            if (count < 8 || !ExpectsSingleQueue)
+            if (count == 0 || !ExpectsSingleQueue)
             {
                 Assert.Null(bag);
                 Assert.Equal(0, reader.Position);
@@ -60,6 +60,14 @@ public sealed class ConcurrentBagSnapshotTest
             Assert.Equal(count, BitConverter.ToInt32(record));
             Assert.True(MemoryMarshal.Cast<byte, int>(record.AsSpan(sizeof(int))).SequenceEqual(expected));
             Assert.ThrowsAny<Exception>(() => ReadShort(bytes, count));
+            for (int index = count - 1; index >= 0; --index)
+            {
+                Assert.True(bag.TryTake(out int current));
+                Assert.Equal(expected[index], current);
+            }
+            Assert.False(bag.TryTake(out _));
+            bag.Add(101);
+            Assert.Equal(new[] { 101 }, bag.ToArray());
         }
 
         static void ReadShort(byte[] bytes, int count)
@@ -68,6 +76,46 @@ public sealed class ConcurrentBagSnapshotTest
             var reader = new LuminPackReader(ref span);
             LuminPackCollectionAccess.TryReadRawConcurrentBag<int>(ref reader, count);
         }
+    }
+
+    /// <summary>Exercises the registered local queue, stealing, a new owner and a second empty transition.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(7)]
+    [InlineData(31)]
+    [InlineData(32)]
+    [InlineData(4096)]
+    public void FreshScalarBagsRetainOwnerAndStealOrder(int count)
+    {
+        int[] input = Enumerable.Range(1, count).ToArray();
+        var bytes = MemoryMarshal.AsBytes(input.AsSpan());
+        var reader = new LuminPackReader(ref bytes);
+        var bag = LuminPackCollectionAccess.TryReadRawConcurrentBag<int>(ref reader, count);
+        if (bag is null)
+        {
+            Assert.False(ExpectsSingleQueue);
+            return;
+        }
+        Assert.Equal(count, bag.Count);
+        Assert.True(bag.TryPeek(out int local));
+        Assert.Equal(count, local);
+        int stolen = 0;
+        var thief = new Thread(() =>
+        {
+            if (bag.TryTake(out int first))
+                stolen = first;
+            bag.Add(-1);
+        }) { IsBackground = true };
+        thief.Start();
+        Assert.True(thief.Join(TimeSpan.FromSeconds(10)));
+        Assert.Equal(1, stolen);
+        Assert.Equal(input.Skip(1).Prepend(-1).OrderBy(item => item), bag.OrderBy(item => item));
+        bag.Clear();
+        Assert.True(bag.IsEmpty);
+        bag.Add(-2);
+        Assert.True(bag.TryTake(out local));
+        Assert.Equal(-2, local);
+        Assert.False(bag.TryTake(out _));
     }
 
     /// <summary>Freezes a foreign owner's single queue during push and pop without publishing partial records.</summary>

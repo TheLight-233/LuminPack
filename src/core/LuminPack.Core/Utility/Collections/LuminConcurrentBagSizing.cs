@@ -81,16 +81,19 @@ public static partial class LuminPackCollectionAccess
         scoped ref global::LuminPack.Core.LuminPackReader reader, int count)
         where T : unmanaged
     {
-        if (count < 8 || (uint)count >= 1U << 30 || !ConcurrentBagSizing<T>.Available)
+        if (count < 1 || (uint)count >= 1U << 30 || !ConcurrentBagSizing<T>.Available)
             return null;
         int bytes = checked(count * Unsafe.SizeOf<T>());
         reader.EnsureReadable(bytes);
-        var items = MemoryMarshal.Cast<byte, T>(MemoryMarshal.CreateReadOnlySpan(ref reader.CurrentReference, bytes));
         var bag = new ConcurrentBag<T>();
-        bag.Add(items[0]);
-        if (!TryAppendBagTail(bag, items))
-            for (int i = 1; i < count; i++)
-                bag.Add(items[i]);
+        if (!FreshBagQueue<T>.Available || !FreshBagQueue<T>.TryFill(bag, count, ref reader.CurrentReference, bytes))
+        {
+            var items = MemoryMarshal.Cast<byte, T>(MemoryMarshal.CreateReadOnlySpan(ref reader.CurrentReference, bytes));
+            bag.Add(items[0]);
+            if (count > 1 && !TryAppendBagTail(bag, items))
+                for (int i = 1; i < count; i++)
+                    bag.Add(items[i]);
+        }
         reader.Advance(bytes);
         return bag;
     }
