@@ -2,6 +2,7 @@
 using System.Collections.Immutable;
 using System.Runtime.InteropServices;
 using LuminPack;
+using LuminPack.Option;
 using Xunit;
 
 namespace LuminPackUnitTest;
@@ -149,6 +150,47 @@ public sealed class ImmutableArrayStorageReuseTest
             }
             byte[] bytes = LuminPackSerializer.Serialize(input);
             Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref target));
+        }
+    }
+
+    /// <summary>Verifies private replacement and string identity on both sides of the short binary path.</summary>
+    [Fact]
+    public void ShortStringReplacementsKeepUnchangedReferences()
+    {
+        Check<LuminPackUtf8LengthOptions>();
+        Check<LuminPackUtf16LengthOptions>();
+        Check<LuminPackUtf8TokenOptions>();
+        Check<LuminPackUtf16TokenOptions>();
+        Check<LuminPackUtf8VarIntOptions>();
+        Check<LuminPackUtf16VarIntOptions>();
+
+        static void Check<TOptions>() where TOptions : struct, ILuminPackOptions
+        {
+            foreach (int count in new[] { 1, 2, 3, 4, 5, 7, 8, 9, 17 })
+            {
+                var source = Enumerable.Range(0, count)
+                    .Select(i => new string((char)('a' + i), i + 5)).ToImmutableArray();
+                var backing = ImmutableCollectionsMarshal.AsArray(source);
+                foreach (int index in new[] { 0, count / 2, count - 1 })
+                {
+                    var target = source;
+                    var next = source.SetItem(index, index == 0 && count == 7
+                        ? new string('z', 49) : "\u4e2d\ud83d\ude03");
+                    byte[] data = LuminPackSerializer.Serialize<ImmutableArray<string>, TOptions>(next);
+                    Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize<ImmutableArray<string>, TOptions>(
+                        data.AsSpan(0, data.Length - 1), ref target));
+                    Assert.Same(backing, ImmutableCollectionsMarshal.AsArray(target));
+                    Assert.Equal(data.Length, LuminPackSerializer.Deserialize<ImmutableArray<string>, TOptions>(data, ref target));
+                    Assert.NotSame(backing, ImmutableCollectionsMarshal.AsArray(target));
+                    Assert.Equal(next[index], target[index]);
+                    Assert.NotEqual(next[index], source[index]);
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (i != index)
+                            Assert.Same(source[i], target[i]);
+                    }
+                }
+            }
         }
     }
 

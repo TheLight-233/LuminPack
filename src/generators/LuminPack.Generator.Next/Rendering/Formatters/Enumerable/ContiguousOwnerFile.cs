@@ -507,14 +507,30 @@ internal static class ContiguousOwnerFile
             w.Open();
             w.Line("string? previous = prior[i];");
             ReadSeededString(w, json, "decoded", "previous");
-            w.Line("if (global::System.Object.ReferenceEquals(decoded, previous)) continue;");
-            w.Line("changed ??= prior.ToArray();");
-            w.Line("changed[i] = decoded!;");
-            if (!json)
+            if (json)
             {
+                w.Line("if (global::System.Object.ReferenceEquals(decoded, previous)) continue;");
+                w.Line("changed ??= prior.ToArray();");
+            }
+            else
+            {
+                // Keep using the original slots as candidates for short suffixes. Longer
+                // suffixes benefit from the bulk decoders with a fully seeded array.
+                w.Line("if (changed is null)");
+                w.Open();
+                w.Line("if (global::System.Object.ReferenceEquals(decoded, previous)) continue;");
+                w.Line("if (length - i > 8 || (length - i > 4 && decoded is not null && decoded.Length > 16))");
+                w.Open();
+                w.Line("changed = prior.ToArray();");
+                w.Line("changed[i] = decoded!;");
                 w.Line("reader.ReadStrings<TLuminProfile>(new global::System.Span<string>(changed).Slice(i + 1));");
                 w.Line("break;");
+                w.Close();
+                w.Line("changed = new string[length];");
+                w.Line("if (i != 0) prior.Slice(0, i).CopyTo(changed);");
+                w.Close();
             }
+            w.Line("changed[i] = decoded!;");
             w.Close();
             if (json)
                 w.Line("reader.ConsumeArrayEnd<TLuminProfile>();");
