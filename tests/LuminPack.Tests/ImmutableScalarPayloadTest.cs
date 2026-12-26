@@ -56,6 +56,51 @@ public sealed class ImmutableScalarPayloadTest
     /// <returns>The number of bytes consumed.</returns>
     private delegate int ReadTree<T>(ReadOnlySpan<byte> source, ref T value);
 
+    /// <summary>Checks that both the snapshot and builder stop at the end of the same unaligned record.</summary>
+    /// <param name="count">The number of integers on either side of the small tree boundary.</param>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(17)]
+    public void TreeReadsConsumeExactlyOneRecord(int count)
+    {
+        int[] original = Enumerable.Range(0, count).Select(i => 3 * i).ToArray();
+        int[] changed = (int[])original.Clone();
+        changed[^1]++;
+        byte[] record = LuminPackSerializer.Serialize(original);
+        byte[] next = LuminPackSerializer.Serialize(changed);
+        byte[] input = new byte[3 + record.Length + next.Length];
+        record.CopyTo(input, 3);
+        next.CopyTo(input, 3 + record.Length);
+
+        Check(static (ReadOnlySpan<byte> bytes, ref ImmutableList<int> value) =>
+            LuminPackSerializer.Deserialize(bytes, ref value));
+        Check(static (ReadOnlySpan<byte> bytes, ref ImmutableSortedSet<int> value) =>
+            LuminPackSerializer.Deserialize(bytes, ref value));
+        Check(static (ReadOnlySpan<byte> bytes, ref ImmutableHashSet<int> value) =>
+            LuminPackSerializer.Deserialize(bytes, ref value));
+
+        void Check<T>(ReadTree<T> read) where T : class, IEnumerable<int>
+        {
+            T target = null!;
+            for (int i = 0; i < 3; i++)
+            {
+                Assert.Equal(record.Length, read(input.AsSpan(3), ref target));
+                Assert.Equal(original, target.OrderBy(item => item));
+            }
+
+            T retained = target;
+            int offset = 3 + record.Length;
+            Assert.ThrowsAny<Exception>(() => read(input.AsSpan(offset, next.Length - 1), ref target));
+            Assert.Same(retained, target);
+            Assert.Equal(next.Length, read(input.AsSpan(offset), ref target));
+            Assert.NotSame(retained, target);
+            Assert.Equal(changed, target.OrderBy(item => item));
+            Assert.Equal(original, retained.OrderBy(item => item));
+        }
+    }
+
     /// <summary>Checks sub-word samples, shifted inputs, type identity and complete byte comparisons.</summary>
     [Fact]
     public void ShortTreeSnapshotsCheckEveryByte()

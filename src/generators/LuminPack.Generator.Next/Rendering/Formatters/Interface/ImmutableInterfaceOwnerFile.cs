@@ -398,22 +398,6 @@ internal static partial class ImmutableInterfaceOwnerFile
         w.Line("    scoped ref " + sequence + " value)");
         w.Open();
         w.Line("int length = reader.ReadLength(" + memory + ".SizeOf<" + scalar + ">());");
-        if (remember)
-        {
-            w.Line("if (length > 0 &&");
-            w.Line("    LuminImmutablePayload.TryRead<" + sequence + ">(ref reader, value, checked(length * " +
-                memory + ".SizeOf<" + scalar + ">()), out var same))");
-            w.Open();
-            w.Line("value = same;");
-            w.Line("return;");
-            w.Close();
-            w.Line("ReadTreeMiss(ref reader, ref value, length);");
-            w.Close();
-            w.Blank();
-            w.Line(w.MethodImpl("NoInlining"));
-            w.Line("private static void ReadTreeMiss(scoped ref LuminPackReader reader, scoped ref " + sequence + " value, int length)");
-            w.Open();
-        }
         w.Line("if (length < 0)");
         w.Open();
         w.Line("value = null;");
@@ -425,6 +409,31 @@ internal static partial class ImmutableInterfaceOwnerFile
         w.Line("value = " + sequence + ".Empty;");
         w.Line("return;");
         w.Close();
+        if (remember)
+        {
+            // Keep the reader local to the hot path. The miss handler needs only the
+            // complete, checked payload of these callback-free scalar trees.
+            w.Blank();
+            w.Line("int bytes = checked(length * " + memory + ".SizeOf<" + scalar + ">());");
+            w.Line("ref byte first = ref reader.PeekInput(0, out _);");
+            w.Line("reader.Advance(bytes);");
+            w.Line("var payload = global::System.Runtime.InteropServices.MemoryMarshal.CreateReadOnlySpan(ref first, bytes);");
+            w.Line("if (LuminImmutablePayload.TryMatch<" + sequence + ">(value, payload, out var same, binary: true))");
+            w.Open();
+            w.Line("value = same;");
+            w.Line("return;");
+            w.Close();
+            w.Line("ReadTreeMiss(payload, ref value, length);");
+            w.Close();
+            w.Blank();
+            w.Line(w.MethodImpl("NoInlining"));
+            w.Line("private static void ReadTreeMiss(");
+            w.Line("    scoped global::System.ReadOnlySpan<byte> payload,");
+            w.Line("    scoped ref " + sequence + " value,");
+            w.Line("    int length)");
+            w.Open();
+            w.Line("var reader = new LuminPackReader(ref payload);");
+        }
     }
 
     /// <summary>Emits the complete payload comparison shared by raw immutable sequence owners.</summary>
