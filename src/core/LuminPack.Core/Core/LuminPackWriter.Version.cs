@@ -46,7 +46,7 @@ public ref partial struct LuminPackWriter
     /// <param name="cache">The generated table's owner.</param>
     /// <param name="state">The current operation's writer state.</param>
     /// <param name="profile">The binary string profile identifier.</param>
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void WriteFullVersionRecord(ulong schema, scoped ReadOnlySpan<byte> descriptors, LuminPackVersionMapCache cache,
         LuminPackWriterOptionalState state, byte profile)
     {

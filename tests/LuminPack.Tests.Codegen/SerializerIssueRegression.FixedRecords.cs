@@ -108,6 +108,7 @@ internal static partial class SerializerIssueRegression
                 [LuminPackOrder(6)] public string Source;
                 [LuminPackOrder(7)] public string Group;
                 [LuminPackOrder(8)] public string Footer;
+                [LuminPackOrder(9)] public int[] Trailer;
             }
 
             public readonly struct ObservingProfile : ILuminPackOptions
@@ -364,13 +365,14 @@ internal static partial class SerializerIssueRegression
                     {
                         vectors.Notes = [null, "\u03BB", "two"];
                         vectors.Codes.Add(-17);
+                        vectors.Trailer = [19, 23];
                     };
                     bytes = LuminPackSerializer.Serialize<VersionVectors, ObservingProfile>(vectors);
                     if (ObservingProfile.ObserveSlots != null || !bytes.AsSpan().SequenceEqual(LuminPackSerializer.Serialize(vectors)))
                         throw new Exception("A versioned text vector skipped the custom codec or captured a later field early.");
                     var vectorCopy = LuminPackSerializer.Deserialize<VersionVectors>(bytes);
                     if (vectorCopy.Names.Count != 3 || vectorCopy.Names[2] != null || !vectorCopy.Notes.AsSpan().SequenceEqual(vectors.Notes) ||
-                        vectorCopy.Codes.Count != 2 || vectorCopy.Codes[1] != -17)
+                        vectorCopy.Codes.Count != 2 || vectorCopy.Codes[1] != -17 || vectorCopy.Trailer is not [19, 23])
                         throw new Exception("A versioned vector lost its individual length or changed its payload.");
                     CheckVersionTextSequences();
                     CheckVersionScalarRuns();
@@ -503,7 +505,8 @@ internal static partial class SerializerIssueRegression
                         Names = [null, "", "first", new string('\u03bb', initial + 33), "tail"],
                         Notes = ["next", new string('x', 2 * initial + 127), null, "\u4e16\u754c"],
                         Codes = [17, -11],
-                        Title = "name", Summary = "", Label = null, Source = "\u4e2d\u6587", Group = "group", Footer = new string('z', 65)
+                        Title = "name", Summary = "", Label = null, Source = "\u4e2d\u6587", Group = "group", Footer = new string('z', 65),
+                        Trailer = [int.MinValue, 0, int.MaxValue]
                     };
                     byte[] expected = LuminPackSerializer.Serialize<VersionVectors, ObservingProfile>(value);
                     LuminPackSerializer.Serialize(in value, output);
@@ -559,6 +562,9 @@ internal static partial class SerializerIssueRegression
                 throw new InvalidOperationException("Expected separate checked scalar runs around a validated Boolean.");
             string vectors = files.Single(text => text.Contains("struct VersionVectorsFormatter", StringComparison.Ordinal) &&
                 text.Contains("WriteVersionRecord", StringComparison.Ordinal));
+            if (!vectors.Contains("WriteFieldRun3(ref writer, value);", StringComparison.Ordinal) ||
+                !vectors.Contains("WriteVersionFields3(ref writer, value);", StringComparison.Ordinal))
+                throw new InvalidOperationException("A text run before a framed field lost its separate writer or short-window fallback.");
             if (!vectors.Contains("WriteScopedField0(ref writer, value.Names)", StringComparison.Ordinal) ||
                 !vectors.Contains("WriteScopedField1(ref writer, value.Notes)", StringComparison.Ordinal) ||
                 vectors.Split("WriteTextSequence(ref writer,", StringSplitOptions.None).Length != 3 ||

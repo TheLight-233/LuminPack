@@ -242,15 +242,28 @@ internal static partial class BinaryEmitter
         }
         if (textCount != 0)
         {
-            string writer = w.A("LuminPackWriter");
+            string parameters = "(scoped ref " + w.A("LuminPackWriter") + " writer, " +
+                (model.IsStruct ? "scoped in " : "") + model.GlobalName + " value)";
             string fallback = "WriteVersionFields" + VersionNumber(first);
             body.Add("{");
+            // Several inlined text codecs can exhaust the JIT budget before the next framed field.
+            // Give that field its own budget while keeping the snapshots and the reservation together.
+            bool outline = textCount >= 3 && textCount <= VersionWindowInlineLimit && end < members.Length;
+            if (outline)
+            {
+                string name = "WriteFieldRun" + VersionNumber(first);
+                body.Add(name + "(ref writer, value);");
+                body.Add(w.MethodImpl("NoInlining"));
+                body.Add("static void " + name + parameters);
+                body.Add("{");
+            }
             AddVersionWindow(model, w, body, first, end, bytes, textCount);
             body.Add("else");
             body.Add("\t" + fallback + "(ref writer, value);");
+            if (outline)
+                body.Add("}");
             body.Add(w.MethodImpl("NoInlining"));
-            body.Add("static void " + fallback + "(scoped ref " + writer + " writer, " +
-                (model.IsStruct ? "scoped in " : "") + model.GlobalName + " value)");
+            body.Add("static void " + fallback + parameters);
             body.Add("{");
         }
 
