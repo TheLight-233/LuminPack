@@ -155,7 +155,7 @@ internal static class RenderModelFactory
                 caseModel.Version != null || caseModel.ConstructorArguments != null || caseModel.Members.Length == 0 ||
                 !caseModel.Members.All(member => member.IsFixed)))
                 return PayloadEmitter.Reject<PayloadRenderModel>("union case read: " + item.Type.DisplayName);
-            cases[index] = new UnionRenderCase(item.Tag, item.NameHash, item.Type.GlobalName, item.OwnEntry, item.ReadGeneric, item.Sealed,
+            cases[index] = new UnionRenderCase(item.Tag, item.NameHash, item.Type.GlobalName, item.OwnEntry, item.ReadGeneric, item.Sealed, item.IsSealedClass,
                 item.InheritanceDepth, item.FixedCursor, caseModel!, item.Readable, item.Chain, item.Namespace!, item.Arguments, item.Definition, item.InterfaceContract);
         }
         string globalName = model.Identity.GlobalName;

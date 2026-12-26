@@ -19,11 +19,14 @@ internal static class SerializerUnionUnityDispatchRegression
         [LuminPackUnion(2, typeof(OpenCase))]
         [LuminPackUnion(3, typeof(OpenDerived))]
         [LuminPackUnion(4, typeof(TextCase))]
+        [LuminPackUnion(5, typeof(OpenLeaf))]
         public abstract partial class Root { }
         [LuminPackable] public sealed partial class SealedCase : Root { public int Value; }
         [LuminPackable] public partial class OpenCase : Root { public int Value; }
         [LuminPackable] public sealed partial class OpenDerived : OpenCase { public int Extra; }
         [LuminPackable] public sealed partial class TextCase : Root { public int Id; public string Text = ""; }
+        [LuminPackable] public partial class OpenLeaf : Root { public int Value; }
+        public sealed class UnlistedLeaf : OpenLeaf { }
         public sealed class UnknownOpen : OpenCase { }
 
         [LuminPackable]
@@ -36,6 +39,18 @@ internal static class SerializerUnionUnityDispatchRegression
 
         public static class Entry
         {
+            private static void CheckCaseReuse(Root input, Root seed, bool reuse)
+            {
+                Root binary = seed;
+                LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(input), ref binary);
+                if (binary.GetType() != input.GetType() || ReferenceEquals(binary, seed) != reuse)
+                    throw new Exception("Binary Union reuse must match the exact wire case.");
+                Root json = seed;
+                LuminPackSerializer.DeserializeJson(LuminPackSerializer.SerializeJson(input), ref json);
+                if (json.GetType() != input.GetType() || ReferenceEquals(json, seed) != reuse)
+                    throw new Exception("JSON Union reuse must match the exact wire case.");
+            }
+
             private static void CheckLists<TOptions>() where TOptions : struct, ILuminPackOptions
             {
                 string[] values = { null!, "", "a", "é", "\u6f22\u5b57", "abcdefgh", "12345678", "last", "extra" };
@@ -54,6 +69,11 @@ internal static class SerializerUnionUnityDispatchRegression
 
             public static void Check()
             {
+                CheckCaseReuse(new SealedCase { Value = 21 }, new SealedCase(), true);
+                CheckCaseReuse(new TextCase { Id = 42 }, new OpenCase(), false);
+                CheckCaseReuse(new OpenCase(), new OpenDerived(), false);
+                // No declared case derives from OpenLeaf, but its declaration still allows other subclasses.
+                CheckCaseReuse(new OpenLeaf(), new UnlistedLeaf(), false);
                 CheckLists<LuminPackDefaultOptions>();
                 CheckLists<LuminPackUtf16LengthOptions>();
                 CheckLists<LuminPackUtf8LengthOptions>();
@@ -139,7 +159,7 @@ internal static class SerializerUnionUnityDispatchRegression
                 Root unknown = new UnknownOpen { Value = 15 };
                 Root unknownCopy = null!;
                 LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(unknown), ref unknownCopy);
-                if (unknownCopy is not OpenCase { Value = 15 })
+                if (unknownCopy is not OpenCase { Value: 15 })
                     throw new Exception("A Unity type pattern did not match a derived subtype as its case.");
                 if (unknownCopy.GetType() != typeof(OpenCase))
                     throw new Exception("A Unity type pattern did not dispatch a derived subtype as its base case.");
@@ -151,7 +171,7 @@ internal static class SerializerUnionUnityDispatchRegression
                 if (!rejected)
                     throw new Exception("A derived instance of a non-sealed case matched an exact branch.");
             """;
-        string source = Source.Replace("                // UNKNOWN_CHECK", unity ? unityUnknown : exactUnknown, StringComparison.Ordinal);
+        string source = Source.Replace("// UNKNOWN_CHECK", unity ? unityUnknown : exactUnknown, StringComparison.Ordinal);
         var compilation = TestCompilation.Create(name, [CSharpSyntaxTree.ParseText(source, parse, "Models.cs")], references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true, optimizationLevel: OptimizationLevel.Release));
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
@@ -160,6 +180,9 @@ internal static class SerializerUnionUnityDispatchRegression
         var errors = diagnostics.Concat(output.GetDiagnostics()).Where(item => item.Severity == DiagnosticSeverity.Error).ToArray();
         Require(errors.Length == 0, string.Join(Environment.NewLine, errors));
         string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees);
+        Require(generated.Contains("as global::SealedCase", StringComparison.Ordinal) == unity &&
+            generated.Contains("AsExact<global::OpenLeaf>", StringComparison.Ordinal),
+            "Only sealed Unity cases can use an assignability check for reuse.");
         Require(generated.Contains("StringListProfile<TOptions>.Utf16Length", StringComparison.Ordinal) == unity,
             "The direct short string list writer must be confined to Unity.");
         if (unity)

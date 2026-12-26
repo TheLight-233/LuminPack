@@ -42,6 +42,8 @@ On the same Unity targets, the binary `List<string>` writer checks the compiled 
 
 Next writes up to 32 Union cases through an exact type comparison chain to concrete payload writers, including generic cases. In Unity projects, every case uses an `is Case` type pattern instead of `GetType() == typeof(Case)`, with derived cases ordered before their bases (so non-sealed cases also match derived subtypes), avoiding IL2CPP's non-inlined type lookups. Larger Unions pass the compiled options through virtual slots and retain the generic case cache. Binary readers use a checked four-byte type-name hash and a case switch.
 
+Binary and JSON Union readers reuse a class instance only when its runtime type exactly matches the selected case. In Unity, a successful `as Case` cast proves this for a sealed class. An unsealed class still requires an exact type check, even when the Union lists no derived cases. This prevents the reader from reusing an instance of an unlisted subtype.
+
 ## Owner structs and shared generic formatters
 
 Generated formatter owners are field-free `readonly` structs with static operations. Core declares one interface per operation: `ILuminPackWriter<T>`, `ILuminPackReader<T>`, `ILuminPackJsonWriter<T>` and `ILuminPackJsonReader<T>`. Their members are instance members on every target, and shared code calls them as `default(TFormatter).Write<TOptions>(...)`. The call binds to the exact owner of each instantiation without boxing or dispatch, and the empty receiver disappears once the forwarder is inlined. Static abstract members are not used: NativeAOT cannot compile static virtual calls in generic code shared over reference-type elements.

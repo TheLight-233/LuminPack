@@ -19,6 +19,8 @@ internal sealed class UnionRenderCase : IEquatable<UnionRenderCase>
     internal readonly bool ReadGeneric;
     /// <summary>Whether this case's generated slot can be sealed, since no other case derives from it.</summary>
     internal readonly bool Sealed;
+    /// <summary>Whether the case itself is a sealed class, so an assignability test proves exact identity.</summary>
+    internal readonly bool IsSealedClass;
     /// <summary>The number of class base links above the case type, used to order Unity type-pattern branches.</summary>
     internal readonly int InheritanceDepth;
     /// <summary>Whether the case's complete fixed payload writes through the shared returning cursor kernel.</summary>
@@ -46,6 +48,7 @@ internal sealed class UnionRenderCase : IEquatable<UnionRenderCase>
     /// <param name="ownEntry">Whether to enable own entry for this operation.</param>
     /// <param name="readGeneric">Whether to enable read generic for this operation.</param>
     /// <param name="sealedCase">Whether to enable sealed case for this operation.</param>
+    /// <param name="isSealedClass">Whether the case declaration is a sealed class.</param>
     /// <param name="inheritanceDepth">The case type's base-class depth.</param>
     /// <param name="fixedCursor">Whether to enable fixed cursor for this operation.</param>
     /// <param name="model">The normalized model for this contract.</param>
@@ -55,7 +58,8 @@ internal sealed class UnionRenderCase : IEquatable<UnionRenderCase>
     /// <param name="arguments">The arguments supplied to <c>UnionRenderCase</c>.</param>
     /// <param name="definition">The definition supplied to <c>UnionRenderCase</c>.</param>
     /// <param name="interfaceContract">The interface contract supplied to <c>UnionRenderCase</c>.</param>
-    internal UnionRenderCase(int id, uint nameHash, string type, bool ownEntry, bool readGeneric, bool sealedCase, int inheritanceDepth, bool fixedCursor, PayloadRenderModel model,
+    internal UnionRenderCase(int id, uint nameHash, string type, bool ownEntry, bool readGeneric, bool sealedCase, bool isSealedClass,
+        int inheritanceDepth, bool fixedCursor, PayloadRenderModel model,
         string readable, string[] chain, string @namespace, string arguments = "", string definition = null, string interfaceContract = null)
     {
         InheritanceDepth = inheritanceDepth;
@@ -68,6 +72,7 @@ internal sealed class UnionRenderCase : IEquatable<UnionRenderCase>
         Model = model;
         FixedCursor = fixedCursor;
         Sealed = sealedCase;
+        IsSealedClass = isSealedClass;
         ReadGeneric = readGeneric;
         OwnEntry = ownEntry;
         Type = type;
@@ -77,7 +82,7 @@ internal sealed class UnionRenderCase : IEquatable<UnionRenderCase>
 
     /// <inheritdoc/>
     public bool Equals(UnionRenderCase other) => other != null && Id == other.Id && NameHash == other.NameHash && Type == other.Type && OwnEntry == other.OwnEntry &&
-        ReadGeneric == other.ReadGeneric && Sealed == other.Sealed && InheritanceDepth == other.InheritanceDepth && FixedCursor == other.FixedCursor && Namespace == other.Namespace &&
+        ReadGeneric == other.ReadGeneric && Sealed == other.Sealed && IsSealedClass == other.IsSealedClass && InheritanceDepth == other.InheritanceDepth && FixedCursor == other.FixedCursor && Namespace == other.Namespace &&
         Readable == other.Readable && Arguments == other.Arguments && Definition == other.Definition &&
         InterfaceContract == other.InterfaceContract && Same(Chain, other.Chain) &&
         Equals(Model, other.Model);

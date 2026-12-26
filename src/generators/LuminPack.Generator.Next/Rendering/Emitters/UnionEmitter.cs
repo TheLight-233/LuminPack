@@ -425,6 +425,17 @@ internal static class UnionEmitter
         blocks.Emit(w, "reader", reuse: true, target, cursorExit);
     }
 
+    /// <summary>Seeds a class payload only when the current instance has the exact case type.</summary>
+    /// <param name="model">The Union root.</param>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="item">The case selected by the wire tag.</param>
+    /// <param name="target">The reference slot to test.</param>
+    /// <returns>The initializer for the reusable instance, including its terminator.</returns>
+    private static string ReuseClassCase(PayloadRenderModel model, CodeWriter w, UnionRenderCase item, string target) =>
+        model.Unity && item.IsSealedClass
+            ? "((object?)" + target + " as " + item.Type + ")!;"
+            : w.A("LuminPackMarshal") + ".AsExact<" + item.Type + ">(" + target + ")!;";
+
     /// <summary>Emits the marked case switch of a read root, fresh or seeded from an existing instance.</summary>
     /// <param name="model">The normalized model for this contract.</param>
     /// <param name="w">The generated source writer.</param>
@@ -449,7 +460,7 @@ internal static class UnionEmitter
             {
                 w.Line(item.Type + " member" + Number(member) + " = " + (reuse
                     ? StructCase(item) ? "(" + target + " is " + item.Type + " existing" + Number(member) + " ? existing" + Number(member) + " : default);"
-                        : w.A("LuminPackMarshal") + ".AsExact<" + item.Type + ">(" + target + ")!;"
+                        : ReuseClassCase(model, w, item, target)
                     : "default !;"));
                 // A struct case reads its boxed value through its payload owner, which every struct file publishes.
                 w.Line(NeedsCheckedCase(model, item)
@@ -471,7 +482,7 @@ internal static class UnionEmitter
                 continue;
             }
             w.Line(item.Type + " member" + Number(member) + " = " + (reuse
-                ? w.A("LuminPackMarshal") + ".AsExact<" + item.Type + ">(" + target + ")!;"
+                ? ReuseClassCase(model, w, item, target)
                 : "default !;"));
             var fixedRead = fixedReads[member];
             var lines = fixedRead.Lines;
@@ -864,7 +875,7 @@ internal static class UnionEmitter
             string member = "member" + Number(Array.IndexOf(model.UnionCases, item));
             w.Line(item.Type + " " + member + " = " + (StructCase(item)
                 ? "(value is " + item.Type + " existing" + member + " ? existing" + member + " : default);"
-                : w.A("LuminPackMarshal") + ".AsExact<" + item.Type + ">(value)!;"));
+                : ReuseClassCase(model, w, item, "value")));
             w.Line("global::LuminPack.Binary_" + model.Extension + "_" + item.Readable + ".Read<" + Prefix(item) + Profile + ">(ref reader, ref " + member + ");");
             w.Line("value = " + Assign(model, item, member) + ";");
             w.Line("break;");

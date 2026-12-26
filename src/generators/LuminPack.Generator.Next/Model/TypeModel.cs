@@ -898,6 +898,8 @@ internal sealed class UnionCaseModel : IEquatable<UnionCaseModel>
 
     /// <summary>Whether the case slot can be sealed.</summary>
     internal readonly bool Sealed;
+    /// <summary>Whether the case itself is a sealed class, so an assignability test proves exact identity.</summary>
+    internal readonly bool IsSealedClass;
 
     /// <summary>The number of class base links above the case type, used to order Unity type-pattern branches.</summary>
     internal readonly int InheritanceDepth;
@@ -937,6 +939,7 @@ internal sealed class UnionCaseModel : IEquatable<UnionCaseModel>
     /// <param name="ownEntry">Whether to enable own entry for this operation.</param>
     /// <param name="readGeneric">Whether to enable read generic for this operation.</param>
     /// <param name="sealedCase">Whether to enable sealed case for this operation.</param>
+    /// <param name="isSealedClass">Whether the case declaration is a sealed class.</param>
     /// <param name="inheritanceDepth">The case type's base-class depth.</param>
     /// <param name="fixedCursor">Whether to enable fixed cursor for this operation.</param>
     /// <param name="model">The normalized model for this contract.</param>
@@ -947,7 +950,8 @@ internal sealed class UnionCaseModel : IEquatable<UnionCaseModel>
     /// <param name="definition">The definition supplied to <c>UnionCaseModel</c>.</param>
     /// <param name="closed">The closed supplied to <c>UnionCaseModel</c>.</param>
     /// <param name="interfaceContract">The interface contract supplied to <c>UnionCaseModel</c>.</param>
-    internal UnionCaseModel(int tag, uint nameHash, TypeIdentity type, UnionCaseRead read, bool ownEntry, bool readGeneric, bool sealedCase, int inheritanceDepth, bool fixedCursor,
+    internal UnionCaseModel(int tag, uint nameHash, TypeIdentity type, UnionCaseRead read, bool ownEntry, bool readGeneric, bool sealedCase, bool isSealedClass,
+        int inheritanceDepth, bool fixedCursor,
         TypeModel? model, string readable, string[] chain, string? @namespace, string arguments = "", string? definition = null,
         FormatterModel? closed = null, string? interfaceContract = null)
     {
@@ -962,6 +966,7 @@ internal sealed class UnionCaseModel : IEquatable<UnionCaseModel>
         Model = model;
         FixedCursor = fixedCursor;
         Sealed = sealedCase;
+        IsSealedClass = isSealedClass;
         ReadGeneric = readGeneric;
         OwnEntry = ownEntry;
         Read = read;
@@ -972,7 +977,7 @@ internal sealed class UnionCaseModel : IEquatable<UnionCaseModel>
 
     /// <inheritdoc/>
     public bool Equals(UnionCaseModel? other) => ReferenceEquals(this, other) || other != null && Tag == other.Tag && NameHash == other.NameHash && Type.Equals(other.Type) &&
-        Read == other.Read && OwnEntry == other.OwnEntry && ReadGeneric == other.ReadGeneric && Sealed == other.Sealed &&
+        Read == other.Read && OwnEntry == other.OwnEntry && ReadGeneric == other.ReadGeneric && Sealed == other.Sealed && IsSealedClass == other.IsSealedClass &&
         InheritanceDepth == other.InheritanceDepth && FixedCursor == other.FixedCursor && Readable == other.Readable && Namespace == other.Namespace && Arguments == other.Arguments &&
         Definition == other.Definition && InterfaceContract == other.InterfaceContract && Equals(Closed, other.Closed) &&
         (ReferenceEquals(Chain, other.Chain) || Enumerable.SequenceEqual(Chain, other.Chain)) && Equals(Model, other.Model);

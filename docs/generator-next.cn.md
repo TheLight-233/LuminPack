@@ -38,6 +38,8 @@ Next 通常通过 Core 的无状态类型参数 `LuminPackObjectFraming` 和 `Lu
 
 Next 对不超过 32 个 case 的 Union 使用精确类型比较链，直接调用具体负载 writer，涵盖泛型 case。在 Unity 工程中，所有 case 都使用 `is Case` 类型模式替代 `GetType() == typeof(Case)`，派生 case 排在基类之前（因此未 sealed 的 case 也会匹配派生类型），避免 IL2CPP 未内联的类型查找调用。更大的 Union 使用虚槽传递编译期配置，并保留泛型 case 缓存。二进制读取对四字节类型名哈希进行边界检查后再通过 switch 分派。
 
+二进制和 JSON Union 读取器只有在实例的运行时类型与所选 case 完全一致时才复用该实例。在 Unity 中，如果 case 是密封类，`as Case` 转换成功即可证明类型相同。对于非密封类，即使 Union 没有列出任何派生 case，也仍需精确检查类型，以免复用未列出的派生类实例。
+
 ## Owner 结构体与共享泛型 Formatter
 
 生成的 Formatter owner 是只含静态操作、无字段的 `readonly` 结构体。Core 为每种操作声明一个接口：`ILuminPackWriter<T>`、`ILuminPackReader<T>`、`ILuminPackJsonWriter<T>` 和 `ILuminPackJsonReader<T>`。这些成员在所有目标框架上都是实例成员，共享代码通过 `default(TFormatter).Write<TOptions>(...)` 调用。调用在每个实例化中绑定到确切的 owner，既不装箱也不分派，转发方法内联后空接收者也随之消失。不使用 static abstract 成员：NativeAOT 无法编译在引用类型元素上共享的泛型代码中的静态虚调用。
