@@ -193,6 +193,31 @@ namespace LuminPack.Option
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool ClaimReference(uint id, object candidate)
         {
+            // The dense case already has both arrays. Probe once and publish only the next unused id.
+            var slots = _reuseSlots;
+            var entries = _sequential;
+            int count = _sequentialCount;
+            if (reuseIndexInitialized && !HasOverflow && id == (uint)count &&
+                id < (uint)entries.Length && count < slots!.Length >> 1)
+            {
+                int slot = FindIdentity(slots, entries, candidate);
+                if (slot < 0)
+                    return false;
+                entries[id].Value = candidate;
+                _sequentialCount = count + 1;
+                slots[slot] = count + 1;
+                return true;
+            }
+            return ClaimSlow(id, candidate);
+        }
+
+        /// <summary>Handles the initial scan, growth, sparse ids and duplicate identifier checks.</summary>
+        /// <param name="id">The identifier from the definition.</param>
+        /// <param name="candidate">The existing instance to test and register.</param>
+        /// <returns>Whether this definition claimed the instance.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private bool ClaimSlow(uint id, object candidate)
+        {
             if (!reuseIndexInitialized)
             {
                 int count = _sequentialCount;

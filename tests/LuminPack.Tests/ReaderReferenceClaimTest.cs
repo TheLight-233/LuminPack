@@ -81,6 +81,26 @@ public sealed class ReaderReferenceClaimTest
         }
     }
 
+    /// <summary>Rejects duplicate claims before growth and reuses the same id for a distinct shell.</summary>
+    [Fact]
+    public void RejectedDenseClaimsLeaveTheirIdFree()
+    {
+        var state = new LuminPackReaderOptionalState();
+        var entries = Enumerable.Range(0, 257).Select(_ => new EqualValue()).ToArray();
+        for (int pass = 0; pass < 2; pass++)
+        {
+            for (uint id = 0; id < entries.Length; id++)
+            {
+                if (id != 0)
+                    Assert.False(state.ClaimReference(id, entries[id / 2]));
+                Assert.True(state.ClaimReference(id, entries[id]));
+                Assert.Same(entries[id], state.GetObjectReference(id));
+            }
+            state.ResetOperationState();
+            Array.Reverse(entries);
+        }
+    }
+
     /// <summary>Fails if reference tracking calls user equality or hashing.</summary>
     private sealed class EqualValue
     {
