@@ -49,11 +49,11 @@ class ModelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Schema(projection)
 
-    def test_compiled_wire_contract(self):
+    def check_module(self, fixture, code):
         with tempfile.TemporaryDirectory() as temporary:
             work = Path(temporary)
             projection = work / "projection.json"
-            projection.write_text(json.dumps(manifest()), encoding="utf-8")
+            projection.write_text(json.dumps(fixture), encoding="utf-8")
             subprocess.run(
                 [
                     sys.executable,
@@ -65,11 +65,10 @@ class ModelTests(unittest.TestCase):
                 check=True,
             )
             # Import in a child so Windows can release the extension before cleanup.
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-c",
-                    """
+            subprocess.run([sys.executable, "-c", code], cwd=work, check=True)
+
+    def test_compiled_wire_contract(self):
+        self.check_module(manifest(), """
 import message
 def rejected(f, *args):
     try: f(*args)
@@ -136,11 +135,73 @@ rejected(message.encode_json_into, InvalidSize(), value, scratch, 2)
 rejected(message.decode_json, InvalidSize(), wire, scratch, 2)
 rejected(message.decode_binary, message.encode_binary(dict(value, text="123456789")))
 rejected(message.decode_binary, message.encode_binary(dict(value, pairs=[[1,1],[2,2],[3,3]])))
-""",
-                ],
-                cwd=work,
-                check=True,
-            )
+""")
+
+    def test_compiled_record_windows(self):
+        projection = manifest()
+        record = projection["contracts"][0]
+        profile = record["profile"]
+        profile.update(maxCollection=2048, maxString=4096)
+        shapes = {key: {"kind": "scalar", "type": key} for key in ("byte", "int", "long", "float", "bool")}
+        shapes["text"] = {"kind": "string"}
+
+        def member(name, wire):
+            return {"name": name, "profile": profile, "wire": wire}
+
+        projection["contracts"].append({
+            "kind": "Record", "type": "Row", "name": "Row", "profile": profile,
+            "members": [member(key, wire) for key, wire in shapes.items()],
+        })
+        record["members"] = [member("row", {"kind": "contract", "type": "Row"})]
+        record["members"].extend(
+            member(key, {"kind": "sequence", "element": wire})
+            for key, wire in shapes.items() if key != "text"
+        )
+        record["members"].append(member("map", {
+            "kind": "dictionary", "key": shapes["text"], "value": shapes["int"],
+        }))
+        self.check_module(projection, """
+import message
+import struct
+
+row = dict(byte=255, int=-2147483648, long=9223372036854775807, float=-0.0, bool=True, text='a\\xff')
+value = dict(row=row, byte=[0,255], int=[-1,42], long=[-1,42],
+             float=[-0.0,2.25], bool=[True,False], map={'k':-1})
+wire = (bytes([7,6]) + struct.pack('<BiqfBi',255,-2147483648,9223372036854775807,-0.0,1,5)
+        + b'a\\xff' + struct.pack('<iBBiii iqq iff iBB iiBi',2,0,255,2,-1,42,2,-1,42,2,-0.0,2.25,
+                                 2,1,0,1,3,107,-1))
+def rejected(f, x, errors):
+    try: f(x)
+    except errors: return
+    raise AssertionError(x)
+
+# Use keys created by the extension itself and exercise a full warm window.
+assert message.encode_binary(value) == wire
+owned=message.decode_binary(wire)
+assert message.encode_binary(owned) == wire
+assert message.encode_binary(dict(owned, row=dict(reversed(owned['row'].items())))) == wire
+for name in ('byte','int','long','float','bool'):
+    assert message.encode_binary(dict(owned, **{name:tuple(owned[name])})) == wire
+for name, item in [('byte',256),('int',2**31),('long',2**63),('float','2.25'),('bool',1)]:
+    errors=(OverflowError,TypeError)
+    rejected(message.encode_binary, dict(owned, **{name:[owned[name][0],item]}), errors)
+    rejected(message.encode_binary, dict(owned, row=dict(owned['row'], **{name:item})), errors)
+    assert message.encode_binary(owned)==wire
+for text in [None,'','a'*1000,'b\\xffc','\\u96ea',chr(0xd800)]:
+    obj=dict(owned, row=dict(owned['row'], text=text))
+    first=message.encode_binary(obj)
+    assert message.encode_binary(message.decode_binary(first)) == first
+for size in [0,1,1024,1025,2048]:
+    obj=dict(owned, int=list(range(size)), map={str(i):i for i in range(size)})
+    assert message.decode_binary(message.encode_binary(obj))==obj
+rejected(message.decode_binary, wire[:-13]+struct.pack('<i',2)+wire[-9:]*2, ValueError)
+
+class Number(int): pass
+class Scalar(float): pass
+assert message.encode_binary(dict(owned, int=[-1, Number(42)])) == wire
+assert message.encode_binary(dict(owned, row=dict(owned['row'],float=Scalar(-0.0)))) == wire
+assert message.encode_binary(dict(owned, row=dict(owned['row'],extra=object()))) == wire
+""")
 
 
 if __name__ == "__main__":

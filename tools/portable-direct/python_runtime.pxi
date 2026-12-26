@@ -1,8 +1,10 @@
 # Shared runtime embedded into each generated Cython model module.
 from libc.stdint cimport int32_t, int64_t, uint32_t, uint8_t, uint64_t
 from libc.string cimport memcpy, memset
-from cpython.list cimport PyList_New, PyList_SET_ITEM
-from cpython.ref cimport Py_INCREF
+from cpython.list cimport PyList_New, PyList_SET_ITEM, PyList_GET_ITEM
+from cpython.ref cimport Py_INCREF, PyObject
+from cpython.dict cimport PyDict_Next
+from cpython.float cimport PyFloat_AS_DOUBLE
 from cpython.bytes cimport PyBytes_AS_STRING, PyBytes_FromStringAndSize
 from cpython.pycapsule cimport PyCapsule_IsValid, PyCapsule_GetPointer
 from cpython.buffer cimport Py_buffer, PyObject_GetBuffer, PyBuffer_Release, PyBUF_WRITABLE, PyBUF_SIMPLE
@@ -43,6 +45,14 @@ cdef extern from *:
             used += n;
         }
         void push_back(char c) { append(&c, 1); }
+        // Advance only after filling the checked window. A failed attempt
+        // leaves the cursor in place for the ordinary writer.
+        char* window(Py_ssize_t count, Py_ssize_t width) noexcept {
+            if (!value || count < 0 || width <= 0 || count > (capacity - used) / width)
+                return nullptr;
+            return PyBytes_AS_STRING(value) + used;
+        }
+        void advance(Py_ssize_t size) noexcept { used += size; }
         void latin1(const char* p, Py_ssize_t length) {
             // The caller has checked that the compact length fits a signed wire header.
             const int32_t header = static_cast<int32_t>(2 * length + (length != 0));
@@ -67,6 +77,8 @@ cdef extern from *:
         void reserve(Py_ssize_t) except +
         void append(const char*, Py_ssize_t) except +
         void push_back(char) except +
+        char* window(Py_ssize_t, Py_ssize_t) noexcept
+        void advance(Py_ssize_t) noexcept
         void latin1(const char*, Py_ssize_t) except +
         bytes finish()
 
@@ -76,9 +88,34 @@ if sys.byteorder != "little":
     raise ImportError("Generated binary extension requires a little-endian host")
 
 cdef extern from "Python.h":
+    dict _PyDict_NewPresized(Py_ssize_t)
     int PyUnicode_KIND(object)
     const unsigned char* PyUnicode_1BYTE_DATA(object)
     Py_ssize_t PyUnicode_GET_LENGTH(object)
+
+cdef extern from *:
+    """
+    #ifdef Py_GIL_DISABLED
+    #define lp_has_gil 0
+    #else
+    #define lp_has_gil 1
+    #endif
+    """
+    int lp_has_gil
+
+
+# A reference from PyDict_Next remains borrowed only under the GIL, while
+# checking exact types and copying built-in values without callbacks.
+cdef inline bint next_field(dict record, Py_ssize_t* pos, object expected, PyObject** item) noexcept:
+    cdef PyObject* key
+    return PyDict_Next(record,pos,&key,item) and key == <PyObject*>expected
+
+
+cdef inline bint compact_text(PyObject* item) noexcept:
+    return (<object>item is None or
+            (type(<object>item) is str and PyUnicode_KIND(<object>item) == 1 and
+             PyUnicode_GET_LENGTH(<object>item) <= 1048576))
+
 
 cdef class Reader:
     cdef const char* pos

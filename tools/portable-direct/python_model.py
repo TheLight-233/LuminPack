@@ -6,17 +6,109 @@ from pathlib import Path
 from generate import SCALARS
 
 
+NATIVE_TYPES = {
+    "int": "int32_t",
+    "long": "int64_t",
+    "float": "float",
+    "byte": "uint8_t",
+    "bool": "uint8_t",
+}
+
+
+def exact_type(shape):
+    return shape if shape in ("float", "bool") else "int"
+
+
+def scalar_value(item, shape):
+    if shape == "bool":
+        return f"(<object>{item} is True)"
+    if shape == "float":
+        return f"<float>PyFloat_AS_DOUBLE(<object>{item})"
+    return f"<object>{item}"
+
+
+def write_scalar_list(shape):
+    width = SCALARS[shape][3]
+    # Only an exact list of built-ins can be borrowed without callbacks.
+    # A miss leaves the cursor untouched for the ordinary iterable writer.
+    return [
+        "cdef Py_ssize_t i",
+        "cdef PyObject* item",
+        f"cdef {NATIVE_TYPES[shape]} raw",
+        "if not lp_has_gil or type(v) is not list: return False",
+        "cdef Py_ssize_t n=len(v)",
+        f"cdef char* dst=out.window(n,{width})",
+        "if dst == NULL: return False",
+        "for i in range(n):",
+        "    item=PyList_GET_ITEM(v,i)",
+        f"    if type(<object>item) is not {exact_type(shape)}: return False",
+        f"    raw={scalar_value('item', shape)}",
+        f"    memcpy(dst+{width}*i,&raw,{width})",
+        f"out.advance(n*{width})",
+        "return True",
+    ]
+
+
+def ordered_fields(pairs):
+    """Write a flat record in one existing bytes window when every key matches."""
+    count = len(pairs)
+    if not 2 <= count <= 16 or any(
+        shape not in NATIVE_TYPES and shape != "text" for _, shape in pairs
+    ):
+        return []
+    declarations = [
+        "cdef Py_ssize_t pos=0",
+        f"cdef PyObject* items[{count}]",
+        "cdef char* dst",
+        "cdef Py_ssize_t width",
+    ]
+    checks = ["lp_has_gil", "type(v) is dict", f"len(v)=={count}"]
+    sizes, stores = [], []
+    fixed = 0
+    for i, (key, shape) in enumerate(pairs):
+        item = f"items[{i}]"
+        checks.append(f"next_field(v,&pos,{key},&{item})")
+        if shape == "text":
+            fixed += 4
+            length = f"length{i}"
+            declarations += [f"cdef Py_ssize_t {length}", f"cdef int32_t header{i}"]
+            checks.append(f"compact_text({item})")
+            sizes += [
+                f"{length}=0 if <object>{item} is None else PyUnicode_GET_LENGTH(<object>{item})",
+                f"width+={length}",
+            ]
+            stores += [
+                f"header{i}=-1 if <object>{item} is None else <int32_t>(2*{length}+({length}!=0))",
+                f"memcpy(dst,&header{i},4)",
+                f"if {length}: memcpy(dst+4,PyUnicode_1BYTE_DATA(<object>{item}),{length})",
+                f"dst+=4+{length}",
+            ]
+        else:
+            width = SCALARS[shape][3]
+            fixed += width
+            declarations.append(f"cdef {NATIVE_TYPES[shape]} raw{i}")
+            checks.append(f"type(<object>{item}) is {exact_type(shape)}")
+            stores += [
+                f"raw{i}={scalar_value(item, shape)}",
+                f"memcpy(dst,&raw{i},{width})",
+                f"dst+={width}",
+            ]
+    # Each string is limited to the warm buffer bound before computing the
+    # sum. Even sixteen such fields fit a 32-bit Py_ssize_t.
+    return (
+        declarations
+        + ["if (" + " and\n        ".join(checks) + "):", f"    width={fixed}"]
+        + [f"    {line}" for line in sizes]
+        + ["    dst=out.window(width,1)", "    if dst != NULL:"]
+        + [f"        {line}" for line in stores]
+        + ["        out.advance(width)", "        return 0"]
+    )
+
+
 def store_fields(pairs):
-    types = {
-        "int": "int32_t",
-        "long": "int64_t",
-        "float": "float",
-        "byte": "uint8_t",
-        "bool": "uint8_t",
-    }
     declarations, body = [], ["if v is None: raise TypeError('Expected record')"]
     for index, (scalar, run) in enumerate(
-        groupby(pairs, key=lambda pair: pair[1] in types)
+        groupby(pairs, key=lambda pair: pair[1] in NATIVE_TYPES)
     ):
         fields = list(run)
         if not scalar or len(fields) == 1:
@@ -27,7 +119,7 @@ def store_fields(pairs):
         offset = 0
         for key, ch in fields:
             name = f"field{index}_{offset}"
-            declarations.append(f"cdef {types[ch]} {name}")
+            declarations.append(f"cdef {NATIVE_TYPES[ch]} {name}")
             body.append(f"x=v[{key}]")
             if ch == "bool":
                 body.append("if type(x) is not bool: raise TypeError('Expected bool')")
@@ -47,7 +139,7 @@ def store_fields(pairs):
             )
             offset += SCALARS[ch][3]
         body.append(f"out.append(block{index},{width})")
-    return declarations + body
+    return declarations + ordered_fields(pairs) + body
 
 
 def emit(s):
@@ -112,14 +204,26 @@ def emit(s):
                 key = s.shape(w["key"])
                 if strings:
                     rd += [
-                        "result={}",
+                        "cdef dict result=_PyDict_NewPresized(min(count,1024))",
                         "for i in range(count):",
                         f"    key=rd_{key}(r)",
                         "    if key is None: raise ValueError('Null key')",
-                        "    if key in result: raise ValueError('Duplicate key')",
-                        f"    result[key]=rd_{ch}(r)",
-                        "return result",
                     ]
+                    # A complete integer or Single cannot fail validation. In
+                    # that case the insertion itself can detect duplicates.
+                    if ch in ("byte", "int", "long", "float"):
+                        width = SCALARS[ch][3]
+                        rd += [
+                            f"    if r.remaining < {width} and key in result: raise ValueError('Duplicate key')",
+                            f"    result[key]=rd_{ch}(r)",
+                            "    if len(result)!=i+1: raise ValueError('Duplicate key')",
+                        ]
+                    else:
+                        rd += [
+                            "    if key in result: raise ValueError('Duplicate key')",
+                            f"    result[key]=rd_{ch}(r)",
+                        ]
+                    rd.append("return result")
                     wr += [
                         "for key,x in (<dict>v).items():",
                         "    if key is None: raise ValueError('Null key')",
@@ -133,11 +237,15 @@ def emit(s):
                         "memset(bits,0,sizeof(bits))",
                     ]
                     rd += track + [
-                        "result=[]",
+                        "cdef list result=PyList_New(count) if count<=1024 else []",
                         "for i in range(count):",
                         f"    key=rd_{key}(r)",
                         "    seen=track_key(bits,seen,key)",
-                        f"    result.append([key,rd_{ch}(r)])",
+                        f"    pair=[key,rd_{ch}(r)]",
+                        "    if count<=1024:",
+                        "        Py_INCREF(pair)",
+                        "        PyList_SET_ITEM(result,i,pair)",
+                        "    else: result.append(pair)",
                         "return result",
                     ]
                     wr += track + [
@@ -161,6 +269,12 @@ def emit(s):
                     "    PyList_SET_ITEM(values,i,item)",
                     "return values",
                 ]
+                if ch in SCALARS:
+                    fn(
+                        f"cdef inline bint dense_{n}(DirectBytes& out,object v) except -1",
+                        write_scalar_list(ch),
+                    )
+                    wr.append(f"if dense_{n}(out,v): return 0")
                 wr += ["for x in v:", f"    wr_{ch}(out,x)"]
         fn(f"cdef inline object rd_{n}(Reader r)", rd)
         fn(f"cdef inline int wr_{n}(DirectBytes& out,object v) except -1", wr + ["return 0"])
@@ -193,10 +307,15 @@ def emit(s):
             wr += ["raise ValueError('Unknown Union tag')"]
         else:
             pairs = [(repr(m["name"]), s.shape(m["wire"])) for m in fields]
-            fn(
-                f"cdef inline object body_{n}(Reader r)",
-                ["return {" + ",".join(f"{f}:rd_{ch}(r)" for f, ch in pairs) + "}"],
-            )
+            # A fresh compact dictionary can hold five Unicode keys before
+            # resizing. Request the known capacity for wider records.
+            if len(pairs) >= 6:
+                construct = [f"cdef dict value=_PyDict_NewPresized({len(pairs)})"]
+                construct.extend(f"value[{key}]=rd_{ch}(r)" for key, ch in pairs)
+                construct.append("return value")
+            else:
+                construct = ["return {" + ",".join(f"{key}:rd_{ch}(r)" for key, ch in pairs) + "}"]
+            fn(f"cdef inline object body_{n}(Reader r)", construct)
             fn(
                 f"cdef inline int store_{n}(DirectBytes& out,dict v) except -1",
                 store_fields(pairs) + ["return 0"],
