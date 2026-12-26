@@ -688,6 +688,8 @@ internal static partial class BinaryEmitter
             string readArguments = "(scoped ref " + reader + " reader, scoped ref " + type + "? value";
             string readParameters = readArguments + ")";
             string noInline = w.MethodImpl("NoInlining");
+            bool compact = CircleBinaryEmitter.CompactRecord(model);
+            string readHint = compact && !versioned ? inline : noInline;
 
             w.Suppressed = !writes;
             if (writes)
@@ -704,7 +706,7 @@ internal static partial class BinaryEmitter
                 else
                     CircleBinaryEmitter.PrependNewHeader(model, record, "7");
                 record.AddRange(model.WriteAfter);
-                Method(record, "WriteReferenceRecord", genericWrite, "(scoped ref " + writer + " writer, " + type + " input, int reference)", noInline);
+                Method(record, "WriteReferenceRecord", genericWrite, "(scoped ref " + writer + " writer, " + type + " input, int reference)", compact ? inline : noInline);
             }
 
             w.Suppressed = !reads;
@@ -723,9 +725,9 @@ internal static partial class BinaryEmitter
                 var read = new List<string>();
                 CircleBinaryEmitter.ReadNewRecord(model, w, read, Root("ReadRecord", genericRead), inlineId);
                 string definition = inlineId ? readArguments + ", uint id)" : readParameters;
-                Method(read, "ReadReferenceRecord", genericRead, definition, noInline, prepared: true);
+                Method(read, "ReadReferenceRecord", genericRead, definition, readHint, prepared: true);
                 w.Blank();
-                Method(TrackedRecordReadBody(model, w), "ReadRecord", genericRead, readParameters, noInline, prepared: true);
+                Method(TrackedRecordReadBody(model, w), "ReadRecord", genericRead, readParameters, readHint, prepared: true);
             }
             w.Suppressed = false;
 

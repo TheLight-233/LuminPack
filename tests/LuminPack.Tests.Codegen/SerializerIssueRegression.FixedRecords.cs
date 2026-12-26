@@ -107,6 +107,13 @@ internal static partial class SerializerIssueRegression
                 [LuminPackOrder(1)] public string Name;
             }
 
+            [LuminPackable, LuminPackOption(TrackReferences = true)]
+            public sealed class CompactPoint
+            {
+                public int Left;
+                public long Right;
+            }
+
             [LuminPackable] public sealed class PositionalRecord
             {
                 public string Text { get; set; }
@@ -620,6 +627,12 @@ internal static partial class SerializerIssueRegression
                 !tracked.Contains("ClaimReference(id,", StringComparison.Ordinal) ||
                 !tracked.Contains("ReadOther(ref reader, ref value, record)", StringComparison.Ordinal))
                 throw new InvalidOperationException("Expected claimed receiver staging with a mapped and custom profile fallback.");
+            var compact = result.GeneratedTrees.Single(tree => tree.ToString().Contains("struct CompactPointFormatter", StringComparison.Ordinal) &&
+                tree.ToString().Contains("ReadReferenceRecord", StringComparison.Ordinal));
+            var bodies = compact.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
+                .Where(method => method.Identifier.ValueText is "ReadReferenceRecord" or "ReadRecord" or "WriteReferenceRecord").ToArray();
+            if (bodies.Length != 3 || bodies.Any(method => !method.AttributeLists.ToString().Contains("AggressiveInlining", StringComparison.Ordinal)))
+                throw new InvalidOperationException("Expected inlineable reference operations for the plain positional record.");
             string vectors = files.Single(text => text.Contains("struct VersionVectorsFormatter", StringComparison.Ordinal) &&
                 text.Contains("WriteVersionRecord", StringComparison.Ordinal));
             if (!vectors.Contains("WriteFieldRun3(ref writer, value);", StringComparison.Ordinal) ||

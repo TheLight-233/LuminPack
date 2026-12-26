@@ -8,6 +8,24 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Emitters;
 /// <summary>Wraps a positional or version-tolerant record with its operation's object identity.</summary>
 internal static class CircleBinaryEmitter
 {
+    /// <summary>Identifies short tracked records whose typed bodies contain only ordinary scalar or text fields.</summary>
+    /// <param name="model">The tracked class and its binary policy.</param>
+    /// <returns>Whether the hot reference and record operations can share a caller.</returns>
+    internal static bool CompactRecord(PayloadRenderModel model) =>
+        model.Net8 && !model.Unity && model.TrackReferences && !model.Recursive && model.Rejection == null &&
+        model.Limits?.Explicit != true && model.Redirect == null && PlainReceiver(model) &&
+        model.Members.Length is > 0 and <= 6 && model.Members.Count(m => m.Kind == RenderMemberKind.Text) <= 2;
+
+    /// <summary>Checks that filling an existing receiver cannot change the slot through user code.</summary>
+    /// <param name="model">The tracked declaration.</param>
+    /// <returns>Whether built-in codecs can fill the original receiver directly.</returns>
+    internal static bool PlainReceiver(PayloadRenderModel model) =>
+        model.DeclaredProfile == null && model.TypeParameters.Length == 0 && !model.HasCallbacks &&
+        model.Rent == null && model.Mirror == null && model.ConstructorArguments == null && model.Bounded == null &&
+        model.SequenceBase == null && model.CollectionBase == null && model.Protobuf == null &&
+        model.Members.All(m => !m.Property && !m.Volatile && !m.Mirrored && !m.Raw && m.ScopeProfile == null &&
+            (m.IsFixed || m.Kind == RenderMemberKind.Text));
+
     /// <summary>Writes null and back references inline and forwards a first occurrence to its record body.</summary>
     /// <param name="model">The tracked declaration.</param>
     /// <param name="w">The source writer.</param>
@@ -186,11 +204,8 @@ internal static class CircleBinaryEmitter
         body.Add("}");
         // A claimed slot already holds the registered shell. Only use the slot directly when no
         // callback, formatter or custom profile can change it while the record is being filled.
-        if (inlineId && model.DeclaredProfile == null && model.TypeParameters.Length == 0 && !model.HasCallbacks &&
-            model.Rent == null && model.Mirror == null && model.ConstructorArguments == null && model.Bounded == null &&
-            model.SequenceBase == null && model.CollectionBase == null && model.Protobuf == null &&
-            model.Members.All(m => !m.Property && !m.Volatile && !m.Mirrored && !m.Raw && m.ScopeProfile == null &&
-                (m.IsFixed || m.Kind == RenderMemberKind.Text)))
+        // Inlined positional bodies use one call site for the new and reused cases.
+        if (inlineId && PlainReceiver(model) && (model.Version != null || !CompactRecord(model)))
         {
             body.Add(BinaryEmitter.HasReadProfile(model)
                 ? "else if (" + BinaryEmitter.Utf16RecordProfiles(w, "TLuminProfile") + ")"
