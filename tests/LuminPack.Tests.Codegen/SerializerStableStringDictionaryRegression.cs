@@ -53,6 +53,8 @@ internal static class SerializerStableStringDictionaryRegression
                 generated.Contains(".TryReadPreparedPayloadMap<", StringComparison.Ordinal) != (input != noFrozenPayload) ||
                 generated.Contains("TryWritePayloadEntries(ref operationState, map)", StringComparison.Ordinal) != (input != noPayloadWindow) ||
                 generated.Contains("WriteAtBoundary(scoped ref LuminPackWriter operationState, string? key, global::Entry ", StringComparison.Ordinal) ||
+                !generated.Contains("key = operationState.Read<TLuminProfile>((string?)null)!;", StringComparison.Ordinal) ||
+                !generated.Contains("itemValue = operationState.Read<TLuminProfile>((string?)null)!;", StringComparison.Ordinal) ||
                 generated.Contains(".ReadFreshStringMap<int, TLuminProfile>", StringComparison.Ordinal) != (input != noFreshMap) ||
                 generated.Contains(".ReadFreshStringMap<string, TLuminProfile>", StringComparison.Ordinal) != (input != noFreshMap) ||
                 generated.Contains(".TryReadCompactProperty<", StringComparison.Ordinal) != (input != noProperty) ||
@@ -295,6 +297,24 @@ internal static class SerializerStableStringDictionaryRegression
         {
             public static void CheckLimitedMap()
             {
+                var pairs = new Dictionary<string, string> { [""] = null, ["caf\u00e9"] = "value", ["\u03bb"] = "\u6771\u4eac" };
+                var plainPairs = LuminPackSerializer.Serialize(pairs);
+                var fresh = LuminPackSerializer.Deserialize<Dictionary<string, string>>(plainPairs);
+                var utf8 = LuminPackSerializer.Serialize<Dictionary<string, string>, LuminPackUtf8LengthOptions>(pairs);
+                var alternate = LuminPackSerializer.Deserialize<Dictionary<string, string>, LuminPackUtf8LengthOptions>(utf8);
+                if (!System.Linq.Enumerable.SequenceEqual(pairs, fresh) || !System.Linq.Enumerable.SequenceEqual(pairs, alternate))
+                    throw new System.Exception("A fresh dictionary changed a string pair or its insertion order.");
+                var retained = fresh["caf\u00e9"];
+                LuminPackSerializer.Deserialize(plainPairs, ref fresh);
+                if (!object.ReferenceEquals(retained, fresh["caf\u00e9"]))
+                    throw new System.Exception("Refilling an existing dictionary discarded an equal string value.");
+                Dictionary<string, string> partial = null;
+                bool truncated = false;
+                try { LuminPackSerializer.Deserialize(plainPairs[..^1], ref partial); }
+                catch (System.Exception) { truncated = true; }
+                if (!truncated || partial != null)
+                    throw new System.Exception("A fresh dictionary published an incomplete final value.");
+
                 var entries = new Dictionary<string, PlainEntry> { ["first"] = new PlainEntry { Values = new List<int>() },
                     ["removed"] = null, ["end"] = null };
                 entries.Remove("removed");

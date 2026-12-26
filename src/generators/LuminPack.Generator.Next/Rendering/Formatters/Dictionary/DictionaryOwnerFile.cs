@@ -132,7 +132,7 @@ internal static class DictionaryOwnerFile
         }
 
         // Reads one entry member from the isolated operation state into an assignable location.
-        void ReadMember(string state, string member, string destination)
+        void ReadMember(string state, string member, string destination, bool fresh = false)
         {
             if (member.EndsWith("?", System.StringComparison.Ordinal))
             {
@@ -141,6 +141,10 @@ internal static class DictionaryOwnerFile
                 else
                     w.Line(valueOwner + ".Read<TLuminProfile>(ref " + state + ", ref " + destination + ");");
             }
+            // Fresh locals have no string to retain. Checked projections still rewrite
+            // the by-reference reads to apply the enclosing key and value limits.
+            else if (member == "string" && fresh && allowOrderedValues)
+                w.Line(destination + " = " + state + ".Read<TLuminProfile>((string?)null)!;");
             else if (member == "string")
                 w.Line(state + ".Read<TLuminProfile>(ref " + destination + ");");
             else
@@ -608,8 +612,8 @@ internal static class DictionaryOwnerFile
                     w.Open();
                     w.Line(key + " key = default !;");
                     w.Line(value + " itemValue = default !;");
-                    ReadMember("operationState", key, "key");
-                    ReadMember("operationState", value, "itemValue");
+                    ReadMember("operationState", key, "key", fresh: true);
+                    ReadMember("operationState", value, "itemValue", fresh: true);
                     w.Line("fallback.Add(key, itemValue);");
                     w.Close();
                     w.Line("while (--fallbackRemaining != 0);");
@@ -641,8 +645,8 @@ internal static class DictionaryOwnerFile
                         if (directBuckets)
                             w.Line("operationState.Read(ref key);");
                         else
-                            ReadMember("operationState", key, "key");
-                        ReadMember("operationState", value, "itemValue");
+                            ReadMember("operationState", key, "key", fresh: true);
+                        ReadMember("operationState", value, "itemValue", fresh: true);
                         w.Line("entry.Key = key;");
                         w.Line("entry.Value = itemValue;");
                         if (directBuckets)
