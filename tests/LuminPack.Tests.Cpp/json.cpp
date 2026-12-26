@@ -743,6 +743,77 @@ void compare_generated_opening(const typename Ordinary::value_type& value, std::
     }
 }
 
+struct coordinates
+{
+    float x;
+    float y;
+    bool operator==(const coordinates&) const = default;
+};
+
+struct coordinate_lookup
+{
+    static std::size_t find(const auto& name)
+    {
+        if (name.matches(u"x") || name.matches(u"old")) return 0;
+        return name.matches(u"y") ? 1 : 2;
+    }
+};
+
+template<json_encoding Encoding>
+void single_records()
+{
+    using single = json_codec<luminpack::scalar_codec<float>>;
+    using x = json_record_member<u"x", &coordinates::x, single, u"old">;
+    using y = json_record_member<u"y", &coordinates::y, single>;
+    using ordinary = json_record_body<coordinates, x, y>;
+    using generated = luminpack::json_lookup_record_body<coordinates, coordinate_lookup, x, y>;
+    constexpr auto canary = std::byte{0xa5};
+    std::array<std::byte, 128> plain{};
+    std::array<std::byte, 130> target{};
+    const auto round_trip = [&](coordinates value) {
+        const auto expected = write_json_document<ordinary, Encoding>(plain, value);
+        target.fill(canary);
+        const auto wire = write_json_document<generated, Encoding>(std::span(target).subspan(1), value);
+        require(std::ranges::equal(wire, expected) && target.front() == canary &&
+            std::ranges::all_of(std::span(target).subspan(1 + wire.size()), [](auto b) { return b == canary; }),
+            "Single fields write exact tokens in an unaligned output window.");
+        const auto result = read_json_document<generated, Encoding>(wire);
+        require(result == value && std::signbit(result.x) == std::signbit(value.x) &&
+            std::signbit(result.y) == std::signbit(value.y), "Read each Single, including signed zero.");
+        return wire;
+    };
+    for (unsigned i = 0; i < 10000; ++i)
+        round_trip({static_cast<float>(i), static_cast<float>(9999 - i)});
+    round_trip({0.5f, -1.0f});
+    round_trip({-0.0f, 0.0f});
+    round_trip({45.0f, -0.0f});
+    round_trip({10000.0f, 3.0e-20f});
+    const coordinates value{42.0f, 9999.0f};
+    const auto document = round_trip(value);
+    compare_generated_opening<Encoding, ordinary, generated>(value, document);
+    for (std::size_t i = 0; i < document.size(); ++i)
+        malformed([&] { (void)read_json_document<generated, Encoding>(document.first(i)); },
+            "Reject every truncated Single group.");
+    const auto read = [](std::string_view ascii) {
+        using unit = luminpack::json_code_unit<Encoding>;
+        const std::basic_string<unit> text(ascii.begin(), ascii.end());
+        return read_json_document<generated, Encoding>(bytes(std::basic_string_view<unit>(text)));
+    };
+    for (const auto token : {R"({"x":1,"y":02})", R"({"x":0,"y":1e})", R"({"x":42,"y":1,})"})
+        malformed([&] { (void)read(token); },
+            "Reject malformed input after a matching first field.");
+    for (const auto token : {R"({"old":42,"y":9999})", R"({"y":9999,"x":42})",
+        R"({"x":42,"y":9999.0,"other":[null]})", R"({"x":1,"y":9999,"x":42})"})
+        require(read(token) == value,
+            "Resume ordinary lookup at the start of the object on an ordered Single miss.");
+    try
+    {
+        (void)write_json_document<generated, Encoding>(plain, {42, std::numeric_limits<float>::infinity()});
+        throw std::runtime_error("Expected non-finite Single rejection.");
+    }
+    catch (const std::invalid_argument&) {}
+}
+
 struct nested_selection
 {
     selected item;
@@ -1145,6 +1216,8 @@ int main(int argc, char** argv)
         validation();
         custom_json();
         generated_opening_heads();
+        single_records<json_encoding::utf8>();
+        single_records<json_encoding::utf16>();
         generated_integer_writes();
         utf16_string_writes();
         tracked_json_graphs();

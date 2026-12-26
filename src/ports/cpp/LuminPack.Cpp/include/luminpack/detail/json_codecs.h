@@ -403,6 +403,122 @@ private:
 
 namespace detail
 {
+template<class Member>
+struct single_field
+{
+    static constexpr bool supported = false;
+};
+
+template<json_name Name, class T, float T::*Field, json_name... Former>
+struct single_field<json_record_member<Name, Field, json_codec<scalar_codec<float>>, Former...>>
+{
+    static constexpr bool supported = plain_json_property_name<Name>;
+    static constexpr auto name = Name;
+    static constexpr auto field = Field;
+};
+
+// Short records of plain Singles often contain integral coordinates. Stage
+// only complete, canonical nonnegative groups. A miss leaves the cursor and
+// the object unchanged for the ordinary member codecs (including signed zero).
+struct integral_single_record
+{
+    template<class T, class... Members>
+    static constexpr bool supported = sizeof...(Members) >= 2 && sizeof...(Members) <= 16 &&
+        std::is_trivially_copyable_v<T> && (single_field<Members>::supported && ...);
+
+    template<class Stream, template<json_encoding> class Codec>
+    static constexpr bool standard = std::same_as<Stream, Codec<json_encoding::utf8>> ||
+        std::same_as<Stream, Codec<json_encoding::utf16>>;
+
+    template<class... Members, json_encoding Encoding, class T, std::size_t... I>
+    static bool read(basic_json_reader<Encoding>& input, T& object, std::index_sequence<I...>)
+    {
+        const auto start = input.position_;
+        std::array<float, sizeof...(I)> values;
+        if ((read_field<single_field<Members>::name, I == 0>(input, values[I]) && ...) && input.consume('}'))
+        {
+            ((object.*single_field<Members>::field = values[I]), ...);
+            return true;
+        }
+        input.position_ = start;
+        return false;
+    }
+
+    template<class... Members, json_encoding Encoding, class T, std::size_t... I>
+    static bool write(basic_json_writer<Encoding>& output, const T& object, std::index_sequence<I...>)
+    {
+        constexpr auto width = sizeof(json_code_unit<Encoding>);
+        constexpr auto fields = ((json_property_head<Encoding, single_field<Members>::name>.size() + 4) + ...);
+        constexpr auto capacity = width * (fields + 1);
+        if (capacity > output.output_.remaining())
+            return false;
+        std::array<unsigned, sizeof...(I)> values;
+        if (!(load(object.*single_field<Members>::field, values[I]) && ...))
+            return false;
+        auto window = output.output_;
+        auto* start = window.reserve(capacity).data();
+        auto* next = start;
+        ((next = write_field<Encoding, single_field<Members>::name, I == 0 ? '{' : ','>(next, values[I])), ...);
+        store_json_digit<Encoding == json_encoding::utf16>(next, '}');
+        (void)output.output_.reserve(static_cast<std::size_t>(next - start) + width);
+        return true;
+    }
+
+private:
+    template<auto Name, bool First, json_encoding Encoding>
+    static bool read_field(basic_json_reader<Encoding>& input, float& value) noexcept
+    {
+        if (!input.template try_read_ordered_property<Name>(First))
+            return false;
+        constexpr auto step = sizeof(json_code_unit<Encoding>);
+        auto pos = input.position_;
+        const auto digit = input.at(pos) - '0';
+        if (digit > 9)
+            return false;
+        auto n = digit;
+        pos += step;
+        if (digit != 0)
+        {
+            for (unsigned i = 1; i < 4; ++i)
+            {
+                const auto next = input.at(pos) - '0';
+                if (next > 9)
+                    break;
+                n = n * 10 + next;
+                pos += step;
+            }
+        }
+        input.position_ = pos;
+        value = static_cast<float>(n);
+        return true;
+    }
+
+    static bool load(float value, unsigned& n) noexcept
+    {
+        // Exclude the sign bit, infinities and NaNs before converting to unsigned.
+        if (std::bit_cast<std::uint32_t>(value) >= std::bit_cast<std::uint32_t>(10000.0f))
+            return false;
+        n = static_cast<unsigned>(value);
+        return static_cast<float>(n) == value;
+    }
+
+    template<json_encoding Encoding, auto Name, char Prefix>
+    static std::byte* write_field(std::byte* p, unsigned n) noexcept
+    {
+        constexpr auto& key = json_property_head<Encoding, Name, Prefix>;
+        constexpr auto width = sizeof(json_code_unit<Encoding>);
+        constexpr auto size = key.size() * width;
+        static_assert(key.size() >= 4);
+        const auto digits = 1 + (n >= 10) + (n >= 100) + (n >= 1000);
+        auto* end = p + size + digits * width;
+        // Store a padded quad ending at the exact token boundary. The
+        // property head then covers any leading zeroes within this field.
+        store_json_digit_quad<Encoding == json_encoding::utf16>(end - 4 * width, n);
+        std::memcpy(p, key.data(), size);
+        return end;
+    }
+};
+
 /// Binds one member whose managed UTF-8 writer emits an integer in the same window as its property head.
 template<json_name Name, auto Field, class Codec, json_name... FormerNames>
 struct generated_json_integer_member : json_record_member<Name, Field, Codec, FormerNames...>
@@ -466,6 +582,13 @@ protected:
             // so a late alias, unknown property or duplicate resumes at the same cursor.
             if constexpr (requires { Lookup::read_int32_runs(input, result, next_property, first); })
                 Lookup::read_int32_runs(input, result, next_property, first);
+            else if constexpr (detail::integral_single_record::supported<T, Members...> &&
+                detail::integral_single_record::standard<reader_type, basic_json_reader>)
+            {
+                if (detail::integral_single_record::read<Members...>(input, result,
+                    std::index_sequence_for<Members...>{}))
+                    return result;
+            }
             [&]<std::size_t... Index>(std::index_sequence<Index...>)
             {
                 ((next_property == Index && Members::try_read_ordered(input, result, first) &&
@@ -583,6 +706,12 @@ private:
     template<class First, class... Rest>
     static void write_members(auto& output, const T& value)
     {
+        if constexpr (detail::integral_single_record::supported<T, Members...> &&
+            detail::integral_single_record::standard<std::remove_reference_t<decltype(output)>, basic_json_writer>)
+        {
+            if (detail::integral_single_record::write<Members...>(output, value, std::index_sequence_for<Members...>{}))
+                return;
+        }
         if constexpr (requires { First::write_opening(output, value); })
         {
             First::write_opening(output, value);

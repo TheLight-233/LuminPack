@@ -32,6 +32,7 @@ using json_code_unit = std::conditional_t<Encoding == json_encoding::utf8, char,
 
 namespace detail
 {
+struct integral_single_record;
 inline constexpr auto json_end_of_input = std::uint32_t{0x110000};
 std::size_t json_utf8_encoded_length(std::u16string_view name) noexcept;
 
@@ -365,6 +366,7 @@ public:
 private:
     template<class, class, class, class>
     friend struct json_dictionary_codec;
+    friend struct detail::integral_single_record;
 
     static bool number_end(std::uint32_t code) noexcept
     {
@@ -582,6 +584,8 @@ private:
 template<json_encoding Encoding = json_encoding::utf16>
 class basic_json_writer
 {
+    friend struct detail::integral_single_record;
+
 public:
     using unit = json_code_unit<Encoding>;
 
