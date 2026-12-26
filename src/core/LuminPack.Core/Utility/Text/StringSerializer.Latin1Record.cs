@@ -661,6 +661,9 @@ public static partial class StringSerializer
             if (length <= 16)
                 return ReadShortLatin1Payload(ref payload, length, current);
         }
+        // Resolve single characters without entering the multi-byte decoder.
+        if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && length == 1)
+            return current is not null && current.Length == 1 && current[0] == payload ? current : Latin1SingleStrings.Values[payload];
 #endif
         return ReadLatin1PayloadSlow(ref payload, length, current);
     }
@@ -674,13 +677,9 @@ public static partial class StringSerializer
     private static string ReadLatin1PayloadSlow(ref byte payload, int length, string? current)
     {
 #if NET8_0_OR_GREATER
-        if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 1) <= 2)
+        if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 2) <= 1)
         {
-            // One to three bytes are read exactly; the widened characters end with zero code units, which equal the
-            // terminating null of a same-length string, so four or eight bytes compare and store whole.
-            // A one-character record resolves to the shared immutable string of its code unit, as char.ToString does.
-            if (length == 1)
-                return current is not null && current.Length == 1 && current[0] == payload ? current : Latin1SingleStrings.Values[payload];
+            // The widened fourth code unit is the string terminator for a three-character record.
             uint bytes = LuminPackReader.Read<ushort>(ref payload);
             if (length == 3)
                 bytes |= (uint)Unsafe.Add(ref payload, 2) << 16;
@@ -972,16 +971,48 @@ public static partial class StringSerializer
             return;
         }
 
+        if (AdvSimd.Arm64.IsSupported)
+        {
+            // Align the middle stores after one complete leading block. This is only a hint.
+            // Every later access uses a managed reference and also works after relocation.
+            if (length >= 128)
+            {
+                WidenLatin1Block128(ref source, ref destination, 0);
+                unsafe
+                {
+                    // Skip 1 to 16 initialized code units to reach the next 32-byte boundary.
+                    i = 16 - (((nuint)Unsafe.AsPointer(ref destination) >> 1) & 15);
+                }
+            }
+            for (; i + 64 <= length; i += 64)
+            {
+                ref byte bytes = ref Unsafe.Add(ref source, i);
+                ref ushort chars = ref Unsafe.Add(ref destination, i);
+                WidenLatin1Block128(ref bytes, ref chars, 0);
+                WidenLatin1Block128(ref bytes, ref chars, 16);
+                WidenLatin1Block128(ref bytes, ref chars, 32);
+                WidenLatin1Block128(ref bytes, ref chars, 48);
+            }
+            if (i == length)
+                return;
+        }
+
         nuint tail = length - 16;
         for (; i < tail; i += 16)
-        {
-            var (lower, upper) = Vector128.Widen(Vector128.LoadUnsafe(ref source, i));
-            lower.StoreUnsafe(ref destination, i);
-            upper.StoreUnsafe(ref destination, i + 8);
-        }
-        var (first, second) = Vector128.Widen(Vector128.LoadUnsafe(ref source, tail));
-        first.StoreUnsafe(ref destination, tail);
-        second.StoreUnsafe(ref destination, tail + 8);
+            WidenLatin1Block128(ref source, ref destination, i);
+        WidenLatin1Block128(ref source, ref destination, tail);
+    }
+
+    /// <summary>Widens one complete 16-byte block in a validated Latin-1 input.</summary>
+    /// <param name="source">The first payload byte.</param>
+    /// <param name="destination">The first character in the unpublished string.</param>
+    /// <param name="offset">The first byte and character of the block.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void WidenLatin1Block128(ref byte source, ref ushort destination, nuint offset)
+    {
+        var (lower, upper) = Vector128.Widen(Vector128.LoadUnsafe(ref source, offset));
+        lower.StoreUnsafe(ref destination, offset);
+        upper.StoreUnsafe(ref destination, offset + 8);
     }
 
     /// <summary>Widens one complete 32-byte block in the validated Latin-1 input.</summary>
@@ -1061,6 +1092,20 @@ public static partial class StringSerializer
     }
 
 #if NET8_0_OR_GREATER
+    /// <summary>Compares sixteen low bytes while rejecting every nonzero high byte on little-endian ARM64.</summary>
+    /// <param name="source">The first payload byte.</param>
+    /// <param name="chars">The first candidate character.</param>
+    /// <param name="offset">A complete sixteen-character window within both ranges.</param>
+    /// <returns>Zero in every lane for identical characters.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<byte> Latin1Difference(ref byte source, ref ushort chars, nuint offset)
+    {
+        var first = Vector128.LoadUnsafe(ref chars, offset).AsByte();
+        var second = Vector128.LoadUnsafe(ref chars, offset + 8).AsByte();
+        return (AdvSimd.Arm64.UnzipEven(first, second) ^ Vector128.LoadUnsafe(ref source, offset)) |
+            AdvSimd.Arm64.UnzipOdd(first, second);
+    }
+
     /// <summary>Compares more than sixteen Latin-1 bytes with their candidate characters.</summary>
     /// <param name="source">The first payload byte.</param>
     /// <param name="chars">The first candidate character.</param>
@@ -1082,6 +1127,27 @@ public static partial class StringSerializer
             var (tailLower256, tailUpper256) = Vector256.Widen(Vector256.LoadUnsafe(ref source, last256));
             return ((tailLower256 ^ Vector256.LoadUnsafe(ref chars, last256)) |
                 (tailUpper256 ^ Vector256.LoadUnsafe(ref chars, last256 + 16))) == Vector256<ushort>.Zero;
+        }
+
+        if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian && length >= 32)
+        {
+            // Cover two complete 32-character blocks from opposite ends. The last pair can overlap.
+            // Continuing requires a gap, so the upper bound always remains valid for a 16-byte tail.
+            do
+            {
+                length -= 32;
+                ref byte head = ref Unsafe.Add(ref source, i);
+                ref ushort first = ref Unsafe.Add(ref chars, i);
+                ref byte tail = ref Unsafe.Add(ref source, length);
+                ref ushort last = ref Unsafe.Add(ref chars, length);
+                var a = Latin1Difference(ref head, ref first, 0) | Latin1Difference(ref head, ref first, 16);
+                var b = Latin1Difference(ref tail, ref last, 0) | Latin1Difference(ref tail, ref last, 16);
+                if ((a | b) != Vector128<byte>.Zero)
+                    return false;
+                i += 32;
+                if (i >= length)
+                    return true;
+            } while (i + 32 <= length);
         }
 
         nuint last128 = length - 16;

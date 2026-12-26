@@ -434,6 +434,14 @@ public static partial class StringSerializer
                     (LuminPackReader.Read<ulong>(ref Unsafe.Add(ref source, (nint)(uint)(bytes - 8))) ^ LuminPackReader.Read<ulong>(ref Unsafe.Add(ref candidate, (nint)(uint)(bytes - 8))))) == 0;
             }
 
+            if ((uint)(bytes - 4) < 4)
+            {
+                return ((LuminPackReader.Read<uint>(ref source) ^ LuminPackReader.Read<uint>(ref candidate)) |
+                    (LuminPackReader.Read<uint>(ref Unsafe.Add(ref source, bytes - 4)) ^ LuminPackReader.Read<uint>(ref Unsafe.Add(ref candidate, bytes - 4)))) == 0;
+            }
+            if (bytes == 2)
+                return LuminPackReader.Read<ushort>(ref source) == LuminPackReader.Read<ushort>(ref candidate);
+
             for (int i = 0; i < bytes; i++)
             {
                 if (Unsafe.Add(ref source, (nint)(uint)(i)) != Unsafe.Add(ref candidate, (nint)(uint)(i)))
@@ -561,32 +569,43 @@ public static partial class StringSerializer
     /// <param name = "bytes">The positive even payload width.</param>
     /// <param name = "current">The immutable storage available for reuse.</param>
     /// <returns>The existing equal string or a fresh one.</returns>
-    [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static string ReadUtf16Payload(ref byte payload, int bytes, string? current)
     {
 #if NET8_0_OR_GREATER
-        if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(bytes - 16) <= 16)
+        if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && bytes <= 32)
         {
             int length = bytes >> 1;
-            if (current is not null && current.Length == length &&
-                MatchesShortUtf16(ref payload, ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(current.AsSpan())), (uint)bytes))
+            if (current is not null && current.Length == length && MatchesUtf16Record(ref payload, current))
                 return current;
-            string result = FastString.Allocate(length);
-            ref byte destination = ref Unsafe.As<char, byte>(ref Unsafe.AsRef(in result.GetPinnableReference()));
-            CopyShortUtf16(ref destination, ref payload, (uint)bytes);
-            return result;
+            return CreateUtf16StringCore(ref payload, bytes);
         }
-        // Three overlapping vectors cover 17 to 24 code units without reading the next record.
-        if (AdvSimd.Arm64.IsSupported && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(bytes - 34) <= 14)
+#endif
+        return ReadUtf16PayloadSlow(ref payload, bytes, current);
+    }
+
+    /// <summary>Handles raw records outside the inline short-string path.</summary>
+    /// <param name="payload">The first payload byte.</param>
+    /// <param name="bytes">The validated positive even payload width.</param>
+    /// <param name="current">The optional candidate string.</param>
+    /// <returns>The existing equal string or a fresh one.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
+    private static string ReadUtf16PayloadSlow(ref byte payload, int bytes, string? current)
+    {
+#if NET8_0_OR_GREATER
+        // Two pairs of vectors cover 17 to 32 code units, including a bounded overlapping tail.
+        if (AdvSimd.Arm64.IsSupported && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(bytes - 34) <= 30)
         {
             int length = bytes >> 1;
-            nuint tail = (uint)(bytes - 16);
+            nuint tail = (uint)(bytes - 32);
             if (current is not null && current.Length == length)
             {
                 ref byte previous = ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(current.AsSpan()));
-                if (((Vector128.LoadUnsafe(ref payload) ^ Vector128.LoadUnsafe(ref previous)) |
-                    (Vector128.LoadUnsafe(ref payload, 16) ^ Vector128.LoadUnsafe(ref previous, 16)) |
-                    (Vector128.LoadUnsafe(ref payload, tail) ^ Vector128.LoadUnsafe(ref previous, tail))) == Vector128<byte>.Zero)
+                var first = (Vector128.LoadUnsafe(ref payload) ^ Vector128.LoadUnsafe(ref previous)) |
+                    (Vector128.LoadUnsafe(ref payload, 16) ^ Vector128.LoadUnsafe(ref previous, 16));
+                var last = (Vector128.LoadUnsafe(ref payload, tail) ^ Vector128.LoadUnsafe(ref previous, tail)) |
+                    (Vector128.LoadUnsafe(ref payload, tail + 16) ^ Vector128.LoadUnsafe(ref previous, tail + 16));
+                if ((first | last) == Vector128<byte>.Zero)
                     return current;
             }
             string result = FastString.Allocate(length);
@@ -594,6 +613,7 @@ public static partial class StringSerializer
             Vector128.LoadUnsafe(ref payload).StoreUnsafe(ref destination);
             Vector128.LoadUnsafe(ref payload, 16).StoreUnsafe(ref destination, 16);
             Vector128.LoadUnsafe(ref payload, tail).StoreUnsafe(ref destination, tail);
+            Vector128.LoadUnsafe(ref payload, tail + 16).StoreUnsafe(ref destination, tail + 16);
             return result;
         }
 #endif

@@ -734,8 +734,9 @@ namespace LuminPack.Core
                     if (IsShortLatin1Header(header))
                         strings = strings.Slice(ReadShortLatin1Prefix(strings, header, (uint)available));
                     else if (System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported &&
-                        (uint)(header - 34) <= 15 && strings[0] is not null)
-                        strings = strings.Slice(ReadMediumPrefix(strings, header, (uint)available));
+                        (uint)(header - 34) <= 15)
+                        strings = strings.Slice(strings[0] is null ? ReadEmptyMediumPrefix(strings, header, (uint)available) :
+                            ReadMediumPrefix(strings, header, (uint)available));
                 }
             }
 #endif
@@ -767,6 +768,25 @@ namespace LuminPack.Core
         /// <returns>The number of complete records published to the destination.</returns>
         [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
         private int ReadMediumPrefix(scoped Span<string?> slots, int header, uint remaining)
+            => ReadMediumSlots(slots, header, remaining, empty: false);
+
+        /// <summary>Fills empty medium slots with no live vectors across string allocation.</summary>
+        /// <param name="slots">The destination, starting with an empty slot.</param>
+        /// <param name="header">The first checked header, from 34 through 49.</param>
+        /// <param name="remaining">The complete validated input window.</param>
+        /// <returns>The number of complete records published to the destination.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
+        private int ReadEmptyMediumPrefix(scoped Span<string?> slots, int header, uint remaining)
+            => ReadMediumSlots(slots, header, remaining, empty: true);
+
+        /// <summary>Specializes the allocation order for empty and occupied spans.</summary>
+        /// <param name="slots">The candidate strings in collection order.</param>
+        /// <param name="header">The first checked header, from 34 through 49.</param>
+        /// <param name="remaining">The complete validated input window.</param>
+        /// <param name="empty">Whether to stop at the first occupied slot and allocate before decoding.</param>
+        /// <returns>The number of complete records published to the destination.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private int ReadMediumSlots(scoped Span<string?> slots, int header, uint remaining, bool empty)
         {
             int index = 0;
             do
@@ -778,9 +798,10 @@ namespace LuminPack.Core
                 AdvanceInStringWindow(width, remaining);
                 remaining -= (uint)width;
                 ref string? slot = ref slots[index++];
-                string? current = slot;
+                string? current = empty ? null : slot;
                 int length = header >> 1;
                 nuint tail = (uint)(length - 8);
+                string? result = empty ? FastString.Allocate(length) : null;
                 Vector128<ushort> first, middle, last;
                 if (compact)
                 {
@@ -793,9 +814,9 @@ namespace LuminPack.Core
                     middle = Vector128.LoadUnsafe(ref payload, 16).AsUInt16();
                     last = Vector128.LoadUnsafe(ref payload, tail * 2).AsUInt16();
                 }
-                // Reuse the three decoded blocks on a miss. Publish a replacement only after all its stores.
+                // Empty slots allocate before any vector load. Occupied slots reuse the decoded blocks on a miss.
                 bool match = false;
-                if (current is not null && current.Length == length)
+                if (!empty && current is not null && current.Length == length)
                 {
                     ref ushort previous = ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(current.AsSpan()));
                     match = ((first ^ Vector128.LoadUnsafe(ref previous)) | (middle ^ Vector128.LoadUnsafe(ref previous, 8)) |
@@ -803,14 +824,15 @@ namespace LuminPack.Core
                 }
                 if (!match)
                 {
-                    string result = FastString.Allocate(length);
-                    ref ushort destination = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in result.GetPinnableReference()));
+                    if (!empty)
+                        result = FastString.Allocate(length);
+                    ref ushort destination = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in result!.GetPinnableReference()));
                     first.StoreUnsafe(ref destination);
                     middle.StoreUnsafe(ref destination, 8);
                     last.StoreUnsafe(ref destination, tail);
                     slot = result;
                 }
-                if (index == slots.Length || remaining < sizeof(int))
+                if (index == slots.Length || remaining < sizeof(int) || (empty && slots[index] is not null))
                     break;
                 header = Read<int>(ref Current);
             } while ((uint)(header - 34) <= 15);

@@ -13,6 +13,90 @@ namespace LuminPackUnitTest;
 public sealed class CompactStringRecordTest
 {
 #if NET8_0_OR_GREATER
+    /// <summary>Checks a partial final block, the high byte of each code unit and unaligned source addresses.</summary>
+    [Fact]
+    public void LongCompactRecordsCompareBothBytesInEveryLane()
+    {
+        foreach (int length in new[] { 33, 63, 64, 65, 79, 80, 95, 96, 127, 128, 129, 143, 159, 191, 192, 193, 255, 256, 257, 513 })
+        {
+            char[] chars = Enumerable.Range(0, length).Select(i => (char)((i * 137 + 33) & 255)).ToArray();
+            var text = new string(chars);
+            byte[] record = LuminPackSerializer.Serialize(text);
+            Assert.Equal(length + sizeof(int), record.Length);
+            int start = 1 + length % 15;
+            var bytes = new byte[record.Length + start];
+            record.CopyTo(bytes, start);
+            ReadOnlySpan<byte> input = bytes.AsSpan(start);
+            string? current = null;
+            Assert.Equal(record.Length, LuminPackSerializer.Deserialize(input, ref current));
+            Assert.Equal(text, current);
+            string? original = current;
+            Assert.Equal(record.Length, LuminPackSerializer.Deserialize(input, ref current));
+            Assert.Same(original, current);
+            foreach (int mask in new[] { 1, 256 })
+            {
+                for (int i = 0; i < length; i++)
+                {
+                    chars[i] = (char)(text[i] ^ mask);
+                    string stale = new string(chars);
+                    chars[i] = text[i];
+                    current = stale;
+                    Assert.Equal(record.Length, LuminPackSerializer.Deserialize(input, ref current));
+                    Assert.NotSame(stale, current);
+                    Assert.Equal(text, current);
+                }
+            }
+        }
+    }
+
+    /// <summary>Verifies publication and cursor boundaries across alternating empty and occupied medium slots.</summary>
+    [Fact]
+    public void MediumRunsStopBeforeAnyTruncatedRecord()
+    {
+        string[] values = Enumerable.Range(17, 8).Select(i => new string((i & 1) == 0 ? '\u00E9' : '\u4E2D', i))
+            .Concat(new[] { "tail", new string('x', 25) }).ToArray();
+        byte[][] records = values.Select(value => LuminPackSerializer.Serialize(value)).ToArray();
+        byte[] wire = records.SelectMany(record => record).ToArray();
+        foreach (int firstOccupied in new[] { 0, 1, 4, 8, values.Length })
+        {
+            var original = new string?[values.Length];
+            for (int i = firstOccupied; i < values.Length; i += 3)
+            {
+                original[i] = new string(values[i].ToCharArray());
+                if (i + 1 < values.Length)
+                    original[i + 1] = new string('z', values[i + 1].Length);
+            }
+            int complete = 0;
+            int consumed = 0;
+            for (int cut = 0; cut <= wire.Length; cut++)
+            {
+                if (complete < records.Length && cut == consumed + records[complete].Length)
+                    consumed += records[complete++].Length;
+                var slots = (string?[])original.Clone();
+                ReadOnlySpan<byte> input = wire.AsSpan(0, cut);
+                var reader = new LuminPackReader(ref input);
+                Exception? failure = null;
+                try
+                {
+                    reader.ReadStrings<LuminPackUtf16LengthOptions>(slots);
+                }
+                catch (Exception error)
+                {
+                    failure = error;
+                }
+                Assert.Equal(cut == wire.Length, failure is null);
+                Assert.Equal(consumed, reader.Position);
+                for (int i = 0; i < slots.Length; i++)
+                {
+                    if (i >= complete || original[i] == values[i])
+                        Assert.Same(original[i], slots[i]);
+                    else
+                        Assert.Equal(values[i], slots[i]);
+                }
+            }
+        }
+    }
+
     /// <summary>Checks both windows of each paired record, including differences only in the UTF-16 high byte.</summary>
     [Fact]
     public void RetainedPrefixRequiresEveryCharacterAndHeader()
@@ -362,7 +446,7 @@ public sealed class CompactStringRecordTest
     [Fact]
     public void RawUtf16ReuseRequiresEveryCodeUnitToMatch()
     {
-        for (int length = 15; length <= 34; length++)
+        for (int length = 1; length <= 34; length++)
         {
             string text = new string(Enumerable.Range(0, length).Select(i => (char)(0x4100 + 17 * i)).ToArray());
             byte[] wire = LuminPackSerializer.Serialize(text);
