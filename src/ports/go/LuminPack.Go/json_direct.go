@@ -2,6 +2,7 @@ package luminpack
 
 import (
 	"bytes"
+	"encoding/binary"
 	"math"
 	"strconv"
 	"unsafe"
@@ -380,30 +381,18 @@ func jsonNumberView(token []byte) string {
 // the scanner untouched so the regular number and format checks can run.
 func (s *jsonScanner) int32() (int32, bool) {
 	data, i := s.data, s.pos
+	if i == len(data) {
+		return 0, false
+	}
 	negative := data[i] == '-'
 	if negative {
 		i++
 	}
-	if i == len(data) || data[i] < '0' || data[i] > '9' {
+	value, end := decimalMagnitude(data, i)
+	if end == i || end < len(data) && !isDocumentDelimiter(data[end]) {
 		return 0, false
 	}
-	zero := data[i] == '0'
-	first := i
-	var value uint64
-	for i < len(data) && data[i] >= '0' && data[i] <= '9' {
-		if i-first == 10 || i > first && zero {
-			return 0, false
-		}
-		value = value*10 + uint64(data[i]-'0')
-		i++
-	}
-	if i < len(data) {
-		switch data[i] {
-		case ',', '}', ']', ' ', '\r', '\n', '\t':
-		default:
-			return 0, false
-		}
-	}
+	i = end
 	if negative {
 		if value > 1<<31 {
 			return 0, false
@@ -416,4 +405,37 @@ func (s *jsonScanner) int32() (int32, bool) {
 	}
 	s.pos = i
 	return int32(value), true
+}
+
+// Up to eighteen decimal digits always fit in an int64. The caller checks
+// the final width and token boundary before publishing the new cursor.
+func decimalMagnitude(data []byte, start int) (uint64, int) {
+	if start >= len(data) || data[start]-'0' > 9 {
+		return 0, start
+	}
+	if data[start] == '0' {
+		return 0, start + 1
+	}
+	pos := start
+	var value uint64
+	if strconv.IntSize == 64 && len(data)-pos >= 8 {
+		// The first non-digit sets a high bit in at least one range check.
+		word := binary.LittleEndian.Uint64(data[pos:])
+		digits := word - 0x3030303030303030
+		if (digits|(word+0x4646464646464646))&0x8080808080808080 == 0 {
+			pairs := (digits*10 + digits>>8) & 0x00ff00ff00ff00ff
+			quads := (pairs*100 + pairs>>16) & 0x0000ffff0000ffff
+			value = (quads&0xffff)*10000 + quads>>32
+			pos += 8
+		}
+	}
+	for pos < len(data) && pos-start < 18 {
+		digit := data[pos] - '0'
+		if digit > 9 {
+			break
+		}
+		value = value*10 + uint64(digit)
+		pos++
+	}
+	return value, pos
 }

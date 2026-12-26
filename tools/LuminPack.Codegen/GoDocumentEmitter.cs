@@ -5,9 +5,13 @@ internal static partial class PortableGenerateCommand
 {
     /// <summary>Emits a concrete Go model and its four document operations for a closed supported projection.</summary>
     /// <param name="schema">The projected root and reachable declarations.</param>
+    /// <param name="rows">The scalar records also used by the dynamic codec.</param>
+    /// <param name="usesFixedBlocks">Whether verified sequence copies require the unsafe package.</param>
     /// <returns>Generated declarations, or an empty string when the schema requires the dynamic codec.</returns>
-    private static string GoDocuments(JsonObject schema)
+    private static string GoDocuments(JsonObject schema,
+        (string Id, (string Name, string Type)[] Members)[] rows, out bool usesFixedBlocks)
     {
+        usesFixedBlocks = false;
         if (schema["rootWire"] != null)
             return "";
         var contracts = PortableManifest.Objects(schema, "contracts").ToDictionary(c =>
@@ -113,9 +117,37 @@ internal static partial class PortableGenerateCommand
                 Line("}");
             }
         }
+        var layouts = PortableManifest.Objects(schema, "valueLayouts")
+            .ToLookup(layout => PortableManifest.Normalize((string)layout["type"]!), StringComparer.Ordinal);
+        var fixedRecords = rows.ToDictionary(row => row.Id, row => row.Members, StringComparer.Ordinal);
+
+        (int Width, string Guard) FixedBlock(JsonObject sequence)
+        {
+            if (Kind(sequence) != "sequence" || Kind(Child(sequence, "element")) != "contract")
+                return default;
+            var id = PortableManifest.Normalize((string)sequence["element"]!["type"]!);
+            if ((string?)contracts[id]["id"] != id || !fixedRecords.TryGetValue(id, out var fields) ||
+                layouts[id].Count() != 1 || layouts[id].Single()["fields"] is not JsonArray names ||
+                !names.Select(node => (string?)node).SequenceEqual(fields.Select(f => f.Name), StringComparer.Ordinal))
+                return default;
+            var members = PortableManifest.Objects(contracts[id], "members");
+            if (members.Any(m => (int?)m["shape"]?["size"] != 4 || (bool?)m["shape"]?["volatile"] != false ||
+                (string?)m["shape"]?["type"] != (string?)m["wire"]?["type"]))
+                return default;
+
+            // The generated type consists entirely of four-byte scalars. Check
+            // the actual Go offsets and stride before exposing its byte view.
+            var width = fields.Length * 4;
+            var offsets = fields.Select((f, i) => $"unsafe.Offsetof(element.F{Identifier(f.Name)})=={4 * i}");
+            return (width, $"unsafe.Sizeof(uintptr(0))==8 && unsafe.Sizeof(element)=={width} && " +
+                string.Join(" && ", offsets) + " && binary.NativeEndian.Uint16([]byte{1,0})==1");
+        }
+
         foreach (var w in shapes.Values)
         {
             string t = Type(w), kind = Kind(w), name = Shape(w);
+            var fixedBlock = FixedBlock(w);
+            usesFixedBlocks |= fixedBlock.Width != 0;
             foreach (bool json in new[] { false, true })
             {
                 string pre = json ? "JSON" : "", read = "read" + pre, write = "write" + pre;
@@ -138,6 +170,12 @@ internal static partial class PortableGenerateCommand
                             Line($"if r.Null() {{return nil}};luminpack.DocumentDepth(d);pairs:=r.Accept('[');close:=byte(']');if !pairs {{ r.Expect('{{');close='}}' }};v:=make({t},0);if r.Accept(close){{return v}}");
                         else
                             Line($"if r.Null() {{return nil}}; luminpack.DocumentDepth(d); r.Expect('{open}'); v:=make({t},0); if r.Accept('{close}') {{return v}}");
+                        if (obj && Kind(Child(w, "value")) == "scalar")
+                            Line($"if !pairs {{v=make({t},0,r.CollectionHint(close,false))}}");
+                        else if (!dict && Kind(Child(w, "element")) == "scalar")
+                            Line($"v=make({t},0,r.CollectionHint(']',false))");
+                        else if (fixedBlock.Width is > 0 and <= 64)
+                            Line($"v=make({t},0,r.CollectionHint(']',true))");
                         Line("for { r.CheckCount(len(v))");
                     }
                     else
@@ -149,10 +187,20 @@ internal static partial class PortableGenerateCommand
                             "contract" when (string?)contracts[PortableManifest.Normalize((string)wire["type"]!)]["kind"] == "Struct" => 0,
                             _ => 1
                         };
-                        int minimum = Minimum(child) + (dict ? Minimum(Child(w, "value")) : 0);
-                        Line($"count:=r.Count({minimum}); if count<0 {{return nil}}; v:=make({t},0,min(count,256))");
-                        if (dict)
+                        int minimum = fixedBlock.Width != 0 ? fixedBlock.Width :
+                            Minimum(child) + (dict ? Minimum(Child(w, "value")) : 0);
+                        Line($"count:=r.Count({minimum}); if count<0 {{return nil}}");
+                        if (fixedBlock.Width != 0)
+                        {
+                            Line($"var element {Type(child)};if {fixedBlock.Guard} {{");
+                            Line($"if count>0 {{luminpack.DocumentDepth(d)}};v:=make({t},count)");
+                            Line($"r.CopyFixed(unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(v))),count*{minimum}));return v}}");
+                        }
+                        Line($"v:=make({t},0,min(count,256))");
+                        if (textKey)
                             Line($"seen:=make(map[{(obj ? "string" : Type(child))}]struct{{}},min(count,256))");
+                        else if (dict)
+                            Line($"var seen luminpack.DocumentIntegerKeys[{Type(child)}]");
                         Line("for range count {");
                     }
                     if (dict)
@@ -180,8 +228,12 @@ internal static partial class PortableGenerateCommand
                         {
                             Line($"key:={Function(read, k)}(r,d)");
                             if (textKey)
+                            {
                                 Line("if !key.Present {luminpack.DocumentError(\"null dictionary key\")}");
-                            Line($"identity:={(obj ? "key.Identity()" : "key")}; if _,dup:=seen[identity];dup {{luminpack.DocumentError(\"duplicate dictionary key\")}};seen[identity]=struct{{}}{{}}");
+                                Line($"seen[{(obj ? "key.Identity()" : "key")}]=struct{{}}{{}};if len(seen)!=len(v)+1{{luminpack.DocumentError(\"duplicate dictionary key\")}}");
+                            }
+                            else
+                                Line("seen.Check(key,count)");
                             Line($"v=append(v,luminpack.TypedEntry[{Type(k)},{Type(val)}]{{Key:key,Value:{Function(read, val)}(r,d)}})");
                         }
                     }
@@ -204,28 +256,36 @@ internal static partial class PortableGenerateCommand
                 {
                     bool dict = kind == "dictionary", textKey = dict && Kind(Child(w, "key")) == "string";
                     bool obj = dict && w["key"]?["enumType"] == null && (textKey || json);
-                    if (!json && dict)
+                    if (!json && textKey)
                         Line($"seen:=make(map[{(obj ? "string" : Type(Child(w, "key")))}]struct{{}},len(v))");
+                    else if (!json && dict)
+                        Line($"var seen luminpack.DocumentIntegerKeys[{Type(Child(w, "key"))}]");
                     if (json)
                         Line($"if v==nil {{w.Raw(\"null\");return}};luminpack.DocumentDepth(d);w.Raw(\"{(obj ? "{" : "[")}\")");
                     else
                         Line("if v==nil {w.Count(-1);return};w.Count(len(v))");
-                    Line(json ? "for i,x:=range v {if i>0 {w.Raw(\",\")}" : "for _,x:=range v {");
+                    if (!json && fixedBlock.Width != 0)
+                    {
+                        Line($"var element {Type(Child(w, "element"))};if {fixedBlock.Guard} {{");
+                        Line("if len(v)>0 {luminpack.DocumentDepth(d)}");
+                        Line($"w.AppendFixed(unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(v))),len(v)*{fixedBlock.Width}));return}}");
+                    }
+                    Line(json ? "for i,x:=range v {if i>0 {w.Raw(\",\")}" : textKey ? "for i,x:=range v {" : "for _,x:=range v {");
                     if (dict)
                     {
                         if (textKey)
                             Line("if !x.Key.Present {luminpack.DocumentError(\"null dictionary key\")}");
-                        if (!json)
-                            Line($"identity:={(obj ? "x.Key.Identity()" : "x.Key")};if _,dup:=seen[identity];dup{{luminpack.DocumentError(\"duplicate dictionary key\")}};seen[identity]=struct{{}}{{}}");
+                        if (!json && textKey)
+                            Line($"seen[{(obj ? "x.Key.Identity()" : "x.Key")}]=struct{{}}{{}};if len(seen)!=i+1{{luminpack.DocumentError(\"duplicate dictionary key\")}}");
+                        else if (!json)
+                            Line("seen.Check(x.Key,len(v))");
                         if (json && !obj)
                             Line("""luminpack.DocumentDepth(d-1);w.Raw(`{"Key":`)""");
                         if (json && obj && !textKey)
                             Line("""w.Raw(`"`)""");
                         Line($"{Function(write, Child(w, "key"))}(w,x.Key,d-{(json ? (obj ? 1 : 2) : 0)})");
-                        if (json && obj && !textKey)
-                            Line("""w.Raw(`"`)""");
                         if (json)
-                            Line(obj ? "w.Raw(\":\")" : """w.Raw(`,"Value":`)""");
+                            Line(!obj ? """w.Raw(`,"Value":`)""" : textKey ? "w.Raw(\":\")" : """w.Raw(`":`)""");
                         Line($"{Function(write, Child(w, "value"))}(w,x.Value,d-{(json ? (obj ? 1 : 2) : 0)})");
                         if (json && !obj)
                             Line("w.Raw(\"}\")");

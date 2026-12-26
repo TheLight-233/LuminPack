@@ -75,7 +75,8 @@ func appendJSONUint32(output []byte, value uint32) []byte {
 	} else {
 		top := high / 10_000
 		output = appendPackedJSON(output, top)
-		output = binary.LittleEndian.AppendUint32(output, jsonDecimalTables.quads[high-top*10_000])
+		middle := jsonDecimalTables.quads[high-top*10_000]
+		return binary.LittleEndian.AppendUint64(output, uint64(middle)|uint64(jsonDecimalTables.quads[low])<<32)
 	}
 	return binary.LittleEndian.AppendUint32(output, jsonDecimalTables.quads[low])
 }

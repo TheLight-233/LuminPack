@@ -47,6 +47,22 @@ func (r *binaryReader) text(profile int) any {
 }
 
 func (r *binaryReader) readText(profile int, strictSkip bool) any {
+	return r.readTypedText(profile, strictSkip).dynamicValue()
+}
+
+func (v Text) dynamicValue() any {
+	if !v.Present {
+		return nil
+	}
+	if v.Units != nil {
+		return *v.Units
+	}
+	return v.Value
+}
+
+// Generated models can keep a decoded string in its typed slot. Only callers
+// expecting a dynamic value need to box it into an interface.
+func (r *binaryReader) readTypedText(profile int, strictSkip bool) Text {
 	validateBinaryProfile(profile)
 	uses8 := profile == 0 || profile == 1 || profile == 4
 	token := profile == 1 || profile == 3
@@ -84,7 +100,7 @@ func (r *binaryReader) readText(profile int, strictSkip bool) any {
 			fail(r.pos, "invalid UTF-8 character count")
 		}
 		if header == -1 {
-			return nil
+			return Text{}
 		}
 		latin1 = !uses8 && header&1 != 0
 		if latin1 {
@@ -94,7 +110,7 @@ func (r *binaryReader) readText(profile int, strictSkip bool) any {
 	}
 	if uses8 {
 		if len(payload) == 0 {
-			return ""
+			return Text{Present: true}
 		}
 		if characters > len(payload) || characters > r.maxString {
 			fail(r.pos, "invalid UTF-8 character count")
@@ -103,7 +119,7 @@ func (r *binaryReader) readText(profile int, strictSkip bool) any {
 		if units > r.maxString || characters > 0 && characters != units {
 			fail(r.pos, "invalid UTF-8 character count")
 		}
-		return decoded
+		return Text{Value: decoded, Present: true}
 	}
 	if latin1 {
 		if len(payload) > r.maxString {
@@ -115,15 +131,15 @@ func (r *binaryReader) readText(profile int, strictSkip bool) any {
 				for _, ch := range payload {
 					result = utf8.AppendRune(result, rune(ch))
 				}
-				return string(result)
+				return Text{Value: string(result), Present: true}
 			}
 		}
-		return string(payload)
+		return Text{Value: string(payload), Present: true}
 	}
 	if len(payload)/2 > r.maxString {
 		fail(r.pos, "UTF-16 text exceeds configured limit")
 	}
-	return decodeUTF16(payload, token)
+	return decodeTypedUTF16(payload, token)
 }
 
 func readUTF8Text(data []byte, replace bool) (int, string) {
@@ -185,6 +201,10 @@ func invalidUTF8Prefix(data []byte) int {
 }
 
 func decodeUTF16(data []byte, replace bool) any {
+	return decodeTypedUTF16(data, replace).dynamicValue()
+}
+
+func decodeTypedUTF16(data []byte, replace bool) Text {
 	if len(data)%2 != 0 {
 		fail(-1, "invalid UTF-16 byte length")
 	}
@@ -197,14 +217,18 @@ func decodeUTF16(data []byte, replace bool) any {
 			text = make([]byte, length)
 		}
 		if narrowASCII(text, data) {
-			return string(text)
+			return Text{Value: string(text), Present: true}
 		}
 	}
 	units := make([]uint16, len(data)/2)
 	for i := range units {
 		units[i] = binary.LittleEndian.Uint16(data[i*2:])
 	}
-	return fromUnits(units, replace)
+	if value, ok := fromUnits(units, replace); ok {
+		return Text{Value: value, Present: true}
+	}
+	raw := UTF16String(units)
+	return Text{Units: &raw, Present: true}
 }
 
 func measureUTF16(value string) (units int, latin1 bool) {
@@ -247,7 +271,7 @@ func (w *binaryWriter) text(value any, profile int) {
 		text = v
 	case UTF16String:
 		if uses8 {
-			if converted, ok := fromUnits(v, false).(string); ok {
+			if converted, ok := fromUnits(v, false); ok {
 				text = converted
 			} else {
 				fail(-1, "invalid UTF-16 surrogate for UTF-8 encoding")

@@ -28,9 +28,26 @@ func appendJSONFloat32(output []byte, value uint32) []byte {
 	legacy := exponent-95 <= 64
 	if legacy {
 		magnitude := float64(math.Float32frombits(abs))
-		if magnitude < 1<<24 && magnitude == math.Floor(magnitude) {
-			integer := uint64(magnitude)
-			return appendJSONDigits(output, integer, jsonDigitCount(integer), false)
+		if magnitude < 10_000 {
+			whole := uint32(magnitude)
+			if magnitude == float64(whole) {
+				return appendPackedJSON(output, whole)
+			}
+			// A nonzero hundredth below 10,000 has at most six significant
+			// digits. Use the same binary32 round-trip test as jsonShortDecimal.
+			coefficient := uint32(float64(magnitude*100) + 0.5)
+			if coefficient != 0 && coefficient < 1_000_000 &&
+				float64(float32(float64(coefficient)*0.01)) == magnitude {
+				whole = coefficient / 100
+				output = appendPackedJSON(output, whole)
+				tail := coefficient - whole*100
+				if tail%10 == 0 {
+					return append(output, '.', byte('0'+tail/10))
+				}
+				return append(output, '.', jsonDigitPairs[2*tail], jsonDigitPairs[2*tail+1])
+			}
+		} else if magnitude < 1<<24 && magnitude == math.Floor(magnitude) {
+			return appendJSONUint32(output, uint32(magnitude))
 		}
 		if digits, fraction, ok := jsonShortDecimal(magnitude, true, 6); ok {
 			return appendJSONFixed(output, digits, -fraction, jsonDigitCount(digits))

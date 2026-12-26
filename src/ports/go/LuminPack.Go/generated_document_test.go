@@ -67,3 +67,155 @@ func TestGeneratedDocumentOwnershipAndLimits(t *testing.T) {
 		t.Fatal(v, err)
 	}
 }
+
+func TestDocumentIntegerKeys(t *testing.T) {
+	check := func(w *DocumentWriter, keys []int64, _ int) {
+		var seen DocumentIntegerKeys[int64]
+		for _, key := range keys {
+			seen.Check(key, len(keys))
+		}
+	}
+	keys := []int64{-1, math.MinInt64, 0, 63, 64, 127, 128, 191, 192, 255, 256, math.MaxInt64, 1<<32 + 1, 1}
+	if _, err := WriteDocument(keys, 0, check); err != nil {
+		t.Fatal(err)
+	}
+	for _, dup := range keys {
+		if _, err := WriteDocument(append(keys, dup), 0, check); err == nil {
+			t.Fatalf("accepted duplicate key %d", dup)
+		}
+	}
+	var small DocumentIntegerKeys[byte]
+	for i := range 256 {
+		small.Check(byte(i), 256)
+	}
+	if small.other != nil {
+		t.Fatal("byte dictionary allocated a map")
+	}
+}
+
+func TestGeneratedJSONIntegers(t *testing.T) {
+	limits := GeneratedLimits{Input: 128, JSONDepth: 4}
+	for _, tc := range []struct {
+		read    func(*DocumentJSONReader, int) int64
+		valid   map[string]int64
+		invalid []string
+	}{
+		{func(r *DocumentJSONReader, _ int) int64 { return int64(r.Int()) },
+			map[string]int64{"-0": 0, "12345678 ": 12345678, "-2147483648": math.MinInt32, "2147483647": math.MaxInt32},
+			[]string{"2147483648", "-2147483649", "1e1", "+1"}},
+		{func(r *DocumentJSONReader, _ int) int64 { return r.Long() },
+			map[string]int64{"-123456789012345678": -123456789012345678, "-9223372036854775808": math.MinInt64, " 9223372036854775807": math.MaxInt64},
+			[]string{"-9223372036854775809", "9223372036854775808", "1.0"}},
+		{func(r *DocumentJSONReader, _ int) int64 { return int64(r.Tag()) },
+			map[string]int64{"4294967295": math.MaxUint32, "\t42": 42},
+			[]string{"4294967296", "-0", "-1"}},
+		{func(r *DocumentJSONReader, _ int) int64 { return r.IntegerKey(8) },
+			map[string]int64{"\"255\"": 255, "\"\\u0031\"": 1}, []string{"\"256\"", "\"-1\""}},
+		{func(r *DocumentJSONReader, _ int) int64 { return r.IntegerKey(32) },
+			map[string]int64{"\"2147483647\"": math.MaxInt32, "\"-2147483648\"": math.MinInt32},
+			[]string{"\"2147483648\"", "\"-2147483649\""}},
+		{func(r *DocumentJSONReader, _ int) int64 { return r.IntegerKey(64) },
+			map[string]int64{"\"9223372036854775807\"": math.MaxInt64, "\"-9223372036854775808\"": math.MinInt64, "\"123456789012345678\"": 123456789012345678},
+			[]string{"\"9223372036854775808\"", "\"-0\"", "\"01\"", "\"+1\"", "\"1.0\""}},
+	} {
+		for text, want := range tc.valid {
+			got, err := ReadJSONDocument([]byte(text), limits, tc.read)
+			if err != nil || got != want {
+				t.Fatalf("%q: got %d (%v), want %d", text, got, err, want)
+			}
+		}
+		for _, text := range append(tc.invalid, "", "-", "01", "12345678.", "123456789e", "12345678x") {
+			if _, err := ReadJSONDocument([]byte(text), limits, tc.read); err == nil {
+				t.Fatalf("accepted %q", text)
+			}
+		}
+	}
+	// Every lane of a packed group must reject every non-digit without
+	// consuming a separator, an escape or an out-of-range UTF-8 byte.
+	for pos := range 8 {
+		data := []byte("12345678")
+		for ch := range 256 {
+			data[pos] = byte(ch)
+			want := 0
+			for want < len(data) && data[want]-'0' <= 9 && (want == 0 || data[0] != '0') {
+				want++
+			}
+			value, end := decimalMagnitude(data, 0)
+			ref, _ := strconv.ParseUint(string(data[:want]), 10, 64)
+			if end != want || value != ref {
+				t.Fatalf("%q: got %d at %d, want %d at %d", data, value, end, ref, want)
+			}
+		}
+	}
+}
+
+func TestGeneratedTextProfiles(t *testing.T) {
+	limits := GeneratedLimits{Input: 128, String: 16, Complete: true}
+	for profile := range 6 {
+		read := func(r *DocumentReader, _ int) Text { return r.Text(profile) }
+		write := func(w *DocumentWriter, v Text, _ int) { w.Text(v, profile) }
+		for _, s := range []string{"", "ABC", "café", "水🦊"} {
+			want := Text{Present: true, Value: s}
+			data, err := WriteDocument(want, 0, write)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range data {
+				if _, err := ReadDocument(data[:i], limits, read); err == nil {
+					t.Fatalf("profile %d accepted %q truncated at %d", profile, s, i)
+				}
+			}
+			got, err := ReadDocument(data, limits, read)
+			clear(data)
+			if err != nil || got != want {
+				t.Fatalf("profile %d: got %v (%v), want %v", profile, got, err, want)
+			}
+		}
+		if profile == 1 || profile == 3 {
+			continue // Null and empty share the terminator in token profiles.
+		}
+		data, err := WriteDocument(Text{}, 0, write)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := ReadDocument(data, limits, read); err != nil || got.Present {
+			t.Fatalf("profile %d lost null: %v (%v)", profile, got, err)
+		}
+	}
+	raw := UTF16String{0xd800, 'a'}
+	if (Text{Present: true, Units: &raw}).Identity() == "\ufffda" {
+		t.Fatal("unpaired surrogate collided with replacement text")
+	}
+}
+
+func TestGeneratedBlockAndHintBounds(t *testing.T) {
+	limits := GeneratedLimits{Input: 128, Collection: 2, Complete: true}
+	read := func(r *DocumentReader, _ int) [12]byte {
+		var dst [12]byte
+		r.CopyFixed(dst[:])
+		return dst
+	}
+	src := [12]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
+	data, err := WriteDocument(src[:], 1, func(w *DocumentWriter, v []byte, _ int) { w.AppendFixed(v) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	src[0] = 42
+	if _, err := ReadDocument(data[:11], limits, read); err == nil {
+		t.Fatal("truncated block accepted")
+	}
+	got, err := ReadDocument(data, limits, read)
+	clear(data)
+	if err != nil || got[0] != 1 || got[11] != 12 {
+		t.Fatalf("block ownership: %v (%v)", got, err)
+	}
+
+	r := DocumentJSONReader{jsonScanner{data: []byte("1,2,3,4]")}, limits}
+	if n := r.CollectionHint(']', false); n != 2 || r.pos != 0 {
+		t.Fatalf("hint %d at position %d", n, r.pos)
+	}
+	r.data = []byte("{\"ignored\":\"]},\"},{}]")
+	if n := r.CollectionHint(']', true); n != 0 || r.pos != 0 {
+		t.Fatalf("unexpected estimate %d at position %d", n, r.pos)
+	}
+}

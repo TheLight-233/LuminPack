@@ -1018,7 +1018,7 @@ func utf16Bytes(value []uint16) []byte {
 	return out
 }
 
-func fromUnits(units []uint16, replace bool) any {
+func fromUnits(units []uint16, replace bool) (string, bool) {
 	if !replace {
 		for i := 0; i < len(units); i++ {
 			u := units[i]
@@ -1027,9 +1027,9 @@ func fromUnits(units []uint16, replace bool) any {
 				continue
 			}
 			if u >= 0xd800 && u <= 0xdfff {
-				return UTF16String(units)
+				return "", false
 			}
 		}
 	}
-	return string(utf16.Decode(units))
+	return string(utf16.Decode(units)), true
 }

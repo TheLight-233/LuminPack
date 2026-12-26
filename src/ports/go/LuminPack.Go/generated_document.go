@@ -20,6 +20,34 @@ type TypedEntry[K, V any] struct {
 	Value V
 }
 
+// DocumentIntegerKeys checks generated binary dictionary keys in wire order.
+// The bitmap covers every byte value. All other keys keep their full width.
+type DocumentIntegerKeys[K byte | int32 | int64] struct {
+	small [4]uint64
+	other map[K]struct{}
+}
+
+// Check records one key or fails before its value is read or written.
+func (s *DocumentIntegerKeys[K]) Check(key K, count int) {
+	if value := uint64(key); value < 256 {
+		word := &s.small[value>>6]
+		mask := uint64(1) << (value & 63)
+		if *word&mask != 0 {
+			DocumentError("duplicate dictionary key")
+		}
+		*word |= mask
+		return
+	}
+	if s.other == nil {
+		s.other = make(map[K]struct{}, min(count, 256))
+	}
+	n := len(s.other)
+	s.other[key] = struct{}{}
+	if len(s.other) == n {
+		DocumentError("duplicate dictionary key")
+	}
+}
+
 // GeneratedLimits contains the constraints compiled from the root manifest.
 type GeneratedLimits struct {
 	Input, Collection, String, Depth, JSONDepth int
@@ -95,15 +123,15 @@ func (r *DocumentReader) Header(n byte) bool {
 	return true
 }
 func (r *DocumentReader) Count(minimum int) int { return r.count(minimum) }
+
+// CopyFixed copies the checked bytes of a layout-verified generated block.
+func (r *DocumentReader) CopyFixed(dst []byte) { copy(dst, r.take(len(dst))) }
+
+// AppendFixed copies a layout-verified block without exposing pooled storage.
+func (w *DocumentWriter) AppendFixed(src []byte) { w.data = append(w.data, src...) }
+
 func (r *DocumentReader) Text(profile int) Text {
-	switch v := r.text(profile).(type) {
-	case string:
-		return Text{Value: v, Present: true}
-	case UTF16String:
-		return Text{Units: &v, Present: true}
-	default:
-		return Text{}
-	}
+	return r.readTypedText(profile, false)
 }
 func (w *DocumentWriter) Tag(tag uint32)    { w.u32(tag) }
 func (w *DocumentWriter) Header(count byte) { w.byte(count) }
@@ -141,6 +169,15 @@ func ReadDocumentJSONEntry[K, V any](r *DocumentJSONReader, depth int, key func(
 
 // IntegerKey decodes a byte, Int32 or Int64 property in a generated document.
 func (r *DocumentJSONReader) IntegerKey(bits int) int64 {
+	if r.pos < len(r.data) && r.data[r.pos] == '"' {
+		start := r.pos + 1
+		value, end := decimalMagnitude(r.data, start)
+		if end != start && end < len(r.data) && r.data[end] == '"' &&
+			(bits == 8 && value <= math.MaxUint8 || bits == 32 && value <= math.MaxInt32 || bits == 64) {
+			r.pos = end + 1
+			return int64(value)
+		}
+	}
 	name := r.Name()
 	checkIntegerName(name)
 	if bits == 8 {
@@ -191,6 +228,19 @@ func (r *DocumentJSONReader) Int() int32 {
 func (r *DocumentJSONReader) Long() int64 {
 	if r.null() {
 		return 0
+	}
+	start := r.pos
+	if start < len(r.data) && r.data[start] == '-' {
+		start++
+	}
+	value, end := decimalMagnitude(r.data, start)
+	if end != start && (end == len(r.data) || isDocumentDelimiter(r.data[end])) {
+		negative := start != r.pos
+		r.pos = end
+		if negative {
+			return -int64(value)
+		}
+		return int64(value)
 	}
 	v, e := strconv.ParseInt(jsonNumberView(r.numberBytes()), 10, 64)
 	if e != nil {
@@ -284,6 +334,26 @@ func isDocumentDelimiter(c byte) bool {
 	}
 	return false
 }
+
+// CollectionHint estimates slots in a nonempty flat array or object.
+// Strings and unknown fields may contain delimiters. The estimate only
+// sizes the initial allocation and never moves the scanner or sets a limit.
+func (r *DocumentJSONReader) CollectionHint(close byte, records bool) int {
+	data := r.data[r.pos:]
+	data = data[:min(len(data), 4096)]
+	end := bytes.IndexByte(data, close)
+	if end < 0 {
+		return 0
+	}
+	var n int
+	if records {
+		n = bytes.Count(data[:end], []byte{'}'})
+	} else {
+		n = bytes.Count(data[:end], []byte{','}) + 1
+	}
+	return max(0, min(n, 256, r.limit.Collection))
+}
+
 func (r *DocumentJSONReader) CheckCount(n int) {
 	if n >= r.limit.Collection {
 		fail(r.pos, "collection limit")
@@ -305,6 +375,11 @@ func (r *DocumentJSONReader) FinishUnion(depth int) {
 	}
 }
 func (r *DocumentJSONReader) Tag() uint32 {
+	value, end := decimalMagnitude(r.data, r.pos)
+	if end != r.pos && value <= math.MaxUint32 && (end == len(r.data) || isDocumentDelimiter(r.data[end])) {
+		r.pos = end
+		return uint32(value)
+	}
 	v, e := strconv.ParseUint(jsonNumberView(r.numberBytes()), 10, 32)
 	if e != nil {
 		fail(r.pos, "invalid union tag")
@@ -333,7 +408,7 @@ func (v Text) Identity() string {
 	if v.Units == nil {
 		return v.Value
 	}
-	if text, ok := fromUnits(*v.Units, false).(string); ok {
+	if text, ok := fromUnits(*v.Units, false); ok {
 		return text
 	}
 	return "\xff" + string(utf16Bytes(*v.Units))
