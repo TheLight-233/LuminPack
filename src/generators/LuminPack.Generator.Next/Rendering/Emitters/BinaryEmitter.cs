@@ -443,7 +443,7 @@ internal static partial class BinaryEmitter
                 w.Open();
                 w.Line("var resolved = " + w.A("LuminPackInputPolicy") + ".ReadReference<" + model.GlobalName + ">(references.GetObjectReference(id));");
                 w.Line("state.Cursor = ref " + w.A("Unsafe") + ".Add(ref marker, 2);");
-                w.Line("value = resolved;");
+                w.Line("if (!global::System.Object.ReferenceEquals(value, resolved)) value = resolved;");
                 w.Line("return;");
                 w.Close();
                 w.Close();
@@ -685,7 +685,8 @@ internal static partial class BinaryEmitter
         {
             bool versioned = model.Version != null;
             string writeParameters = "(scoped ref " + writer + " writer, " + type + "? input)";
-            string readParameters = "(scoped ref " + reader + " reader, scoped ref " + type + "? value)";
+            string readArguments = "(scoped ref " + reader + " reader, scoped ref " + type + "? value";
+            string readParameters = readArguments + ")";
             string noInline = w.MethodImpl("NoInlining");
 
             w.Suppressed = !writes;
@@ -710,7 +711,9 @@ internal static partial class BinaryEmitter
             if (reads)
             {
                 w.Blank();
-                var header = CircleBinaryEmitter.ReadHeader(model, w, Root("ReadReferenceRecord", genericRead));
+                bool inlineId = model.Net8 && !model.Unity && !model.Recursive && model.Rejection == null &&
+                    model.Limits?.Explicit != true && model.Redirect == null;
+                var header = CircleBinaryEmitter.ReadHeader(model, w, Root("ReadReferenceRecord", genericRead), inlineId);
                 if (model.Recursive)
                     header.Insert(0, w.A("LuminPackExceptionHelper") + ".EnsureSufficientStack();");
                 Method(header, "RootRead", genericRead, readParameters, inline, prepared: true);
@@ -718,8 +721,9 @@ internal static partial class BinaryEmitter
                 Alias("RootReadUnion", "RootRead", genericRead, readParameters, "ref reader, ref value");
                 w.Blank();
                 var read = new List<string>();
-                CircleBinaryEmitter.ReadNewRecord(model, w, read, Root("ReadRecord", genericRead));
-                Method(read, "ReadReferenceRecord", genericRead, readParameters, noInline, prepared: true);
+                CircleBinaryEmitter.ReadNewRecord(model, w, read, Root("ReadRecord", genericRead), inlineId);
+                string definition = inlineId ? readArguments + ", uint id)" : readParameters;
+                Method(read, "ReadReferenceRecord", genericRead, definition, noInline, prepared: true);
                 w.Blank();
                 Method(TrackedRecordReadBody(model, w), "ReadRecord", genericRead, readParameters, noInline, prepared: true);
             }

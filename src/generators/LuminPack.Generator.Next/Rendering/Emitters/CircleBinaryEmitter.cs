@@ -54,24 +54,85 @@ internal static class CircleBinaryEmitter
         });
     }
 
-    /// <summary>Resolves a back reference through the checked inlined header from the reference writer and reader.</summary>
+    /// <summary>Resolves a checked back reference or passes a definition to its out-of-line record reader.</summary>
     /// <param name="model">The expected tracked type.</param>
     /// <param name="w">The source writer.</param>
     /// <param name="record">The generated first-occurrence read entry.</param>
+    /// <param name="inlineId">Whether the root consumes the definition id together with the marker.</param>
     /// <returns>The generated reference read statements.</returns>
-    internal static List<string> ReadHeader(PayloadRenderModel model, CodeWriter w, string record)
+    internal static List<string> ReadHeader(PayloadRenderModel model, CodeWriter w, string record, bool inlineId = false)
     {
         var body = new List<string>();
-        body.Add("reader.EnsureReadable(1);");
-        body.Add("if (reader.PeekInput(1, out _) == " + w.A("LuminPackCode") + ".ReferenceId)");
+        string reference = w.A("LuminPackCode") + ".ReferenceId";
+        if (!inlineId)
+        {
+            body.Add("reader.EnsureReadable(1);");
+            body.Add("if (reader.PeekInput(1, out _) == " + reference + ")");
+            body.Add("{");
+            body.Add("reader.Advance(1);");
+            ReadBackReference(model, w, body, compact: false);
+            body.Add("}");
+            body.Add(record + "(ref reader, ref value);");
+            return body;
+        }
+
+        // A compact id occupies exactly one nonnegative signed byte. Keep null, malformed and
+        // extended headers on the component reads so a failure consumes only its checked prefix.
+        body.Add("uint id;");
+        body.Add("ref byte first = ref reader.PeekInput(2, out bool pair);");
+        string next = w.A("Unsafe") + ".Add(ref first, 1)";
+        body.Add("if (pair && first <= " + reference + " && " + next + " <= 127 && reader.Options is { } references)");
         body.Add("{");
-        body.Add("reader.Advance(1);");
-        body.Add("value = " + w.A("LuminPackInputPolicy") + ".ReadReference<" + model.GlobalName +
-            ">(reader.OptionState.GetObjectReference(reader.ReadVarIntUInt32()));");
+        body.Add("reader.Advance(2);");
+        body.Add("id = " + next + ";");
+        body.Add("if (first == " + reference + ")");
+        body.Add("{");
+        ReadBackReference(model, w, body, compact: true);
+        body.Add("}");
+        body.Add("}");
+        body.Add("else");
+        body.Add("{");
+        ReadDefinitionHeader(model, w, body, allowReference: true);
+        body.Add("}");
+        body.Add(record + "(ref reader, ref value, id);");
+        return body;
+    }
+
+    /// <summary>Validates the registered type even if the slot already holds that object.</summary>
+    /// <param name="model">The expected tracked type.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="body">The receiving header.</param>
+    /// <param name="compact">Whether the complete pair and reference state are available.</param>
+    private static void ReadBackReference(PayloadRenderModel model, CodeWriter w, List<string> body, bool compact)
+    {
+        string lookup = compact ? "references.GetObjectReference(id)" : "reader.OptionState.GetObjectReference(reader.ReadVarIntUInt32())";
+        body.Add("var resolved = " + w.A("LuminPackInputPolicy") + ".ReadReference<" + model.GlobalName + ">(" + lookup + ");");
+        body.Add("if (!global::System.Object.ReferenceEquals(value, resolved)) value = resolved;");
+        body.Add("return;");
+    }
+
+    /// <summary>Reads one checked marker and its original tagged id in wire order.</summary>
+    /// <param name="model">The expected tracked type.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="body">The receiving header or definition reader.</param>
+    /// <param name="allowReference">Whether the caller still needs to handle a back reference.</param>
+    private static void ReadDefinitionHeader(PayloadRenderModel model, CodeWriter w, List<string> body, bool allowReference)
+    {
+        body.Add("if (!reader.TryReadObjectHead(out byte marker))");
+        body.Add("{");
+        body.Add("value = null;");
         body.Add("return;");
         body.Add("}");
-        body.Add(record + "(ref reader, ref value);");
-        return body;
+        if (allowReference)
+        {
+            body.Add("if (marker == " + w.A("LuminPackCode") + ".ReferenceId)");
+            body.Add("{");
+            ReadBackReference(model, w, body, compact: false);
+            body.Add("}");
+        }
+        body.Add("if (marker > 249)");
+        body.Add("\t" + w.A("LuminPackExceptionHelper") + ".ThrowFormatException(\"Invalid object reference header.\");");
+        body.Add((allowReference ? "" : "uint ") + "id = reader.ReadVarIntUInt32();");
     }
 
     /// <summary>Registers an instance before reading members so that a cycle can resolve that instance.</summary>
@@ -79,17 +140,12 @@ internal static class CircleBinaryEmitter
     /// <param name="w">The source writer.</param>
     /// <param name="body">The receiving first-occurrence read body.</param>
     /// <param name="record">The generated record read entry.</param>
-    internal static void ReadNewRecord(PayloadRenderModel model, CodeWriter w, List<string> body, string record)
+    /// <param name="inlineId">Whether the caller has already decoded the definition id.</param>
+    internal static void ReadNewRecord(PayloadRenderModel model, CodeWriter w, List<string> body, string record, bool inlineId = false)
     {
         string exceptions = w.A("LuminPackExceptionHelper");
-        body.Add("if (!reader.TryReadObjectHead(out byte marker))");
-        body.Add("{");
-        body.Add("value = null;");
-        body.Add("return;");
-        body.Add("}");
-        body.Add("if (marker > 249)");
-        body.Add("\t" + exceptions + ".ThrowFormatException(\"Invalid object reference header.\");");
-        body.Add("uint id = reader.ReadVarIntUInt32();");
+        if (!inlineId)
+            ReadDefinitionHeader(model, w, body, allowReference: false);
 
         if (model.Version == null)
         {
@@ -130,7 +186,7 @@ internal static class CircleBinaryEmitter
         foreach (string callback in model.ReadBefore)
             body.Add(BinaryEmitter.CallbackReceiver(callback, "instance"));
         body.Add(record + "(ref reader, ref instance);");
-        body.Add("value = instance;");
+        body.Add("if (!global::System.Object.ReferenceEquals(value, instance)) value = instance;");
         if (enterDepth)
         {
             body.Add("}");

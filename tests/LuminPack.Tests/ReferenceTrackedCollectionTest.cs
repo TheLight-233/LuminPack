@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
 using LuminPack;
 using LuminPack.Attribute;
+using LuminPack.Core;
 using LuminPack.Option;
 using Xunit;
 
@@ -70,6 +71,115 @@ public sealed class ReferenceTrackedCollectionTest
             Assert.Equal("first", first.Text);
             Assert.Equal(new[] { 1, 2, 3 }, first.Values);
         }
+    }
+
+    /// <summary>Only the first definition may claim a retained object shared by multiple old slots.</summary>
+    /// <param name="count">The number of distinct definitions before a repeated id and a null.</param>
+    [Theory]
+    [InlineData(2)]
+    [InlineData(10)]
+    [InlineData(129)]
+    public void RefillSplitsAndRejoinsAliases(int count)
+    {
+        var shared = new Entry { Number = -1 };
+        var joined = LuminPackSerializer.Serialize(Enumerable.Repeat(shared, count + 2).ToArray());
+        var slots = LuminPackSerializer.Deserialize<Entry?[]>(joined);
+        var original = slots;
+        var retained = slots[0];
+        Assert.All(slots, item => Assert.Same(retained, item));
+
+        var separate = new Entry?[count + 2];
+        for (int i = 0; i < count; ++i)
+            separate[i] = new Entry { Number = i, Text = i.ToString(), Values = [i] };
+        separate[^2] = separate[count - 1];
+        var bytes = LuminPackSerializer.Serialize(separate);
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            LuminPackSerializer.Deserialize(bytes, ref slots);
+            Assert.Same(original, slots);
+            Assert.Same(retained, slots[0]);
+            for (int i = 0; i < count; ++i)
+            {
+                var item = Assert.IsType<Entry>(slots[i]);
+                Assert.Equal(i, item.Number);
+                Assert.Equal(i.ToString(), item.Text);
+                Assert.Equal(i, Assert.Single(item.Values));
+            }
+            Assert.Same(slots[count - 1], slots[^2]);
+            Assert.Null(slots[^1]);
+            LuminPackSerializer.Deserialize(joined, ref slots);
+            Assert.All(slots, item => Assert.Same(retained, item));
+        }
+    }
+
+    /// <summary>A versioned list must split previously aliased slots without overwriting the earlier definition.</summary>
+    [Fact]
+    public void VersionedListClaimsEachRetainedReferenceOnce()
+    {
+        var shared = new VersionedItem { Number = 42 };
+        var slots = new List<VersionedItem?> { shared, shared, null };
+        var first = new VersionedItem { Number = 11 };
+        var second = new VersionedItem { Number = 22 };
+        var bytes = LuminPackSerializer.Serialize(new List<VersionedItem?> { first, second, first });
+        LuminPackSerializer.Deserialize(bytes, ref slots);
+        Assert.Same(shared, slots[0]);
+        Assert.Equal(11, shared.Number);
+        Assert.NotSame(shared, slots[1]);
+        Assert.Equal(22, slots[1]?.Number);
+        Assert.Same(shared, slots[2]);
+    }
+
+    /// <summary>Direct reads consume complete header components, then publish only a validated reference.</summary>
+    [Fact]
+    public void DirectReferencesCheckTheIdAndTypeBeforePublication()
+    {
+        var retained = new Entry { Number = 1 };
+        var other = new Entry { Number = 2 };
+        var state = new LuminPackReaderOptionalState();
+        state.AddObjectReference(0, new object());
+        state.AddObjectReference(127, retained);
+        state.AddObjectReference(128, other);
+        state.AddObjectReference(65536, retained);
+        foreach (uint id in new uint[] { 0, 1, 127, 128, 65536 })
+        {
+            Span<byte> storage = new byte[8];
+            var writer = new LuminPackWriter(ref storage);
+            writer.Write((byte)23);
+            writer.WriteObjectReferenceId(id);
+            for (int size = 1; size <= writer.Position; ++size)
+            {
+                ReadOnlySpan<byte> input = storage[..size];
+                var reader = new LuminPackReader(ref input, state);
+                reader.Advance(1);
+                Entry? target = retained;
+                Exception? failure = null;
+                try { reader.Read(ref target); }
+                catch (Exception error) { failure = error; }
+
+                if (size == writer.Position && id >= 127)
+                {
+                    Assert.Null(failure);
+                    Assert.Same(id == 128 ? other : retained, target);
+                }
+                else
+                {
+                    Assert.NotNull(failure);
+                    if (size == writer.Position && id == 0)
+                        Assert.IsType<InvalidDataException>(failure);
+                    Assert.Same(retained, target);
+                }
+                Assert.Equal(size == writer.Position ? size : Math.Min(size, 3), reader.Position);
+                Assert.Same(state, reader.Options);
+            }
+        }
+    }
+
+    /// <summary>Tracks the identity of a version-tolerant value.</summary>
+    [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true)]
+    public sealed class VersionedItem
+    {
+        /// <summary>Distinguishes independent definitions in the same input.</summary>
+        [LuminPackOrder(0)] public int Number;
     }
 
     /// <summary>Combines identity tracking with inline scalar, string and list storage.</summary>
