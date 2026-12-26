@@ -1220,6 +1220,13 @@ public static partial class LuminPackMarshal
         if (Unsafe.AreSame(ref a, ref b))
             return true;
         nuint last = length - 128;
+        if (AdvSimd.Arm64.IsSupported && length <= 256)
+        {
+            // Both groups are in range and together cover the full input. Evaluate
+            // both to avoid branching on the location of a single changed byte.
+            return EqualBlock(ref a, ref b, 0) & EqualBlock(ref a, ref b, last);
+        }
+
         nuint i = 0;
         do
         {
