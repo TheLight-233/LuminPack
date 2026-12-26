@@ -50,12 +50,6 @@ std::optional<std::size_t> reader::read_collection_count(std::size_t minimum_ele
     return size;
 }
 
-void reader::check_string_length(std::size_t length) const
-{
-    if (length > max_string_length_)
-        throw wire_error("LuminPack string exceeds the configured length limit.");
-}
-
 void reader::require_end() const
 {
     if (remaining() != 0)

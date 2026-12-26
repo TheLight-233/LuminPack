@@ -1206,6 +1206,33 @@ void fixed_record_batches()
         "Read each field when the destination addresses differ from wire order.");
     input.require_end();
 
+    using fixed_union = luminpack::union_codec<luminpack::union_case<0x11223344, dense_codec::payload>,
+        luminpack::union_case<0x12345678, reordered_codec::payload>>;
+    const fixed_union::value_type value(std::in_place, std::in_place_index<1>, *reordered);
+    const std::array case_wire{byte{0x78}, byte{0x56}, byte{0x34}, byte{0x12}, byte{0x45}, byte{0x23}, byte{1},
+        byte{1}, byte{0xef}, byte{0xcd}, byte{0xab}};
+    for (std::size_t size = 0; size < storage.size(); ++size)
+    {
+        storage.fill(byte{0x7d});
+        writer bounded{std::span(storage).subspan(1, size)};
+        if (size < case_wire.size())
+        {
+            expect_error<std::length_error>([&] { fixed_union::write(bounded, value); }, "Accepts a short Union output.");
+            check(bounded.written().empty(), "Do not publish the tag of a failed Union write.");
+        }
+        else
+        {
+            fixed_union::write(bounded, value);
+            check(std::ranges::equal(bounded.written(), case_wire), "Preserve field order in a fixed Union case.");
+        }
+        check(storage.front() == byte{0x7d} && std::ranges::all_of(std::span(storage).subspan(size + 1),
+            [](auto b) { return b == byte{0x7d}; }), "Keep fixed Union writes inside the destination.");
+    }
+    output = writer(storage);
+    fixed_union::write(output, fixed_union::value_type(std::in_place, std::in_place_index<0>, *dense));
+    check(output.written().size() == 12 &&
+        std::ranges::equal(output.written().subspan(4), std::span(expected).subspan(1)), "Write the dense case payload.");
+
     struct nonbatch_record
     {
         volatile std::uint16_t declared_volatile;

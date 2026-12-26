@@ -150,6 +150,8 @@ struct record_payload_codec
 private:
     template<class, std::size_t, class...>
     friend struct counted_record_codec;
+    template<class...>
+    friend struct union_codec;
 
     using members = std::tuple<Members...>;
     template<std::size_t Index>
@@ -337,14 +339,11 @@ struct counted_record_codec
     static value_type read(reader& input, Context&... context)
     {
         reader next = input;
-        const auto members = read_object_header(next);
-        if (!members)
+        if (!read_marker(next))
         {
             input = next;
             return std::nullopt;
         }
-        if (*members != Count)
-            throw wire_error("LuminPack positional member count does not match the codec.");
         if constexpr (payload::read_owned)
         {
             auto result = payload::template read_value<value_type>(next, context...);
@@ -368,6 +367,20 @@ struct counted_record_codec
             write_object_header(output, std::nullopt);
     }
 
+private:
+    static bool read_marker(reader& input)
+    {
+        const auto count = input.read<std::uint8_t>();
+        if (count == Count)
+            return true;
+        if (count == 255)
+            return false;
+        if (count >= 250)
+            throw wire_error("Invalid LuminPack positional object marker.");
+        throw wire_error("LuminPack positional member count does not match the codec.");
+    }
+
+public:
     /// Populates an already registered shell after reading its complete positional body.
     template<class... Context>
     static void read_into(reader& input, T& destination, Context&... context)
@@ -396,7 +409,7 @@ struct counted_record_codec
         else
         {
             writer next = output;
-            write_object_header(next, static_cast<std::uint8_t>(Count));
+            next.write<std::uint8_t>(Count);
             payload::write(next, value, context...);
             output = next;
         }
@@ -444,6 +457,12 @@ inline constexpr bool nullable_union_case = [] {
     else
         return false;
 }();
+
+template<class T>
+inline constexpr bool record_payload = false;
+
+template<class T, class... Members>
+inline constexpr bool record_payload<record_payload_codec<T, Members...>> = true;
 }
 
 /// Static binary dispatch for a closed Next class or interface Union.
@@ -487,8 +506,16 @@ struct union_codec
             return;
         }
 
-        writer next = output;
         auto transaction = detail::version_transaction(context...);
+        if constexpr ((fixed_case<typename Cases::codec>() && ...))
+        {
+            if (try_write_fixed(output, *value, indices{}))
+            {
+                transaction.commit();
+                return;
+            }
+        }
+        writer next = output;
         if (!write_case(next, *value, indices{}, context...))
             throw std::invalid_argument("LuminPack Union does not have an active case.");
         output = next;
@@ -498,6 +525,37 @@ struct union_codec
 private:
     using cases = std::tuple<Cases...>;
     using indices = std::index_sequence_for<Cases...>;
+
+    template<class Codec>
+    static consteval bool fixed_case()
+    {
+        if constexpr (detail::record_payload<Codec>)
+            return Codec::fixed_width != 0;
+        return false;
+    }
+
+    template<std::size_t Index>
+    static void store_case(std::byte* destination, const variant_type& value) noexcept
+    {
+        using item = std::tuple_element_t<Index, cases>;
+        using codec = typename item::codec;
+        const auto& payload = std::get<Index>(value);
+        std::memcpy(destination, &item::hash, sizeof(item::hash));
+        codec::template write_reserved<0, codec::fixed_width>(destination + sizeof(item::hash), payload,
+            std::make_index_sequence<std::tuple_size_v<typename codec::members>>{});
+    }
+
+    // Only raw field batches qualify. A short window keeps the original prefix and exception behavior.
+    template<std::size_t... Index>
+    static bool try_write_fixed(writer& output, const variant_type& value, std::index_sequence<Index...>)
+    {
+        const auto selected = value.index();
+        constexpr auto maximum = std::max({(sizeof(Cases::hash) + Cases::codec::fixed_width)...});
+        if (selected >= sizeof...(Cases) || maximum > output.remaining())
+            return false;
+        return ((selected == Index && (store_case<Index>(
+            output.reserve(sizeof(Cases::hash) + Cases::codec::fixed_width).data(), value), true)) || ...);
+    }
 
     static consteval bool valid_tags()
     {

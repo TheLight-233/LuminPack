@@ -188,7 +188,11 @@ public:
     [[nodiscard]] std::optional<std::size_t> read_collection_count(std::size_t minimum_element_width = 0);
 
     /// Rejects a string that exceeds the configured code-unit limit.
-    void check_string_length(std::size_t length) const;
+    void check_string_length(std::size_t length) const
+    {
+        if (length > max_string_length_)
+            throw wire_error("LuminPack string exceeds the configured length limit.");
+    }
 
     /// Checks that an independent document has been consumed completely.
     void require_end() const;

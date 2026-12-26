@@ -444,6 +444,23 @@ std::optional<std::u16string> read_string(reader& input, string_profile profile)
             return result;
         }
     }
+#else
+    // Below the first full widening block, build the owned string directly from the checked Latin-1 bytes.
+    if (profile == string_profile::utf16_length)
+    {
+        reader next = input;
+        const auto header = next.read<std::int32_t>();
+        if (header >= 0 && (header & 1) != 0 && header < 32)
+        {
+            const auto length = static_cast<std::size_t>(header >> 1);
+            const auto payload = next.take(length);
+            next.check_string_length(length);
+            const auto* data = reinterpret_cast<const unsigned char*>(payload.data());
+            std::optional<std::u16string> result(std::in_place, data, data + length);
+            input = next;
+            return result;
+        }
+    }
 #endif
 
     reader next = input;
@@ -453,8 +470,12 @@ std::optional<std::u16string> read_string(reader& input, string_profile profile)
         input = next;
         return std::nullopt;
     }
-    std::u16string result(record->length, u'\0');
-    decode_text(result, *record);
+    std::optional<std::u16string> result(std::in_place, record->length, u'\0');
+    // This new string cannot overlap the source. Reusable destinations still use decode_text.
+    if (record->latin1 || record->ascii)
+        detail::widen_latin1(record->payload, std::span(*result));
+    else
+        decode_text(*result, *record);
     input = next;
     return result;
 }
