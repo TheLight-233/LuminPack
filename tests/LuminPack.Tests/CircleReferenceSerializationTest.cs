@@ -55,6 +55,25 @@ public class CircleReferenceSerializationTest
         Assert.All(shortStorage.ToArray(), value => Assert.Equal((byte)0xAA, value));
     }
 
+    /// <summary>Checks a nonzero cursor, untouched tail bytes and the transition to an exact-width reservation.</summary>
+    [Fact]
+    public void AdjacentReferenceHeadersCommitOnlyTheirWireWidths()
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        bytes.Fill(0xAA);
+        var writer = new LuminPackWriter(ref bytes);
+        writer.Write((byte)7);
+        writer.WriteObjectReferenceId(127);
+        Assert.Equal(3, writer.Position);
+        Assert.Equal((byte)0xAA, bytes[3]);
+        Assert.Equal((byte)0xAA, bytes[4]);
+        writer.WriteObjectReferenceId(128);
+        writer.WriteObjectReferenceId(65536);
+        writer.WriteObjectReferenceId(1);
+        Assert.Equal(15, writer.Position);
+        Assert.True(bytes.SequenceEqual(Convert.FromHexString("07FA7FFA858000FA8300000100FA01AA")));
+    }
+
     /// <summary>Verifies generated reference metadata and Unicode heads through both document encodings.</summary>
     [Fact]
     public void GeneratedJsonHeadsKeepReferenceIdentity()

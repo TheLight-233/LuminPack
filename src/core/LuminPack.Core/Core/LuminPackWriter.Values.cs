@@ -195,6 +195,35 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void WriteObjectReferenceId(uint referenceId)
         {
+#if NET8_0_OR_GREATER
+            // Prove space for either common encoding without changing the threshold or growing
+            // the buffer. Only the selected two or four bytes belong to this reference.
+            if (BitConverter.IsLittleEndian && referenceId <= ushort.MaxValue &&
+                (ulong)(uint)Position + 4 <= (uint)_buffer.Length)
+            {
+                ref byte cursor = ref Current;
+                if (referenceId <= VarIntCodes.MaxSingleValue)
+                    cursor = ref WriteReserved(ref cursor, (ushort)(LuminPackCode.ReferenceId | (referenceId << 8)));
+                else
+                    cursor = ref WriteReserved(ref cursor, UInt16ReferenceHeader | (referenceId << 16));
+                CommitRecords(ref cursor);
+                return;
+            }
+#endif
+            WriteReferenceWithReservation(referenceId);
+        }
+
+        private const uint UInt16ReferenceHeader = LuminPackCode.ReferenceId | ((uint)unchecked((byte)VarIntCodes.UInt16) << 8);
+
+        /// <summary>Reserves the exact width so a compact id can use the last two bytes of a span.</summary>
+        /// <param name="referenceId">The identifier already registered in the operation state.</param>
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.NoInlining)]
+#else
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#endif
+        private void WriteReferenceWithReservation(uint referenceId)
+        {
             if (referenceId <= VarIntCodes.MaxSingleValue)
             {
                 EnsureAdditionalCapacity(2);
@@ -213,8 +242,7 @@ namespace LuminPack.Core
             if (BitConverter.IsLittleEndian && referenceId <= ushort.MaxValue)
             {
                 EnsureAdditionalCapacity(4);
-                const uint header = LuminPackCode.ReferenceId | ((uint)unchecked((byte)VarIntCodes.UInt16) << 8);
-                Write(header | (referenceId << 16));
+                Write(UInt16ReferenceHeader | (referenceId << 16));
                 return;
             }
             int width = referenceId <= ushort.MaxValue ? 4 : 6;
