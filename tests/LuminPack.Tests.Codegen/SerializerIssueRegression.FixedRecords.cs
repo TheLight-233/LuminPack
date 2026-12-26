@@ -661,8 +661,14 @@ internal static partial class SerializerIssueRegression
                 tree.ToString().Contains("ReadReferenceRecord", StringComparison.Ordinal));
             var bodies = compact.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
                 .Where(method => method.Identifier.ValueText is "ReadReferenceRecord" or "ReadRecord" or "WriteReferenceRecord").ToArray();
-            if (bodies.Length != 3 || bodies.Any(method => !method.AttributeLists.ToString().Contains("AggressiveInlining", StringComparison.Ordinal)))
-                throw new InvalidOperationException("Expected inlineable reference operations for the plain positional record.");
+            foreach (var method in bodies)
+            {
+                string hint = method.Identifier.ValueText == "WriteReferenceRecord" ? "NoInlining" : "AggressiveInlining";
+                if (!method.AttributeLists.ToString().Contains(hint, StringComparison.Ordinal))
+                    throw new InvalidOperationException("Unexpected positional reference inlining hint on " + method.Identifier.ValueText);
+            }
+            if (bodies.Length != 3)
+                throw new InvalidOperationException("Expected complete positional reference operations.");
             string vectors = files.Single(text => text.Contains("struct VersionVectorsFormatter", StringComparison.Ordinal) &&
                 text.Contains("WriteVersionRecord", StringComparison.Ordinal));
             if (!vectors.Contains("WriteFieldRun3(ref writer, value);", StringComparison.Ordinal) ||

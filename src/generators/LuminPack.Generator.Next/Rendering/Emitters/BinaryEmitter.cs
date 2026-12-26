@@ -695,6 +695,7 @@ internal static partial class BinaryEmitter
             string readArguments = "(scoped ref " + reader + " reader, scoped ref " + type + "? value";
             string readParameters = readArguments + ")";
             string noInline = w.MethodImpl("NoInlining");
+            // Keep positional definitions out of the writer loop when repeated identities dominate.
             bool compact = CircleBinaryEmitter.CompactRecord(model);
             string readHint = compact && !versioned ? inline : noInline;
 
@@ -713,7 +714,7 @@ internal static partial class BinaryEmitter
                 else
                     CircleBinaryEmitter.PrependNewHeader(model, record, "7");
                 record.AddRange(model.WriteAfter);
-                Method(record, "WriteReferenceRecord", genericWrite, "(scoped ref " + writer + " writer, " + type + " input, int reference)", compact ? inline : noInline);
+                Method(record, "WriteReferenceRecord", genericWrite, "(scoped ref " + writer + " writer, " + type + " input, int reference)", compact && versioned ? inline : noInline);
             }
 
             w.Suppressed = !reads;
