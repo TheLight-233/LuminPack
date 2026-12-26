@@ -1,4 +1,6 @@
+using System;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
@@ -25,6 +27,95 @@ public static partial class LuminPackMarshal
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void CopyBlockUnaligned(ref byte destination, ref byte src, uint byteCount)
         => CopyBlockUnaligned(ref destination, ref src, byteCount, destinationIsNew: false);
+
+    /// <summary>Copies a validated reader payload into a slice that may overlap the input.</summary>
+    /// <param name="destination">The first byte of a writable range at least as long as the payload.</param>
+    /// <param name="payload">The complete reference-free input range.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void CopyBlockUnaligned(ref byte destination, scoped ReadOnlySpan<byte> payload)
+    {
+        uint count = (uint)payload.Length;
+        if (count == 0)
+            return;
+        ref byte source = ref MemoryMarshal.GetReference(payload);
+#if NET8_0_OR_GREATER
+        // Each pair covers up to 32 bytes from opposite ends. Load all pairs before the
+        // first store so even a one-byte shift is safe without a displacement check.
+        if (AdvSimd.Arm64.IsSupported && unchecked(count - 16u) <= 112u)
+        {
+            var head = Vector128.LoadUnsafe(ref source, 0);
+            var tail = Vector128.LoadUnsafe(ref source, count - 16);
+            if (count > 32)
+            {
+                var second = Vector128.LoadUnsafe(ref source, 16);
+                var secondLast = Vector128.LoadUnsafe(ref source, count - 32);
+                if (count > 64)
+                {
+                    var third = Vector128.LoadUnsafe(ref source, 32);
+                    var thirdLast = Vector128.LoadUnsafe(ref source, count - 48);
+                    if (count > 96)
+                    {
+                        var fourth = Vector128.LoadUnsafe(ref source, 48);
+                        var fourthLast = Vector128.LoadUnsafe(ref source, count - 64);
+                        fourth.StoreUnsafe(ref destination, 48);
+                        fourthLast.StoreUnsafe(ref destination, count - 64);
+                    }
+                    third.StoreUnsafe(ref destination, 32);
+                    thirdLast.StoreUnsafe(ref destination, count - 48);
+                }
+                second.StoreUnsafe(ref destination, 16);
+                secondLast.StoreUnsafe(ref destination, count - 32);
+            }
+            head.StoreUnsafe(ref destination, 0);
+            tail.StoreUnsafe(ref destination, count - 16);
+            return;
+        }
+#endif
+        nint displacement = Unsafe.ByteOffset(ref source, ref destination);
+        // Equal-size ranges overlap for displacements in [1 - count, count - 1].
+        if (unchecked((nuint)displacement + count - 1) < count * 2 - 1)
+        {
+            payload.CopyTo(CreateSpan(ref destination, payload.Length));
+            return;
+        }
+
+#if NET8_0_OR_GREATER
+        if (AdvSimd.Arm64.IsSupported && count > 128 && count <= 512)
+        {
+            // Only disjoint ranges reach this loop. The last group may repeat bytes from
+            // the previous group and ends exactly at the validated payload boundary.
+            nuint last = count - 64;
+            nuint offset = 0;
+            do
+            {
+                CopySliceGroup(ref destination, ref source, offset);
+                offset += 64;
+            } while (offset < last);
+            CopySliceGroup(ref destination, ref source, last);
+            return;
+        }
+#endif
+        CopyBlockUnaligned(ref destination, ref source, count);
+    }
+
+#if NET8_0_OR_GREATER
+    /// <summary>Copies one complete 64-byte group between disjoint slice ranges.</summary>
+    /// <param name="destination">The first output byte.</param>
+    /// <param name="source">The first input byte.</param>
+    /// <param name="offset">The start of a group fully inside both ranges.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void CopySliceGroup(ref byte destination, ref byte source, nuint offset)
+    {
+        var a = Vector128.LoadUnsafe(ref source, offset);
+        var b = Vector128.LoadUnsafe(ref source, offset + 16);
+        var c = Vector128.LoadUnsafe(ref source, offset + 32);
+        var d = Vector128.LoadUnsafe(ref source, offset + 48);
+        a.StoreUnsafe(ref destination, offset);
+        b.StoreUnsafe(ref destination, offset + 16);
+        c.StoreUnsafe(ref destination, offset + 32);
+        d.StoreUnsafe(ref destination, offset + 48);
+    }
+#endif
 
     /// <summary>Copies a collection payload after the writer has proved its capacity.</summary>
     /// <param name="destination">The first writable byte of the complete reserved range.</param>

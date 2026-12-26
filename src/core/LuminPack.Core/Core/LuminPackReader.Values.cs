@@ -638,18 +638,10 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void CopyValidatedPayload(ref byte destination, ref byte source, int bytes, bool destinationIsNew)
         {
-            if (!destinationIsNew)
-            {
-                nint displacement = Unsafe.ByteOffset(ref source, ref destination);
-                // The two ranges overlap only at displacements from 1 - bytes through bytes - 1.
-                if (unchecked((nuint)displacement + (uint)bytes - 1) < (uint)bytes * 2 - 1)
-                {
-                    LuminPackMarshal.CreateReadOnlySpan(ref source, bytes).CopyTo(LuminPackMarshal.CreateSpan(ref destination, bytes));
-                    return;
-                }
-            }
-
-            LuminPackMarshal.CopyBlockUnaligned(ref destination, ref source, (uint)bytes, destinationIsNew);
+            if (destinationIsNew)
+                LuminPackMarshal.CopyBlockUnaligned(ref destination, ref source, (uint)bytes, destinationIsNew: true);
+            else
+                LuminPackMarshal.CopyBlockUnaligned(ref destination, LuminPackMarshal.CreateReadOnlySpan(ref source, bytes));
         }
 
         /// <summary>Processes a fixed storage batch without introducing a Release bounds check.</summary>

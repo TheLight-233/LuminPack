@@ -167,6 +167,66 @@ public sealed class ScalarStorageReuseTest
         Assert.Equal(new[] { 101, 19, 23, 29, 103 }, storage);
     }
 
+    /// <summary>Checks every short byte width in both overlap directions against a snapshot copy.</summary>
+    [Fact]
+    public void RawSpanReadsTolerateUnalignedOverlap()
+    {
+        foreach (int length in Enumerable.Range(0, 260).Concat(new[] { 511, 512, 513, 1023, 1024, 1025 }))
+        {
+            foreach (int displacement in new[] { -33, -16, -7, -1, 0, 1, 15, 16, 31, length, length + 1 })
+            {
+                const int source = 39;
+                int destination = source + displacement;
+                byte[] storage = Enumerable.Range(0, 2 * length + 80).Select(i => unchecked((byte)(i * 43))).ToArray();
+                byte[] expected = (byte[])storage.Clone();
+                storage.AsSpan(source, length).CopyTo(expected.AsSpan(destination));
+                ReadOnlySpan<byte> input = storage.AsSpan(source, length);
+                var reader = new LuminPack.Core.LuminPackReader(ref input);
+                reader.Read<byte>(storage.AsSpan(destination, length));
+                Assert.Equal(length, reader.Position);
+                Assert.True(expected.AsSpan().SequenceEqual(storage));
+            }
+        }
+    }
+
+    /// <summary>Checks the generated memory and segment owners when a slice overlaps its own wire record.</summary>
+    /// <param name="useMemory">Whether to use a mutable memory slice instead of an array segment.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ScalarSliceReadsPreserveAliasedBytes(bool useMemory)
+    {
+        foreach (int length in new[] { 1, 3, 4, 7, 8, 9, 15, 16, 17, 23, 24, 25, 31, 32, 33, 47, 48, 49, 63, 64, 65, 129 })
+        {
+            int[] values = Enumerable.Range(0, length).Select(i => i * 7001 - 100).ToArray();
+            byte[] record = LuminPackSerializer.Serialize(values);
+            foreach (int offset in new[] { -17, -4, -1, 0, 1, 4, 17 })
+            {
+                const int destination = 9;
+                int[] storage = Enumerable.Repeat(-11, length + 18).ToArray();
+                var wire = MemoryMarshal.AsBytes(storage.AsSpan()).Slice((destination - 1) * sizeof(int) + offset, record.Length);
+                record.AsSpan().CopyTo(wire);
+                int[] expected = (int[])storage.Clone();
+                values.CopyTo(expected, destination);
+                if (useMemory)
+                {
+                    Memory<int> memory = storage.AsMemory(destination, length);
+                    Assert.Equal(record.Length, LuminPackSerializer.Deserialize(wire, ref memory));
+                    Assert.True(memory.Equals(storage.AsMemory(destination, length)));
+                }
+                else
+                {
+                    var segment = new ArraySegment<int>(storage, destination, length);
+                    Assert.Equal(record.Length, LuminPackSerializer.Deserialize(wire, ref segment));
+                    Assert.Same(storage, segment.Array);
+                    Assert.Equal(destination, segment.Offset);
+                    Assert.Equal(length, segment.Count);
+                }
+                Assert.Equal(expected, storage);
+            }
+        }
+    }
+
     /// <summary>Rejects incomplete scalar payloads before modifying reused destinations.</summary>
     [Fact]
     public void TruncationDoesNotMutateSelectedStorage()

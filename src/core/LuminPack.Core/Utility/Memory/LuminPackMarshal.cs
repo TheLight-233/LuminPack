@@ -84,7 +84,12 @@ public static partial class LuminPackMarshal
     {
         if (MemoryStorage.Available)
         {
+#if NET10_0_OR_GREATER
+            // Keep the verified owner and slice fields in registers when the memory arrives by value.
+            var view = Unsafe.BitCast<Memory<T>, MemoryView>(memory);
+#else
             ref var view = ref Unsafe.As<Memory<T>, MemoryView>(ref memory);
+#endif
             object? owner = view.Owner;
             if (owner is not null && owner.GetType() == typeof(T[]))
             {

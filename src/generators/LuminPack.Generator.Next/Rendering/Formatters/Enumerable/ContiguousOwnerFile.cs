@@ -364,8 +364,8 @@ internal static class ContiguousOwnerFile
                     ? MemoryMarshal + ".GetArrayDataReference(array)"
                     : Marshal + ".GetNotNullArrayReference(array)";
                 w.Line("if (length != 0)");
-                w.Line("    reader.Read(ref " + Unsafe + ".As<" + t + ", byte>(ref " + firstElement + "), unchecked(length * " +
-                    Unsafe + ".SizeOf<" + t + ">()));");
+                w.Line("    reader.Read(" + Marshal + ".CreateSpan(ref " + Unsafe + ".As<" + t +
+                    ", byte>(ref " + firstElement + "), unchecked(length * " + Unsafe + ".SizeOf<" + t + ">())));");
                 w.Line("value = new " + model.Type + "(array);");
                 return;
             }
@@ -435,26 +435,7 @@ internal static class ContiguousOwnerFile
                 string arithmetic = directRawSlice ? "unchecked" : "checked";
                 string target = Unsafe + ".As<" + element.Type + ", byte>(ref " + destination + ")";
                 string bytes = arithmetic + "(length * " + Unsafe + ".SizeOf<" + element.Type + ">())";
-                if (shape is ContiguousShape.Memory or ContiguousShape.ArraySegment)
-                {
-                    w.Line("if (length != 0)");
-                    w.Open();
-                    w.Line("int bytes = " + bytes + ";");
-                    w.Line("ref byte target = ref " + target + ";");
-                    w.Line("ref byte source = ref reader.PeekInput(0, out _);");
-                    // Equal-width ranges overlap when the displacement is strictly between -bytes and bytes.
-                    w.Line("nint displacement = " + Unsafe + ".ByteOffset(ref source, ref target);");
-                    w.Line("if (unchecked((nuint)displacement + (uint)bytes - 1) < (uint)bytes * 2 - 1)");
-                    w.Open();
-                    w.Line("reader.Advance(bytes);");
-                    w.Line(Marshal + ".CreateReadOnlySpan(ref source, bytes).CopyTo(" + Marshal + ".CreateSpan(ref target, bytes));");
-                    w.Close();
-                    w.Line("else");
-                    w.Indented(() => w.Line("reader.Read(ref target, bytes);"));
-                    w.Close();
-                }
-                else
-                    w.Line("if (length != 0) reader.Read(ref " + target + ", " + bytes + ");");
+                w.Line("if (length != 0) reader.Read(" + Marshal + ".CreateSpan(ref " + target + ", " + bytes + "));");
                 if (element.Type == "bool")
                     w.Line("global::LuminPack.Security.LuminPackInputPolicy.CheckBooleans(items);");
             }
@@ -480,7 +461,10 @@ internal static class ContiguousOwnerFile
                 ReadSlots(w, json: false);
             }
 
-            Publish(w);
+            if (directRawSlice)
+                w.Line("if (!reused) value = new " + model.Type + "(array!);");
+            else
+                Publish(w);
         }
 
         void ReadSeededString(CodeWriter w, bool json, string target, string seed)
