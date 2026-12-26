@@ -197,6 +197,8 @@ internal sealed class RenderMember : IEquatable<RenderMember>
     internal readonly string NativeNullablePayload;
     /// <summary>Whether the member's declared type is a reference type, whose temporary local carries the nullable annotation.</summary>
     internal readonly bool ReferencePayload;
+    /// <summary>Whether this member calls a generated reference-tracked record owner.</summary>
+    internal readonly bool TrackedReference;
     /// <summary>The imported string options type a member-level declaration owns, or null when the member inherits the
     /// containing record's profile.</summary>
     internal readonly string ScopeProfile;
@@ -233,12 +235,13 @@ internal sealed class RenderMember : IEquatable<RenderMember>
     /// <param name="fixedPayloadMemberCount">The checked marker's member count, or zero when the object reader is required.</param>
     /// <param name="nativeNullablePayload">The nullable member's native payload type, or null.</param>
     /// <param name="originalSpanReservation">Whether the original positional writer already reserved the span.</param>
+    /// <param name="trackedReference">Whether the declared payload has a tracked record owner.</param>
     internal RenderMember(string name, RenderMemberKind kind, string scalar, string typeName, int size, string formatter, ScalarKind fieldType,
         bool mirrored, string underlying = null, bool raw = false, bool builtin = false, PayloadRenderModel nested = null, bool formatterCall = false,
         bool property = false, RenderDictionary dictionary = null, RenderCollection collection = null, bool valueTypeParameter = false,
         bool bareParameter = false, bool nullObjectGuard = false, bool referencePayload = false, string scopeProfile = null, SequenceFormatter sequence = null, bool isVolatile = false,
         bool seedExisting = false, bool reservableSpan = false, int fixedPayloadMemberCount = 0, string nativeNullablePayload = null,
-        bool originalSpanReservation = false)
+        bool originalSpanReservation = false, bool trackedReference = false)
     {
         NativeNullablePayload = nativeNullablePayload;
         SeedExisting = seedExisting;
@@ -248,6 +251,7 @@ internal sealed class RenderMember : IEquatable<RenderMember>
         Sequence = sequence;
         ScopeProfile = scopeProfile;
         ReferencePayload = referencePayload;
+        TrackedReference = trackedReference;
         NullObjectGuard = nullObjectGuard;
         FixedPayloadMemberCount = fixedPayloadMemberCount;
         BareParameter = bareParameter;
@@ -305,7 +309,7 @@ internal sealed class RenderMember : IEquatable<RenderMember>
         Mirrored, Underlying, Raw, Builtin, Nested, FormatterCall, Property, Dictionary, Collection, ValueTypeParameter,
         BareParameter, NullObjectGuard, ReferencePayload, profile, Sequence, Volatile, reservableSpan: ReservableSpan,
         fixedPayloadMemberCount: FixedPayloadMemberCount, nativeNullablePayload: NativeNullablePayload,
-        originalSpanReservation: OriginalSpanReservation);
+        originalSpanReservation: OriginalSpanReservation, trackedReference: TrackedReference);
 
     /// <summary>Whether fixed field access is volatile and excluded from adjacent-field copies.</summary>
     internal readonly bool Volatile;
@@ -343,7 +347,8 @@ internal sealed class RenderMember : IEquatable<RenderMember>
         Property == other.Property && Equals(Dictionary, other.Dictionary) && Equals(Collection, other.Collection) &&
         ValueTypeParameter == other.ValueTypeParameter && BareParameter == other.BareParameter &&
         NullObjectGuard == other.NullObjectGuard && FixedPayloadMemberCount == other.FixedPayloadMemberCount && ReferencePayload == other.ReferencePayload &&
-        Volatile == other.Volatile && ReservableSpan == other.ReservableSpan && OriginalSpanReservation == other.OriginalSpanReservation &&
+        TrackedReference == other.TrackedReference && Volatile == other.Volatile &&
+        ReservableSpan == other.ReservableSpan && OriginalSpanReservation == other.OriginalSpanReservation &&
         NativeNullablePayload == other.NativeNullablePayload && ReferenceEquals(Sequence, other.Sequence) &&
         ScopeProfile == other.ScopeProfile && Equals(Nested, other.Nested);
 

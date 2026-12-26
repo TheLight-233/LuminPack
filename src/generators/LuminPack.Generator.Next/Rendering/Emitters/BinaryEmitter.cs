@@ -721,8 +721,8 @@ internal static partial class BinaryEmitter
             if (reads)
             {
                 w.Blank();
-                bool inlineId = model.Net8 && !model.Unity && !model.Recursive && model.Rejection == null &&
-                    model.Limits?.Explicit != true && model.Redirect == null;
+                bool inlineId = model.Net8 && !model.Unity && (!model.Recursive || compact) &&
+                    model.Rejection == null && model.Limits?.Explicit != true && model.Redirect == null;
                 var header = CircleBinaryEmitter.ReadHeader(model, w, Root("ReadReferenceRecord", genericRead), inlineId);
                 if (model.Recursive)
                     header.Insert(0, w.A("LuminPackExceptionHelper") + ".EnsureSufficientStack();");
@@ -733,7 +733,8 @@ internal static partial class BinaryEmitter
                 var read = new List<string>();
                 CircleBinaryEmitter.ReadNewRecord(model, w, read, Root("ReadRecord", genericRead), inlineId);
                 string definition = inlineId ? readArguments + ", uint id)" : readParameters;
-                Method(read, "ReadReferenceRecord", genericRead, definition, readHint, prepared: true);
+                // A recursive call must still cross a definition boundary after the stack guard.
+                Method(read, "ReadReferenceRecord", genericRead, definition, model.Recursive ? noInline : readHint, prepared: true);
                 w.Blank();
                 Method(TrackedRecordReadBody(model, w), "ReadRecord", genericRead, readParameters, readHint, prepared: true);
                 if (CanReadTrackedVersion(model))

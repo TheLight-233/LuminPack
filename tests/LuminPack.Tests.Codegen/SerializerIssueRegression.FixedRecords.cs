@@ -126,6 +126,20 @@ internal static partial class SerializerIssueRegression
                 public long Right;
             }
 
+            [LuminPackable, LuminPackOption(TrackReferences = true)]
+            public sealed class ChainLink
+            {
+                public int Id;
+                public ChainLink Next;
+            }
+
+            [LuminPackable, LuminPackOption(TrackReferences = true, MaxDepth = 2)]
+            public sealed class LimitedLink
+            {
+                public int Id;
+                public LimitedLink Next;
+            }
+
             [LuminPackable] public sealed class PositionalRecord
             {
                 public string Text { get; set; }
@@ -669,6 +683,20 @@ internal static partial class SerializerIssueRegression
             }
             if (bodies.Length != 3)
                 throw new InvalidOperationException("Expected complete positional reference operations.");
+            foreach (string owner in new[] { "ChainLinkFormatter", "LimitedLinkFormatter" })
+            {
+                var methods = result.GeneratedTrees.SelectMany(tree => tree.GetRoot().DescendantNodes())
+                    .OfType<StructDeclarationSyntax>().Where(type => type.Identifier.ValueText == owner)
+                    .SelectMany(type => type.Members.OfType<MethodDeclarationSyntax>()).ToArray();
+                var definition = methods.Single(m => m.Identifier.ValueText == "ReadReferenceRecord");
+                var record = methods.Single(m => m.Identifier.ValueText == "ReadRecord");
+                bool compactLink = owner == "ChainLinkFormatter";
+                if (!Reader(owner).Body!.Statements[0].ToString().Contains("EnsureSufficientStack", StringComparison.Ordinal) ||
+                    !definition.AttributeLists.ToString().Contains("NoInlining", StringComparison.Ordinal) ||
+                    definition.ParameterList.Parameters.Count != (compactLink ? 3 : 2) ||
+                    !record.AttributeLists.ToString().Contains(compactLink ? "AggressiveInlining" : "NoInlining", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Incorrect recursive reference boundary or depth policy on " + owner);
+            }
             string vectors = files.Single(text => text.Contains("struct VersionVectorsFormatter", StringComparison.Ordinal) &&
                 text.Contains("WriteVersionRecord", StringComparison.Ordinal));
             if (!vectors.Contains("WriteFieldRun3(ref writer, value);", StringComparison.Ordinal) ||

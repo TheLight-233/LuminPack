@@ -305,7 +305,7 @@ internal static class RenderModelFactory
             case PayloadMember { Shape: PayloadShape.ReferenceTracked } payload:
                 return new RenderMember(payload.Name, RenderMemberKind.Special, ReadableTypeName.Of(payload.Type.GlobalName),
                     payload.Type.GlobalName, 0, "global::LuminPack." + GeneratedNames.Owner(extension, payload.Type.GlobalName),
-                    ScalarKind.Other, mirrored, property: property, referencePayload: true);
+                    ScalarKind.Other, mirrored, property: property, referencePayload: true, trackedReference: true);
             case PayloadMember { Shape: PayloadShape.Inline, Nested: RecordModel { Derived: false } nested } payload
                 when !mirrored && nested.Policy.Bound == null && Element(nested, options) is { } element:
                 return new RenderMember(payload.Name, RenderMemberKind.Object, payload.Type.GlobalName, payload.Type.GlobalName,

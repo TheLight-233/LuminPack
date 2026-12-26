@@ -212,6 +212,64 @@ public sealed class ReferenceTrackedCollectionTest
         }
     }
 
+    /// <summary>Reused slots must split by definition and rejoin by id across the compact id boundary.</summary>
+    [Fact]
+    public void RecursiveDefinitionsKeepEachCycleAndReuseOnlyOneAlias()
+    {
+        var graph = Enumerable.Range(0, 130).Select(i => new Link { Value = i }).ToArray();
+        for (int i = 0; i < graph.Length; i += 2)
+        {
+            graph[i].Next = graph[i + 1];
+            graph[i + 1].Next = graph[i];
+        }
+        var retained = new Link { Value = -1 };
+        retained.Next = retained;
+        var slots = Enumerable.Repeat(retained, graph.Length).ToArray();
+        byte[] bytes = LuminPackSerializer.Serialize(graph);
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref slots));
+        Assert.Same(retained, slots[0]);
+        for (int i = 0; i < slots.Length; ++i)
+        {
+            Assert.Equal(i, slots[i].Value);
+            Assert.Same(slots[i ^ 1], slots[i].Next);
+        }
+    }
+
+    /// <summary>Failed recursive lookups retain the registered shell without publishing the incomplete definition.</summary>
+    [Fact]
+    public void RecursiveBackReferenceConsumesOnlyCompleteIdComponents()
+    {
+        Span<byte> storage = new byte[32];
+        var writer = new LuminPackWriter(ref storage);
+        writer.WriteObjectHeader(2);
+        writer.WriteVarInt(0u);
+        writer.WriteObjectHeader(2);
+        writer.Write(21);
+        int start = writer.Position;
+        writer.WriteObjectReferenceId(128);
+
+        for (int end = start; end <= writer.Position; ++end)
+        {
+            ReadOnlySpan<byte> input = storage[..end];
+            var state = new LuminPackReaderOptionalState();
+            state.AddObjectReference(128, new object());
+            var reader = new LuminPackReader(ref input, state);
+            Link? value = null;
+            Exception? failure = null;
+            try { reader.Read(ref value); }
+            catch (Exception error) { failure = error; }
+
+            Assert.NotNull(failure);
+            if (end == writer.Position)
+                Assert.IsType<InvalidDataException>(failure);
+            Assert.Equal(end == writer.Position ? end : Math.Min(end, start + 2), reader.Position);
+            Assert.Null(value);
+            var shell = Assert.IsType<Link>(state.GetObjectReference(0));
+            Assert.Equal(21, shell.Value);
+            Assert.Null(shell.Next);
+        }
+    }
+
     /// <summary>Direct reads consume complete header components, then publish only a validated reference.</summary>
     [Fact]
     public void DirectReferencesCheckTheIdAndTypeBeforePublication()
@@ -255,6 +313,17 @@ public sealed class ReferenceTrackedCollectionTest
                 Assert.Same(state, reader.Options);
             }
         }
+    }
+
+    /// <summary>Stores an ordinary scalar and a tracked link to another definition.</summary>
+    [LuminPackable, LuminPackOption(TrackReferences = true)]
+    public sealed class Link
+    {
+        /// <summary>Identifies the node.</summary>
+        public int Value;
+
+        /// <summary>The next node or a back reference.</summary>
+        public Link? Next;
     }
 
     /// <summary>Mixes a fixed prefix with variable text and a fixed suffix.</summary>

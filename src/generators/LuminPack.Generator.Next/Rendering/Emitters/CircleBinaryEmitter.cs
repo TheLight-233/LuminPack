@@ -8,23 +8,30 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Emitters;
 /// <summary>Wraps a positional or version-tolerant record with its operation's object identity.</summary>
 internal static class CircleBinaryEmitter
 {
-    /// <summary>Identifies short tracked records whose typed bodies contain only ordinary scalar or text fields.</summary>
+    /// <summary>Identifies short tracked records whose fields fit the binary inlining budget.</summary>
     /// <param name="model">The tracked class and its binary policy.</param>
-    /// <returns>Whether the hot reference and record operations can share a caller.</returns>
+    /// <returns>Whether a definition may inline its field operations.</returns>
     internal static bool CompactRecord(PayloadRenderModel model) =>
-        model.Net8 && !model.Unity && model.TrackReferences && !model.Recursive && model.Rejection == null &&
-        model.Limits?.Explicit != true && model.Redirect == null && PlainReceiver(model) &&
-        model.Members.Length is > 0 and <= 6 && model.Members.Count(m => m.Kind == RenderMemberKind.Text) <= 2;
+        model.Net8 && !model.Unity && model.TrackReferences && model.Rejection == null &&
+        model.Limits?.Explicit != true && model.Redirect == null && model.Members.Length is > 0 and <= 6 &&
+        (!model.Recursive || model.Version == null && model.Members.Count(m => m.TrackedReference) is 1 or 2) &&
+        DirectFields(model, allowLinks: model.Recursive) && model.Members.Count(m => m.Kind == RenderMemberKind.Text) <= 2;
 
     /// <summary>Checks that filling an existing receiver cannot change the slot through user code.</summary>
     /// <param name="model">The tracked declaration.</param>
     /// <returns>Whether built-in codecs can fill the original receiver directly.</returns>
-    internal static bool PlainReceiver(PayloadRenderModel model) =>
+    internal static bool PlainReceiver(PayloadRenderModel model) => DirectFields(model, allowLinks: false);
+
+    /// <summary>Checks direct storage without relaxing the publication rules for nested definitions.</summary>
+    /// <param name="model">The tracked declaration.</param>
+    /// <param name="allowLinks">Whether tracked members may call their own guarded readers.</param>
+    /// <returns>Whether the fields use only the allowed operations.</returns>
+    private static bool DirectFields(PayloadRenderModel model, bool allowLinks) =>
         model.DeclaredProfile == null && model.TypeParameters.Length == 0 && !model.HasCallbacks &&
         model.Rent == null && model.Mirror == null && model.ConstructorArguments == null && model.Bounded == null &&
         model.SequenceBase == null && model.CollectionBase == null && model.Protobuf == null &&
         model.Members.All(m => !m.Property && !m.Volatile && !m.Mirrored && !m.Raw && m.ScopeProfile == null &&
-            (m.IsFixed || m.Kind == RenderMemberKind.Text));
+            (m.IsFixed || m.Kind == RenderMemberKind.Text || allowLinks && m.TrackedReference));
 
     /// <summary>Writes null and back references inline and forwards a first occurrence to its record body.</summary>
     /// <param name="model">The tracked declaration.</param>
@@ -95,9 +102,26 @@ internal static class CircleBinaryEmitter
             return body;
         }
 
+        body.Add("uint id;");
+        // Each recursive edge can expand this header again. Decode its marker once and keep the
+        // definition call out of line, so only the nonrecursive roots duplicate the compact path.
+        if (model.Recursive)
+            ReadDefinitionHeader(model, w, body, allowReference: true);
+        else
+            ReadCompactHeader(model, w, body);
+        body.Add(record + "(ref reader, ref value, id);");
+        return body;
+    }
+
+    /// <summary>Reads a compact id and marker together, falling back to component reads on a miss.</summary>
+    /// <param name="model">The expected tracked type.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="body">The receiving read statements with an existing id local.</param>
+    private static void ReadCompactHeader(PayloadRenderModel model, CodeWriter w, List<string> body)
+    {
         // A compact id occupies exactly one nonnegative signed byte. Keep null, malformed and
         // extended headers on the component reads so a failure consumes only its checked prefix.
-        body.Add("uint id;");
+        string reference = w.A("LuminPackCode") + ".ReferenceId";
         body.Add("ref byte first = ref reader.PeekInput(2, out bool pair);");
         string next = w.A("Unsafe") + ".Add(ref first, 1)";
         body.Add("if (pair && first <= " + reference + " && " + next + " <= 127 && reader.Options is { } references)");
@@ -113,8 +137,6 @@ internal static class CircleBinaryEmitter
         body.Add("{");
         ReadDefinitionHeader(model, w, body, allowReference: true);
         body.Add("}");
-        body.Add(record + "(ref reader, ref value, id);");
-        return body;
     }
 
     /// <summary>Validates the registered type even if the slot already holds that object.</summary>
