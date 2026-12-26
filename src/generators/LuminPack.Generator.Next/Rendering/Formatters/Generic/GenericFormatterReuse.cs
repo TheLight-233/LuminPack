@@ -309,6 +309,9 @@ internal static class GenericFormatterReuse
             if ((operations & GeneratedOperations.BinaryRead) != 0 && model.Supports("UnobservedObservableList") &&
                 EnumerableOwnerContext.ObservableSlot(_set, item) != null)
                 closedOperations |= GeneratedOperations.BinaryRead;
+            // Only the concrete element can prove the wire width and the actual field addresses.
+            if ((operations & GeneratedOperations.BinaryRead) != 0 && BinaryObjectWindow.CanRead(_set, model, item))
+                closedOperations |= GeneratedOperations.BinaryRead;
             // An array of arrays or of forwarded collections is published by the array forwarding template, and an array or list
             // of single-rank arrays also publishes compressed roots that compress each element.
             bool forwarding = shape == ArrayFamily && item.Definition is FormatterDefinitions.Array or "$forwarded";

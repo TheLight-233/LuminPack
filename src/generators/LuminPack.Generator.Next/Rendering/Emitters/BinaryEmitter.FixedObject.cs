@@ -187,6 +187,30 @@ internal static partial class BinaryEmitter
     internal static string FixedObjectWidth(PayloadRenderModel model) =>
         "checked(1 + " + Width(model.Members, 0, model.Members.Length - 1) + ")";
 
+    /// <summary>Loads the fields of a validated run at their individual wire offsets.</summary>
+    /// <param name="model">The record and its Boolean policy.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="body">Receives the field assignments.</param>
+    /// <param name="first">The first field of the run.</param>
+    /// <param name="last">The final field of the run.</param>
+    /// <param name="owner">The destination instance.</param>
+    /// <param name="cursor">The first payload byte of the run.</param>
+    /// <param name="plain">Whether the payload template supplies its own Unsafe alias.</param>
+    internal static void ReadFixedFields(PayloadRenderModel model, CodeWriter w, List<string> body, int first, int last,
+        string owner, string cursor, bool plain)
+    {
+        string offset = "0";
+        for (int index = first; index <= last; index++)
+        {
+            var field = model.Members[index];
+            string read = field.IsBoolean && !model.Trusted
+                ? w.A("LuminPackInputPolicy") + ".ReadBoolean"
+                : w.A("LuminPackReader") + ".Read<" + (field.IsBoolean ? "bool" : field.Scalar) + ">";
+            body.Add(owner + "." + field.Name + " = " + read + "(ref " + At(w, cursor, offset, plain) + ");");
+            offset = Add(offset, field.Width);
+        }
+    }
+
     /// <summary>Stores a complete non-null fixed class at a cursor with reserved room.</summary>
     /// <param name="model">The fixed class record.</param>
     /// <param name="w">The generated source writer.</param>

@@ -850,10 +850,24 @@ internal static class ContiguousOwnerFile
             bool readLocal = !json && localRead;
             w.Line("if (length > 0)");
             w.Open();
-            if (readLocal)
-                w.Line("var loopReader = reader;");
+            bool fixedPrefix = readLocal && BinaryObjectWindow.CanRead(set, model, element, slotRecord);
             w.Line("ref var firstItem = ref " + MemoryMarshal + ".GetReference(items);");
             w.Line("int index = 0;");
+            if (fixedPrefix)
+            {
+                // Arrays and lists have already published their storage. A complete prefix
+                // changes only the cursor, so the fallback alone needs a full local reader.
+                BinaryObjectWindow.ReadPrefix(w, slotRecord!);
+                w.Line("if (index == length)");
+                w.Open();
+                w.Line("reader.Advance(consumed);");
+                w.Line("return;");
+                w.Close();
+            }
+            if (readLocal)
+                w.Line("var loopReader = reader;");
+            if (fixedPrefix)
+                w.Line("if (consumed != 0) loopReader.Advance(consumed);");
             w.Line("do");
             w.Open();
             const string slot = Unsafe + ".Add(ref firstItem, (nint)(uint)index)";

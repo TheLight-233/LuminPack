@@ -1,11 +1,12 @@
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using LuminPack.SourceGenerator.Next.Model;
 using LuminPack.SourceGenerator.Next.Rendering.Emitters;
 
 namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 
-/// <summary>Writes positional class slots after proving room for the maximum width of every record.</summary>
+/// <summary>Reads and writes positional class slots within proven record bounds.</summary>
 internal sealed class BinaryObjectWindow
 {
     private const string Memory = "global::System.Runtime.CompilerServices.Unsafe";
@@ -30,6 +31,94 @@ internal sealed class BinaryObjectWindow
     /// <returns>A writer when all fields support bounded output without observable callbacks.</returns>
     internal static BinaryObjectWindow? Create(SharedFormatterSet set, FormatterModel? container, FormatterModel? element)
         => Create(set, container, element, out _);
+
+    /// <summary>Checks whether a concrete vector or list can read complete fixed records without calling user code.</summary>
+    /// <param name="set">The shared formatter facts.</param>
+    /// <param name="container">The contiguous collection reader.</param>
+    /// <param name="element">The concrete slot type before generic substitution.</param>
+    /// <param name="rendered">The record when the caller already modeled its fields.</param>
+    /// <returns>Whether the loop can use the checked input prefix.</returns>
+    internal static bool CanRead(SharedFormatterSet set, FormatterModel container, FormatterModel element,
+        PayloadRenderModel? rendered = null)
+    {
+        if (set.Options is not { Net8: true, Unity: false, PointerCursor: false, SpanCursor: false } ||
+            container.Definition is not (FormatterDefinitions.Array or "System.Collections.Generic.List") ||
+            !container.Supports("BinaryObjectWindow") ||
+            element is not { OrdinaryObject: true, Definition: FormatterDefinitions.PayloadReference,
+                Payload: RecordModel { ImplicitConstruction: true, Derived: false, FixedUnionCase: false } record } ||
+            !record.Members.All(member => member is ScalarMember))
+            return false;
+
+        rendered ??= RenderModelFactory.Create(record, set.Options);
+        return rendered is { Trusted: false } && BinaryEmitter.CanReadFixedSlot(rendered) &&
+            rendered.Members.All(field => field.Size > 0);
+    }
+
+    /// <summary>Reads complete fixed slots and leaves the first unmatched record to its ordinary checked reader.</summary>
+    /// <param name="w">The contiguous loop's source writer.</param>
+    /// <param name="record">The implicit, callback-free record selected by <see cref="CanRead"/>.</param>
+    internal static void ReadPrefix(CodeWriter w, PayloadRenderModel record)
+    {
+        var fields = record.Members;
+        int bytes = fields.Sum(field => field.Size);
+        string width = (bytes + 1).ToString(CultureInfo.InvariantCulture);
+        // Keep the bounded loop independent of the full reader copy. Only complete slots
+        // contribute to the single checked advance before the ordinary suffix reader.
+        w.Line("int remaining = reader.Buffer.Length - reader.Position;");
+        w.Line("int consumed = 0;");
+        w.Line("if (remaining >= " + width + ")");
+        w.Open();
+        w.Line("reader.EnsureReadable(remaining);");
+        w.Line("ref byte source = ref reader.Cursor;");
+        w.Line("do");
+        w.Open();
+        w.Line("ref var element = ref " + Memory + ".Add(ref firstItem, (nint)(uint)index);");
+        w.Line("ref byte start = ref " + Memory + ".Add(ref source, (nint)(uint)consumed);");
+        w.Line("if (start == " + fields.Length.ToString(CultureInfo.InvariantCulture) + ")");
+        w.Open();
+        w.Line("var current = element;");
+        w.Line("if (current is null)");
+        w.Open();
+        w.Line("current = " + PayloadEmitter.ParameterlessConstruction(record) + ";");
+        w.Line("element = current;");
+        w.Close();
+        // Replay a malformed Boolean through the original batch or scalar read. It owns both
+        // the failure cursor and the fields that become visible before the exception.
+        int offset = 1;
+        foreach (var field in fields)
+        {
+            if (field.IsBoolean)
+                w.Line("if (" + Memory + ".Add(ref start, " + offset.ToString(CultureInfo.InvariantCulture) + ") > 1) break;");
+            offset += field.Size;
+        }
+        w.Line("ref byte payload = ref " + Memory + ".Add(ref start, 1);");
+        int last = fields.Length - 1;
+        if (last > 0)
+        {
+            w.Line("if (" + BinaryEmitter.Proof(w, fields, 0, last, "current", readOnly: false, coreLayout: true) + ")");
+            w.Indented(() => w.Line("global::LuminPack.Code.LuminPackMarshal.CopyBlockUnaligned(ref " +
+                BinaryEmitter.Bytes(w, fields[0], "current", false) + ", ref payload, " + bytes.ToString(CultureInfo.InvariantCulture) + "u);"));
+            w.Line("else");
+            w.Open();
+        }
+        var loads = new List<string>();
+        BinaryEmitter.ReadFixedFields(record, w, loads, 0, last, "current", "payload", plain: false);
+        JsonEmitter.Lines(w, loads);
+        if (last > 0)
+            w.Close();
+        w.Line("consumed += " + width + ";");
+        w.Close();
+        w.Line("else if (start == global::LuminPack.Code.LuminPackCode.NullObject)");
+        w.Open();
+        w.Line("element = default!;");
+        w.Line("consumed++;");
+        w.Close();
+        w.Line("else break;");
+        w.Line("index++;");
+        w.Close();
+        w.Line("while (index < length && consumed <= remaining - " + width + ");");
+        w.Close();
+    }
 
     /// <summary>Renders a closed element once for both fixed and variable windows.</summary>
     /// <param name="set">The shared formatter facts.</param>

@@ -1045,8 +1045,6 @@ internal static class SerializerBinaryEntryShapeRegression
                 throw new InvalidOperationException("Generated platform dispatch in " + tree.FilePath);
         }
         var declarations = driver.GetRunResult().GeneratedTrees.SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()).ToArray();
-        if (!declarations.Any(method => method.ToString().Contains("ReadBoundaryCellReader.ReadElement(", StringComparison.Ordinal)))
-            throw new InvalidOperationException("A fixed element lost its single checked marker reader.");
         foreach (string type in new[] { "TextLeaf", "ScopedTextLeaf", "ScopedText" })
         {
             string code = string.Join("\n", driver.GetRunResult().GeneratedTrees
@@ -1265,6 +1263,19 @@ internal static class SerializerBinaryEntryShapeRegression
             string expectedHint = expectedType == "List<int>" ? "AggressiveInlining" : "NoInlining";
             if (!attributes.Contains(expectedHint, StringComparison.Ordinal) || attributes.Contains("AggressiveOptimization", StringComparison.Ordinal))
                 throw new InvalidOperationException(expectedType + " did not retain the expected binary read JIT boundary.");
+            if (expectedType == "List<ReadBoundaryCell>")
+            {
+                string body = roots[0].Body!.ToString();
+                int check = body.IndexOf("reader.EnsureReadable(remaining)", StringComparison.Ordinal);
+                int access = body.IndexOf("ref reader.Cursor", StringComparison.Ordinal);
+                int complete = body.IndexOf("reader.Advance(consumed)", StringComparison.Ordinal);
+                int local = body.IndexOf("var loopReader = reader", StringComparison.Ordinal);
+                int advance = body.IndexOf("loopReader.Advance(consumed)", StringComparison.Ordinal);
+                int fallback = body.IndexOf("ReadBoundaryCellReader.ReadElement(", StringComparison.Ordinal);
+                if (check < 0 || access <= check || complete <= access || local <= complete ||
+                    advance <= local || fallback <= advance)
+                    throw new InvalidOperationException("A fixed list lost its checked record window or single-marker fallback.");
+            }
         }
     }
 }

@@ -3383,15 +3383,7 @@ internal static partial class BinaryEmitter
                     body.Add("{");
                 }
                 AddFixedReadCursor(model, w, body, cursor, widthText);
-                string offset = "0";
-                for (int item = index; item <= last; item++)
-                {
-                    var field = members[item];
-                    body.Add("instance." + field.Name + " = " + (field.IsBoolean ? (trusted ? w.A("LuminPackReader") + ".Read<bool>(ref " + At(w, cursor, offset, plain: true) + ");"
-                        : Policy() + ".ReadBoolean(ref " + At(w, cursor, offset, plain: true) + ");")
-                        : w.A("LuminPackReader") + ".Read<" + field.Scalar + ">(ref " + At(w, cursor, offset, plain: true) + ");"));
-                    offset = Add(offset, field.Width);
-                }
+                ReadFixedFields(model, w, body, index, last, "instance", cursor, plain: true);
                 if (useFieldProof)
                     body.Add("}");
                 body.Add("");
