@@ -679,6 +679,35 @@ public static partial class StringSerializer
         return ReadLatin1PayloadSlow(ref payload, length, current);
     }
 
+#if NET8_0_OR_GREATER
+    /// <summary>Gets the shared one-character strings once per compact string run.</summary>
+    internal static ReadOnlySpan<string> Latin1Characters => Latin1SingleStrings.Values;
+
+    /// <summary>Decodes a validated two- or three-byte compact payload on a vector-capable 64-bit runtime.</summary>
+    /// <param name="payload">The two or three Latin-1 bytes.</param>
+    /// <param name="length">The exact payload width.</param>
+    /// <param name="current">The immutable storage available for reuse.</param>
+    /// <returns>The existing equal string or a fresh one.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static string ReadTinyLatin1(ref byte payload, int length, string? current)
+    {
+        // Insert a zero byte before the high byte of the pair. Write exactly two code
+        // units and handle a possible third separately without touching the terminator.
+        uint pair = LuminPackReader.Read<ushort>(ref payload);
+        uint wide = (pair & 0xFF) | ((pair & 0xFF00) << 8);
+        if (current is not null && current.Length == length &&
+            LuminPackReader.Read<uint>(ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(current.AsSpan()))) == wide &&
+            (length == 2 || current[2] == Unsafe.Add(ref payload, 2)))
+            return current;
+        string small = FastString.Allocate(length);
+        ref char target = ref Unsafe.AsRef(in small.GetPinnableReference());
+        LuminPackWriter.Write(ref Unsafe.As<char, byte>(ref target), wide);
+        if (length == 3)
+            Unsafe.Add(ref target, 2) = (char)Unsafe.Add(ref payload, 2);
+        return small;
+    }
+#endif
+
     /// <summary>Decodes or reuses a validated nonempty Latin-1 payload outside inlined record sites.</summary>
     /// <param name="payload">The first payload byte.</param>
     /// <param name="length">The positive character count.</param>
@@ -689,27 +718,7 @@ public static partial class StringSerializer
     {
 #if NET8_0_OR_GREATER
         if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 2) <= 1)
-        {
-            // The widened fourth code unit is the string terminator for a three-character record.
-            uint bytes = LuminPackReader.Read<ushort>(ref payload);
-            if (length == 3)
-                bytes |= (uint)Unsafe.Add(ref payload, 2) << 16;
-            ulong wide = WidenFourLatin1(bytes).AsUInt64().ToScalar();
-            if (current is not null && current.Length == length)
-            {
-                ref byte code = ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(current.AsSpan()));
-                if (length == 3 ? LuminPackReader.Read<ulong>(ref code) == wide : LuminPackReader.Read<uint>(ref code) == (uint)wide)
-                    return current;
-            }
-
-            string small = FastString.Allocate(length);
-            ref byte target = ref Unsafe.As<char, byte>(ref Unsafe.AsRef(in small.GetPinnableReference()));
-            if (length == 3)
-                LuminPackWriter.Write(ref target, wide);
-            else
-                LuminPackWriter.Write(ref target, (uint)wide);
-            return small;
-        }
+            return ReadTinyLatin1(ref payload, length, current);
 
         if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 17) <= 47 && (length <= 32 || Vector256.IsHardwareAccelerated))
         {

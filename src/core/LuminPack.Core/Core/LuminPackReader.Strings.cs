@@ -739,6 +739,10 @@ namespace LuminPack.Core
                             ReadMediumPrefix(strings, header, (uint)available));
                     else if (header >= 50 && System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
                         strings = strings.Slice(ReadExtendedPrefix(strings, header, (uint)available));
+                    else if (header == 3 && available > sizeof(int))
+                        strings = strings.Slice(ReadCharacterPrefix(strings, (uint)available));
+                    else if (header is 5 or 7)
+                        strings = strings.Slice(ReadTinyPrefix(strings, header, (uint)available));
                 }
             }
 #endif
@@ -763,6 +767,63 @@ namespace LuminPack.Core
         }
 
 #if NET8_0_OR_GREATER
+        /// <summary>Reads a prefix of single-character compact records.</summary>
+        /// <param name="slots">The destination strings.</param>
+        /// <param name="remaining">Bytes in the validated input window.</param>
+        /// <returns>The number of records published.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
+        private int ReadCharacterPrefix(scoped Span<string?> slots, uint remaining)
+        {
+            ref byte cursor = ref Current;
+            ReadOnlySpan<string> characters = StringSerializer.Latin1Characters;
+            int i = 0;
+            do
+            {
+                ref byte payload = ref Unsafe.Add(ref cursor, sizeof(int));
+                cursor = ref NextStringCursor(ref cursor, sizeof(int) + 1, remaining);
+                Cursor = ref cursor;
+                remaining -= sizeof(int) + 1;
+                ref string? slot = ref slots[i++];
+                string? old = slot;
+                if (old is null || old.Length != 1 || old[0] != payload)
+                    slot = characters[payload];
+                if (i == slots.Length || remaining < sizeof(int))
+                    break;
+            } while (Read<int>(ref cursor) == 3);
+            return i;
+        }
+
+        /// <summary>Reads a prefix of two- and three-character Latin-1 strings with a shared window.</summary>
+        /// <param name="slots">The destination and candidates for reuse.</param>
+        /// <param name="header">The first validated compact header, either 5 or 7.</param>
+        /// <param name="remaining">The validated input window.</param>
+        /// <returns>The number of complete strings published.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
+        private int ReadTinyPrefix(scoped Span<string?> slots, int header, uint remaining)
+        {
+            ref string? first = ref MemoryMarshal.GetReference(slots);
+            ref byte cursor = ref Current;
+            int i = 0;
+            do
+            {
+                int length = header >> 1;
+                int width = sizeof(int) + length;
+                ref byte payload = ref Unsafe.Add(ref cursor, sizeof(int));
+                cursor = ref NextStringCursor(ref cursor, width, remaining);
+                Cursor = ref cursor;
+                remaining -= (uint)width;
+                ref string? slot = ref Unsafe.Add(ref first, (nint)(uint)i++);
+                string? current = slot;
+                string decoded = StringSerializer.ReadTinyLatin1(ref payload, length, current);
+                if (!ReferenceEquals(current, decoded))
+                    slot = decoded;
+                if (i == slots.Length || remaining < sizeof(int))
+                    break;
+                header = Read<int>(ref cursor);
+            } while (header is 5 or 7);
+            return i;
+        }
+
         /// <summary>Selects a decoder for each run of records at least 25 characters long.</summary>
         /// <param name="slots">Destination slots in input order.</param>
         /// <param name="header">The first checked header, at least 50.</param>

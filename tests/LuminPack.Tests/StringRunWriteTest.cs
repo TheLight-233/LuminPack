@@ -271,6 +271,20 @@ public sealed class StringRunWriteTest
         CheckStringPrefix(values, initial);
     }
 
+    /// <summary>Checks tiny compact strings across truncated records and transitions to the general decoder.</summary>
+    /// <param name="characters">Whether the run starts with one-character strings.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TinyRunsRetainEqualCandidatesAndRespectRecordWidths(bool characters)
+    {
+        string?[] values = characters
+            ? ["a", "\0", "\u00ff", "!", " ", "d", "ef", "ghi", "", null]
+            : ["ab", "\u00ff\0x", "xy", "xyz", "pp", "seq", "four", "\u754c", null, ""];
+        string?[] initial = [null, "old", "xy", "\u0178yz", "pp", new string(values[5]!.ToCharArray()), "old", "", null, "end"];
+        CheckStringPrefix(values, initial);
+    }
+
     /// <summary>Compares compact and raw records with a changed high or low byte in each lane.</summary>
     [Fact]
     public void ExtendedRunsRetainOnlyExactStrings()
