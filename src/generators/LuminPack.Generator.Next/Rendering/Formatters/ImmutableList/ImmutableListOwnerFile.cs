@@ -142,6 +142,25 @@ internal static class ImmutableListOwnerFile
                 {
                     bool remember = set.FindFormatter(sequence)?.Supports("ImmutableScalarPayload") == true;
                     ImmutableInterfaceOwnerFile.BeginTreeRead(w, sequence, scalar, remember);
+                    if (remember && GenericIdentity.IsRaw(scalar) && set.FindFormatter(sequence)?.Supports("ImmutableListSpanConstruction") == true)
+                    {
+                        w.Line("if (" + memory + ".SizeOf<global::System.IntPtr>() == 8 && length >= LuminImmutablePayload.MinimumTreeCount)");
+                        w.Open();
+                        w.Line("int byteCount = checked(length * " + memory + ".SizeOf<" + scalar + ">());");
+                        w.Line("int position = reader.Position;");
+                        w.Line("reader.Advance(byteCount);");
+                        w.Line("var window = LuminImmutablePayload.StageTreeMiss(reader.Buffer.Slice(position, byteCount),");
+                        w.Indented(() => w.Line("length, value is not null, out var snapshot);"));
+                        w.Line("var values = " + marshal + ".Cast<byte, " + scalar + ">(window);");
+                        w.Line("var list = snapshot is not null &&");
+                        w.Indented(() => w.Line("LuminImmutablePayload.TryEdit(snapshot, value, values, out var seed, out int change, out _) && seed.Count == length"));
+                        w.Indented(() => w.Line("? seed.SetItem(change, values[change])"));
+                        w.Indented(() => w.Line(": global::LuminPack.Utility.LuminTreeStorage.CreateImmutableList<" + scalar + ">(values);"));
+                        w.Line("snapshot?.PublishSequence(list, byteCount);");
+                        w.Line("value = list;");
+                        w.Line("return;");
+                        w.Close();
+                    }
                     if (GenericIdentity.IsRaw(scalar) && set.FindFormatter(sequence)?.Supports("ImmutableListSmallNativeRead") == true)
                     {
                         string condition = remember ? "length < LuminImmutablePayload.MinimumTreeCount && " : "";

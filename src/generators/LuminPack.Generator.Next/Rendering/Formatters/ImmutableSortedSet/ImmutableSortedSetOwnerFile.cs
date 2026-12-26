@@ -152,7 +152,10 @@ internal static class ImmutableSortedSetOwnerFile
                 {
                     bool remember = set.FindFormatter(sequence)?.Supports("ImmutableScalarPayload") == true;
                     ImmutableInterfaceOwnerFile.BeginTreeRead(w, sequence, scalar, remember);
-                    w.Line("var pooled = global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Rent(length);");
+                    bool staging = remember && set.FindFormatter(sequence)?.Supports("CollectionStaging") == true;
+                    w.Line(staging
+                        ? "var pooled = global::LuminPack.Utility.LuminStaging<" + scalar + ">.Rent(length);"
+                        : "var pooled = global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Rent(length);");
                     w.Line("try");
                     w.Open();
                     w.Line("reader.Read(");
@@ -163,6 +166,23 @@ internal static class ImmutableSortedSetOwnerFile
                     });
                     w.Blank();
                     w.Line("bool fromCache = value is null;");
+                    if (remember && GenericIdentity.IsRaw(scalar) && set.FindFormatter(sequence)?.Supports("ImmutableSetReplacement") == true)
+                    {
+                        w.Line("if (length >= LuminImmutablePayload.MinimumTreeCount && " + memory + ".SizeOf<global::System.IntPtr>() == 8 &&");
+                        w.Line("    LuminImmutablePayload.TryEdit(null, value, new global::System.ReadOnlySpan<" + scalar + ">(pooled, 0, length),");
+                        w.Line("        out var priorSet, out int change, out var removed) && priorSet.Count == length &&");
+                        w.Line("    object.ReferenceEquals(priorSet.KeyComparer, global::System.Collections.Generic.Comparer<" + scalar + ">.Default))");
+                        w.Open();
+                        w.Line("var patched = " + tree + ".ReplaceImmutableSetItem(priorSet, removed, pooled[change]);");
+                        w.Line("if (patched.Count == length)");
+                        w.Open();
+                        w.Line("if (LuminImmutablePayload.RecordSortedSet(patched, pooled, length, replacing: !fromCache))");
+                        w.Indented(() => w.Line(candidate + ".Last.SetTarget(patched);"));
+                        w.Line("value = patched;");
+                        w.Line("return;");
+                        w.Close();
+                        w.Close();
+                    }
                     w.Line("var candidate = value;");
                     w.Line("if (candidate is null)");
                     w.Line("    " + candidate + ".Last.TryGetTarget(out candidate);");
@@ -192,7 +212,7 @@ internal static class ImmutableSortedSetOwnerFile
                     w.Open();
                     if (remember)
                     {
-                        w.Line("if (length >= LuminImmutablePayload.MinimumTreeCount && length < LuminImmutablePayload.MinimumSequenceCount && " + candidate + ".Last.TryGetTarget(out var built) && object.ReferenceEquals(candidate, built))");
+                        w.Line("if (length >= LuminImmutablePayload.MinimumTreeCount && " + candidate + ".Last.TryGetTarget(out var built) && object.ReferenceEquals(candidate, built))");
                         w.Line("    LuminImmutablePayload.Record(candidate, pooled, length, tree: true);");
                     }
                     w.Line(candidate + ".Last.SetTarget(candidate);");
@@ -210,14 +230,20 @@ internal static class ImmutableSortedSetOwnerFile
                     w.Close();
                     w.Blank();
                     w.Line("var completed = " + tree + ".CreateImmutableSortedSet(pooled, length);");
-                    w.Line(candidate + ".Last.SetTarget(completed);");
-                    w.Line("value = completed;");
                     if (remember)
-                        w.Line("LuminImmutablePayload.Record(value, pooled, length, tree: true);");
+                    {
+                        w.Line("if (LuminImmutablePayload.RecordSortedSet(completed, pooled, length, replacing: !fromCache))");
+                        w.Indented(() => w.Line(candidate + ".Last.SetTarget(completed);"));
+                    }
+                    else
+                        w.Line(candidate + ".Last.SetTarget(completed);");
+                    w.Line("value = completed;");
                     w.Close();
                     w.Line("finally");
                     w.Open();
-                    w.Line("global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Return(pooled, false);");
+                    w.Line(staging
+                        ? "global::LuminPack.Utility.LuminStaging<" + scalar + ">.Return(pooled, length);"
+                        : "global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Return(pooled, false);");
                     w.Close();
                     w.Blank();
                     w.Line(w.MethodImpl("NoInlining"));

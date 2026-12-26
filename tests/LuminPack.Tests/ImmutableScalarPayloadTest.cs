@@ -195,6 +195,112 @@ public sealed class ImmutableScalarPayloadTest
     }
 
 #if NET10_0_OR_GREATER && !LUMINPACK_TEST_NETSTANDARD_CORE
+    /// <summary>Exercises alternating private copies, changes of rank and partially matching inputs.</summary>
+    /// <param name="length">The number of elements in each native window.</param>
+    [Theory]
+    [InlineData(8)]
+    [InlineData(15)]
+    [InlineData(16)]
+    [InlineData(33)]
+    [InlineData(257)]
+    public void TreeChangesRequireOneCompleteDifferingElement(int length)
+    {
+        var items = Enumerable.Range(0, length).Select(i => i * 8).ToArray();
+        byte[] first = LuminPackSerializer.Serialize(items);
+        var alternate = items.Select(i => i + 2).ToArray();
+        byte[] second = LuminPackSerializer.Serialize(alternate);
+        ImmutableList<int> left = null!;
+        ImmutableList<int> right = null!;
+        for (int i = 0; i < 5; i++)
+        {
+            left = LuminPackSerializer.Deserialize<ImmutableList<int>>(first);
+            right = LuminPackSerializer.Deserialize<ImmutableList<int>>(second);
+        }
+        if (IntPtr.Size == 8)
+        {
+            Assert.Same(left, LuminPackSerializer.Deserialize<ImmutableList<int>>(first));
+            Assert.Same(right, LuminPackSerializer.Deserialize<ImmutableList<int>>(second));
+        }
+        var target = right;
+        LuminPackSerializer.Deserialize(first, ref target);
+        Assert.NotSame(left, target);
+        Assert.Equal(items, target);
+        Assert.Equal(alternate, right);
+
+        foreach (bool ordered in new[] { true, false })
+        {
+            int[] prior = ordered ? items : items.Reverse().ToArray();
+            var list = ImmutableList<int>.Empty;
+            var set = ImmutableSortedSet<int>.Empty;
+            for (int step = 0; step < 9; step++)
+            {
+                int[] next = prior.ToArray();
+                if (step >= 2)
+                    next[length / 2] = step switch
+                    {
+                        2 => next[length / 2] + 1,
+                        3 => -1,
+                        4 => next[1],
+                        5 => int.MaxValue,
+                        _ => step
+                    };
+                if (step == 6)
+                    next[^2] ^= 1;
+                if (step == 7)
+                    next[0] = int.MinValue;
+                byte[] bytes = LuminPackSerializer.Serialize(next);
+                var savedList = list;
+                var savedSet = set;
+                Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(bytes[..^1], ref list));
+                Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(bytes[..^1], ref set));
+                Assert.Same(savedList, list);
+                Assert.Same(savedSet, set);
+                Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref list));
+                Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref set));
+                Array.Clear(bytes);
+                Assert.Equal(next, list);
+                Assert.Equal(next.Distinct().OrderBy(i => i), set);
+                if (step > 0)
+                {
+                    Assert.Equal(prior, savedList);
+                    Assert.Equal(prior.Distinct().OrderBy(i => i), savedSet);
+                }
+                prior = next;
+            }
+        }
+    }
+
+    /// <summary>Checks single and multiple edits through one closed owner without interleaving other snapshots.</summary>
+    [Fact]
+    public void TreeEditsPreserveFloatingPointStorageAndPriorResults()
+    {
+        var values = Enumerable.Range(-32, 64).Select(i => (float)i).ToArray();
+        byte[] original = LuminPackSerializer.Serialize(values);
+        values[32] = BitConverter.Int32BitsToSingle(int.MinValue);
+        byte[] negativeZero = LuminPackSerializer.Serialize(values);
+        values[16] += 0.5f;
+        values[53] -= 0.5f;
+        byte[] twoEdits = LuminPackSerializer.Serialize(values);
+        var list = LuminPackSerializer.Deserialize<ImmutableList<float>>(original);
+        LuminPackSerializer.Deserialize(original, ref list);
+        var priorList = list;
+        LuminPackSerializer.Deserialize(negativeZero, ref list);
+        Assert.Equal(int.MinValue, BitConverter.SingleToInt32Bits(list[32]));
+        Assert.Equal(0, BitConverter.SingleToInt32Bits(priorList[32]));
+        LuminPackSerializer.Deserialize(twoEdits, ref list);
+        Assert.Equal(twoEdits, LuminPackSerializer.Serialize(list));
+
+        var set = LuminPackSerializer.Deserialize<ImmutableSortedSet<float>>(original);
+        LuminPackSerializer.Deserialize(original, ref set);
+        var priorSet = set;
+        LuminPackSerializer.Deserialize(negativeZero, ref set);
+        Assert.Equal(int.MinValue, BitConverter.SingleToInt32Bits(set[32]));
+        Assert.Equal(0, BitConverter.SingleToInt32Bits(priorSet[32]));
+        LuminPackSerializer.Deserialize(twoEdits, ref set);
+        Assert.Equal(twoEdits, LuminPackSerializer.Serialize(set));
+        Assert.Equal(original, LuminPackSerializer.Serialize(priorSet));
+    }
+
     /// <summary>Warms two records with identical endpoints and checks the complete middle and actual result type.</summary>
     /// <param name="count">The number of integers in the queue.</param>
     [Theory]

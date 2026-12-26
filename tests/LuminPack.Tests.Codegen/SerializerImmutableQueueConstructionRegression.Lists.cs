@@ -64,14 +64,21 @@ internal static partial class SerializerImmutableQueueConstructionRegression
         var factory = initial.GetTypeByMetadataName("System.Collections.Immutable.ImmutableList")!;
         var withoutReader = Hide(reader.ContainingAssembly, "LuminPackReader.TryReadSmallNativeSpan");
         var withoutFactory = Hide(factory.ContainingAssembly, "ImmutableList.Create");
+        var withoutListWindow = Hide(reader.ContainingAssembly, "LuminTreeStorage.CreateImmutableList");
+        var withoutSetEdit = Hide(reader.ContainingAssembly, "LuminTreeStorage.ReplaceImmutableSetItem");
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-        foreach (var (current, available) in new[] { (initial, true), (withoutReader, false), (withoutFactory, false), (initial, true) })
+        foreach (var (current, available) in new[]
+            { (initial, true), (withoutReader, false), (withoutFactory, false), (withoutListWindow, true), (withoutSetEdit, true), (initial, true) })
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(current, out var output, out var diagnostics);
             Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
             string generated = string.Join("\n", Trees(driver));
             Require(generated.Contains("TryReadSmallNativeSpan<long>(length", StringComparison.Ordinal) == available,
                 "The raw list reader did not match the available signatures.");
+            Require(generated.Contains(".StageTreeMiss(", StringComparison.Ordinal) == (current != withoutListWindow && current != withoutFactory),
+                "The checked list window did not track the span overload.");
+            Require(generated.Contains(".ReplaceImmutableSetItem(", StringComparison.Ordinal) == (current != withoutSetEdit),
+                "The sorted set edit did not track the optional factory.");
             Require(!generated.Contains("TryReadSmallNativeSpan<bool>", StringComparison.Ordinal) &&
                 !generated.Contains("TryReadSmallNativeSpan<global::PackedListItem>", StringComparison.Ordinal),
                 "The raw list window was selected for a non-native element.");
@@ -105,6 +112,15 @@ internal static partial class SerializerImmutableQueueConstructionRegression
         {
             public static void Check()
             {
+                var keys = Enumerable.Range(0, 32).Select(i => 4 * i).ToArray();
+                ImmutableSortedSet<int> sorted = null;
+                foreach (int replacement in new[] { 64, 64, 65, 62, -1, 0 })
+                {
+                    keys[16] = replacement;
+                    LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(keys), ref sorted);
+                    if (!sorted.SequenceEqual(keys.Distinct().OrderBy(i => i)))
+                        throw new Exception("A replacement changed the sorted set order.");
+                }
                 foreach (int count in new[] { 0, 1, 8, 9, 17 })
                 {
                     var source = ImmutableList.CreateRange(Enumerable.Range(0, count).Select(i => (long)i << 32));

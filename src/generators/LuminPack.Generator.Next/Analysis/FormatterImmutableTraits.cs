@@ -173,6 +173,41 @@ internal static class FormatterImmutableTraits
             SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, pairs));
     }
 
+    /// <summary>Checks the exact immutable list overload that accepts a read-only span.</summary>
+    /// <param name="compilation">The consuming project's references.</param>
+    /// <returns>Whether the list can be built directly from a validated native window.</returns>
+    internal static bool HasSpanListFactory(Compilation compilation)
+    {
+        var storage = compilation.GetTypeByMetadataName("LuminPack.Utility.LuminTreeStorage");
+        var list = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableList`1");
+        var span = compilation.GetTypeByMetadataName("System.ReadOnlySpan`1");
+        return storage is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && list != null && span != null &&
+            storage.GetMembers("CreateImmutableList").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
+                method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None &&
+                Unconstrained(method.TypeParameters[0]) && !method.TypeParameters[0].HasNotNullConstraint &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, span.Construct(method.TypeParameters[0])) &&
+                SymbolEqualityComparer.Default.Equals(method.ReturnType, list.Construct(method.TypeParameters[0])));
+    }
+
+    /// <summary>Checks the default-comparer immutable sorted set replacement helper.</summary>
+    /// <param name="compilation">The runtime and framework references.</param>
+    /// <returns>Whether the complete source and replacement signature is available.</returns>
+    internal static bool HasSetReplacement(Compilation compilation)
+    {
+        var storage = compilation.GetTypeByMetadataName("LuminPack.Utility.LuminTreeStorage");
+        var set = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableSortedSet`1");
+        return storage is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && set != null &&
+            storage.GetMembers("ReplaceImmutableSetItem").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
+                method.Parameters.Length == 3 && method.Parameters.All(parameter => parameter.RefKind == RefKind.None) &&
+                Unconstrained(method.TypeParameters[0]) && !method.TypeParameters[0].HasNotNullConstraint &&
+                SymbolEqualityComparer.Default.Equals(method.ReturnType, set.Construct(method.TypeParameters[0])) &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, method.ReturnType) &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, method.TypeParameters[0]) &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[2].Type, method.TypeParameters[0]));
+    }
+
     /// <summary>Checks for a collection factory that accepts a staging array and its valid length.</summary>
     /// <param name="compilation">The compilation that supplies source symbols and references.</param>
     /// <param name="family">The exact framework collection family returned by the factory.</param>

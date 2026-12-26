@@ -279,6 +279,9 @@ internal static class FormatterCapabilities
                 "ImmutableSortedSet" or "ImmutableDictionary" or "ImmutableSortedDictionary") &&
                 named.TypeArguments.All(argument => CanCompareImmutableBytes(compilation, argument)))
                 result.Add("ImmutableScalarPayload");
+            if (definition == "System.Collections.Immutable.ImmutableSortedSet" && result.Contains("ImmutableScalarPayload") &&
+                FormatterImmutableTraits.HasSetReplacement(compilation))
+                result.Add("ImmutableSetReplacement");
             if (named.Arity == 1 && result.Contains("ImmutableScalarPayload"))
                 CaptureIntegerRunReader(compilation, named.TypeArguments[0], result);
             if (modern && !unity && (concrete is "ImmutableDictionary" or "ImmutableSortedDictionary") &&
@@ -313,6 +316,9 @@ internal static class FormatterCapabilities
                 if (concrete == "ImmutableList" && modern && !unity && FormatterImmutableTraits.HasStagedFactory(compilation,
                     concrete, "CreateImmutableList"))
                     result.Add("ImmutableListConstruction");
+                if (definition == "System.Collections.Immutable.ImmutableList" && result.Contains("ImmutableScalarPayload") &&
+                    FormatterImmutableTraits.HasSpanListFactory(compilation))
+                    result.Add("ImmutableListSpanConstruction");
                 if (definition is "System.Collections.Immutable.ImmutableList" or "System.Collections.Immutable.ImmutableQueue" &&
                     named.TypeArguments[0] is
                     { IsUnmanagedType: true, SpecialType: not (SpecialType.None or SpecialType.System_Boolean) } &&

@@ -231,6 +231,7 @@ namespace LuminPack
                 global::System.Runtime.InteropServices.MemoryMarshal.Read<uint>(source) ^
                 unchecked(global::System.Runtime.InteropServices.MemoryMarshal.Read<uint>(source.Slice(source.Length - 4)) * 397u);
 
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             private static bool AdmitShort(global::System.ReadOnlySpan<byte> source)
             {
                 uint sample = Sample(source);
@@ -296,6 +297,78 @@ namespace LuminPack
             internal const int MinimumTreeCount = 8;
             internal const int MinimumSequenceCount = 16;
 
+            // A supplied destination must itself be the cached result. Wait for a repeated
+            // endpoint sample after a miss. Fresh alternating inputs can use both weak slots.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static bool AdmitTree(global::System.ReadOnlySpan<byte> payload, int count, bool replacing)
+            {
+                if (replacing)
+                    return AdmitShort(payload);
+                return (count < MinimumSequenceCount && AdmitShort(payload)) ||
+                    AdmitSequence(payload, count, MinimumSequenceCount);
+            }
+
+            // A prior result can seed a persistent edit only when all other storage matches.
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            internal static bool TryEdit<TValue, T>(LuminImmutablePayload? snapshot, TValue? current,
+                global::System.ReadOnlySpan<T> items, out TValue original, out int index, out T removed)
+                where TValue : class where T : unmanaged
+            {
+                original = null!;
+                index = -1;
+                removed = default;
+#if NET8_0_OR_GREATER
+                int width = global::System.Runtime.CompilerServices.Unsafe.SizeOf<T>();
+                // A pending private copy displaced the previous result. A staged set has
+                // not reserved a slot yet, so the previous result is still the current one.
+                var slot = snapshot is null ? s_last : snapshot._previous;
+                if (slot is null || items.IsEmpty || items.Length > Limit / width || slot._length != items.Length * width ||
+                    !slot._result.TryGetTarget(out var candidate) || candidate is not TValue prior ||
+                    (current is not null && !global::System.Object.ReferenceEquals(current, prior)))
+                    return false;
+                var bytes = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(items);
+                var old = new global::System.ReadOnlySpan<byte>(slot._bytes, 0, slot._length);
+                int at = global::System.MemoryExtensions.CommonPrefixLength<byte>(old, bytes) / width;
+                if (at == items.Length || !global::LuminPack.Code.LuminPackMarshal.MemoryCompare(
+                    old.Slice((at + 1) * width), bytes.Slice((at + 1) * width)))
+                    return false;
+                original = prior;
+                removed = global::LuminPack.Core.LuminPackReader.Read<T>(ref slot._bytes[at * width]);
+                index = at;
+                return true;
+#else
+                return false;
+#endif
+            }
+
+            // The full comparison has already missed and the reader has advanced over this complete range.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static global::System.ReadOnlySpan<byte> StageTreeMiss(global::System.ReadOnlySpan<byte> payload,
+                int count, bool replacing, out LuminImmutablePayload? snapshot)
+            {
+                snapshot = null;
+                if (count < MinimumTreeCount || payload.Length > Limit || !AdmitTree(payload, count, replacing))
+                    return payload;
+                return Capture(payload, out snapshot);
+            }
+
+            // Return true when the completed set should also become a cross-profile candidate.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static bool RecordSortedSet<T>(object value, T[] items, int count, bool replacing) where T : unmanaged
+            {
+                if (count < MinimumTreeCount || count > Limit / global::System.Runtime.CompilerServices.Unsafe.SizeOf<T>())
+                    return true;
+                var source = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(items.AsSpan(0, count));
+                if (AdmitTree(source, count, replacing))
+                {
+                    Store(value, source);
+                    return !replacing;
+                }
+                // Keep the cross-profile candidate on cold reads, then avoid replacing it
+                // with every result in a changing stream of the same size.
+                return !replacing && s_last!._secondProbe >> 32 != count;
+            }
+
             internal static void Record<T>(object value, T[] items, int count, bool tree = false) where T : unmanaged
             {
                 if (count < (tree ? MinimumTreeCount : MinimumSequenceCount) ||
@@ -304,6 +377,11 @@ namespace LuminPack
                 var source = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(items.AsSpan(0, count));
                 if (count < MinimumSequenceCount && !AdmitShort(source))
                     return;
+                Store(value, source);
+            }
+
+            private static void Store(object value, global::System.ReadOnlySpan<byte> source)
+            {
                 var slot = Prepare(source.Length);
                 source.CopyTo(slot._bytes);
                 slot._result.SetTarget(value);
