@@ -2,6 +2,9 @@ import { WireError, encodeUtf8 } from "./binary.ts";
 import { scalarCollectionView } from "./scalar.ts";
 import { formatJsonNumber, jsonNumberCapacity, writeFloat32Bytes } from "./json-number.ts";
 
+// A negative BigInt literal applies unary minus. Compute it once per module.
+const minInt32 = -2147483648n;
+
 // Words are written little-endian on every host. Padded groups always have
 // four digits, while the leading group omits zero padding.
 const digitHeads = new Uint32Array(10000);
@@ -70,7 +73,7 @@ export class JsonByteOutput {
     }
     long(x: unknown): void {
         if (typeof x !== "bigint" || BigInt.asIntN(64, x) !== x) return this.invalid();
-        if (x >= -2147483648n && x <= 2147483647n) this.int(Number(x));
+        if (x >= minInt32 && x <= 2147483647n) this.int(Number(x));
         else this.ascii(String(x));
     }
 
@@ -197,6 +200,10 @@ export class JsonByteOutput {
             this.magnitude(Math.abs(x));
             return;
         }
+        this.writeDecimal(x, single);
+    }
+
+    private writeDecimal(x: number, single: boolean): void {
         const magnitude = Math.abs(x);
         if (single && magnitude >= 0.0001 && magnitude < 1000000) {
             // Use the same exact round-trip and significant-digit limits as shortDecimal.
@@ -209,7 +216,8 @@ export class JsonByteOutput {
                 this.room(16);
                 if (x < 0) this.bytes[this.position++] = 45;
                 const divisor = [1,10,100,1000,10000][places];
-                this.magnitude(Math.trunc(scaled / divisor));
+                // The six-digit bound keeps the quotient within Int32.
+                this.magnitude((scaled / divisor) | 0);
                 if (places) {
                     this.bytes[this.position++] = 46;
                     const tail = quadWords[scaled % divisor] >>> (8 * (4 - places));

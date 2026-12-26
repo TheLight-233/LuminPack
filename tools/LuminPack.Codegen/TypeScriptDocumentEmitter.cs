@@ -192,7 +192,8 @@ internal static partial class PortableGenerateCommand
             Line("  const obj=out.object(x);");
             if (union)
             {
-                Line("  if(typeof obj.type!=='string'||obj.value==null)return out.invalid();switch(obj.type.replace(/global::/g,'').trim()){");
+                Line("  if(typeof obj.type!=='string'||obj.value==null)return out.invalid();");
+                Line("  const type=obj.type;switch((type.includes('global::')?type.replace(/global::/g,''):type).trim()){");
                 foreach (var item in cases)
                     Line($"    case {Quote(PortableManifest.Normalize((string)item["id"]!))}:out.literal({Head("{\"$type\":" + item["hash"] + ",\"$value\":")});gw{Id((string)item["type"]!)}(out,obj.value,d+1);break;");
                 Line("    default:return out.invalid();}out.token(125);");

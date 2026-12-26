@@ -42,6 +42,21 @@ test("distinguishes wide tag zero from reserved headers", () => {
     }
 });
 
+test("normalizes every Union qualifier and surrounding whitespace before writing", () => {
+    const codec = bind(false, 42, 0x10000, 17);
+    for (const value of [{ type: "Generated", value: {} }, { type: "External", value: 7 }]) {
+        const write = [v => codec.writeBinary(v), v => codec.writeJson(v, "utf8"), v => codec.writeJson(v, "utf16")];
+        for (const encode of write) {
+            const expected = encode(value);
+            for (const type of [` global::${value.type}\t`, `global::global::${value.type}`,
+                `\u2002${value.type.slice(0, 2)}global::${value.type.slice(2)}\n`]) {
+                assert.deepEqual(encode({ ...value, type }), expected);
+            }
+            assert.throws(() => encode({ ...value, type: `global::${value.type}.` }), WireError);
+        }
+    }
+});
+
 test("round trips free numeric tags in narrow and wide Unions", () => {
     const value = { type: "External", value: 7 };
     for (const [wide, registeredTag, header] of [[false, 255, [255]], [true, 65535, [250, 255, 255]]]) {

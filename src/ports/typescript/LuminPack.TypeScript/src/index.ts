@@ -264,7 +264,8 @@ class WriteState {
 }
 
 const own = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key);
-const identity = (value: string) => value.replace(/global::/g, "").trim();
+const identity = (value: string) =>
+    (value.includes("global::") ? value.replace(/global::/g, "") : value).trim();
 const useProfile = (profile: BinaryProfile | undefined, inherited: number) => profile?.declared ? profile.binary : inherited;
 
 function object(value: unknown): Target {
