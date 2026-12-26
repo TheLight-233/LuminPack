@@ -90,9 +90,34 @@ public static partial class LuminPackMarshal
     {
         var result = value = new Dictionary<string, TValue>(count);
         var view = GetDictionaryView<string, TValue>(result!);
+        bool direct = true;
+        int i = ReadPayloadMapPrefix<TValue, TReader, TOptions>(ref reader, count, ref value, result, view, 0, ref direct);
+        if (i == count)
+            return;
+        ReadPayloadMapTail<TValue, TReader, TOptions>(ref reader, count, i, ref value, result, direct);
+    }
+
+    /// <summary>Consumes matching keys from the private index while the destination retains the verified prefix.</summary>
+    /// <typeparam name="TValue">The generated payload type.</typeparam>
+    /// <typeparam name="TReader">The payload's reader strategy.</typeparam>
+    /// <typeparam name="TOptions">The compiled input profile.</typeparam>
+    /// <param name="reader">The live input at the first key.</param>
+    /// <param name="count">The validated entry count.</param>
+    /// <param name="value">The live destination reference.</param>
+    /// <param name="result">The original empty destination.</param>
+    /// <param name="view">The verified view of the original dictionary.</param>
+    /// <param name="initialVersion">The version before the first insertion.</param>
+    /// <param name="direct">Cleared if callbacks invalidate the insertion proof.</param>
+    /// <returns>The number of key and value pairs consumed.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int ReadPayloadMapPrefix<TValue, TReader, TOptions>(scoped ref LuminPackReader reader, int count,
+        scoped ref Dictionary<string, TValue> value, Dictionary<string, TValue> result, DictionaryView<string, TValue?> view,
+        int initialVersion, ref bool direct)
+        where TReader : struct, ILuminPackReader<TValue>
+        where TOptions : struct, ILuminPackOptions
+    {
         var weak = Volatile.Read(ref _lastStringIndex);
         int i = 0;
-        bool direct = true;
         if (weak is not null && weak.TryGetTarget(out var index) && index.Keys.Length == count &&
             index.Buckets.Length == view._buckets.Length && ReferenceEquals(index.Comparer, view._comparer))
         {
@@ -113,7 +138,7 @@ public static partial class LuminPackMarshal
                 default(TReader).Read<TOptions>(ref reader, ref item);
                 // Constructors and callbacks see the dictionary. A resize, removal, clear or replacement
                 // discards the prefix proof. Insert this pair normally without replaying its value.
-                if (!ReferenceEquals(value, result) || version != i || used != i || free != 0 ||
+                if (!ReferenceEquals(value, result) || version != unchecked(initialVersion + i) || used != i || free != 0 ||
                     !ReferenceEquals(entries, view._entries) || !ReferenceEquals(heads, view._buckets) ||
                     !ReferenceEquals(index.Comparer, view._comparer))
                 {
@@ -128,13 +153,12 @@ public static partial class LuminPackMarshal
                 entry.HashCode = prior.Hash;
                 entry.Next = prior.Next;
                 heads[FastMod(prior.Hash, (uint)heads.Length, multiplier)] = i + 1;
-                used = version = i + 1;
+                used = i + 1;
+                version = unchecked(initialVersion + used);
             }
             while (++i < count);
-            if (i == count)
-                return;
         }
-        ReadPayloadMapTail<TValue, TReader, TOptions>(ref reader, count, i, ref value, result, direct);
+        return i;
     }
 
     /// <summary>Links new keys in order while the original dictionary remains dense and unchanged.</summary>

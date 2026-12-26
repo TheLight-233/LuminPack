@@ -32,6 +32,12 @@ internal static class InputFormatterRenderer
                 if (redirect.Limits.String != int.MaxValue && owner.Supports("ReadPreparedFrozenStrings") &&
                     FormatterRegistry.FindSequence(owner.Definition) is { } frozenSet)
                     return FrozenSetOwnerFile.RenderInputRead(set, SequenceOwnerFact.ForScalar(frozenSet, owner.Type, "string"));
+                if (owner.Supports("ReadPreparedFrozenPayload") && owner.Arguments[1].OrdinaryObject &&
+                    FormatterRegistry.FindDictionary(owner.Type) is { } objectMap)
+                {
+                    var fact = new DictionaryOwnerFact(objectMap, owner.Type, owner.Arguments[0].Type, owner.Arguments[1].Type, contract: owner);
+                    return FrozenDictionaryOwnerFile.RenderInputRead(set, fact);
+                }
                 if (redirect.Limits.String != int.MaxValue && owner.Supports("ReadPreparedFrozenMap") &&
                     FormatterRegistry.FindDictionary(owner.Type) is { } frozenMap)
                 {

@@ -151,7 +151,8 @@ internal sealed partial class PairedDictionaryContext
         Memory = memory;
         Pair = "global::System.Collections.Generic.KeyValuePair<" + key + ", " + value + ">";
         FreshPayloadMap = allowFreshPayloadMap && Key == "string" && OrdinaryObjectValue &&
-            _contract?.Supports("FreshPayloadMap") == true && _contract.Arguments[0].Definition == FormatterRegistry.String;
+            (_contract?.Supports("FreshPayloadMap") == true || _contract?.Supports("ReadPreparedFrozenPayload") == true) &&
+            _contract.Arguments[0].Definition == FormatterRegistry.String;
     }
 
     /// <summary>Writes one entry member to the isolated operation state.</summary>

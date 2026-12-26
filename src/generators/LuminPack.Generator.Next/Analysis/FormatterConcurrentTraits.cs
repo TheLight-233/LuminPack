@@ -123,8 +123,9 @@ internal static class FormatterConcurrentTraits
     /// <summary>Checks the streaming string-key dictionary reader and its stateless value strategy.</summary>
     /// <param name="compilation">The consumer compilation.</param>
     /// <param name="dictionary">The open dictionary definition.</param>
+    /// <param name="prepared">Whether the caller provides an exclusive empty builder.</param>
     /// <returns>Whether the complete generated call is supported.</returns>
-    internal static bool HasFreshPayloadMapReader(Compilation compilation, INamedTypeSymbol dictionary)
+    internal static bool HasPayloadMapReader(Compilation compilation, INamedTypeSymbol dictionary, bool prepared = false)
     {
         var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
         var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader");
@@ -133,7 +134,7 @@ internal static class FormatterConcurrentTraits
         var key = compilation.GetSpecialType(SpecialType.System_String);
         return owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && reader != null && profile != null &&
             strategy is { TypeKind: TypeKind.Interface, DeclaredAccessibility: Accessibility.Public } &&
-            owner.GetMembers("TryReadFreshPayloadMap").OfType<IMethodSymbol>().Any(method =>
+            owner.GetMembers(prepared ? "TryReadPreparedPayloadMap" : "TryReadFreshPayloadMap").OfType<IMethodSymbol>().Any(method =>
                 method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 3, ReturnsByRef: false,
                     ReturnsByRefReadonly: false, ReturnType.SpecialType: SpecialType.System_Boolean, Parameters.Length: 3 } &&
                 method.TypeParameters[0] is { HasValueTypeConstraint: false, HasReferenceTypeConstraint: false,
@@ -142,7 +143,7 @@ internal static class FormatterConcurrentTraits
                 Strategy(method.TypeParameters[2], profile) &&
                 method.Parameters[0].RefKind == RefKind.Ref && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, reader) &&
                 method.Parameters[1] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32 } &&
-                method.Parameters[2].RefKind == RefKind.Ref &&
+                method.Parameters[2].RefKind == (prepared ? RefKind.None : RefKind.Ref) &&
                 SymbolEqualityComparer.Default.Equals(method.Parameters[2].Type, dictionary.Construct(key, method.TypeParameters[0])));
 
         static bool Strategy(ITypeParameterSymbol parameter, ITypeSymbol contract) =>

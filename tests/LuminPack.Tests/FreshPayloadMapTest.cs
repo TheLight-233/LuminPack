@@ -1,4 +1,5 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR && !LUMINPACK_TEST_NETSTANDARD_CORE
+using System.Collections.Frozen;
 using LuminPack;
 using LuminPack.Attribute;
 using LuminPack.Code;
@@ -49,6 +50,53 @@ public sealed class FreshPayloadMapTest
         Assert.Equal(800, result["ó\0"].Number);
         Assert.Equal(64, result[keys[6]].Number);
         Assert.Equal(numbers.ToArray(), LuminPackSerializer.Deserialize<Dictionary<string, int>>(scalar).ToArray());
+    }
+
+    /// <summary>Checks independent object graphs, callback order and late publication on an indexed frozen builder.</summary>
+    /// <param name="change">Whether to change a key in the middle of the input.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FrozenBuilderChecksEachPayloadBeforePublishing(bool change)
+    {
+        byte[] bytes = Warm();
+        var result = LuminPackSerializer.Deserialize<FrozenDictionary<string, FreshMapRecord>>(bytes);
+        var original = result;
+        original["id-002"].Values[0] = -1;
+        if (change)
+            "zz-005"u8.CopyTo(bytes.AsSpan(bytes.AsSpan().IndexOf("id-005"u8)));
+        int calls = 0;
+        bool fail = true;
+        FreshMapRecord.Observer = i =>
+        {
+            Assert.Same(original, result);
+            Assert.Equal(calls++, i);
+            if (fail && i == 7)
+                throw new InvalidOperationException();
+        };
+        try
+        {
+            Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.Deserialize(bytes, ref result));
+            Assert.Equal(8, calls);
+            Assert.Same(original, result);
+            fail = false;
+            calls = 0;
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref result));
+            Assert.Equal(12, calls);
+        }
+        finally
+        {
+            FreshMapRecord.Observer = null;
+        }
+        Assert.NotSame(original, result);
+        Assert.Equal(-1, original["id-002"].Values[0]);
+        Assert.Equal(2, result["id-002"].Values[0]);
+        Assert.Equal(5, result[change ? "zz-005" : "id-005"].Number);
+        Assert.Equal(5, original["id-005"].Number);
+        var prior = result;
+        "id-002"u8.CopyTo(bytes.AsSpan(bytes.AsSpan().LastIndexOf("id-011"u8)));
+        Assert.Throws<ArgumentException>(() => LuminPackSerializer.Deserialize(bytes, ref result));
+        Assert.Same(prior, result);
     }
 
     /// <summary>Ensures that malformed records expose only completed entries and never poison a later successful read.</summary>

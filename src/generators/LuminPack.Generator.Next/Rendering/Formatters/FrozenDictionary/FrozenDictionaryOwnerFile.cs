@@ -29,7 +29,7 @@ internal static class FrozenDictionaryOwnerFile
     /// <param name="operations">The operations requested for this owner.</param>
     /// <returns>The complete source.</returns>
     internal static string Render(SharedFormatterSet set, DictionaryOwnerFact fact, GeneratedOperations operations) =>
-        PairedDictionaryOwnerTemplate.Render(set, fact, operations, Spec);
+        PairedDictionaryOwnerTemplate.Render(set, fact, operations, Spec, allowFreshPayloadMap: true);
 
     /// <summary>Handles write for <c>FrozenDictionaryOwnerFile</c>.</summary>
     /// <param name="c">The case or formatter context in scope.</param>
@@ -100,7 +100,12 @@ internal static class FrozenDictionaryOwnerFile
         }
         // A duplicate key can throw before the stashed reader is published.
         bool bounded = c.UsesRawOrStringEntries && c.RawPairReadStorage && c.Supports("ReadBoundedRawDictionary");
-        if (bounded)
+        if (c.FreshPayloadMap)
+        {
+            w.Line("if (!global::LuminPack.Code.LuminPackMarshal.TryReadPreparedPayloadMap<" + c.Value + ", MapValueReader, TLuminProfile>(ref operationState, length, dict))");
+            w.Open();
+        }
+        else if (bounded)
         {
             w.Line("if (!global::LuminPack.Utility.LuminFrozenConstruction.TryAddRawDictionaryPairs(ref operationState, dict, length))");
             w.Open();
@@ -125,7 +130,7 @@ internal static class FrozenDictionaryOwnerFile
         w.Line((ordered ? "if (!matching) " : "") + "dict.Add(key!, itemValue);");
         w.Close();
         w.Line("while (--remaining != 0);");
-        if (bounded || prepared)
+        if (bounded || prepared || c.FreshPayloadMap)
             w.Close();
         if (ordered)
             FrozenOrderEmitter.Finish(w, "dict", c.Key, map: true);

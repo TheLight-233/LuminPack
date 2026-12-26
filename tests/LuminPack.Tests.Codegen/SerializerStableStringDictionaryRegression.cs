@@ -29,13 +29,15 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "ReadFreshStringMap")));
         var noPayloadMap = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "TryReadFreshPayloadMap")));
+        var noFrozenPayload = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+            FrameworkRuntimeMetadata.WithoutMethods(path, "TryReadPreparedPayloadMap")));
         var noMapRecord = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "TryAllocateStringMapRecord")));
         var noPayloadWindow = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "WriteReservedUtf16Record")));
         string? transcript = null;
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-        foreach (var input in new[] { compilation, previous, noCapacity, noProperty, noFreshMap, noPayloadMap, noMapRecord, noPayloadWindow, compilation })
+        foreach (var input in new[] { compilation, previous, noCapacity, noProperty, noFreshMap, noPayloadMap, noFrozenPayload, noMapRecord, noPayloadWindow, compilation })
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
             using var stream = new MemoryStream();
@@ -48,6 +50,7 @@ internal static class SerializerStableStringDictionaryRegression
             bool expected = input != previous;
             if (generated.Contains(".TryAllocateStringMapRecord(value)", StringComparison.Ordinal) != (input != noMapRecord) ||
                 generated.Contains(".TryReadFreshPayloadMap<", StringComparison.Ordinal) != (input != noPayloadMap) ||
+                generated.Contains(".TryReadPreparedPayloadMap<", StringComparison.Ordinal) != (input != noFrozenPayload) ||
                 generated.Contains("TryWritePayloadEntries(ref operationState, map)", StringComparison.Ordinal) != (input != noPayloadWindow) ||
                 generated.Contains("WriteAtBoundary(scoped ref LuminPackWriter operationState, string? key, global::Entry ", StringComparison.Ordinal) ||
                 generated.Contains(".ReadFreshStringMap<int, TLuminProfile>", StringComparison.Ordinal) != (input != noFreshMap) ||
@@ -251,6 +254,7 @@ internal static class SerializerStableStringDictionaryRegression
     }
 
     private const string Source = """
+        using System.Collections.Frozen;
         using System.Collections.Generic;
         using LuminPack;
         using LuminPack.Attribute;
@@ -284,6 +288,7 @@ internal static class SerializerStableStringDictionaryRegression
         public sealed class BoundedObjects
         {
             public Dictionary<string, Entry> Items;
+            public FrozenDictionary<string, Entry> Frozen;
         }
 
         public static class Calls
@@ -309,6 +314,15 @@ internal static class SerializerStableStringDictionaryRegression
                             if (roundTrip[pair.Key].Text != pair.Value.Text || roundTrip[pair.Key].Number != pair.Value.Number)
                                 throw new System.Exception("A fresh object dictionary lost a key or a value.");
                     }
+                    var frozen = LuminPackSerializer.Deserialize<FrozenDictionary<string, Entry>>(ordinary);
+                    foreach (var pair in items)
+                        if (frozen[pair.Key].Text != pair.Value.Text || frozen[pair.Key].Number != pair.Value.Number)
+                            throw new System.Exception("A frozen object map lost a key or a value.");
+                    var limited = LuminPackSerializer.Serialize(new BoundedObjects { Frozen = frozen });
+                    bool accepted = true;
+                    try { _ = LuminPackSerializer.Deserialize<BoundedObjects>(limited); }
+                    catch (System.IO.InvalidDataException) { accepted = false; }
+                    if (accepted) throw new System.Exception("A frozen object map skipped an enclosing text limit.");
                     var constrained = LuminPackSerializer.Serialize(new BoundedObjects { Items = items });
                     bool rejected = false;
                     try { _ = LuminPackSerializer.Deserialize<BoundedObjects>(constrained); }

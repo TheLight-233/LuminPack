@@ -441,7 +441,7 @@ internal static class FormatterCapabilities
                 result.Add("FreshStringMap");
             if (modern && !unity && named.TypeArguments[1] is INamedTypeSymbol { IsSealed: true, TypeKind: TypeKind.Class } record &&
                 TypeModelFactory.IsPackable(record) && !TypeModelFactory.TracksReferences(record) &&
-                FormatterConcurrentTraits.HasFreshPayloadMapReader(compilation, named.OriginalDefinition))
+                FormatterConcurrentTraits.HasPayloadMapReader(compilation, named.OriginalDefinition))
                 result.Add("FreshPayloadMap");
         }
         if (definition == "System.Collections.Generic.Dictionary" && modern && !unity && CallbackFree(named.TypeArguments[0]))
@@ -982,6 +982,12 @@ internal static class FormatterCapabilities
                 compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") is { } frozenBuilder &&
                 FormatterConcurrentTraits.HasStringMapReader(compilation, frozenBuilder, prepared: true))
                 result.Add("ReadPreparedFrozenMap");
+            if (definition == "System.Collections.Frozen.FrozenDictionary" && named.TypeArguments[0].SpecialType == SpecialType.System_String &&
+                named.TypeArguments[1] is INamedTypeSymbol { IsSealed: true, TypeKind: TypeKind.Class } frozenRecord &&
+                TypeModelFactory.IsPackable(frozenRecord) && !TypeModelFactory.TracksReferences(frozenRecord) &&
+                compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") is { } payloadBuilder &&
+                FormatterConcurrentTraits.HasPayloadMapReader(compilation, payloadBuilder, prepared: true))
+                result.Add("ReadPreparedFrozenPayload");
             if (definition == "System.Collections.Frozen.FrozenDictionary" &&
                 named.TypeArguments.All(t => CanCompareImmutableBytes(compilation, t)))
                 result.Add("FrozenScalarPayload");
