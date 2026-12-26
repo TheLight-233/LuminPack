@@ -184,6 +184,49 @@ public sealed class WrapperStringRefillTest
         Assert.Equal(new string?[] { "ok", null }, target.Values);
     }
 
+    /// <summary>Checks the version, string identity and partial state of the mutable builder backing store.</summary>
+    /// <param name="width">The number of characters in each nonempty string.</param>
+    [Theory]
+    [InlineData(5)]
+    [InlineData(10)]
+    [InlineData(19)]
+    [InlineData(42)]
+    public void BinaryBuilderSlotsPreserveCompletedRecords(int width)
+    {
+        var original = new string('x', width);
+        var builder = new ReadOnlyCollectionBuilder<string> { original, "old", "old", "tail" };
+        var prior = builder;
+        var incoming = new ReadOnlyCollectionBuilder<string> { new('x', width), new('y', width), new('z', width) };
+        byte[] wire = LuminPackSerializer.Serialize(incoming);
+        using var cursor = builder.GetEnumerator();
+        Assert.True(cursor.MoveNext());
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(wire.AsSpan(0, wire.Length - 1), ref builder));
+        Assert.Throws<InvalidOperationException>(() => cursor.MoveNext());
+        Assert.Same(prior, builder);
+        Assert.Equal(3, builder.Count);
+        Assert.Same(original, builder[0]);
+        Assert.Equal(incoming[1], builder[1]);
+        Assert.Equal("old", builder[2]);
+        incoming.Add(null!);
+        incoming.Add("");
+        incoming.Add(new string('雪', width));
+        wire = LuminPackSerializer.Serialize(incoming);
+        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref builder));
+        Assert.Same(prior, builder);
+        Assert.Same(original, builder[0]);
+        Assert.Equal(incoming.ToArray(), builder.ToArray());
+    }
+
+    /// <summary>Checks the enclosing text limit on the builder's binary span reader.</summary>
+    [Fact]
+    public void BinaryBuilderStringsKeepTheEnclosingLengthLimit()
+    {
+        var wire = LuminPackSerializer.Serialize(new BuilderQuotaEnvelope { Values = new() { "okay", "too long" } });
+        var target = new BuilderQuotaEnvelope();
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize(wire, ref target));
+        Assert.Equal(new string?[] { "okay", null }, target.Values);
+    }
+
     /// <summary>Reuses only string objects and never mutates the list of an earlier read-only wrapper.</summary>
     [Fact]
     public void BinaryReadOnlyObservableOwnsANewList()
@@ -247,6 +290,13 @@ public sealed class WrapperStringRefillTest
         LuminPackSerializer.Deserialize(wire.AsSpan(), ref observed);
         Assert.Equal(expected, events);
     }
+}
+
+/// <summary>Exercises checked strings in the generated read-only collection builder owner.</summary>
+[LuminPackable, LuminPackOption(UntrustedData = true, MaxStringLength = 4)]
+public sealed partial class BuilderQuotaEnvelope
+{
+    public ReadOnlyCollectionBuilder<string> Values = new();
 }
 
 /// <summary>Exercises checked strings in the generated observable collection owner.</summary>

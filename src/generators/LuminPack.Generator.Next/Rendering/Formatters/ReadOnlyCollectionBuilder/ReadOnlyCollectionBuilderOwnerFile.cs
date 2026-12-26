@@ -67,10 +67,21 @@ internal static class ReadOnlyCollectionBuilderOwnerFile
         w.Line("if (length != 0)");
         w.Open();
         w.Line("global::System.Span<" + t + "> span = global::System.MemoryExtensions.AsSpan(view.items, 0, length);");
+        bool slots = c.Counted && c.Text && c.Supports("ReadBuilderStrings");
+        if (slots)
+        {
+            w.Line("if (typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf16LengthOptions) ||");
+            w.Line("    typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackDefaultOptions))");
+            w.Indented(() => w.Line("operationState.ReadStrings<TLuminProfile>(span);"));
+            w.Line("else");
+            w.Open();
+        }
         if (c.Counted)
             c.ReadBlockInPlace("span");
         else
             WrapperTraversal.ReadSpan(c, "span");
+        if (slots)
+            w.Close();
         w.Close();
         w.Line("view.size = length;");
     }

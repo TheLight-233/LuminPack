@@ -182,6 +182,10 @@ internal static class FormatterCapabilities
             named.TypeArguments[0].SpecialType == SpecialType.System_String &&
             FormatterRuntimeTraits.HasStringSpanReader(compilation, named.TypeArguments[0]))
             result.Add("ReadObservableStrings");
+        if (modern && !unity && definition == "System.Runtime.CompilerServices.ReadOnlyCollectionBuilder" &&
+            named.TypeArguments[0].SpecialType == SpecialType.System_String &&
+            FormatterRuntimeTraits.HasStringSpanReader(compilation, named.TypeArguments[0]))
+            result.Add("ReadBuilderStrings");
         if (modern && !unity && named.TypeArguments.Length == 1 && named.TypeArguments[0].SpecialType == SpecialType.System_String &&
             (definition == "System.Collections.ObjectModel.ObservableCollection" && result.Contains("UnobservedObservableList") &&
                     FormatterRuntimeTraits.HasStaging(compilation) ||
