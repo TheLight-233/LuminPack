@@ -91,6 +91,22 @@ internal static partial class SerializerIssueRegression
                 [LuminPackOrder(1)] public string Name;
             }
 
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true)]
+            public sealed partial class TrackedLabel
+            {
+                [LuminPackOrder(0)] public string Name;
+                [LuminPackOrder(1)] public Flag State;
+                [LuminPackOrder(2)] public string Text;
+                [LuminPackOrder(3)] public long Key;
+            }
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true)]
+            public sealed partial class EarlierLabel
+            {
+                [LuminPackOrder(0)] public long Key;
+                [LuminPackOrder(1)] public string Name;
+            }
+
             [LuminPackable] public sealed class PositionalRecord
             {
                 public string Text { get; set; }
@@ -376,6 +392,7 @@ internal static partial class SerializerIssueRegression
                         throw new Exception("A versioned vector lost its individual length or changed its payload.");
                     CheckVersionTextSequences();
                     CheckVersionScalarRuns();
+                    CheckTrackedLabel();
                     CheckVersionPrefixReuse();
                 }
 
@@ -453,6 +470,42 @@ internal static partial class SerializerIssueRegression
                     if (!ReferenceEquals(original, target) || target.Row != 0 || target.Column != 0 || target.Key != 19 ||
                         target.Name != "legacy" || target.Text != null)
                         throw new Exception("A mapped label used positional field offsets.");
+                }
+
+                private static void CheckTrackedLabel()
+                {
+                    var item = new TrackedLabel { Name = "kept", State = Flag.Ready, Text = "\u03bb", Key = long.MaxValue };
+                    byte[] bytes = LuminPackSerializer.Serialize(item);
+                    string name = new string(item.Name.ToCharArray());
+                    var original = new TrackedLabel { Name = name, Text = "old", Key = 7 };
+                    var target = original;
+                    for (int end = 0; end < bytes.Length; end++)
+                    {
+                        // The custom profile delegates to the same codec through the general staged reader.
+                        ReadOnlySpan<byte> input = bytes.AsSpan(0, end);
+                        var baseline = new LuminPackReader(ref input);
+                        var reader = new LuminPackReader(ref input);
+                        var other = new TrackedLabel { Name = name, Text = "old", Key = 7 };
+                        Exception expected = null, actual = null;
+                        try { LuminPackSerializer.Deserialize<TrackedLabel, ObservingProfile>(ref baseline, ref other); }
+                        catch (Exception error) { expected = error; }
+                        try { LuminPackSerializer.Deserialize(ref reader, ref target); }
+                        catch (Exception error) { actual = error; }
+                        if (expected == null || expected.GetType() != actual?.GetType() || reader.Position != baseline.Position ||
+                            !ReferenceEquals(target, original) || !ReferenceEquals(target.Name, name) ||
+                            target.State != 0 || target.Text != "old" || target.Key != 7)
+                            throw new Exception($"Truncated tracked field at {end} changed the receiver or failure boundary.");
+                    }
+                    LuminPackSerializer.Deserialize(bytes, ref target);
+                    if (!ReferenceEquals(original, target) || !ReferenceEquals(name, target.Name) ||
+                        target.State != item.State || target.Text != item.Text || target.Key != item.Key)
+                        throw new Exception("A tracked definition lost a staged field or an existing identity.");
+                    var earlier = new EarlierLabel { Key = -5, Name = "mapped" };
+                    bytes = LuminPackSerializer.Serialize(earlier);
+                    LuminPackSerializer.Deserialize(bytes, ref target);
+                    if (!ReferenceEquals(original, target) || target.Name != earlier.Name || target.Key != earlier.Key ||
+                        target.State != 0 || target.Text != null)
+                        throw new Exception("A tracked definition bypassed its descriptor map.");
                 }
 
                 private static void CheckVersionScalarRuns()
@@ -560,6 +613,13 @@ internal static partial class SerializerIssueRegression
                 !sample.Contains("reader.Advance(14);", StringComparison.Ordinal) ||
                 !sample.Contains("ReadBoolean(ref reader)", StringComparison.Ordinal))
                 throw new InvalidOperationException("Expected separate checked scalar runs around a validated Boolean.");
+            string tracked = files.Single(text => text.Contains("struct TrackedLabelFormatter", StringComparison.Ordinal) &&
+                text.Contains("ReadVersionRecord", StringComparison.Ordinal));
+            if (!tracked.Contains("receiver.Name", StringComparison.Ordinal) ||
+                !tracked.Contains("receiver.Key = staged3", StringComparison.Ordinal) ||
+                !tracked.Contains("ClaimReference(id,", StringComparison.Ordinal) ||
+                !tracked.Contains("ReadOther(ref reader, ref value, record)", StringComparison.Ordinal))
+                throw new InvalidOperationException("Expected claimed receiver staging with a mapped and custom profile fallback.");
             string vectors = files.Single(text => text.Contains("struct VersionVectorsFormatter", StringComparison.Ordinal) &&
                 text.Contains("WriteVersionRecord", StringComparison.Ordinal));
             if (!vectors.Contains("WriteFieldRun3(ref writer, value);", StringComparison.Ordinal) ||

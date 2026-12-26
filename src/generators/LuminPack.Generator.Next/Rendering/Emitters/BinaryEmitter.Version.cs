@@ -438,7 +438,7 @@ internal static partial class BinaryEmitter
             body.Add("}");
             body.Add("");
         }
-        bool reusePrefix = !exact && pair == null && AppendVersionPrefixReuse(model, w, body, profile);
+        bool reusePrefix = !exact && pair == null && AppendVersionReuse(model, w, body, profile);
         bool prepareReceiver = withNull && !model.IsStruct && model.ConstructorArguments == null && model.Rent == null &&
             Array.Exists(model.ReadBefore, IsInstanceCallback);
         if (prepareReceiver)
@@ -530,6 +530,15 @@ internal static partial class BinaryEmitter
         return body;
     }
 
+    /// <summary>Checks whether a plain field can use its scalar codec at the descriptor width.</summary>
+    /// <param name="model">The receiving version contract.</param>
+    /// <param name="index">The field's position in the descriptor table.</param>
+    /// <returns>Whether a checked scalar load supplies the complete field.</returns>
+    private static bool IsVersionScalar(PayloadRenderModel model, int index) =>
+        model.Members[index] is { IsFixed: true, Raw: false, Volatile: false, Property: false, Mirrored: false,
+            IsBoolean: false, ScopeProfile: null, Size: > 0 } member &&
+        model.Version.Width(index) == member.Size && !model.Version.FixedNullable[index];
+
     /// <summary>Finds a positional run whose descriptor widths match the scalar storage reads.</summary>
     /// <param name="model">The receiving version contract.</param>
     /// <param name="first">The first candidate field.</param>
@@ -539,13 +548,8 @@ internal static partial class BinaryEmitter
     {
         width = 0;
         int end = first;
-        while (end < model.Members.Length && model.Members[end] is { IsFixed: true, Raw: false, Volatile: false,
-            Property: false, Mirrored: false, IsBoolean: false, ScopeProfile: null, Size: > 0 } member &&
-            model.Version.Width(end) == member.Size && !model.Version.FixedNullable[end])
-        {
-            width += member.Size;
-            end++;
-        }
+        while (end < model.Members.Length && IsVersionScalar(model, end))
+            width += model.Members[end++].Size;
         // Shorter runs do not amortize the non-throwing probe and the checked advance.
         return end - first >= 3 ? end : first;
     }
@@ -575,7 +579,7 @@ internal static partial class BinaryEmitter
     /// <param name="body">The generated read statements after the validated version header.</param>
     /// <param name="profile">The selected record profile.</param>
     /// <returns>Whether the remaining body is enclosed in a separate fallback method.</returns>
-    private static bool AppendVersionPrefixReuse(PayloadRenderModel model, CodeWriter w, List<string> body, string profile)
+    private static bool AppendVersionReuse(PayloadRenderModel model, CodeWriter w, List<string> body, string profile)
     {
         if (!model.Net8 || model.IsStruct || model.HasCallbacks || model.Rent != null || model.ConstructorArguments != null ||
             model.Mirror != null || model.Bounded != null || model.Limits?.Explicit == true || model.Redirect != null ||
@@ -584,30 +588,49 @@ internal static partial class BinaryEmitter
 
         var members = model.Members;
         int count = VersionScalarRun(model, 0, out int width);
-        if (count == 0 || members.Skip(count).Any(m => m.Kind != RenderMemberKind.Text || m.Property || m.Volatile ||
-                m.Mirrored || m.ScopeProfile != null))
+        // A tracked definition already has a registered receiver. Small records can stage individual
+        // fields in locals even when text interrupts the scalar prefix. Keep the usual budget for wider readers.
+        bool shortRecord = model.TrackReferences && members.Length is > 0 and <= VersionWindowInlineLimit;
+        if (count == 0 && !shortRecord)
             return false;
+        for (int i = count; i < members.Length; i++)
+        {
+            if (shortRecord && IsVersionScalar(model, i))
+                continue;
+            if (members[i] is not { Kind: RenderMemberKind.Text, Property: false, Volatile: false, Mirrored: false,
+                ScopeProfile: null } || model.Version.Width(i) != 254)
+                return false;
+        }
 
         body.Add("if (record.Map is null && !record.IsLegacy && value is { } receiver && " + Utf16RecordProfiles(w, profile) + ")");
         body.Add("{");
-        body.Add("ref byte start = ref reader.PeekInput(" + VersionNumber(width) + ", out bool available);");
-        body.Add("if (available)");
-        body.Add("{");
-        body.Add("reader.Advance(" + VersionNumber(width) + ");");
-        // Built-in text reads cannot replace the input. Keep just its checked start live across decoding,
-        // then stage every scalar before the first receiver store, including when input and storage overlap.
+        if (count != 0)
+        {
+            body.Add("ref byte start = ref reader.PeekInput(" + VersionNumber(width) + ", out bool available);");
+            body.Add("if (available)");
+            body.Add("{");
+            body.Add("reader.Advance(" + VersionNumber(width) + ");");
+        }
+        // Built-in reads cannot replace the input. Keep the checked prefix live and stage every value
+        // before the first receiver store, including when the input and destination overlap.
         for (int i = count; i < members.Length; i++)
-            body.Add("string? staged" + VersionNumber(i) + " = reader.Read<" + profile + ">(receiver." + members[i].Name + ");");
+        {
+            if (members[i].IsFixed)
+                body.Add("var staged" + VersionNumber(i) + " = reader.Read<" + members[i].Scalar + ">();");
+            else
+                body.Add("string? staged" + VersionNumber(i) + " = reader.Read<" + profile + ">(receiver." + members[i].Name + ");");
+        }
         AppendVersionScalarLoads(w, body, members, 0, count, "var staged");
         for (int i = 0; i < members.Length; i++)
         {
             string slot = "receiver." + members[i].Name;
             string staged = "staged" + VersionNumber(i);
             string assignment = slot + " = " + staged + "!;";
-            body.Add(i < count ? assignment : "if (!global::System.Object.ReferenceEquals(" + slot + ", " + staged + ")) " + assignment);
+            body.Add(members[i].IsFixed ? assignment : "if (!global::System.Object.ReferenceEquals(" + slot + ", " + staged + ")) " + assignment);
         }
         body.Add("return;");
-        body.Add("}");
+        if (count != 0)
+            body.Add("}");
         body.Add("}");
         body.Add("ReadOther(ref reader, ref value, record);");
         body.Add(w.MethodImpl("NoInlining"));

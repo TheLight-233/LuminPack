@@ -1,6 +1,7 @@
 #nullable disable
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 
 namespace LuminPack.SourceGenerator.Next.Rendering.Emitters;
 
@@ -183,6 +184,22 @@ internal static class CircleBinaryEmitter
             AddNewInstance(body, model, "instance");
         body.Add("reader.OptionState.AddObjectReference(id, instance);");
         body.Add("}");
+        // A claimed slot already holds the registered shell. Only use the slot directly when no
+        // callback, formatter or custom profile can change it while the record is being filled.
+        if (inlineId && model.DeclaredProfile == null && model.TypeParameters.Length == 0 && !model.HasCallbacks &&
+            model.Rent == null && model.Mirror == null && model.ConstructorArguments == null && model.Bounded == null &&
+            model.SequenceBase == null && model.CollectionBase == null && model.Protobuf == null &&
+            model.Members.All(m => !m.Property && !m.Volatile && !m.Mirrored && !m.Raw && m.ScopeProfile == null &&
+                (m.IsFixed || m.Kind == RenderMemberKind.Text)))
+        {
+            body.Add(BinaryEmitter.HasReadProfile(model)
+                ? "else if (" + BinaryEmitter.Utf16RecordProfiles(w, "TLuminProfile") + ")"
+                : "else");
+            body.Add("{");
+            body.Add(record + "(ref reader, ref value);");
+            body.Add("return;");
+            body.Add("}");
+        }
         foreach (string callback in model.ReadBefore)
             body.Add(BinaryEmitter.CallbackReceiver(callback, "instance"));
         body.Add(record + "(ref reader, ref instance);");
