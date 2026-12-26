@@ -36,8 +36,12 @@ internal static class ObservableCollectionOwnerFile
         w.Indented(() => w.Line("value = new " + c.Sequence + "();"));
         w.Line("else");
         w.Open();
+        // Only an exact, unobserved list receiving a raw block can skip the public clear.
+        // Still clear the list itself to invalidate existing enumerators before the refill.
+        bool clearList = !c.Counted && !c.ContiguousLayout && !c.NativeNullableElement &&
+            t != "bool" && c.Supports("UnobservedObservableList");
         if (c.Supports("UnobservedObservableList"))
-            ReadObserved(c);
+            ReadObserved(c, clearList);
         if (c.NullableBlock != null)
         {
             w.Line("if (length != 0)");
@@ -53,7 +57,9 @@ internal static class ObservableCollectionOwnerFile
             w.Line("goto operationComplete_RootRead;");
             w.Close();
         }
-        if (slot != null && BinaryEmitter.HasReadProfile(slot))
+        if (clearList)
+            w.Line("unobservedItems.Clear();");
+        else if (slot != null && BinaryEmitter.HasReadProfile(slot))
         {
             // A custom profile may invoke user code during decoding. Keep its cleared slots.
             ImmutableInterfaceOwnerFile.TextProbeGuard(w, minimum: 1);
@@ -122,10 +128,13 @@ internal static class ObservableCollectionOwnerFile
 
     /// <summary>Reads into an observed or derived destination using the framework's notification and reentrancy rules.</summary>
     /// <param name="c">The binary owner context.</param>
-    private static void ReadObserved(EnumerableOwnerContext c)
+    /// <param name="clearList">Whether to bind the exact backing list for a direct clear.</param>
+    private static void ReadObserved(EnumerableOwnerContext c, bool clearList)
     {
         var w = c.W;
-        w.Line("if (length != 0 && global::LuminPack.Code.LuminPackCollectionAccess.GetUnobservedObservableList(value) is null)");
+        w.Line(clearList
+            ? "if (global::LuminPack.Code.LuminPackCollectionAccess.GetUnobservedObservableList(value) is not { } unobservedItems)"
+            : "if (length != 0 && global::LuminPack.Code.LuminPackCollectionAccess.GetUnobservedObservableList(value) is null)");
         w.Open();
         if (c.ContiguousLayout || c.NativeNullableElement)
         {

@@ -79,6 +79,68 @@ public class CollectionFastPathTest
     }
 
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
+    /// <summary>Checks listener, derived-type and enumeration behavior when refilling scalar storage.</summary>
+    /// <param name="count">The replacement length.</param>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(8)]
+    [InlineData(65)]
+    public void ObservableScalarRefillRespectsPublicClear(int count)
+    {
+        int[] items = Ints(count);
+        byte[] bytes = LuminPackSerializer.Serialize(items);
+        var target = new ObservableCollection<int>(Ints(8));
+        var original = target;
+        using var previous = target.GetEnumerator();
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref target));
+        Assert.True(previous.MoveNext());
+        Assert.Equal(Ints(8), target);
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref target));
+        Assert.Same(original, target);
+        Assert.Equal(items, target);
+        Assert.Throws<InvalidOperationException>(() => previous.MoveNext());
+
+        // A property-only listener must keep the full public Clear/Add notification sequence.
+        var changes = new List<string?>();
+        ((System.ComponentModel.INotifyPropertyChanged)target).PropertyChanged += (_, args) => changes.Add(args.PropertyName);
+        LuminPackSerializer.Deserialize(bytes, ref target);
+        Assert.Equal(Enumerable.Repeat(new[] { "Count", "Item[]" }, count + 1).SelectMany(pair => pair), changes);
+        Assert.Equal(items, target);
+
+        var derived = new CountingObservable();
+        target = derived;
+        LuminPackSerializer.Deserialize(bytes, ref target);
+        Assert.Same(derived, target);
+        Assert.Equal(1, derived.Clears);
+        Assert.Equal(count, derived.Inserts);
+        Assert.Equal(items, target);
+    }
+
+    /// <summary>Counts framework hooks without attaching an event listener.</summary>
+    private sealed class CountingObservable : ObservableCollection<int>
+    {
+        /// <summary>Gets the number of public clears.</summary>
+        internal int Clears { get; private set; }
+
+        /// <summary>Gets the number of public insertions.</summary>
+        internal int Inserts { get; private set; }
+
+        /// <inheritdoc/>
+        protected override void ClearItems()
+        {
+            Clears++;
+            base.ClearItems();
+        }
+
+        /// <inheritdoc/>
+        protected override void InsertItem(int index, int item)
+        {
+            Inserts++;
+            base.InsertItem(index, item);
+        }
+    }
+
     /// <summary>Checks complete first arrays, truncated input and the public notification path after growth.</summary>
     [Fact]
     public void ObservableScalarGrowthPublishesOnlyCompleteArrays()
