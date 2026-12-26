@@ -177,7 +177,12 @@ namespace LuminPack.Core
         /// <param name = "cursor">The caller's current position in reserved room.</param>
         /// <param name = "value">The value, above the single-byte range.</param>
         /// <returns>The position after the encoded value.</returns>
+#if NET8_0_OR_GREATER
+        // Reserved definitions often cross id 127. Keep the common tagged store on the local cursor.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#else
         [MethodImpl(MethodImplOptions.NoInlining)]
+#endif
         private static ref byte StoreExtendedVarInt(ref byte cursor, uint value)
         {
             if (value <= ushort.MaxValue)

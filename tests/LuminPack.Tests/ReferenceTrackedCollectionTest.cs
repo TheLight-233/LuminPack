@@ -235,6 +235,62 @@ public sealed class ReferenceTrackedCollectionTest
         }
     }
 
+    /// <summary>Checks both positional markers, each id width and the scalar fallback for nonadjacent fields.</summary>
+    [Fact]
+    public void FixedDefinitionsPreserveHeadersAndIdentityAcrossIdWidths()
+    {
+        using var state = new LuminPackWriterOptionalState();
+        Span<byte> bytes = stackalloc byte[64];
+        Span<byte> expected = stackalloc byte[64];
+        int next = 0;
+        foreach (int id in new[] { 0, 127, 128, 65535, 65536 })
+        {
+            while (next < id)
+            {
+                state.TrackReference(new object());
+                next++;
+            }
+            var item = new FixedEntry { Kind = 5, Stamp = -1234567890123L, Active = true };
+            bytes.Fill(0xcc);
+            var writer = new LuminPackWriter(ref bytes, state);
+            writer.Write(item);
+            writer.Write(item);
+            next++;
+
+            var reference = new LuminPackWriter(ref expected);
+            reference.WriteObjectHeader(3);
+            reference.WriteVarInt((uint)id);
+            reference.WriteObjectHeader(3);
+            reference.Write(item.Kind);
+            reference.Write(item.Stamp);
+            reference.Write(item.Active);
+            reference.WriteObjectReferenceId((uint)id);
+            Assert.Equal(reference.Position, writer.Position);
+            Assert.True(bytes[..writer.Position].SequenceEqual(expected[..reference.Position]));
+            Assert.Equal(0xcc, bytes[writer.Position]);
+            Assert.Equal(~id, state.TrackReference(item));
+        }
+    }
+
+    /// <summary>The reservation precedes every store even if the first id would fit in one byte.</summary>
+    [Fact]
+    public void FixedDefinitionRejectsShortStorageBeforeWriting()
+    {
+        using var state = new LuminPackWriterOptionalState();
+        Span<byte> bytes = stackalloc byte[16];
+        bytes.Fill(0xcc);
+        var writer = new LuminPackWriter(ref bytes, state);
+        var item = new FixedEntry();
+        Exception? failure = null;
+        try { writer.Write(item); }
+        catch (Exception error) { failure = error; }
+        Assert.NotNull(failure);
+        Assert.Equal(0, writer.Position);
+        foreach (byte value in bytes)
+            Assert.Equal(0xcc, value);
+        Assert.Equal(~0, state.TrackReference(item));
+    }
+
     /// <summary>An active definition uses its own id even when the parent and child have the same scalar values.</summary>
     [Fact]
     public void RecursiveWritesKeepTheRegisteredOwnerAcrossIdWidths()
@@ -340,6 +396,20 @@ public sealed class ReferenceTrackedCollectionTest
                 Assert.Same(state, reader.Options);
             }
         }
+    }
+
+    /// <summary>Uses a field order that can differ from the runtime layout.</summary>
+    [LuminPackable, LuminPackOption(TrackReferences = true)]
+    public sealed class FixedEntry
+    {
+        /// <summary>The leading byte.</summary>
+        public byte Kind;
+
+        /// <summary>A wider field after the byte.</summary>
+        public long Stamp;
+
+        /// <summary>The final marker.</summary>
+        public bool Active;
     }
 
     /// <summary>Stores an ordinary scalar and a tracked link to another definition.</summary>

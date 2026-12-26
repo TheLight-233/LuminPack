@@ -718,12 +718,17 @@ internal static partial class BinaryEmitter
                 w.Blank();
                 Alias("RootWriteUnion", "RootWrite", genericWrite, writeParameters, "ref writer, input");
                 w.Blank();
-                var record = versioned ? VersionWriteBody(model, w, withNull: false) : WriteBody(model, w, union: false, structValue: true, wrapBound: false);
-                record = Mirrored(model, w, record, writes: true, union: false);
-                if (!versioned && allFixed && members.Length != 0 && model.SequenceBase == null)
-                    CircleBinaryEmitter.PrependNewHeader(model, record, "checked(6 + " + FixedObjectWidth(model) + ")");
+                bool fixedRecord = !versioned && allFixed && members.Length != 0 && model.SequenceBase == null;
+                string room = fixedRecord ? "checked(6 + " + FixedObjectWidth(model) + ")" : "7";
+                List<string> record;
+                if (compact && fixedRecord)
+                    record = FixedReferenceWriteBody(model, w, room);
                 else
-                    CircleBinaryEmitter.PrependNewHeader(model, record, "7");
+                {
+                    record = versioned ? VersionWriteBody(model, w, withNull: false) : WriteBody(model, w, union: false, structValue: true, wrapBound: false);
+                    record = Mirrored(model, w, record, writes: true, union: false);
+                    CircleBinaryEmitter.PrependNewHeader(model, record, room);
+                }
                 record.AddRange(model.WriteAfter);
                 Method(record, "WriteReferenceRecord", genericWrite, "(scoped ref " + writer + " writer, " + type + " input, int reference)", compact && versioned ? inline : noInline);
             }

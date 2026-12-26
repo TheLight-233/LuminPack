@@ -683,6 +683,14 @@ internal static partial class SerializerIssueRegression
             }
             if (bodies.Length != 3)
                 throw new InvalidOperationException("Expected complete positional reference operations.");
+            var stores = bodies.Single(method => method.Identifier.ValueText == "WriteReferenceRecord").Body!.Statements;
+            if (!stores[0].ToString().Contains("EnsureAdditionalCapacity", StringComparison.Ordinal) ||
+                !stores.Any(statement => statement.ToString().Contains("StoreVarInt(", StringComparison.Ordinal)) ||
+                !stores.Any(statement => statement.ToString().Contains("CanBatchFields(", StringComparison.Ordinal)) ||
+                stores.Count(statement => statement.ToString().Contains("writer.Cursor =", StringComparison.Ordinal)) != 1 ||
+                stores.Last().ToString() != "writer.Cursor = ref cursor;" ||
+                stores.Any(statement => statement.ToString().Contains("writer.Advance(", StringComparison.Ordinal)))
+                throw new InvalidOperationException("Fixed definitions must publish their reserved header and proven fields together.");
             foreach (string owner in new[] { "ChainLinkFormatter", "LimitedLinkFormatter" })
             {
                 var methods = result.GeneratedTrees.SelectMany(tree => tree.GetRoot().DescendantNodes())

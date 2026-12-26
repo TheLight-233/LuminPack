@@ -181,6 +181,26 @@ internal static partial class BinaryEmitter
         return body;
     }
 
+    /// <summary>Publishes both positional markers, the definition id and fixed fields in one cursor update.</summary>
+    /// <param name="model">A tracked positional record with only direct fixed fields.</param>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="room">The existing bound for the reference header and complete positional record.</param>
+    /// <returns>The reserved definition stores.</returns>
+    private static List<string> FixedReferenceWriteBody(PayloadRenderModel model, CodeWriter w, string room)
+    {
+        string count = model.Members.Length.ToString(CultureInfo.InvariantCulture);
+        var body = new List<string>
+        {
+            "writer.EnsureAdditionalCapacity(" + room + ");",
+            "ref byte cursor = ref writer.Cursor;",
+            "cursor = (byte)" + count + ";",
+            "cursor = ref " + w.A("LuminPackWriter") + ".StoreVarInt(ref " + w.A("Unsafe") + ".Add(ref cursor, 1), (uint)reference);",
+        };
+        WriteFixedObject(model, w, body, "input", "cursor", count);
+        body.Add("writer.Cursor = ref cursor;");
+        return body;
+    }
+
     /// <summary>Returns the complete non-null record width, including its member marker.</summary>
     /// <param name="model">The fixed class record.</param>
     /// <returns>The generated checked width.</returns>
