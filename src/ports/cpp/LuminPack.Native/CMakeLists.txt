@@ -14,7 +14,7 @@ elseif(LUMINPACK_MANIFEST AND LUMINPACK_ROOT)
     if(LUMINPACK_RTTI)
         set(options --rtti)
     endif()
-    execute_process(COMMAND dotnet run -c Release --project "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/LuminPack.Codegen"
+    execute_process(COMMAND dotnet run -c Release --project "${CMAKE_CURRENT_SOURCE_DIR}/../../../../tools/LuminPack.Codegen"
         -- generate --language cpp ${options} "${manifest}" "${LUMINPACK_ROOT}" "${header}" COMMAND_ERROR_IS_FATAL ANY)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${manifest}")
 else()
