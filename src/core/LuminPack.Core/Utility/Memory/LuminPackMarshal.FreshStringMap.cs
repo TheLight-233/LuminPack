@@ -93,6 +93,7 @@ public static partial class LuminPackMarshal
         var view = GetDictionaryView<string, TValue>(result!);
         var weak = Volatile.Read(ref _lastStringIndex);
         int i = 0;
+        bool direct = true;
         if (weak is not null && weak.TryGetTarget(out var index) && index.Keys.Length == count &&
             index.Buckets.Length == view._buckets.Length && ReferenceEquals(index.Comparer, view._comparer))
         {
@@ -114,9 +115,11 @@ public static partial class LuminPackMarshal
                 // Constructors and callbacks see the dictionary. A resize, removal, clear or replacement
                 // discards the prefix proof. Insert this pair normally without replaying its value.
                 if (!ReferenceEquals(value, result) || version != i || used != i || free != 0 ||
-                    !ReferenceEquals(entries, view._entries) || !ReferenceEquals(heads, view._buckets))
+                    !ReferenceEquals(entries, view._entries) || !ReferenceEquals(heads, view._buckets) ||
+                    !ReferenceEquals(index.Comparer, view._comparer))
                 {
                     value.Add(key, item);
+                    direct = false;
                     ++i;
                     break;
                 }
@@ -132,10 +135,10 @@ public static partial class LuminPackMarshal
             if (i == count)
                 return;
         }
-        ReadPayloadMapTail<TValue, TReader, TOptions>(ref reader, count, i, ref value, result);
+        ReadPayloadMapTail<TValue, TReader, TOptions>(ref reader, count, i, ref value, result, direct);
     }
 
-    /// <summary>Performs ordinary streaming insertion after an index miss or a mutation during a value read.</summary>
+    /// <summary>Links new keys in order while the original dictionary remains dense and unchanged.</summary>
     /// <typeparam name="TValue">The generated payload type.</typeparam>
     /// <typeparam name="TReader">The payload's reader strategy.</typeparam>
     /// <typeparam name="TOptions">The compiled input profile.</typeparam>
@@ -144,22 +147,58 @@ public static partial class LuminPackMarshal
     /// <param name="i">The length of the consumed prefix.</param>
     /// <param name="value">The caller's possibly replaced dictionary.</param>
     /// <param name="result">The initially allocated dictionary.</param>
+    /// <param name="direct">Whether callbacks left the matched prefix and its storage intact.</param>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ReadPayloadMapTail<TValue, TReader, TOptions>(scoped ref LuminPackReader reader, int count, int i,
-        scoped ref Dictionary<string, TValue> value, Dictionary<string, TValue> result)
+        scoped ref Dictionary<string, TValue> value, Dictionary<string, TValue> result, bool direct)
         where TReader : struct, ILuminPackReader<TValue>
         where TOptions : struct, ILuminPackOptions
     {
         var view = GetDictionaryView<string, TValue>(result!);
+        var entries = view._entries;
+        var heads = view._buckets;
+        var comparer = view._comparer;
+        ulong multiplier = view._fastModMultiplier;
+        direct = direct && entries is not null && entries.Length >= count && heads is { Length: > 0 } && comparer is not null;
         do
         {
             string key = reader.ReadUtf16LengthString(null)!;
+            // This is the framework comparer of the default dictionary we just allocated.
+            uint hash = direct && key is not null ? unchecked((uint)comparer!.GetHashCode(key)) : 0;
             TValue item = default!;
             default(TReader).Read<TOptions>(ref reader, ref item);
-            value.Add(key, item);
+            if (direct && key is not null && ReferenceEquals(result, value) && view._count == i && view._version == i &&
+                view._freeCount == 0 && ReferenceEquals(view._entries, entries) && ReferenceEquals(view._buckets, heads) &&
+                ReferenceEquals(view._comparer, comparer))
+            {
+                ref int head = ref heads![FastMod(hash, (uint)heads.Length, multiplier)];
+                int prior = head - 1;
+                int collisions = 0;
+                while ((uint)prior < (uint)i)
+                {
+                    ref var other = ref entries![prior];
+                    if (++collisions > 100 || (other.HashCode == hash && comparer!.Equals(other.Key, key)))
+                        goto insert;
+                    prior = other.Next;
+                }
+                ref var entry = ref entries![i];
+                entry.Key = key;
+                entry.Value = item;
+                entry.HashCode = hash;
+                entry.Next = head - 1;
+                head = i + 1;
+                view._count = view._version = i + 1;
+                continue;
+            }
+
+        insert:
+            // Let Add own null keys, duplicates and collision randomization. A changed
+            // destination or a rehash rules out direct linking for the rest of this read.
+            direct = false;
+            value.Add(key!, item);
         }
         while (++i < count);
-        if (ReferenceEquals(result, value) && view._count == count && view._freeCount == 0 && view._version == count)
+        if (direct)
             RememberStringMapIndex(view, count, published: true);
     }
 

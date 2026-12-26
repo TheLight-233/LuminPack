@@ -1055,7 +1055,16 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Line("public void Read<TLuminProfile>(scoped ref " + reader + " operationState, scoped ref " + context.Value + " item)");
                         w.Line(generic + options);
                         w.Open();
-                        context.ReadMember(context.Value, "item", fresh: true);
+                        if (context.FreshPayloadMap)
+                        {
+                            // The payload map always supplies an empty slot. Let the JIT see that
+                            // initial value when it inlines the concrete element strategy.
+                            w.Line(context.Value + " fresh = default!;");
+                            context.ReadMember(context.Value, "fresh", fresh: true);
+                            w.Line("item = fresh;");
+                        }
+                        else
+                            context.ReadMember(context.Value, "item", fresh: true);
                         w.Close();
                         w.Close();
                     }

@@ -83,15 +83,23 @@ public sealed class FreshPayloadMapTest
 
     /// <summary>Checks the original add order and avoids running a callback twice when it mutates the destination.</summary>
     /// <param name="action">The mutation applied during the fifth record.</param>
+    /// <param name="miss">Whether to change the first key before reading the callback-bearing values.</param>
     [Theory]
-    [InlineData("resize")]
-    [InlineData("clear")]
-    [InlineData("remove")]
-    [InlineData("replace")]
-    [InlineData("throw")]
-    public void CallbacksCanChangeTheDictionaryDuringAnEntry(string action)
+    [InlineData("resize", false)]
+    [InlineData("clear", false)]
+    [InlineData("remove", false)]
+    [InlineData("replace", false)]
+    [InlineData("throw", false)]
+    [InlineData("resize", true)]
+    [InlineData("clear", true)]
+    [InlineData("remove", true)]
+    [InlineData("replace", true)]
+    [InlineData("throw", true)]
+    public void CallbacksCanChangeTheDictionaryDuringAnEntry(string action, bool miss)
     {
         byte[] bytes = Warm();
+        if (miss)
+            "zz-000"u8.CopyTo(bytes.AsSpan(bytes.AsSpan().IndexOf("id-000"u8)));
         int calls = 0;
         Dictionary<string, FreshMapRecord> destination = null!;
         FreshMapRecord.Observer = number =>
@@ -130,6 +138,46 @@ public sealed class FreshPayloadMapTest
         finally
         {
             FreshMapRecord.Observer = null;
+        }
+    }
+
+    /// <summary>Checks lookups, version changes and duplicate detection after an index miss.</summary>
+    [Fact]
+    public void ChangedKeysPublishOnlyAfterReadingEachValue()
+    {
+        byte[] bytes = Warm();
+        "zz-000"u8.CopyTo(bytes.AsSpan(bytes.AsSpan().IndexOf("id-000"u8)));
+        "zz-000"u8.CopyTo(bytes.AsSpan(bytes.AsSpan().LastIndexOf("id-011"u8)));
+        Dictionary<string, FreshMapRecord> destination = null!;
+        Dictionary<string, FreshMapRecord>.Enumerator enumerator = default;
+        int calls = 0;
+        FreshMapRecord.Observer = number =>
+        {
+            Assert.Equal(calls++, number);
+            Assert.Equal(number, destination.Count);
+            if (number == 0)
+                enumerator = destination.GetEnumerator();
+            else
+            {
+                Assert.Equal(0, destination["zz-000"].Number);
+                if (number == 1)
+                    Assert.Throws<InvalidOperationException>(() => enumerator.MoveNext());
+            }
+        };
+        try
+        {
+            Assert.Throws<ArgumentException>(() => LuminPackSerializer.Deserialize(bytes, ref destination));
+            Assert.Equal(12, calls);
+            Assert.Equal(11, destination.Count);
+            Assert.Equal(10, destination["id-010"].Number);
+            destination.Add("last", new FreshMapRecord());
+            Assert.True(destination.Remove("zz-000"));
+            Assert.Equal("last", destination.Keys.Last());
+        }
+        finally
+        {
+            FreshMapRecord.Observer = null;
+            enumerator.Dispose();
         }
     }
 
