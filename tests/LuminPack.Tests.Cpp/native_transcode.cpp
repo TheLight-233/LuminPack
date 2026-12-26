@@ -77,6 +77,11 @@ using json = json_optional_codec<json_lookup_record_body<model, lookup,
 
 struct custom : integer {};
 using conflicting = json_record_member<u"itemId", &item::id, json_codec<integer>, u"active">;
+// Distinct names and batching policies still refer to the same destination.
+using repeated = record_codec<item, record_member<&item::id, integer, false>, record_member<&item::id, integer, true>>;
+using second_id = json_record_member<u"secondId", &item::id, json_codec<integer>>;
+using repeated_json = json_optional_codec<json_lookup_record_body<item, lookup, id, second_id>>;
+static_assert(!ordered::plan<repeated, repeated_json>::supported);
 static_assert(ordered::plan<binary, json>::supported);
 static_assert(!ordered::plan<custom, json_codec<integer>>::supported);
 static_assert(!ordered::plan<list_codec<custom>, json_list_codec<json_codec<integer>>>::supported);

@@ -96,6 +96,11 @@ struct plan<raw_struct_codec<T>, json_lookup_record_body<T, Lookup, Members...>>
     }
 };
 
+// A field may have more than one wire name. Two positional writes to
+// the same storage would both observe the last value in an owning record.
+template<auto Field>
+inline constexpr char field_token{};
+
 template<class T, class BinaryMember, class JsonMember>
 struct member : unsupported {};
 
@@ -104,6 +109,7 @@ struct member<T, record_member<Field, Binary, Batch>, json_record_member<Name, F
 {
     using value = typename Binary::value_type;
     using binding = plan<Binary, Json>;
+    static constexpr auto slot = &field_token<Field>;
     static constexpr bool supported = std::same_as<decltype(Field), value T::*> &&
         plain_json_property_name<Name> && binding::supported;
 
@@ -178,8 +184,17 @@ struct plan<record_payload_codec<T, Binary...>, json_lookup_record_body<T, Looku
         if constexpr (sizeof...(Binary) != sizeof...(Json) || std::same_as<Lookup, void> ||
             !std::is_aggregate_v<T> || std::is_union_v<T>)
             return false;
+        else if constexpr (!(member<T, Binary, Json>::supported && ...))
+            return false;
         else
-            return (member<T, Binary, Json>::supported && ...) && access::ordered_names<T, Json...>();
+        {
+            constexpr std::array<const char*, sizeof...(Binary)> slots{member<T, Binary, Json>::slot...};
+            for (std::size_t i = 1; i < slots.size(); ++i)
+                for (std::size_t j = 0; j < i; ++j)
+                    if (slots[i] == slots[j])
+                        return false;
+            return access::ordered_names<T, Json...>();
+        }
     }();
 
     static void to_json(reader& input, json_output& output)
