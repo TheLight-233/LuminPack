@@ -1,9 +1,11 @@
 package luminpack
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestJSONSyntax(t *testing.T) {
@@ -46,4 +48,41 @@ func syntaxError(data []byte) (err error) {
 		fail(r.pos, "trailing JSON")
 	}
 	return
+}
+
+func TestBoundedJSONTextWrites(t *testing.T) {
+	quote := func(out []byte, text string) (data []byte, err error) {
+		defer recoverFormat(&err)
+		return appendJSONString(out, text), nil
+	}
+	check := func(text string) {
+		// No room for the first quote forces the regular growing writer.
+		want, wantErr := quote([]byte{'!'}, text)
+		if (wantErr == nil) != utf8.ValidString(text) {
+			t.Fatalf("unexpected UTF-8 result for %q: %v", text, wantErr)
+		}
+		var storage [96]byte
+		for _, limit := range []int{len(text) + 3, len(storage) - 1} {
+			storage[0], storage[limit] = '!', 0xfe
+			got, err := quote(storage[:1:limit], text)
+			if storage[0] != '!' || storage[limit] != 0xfe || (err != nil) != (wantErr != nil) ||
+				(err == nil && !bytes.Equal(got, want)) {
+				t.Fatalf("text %q, capacity %d: got %q (%v), want %q (%v)", text, limit, got, err, want, wantErr)
+			}
+		}
+	}
+	for n := 0; n <= 18; n++ {
+		data := bytes.Repeat([]byte{' '}, n)
+		check(string(data))
+		for i := range data {
+			for j := 0; j <= 255; j++ {
+				data[i] = byte(j)
+				check(string(data))
+			}
+			data[i] = ' '
+		}
+	}
+	for _, text := range []string{"a一b", "é/six", "ab🙂xyz", "a\\b\"c\t\r\n", "ab\ne\u0000fg\\\u001f"} {
+		check(text)
+	}
 }

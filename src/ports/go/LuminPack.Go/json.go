@@ -2,6 +2,7 @@ package luminpack
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"math"
 	"strconv"
@@ -461,7 +462,48 @@ func (w *jsonWriter) append(text string) { w.data = append(w.data, text...) }
 func (w *jsonWriter) byte(b byte)        { w.data = append(w.data, b) }
 func (w *jsonWriter) text(text string)   { w.data = appendJSONString(w.data, text) }
 
+// A high bit rejects non-ASCII. The subtractions detect control bytes and
+// zero bytes after XOR with a quote or backslash. A borrow can only follow
+// a byte that has already rejected the entire word.
+func plainJSONWord(word uint64) bool {
+	const ones = 0x0101010101010101
+	quote := word ^ ('"' * ones)
+	slash := word ^ ('\\' * ones)
+	return (word|(word-0x20*ones)|(quote-ones)|(slash-ones))&(0x80*ones) == 0
+}
+
 func appendJSONString(output []byte, text string) []byte {
+	n := len(text)
+	if strconv.IntSize == 64 && n >= 4 && n <= 16 && cap(output)-len(output) >= n+2 {
+		data := asciiStringBytes(text)
+		end := len(output) + n + 2
+		field := output[len(output):end]
+		// Both loads stay inside the string. Check the entire span before
+		// writing either word or publishing the new length.
+		if n >= 8 {
+			first := binary.LittleEndian.Uint64(data)
+			last := binary.LittleEndian.Uint64(data[n-8:])
+			if !plainJSONWord(first) || !plainJSONWord(last) {
+				return appendQuotedJSON(output, text)
+			}
+			binary.LittleEndian.PutUint64(field[1:], first)
+			binary.LittleEndian.PutUint64(field[1+n-8:], last)
+		} else {
+			first := binary.LittleEndian.Uint32(data)
+			last := binary.LittleEndian.Uint32(data[n-4:])
+			if !plainJSONWord(uint64(first) | uint64(last)<<32) {
+				return appendQuotedJSON(output, text)
+			}
+			binary.LittleEndian.PutUint32(field[1:], first)
+			binary.LittleEndian.PutUint32(field[1+n-4:], last)
+		}
+		field[0], field[n+1] = '"', '"'
+		return output[:end]
+	}
+	return appendQuotedJSON(output, text)
+}
+
+func appendQuotedJSON(output []byte, text string) []byte {
 	const hex = "0123456789abcdef"
 	output = append(output, '"')
 	data := asciiStringBytes(text)

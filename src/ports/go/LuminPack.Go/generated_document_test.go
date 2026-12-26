@@ -5,8 +5,60 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"testing"
 )
+
+func TestGeneratedIntegerField(t *testing.T) {
+	for width := 4; width <= 16; width++ {
+		head := ",\"" + strings.Repeat("k", width-4) + "\":"
+		var words [16]byte
+		copy(words[:], head)
+		lo := binary.LittleEndian.Uint64(words[:8])
+		hi := binary.LittleEndian.Uint64(words[8:])
+		for _, value := range []int64{math.MinInt64, math.MinInt32, -1, 0, 1, 255, 9999, 10000, 99999999,
+			100000000, math.MaxInt32, math.MaxUint32, math.MaxUint32 + 1, math.MaxInt64} {
+			want := " " + head + strconv.FormatInt(value, 10) + "}"
+			for _, capacity := range []int{1, width + 1, 16, 32} {
+				w := DocumentJSONWriter{jsonWriter{data: make([]byte, 0, capacity)}}
+				w.Raw(" ")
+				w.IntegerField(lo, hi, width, value)
+				w.Raw("}")
+				if string(w.data) != want {
+					t.Fatalf("capacity %d, value %d: got %q, want %q", capacity, value, w.data, want)
+				}
+			}
+		}
+	}
+	for _, width := range []int{math.MinInt, -1, 0, 3, 17, math.MaxInt} {
+		if _, err := WriteJSONDocument(width, 1, func(w *DocumentJSONWriter, n, _ int) {
+			w.IntegerField(0, 0, n, 0)
+		}); err == nil {
+			t.Fatalf("accepted a property width of %d", width)
+		}
+	}
+}
+
+func TestGeneratedIntegerEntry(t *testing.T) {
+	numbers := []int64{math.MinInt64, math.MinInt32, -1, 0, 9, 10, 99, 100, 999, 1000, 9999, 10000,
+		math.MaxInt32, math.MaxUint32, math.MaxUint32 + 1, math.MaxInt64}
+	for _, key := range numbers {
+		for _, value := range numbers {
+			want := "{\"" + strconv.FormatInt(key, 10) + "\":" + strconv.FormatInt(value, 10) + "}"
+			for _, capacity := range []int{1, 11, 12, 64} {
+				var guard [65]byte
+				guard[capacity] = 0xfe
+				w := DocumentJSONWriter{jsonWriter{data: guard[:0:capacity]}}
+				w.Raw("{")
+				w.IntegerEntry(key, value)
+				w.Raw("}")
+				if string(w.data) != want || guard[capacity] != 0xfe {
+					t.Fatalf("capacity %d: got %q, want %q with untouched guard", capacity, w.data, want)
+				}
+			}
+		}
+	}
+}
 
 func TestGeneratedFloatField(t *testing.T) {
 	for _, head := range []string{"{\"\":", ",\"x\":", "{\"ab\":", ",\"xyz\":", "{\"abcd\":"} {

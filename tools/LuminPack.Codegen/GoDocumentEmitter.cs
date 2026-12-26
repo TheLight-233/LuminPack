@@ -36,6 +36,7 @@ internal static partial class PortableGenerateCommand
         string Symbol(JsonObject c) => ReferenceEquals(c, root) ? rootName + "Model" : rootName + "_" + Identifier(Id(c));
         string Field(JsonObject m) => "F" + Identifier(PortableManifest.Text(m, "name"));
         string Kind(JsonObject w) => PortableManifest.Text(w, "kind");
+        bool Integer(JsonObject w) => Kind(w) == "scalar" && (string?)w["type"] is "byte" or "int" or "long";
         JsonObject Child(JsonObject w, string key) => (JsonObject)w[key]!;
         string Type(JsonObject w) => Kind(w) switch
         {
@@ -99,6 +100,15 @@ internal static partial class PortableGenerateCommand
         int jsonDepth = (int?)settings["jsonDepth"] ?? 1024;
         string limits = "limits" + rootName;
         void Line(string s) => outp.AppendLine(s);
+        static ulong PropertyWord(string head, int offset)
+        {
+            // Document eligibility guarantees one plain ASCII byte per character.
+            ulong word = 0;
+            for (int i = offset; i < head.Length && i < offset + 8; i++)
+                word |= (ulong)head[i] << (8 * (i - offset));
+            return word;
+        }
+
         Line($"var {limits} = luminpack.GeneratedLimits{{Input:{((bool?)settings["trusted"] == true ? int.MaxValue : Bound("maxInput", int.MaxValue))}, Collection:{Bound("maxCollection", int.MaxValue)}, String:{Bound("maxString", int.MaxValue)}, Depth:{Bound("maxDepth", 512)}, JSONDepth:{(jsonDepth > 0 ? Math.Min(jsonDepth, 1024) : 1024)}, Complete:{((bool?)schema["requireCompleteBinaryInput"] != false ? "true" : "false")}}}");
         foreach (var c in contracts.Values)
         {
@@ -271,7 +281,9 @@ internal static partial class PortableGenerateCommand
                         Line($"w.AppendFixed(unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(v))),len(v)*{fixedBlock.Width}));return}}");
                     }
                     Line(json ? "for i,x:=range v {if i>0 {w.Raw(\",\")}" : textKey ? "for i,x:=range v {" : "for _,x:=range v {");
-                    if (dict)
+                    if (json && obj && Integer(Child(w, "key")) && Integer(Child(w, "value")))
+                        Line("w.IntegerEntry(int64(x.Key),int64(x.Value))");
+                    else if (dict)
                     {
                         if (textKey)
                             Line("if !x.Key.Present {luminpack.DocumentError(\"null dictionary key\")}");
@@ -404,13 +416,19 @@ internal static partial class PortableGenerateCommand
                         if (json)
                         {
                             string head = (m.index == 0 ? "{" : ",") + "\"" + (string)m.value["name"]! + "\":";
+                            if (head.Length <= 16 && Integer(wire))
+                            {
+                                Line($"w.IntegerField({PropertyWord(head, 0)},{PropertyWord(head, 8)},{head.Length},int64(v.{Field(m.value)}))");
+                                continue;
+                            }
+                            if (head.Length <= 16 && Kind(wire) == "scalar" && (string?)wire["type"] == "bool")
+                            {
+                                Line($"if v.{Field(m.value)} {{w.Raw({Quote(head + "true")})}} else {{w.Raw({Quote(head + "false")})}}");
+                                continue;
+                            }
                             if (Kind(wire) == "scalar" && (string?)wire["type"] == "float" && head.Length <= 8)
                             {
-                                // The document eligibility check requires plain ASCII names.
-                                ulong word = 0;
-                                for (int i = 0; i < head.Length; i++)
-                                    word |= (ulong)head[i] << (8 * i);
-                                Line($"w.FloatField({word},{head.Length},v.{Field(m.value)})");
+                                Line($"w.FloatField({PropertyWord(head, 0)},{head.Length},v.{Field(m.value)})");
                                 continue;
                             }
                             Line("w.Raw(" + Quote(head) + ")");

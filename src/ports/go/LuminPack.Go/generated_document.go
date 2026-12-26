@@ -395,6 +395,45 @@ func (w *DocumentJSONWriter) Float(v float32) {
 	w.data = appendJSONFloat32(w.data, math.Float32bits(v))
 }
 
+// IntegerField writes a generated ASCII property and a Byte, Int32 or Int64.
+func (w *DocumentJSONWriter) IntegerField(first, second uint64, width int, v int64) {
+	if width < 4 || width > 16 {
+		fail(-1, "invalid generated JSON property width")
+	}
+	// The unused suffix stays inside the private writer scratch space.
+	start := len(w.data)
+	data := binary.LittleEndian.AppendUint64(w.data, first)
+	data = binary.LittleEndian.AppendUint64(data, second)
+	data = data[:start+width]
+	if uint64(v) < 10_000 {
+		w.data = appendPackedJSON(data, uint32(v))
+		return
+	}
+	if uint64(v) <= math.MaxUint32 {
+		w.data = appendJSONUint32(data, uint32(v))
+		return
+	}
+	w.data = appendJSONInt64(data, v)
+}
+
+// IntegerEntry writes a decimal object key and its integral value.
+func (w *DocumentJSONWriter) IntegerEntry(key, value int64) {
+	start := len(w.data)
+	// Reserve at most four digits per number, two quotes and a colon.
+	if uint64(key) < 10_000 && uint64(value) < 10_000 && cap(w.data)-start >= 11 {
+		data := w.data[start : start+11]
+		data[0] = '"'
+		binary.LittleEndian.PutUint32(data[1:], jsonDecimalTables.heads[key])
+		next := 1 + int(jsonDecimalTables.lengths[key])
+		binary.LittleEndian.PutUint16(data[next:], '"'|':'<<8)
+		binary.LittleEndian.PutUint32(data[next+2:], jsonDecimalTables.heads[value])
+		w.data = w.data[:start+next+2+int(jsonDecimalTables.lengths[value])]
+		return
+	}
+	data := appendJSONInt64(append(w.data, '"'), key)
+	w.data = appendJSONInt64(append(data, '"', ':'), value)
+}
+
 // FloatField writes a generated four- to eight-byte property head and its Single.
 func (w *DocumentJSONWriter) FloatField(head uint64, width int, v float32) {
 	if width < 4 || width > 8 {
