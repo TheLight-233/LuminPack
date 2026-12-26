@@ -414,6 +414,10 @@ internal static class FormatterCapabilities
                 CanCompareImmutableBytes(compilation, named.TypeArguments[1])) &&
                 FormatterConcurrentTraits.HasFreshStringMapReader(compilation, named.OriginalDefinition))
                 result.Add("FreshStringMap");
+            if (modern && !unity && named.TypeArguments[1] is INamedTypeSymbol { IsSealed: true, TypeKind: TypeKind.Class } record &&
+                TypeModelFactory.IsPackable(record) && !TypeModelFactory.TracksReferences(record) &&
+                FormatterConcurrentTraits.HasFreshPayloadMapReader(compilation, named.OriginalDefinition))
+                result.Add("FreshPayloadMap");
         }
         if (definition == "System.Collections.Generic.Dictionary" && modern && !unity && CallbackFree(named.TypeArguments[0]))
         {

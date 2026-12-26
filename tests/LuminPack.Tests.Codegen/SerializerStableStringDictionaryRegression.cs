@@ -27,9 +27,11 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadCompactProperty")));
         var noFreshMap = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "ReadFreshStringMap")));
+        var noPayloadMap = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+            FrameworkRuntimeMetadata.WithoutMethods(path, "TryReadFreshPayloadMap")));
         string? transcript = null;
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-        foreach (var input in new[] { compilation, previous, noCapacity, noProperty, noFreshMap, compilation })
+        foreach (var input in new[] { compilation, previous, noCapacity, noProperty, noFreshMap, noPayloadMap, compilation })
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
             using var stream = new MemoryStream();
@@ -40,7 +42,8 @@ internal static class SerializerStableStringDictionaryRegression
 
             string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()));
             bool expected = input != previous;
-            if (generated.Contains(".ReadFreshStringMap<int, TLuminProfile>", StringComparison.Ordinal) != (input != noFreshMap) ||
+            if (generated.Contains(".TryReadFreshPayloadMap<", StringComparison.Ordinal) != (input != noPayloadMap) ||
+                generated.Contains(".ReadFreshStringMap<int, TLuminProfile>", StringComparison.Ordinal) != (input != noFreshMap) ||
                 generated.Contains(".ReadFreshStringMap<string, TLuminProfile>", StringComparison.Ordinal) != (input != noFreshMap) ||
                 generated.Contains(".TryReadCompactProperty<", StringComparison.Ordinal) != (input != noProperty) ||
                 generated.Contains(".GetObjectCapacityHint<", StringComparison.Ordinal) != (input != noCapacity) ||
@@ -250,6 +253,7 @@ internal static class SerializerStableStringDictionaryRegression
         public sealed class Entry
         {
             public int Number;
+            public string Text;
             [LuminPackOnDeserialized] public void After() { }
         }
 
@@ -259,12 +263,34 @@ internal static class SerializerStableStringDictionaryRegression
             public Dictionary<string, string> Map;
         }
 
+        [LuminPackable, LuminPackOption(UntrustedData = true, MaxStringLength = 4)]
+        public sealed class BoundedObjects
+        {
+            public Dictionary<string, Entry> Items;
+        }
+
         public static class Calls
         {
             public static void CheckLimitedMap()
             {
                 foreach (bool longKeys in new[] { false, true })
                 {
+                    var items = new Dictionary<string, Entry>();
+                    for (int i = 0; i < 12; ++i)
+                        items.Add((longKeys ? "exceeds-" : "k") + i, new Entry { Number = i, Text = longKeys ? "ok" : "long text" });
+                    var ordinary = LuminPackSerializer.Serialize(items);
+                    for (int i = 0; i < 5; ++i)
+                    {
+                        var roundTrip = LuminPackSerializer.Deserialize<Dictionary<string, Entry>>(ordinary);
+                        foreach (var pair in items)
+                            if (roundTrip[pair.Key].Text != pair.Value.Text || roundTrip[pair.Key].Number != pair.Value.Number)
+                                throw new System.Exception("A fresh object dictionary lost a key or a value.");
+                    }
+                    var constrained = LuminPackSerializer.Serialize(new BoundedObjects { Items = items });
+                    bool rejected = false;
+                    try { _ = LuminPackSerializer.Deserialize<BoundedObjects>(constrained); }
+                    catch (System.Exception) { rejected = true; }
+                    if (!rejected) throw new System.Exception("A fresh object dictionary skipped an enclosing text limit.");
                     var map = new Dictionary<string, string>();
                     for (int i = 0; i < 12; ++i)
                         map.Add((longKeys ? "exceeds-" : "k") + i, longKeys ? "ok" : "long value");

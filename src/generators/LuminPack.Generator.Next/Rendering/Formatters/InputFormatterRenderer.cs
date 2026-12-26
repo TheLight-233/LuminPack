@@ -55,6 +55,13 @@ internal static class InputFormatterRenderer
                 if (set.Options.Net8 && owner.Definition == "System.Collections.Generic.List" &&
                     CheckedUnion(owner.Arguments[0]) is { } listItem)
                     return ContiguousOwnerFile.Render(set, owner, GeneratedOperations.BinaryRead, ContiguousShape.List, listItem);
+                if (owner.Supports("FreshPayloadMap") && owner.Arguments[1].OrdinaryObject &&
+                    FormatterRegistry.FindDictionary(owner.Type) is { } payloadMap)
+                {
+                    var fact = new DictionaryOwnerFact(payloadMap, owner.Type, owner.Arguments[0].Type,
+                        owner.Arguments[1].Type, contract: owner);
+                    return PayloadDictionaryOwnerFile.Render(set, fact, GeneratedOperations.BinaryRead, checkedUnion: null);
+                }
                 if (owner.Definition == "System.Collections.Generic.Dictionary" && CheckedUnion(owner.Arguments[1]) is { } value &&
                     FormatterRegistry.FindDictionary(owner.Type) is { } family)
                 {

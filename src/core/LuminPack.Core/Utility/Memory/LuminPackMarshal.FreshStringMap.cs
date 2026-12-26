@@ -53,6 +53,116 @@ public static partial class LuminPackMarshal
         return ReadFreshStringMapCore<TValue>(ref reader, count);
     }
 
+    /// <summary>Reads an ordinary object dictionary with per-entry publication and verified string keys.</summary>
+    /// <typeparam name="TValue">The object value type.</typeparam>
+    /// <typeparam name="TReader">The generated value reader.</typeparam>
+    /// <typeparam name="TOptions">The stateless binary profile.</typeparam>
+    /// <param name="reader">The checked input after the dictionary count.</param>
+    /// <param name="count">The validated entry count.</param>
+    /// <param name="value">The empty destination, published before reading the first entry.</param>
+    /// <returns>True after decoding the dictionary, or false before consuming any input.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool TryReadFreshPayloadMap<TValue, TReader, TOptions>(scoped ref LuminPackReader reader, int count,
+        scoped ref Dictionary<string, TValue> value)
+        where TReader : struct, ILuminPackReader<TValue>
+        where TOptions : struct, ILuminPackOptions
+    {
+        if ((typeof(TOptions) != typeof(LuminPackUtf16LengthOptions) && typeof(TOptions) != typeof(LuminPackDefaultOptions)) ||
+            count is < 8 or > 4096 || value is not null ||
+            !CanPopulateDictionaryEntries<string, TValue>() || UsesLegacyHashTableFreeEntryEncoding)
+            return false;
+        ReadFreshPayloadMapCore<TValue, TReader, TOptions>(ref reader, count, ref value!);
+        return true;
+    }
+
+    /// <summary>Links a verified prefix in insertion order, publishing each pair only after its value succeeds.</summary>
+    /// <typeparam name="TValue">The generated payload type.</typeparam>
+    /// <typeparam name="TReader">The payload's reader strategy.</typeparam>
+    /// <typeparam name="TOptions">The compiled input profile.</typeparam>
+    /// <param name="reader">The live input at the first key.</param>
+    /// <param name="count">The validated entry count.</param>
+    /// <param name="value">The caller's destination.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ReadFreshPayloadMapCore<TValue, TReader, TOptions>(scoped ref LuminPackReader reader, int count,
+        scoped ref Dictionary<string, TValue> value)
+        where TReader : struct, ILuminPackReader<TValue>
+        where TOptions : struct, ILuminPackOptions
+    {
+        var result = value = new Dictionary<string, TValue>(count);
+        var view = GetDictionaryView<string, TValue>(result!);
+        var weak = Volatile.Read(ref _lastStringIndex);
+        int i = 0;
+        if (weak is not null && weak.TryGetTarget(out var index) && index.Keys.Length == count &&
+            index.Buckets.Length == view._buckets.Length && ReferenceEquals(index.Comparer, view._comparer))
+        {
+            reader.EnsureReadable(0);
+            var entries = view._entries;
+            int[] heads = view._buckets;
+            ulong multiplier = view._fastModMultiplier;
+            ref int version = ref view._version;
+            ref int used = ref view._count;
+            ref int free = ref view._freeCount;
+            do
+            {
+                ref var prior = ref index.Keys[i];
+                string key = prior.Key;
+                if (!TryReadMapKey(ref reader, key))
+                    break;
+                TValue item = default!;
+                default(TReader).Read<TOptions>(ref reader, ref item);
+                // Constructors and callbacks see the dictionary. A resize, removal, clear or replacement
+                // discards the prefix proof. Insert this pair normally without replaying its value.
+                if (!ReferenceEquals(value, result) || version != i || used != i || free != 0 ||
+                    !ReferenceEquals(entries, view._entries) || !ReferenceEquals(heads, view._buckets))
+                {
+                    value.Add(key, item);
+                    ++i;
+                    break;
+                }
+                ref var entry = ref entries[i];
+                entry.Key = key;
+                entry.Value = item;
+                entry.HashCode = prior.Hash;
+                entry.Next = prior.Next;
+                heads[FastMod(prior.Hash, (uint)heads.Length, multiplier)] = i + 1;
+                used = version = i + 1;
+            }
+            while (++i < count);
+            if (i == count)
+                return;
+        }
+        ReadPayloadMapTail<TValue, TReader, TOptions>(ref reader, count, i, ref value, result);
+    }
+
+    /// <summary>Performs ordinary streaming insertion after an index miss or a mutation during a value read.</summary>
+    /// <typeparam name="TValue">The generated payload type.</typeparam>
+    /// <typeparam name="TReader">The payload's reader strategy.</typeparam>
+    /// <typeparam name="TOptions">The compiled input profile.</typeparam>
+    /// <param name="reader">The live input at the first unconsumed key.</param>
+    /// <param name="count">The total entry count.</param>
+    /// <param name="i">The length of the consumed prefix.</param>
+    /// <param name="value">The caller's possibly replaced dictionary.</param>
+    /// <param name="result">The initially allocated dictionary.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ReadPayloadMapTail<TValue, TReader, TOptions>(scoped ref LuminPackReader reader, int count, int i,
+        scoped ref Dictionary<string, TValue> value, Dictionary<string, TValue> result)
+        where TReader : struct, ILuminPackReader<TValue>
+        where TOptions : struct, ILuminPackOptions
+    {
+        var view = GetDictionaryView<string, TValue>(result!);
+        do
+        {
+            string key = reader.ReadUtf16LengthString(null)!;
+            TValue item = default!;
+            default(TReader).Read<TOptions>(ref reader, ref item);
+            value.Add(key, item);
+        }
+        while (++i < count);
+        if (ReferenceEquals(result, value) && view._count == count && view._freeCount == 0 && view._version == count)
+            RememberStringMapIndex(view, count, published: true);
+    }
+
     /// <summary>Reads values in order and links a complete unpublished table before committing the input.</summary>
     /// <typeparam name="TValue">The value type verified at entry.</typeparam>
     /// <param name="reader">The checked reader at the first key.</param>
@@ -76,13 +186,8 @@ public static partial class LuminPackMarshal
             do
             {
                 string key = prior.Key;
-                if (!input.TryPeekUtf16Payload(key.Length, out int bytes, out bool compact))
+                if (!TryReadMapKey(ref input, key))
                     break;
-                ref byte payload = ref Unsafe.Add(ref input.Cursor, sizeof(int));
-                if (compact ? !StringSerializer.MatchesLatin1(ref payload, key) :
-                    !MemoryMarshal.CreateReadOnlySpan(ref payload, bytes).SequenceEqual(MemoryMarshal.AsBytes(key.AsSpan())))
-                    break;
-                input.Advance(sizeof(int) + bytes);
                 entry.Key = key;
                 entry.Value = ReadMapValue<TValue>(ref input);
                 entry.HashCode = prior.Hash;
@@ -124,6 +229,23 @@ public static partial class LuminPackMarshal
         return result;
     }
 
+    /// <summary>Consumes a complete equal key and leaves a different record for ordinary decoding.</summary>
+    /// <param name="input">The checked cursor at the key.</param>
+    /// <param name="key">The immutable key at this position in a prior index.</param>
+    /// <returns>Whether the entire key matched.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryReadMapKey(scoped ref LuminPackReader input, string key)
+    {
+        if (!input.TryPeekUtf16Payload(key.Length, out int bytes, out bool compact))
+            return false;
+        ref byte payload = ref Unsafe.Add(ref input.Cursor, sizeof(int));
+        if (compact ? !StringSerializer.MatchesLatin1(ref payload, key) :
+            !MemoryMarshal.CreateReadOnlySpan(ref payload, bytes).SequenceEqual(MemoryMarshal.AsBytes(key.AsSpan())))
+            return false;
+        input.Advance(sizeof(int) + bytes);
+        return true;
+    }
+
     /// <summary>Reads an independent string or fixed-width scalar from a validated profile.</summary>
     /// <typeparam name="TValue">The string or raw scalar type checked by the caller.</typeparam>
     /// <param name="input">The cursor after the key.</param>
@@ -145,12 +267,14 @@ public static partial class LuminPackMarshal
     /// <typeparam name="TValue">The decoded value type, which the index does not retain.</typeparam>
     /// <param name="view">The newly linked dictionary.</param>
     /// <param name="count">The validated entry count.</param>
+    /// <param name="published">Whether the entries are already visible to the caller.</param>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void RememberStringMapIndex<TValue>(DictionaryView<string, TValue> view, int count)
+    private static void RememberStringMapIndex<TValue>(DictionaryView<string, TValue> view, int count, bool published = false)
     {
-        if (view._comparer is null || view._buckets.Length > 8192)
+        if (view._comparer is null || view._buckets is not { Length: > 0 and <= 8192 } ||
+            view._entries is not { } entries || entries.Length < count)
             return;
-        ref var first = ref GetNotNullArrayReference(view._entries);
+        ref var first = ref GetNotNullArrayReference(entries);
         uint sample = unchecked((uint)count * 397 ^ first.HashCode ^ Unsafe.Add(ref first, count / 2).HashCode ^
             Unsafe.Add(ref first, count - 1).HashCode);
         if (Volatile.Read(ref _stringMapSample) != sample)
@@ -165,7 +289,7 @@ public static partial class LuminPackMarshal
         {
             ref var entry = ref Unsafe.Add(ref first, i);
             sequence = unchecked(sequence * 31 + entry.HashCode);
-            int length = entry.Key.Length;
+            int length = entry.Key?.Length ?? int.MaxValue;
             if (length > 64 || (chars += length) > 65536)
                 return;
         }
@@ -174,6 +298,34 @@ public static partial class LuminPackMarshal
             Volatile.Write(ref _stringMapOrder, sequence);
             return;
         }
+        if (published)
+        {
+            // Never trust links from a caller-visible dictionary. Rebuild a private key-only table
+            // on admission, validating uniqueness and allowing the runtime's collision fallback.
+            if (!CanPopulateDictionaryEntries<string, byte>())
+                return;
+            var copy = new Dictionary<string, byte>(count);
+            for (int i = 0; i < count; ++i)
+            {
+                var key = Unsafe.Add(ref first, i).Key;
+                if (key is null || !copy.TryAdd(key, 0))
+                    return;
+            }
+            var safe = GetDictionaryView<string, byte>(copy);
+            if (ReferenceEquals(view._comparer, safe._comparer))
+                PublishStringMapIndex(safe, count);
+            return;
+        }
+        PublishStringMapIndex(view, count);
+    }
+
+    /// <summary>Copies keys and links only from a private, completely populated dictionary.</summary>
+    /// <typeparam name="TValue">The discarded value type.</typeparam>
+    /// <param name="view">The verified dictionary layout.</param>
+    /// <param name="count">The number of live pairs.</param>
+    private static void PublishStringMapIndex<TValue>(DictionaryView<string, TValue> view, int count)
+    {
+        ref var first = ref GetNotNullArrayReference(view._entries);
         var candidate = new StringMapIndex(view._comparer, count, view._buckets);
         for (int i = 0; i < count; ++i)
         {

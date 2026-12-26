@@ -16,9 +16,9 @@ internal static class PayloadDictionaryOwnerFile
     /// <param name="operations">The operations requested for this owner.</param>
     /// <returns>The complete source.</returns>
     internal static string Render(SharedFormatterSet set, DictionaryOwnerFact fact, GeneratedOperations operations) =>
-        Render(set, fact, operations, null);
+        PairedDictionaryOwnerTemplate.Render(set, fact, operations, Spec, retainStringKeys: true, allowFreshPayloadMap: true);
 
-    /// <summary>Renders the same dictionary traversal with checked fresh Union elements when requested.</summary>
+    /// <summary>Keeps direct key and element calls for checked readers, including fresh Union elements.</summary>
     /// <param name="set">The shared formatter owners and publication options.</param>
     /// <param name="fact">The fact supplied to <c>Render</c>.</param>
     /// <param name="operations">The serialization operations selected for emission.</param>
@@ -56,6 +56,11 @@ internal static class PayloadDictionaryOwnerFile
         {
             FreshUnionDictionary(c, union);
             return;
+        }
+        if (c.FreshPayloadMap)
+        {
+            w.Line("if (global::LuminPack.Code.LuminPackMarshal.TryReadFreshPayloadMap<" + c.Value + ", MapValueReader, TLuminProfile>(ref operationState, length, ref value))");
+            w.Line("    goto operationComplete_RootRead;");
         }
         w.Line("value = new " + c.Dictionary + "(length);");
         w.Blank();

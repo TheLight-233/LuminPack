@@ -83,6 +83,9 @@ internal sealed partial class PairedDictionaryContext
     /// <summary>Whether the value uses the ordinary generated object contract.</summary>
     internal bool OrdinaryObjectValue => !_nativeEntries && _contract?.Arguments[1].OrdinaryObject == true;
 
+    /// <summary>Whether the fresh object dictionary can use the generated element reader in Core.</summary>
+    internal bool FreshPayloadMap { get; }
+
     /// <summary>The value that can run in a dense traversal without invoking user code.</summary>
     internal PayloadRenderModel? DenseCompoundValue =>
         FormatterElementEmitter.ReservableCollectionElement(_set, _contract?.Arguments[1] ?? _set.FindFormatter(Value));
@@ -123,10 +126,11 @@ internal sealed partial class PairedDictionaryContext
     /// <param name="set">The shared formatter publication facts.</param>
     /// <param name="nativeEntries">The native entries used by this operation.</param>
     /// <param name="checkedUnion">The fresh Union value operation under the enclosing input policy.</param>
+    /// <param name="allowFreshPayloadMap">Whether all input operations use their ordinary unrestricted profile.</param>
     internal PairedDictionaryContext(CodeWriter writer, string dictionary, string key, string value, string memory, string extension,
         string source = "value", string keyMember = "Key", string valueMember = "Value", PayloadRenderModel? payload = null,
         bool forwardedValue = false, FormatterModel? contract = null, SharedFormatterSet set = default, bool nativeEntries = false,
-        PayloadRenderModel? checkedUnion = null)
+        PayloadRenderModel? checkedUnion = null, bool allowFreshPayloadMap = false)
     {
         _checkedUnion = checkedUnion;
         _nativeEntries = nativeEntries;
@@ -146,6 +150,8 @@ internal sealed partial class PairedDictionaryContext
         Value = value;
         Memory = memory;
         Pair = "global::System.Collections.Generic.KeyValuePair<" + key + ", " + value + ">";
+        FreshPayloadMap = allowFreshPayloadMap && Key == "string" && OrdinaryObjectValue &&
+            _contract?.Supports("FreshPayloadMap") == true && _contract.Arguments[0].Definition == FormatterRegistry.String;
     }
 
     /// <summary>Writes one entry member to the isolated operation state.</summary>
@@ -873,10 +879,11 @@ internal static class PairedDictionaryOwnerTemplate
     /// <param name="operations">The operations requested for this owner.</param>
     /// <param name="spec">The family algorithms.</param>
     /// <param name="checkedUnion">The fresh Union value operation under the enclosing input policy.</param>
+    /// <param name="allowFreshPayloadMap">Whether the generated map reader can consume unrestricted keys and values.</param>
     /// <param name="retainStringKeys">Whether the binary read preserves existing equivalent key instances.</param>
     /// <returns>The complete source.</returns>
     internal static string Render(SharedFormatterSet set, DictionaryOwnerFact fact, GeneratedOperations operations, PairedDictionarySpec spec,
-        PayloadRenderModel? checkedUnion = null, bool retainStringKeys = false)
+        PayloadRenderModel? checkedUnion = null, bool retainStringKeys = false, bool allowFreshPayloadMap = false)
     {
         using var w = new CodeWriter(set.AvailableAliases);
         string serializer = w.A("LuminPackSerializer");
@@ -905,7 +912,7 @@ internal static class PairedDictionaryOwnerTemplate
         const string generic = "    where TLuminProfile : struct, ";
         bool propertyKeys = fact.Family.IsMap && DictionaryJsonPropertyReader.Supports(key);
         var context = new PairedDictionaryContext(w, dictionary, key, value, memory, extension, spec.Source, spec.KeyMember, spec.ValueMember,
-            fact.Element, fact.ForwardedValue, fact.Contract, set, nativeEntries, checkedUnion);
+            fact.Element, fact.ForwardedValue, fact.Contract, set, nativeEntries, checkedUnion, allowFreshPayloadMap);
         bool optimizeTreeWrite = context.OptimizeBinaryTraversal &&
             (context.Supports("CopyImmutableHashTree") || context.Supports("CopyImmutableSortedTree"));
         bool localReader = fact.Element == null && !fact.ForwardedValue && fact.Contract == null;
@@ -1040,7 +1047,7 @@ internal static class PairedDictionaryOwnerTemplate
                     w.Close();
                     w.Blank();
                     // This stateless reader preserves the closed element strategy even for a shared generic owner.
-                    if (context.Supports("ImmutableStringDictionaryReader"))
+                    if (context.Supports("ImmutableStringDictionaryReader") || context.FreshPayloadMap)
                     {
                         w.Line("private readonly struct MapValueReader : global::LuminPack.Code.ILuminPackReader<" + context.Value + ">");
                         w.Open();

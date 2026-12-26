@@ -117,6 +117,36 @@ internal static class FormatterConcurrentTraits
                 SymbolEqualityComparer.Default.Equals(method.ReturnType, dictionary.Construct(key, method.TypeParameters[0])));
     }
 
+    /// <summary>Checks the streaming string-key dictionary reader and its stateless value strategy.</summary>
+    /// <param name="compilation">The consumer compilation.</param>
+    /// <param name="dictionary">The open dictionary definition.</param>
+    /// <returns>Whether the complete generated call is supported.</returns>
+    internal static bool HasFreshPayloadMapReader(Compilation compilation, INamedTypeSymbol dictionary)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader");
+        var profile = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        var strategy = compilation.GetTypeByMetadataName("LuminPack.Code.ILuminPackReader`1");
+        var key = compilation.GetSpecialType(SpecialType.System_String);
+        return owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && reader != null && profile != null &&
+            strategy is { TypeKind: TypeKind.Interface, DeclaredAccessibility: Accessibility.Public } &&
+            owner.GetMembers("TryReadFreshPayloadMap").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 3, ReturnsByRef: false,
+                    ReturnsByRefReadonly: false, ReturnType.SpecialType: SpecialType.System_Boolean, Parameters.Length: 3 } &&
+                method.TypeParameters[0] is { HasValueTypeConstraint: false, HasReferenceTypeConstraint: false,
+                    HasNotNullConstraint: false, HasConstructorConstraint: false, ConstraintTypes.Length: 0 } &&
+                Strategy(method.TypeParameters[1], strategy.Construct(method.TypeParameters[0])) &&
+                Strategy(method.TypeParameters[2], profile) &&
+                method.Parameters[0].RefKind == RefKind.Ref && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, reader) &&
+                method.Parameters[1] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32 } &&
+                method.Parameters[2].RefKind == RefKind.Ref &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[2].Type, dictionary.Construct(key, method.TypeParameters[0])));
+
+        static bool Strategy(ITypeParameterSymbol parameter, ITypeSymbol contract) =>
+            parameter.HasValueTypeConstraint && !parameter.HasUnmanagedTypeConstraint && parameter.ConstraintTypes.Length == 1 &&
+            SymbolEqualityComparer.Default.Equals(parameter.ConstraintTypes[0], contract);
+    }
+
     /// <summary>Checks the optional checked ordered-key reader for direct raw values.</summary>
     /// <param name="compilation">The actual consumer references.</param>
     /// <param name="dictionary">The open framework dictionary type.</param>
