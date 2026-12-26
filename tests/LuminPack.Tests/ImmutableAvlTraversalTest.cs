@@ -127,6 +127,29 @@ public sealed class ImmutableAvlTraversalTest
     }
 #endif
 
+    /// <summary>Checks short signed prefixes and the duplicate or disordered fallback with private storage.</summary>
+    [Fact]
+    public void ShortIntegerHashTreesKeepTraversalAndPersistentUpdates()
+    {
+        int[][] inputs =
+        [
+            [int.MinValue], [int.MaxValue], [0, 0], [-7, 4], [4, -7],
+            [int.MinValue, -1, 0, 1, int.MaxValue], [-3, -1, -3, 1, 2, 0, 7]
+        ];
+        foreach (int[] values in inputs)
+        {
+            int[] storage = [.. values, 63];
+            var expected = ImmutableHashSet.CreateRange(values);
+            var actual = LuminTreeStorage.CreateFrameworkImmutableHashSet(storage, values.Length);
+            Array.Fill(storage, 63);
+            Assert.Same(EqualityComparer<int>.Default, actual.KeyComparer);
+            Assert.Equal(expected.ToArray(), actual.ToArray());
+            Assert.Equal(expected.Add(91).Remove(values[0]).ToArray(), actual.Add(91).Remove(values[0]).ToArray());
+            Assert.Contains(values[0], actual);
+            Assert.DoesNotContain(91, actual);
+        }
+    }
+
     /// <summary>Exercises signed order, shuffled input, AVL height boundaries and persistent hash nodes after edits.</summary>
     [Fact]
     public void DistinctHashTreesRemainBalancedAndIndependent()
