@@ -225,7 +225,7 @@ public sealed class ScalarStorageReuseTest
     [Fact]
     public void RawSpanReadsTolerateUnalignedOverlap()
     {
-        foreach (int length in Enumerable.Range(0, 260).Concat(new[] { 511, 512, 513, 1023, 1024, 1025 }))
+        foreach (int length in Enumerable.Range(0, 514).Concat(new[] { 1023, 1024, 1025 }))
         {
             foreach (int displacement in new[] { -33, -16, -7, -1, 0, 1, 15, 16, 31, length, length + 1 })
             {

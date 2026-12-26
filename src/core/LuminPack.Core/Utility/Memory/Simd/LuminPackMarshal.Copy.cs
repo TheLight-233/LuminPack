@@ -86,15 +86,13 @@ public static partial class LuminPackMarshal
 #if NET8_0_OR_GREATER
         if (AdvSimd.Arm64.IsSupported && count > 128 && count <= 512)
         {
-            // Only disjoint ranges reach this loop. The last group may repeat bytes from
-            // the previous group and ends exactly at the validated payload boundary.
+            // Both leading groups fit every disjoint range here. The final group may
+            // repeat some bytes and ends exactly at the validated payload boundary.
             nuint last = count - 64;
-            nuint offset = 0;
-            do
-            {
+            CopySliceGroup(ref destination, ref source, 0);
+            CopySliceGroup(ref destination, ref source, 64);
+            for (nuint offset = 128; offset < last; offset += 64)
                 CopySliceGroup(ref destination, ref source, offset);
-                offset += 64;
-            } while (offset < last);
             CopySliceGroup(ref destination, ref source, last);
             return;
         }
