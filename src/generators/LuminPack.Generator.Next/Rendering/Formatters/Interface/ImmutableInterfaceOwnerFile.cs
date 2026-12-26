@@ -464,7 +464,8 @@ internal static partial class ImmutableInterfaceOwnerFile
         w.Line("int position = " + reader + ".Position;");
         w.Line(reader + ".Advance(bytes);");
         w.Line("var window = LuminImmutablePayload.SelectSequence<" + target + ">(");
-        w.Line("    " + reader + ".Buffer.Slice(position, bytes), length, " + eager + ", value, out var completed, out var snapshot);");
+        w.Line("    " + reader + ".Buffer.Slice(position, bytes), length, " + memory + ".SizeOf<" + scalar + ">(), " +
+            eager + ", value, out var completed, out var snapshot);");
         w.Line("if (completed is not null)");
         w.Open();
         w.Line("value = completed;");

@@ -362,6 +362,44 @@ public sealed class ImmutableScalarPayloadTest
         Assert.Equal(original, LuminPackSerializer.Serialize(priorSet));
     }
 
+    /// <summary>Exercises the shortest legal middle sample and edits outside all three sampled words.</summary>
+    /// <param name="count">The number of one-byte elements in each unaligned input.</param>
+    [Theory]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(9)]
+    [InlineData(15)]
+    [InlineData(16)]
+    [InlineData(17)]
+    public void LinearSamplesStayInsideTheCheckedPayload(int count)
+    {
+        byte[] items = Enumerable.Range(1, count).Select(i => (byte)i).ToArray();
+        byte[] record = LuminPackSerializer.Serialize(items);
+        byte[] buffer = new byte[record.Length + 1];
+        record.CopyTo(buffer, 1);
+        ImmutableStack<byte> stack = null!;
+        ImmutableQueue<byte> queue = null!;
+        for (int read = 0; read < 4; read++)
+        {
+            Assert.Equal(record.Length, LuminPackSerializer.Deserialize(buffer.AsSpan(1), ref stack));
+            Assert.Equal(record.Length, LuminPackSerializer.Deserialize(buffer.AsSpan(1), ref queue));
+        }
+        var oldStack = stack;
+        var oldQueue = queue;
+        foreach (int index in new[] { count >> 1, 4, count - 1 })
+        {
+            buffer[1 + sizeof(int) + index] ^= 0x80;
+            LuminPackSerializer.Deserialize(buffer.AsSpan(1), ref stack);
+            LuminPackSerializer.Deserialize(buffer.AsSpan(1), ref queue);
+            Assert.Equal(buffer.AsSpan(1 + sizeof(int)).ToArray(), stack.ToArray());
+            Assert.Equal(stack.ToArray(), queue.ToArray());
+            Assert.Equal(items, oldStack.ToArray());
+            Assert.Equal(items, oldQueue.ToArray());
+        }
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(buffer.AsSpan(1, record.Length - 1), ref queue));
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(buffer.AsSpan(1, record.Length - 1), ref stack));
+    }
+
     /// <summary>Warms two records with identical endpoints and checks the complete middle and actual result type.</summary>
     /// <param name="count">The number of integers in the queue.</param>
     [Theory]

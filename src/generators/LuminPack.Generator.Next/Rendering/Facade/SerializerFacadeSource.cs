@@ -315,9 +315,9 @@ namespace LuminPack
 
             // Skip comparisons and staging when both recent samples differ in a stream of new records.
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            private static bool AdmitSequence(global::System.ReadOnlySpan<byte> source, int count, int eager)
+            private static bool AdmitSequence(uint bits, int count, int eager)
             {
-                long sample = ((long)count << 32) | Sample(source);
+                long sample = ((long)count << 32) | bits;
                 var slot = s_last ??= new LuminImmutablePayload();
                 if (slot._sequenceProbe == sample || slot._secondProbe == sample)
                     return true;
@@ -331,11 +331,17 @@ namespace LuminPack
             // future hit, and the nodes must be built from exactly that copy.
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static global::System.ReadOnlySpan<byte> SelectSequence<T>(global::System.ReadOnlySpan<byte> payload,
-                int count, int eager, object? current, out T? cached, out LuminImmutablePayload? snapshot) where T : class
+                int count, int width, int eager, object? current, out T? cached, out LuminImmutablePayload? snapshot) where T : class
             {
                 cached = null;
                 snapshot = null;
-                if (count < MinimumTreeCount || payload.Length > Limit || !AdmitSequence(payload, count, eager))
+                if (count < MinimumTreeCount || payload.Length > Limit)
+                    return payload;
+                // The checked payload has at least four bytes from the middle item.
+                // An odd count can put the byte midpoint inside that item.
+                uint bits = Sample(payload) ^ global::System.Runtime.InteropServices.MemoryMarshal.Read<uint>(
+                    payload.Slice((count >> 1) * width));
+                if (!AdmitSequence(bits, count, eager))
                     return payload;
                 if (TryMatch<T>(current, payload, out var same))
                 {
@@ -393,7 +399,7 @@ namespace LuminPack
             {
                 if (count < MinimumTreeCount || (!replacing && count < MinimumSequenceCount))
                     return AdmitSampledTree(payload, count, replacing);
-                return replacing ? AdmitShort(payload) : AdmitSequence(payload, count, MinimumSequenceCount);
+                return replacing ? AdmitShort(payload) : AdmitSequence(Sample(payload), count, MinimumSequenceCount);
             }
 
             // A prior result can seed a persistent edit only when all other storage matches.
