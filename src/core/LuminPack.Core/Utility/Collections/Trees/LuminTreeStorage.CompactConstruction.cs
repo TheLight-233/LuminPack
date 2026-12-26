@@ -34,7 +34,7 @@ public static partial class LuminTreeStorage
             RuntimeFeature.IsDynamicCodeCompiled && Environment.Version is { Major: 10 or 11, Minor: 0 } &&
             RuntimeInformation.ProcessArchitecture is (Architecture.X64 or Architecture.Arm64) && Check(Probe);
 
-        /// <summary>Links two or more items in the same order as the ordinary constructors.</summary>
+        /// <summary>Links one or more items in the same order as the ordinary constructors.</summary>
         /// <param name="items">The completed prefix.</param>
         /// <param name="start">The first index of the subtree.</param>
         /// <param name="count">The subtree size.</param>

@@ -811,7 +811,13 @@ public static partial class LuminTreeStorage
     public static ImmutableSortedSet<T> CreateImmutableSortedSet<T>(T[] items, int count)
     {
         if (count == 1 && items is { Length: > 0 })
+        {
+#if NET10_0_OR_GREATER
+            if (typeof(T).IsPrimitive && BclTrees.ImmutableSortedSet<T>.Available)
+                return BclTrees.ImmutableSortedSet<T>.Build(items, count);
+#endif
             return ImmutableSortedSet.Create<T>(items[0]);
+        }
 #if NET10_0_OR_GREATER
         if (count > 1 && BclTrees.ImmutableSortedSet<T>.Available && IsStrictlyAscending(items, count))
             return BclTrees.ImmutableSortedSet<T>.Build(items, count);
@@ -2239,7 +2245,7 @@ public static partial class LuminTreeStorage
             /// <param name="count">The number of items, at least one.</param>
             /// <returns>The set.</returns>
             internal static System.Collections.Immutable.ImmutableSortedSet<T> Build(T[] items, int count) =>
-                Wrap(count >= 8 && CompactTree<T, SetShape>.Available
+                Wrap(CompactTree<T, SetShape>.Available
                     ? CompactTree<T, SetShape>.Link(items, 0, count, Empty!)
                     : Link(items, 0, count - 1, Empty!), Comparer<T>.Default);
 
@@ -2268,7 +2274,8 @@ public static partial class LuminTreeStorage
                     // Nodes reject a null key, so a reference family relies on the value-type check of the same members.
                     if (default(T) is null)
                         return Wrap(Empty, Comparer<T>.Default).Count == 0 && ImmutableSortedSet<int>.Available;
-                    return Build(new T[1], 1).Count == 1;
+                    // Probe the ordinary constructor even if a compact singleton could skip it.
+                    return Wrap(NewNode(default!, Empty, Empty, true), Comparer<T>.Default).Count == 1;
                 }
                 catch
                 {

@@ -26,7 +26,7 @@ public static partial class LuminTreeStorage
     /// <returns>The immutable list in input order.</returns>
     public static ImmutableList<T> CreateImmutableList<T>(ReadOnlySpan<T> items)
     {
-        if (items.Length >= 8 && ListConstruction<T>.Available)
+        if (!items.IsEmpty && ListConstruction<T>.Available)
             return ListConstruction<T>.Build(items);
         return ImmutableList.Create(items);
     }
@@ -63,7 +63,9 @@ public static partial class LuminTreeStorage
         internal static ImmutableList<T> Build(ReadOnlySpan<T> items) =>
             Wrap(CompactTree<T, ListShape>.Available
                 ? CompactTree<T, ListShape>.Link(items, 0, items.Length, Empty!)
-                : Link(items, 0, items.Length, Empty!));
+                : items.Length == 1
+                    ? New(items[0], Empty!, Empty!, true)
+                    : Link(items, 0, items.Length, Empty!));
 
         /// <summary>Builds a subtree using the framework's median, with the extra item on the left.</summary>
         /// <param name="items">The staged prefix.</param>

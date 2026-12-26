@@ -69,6 +69,35 @@ public sealed class ImmutableAvlTraversalTest
     }
 
 #if NET10_0_OR_GREATER
+    /// <summary>Exercises both median choices and singletons without retaining borrowed scalar storage.</summary>
+    [Fact]
+    public void ShortScalarTreesSurvivePersistentEdits()
+    {
+        for (int count = 1; count <= 17; count++)
+        {
+            int[] expected = Enumerable.Range(0, count).Select(i => 11 * i - 91).ToArray();
+            int[] items = [.. expected, int.MinValue];
+            var list = LuminTreeStorage.CreateImmutableList<int>(items.AsSpan(0, count));
+            var set = LuminTreeStorage.CreateImmutableSortedSet(items, count);
+            Array.Fill(items, -1);
+            var listBuilder = list.ToBuilder();
+            var setBuilder = set.ToBuilder();
+            for (int i = 0; i < count; i++)
+            {
+                Assert.Equal(expected[i], list.ItemRef(i));
+                Assert.Equal(expected[i], set[i]);
+                listBuilder[i] = -1000 - i;
+                Assert.True(setBuilder.Remove(expected[i]));
+            }
+            Assert.Empty(setBuilder);
+            Assert.Equal(-1000, listBuilder[0]);
+            Assert.Equal(expected, list);
+            Assert.Equal(expected, set);
+            Assert.Same(Comparer<int>.Default, set.KeyComparer);
+            Assert.Equal(count, set.Remove(expected[0]).Add(int.MinValue).Count);
+        }
+    }
+
     /// <summary>Checks every short split, partial array ownership, nulls and edits by a builder.</summary>
     [Fact]
     public void StagedListConstructionOwnsOnlyItsLivePrefix()

@@ -166,7 +166,9 @@ internal static class ImmutableListOwnerFile
                         string condition = remember ? "length < LuminImmutablePayload.MinimumTreeCount && " : "";
                         w.Line("if (" + condition + "reader.TryReadSmallNativeSpan<" + scalar + ">(length, out var borrowed))");
                         w.Open();
-                        w.Line("value = global::System.Collections.Immutable.ImmutableList.Create(borrowed);");
+                        w.Line(set.FindFormatter(sequence)?.Supports("ImmutableListSpanConstruction") == true
+                            ? "value = global::LuminPack.Utility.LuminTreeStorage.CreateImmutableList<" + scalar + ">(borrowed);"
+                            : "value = global::System.Collections.Immutable.ImmutableList.Create(borrowed);");
                         w.Line("return;");
                         w.Close();
                     }
