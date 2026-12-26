@@ -285,7 +285,7 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
         var bodyKey = (Api: api, Shape: binaryShape ? bound.Shape : EntryShape.Pooled, Measured: binaryShape && measured);
         // Fixed UTF-16 length writers only apply to the matching profile. Reads still follow the formatter graph.
         if (api == SerializerApi.SerializeArray && profile != RootEntry.DefaultProfile &&
-            bodyKey.Shape.Kind is EntryKind.CompoundDirect or EntryKind.StringSequenceRecord)
+            bodyKey.Shape.Kind is EntryKind.CompoundDirect or EntryKind.StringSequenceRecord or EntryKind.StringMapRecord)
             bodyKey = (api, EntryShape.Pooled, false);
         if (api == SerializerApi.SerializeArray && bodyKey.Shape.AllocatesText && profile != RootEntry.DefaultProfile)
             bodyKey = (api, new EntryShape(bodyKey.Shape.Kind), measured);
@@ -634,7 +634,7 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
         if (shape.Kind == EntryKind.RawScalar)
             return RawWrite;
         if (shape.Kind is EntryKind.RawBagRecord or EntryKind.RawQueueRecord or EntryKind.RawStackRecord or EntryKind.RawImmutableRecord or
-            EntryKind.StringSequenceRecord)
+            EntryKind.StringSequenceRecord or EntryKind.StringMapRecord)
         {
             string family = shape.Kind switch
             {
@@ -642,6 +642,7 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
                 EntryKind.RawQueueRecord => "Queue",
                 EntryKind.RawStackRecord => "Stack",
                 EntryKind.StringSequenceRecord => "StringSequence",
+                EntryKind.StringMapRecord => "StringMap",
                 _ => "Immutable",
             };
             return "                if (global::LuminPack.Code.LuminPackCollectionAccess.TryAllocate" + family + "Record(value) is { } record) return record;\n" +

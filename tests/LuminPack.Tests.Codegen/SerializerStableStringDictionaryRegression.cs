@@ -29,9 +29,11 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "ReadFreshStringMap")));
         var noPayloadMap = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "TryReadFreshPayloadMap")));
+        var noMapRecord = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+            FrameworkRuntimeMetadata.WithoutMethods(path, "TryAllocateStringMapRecord")));
         string? transcript = null;
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-        foreach (var input in new[] { compilation, previous, noCapacity, noProperty, noFreshMap, noPayloadMap, compilation })
+        foreach (var input in new[] { compilation, previous, noCapacity, noProperty, noFreshMap, noPayloadMap, noMapRecord, compilation })
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
             using var stream = new MemoryStream();
@@ -42,7 +44,8 @@ internal static class SerializerStableStringDictionaryRegression
 
             string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()));
             bool expected = input != previous;
-            if (generated.Contains(".TryReadFreshPayloadMap<", StringComparison.Ordinal) != (input != noPayloadMap) ||
+            if (generated.Contains(".TryAllocateStringMapRecord(value)", StringComparison.Ordinal) != (input != noMapRecord) ||
+                generated.Contains(".TryReadFreshPayloadMap<", StringComparison.Ordinal) != (input != noPayloadMap) ||
                 generated.Contains(".ReadFreshStringMap<int, TLuminProfile>", StringComparison.Ordinal) != (input != noFreshMap) ||
                 generated.Contains(".ReadFreshStringMap<string, TLuminProfile>", StringComparison.Ordinal) != (input != noFreshMap) ||
                 generated.Contains(".TryReadCompactProperty<", StringComparison.Ordinal) != (input != noProperty) ||
@@ -129,6 +132,8 @@ internal static class SerializerStableStringDictionaryRegression
                     byte[] expected = BitConverter.GetBytes(pairs.Count).Concat(pairs.SelectMany(pair =>
                         LuminPackSerializer.Serialize(pair.Key).Concat(LuminPackSerializer.Serialize(pair.Value)))).ToArray();
                     using var output = new LuminBufferWriter(true);
+                    if (!LuminPackSerializer.Serialize(pairs).SequenceEqual(expected))
+                        throw new Exception("An allocating string map lost its prefix or continuation.");
                     LuminPackSerializer.Serialize(in pairs, output);
                     if (!output.GetSpan().SequenceEqual(expected))
                         throw new Exception("A dense string pair crossed a growth boundary with the wrong cursor.");
@@ -236,7 +241,7 @@ internal static class SerializerStableStringDictionaryRegression
                     (omitted is "" or "WriteReservedUtf16Record") ||
                 !generated.Contains("WriteKnown(ref operationState,", StringComparison.Ordinal) ||
                 !generated.Contains("WriteInterface(ref operationState,", StringComparison.Ordinal))
-                throw new InvalidOperationException("A mixed interface writer lost its layout or cursor gate.");
+                throw new InvalidOperationException("A mixed interface writer lost its layout or cursor gate after hiding " + omitted + ".");
             System.Reflection.Assembly.Load(stream.ToArray()).GetType("Calls")!.GetMethod("RoundTrip")!.Invoke(null, null);
         }
     }
@@ -295,6 +300,8 @@ internal static class SerializerStableStringDictionaryRegression
                     for (int i = 0; i < 12; ++i)
                         map.Add((longKeys ? "exceeds-" : "k") + i, longKeys ? "ok" : "long value");
                     var plain = LuminPackSerializer.Serialize(map);
+                    if (!System.Linq.Enumerable.SequenceEqual(plain, LuminPackSerializer.Serialize<IReadOnlyDictionary<string, string>>(map)))
+                        throw new System.Exception("The read-only dictionary entry changed the counted string pairs.");
                     for (int i = 0; i < 5; ++i)
                         _ = LuminPackSerializer.Deserialize<Dictionary<string, string>>(plain);
                     var bytes = LuminPackSerializer.Serialize(new BoundedMap { Map = map });

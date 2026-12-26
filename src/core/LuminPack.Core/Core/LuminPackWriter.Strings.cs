@@ -1138,12 +1138,19 @@ namespace LuminPack.Core
                     return sizeof(int);
                 }
                 int length = value.Length;
+                if ((uint)(length - 8) <= 8)
+                    return WriteShortUtf16Record(ref destination, value, length);
                 if (length < 8)
                     return WriteSmallUtf16Record(ref destination, value, length);
-                if (length <= 16)
-                    return WriteShortUtf16Record(ref destination, value, length);
                 if (length <= 32)
                     return WriteMediumUtf16Record(ref destination, value, length);
+                if (AdvSimd.Arm64.IsSupported && length <= 64)
+                {
+                    int header = StringSerializer.WriteLongUtf16Blocks(ref Unsafe.Add(ref destination, sizeof(int)),
+                        ref Unsafe.AsRef(in value.GetPinnableReference()), length);
+                    Write(ref destination, header);
+                    return sizeof(int) + StringSerializer.Utf16RecordPayload(header);
+                }
             }
 #endif
             return WriteOtherUtf16Record(ref destination, value);
@@ -2103,7 +2110,7 @@ namespace LuminPack.Core
         /// <param name="value">The original nullable string.</param>
         /// <returns>The written record width, or -1 when the record needs more storage.</returns>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int WriteUtf16RecordSlow(ref byte current, int room, string? value)
+        internal static int WriteUtf16RecordSlow(ref byte current, int room, string? value)
         {
             if (room < sizeof(int))
                 return -1;

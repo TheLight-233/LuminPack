@@ -225,6 +225,15 @@ internal static partial class TypeModelFactory
                 type is INamedTypeSymbol { TypeArguments.Length: 1 } immutable && IsKnownScalar(immutable.TypeArguments[0]) &&
                 IsFrameworkCollection(immutable, "System.Collections.Immutable." + immutable.MetadataName))
                 return new EntryShape(EntryKind.RawImmutableRecord);
+            if (HasRetainedDirectWrite && !Options.Unity && type is INamedTypeSymbol { TypeArguments.Length: 2 } map &&
+                map.TypeArguments[0].SpecialType == SpecialType.System_String &&
+                member is SpecialMember { Formatter: { Arguments.Length: 2 } pairs } &&
+                pairs.Definition is ("System.Collections.Generic.Dictionary" or "System.Collections.Generic.IDictionary" or
+                    "System.Collections.Generic.IReadOnlyDictionary" or "System.Collections.ObjectModel.ReadOnlyDictionary") &&
+                (map.TypeArguments[1].SpecialType == SpecialType.System_String ||
+                    IsKnownScalar(map.TypeArguments[1]) && pairs.Arguments[1] is { Raw: true, RawStorage: true, Layout: null }) &&
+                FormatterRuntimeTraits.HasStringMapRecord(_compilation))
+                return new EntryShape(EntryKind.StringMapRecord);
             if (HasRetainedDirectWrite && !Options.Unity && IsStringSequence(type, member) &&
                 FormatterRuntimeTraits.HasStringSequenceRecord(_compilation))
                 return new EntryShape(EntryKind.StringSequenceRecord);
