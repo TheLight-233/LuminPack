@@ -185,6 +185,7 @@ internal static class SerializerBinaryEntryShapeRegression
                     using var buffer = new LuminBufferWriter(true);
                     CheckInheritedText();
                     CheckTextSlots();
+                    CheckFixedSlots();
                     CheckNestedFields();
                     CheckTextRoots(buffer);
                     CheckFixedArray(buffer);
@@ -473,6 +474,57 @@ internal static class SerializerBinaryEntryShapeRegression
                         if (!failed || seed.X != 7 || !ReferenceEquals(slots[1], length <= marker + 1 ? middle : null) ||
                             !ReferenceEquals(tail, slots[2]) || tail.Valid)
                             throw new Exception("A failed text record read published the wrong prefix at " + length);
+                    }
+                }
+
+                private static void CheckFixedSlots()
+                {
+                    var seed = new ReadBoundaryCell { Number = -1 };
+                    var root = seed;
+                    if (LuminPackSerializer.Deserialize(new byte[] { 255 }, ref root) != 1 || root != seed)
+                        throw new Exception("A fixed collection strategy cleared the document root.");
+
+                    var first = new ReadBoundaryCell { Number = 19 };
+                    var last = new ReadBoundaryCell { Number = 31 };
+                    byte[] bytes = LuminPackSerializer.Serialize(new[] { first, null, last });
+                    var slots = new[] { seed, new ReadBoundaryCell(), seed };
+                    if (LuminPackSerializer.Deserialize(bytes, ref slots) != bytes.Length ||
+                        slots[0] != seed || slots[1] != null || slots[2] != seed || seed.Number != 31)
+                        throw new Exception("A fixed slot did not preserve aliases or clear the null element.");
+                    var list = new List<ReadBoundaryCell> { seed, new(), null };
+                    if (LuminPackSerializer.Deserialize(bytes, ref list) != bytes.Length ||
+                        list[0] != seed || seed.Number != 19 || list[1] != null || list[2]?.Number != 31)
+                        throw new Exception("A list lost fixed slot reuse or new object publication.");
+
+                    var points = new FixedChild[1];
+                    byte[] invalid = LuminPackSerializer.Serialize(new[] { new FixedChild { X = 7, Valid = true } });
+                    invalid[^1] = 2;
+                    bool rejected = false;
+                    try { LuminPackSerializer.Deserialize(invalid, ref points); }
+                    catch (System.IO.InvalidDataException) { rejected = true; }
+                    if (!rejected || points[0]?.X != 7)
+                        throw new Exception("A fixed slot bypassed Boolean checks or staged its new instance.");
+
+                    int marker = bytes.Length - LuminPackSerializer.Serialize(last).Length;
+                    foreach (int length in new[] { marker, marker + 1, bytes.Length - 1, bytes.Length })
+                    {
+                        var corrupt = bytes.AsSpan(0, length).ToArray();
+                        bool badMarker = length == bytes.Length;
+                        if (badMarker) corrupt[marker] = 254;
+                        foreach (var tail in new[] { null, new ReadBoundaryCell { Number = 47 } })
+                        {
+                            seed.Number = -1;
+                            slots = new[] { seed, new ReadBoundaryCell(), tail };
+                            bool failed = false;
+                            try { LuminPackSerializer.Deserialize(corrupt, ref slots); }
+                            catch (System.IO.InvalidDataException) when (badMarker) { failed = true; }
+                            catch (Exception error) when (!badMarker && error.GetType().Name == "LuminPackException") { failed = true; }
+                            // A new element is published after a valid marker, before its checked field read.
+                            bool created = tail == null && length > marker && !badMarker;
+                            if (!failed || slots[0] != seed || seed.Number != 19 || slots[1] != null ||
+                                (created ? slots[2]?.Number != 0 : slots[2] != tail) || (tail != null && tail.Number != 47))
+                                throw new Exception("A failed fixed read published the wrong prefix at " + length);
+                        }
                     }
                 }
 
@@ -993,6 +1045,8 @@ internal static class SerializerBinaryEntryShapeRegression
                 throw new InvalidOperationException("Generated platform dispatch in " + tree.FilePath);
         }
         var declarations = driver.GetRunResult().GeneratedTrees.SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()).ToArray();
+        if (!declarations.Any(method => method.ToString().Contains("ReadBoundaryCellReader.ReadElement(", StringComparison.Ordinal)))
+            throw new InvalidOperationException("A fixed element lost its single checked marker reader.");
         foreach (string type in new[] { "TextLeaf", "ScopedTextLeaf", "ScopedText" })
         {
             string code = string.Join("\n", driver.GetRunResult().GeneratedTrees

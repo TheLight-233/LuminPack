@@ -644,7 +644,8 @@ internal static partial class BinaryEmitter
                 }
                 else
                 {
-                    bool slot = CanReadStagedSlot(model) || CanReadFixedSlot(model);
+                    bool fixedSlot = CanReadFixedSlot(model);
+                    bool slot = fixedSlot || CanReadStagedSlot(model);
                     if (slot)
                     {
                         // A null root keeps its seed. A null field or collection element clears its slot.
@@ -659,6 +660,15 @@ internal static partial class BinaryEmitter
                         w.Indented(() => w.Line(constraint + "=> Read<" + (genericRead ? Profile + ", " : string.Empty) +
                             "global::LuminPack.Code.LuminPackObjectFraming>(ref reader, true, ref value);"));
                         w.Blank();
+                        if (fixedSlot)
+                        {
+                            // An occupied element must clear on null. An empty one publishes at construction,
+                            // even if the subsequent fixed read fails. Only nested fields stage a new instance.
+                            w.Line(inline);
+                            w.Line("internal static void RootReadElement" + readParameters);
+                            w.Indented(() => w.Line("=> Read<global::LuminPack.Code.LuminPackObjectFraming>(ref reader, value is not null, ref value);"));
+                            w.Blank();
+                        }
                     }
                     Method(FramingMerger.Share(Prepare(read, "RootRead", readParameters), Prepare(payloadRead, "RootReadUnion", readParameters)),
                         "Read", genericRead, slot ? stateParameter + "bool clearSlot, " + targetParameter : readParameters,

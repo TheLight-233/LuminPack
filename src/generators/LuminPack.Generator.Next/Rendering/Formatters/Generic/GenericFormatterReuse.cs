@@ -191,7 +191,7 @@ internal static class GenericFormatterReuse
         private readonly SharedFormatterSet _set;
         private readonly int _mode;
         private readonly List<Plan> _plans = new();
-        private readonly Dictionary<string, (int FixedMemberCount, bool SkipEmptyPeek)> _ordinary = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, (string? Prefix, string? Reader)> _ordinary = new(StringComparer.Ordinal);
         private readonly Dictionary<string, FormatterStorageModel> _layouts = new(StringComparer.Ordinal);
         private readonly SortedDictionary<string, (string Type, GeneratedOperations Operations)> _compressed = new(StringComparer.Ordinal);
         private readonly Dictionary<string, (string Type, GeneratedOperations Operations)> _pendingCompressed = new(StringComparer.Ordinal);
@@ -663,9 +663,9 @@ internal static class GenericFormatterReuse
                     _layouts[readable] = plan.Closed.Arguments[index].Layout!;
                 strategies[readable] = strategies.TryGetValue(readable, out var prior)
                     ? (type, prior.Operations | required, prior.Blocks | blocks) : (type, required, blocks);
-                if (plan.Closed.Arguments[index].OrdinaryObject)
-                    _ordinary[readable] = (FormatterElementEmitter.FixedSlotMemberCount(_set, plan.Closed.Arguments[index]),
-                        FormatterElementEmitter.CanSkipEmptySlotPeek(plan.Closed.Arguments[index]));
+                if ((required & GeneratedOperations.BinaryRead) != 0 && plan.Closed.Arguments[index].OrdinaryObject &&
+                    !_ordinary.ContainsKey(readable))
+                    _ordinary[readable] = OrdinarySlot(plan.Closed.Arguments[index]);
             }
             arguments.AddRange(formatters);
             GeneratedOperations compressed = plan.Compressed
@@ -677,6 +677,22 @@ internal static class GenericFormatterReuse
                 _pendingCompressed[readable] = (type, compressed);
             }
             return "global::LuminPack.LuminPackSerializer." + plan.Name + "Formatter<" + string.Join(", ", arguments) + ">";
+        }
+
+        /// <summary>Chooses the early null reset and the reader for an ordinary collection element.</summary>
+        /// <param name="element">The concrete strategy's object formatter.</param>
+        /// <returns>The optional marker check and any reader specific to collection slots.</returns>
+        private (string? Prefix, string? Reader) OrdinarySlot(FormatterModel element)
+        {
+            var slot = FormatterElementEmitter.FixedSlot(_set, element);
+            if (slot.MemberCount != 0)
+                return ("if (global::LuminPack.Security.LuminPackInputPolicy.ReadNullMarker(ref reader, " +
+                    slot.MemberCount.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")) { value = default!; return; }", slot.Reader);
+            if (slot.Reader != null)
+                return (null, slot.Reader);
+            return (FormatterElementEmitter.CanSkipEmptySlotPeek(element)
+                ? "if (value is not null && reader.PeekIsNullObject()) value = default!;"
+                : "if (reader.PeekIsNullObject()) value = default!;", null);
         }
 
         /// <summary>Renders the closed owner's state extensions with roots that forward to the generic instantiation.</summary>
@@ -782,46 +798,29 @@ internal static class GenericFormatterReuse
                 text.Append("        internal static partial class ").Append(strategy.Key).Append("Formatter : ")
                     .Append(string.Join(", ", Interfaces(type, operations).Concat(BlockInterfaces(type, blocks)))).Append("\n        {\n");
                 void Member(GeneratedOperations operation, string contract, string method, string stateType, string parameters, string arguments,
-                    string? prefix = null, string? fixedSlotPayload = null)
+                    string? prefix = null, string? slotReader = null)
                 {
                     if ((operations & operation) == 0)
                         return;
                     text.Append("            ").Append(inline).Append('\n');
                     text.Append("            ").Append(modifier).Append("global::LuminPack.Code.").Append(contract).Append('<').Append(type).Append(">.")
                         .Append(method).Append("<TOptions>(").Append(scoped).Append("ref ").Append(stateType).Append(parameters).Append(')');
-                    documents?.Add(state + "." + method + "<TOptions>", json, strategy.Key + "Formatter", method == "Write", prefix == null);
+                    string target = state + "." + method + "<TOptions>";
+                    documents?.Add(target, json, strategy.Key + "Formatter", method == "Write", prefix == null && slotReader == null);
                     if (prefix == null)
                     {
-                        text.Append("\n                => ").Append(state).Append('.').Append(method).Append("<TOptions>(").Append(arguments).Append(");\n");
+                        text.Append("\n                => ").Append(slotReader ?? target).Append('(').Append(arguments).Append(");\n");
                     }
                     else
                     {
                         text.Append("\n            {\n                ").Append(prefix).Append("\n                ");
-                        if (fixedSlotPayload == null)
-                            text.Append(state).Append('.').Append(method).Append("<TOptions>");
-                        else
-                            text.Append(fixedSlotPayload);
-                        text.Append('(').Append(arguments).Append(");\n            }\n");
+                        text.Append(slotReader ?? target).Append('(').Append(arguments).Append(");\n            }\n");
                     }
                 }
                 Member(GeneratedOperations.BinaryWrite, "ILuminPackWriter", "Write", "global::LuminPack.Core.LuminPackWriter writer", ", in " + type + " value", "ref writer, in value");
-                // Keep the slot reset before its reader or consume the marker once when the fixed payload is equivalent.
-                string? slotMarker = null;
-                string? fixedSlotPayload = null;
-                if (_ordinary.TryGetValue(strategy.Key, out var slot))
-                {
-                    if (slot.FixedMemberCount == 0)
-                        slotMarker = slot.SkipEmptyPeek ? "if (value is not null && reader.PeekIsNullObject()) value = default!;"
-                            : "if (reader.PeekIsNullObject()) value = default!;";
-                    else
-                    {
-                        slotMarker = "if (global::LuminPack.Security.LuminPackInputPolicy.ReadNullMarker(ref reader, " +
-                            slot.FixedMemberCount.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")) { value = default!; return; }";
-                        fixedSlotPayload = FormatterElementEmitter.FixedSlotPayloadOwner(type);
-                    }
-                }
+                _ordinary.TryGetValue(strategy.Key, out var slot);
                 Member(GeneratedOperations.BinaryRead, "ILuminPackReader", "Read", "global::LuminPack.Core.LuminPackReader reader", ", " + scoped + "ref " + type + " value",
-                    "ref reader, ref value", slotMarker, fixedSlotPayload);
+                    "ref reader, ref value", slot.Prefix, slot.Reader);
                 Member(GeneratedOperations.JsonWrite, "ILuminPackJsonWriter", "Write", "global::LuminPack.Core.LuminPackJsonWriter writer", ", in " + type + " value", "ref writer, value");
                 Member(GeneratedOperations.JsonRead, "ILuminPackJsonReader", "Read", "global::LuminPack.Core.LuminPackJsonReader reader", ", " + scoped + "ref " + type + " value", "ref reader, ref value");
                 if (blocks != GeneratedOperations.None)
