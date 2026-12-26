@@ -203,7 +203,7 @@ internal static class ImmutableHashSetOwnerFile
                     {
                         // Reject missing sampled elements cheaply. Only a full byte comparison permits reuse.
                         w.Line("    CandidateContains(candidate, " + reader + ".Read<" + scalar + ">(ref " + marshal + ".GetReference(input))) &&");
-                        w.Line("    (length < LuminImmutablePayload.MinimumTreeCount || CandidateContains(candidate, " + reader +
+                        w.Line("    (length == 1 || CandidateContains(candidate, " + reader +
                             ".Read<" + scalar + ">(ref " + memory + ".Add(ref " + marshal + ".GetReference(input),");
                         w.Line("        unchecked((length >> 1) * " + memory + ".SizeOf<" + scalar + ">()))))))");
                     }
@@ -226,7 +226,7 @@ internal static class ImmutableHashSetOwnerFile
                     if (remember)
                     {
                         w.Line("if (" + candidate + ".Last.TryGetTarget(out var built) && object.ReferenceEquals(candidate, built))");
-                        w.Line("    LuminImmutablePayload.Record(candidate, pooled, length, tree: true);");
+                        w.Line("    LuminImmutablePayload.Record(candidate, pooled, length, tree: true, confirmed: true);");
                     }
                     w.Line(candidate + ".Last.SetTarget(candidate);");
                     w.Line("value = candidate;");

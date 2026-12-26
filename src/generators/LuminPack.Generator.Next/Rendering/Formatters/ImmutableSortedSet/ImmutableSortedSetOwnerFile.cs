@@ -215,7 +215,7 @@ internal static class ImmutableSortedSetOwnerFile
                     if (remember)
                     {
                         w.Line("if (" + candidate + ".Last.TryGetTarget(out var built) && object.ReferenceEquals(candidate, built))");
-                        w.Line("    LuminImmutablePayload.Record(candidate, pooled, length, tree: true);");
+                        w.Line("    LuminImmutablePayload.Record(candidate, pooled, length, tree: true, confirmed: true);");
                     }
                     w.Line(candidate + ".Last.SetTarget(candidate);");
                     w.Line("value = candidate;");

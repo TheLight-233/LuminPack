@@ -1,6 +1,10 @@
 extern alias ModelBasedAnalyzer;
 
+using System.Collections.Immutable;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -33,6 +37,7 @@ internal static class SerializerImmutablePayloadRegression
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         string[][] omissions = [[], [StringMap], [StringSet], [IdentitySet], [List], [Dictionary], [Queue], [Traversal], [Reversal], [StackWriter], [RecordWriter], [Borrow],
             [JsonHash], [JsonSorted], [StringMap, StringSet, IdentitySet, List, Dictionary, Queue, Traversal, Reversal, StackWriter, RecordWriter, Borrow, JsonHash, JsonSorted], []];
+        bool checkCandidate = true;
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("ImmutablePayload" + mode,
@@ -95,6 +100,11 @@ internal static class SerializerImmutablePayloadRegression
                 }
                 if (!readsIntegers)
                     throw new InvalidOperationException("Missing integer list payload in " + mode);
+                if (checkCandidate)
+                {
+                    CheckCandidateLifetime(image);
+                    checkCandidate = false;
+                }
                 Assembly.Load(image.ToArray()).GetType("PayloadCases")!.GetMethod("Check")!.Invoke(null, null);
             }
         }
@@ -104,6 +114,51 @@ internal static class SerializerImmutablePayloadRegression
 
         static string[] Sources(GeneratorDriver driver) =>
             driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()).ToArray();
+    }
+
+    /// <summary>Verifies that the weak slot and the generated assembly can both be collected.</summary>
+    /// <param name="image">The emitted consumer assembly.</param>
+    private static void CheckCandidateLifetime(MemoryStream image)
+    {
+        var (context, owner) = ExerciseCandidate(image);
+        for (int attempt = 0; attempt < 8 && (context.IsAlive || owner.IsAlive); attempt++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+        if (context.IsAlive || owner.IsAlive)
+            throw new InvalidOperationException("A weak candidate kept its generated assembly or handle owner alive.");
+    }
+
+    /// <summary>Publishes a candidate without keeping its loader or reflected types on the caller's stack.</summary>
+    /// <param name="image">The emitted consumer assembly.</param>
+    /// <returns>Weak observations of the loader and the finalizable handle owner.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (WeakReference Context, WeakReference Owner) ExerciseCandidate(MemoryStream image)
+    {
+        var context = new AssemblyLoadContext("ImmutableCandidate", isCollectible: true);
+        try
+        {
+            image.Position = 0;
+            Assembly assembly = context.LoadFromStream(image);
+            Type cache = assembly.GetType("LuminPack.LuminPackSerializer+LuminImmutableCandidate`1", throwOnError: true)!
+                .MakeGenericType(typeof(ImmutableSortedSet<int>));
+            object slot = cache.GetField("Last", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+            const BindingFlags members = BindingFlags.NonPublic | BindingFlags.Instance;
+            if (slot.GetType().GetFields(members).Single().FieldType != typeof(WeakGCHandle<ImmutableSortedSet<int>>))
+                throw new InvalidOperationException("Expected one weak handle for the closed candidate type.");
+            var value = ImmutableSortedSet.Create(3, 7, 9);
+            slot.GetType().GetMethod("SetTarget", members)!.Invoke(slot, [value]);
+            object?[] result = [null];
+            if (slot.GetType().GetMethod("TryGetTarget", members)!.Invoke(slot, result) is not true ||
+                !ReferenceEquals(value, result[0]))
+                throw new InvalidOperationException("The weak candidate lost its live target.");
+            return (new WeakReference(context), new WeakReference(slot, trackResurrection: true));
+        }
+        finally
+        {
+            context.Unload();
+        }
     }
 
     private const string Source = """

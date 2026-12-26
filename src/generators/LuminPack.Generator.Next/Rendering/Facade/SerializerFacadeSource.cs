@@ -79,7 +79,38 @@ namespace LuminPack
         // One weak immutable candidate per closed type for decoded element comparisons.
         private static class LuminImmutableCandidate<TValue> where TValue : class
         {
+#if NET10_0_OR_GREATER && !UNITY_5_3_OR_NEWER
+            internal static readonly CandidateSlot Last = new CandidateSlot();
+
+            // One weak handle per closed type. The slot owns the handle, including
+            // when its serializer belongs to a collectible assembly.
+            internal sealed class CandidateSlot
+            {
+                private global::System.Runtime.InteropServices.WeakGCHandle<TValue> _handle =
+                    new global::System.Runtime.InteropServices.WeakGCHandle<TValue>(null!, false);
+
+                ~CandidateSlot()
+                {
+                    if (_handle.IsAllocated)
+                        _handle.Dispose();
+                }
+
+                internal bool TryGetTarget([global::System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out TValue? target)
+                {
+                    bool found = _handle.TryGetTarget(out target);
+                    global::System.GC.KeepAlive(this);
+                    return found;
+                }
+
+                internal void SetTarget(TValue target)
+                {
+                    _handle.SetTarget(target);
+                    global::System.GC.KeepAlive(this);
+                }
+            }
+#else
             internal static readonly global::System.WeakReference<TValue> Last = new global::System.WeakReference<TValue>(null!);
+#endif
         }
 
         // Two weak frozen results can share one budget for positions in their public arrays.
@@ -410,6 +441,10 @@ namespace LuminPack
             {
                 if (count <= 0 || count > Limit / global::System.Runtime.CompilerServices.Unsafe.SizeOf<T>())
                     return true;
+                // A singleton always has canonical order and cardinality. The next
+                // read can compare the typed weak candidate before taking a snapshot.
+                if (!replacing && count == 1)
+                    return true;
                 var source = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(items.AsSpan(0, count));
                 bool cold = hashed && (s_last is null || s_last._secondProbe >> 32 != count);
                 bool admit = hashed
@@ -419,17 +454,19 @@ namespace LuminPack
                     Store(value, source);
                 // The typed weak candidate must survive an intervening failed read even
                 // before a repeated sample qualifies for a private byte snapshot.
-                return hashed || count < MinimumTreeCount ||
-                    (!replacing && (admit || s_last!._secondProbe >> 32 != count));
+                return !replacing && (hashed || count < MinimumTreeCount || admit || s_last!._secondProbe >> 32 != count);
             }
 
-            internal static void Record<T>(object value, T[] items, int count, bool tree = false) where T : unmanaged
+            // Only a complete comparison against the typed weak candidate can confirm
+            // a short set directly. Other short inputs must repeat the admission sample.
+            internal static void Record<T>(object value, T[] items, int count, bool tree = false, bool confirmed = false)
+                where T : unmanaged
             {
                 if (count < (tree ? 1 : MinimumSequenceCount) ||
                     count > Limit / global::System.Runtime.CompilerServices.Unsafe.SizeOf<T>())
                     return;
                 var source = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(items.AsSpan(0, count));
-                if (count >= MinimumSequenceCount || AdmitSampledTree(source, count, replacing: false))
+                if (confirmed || count >= MinimumSequenceCount || AdmitSampledTree(source, count, replacing: false))
                     Store(value, source);
             }
 
