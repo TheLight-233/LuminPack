@@ -892,9 +892,15 @@ void single_records()
         const std::basic_string<unit> text(ascii.begin(), ascii.end());
         return read_json_document<generated, Encoding>(bytes(std::basic_string_view<unit>(text)));
     };
-    for (const auto token : {R"({"x":1,"y":02})", R"({"x":0,"y":1e})", R"({"x":42,"y":1,})"})
+    for (const auto token : {R"({"x":1,"y":02})", R"({"x":0,"y":1e})", R"({"x":42,"y":1,})",
+        R"({"x":9999,"y":0001})", R"({"x":9999,"y":9999])", R"({"x":9999,"y":9999e})"})
         malformed([&] { (void)read(token); },
             "Reject malformed input after a matching first field.");
+    for (std::size_t padding = 0; padding <= 3; ++padding)
+        require(read(R"({"x":42,"y":9999})" + std::string(padding, ' ')) == value,
+            "Use the same Single values on both sides of the four-digit window boundary.");
+    require(read(R"({"x":9999,"y":12345})") == coordinates{9999, 12345},
+        "Leave a fifth digit for the complete number codec.");
     for (const auto token : {R"({"old":42,"y":9999})", R"({"y":9999,"x":42})",
         R"({"x":42,"y":9999.0,"other":[null]})", R"({"x":1,"y":9999,"x":42})"})
         require(read(token) == value,

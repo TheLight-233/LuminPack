@@ -562,13 +562,26 @@ struct integral_single_record
     {
         const auto start = input.position_;
         std::array<float, sizeof...(I)> values;
-        if ((read_field<single_field<Members>::name, I == 0>(input, values[I]) && ...) && input.consume('}'))
+        if constexpr (Encoding == json_encoding::utf8)
         {
-            ((object.*single_field<Members>::field = values[I]), ...);
-            return true;
+            // Each head includes a comma. The first comma is omitted after
+            // begin('{'), leaving one byte for the final closing brace.
+            constexpr auto width = ((json_property_head<Encoding, single_field<Members>::name>.size() + 4) + ...);
+            if (width > input.input_.size() - start)
+                return false;
+            const auto* begin = reinterpret_cast<const unsigned char*>(input.input_.data() + start);
+            auto* cursor = begin;
+            if (!(read_short<single_field<Members>::name, I == 0>(cursor, values[I]) && ...) || *cursor != '}')
+                return false;
+            input.position_ = start + static_cast<std::size_t>(cursor - begin) + 1;
         }
-        input.position_ = start;
-        return false;
+        else if (!(read_field<single_field<Members>::name, I == 0>(input, values[I]) && ...) || !input.consume('}'))
+        {
+            input.position_ = start;
+            return false;
+        }
+        ((object.*single_field<Members>::field = values[I]), ...);
+        return true;
     }
 
     template<class... Members, json_encoding Encoding, class T, std::size_t... I>
@@ -592,6 +605,21 @@ struct integral_single_record
     }
 
 private:
+    template<auto Name, bool First>
+    static bool read_short(const unsigned char*& cursor, float& value) noexcept
+    {
+        constexpr auto& head = json_property_head<json_encoding::utf8, Name>;
+        constexpr auto skip = First ? 1 : 0;
+        constexpr auto size = head.size() - skip;
+        if (std::memcmp(cursor, head.data() + skip, size) != 0)
+            return false;
+        cursor += size;
+        // The next head or closing brace must follow the last digit exactly.
+        const auto n = basic_json_reader<json_encoding::utf8>::short_integer(cursor);
+        value = static_cast<float>(n);
+        return n < 10000;
+    }
+
     template<auto Name, bool First, json_encoding Encoding>
     static bool read_field(basic_json_reader<Encoding>& input, float& value) noexcept
     {
