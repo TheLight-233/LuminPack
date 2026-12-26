@@ -462,6 +462,20 @@ internal static partial class ImmutableInterfaceOwnerFile
             w.Line(reader + ".Advance(bytes);");
             return;
         }
+        if (stack)
+        {
+            // Short stacks cannot be retained. Build directly from the checked input
+            // before materializing the replacement delegate or setting up a snapshot.
+            w.Line("if (length < LuminImmutablePayload.MinimumTreeCount)");
+            w.Open();
+            w.Line("ref byte first = ref " + reader + ".PeekInput(0, out _);");
+            w.Line(reader + ".Advance(bytes);");
+            w.Line("value = length == 1");
+            w.Line("    ? " + target + ".Empty.Push(global::LuminPack.Core.LuminPackReader.Read<" + scalar + ">(ref first))");
+            w.Line("    : BuildStack(ref first, bytes);");
+            w.Line("goto operationComplete_RootRead;");
+            w.Close();
+        }
         w.Line("int position = " + reader + ".Position;");
         w.Line(reader + ".Advance(bytes);");
         w.Line("var window = LuminImmutablePayload.SelectSequence<" + target + ">(");

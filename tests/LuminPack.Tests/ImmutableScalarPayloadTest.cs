@@ -153,6 +153,9 @@ public sealed class ImmutableScalarPayloadTest
     /// <param name="count">The number of elements in the top-first record.</param>
     /// <param name="retained">Whether the payload is within the stack's retention window.</param>
     [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(7, false)]
     [InlineData(127, false)]
     [InlineData(128, true)]
     [InlineData(8192, true)]
