@@ -423,7 +423,7 @@ public static partial class StringSerializer
     /// <param name="length">The character count, from 33 to 64.</param>
     /// <returns>The compact Latin-1 header or the raw UTF-16 byte count.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int WriteLongUtf16Blocks(ref byte destination, ref char source, int length)
+    internal static int WriteLongUtf16Blocks(ref byte destination, ref char source, int length)
     {
         nuint back = (nuint)(uint)(length - 32);
         ref ushort chars = ref Unsafe.As<char, ushort>(ref source);
@@ -437,7 +437,18 @@ public static partial class StringSerializer
         var h = Vector128.LoadUnsafe(ref chars, back + 24);
         var both = ((a | b) | (c | d)) | ((e | f) | (g | h));
         if ((both & Vector128.Create((ushort)0xFF00)) != Vector128<ushort>.Zero)
-            return CopyMediumUtf16Payload(ref destination, ref source, length);
+        {
+            ref ushort target = ref Unsafe.As<byte, ushort>(ref destination);
+            a.StoreUnsafe(ref target);
+            b.StoreUnsafe(ref target, 8);
+            c.StoreUnsafe(ref target, 16);
+            d.StoreUnsafe(ref target, 24);
+            e.StoreUnsafe(ref target, back);
+            f.StoreUnsafe(ref target, back + 8);
+            g.StoreUnsafe(ref target, back + 16);
+            h.StoreUnsafe(ref target, back + 24);
+            return length * sizeof(char);
+        }
         StringSerializer.NarrowValidatedLatin1(a, b).StoreUnsafe(ref destination);
         StringSerializer.NarrowValidatedLatin1(c, d).StoreUnsafe(ref destination, 16);
         StringSerializer.NarrowValidatedLatin1(e, f).StoreUnsafe(ref destination, back);

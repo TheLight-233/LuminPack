@@ -1608,6 +1608,8 @@ namespace LuminPack.Core
                 values[index] is { } first)
             {
                 int length = first.Length;
+                if ((uint)length <= 3)
+                    return WriteTinyUtf16Run(ref current, room, values, ref index);
                 if ((uint)(length - 4) <= 12)
                     return WriteShortUtf16Run(ref current, room, values, ref index);
                 if ((uint)(length - 17) <= 15)
@@ -1685,17 +1687,16 @@ namespace LuminPack.Core
             {
                 if (length >= 8)
                     return WriteShortUtf16Record(ref current, value!, length);
-                int compactHeader = StringSerializer.TryWriteShortUtf16RecordPayload(ref payload, value!, length);
-                if (compactHeader != 0)
-                {
-                    Write(ref current, compactHeader);
-                    return sizeof(int) + length;
-                }
+                return WriteSmallUtf16Record(ref current, value!, length);
             }
 
             if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 17) <= 15)
                 return WriteMediumUtf16Record(ref current, value!, length);
-            if (Vector256.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 33) <= 31)
+            if (AdvSimd.Arm64.IsSupported && (uint)(length - 33) <= 31)
+            {
+                header = StringSerializer.WriteLongUtf16Blocks(ref payload, ref Unsafe.AsRef(in value!.GetPinnableReference()), length);
+            }
+            else if (Vector256.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)(length - 33) <= 31)
             {
                 header = StringSerializer.WriteMediumUtf16RecordPayload256(ref payload, ref Unsafe.AsRef(in value!.GetPinnableReference()),
                     length, outlineRaw: true);
@@ -1708,6 +1709,80 @@ namespace LuminPack.Core
         }
 
 #if NET8_0_OR_GREATER
+        /// <summary>Writes strings of up to three UTF-16 code units, resuming general encoding for longer records.</summary>
+        /// <param name="current">The first output byte on a 64-bit target.</param>
+        /// <param name="room">The writable bytes before the capacity or completion limit.</param>
+        /// <param name="values">The string slots in storage order.</param>
+        /// <param name="index">The first remaining slot, advanced only after complete records.</param>
+        /// <returns>The complete written width.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int WriteTinyUtf16Run(ref byte current, uint room, scoped ReadOnlySpan<string?> values, ref int index)
+        {
+            int count = values.Length;
+            int i = index;
+            ref string? first = ref MemoryMarshal.GetReference(values);
+            uint remaining = room;
+            while (i < count)
+            {
+                string? value = Unsafe.Add(ref first, (nint)(uint)i);
+                int length = value?.Length ?? 0;
+                if ((uint)length > 3)
+                {
+                    index = i;
+                    return (int)(room - remaining) + WriteGeneralUtf16Run(ref current, remaining, values, ref index);
+                }
+                if (remaining < sizeof(int) + (uint)length * sizeof(char))
+                    break;
+                int written;
+                if (length == 0)
+                {
+                    Write(ref current, value is null ? LuminPackCode.NullCollection : 0);
+                    written = sizeof(int);
+                }
+                else if (length == 1)
+                {
+                    char unit = value![0];
+                    if (unit <= 0xFF)
+                    {
+                        Write(ref current, StringSerializer.Latin1Header(1));
+                        Unsafe.Add(ref current, sizeof(int)) = (byte)unit;
+                        written = sizeof(int) + 1;
+                    }
+                    else
+                    {
+                        Write(ref current, sizeof(char));
+                        Write(ref Unsafe.Add(ref current, sizeof(int)), unit);
+                        written = sizeof(int) + sizeof(char);
+                    }
+                }
+                else if (length == 2 && BitConverter.IsLittleEndian)
+                {
+                    uint pair = LuminPackReader.Read<uint>(ref Unsafe.As<char, byte>(ref Unsafe.AsRef(in value!.GetPinnableReference())));
+                    if ((pair & 0xFF00FF00U) == 0)
+                    {
+                        Write(ref current, StringSerializer.Latin1Header(2));
+                        Write(ref Unsafe.Add(ref current, sizeof(int)), (ushort)(pair | (pair >> 8)));
+                        written = sizeof(int) + 2;
+                    }
+                    else
+                    {
+                        // Both UTF-16 units follow their four-byte header in one little-endian store.
+                        Write(ref current, ((ulong)pair << 32) | sizeof(uint));
+                        written = 2 * sizeof(int);
+                    }
+                }
+                else
+                {
+                    written = WriteSmallUtf16Record(ref current, value!, length);
+                }
+                remaining -= (uint)written;
+                current = ref Unsafe.Add(ref current, (nint)(uint)written);
+                i++;
+            }
+            index = i;
+            return (int)(room - remaining);
+        }
+
         /// <summary>Writes consecutive short UTF-16 records and resumes general encoding at the first other width.</summary>
         /// <param name="current">The first output byte.</param>
         /// <param name="room">The writable bytes before the capacity or completion limit.</param>

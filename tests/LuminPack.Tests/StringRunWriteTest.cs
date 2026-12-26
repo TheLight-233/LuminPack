@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.InteropServices;
 using LuminPack;
 using LuminPack.Code;
 using LuminPack.Core;
@@ -52,6 +53,66 @@ public sealed class StringRunWriteTest
         var header = new byte[4];
         WireBytes.Write<int>(header, count);
         return header.Concat(payload).ToArray();
+    }
+
+    /// <summary>Checks the raw bound and exact bytes at each width, including overlapping vector tails.</summary>
+    [Fact]
+    public void MixedPrefixesKeepCodeUnitsAndRespectRawBounds()
+    {
+        for (int length = 1; length <= 70; length++)
+        {
+            char[] text = Enumerable.Range(0, length).Select(i => (char)((i * 37 + 255) & 255)).ToArray();
+            Verify(new string(text));
+            foreach (int index in new[] { 0, length / 2, length - 1 })
+            {
+                char original = text[index];
+                text[index] = index == 0 ? '\u0100' : '\uD800';
+                Verify(new string(text));
+                text[index] = original;
+            }
+        }
+
+        static void Verify(string text)
+        {
+            string?[] items = [text, null, "", "\u00FF", "ab", "\u0100b", "xyz", "tail", text];
+            var expected = new List<byte>();
+            int count = 0, required = 0;
+            foreach (string? item in items)
+            {
+                int length = item?.Length ?? 0;
+                int raw = sizeof(int) + length * sizeof(char);
+                // Earlier compact records may have needed more room than the next record's end.
+                int capacity = expected.Count + raw;
+                if (capacity > required)
+                {
+                    Check(capacity - 1, count + 1);
+                    required = capacity;
+                }
+                bool compact = length > 0 && item!.All(unit => unit <= 255);
+                int header = item is null ? -1 : compact ? (length << 1) | 1 : length * sizeof(char);
+                var bytes = new byte[sizeof(int)];
+                WireBytes.Write<int>(bytes, header);
+                expected.AddRange(bytes);
+                if (compact)
+                    expected.AddRange(item!.Select(unit => (byte)unit));
+                else
+                    expected.AddRange(MemoryMarshal.AsBytes(item.AsSpan()).ToArray());
+                count++;
+                Check(required, count);
+            }
+
+            void Check(int capacity, int slots)
+            {
+                byte[] buffer = Enumerable.Repeat((byte)0xA5, capacity + 8).ToArray();
+                Span<byte> window = buffer.AsSpan(3, capacity);
+                var writer = new LuminPackWriter(ref window);
+                Assert.Equal(count, writer.WriteStringPrefix<LuminPackUtf16LengthOptions>(items.AsSpan(0, slots)));
+                Assert.Equal(expected.Count, writer.Position);
+                var reference = Enumerable.Repeat((byte)0xA5, buffer.Length).ToArray();
+                expected.CopyTo(reference, 3);
+                Assert.Equal(reference, buffer);
+            }
+        }
     }
 
     /// <summary>Checks every small pair width, compact bytes, wide fallback and unaligned window boundaries.</summary>
