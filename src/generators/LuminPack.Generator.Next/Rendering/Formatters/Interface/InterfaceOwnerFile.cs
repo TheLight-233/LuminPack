@@ -430,6 +430,14 @@ internal static class InterfaceOwnerFile
         w.Line(c.HashSetRefill
             ? "var hashSet = global::LuminPack.Code.LuminPackCollectionAccess.PrepareHashSetForRefill(value as " + set + ", length);"
             : "var hashSet = new " + set + "(length);");
+        if (allowStringRefill && c.HashSetRefill && c.Text && c.Supports("PreparedStringSet"))
+        {
+            w.Line("if (length >= 8 && global::LuminPack.Code.LuminPackMarshal.TryReadPreparedStringSet<TLuminProfile>(ref operationState, hashSet, length))");
+            w.Open();
+            w.Line("value = hashSet;");
+            w.Line("goto operationComplete_RootRead;");
+            w.Close();
+        }
         if (nativeBlock || !c.Counted && c.Supports("ReadRawHashSet"))
         {
             string method = c.NativeNullableElement ? "ReadNullableHashSetRaw" : "ReadRawHashSet";

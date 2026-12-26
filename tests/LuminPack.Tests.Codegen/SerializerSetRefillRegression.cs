@@ -17,7 +17,7 @@ internal static class SerializerSetRefillRegression
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         string[] helpers = ["TryRefillStringSet", "TryReadJsonStringSet", "ClearSortedSet", "TryRefillSortedSet",
-            "ClearSortedDictionary", "RefillSortedDictionary", "TryCopyTo", "TryReadRetainedIntegerSetJson"];
+            "ClearSortedDictionary", "RefillSortedDictionary", "TryCopyTo", "TryReadRetainedIntegerSetJson", "TryReadPreparedStringSet"];
         var variants = helpers.Select(name => MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, name))).ToArray();
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -42,6 +42,9 @@ internal static class SerializerSetRefillRegression
                     if (all.Contains("." + helpers[i] + "<", StringComparison.Ordinal) != (missing != i))
                         throw new InvalidOperationException("Incorrect selection of " + helpers[i] + " in " + mode);
                 string removed = (uint)missing < (uint)helpers.Length ? helpers[missing] : "";
+                bool prepared = removed is not ("TryRefillStringSet" or "TryReadPreparedStringSet");
+                if (all.Contains(".TryReadPreparedStringSet<", StringComparison.Ordinal) != prepared)
+                    throw new InvalidOperationException("Incomplete prepared string set contract in " + mode + " without " + removed);
                 bool reuseSet = removed is not ("ClearSortedSet" or "TryRefillSortedSet" or "TryCopyTo");
                 bool reuseMap = removed is not ("ClearSortedDictionary" or "RefillSortedDictionary" or "TryCopyTo");
                 if (all.Contains(".TryReadRetainedIntegerSetJson<", StringComparison.Ordinal) != (removed != "TryReadRetainedIntegerSetJson") ||

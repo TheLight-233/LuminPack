@@ -322,6 +322,43 @@ public static partial class LuminPackMarshal
         return LuminPackReader.Read<TValue>(ref source);
     }
 
+    /// <summary>Uses two independent samples to decide whether to examine the complete key order.</summary>
+    /// <param name="count">The validated key count.</param>
+    /// <param name="first">The first hash.</param>
+    /// <param name="quarter">The hash one quarter into the sequence.</param>
+    /// <param name="middle">The first hash in the second half.</param>
+    /// <param name="last">The last hash.</param>
+    /// <param name="requireBoth">Whether to require a match in both halves.</param>
+    /// <returns>Whether to check the key order and storage budget.</returns>
+    private static bool ObserveStringKeySample(int count, uint first, uint quarter, uint middle, uint last, bool requireBoth)
+    {
+        uint front = unchecked(((uint)count * 397 ^ first) * 31 + quarter);
+        uint back = unchecked(((uint)count * 397 ^ middle) * 31 + last);
+        ulong sample = ((ulong)front << 32) | back;
+        ulong previous = Volatile.Read(ref _stringMapSample);
+        if (previous == sample)
+            return true;
+        Volatile.Write(ref _stringMapSample, sample);
+        return !requireBoth && ((uint)(previous >> 32) == front || unchecked((uint)previous) == back);
+    }
+
+    /// <summary>A repeated order can replace a compatible live index. A sample alone never proves a hit.</summary>
+    /// <param name="sequence">The complete order signature.</param>
+    /// <param name="count">The number of checked keys.</param>
+    /// <param name="capacity">The number of bucket heads.</param>
+    /// <param name="comparer">The internal framework string comparer.</param>
+    /// <param name="requireRepeat">Whether a new index always requires a repeated order.</param>
+    /// <returns>Whether to build a private index from the checked keys.</returns>
+    private static bool ObserveStringKeyOrder(uint sequence, int count, int capacity, IEqualityComparer<string> comparer, bool requireRepeat)
+    {
+        if (Volatile.Read(ref _stringMapOrder) == sequence)
+            return true;
+        Volatile.Write(ref _stringMapOrder, sequence);
+        var existing = Volatile.Read(ref _lastStringIndex);
+        return !requireRepeat && (existing is null || !existing.TryGetTarget(out var live) ||
+            live.Keys.Length != count || live.Buckets.Length != capacity || !ReferenceEquals(live.Comparer, comparer));
+    }
+
     /// <summary>Admits repeated key orders after successful linking. Hash hints never qualify a hit.</summary>
     /// <typeparam name="TValue">The decoded value type, which the index does not retain.</typeparam>
     /// <param name="view">The newly linked dictionary.</param>
@@ -335,16 +372,9 @@ public static partial class LuminPackMarshal
             return;
         ref var first = ref GetNotNullArrayReference(entries);
         // Independent samples let one half change without discarding matches in the other half.
-        uint front = unchecked(((uint)count * 397 ^ first.HashCode) * 31 + Unsafe.Add(ref first, count / 4).HashCode);
-        uint back = unchecked(((uint)count * 397 ^ Unsafe.Add(ref first, count / 2).HashCode) * 31 + Unsafe.Add(ref first, count - 1).HashCode);
-        ulong sample = ((ulong)front << 32) | back;
-        ulong previous = Volatile.Read(ref _stringMapSample);
-        if (previous != sample)
-        {
-            Volatile.Write(ref _stringMapSample, sample);
-            if (published || ((uint)(previous >> 32) != front && unchecked((uint)previous) != back))
-                return;
-        }
+        if (!ObserveStringKeySample(count, first.HashCode, Unsafe.Add(ref first, count / 4).HashCode,
+            Unsafe.Add(ref first, count / 2).HashCode, Unsafe.Add(ref first, count - 1).HashCode, published))
+            return;
         // A repeated order can replace a compatible live index. A recurring sample can
         // seed an empty or incompatible weak slot from a fully checked private dictionary.
         int chars = 0;
@@ -357,14 +387,8 @@ public static partial class LuminPackMarshal
             if (length > 64 || (chars += length) > 65536)
                 return;
         }
-        if (Volatile.Read(ref _stringMapOrder) != sequence)
-        {
-            Volatile.Write(ref _stringMapOrder, sequence);
-            var existing = Volatile.Read(ref _lastStringIndex);
-            if (published || existing is not null && existing.TryGetTarget(out var live) &&
-                live.Keys.Length == count && live.Buckets.Length == view._buckets.Length && ReferenceEquals(live.Comparer, view._comparer))
-                return;
-        }
+        if (!ObserveStringKeyOrder(sequence, count, view._buckets.Length, view._comparer, published))
+            return;
         if (published)
         {
             // Never trust links from a caller-visible dictionary. Rebuild a private key-only table

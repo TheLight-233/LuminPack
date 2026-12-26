@@ -20,9 +20,8 @@ public static partial class LuminPackMarshal
     public static bool TryRefillStringSet<TOptions>(scoped ref LuminPackReader reader, HashSet<string?>? set, int count)
         where TOptions : struct, ILuminPackOptions
     {
-        if (set is null || count < 16 || set.Count != count ||
-            (typeof(TOptions) != typeof(LuminPackDefaultOptions) && typeof(TOptions) != typeof(LuminPackUtf16LengthOptions) &&
-             typeof(TOptions) != typeof(LuminPackUtf8LengthOptions)) || !CanRetainStringSet(set, out var view))
+        if (set is null || count < 3 || set.Count != count ||
+            !CanReadStringEntries<TOptions>() || !CanRetainStringSet(set, out var view))
             return false;
 
         ref var first = ref GetNotNullArrayReference(view._entries);
@@ -38,10 +37,9 @@ public static partial class LuminPackMarshal
                 if (ReferenceEquals(decoded, slot))
                     continue;
                 slot = decoded;
-                for (; index < count; index++)
-                    Unsafe.Add(ref first, (nint)(uint)index).Value = reader.Read<TOptions>((string?)null);
+                int start = ReadChangedSetItems<TOptions>(ref reader, view, count, index);
                 Array.Clear(view._buckets);
-                RebuildHashSetBuckets(view, count);
+                ReadAndLinkStringSet<TOptions>(ref reader, view, count, index - 1, start);
                 complete = true;
                 return true;
             } while (index < count);

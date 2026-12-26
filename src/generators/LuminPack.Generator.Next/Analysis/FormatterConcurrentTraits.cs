@@ -510,8 +510,9 @@ internal static class FormatterConcurrentTraits
     /// <summary>Checks one optional string set reader including its profile and result shape.</summary>
     /// <param name="compilation">The consumer's Core and framework references.</param>
     /// <param name="json">Whether to check the JSON reader.</param>
+    /// <param name="prepared">Whether a binary reader accepts an already empty set.</param>
     /// <returns>Whether the corresponding checked string loop is available.</returns>
-    internal static bool HasStringSetReader(Compilation compilation, bool json)
+    internal static bool HasStringSetReader(Compilation compilation, bool json, bool prepared = false)
     {
         var marshal = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
         var reader = compilation.GetTypeByMetadataName(json ? "LuminPack.Core.LuminPackJsonReader" : "LuminPack.Core.LuminPackReader");
@@ -520,7 +521,8 @@ internal static class FormatterConcurrentTraits
         if (marshal is not { IsStatic: true, DeclaredAccessibility: Accessibility.Public } || reader is null || options is null || set is null)
             return false;
         var strings = set.Construct(compilation.GetSpecialType(SpecialType.System_String));
-        return marshal.GetMembers(json ? "TryReadJsonStringSet" : "TryRefillStringSet").OfType<IMethodSymbol>().Any(method =>
+        string name = json ? "TryReadJsonStringSet" : prepared ? "TryReadPreparedStringSet" : "TryRefillStringSet";
+        return marshal.GetMembers(name).OfType<IMethodSymbol>().Any(method =>
             method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, RefKind: RefKind.None } &&
             method.TypeParameters[0].HasValueTypeConstraint && !method.TypeParameters[0].HasUnmanagedTypeConstraint &&
             method.TypeParameters[0].ConstraintTypes.Length == 1 && SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&

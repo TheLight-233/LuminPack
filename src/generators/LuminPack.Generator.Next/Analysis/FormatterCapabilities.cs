@@ -726,7 +726,11 @@ internal static class FormatterCapabilities
             if (FormatterConcurrentTraits.HasStringSetWriter(compilation))
                 result.Add("StringSetWriter");
             if (FormatterConcurrentTraits.HasStringSetReader(compilation, json: false))
+            {
                 result.Add("StringSetRefill");
+                if (FormatterConcurrentTraits.HasStringSetReader(compilation, json: false, prepared: true))
+                    result.Add("PreparedStringSet");
+            }
             if (FormatterConcurrentTraits.HasStringSetReader(compilation, json: true))
                 result.Add("JsonStringSetRefill");
         }

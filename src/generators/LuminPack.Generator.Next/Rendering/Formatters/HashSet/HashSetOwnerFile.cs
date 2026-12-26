@@ -216,6 +216,11 @@ internal static class HashSetOwnerFile
             ? "value = global::LuminPack.Code.LuminPackCollectionAccess.PrepareHashSetForRefill(value, length);"
             : "value = new " + c.Sequence + "(length);");
         w.Blank();
+        if (allowStringRefill && c.HashSetRefill && c.Text && c.Supports("PreparedStringSet"))
+        {
+            w.Line("if (length >= 8 && global::LuminPack.Code.LuminPackMarshal.TryReadPreparedStringSet<TLuminProfile>(ref operationState, value, length))");
+            w.Indented(() => w.Line("goto operationComplete_RootRead;"));
+        }
         if (nativeBlock || !c.Counted && c.Supports("ReadRawHashSet"))
         {
             string method = c.NativeNullableElement ? "ReadNullableHashSetRaw" : "ReadRawHashSet";

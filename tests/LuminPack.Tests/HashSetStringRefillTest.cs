@@ -116,6 +116,101 @@ public sealed class HashSetStringRefillTest
         Assert.Equal("extra", Assert.Single(set));
     }
 
+    /// <summary>Exercises repeated fresh maps and sets with identical keys and independently mutable tables.</summary>
+    /// <param name="count">The number of keys around the weak index bounds.</param>
+    [Theory]
+    [InlineData(3)]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(256)]
+    [InlineData(4096)]
+    [InlineData(4097)]
+    public void FreshSetsAndMapsOwnIndependentTables(int count)
+    {
+        string[] names = Enumerable.Range(0, count)
+            .Select(i => i == 0 ? "" : (i % 3 == 0 ? "key-\u4E2D-" : "key-\u00E9-") + i).ToArray();
+        var pairs = names.Select((key, i) => (key, i)).ToDictionary(p => p.key, p => p.i);
+        byte[] setBytes = LuminPackSerializer.Serialize(names);
+        byte[] mapBytes = LuminPackSerializer.Serialize(pairs);
+        for (int pass = 0; pass < 6; pass++)
+        {
+            var set = LuminPackSerializer.Deserialize<HashSet<string>>(setBytes);
+            Assert.Equal(names, set.ToArray());
+            Assert.True(set.Remove(names[1]));
+            set.Add("some other element");
+            set.EnsureCapacity(count * 2);
+            var dictionary = LuminPackSerializer.Deserialize<Dictionary<string, int>>(mapBytes);
+            foreach (var pair in pairs)
+                Assert.Equal(pair.Value, dictionary[pair.Key]);
+            dictionary.Clear();
+            Assert.False(set.Contains(names[1]));
+            Assert.True(set.Contains(names[^1]));
+            set.Clear();
+
+            ISet<string> mutable = null!;
+            IReadOnlySet<string> readOnly = null!;
+            Assert.Equal(setBytes.Length, LuminPackSerializer.Deserialize(setBytes, ref mutable));
+            Assert.Equal(setBytes.Length, LuminPackSerializer.Deserialize(setBytes, ref readOnly));
+            mutable.Clear();
+            Assert.Equal(names, readOnly.ToArray());
+            Assert.True(readOnly.SetEquals(names));
+        }
+    }
+
+    /// <summary>Checks duplicates across the prefix boundary, nulls, sparse reuse and failure cleanup.</summary>
+    [Fact]
+    public void ChangedStringSetsRebuildLinksAndRecoverAfterFailedReads()
+    {
+        string[] prior = Enumerable.Range(0, 257).Select(i => "word-" + i).ToArray();
+        var same = LuminPackSerializer.Serialize(prior);
+        for (int pass = 0; pass < 4; pass++)
+            Assert.Equal(prior, LuminPackSerializer.Deserialize<HashSet<string>>(same).ToArray());
+        foreach (int changed in new[] { 0, 1, 63, 253, 256 })
+        {
+            string[] items = prior.ToArray();
+            items[changed] = changed == 0 ? prior[^1] : prior[0];
+            if (changed < 252)
+            {
+                items[changed + 2] = null!;
+                items[changed + 3] = null!;
+                items[changed + 4] = "replacement";
+            }
+            byte[] bytes = LuminPackSerializer.Serialize(items);
+            string[] expected = items.Distinct().ToArray();
+            var retained = new HashSet<string>(prior);
+            Test(retained);
+            Test(null);
+            var oversized = new HashSet<string>(4096);
+            oversized.UnionWith(prior);
+            oversized.Remove(prior[2]);
+            Test(oversized);
+
+            void Test(HashSet<string>? before)
+            {
+                HashSet<string> target = before!;
+                Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(bytes.AsSpan(0, bytes.Length - 1), ref target));
+                if (before != null)
+                    Assert.Same(before, target);
+                if (target != null)
+                {
+                    Assert.Empty(target);
+                    Assert.True(target.Add("new"));
+                    Assert.True(target.Remove("new"));
+                }
+
+                target = before!;
+                before?.UnionWith(prior);
+                Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref target));
+                if (before != null)
+                    Assert.Same(before, target);
+                Assert.Equal(expected, target.ToArray());
+                foreach (string item in expected)
+                    Assert.True(target.Remove(item));
+                Assert.Empty(target);
+            }
+        }
+    }
+
     /// <summary>A binary element failure leaves no published entries and JSON preserves exactly the decoded prefix.</summary>
     [Fact]
     public void FailedReadsKeepTheFormatSpecificPublicationBoundary()
