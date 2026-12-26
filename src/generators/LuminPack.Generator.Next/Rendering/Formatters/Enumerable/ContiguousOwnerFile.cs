@@ -43,7 +43,7 @@ internal static class ContiguousOwnerFile
             element is { OrdinaryObject: true, Payload: RecordModel record } && set.Options?.Net8 == true
             ? window?.Record ?? variable ?? RenderModelFactory.Create(record, set.Options) : null;
         bool localRead = slotRecord != null && DirectInlining.FlatRecord(slotRecord, read: true);
-        // A Union element of a list keeps the original fresh loop, which needs the root's case arms.
+        // Lists and arrays can use the local Union case plans. Fresh lists also have a separate allocation loop.
         PayloadRenderModel? freshUnion = checkedUnion ?? (element.Definition != FormatterDefinitions.GenericUnion &&
             element.Payload is UnionModel union && set.Options != null && set.Options.Net8
             ? RenderModelFactory.Create(union, set.Options) : null);
@@ -420,6 +420,12 @@ internal static class ContiguousOwnerFile
                 w.Line("var items = " + Marshal + ".GetListSpan(existingList, length);");
             else
                 Prepare(w, directRawSlice);
+
+            // Array preparation has already selected exact storage. Keep the element call for
+            // projected reads so the enclosing input policy can redirect it to its checked copy.
+            if (shape == ContiguousShape.Array && checkedUnion == null &&
+                freshUnion is { UnionReferenced: false, Rejection: null, TypeParameters.Length: 0 })
+                fixedUnionReads = UnionEmitter.PlanFixedReads(freshUnion, w);
             if (raw)
             {
                 // The exact slice or new array proves the destination; ReadLength has checked the complete byte width.
@@ -468,7 +474,7 @@ internal static class ContiguousOwnerFile
                 (Array.Exists(fixedUnionReads, static read => read.SharedBlock.HasValue) ||
                  (freshUnion.TypeParameters.Length == 0 && freshUnion.UnionCases.Length is > 0 and <= 8 &&
                   Array.TrueForAll(freshUnion.UnionCases, static item => item.OwnEntry && item.Model?.IsStruct == false))))
-                UnionEmitter.ReadListSlots(freshUnion, w, fixedUnionReads);
+                UnionEmitter.ReadContiguousSlots(freshUnion, w, fixedUnionReads);
             else
             {
                 ReadSlots(w, json: false);

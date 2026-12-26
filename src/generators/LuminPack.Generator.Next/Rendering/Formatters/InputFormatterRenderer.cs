@@ -70,6 +70,9 @@ internal static class InputFormatterRenderer
                     var fact = new DictionaryOwnerFact(sortedList, owner.Type, owner.Arguments[0].Type, owner.Arguments[1].Type);
                     return SortedListOwnerFile.RenderInputRead(set, fact);
                 }
+                if (set.Options.Net8 && owner.Definition == FormatterDefinitions.Array && owner.Rank == 1 &&
+                    CheckedUnion(owner.Arguments[0]) is { } arrayItem)
+                    return ContiguousOwnerFile.Render(set, owner, GeneratedOperations.BinaryRead, ContiguousShape.Array, arrayItem);
                 if (set.Options.Net8 && owner.Definition == "System.Collections.Generic.List" &&
                     CheckedUnion(owner.Arguments[0]) is { } listItem)
                     return ContiguousOwnerFile.Render(set, owner, GeneratedOperations.BinaryRead, ContiguousShape.List, listItem);

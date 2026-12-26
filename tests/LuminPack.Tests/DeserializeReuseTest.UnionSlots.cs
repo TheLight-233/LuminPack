@@ -6,6 +6,48 @@ namespace LuminPackUnitTest;
 
 public partial class DeserializeReuseTest
 {
+    /// <summary>Keeps completed array slots visible and stages a replacement until its callback returns.</summary>
+    [Fact]
+    public void UnionArrayPublishesOnlyCompletedCases()
+    {
+        SlotUnion?[] source =
+        [
+            new SlotUnionPoint { Id = 1, X = 2 }, null, new SlotUnionText { Text = "new" },
+            new SlotUnionCallback { Id = 4 }, new SlotUnionVector { Id = 5, X = 6, Y = 7 }
+        ];
+        byte[] bytes = LuminPackSerializer.Serialize(source);
+        var first = new SlotUnionVector { Id = -1 };
+        var label = new SlotUnionText { Text = "old" };
+        var previous = new SlotUnionPoint { Id = -4 };
+        var last = new SlotUnionVector { Id = -5 };
+        SlotUnion?[] target = [first, new SlotUnionPoint(), label, previous, last];
+        var original = target;
+        var failure = new InvalidOperationException("Stop before publication.");
+        SlotUnionCallback.Reading = () => throw failure;
+        try
+        {
+            Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.Deserialize(bytes, ref target)));
+        }
+        finally { SlotUnionCallback.Reading = null; }
+
+        Assert.Same(original, target);
+        Assert.Equal(1, Assert.IsType<SlotUnionPoint>(target[0]).Id);
+        Assert.Equal(-1, first.Id);
+        Assert.Null(target[1]);
+        Assert.Same(label, target[2]);
+        Assert.Equal("new", label.Text);
+        Assert.Same(previous, target[3]);
+        Assert.Equal(-4, previous.Id);
+        Assert.Same(last, target[4]);
+        Assert.Equal(-5, last.Id);
+
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref target));
+        Assert.Equal(4, Assert.IsType<SlotUnionCallback>(target[3]).Id);
+        Assert.Same(last, target[4]);
+        Assert.Equal((5, 6f, 7f), (last.Id, last.X, last.Y));
+        Assert.Equal(bytes, LuminPackSerializer.Serialize(target));
+    }
+
     /// <summary>Checks exact fixed Union cases are refilled in place without warmed allocations or enumerator invalidation.</summary>
     [Fact]
     public void UnionSlotsRefillExactCasesWithoutAllocations()
