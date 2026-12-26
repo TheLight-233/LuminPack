@@ -26,7 +26,11 @@ internal static class ReadOnlyCollectionOwnerFile
         var w = c.W;
         string t = c.Scalar;
 
-        if (!c.Counted && c.Supports("ReadArrayBackedWrapper"))
+        // Forwarded elements already have one slot contract for both new and retained arrays.
+        bool shared = c.Forwarded && c.ReadOnlyCollectionRefill && c.Payload == null;
+        if (shared)
+            w.Line("var reusedArray = value is null ? null : global::LuminPack.Code.LuminPackCollectionAccess.GetArrayBackedWrapperItems(value, length);");
+        else if (!c.Counted && c.Supports("ReadArrayBackedWrapper"))
         {
             w.Line("if (value is not null && length != 0 && global::LuminPack.Code.LuminPackCollectionAccess.TryReadArrayBackedWrapper(ref operationState, value, length))");
             w.Indented(() => w.Line("goto operationComplete_RootRead;"));
@@ -46,12 +50,13 @@ internal static class ReadOnlyCollectionOwnerFile
             w.Close();
             w.Close();
         }
-        w.Line("var array = global::LuminPack.Code.LuminPackMarshal.AllocateUninitializedArray<" + t + ">(length);");
+        w.Line("var array = " + (shared ? "reusedArray ?? " : "") +
+            "global::LuminPack.Code.LuminPackMarshal.AllocateUninitializedArray<" + t + ">(length);");
         w.Line("if (length != 0)");
         w.Open();
         w.Line("var span = global::System.Runtime.InteropServices.MemoryMarshal.CreateSpan(ref global::LuminPack.Code.LuminPackMarshal.GetArrayReference(array), length);");
         WrapperTraversal.ReadSpan(c, "span");
         w.Close();
-        w.Line("value = new " + c.Sequence + "(array);");
+        w.Line((shared ? "if (reusedArray is null) " : "") + "value = new " + c.Sequence + "(array);");
     }
 }

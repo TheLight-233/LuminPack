@@ -125,6 +125,13 @@ public sealed class RectangularArrayReuseTest
         Assert.Same(secondAlias, alias[0, 1]);
         Assert.Equal(11, firstAlias.Id);
         Assert.Equal(-2, secondAlias.Id);
+
+        // A replacement uses the same element reader, but it stays private on failure.
+        var mismatch = new ReusableMatrixEntry[2, 1];
+        target = mismatch;
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(bytes.AsSpan(0, throughFirst), ref target));
+        Assert.Same(mismatch, target);
+        Assert.Null(target[0, 0]);
     }
 
     /// <summary>Checks the allocating and retained root writers against the complete rectangular record.</summary>

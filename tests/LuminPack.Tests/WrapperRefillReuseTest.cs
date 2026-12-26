@@ -113,6 +113,53 @@ public sealed class WrapperRefillReuseTest
         }
     }
 
+    /// <summary>Commits completed slots in place but publishes a replacement only after the entire record.</summary>
+    [Fact]
+    public void ReadOnlyObjectArraysKeepTheirPublicationBoundary()
+    {
+        var first = new ReusableMatrixEntry { Id = 17, Items = [1, 3] };
+        var last = new ReusableMatrixEntry { Id = 29, Items = [2, 4] };
+        var source = new ReadOnlyCollection<ReusableMatrixEntry>(new[] { first, null!, last });
+        byte[] bytes = LuminPackSerializer.Serialize(source);
+        byte[] frame = new byte[bytes.Length + 3];
+        bytes.CopyTo(frame, 3);
+
+        var old = new ReusableMatrixEntry { Id = -1, Items = [9] };
+        var backing = new[] { old, new ReusableMatrixEntry(), new ReusableMatrixEntry() };
+        var existing = new ReadOnlyCollection<ReusableMatrixEntry>(backing);
+        var target = existing;
+        var list = old.Items;
+        int throughNull = sizeof(int) + LuminPackSerializer.Serialize(first).Length + 1;
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(frame.AsSpan(3, throughNull), ref target));
+        Assert.Same(existing, target);
+        Assert.Same(old, backing[0]);
+        Assert.Same(list, old.Items);
+        Assert.Equal(first.Id, old.Id);
+        Assert.Equal(first.Items, list);
+        Assert.Null(backing[1]);
+
+        foreach (var other in new IList<ReusableMatrixEntry>[]
+        {
+            new ReusableMatrixEntry[] { new() },
+            new List<ReusableMatrixEntry> { new(), new(), new() },
+            new CovariantMatrixEntry[] { new(), new(), new() }
+        })
+        {
+            var original = new ReadOnlyCollection<ReusableMatrixEntry>(other);
+            var prior = original[0];
+            target = original;
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(frame.AsSpan(3, bytes.Length - 1), ref target));
+            Assert.Same(original, target);
+            Assert.Same(prior, target[0]);
+            Assert.Equal(0, prior.Id);
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(frame.AsSpan(3), ref target));
+            Assert.NotSame(original, target);
+            Assert.Equal(first.Id, target[0].Id);
+            Assert.Null(target[1]);
+            Assert.Equal(last.Items, target[2].Items);
+        }
+    }
+
     /// <summary>A derived collection keeps its overridden clear and still receives the record.</summary>
     [Fact]
     public void DerivedCollectionStillClears()

@@ -287,20 +287,36 @@ internal static class RectangularArrayOwnerFile
             }
             if (rank == 2 && reuseArraySlots && element is { OrdinaryObject: true })
             {
-                w.Line("if (value is not null && value.GetType() == typeof(" + type + ") &&");
+                // On a fresh, zeroed array the same positional reader sees an empty slot.
+                // Publish a replacement only after the shared loop has consumed every element.
+                bool shared = layout == null && FormatterElementEmitter.CanSkipEmptySlotPeek(element) &&
+                    FormatterElementEmitter.FixedSlot(set, element).Reader == null;
+                w.Line("var reusable = value is not null && value.GetType() == typeof(" + type + ") &&");
                 w.Line("    value.GetLength(0) == dimension0 && value.GetLength(1) == dimension1 &&");
-                w.Line("    (value.GetLowerBound(0) | value.GetLowerBound(1)) == 0)");
+                w.Line("    (value.GetLowerBound(0) | value.GetLowerBound(1)) == 0 ? value : null;");
+                if (shared)
+                    w.Line("var target = reusable ?? " + array + ";");
+                w.Line(shared ? "if (length != 0)" : "if (reusable is not null)");
                 w.Open();
-                w.Line("if (length == 0) return;");
+                if (!shared)
+                    w.Line("if (length == 0) return;");
                 w.Line("ref var firstSlot = ref " + Unsafe + ".As<byte, " + item + ">(ref " + PackMarshal +
-                    ".DangerousGetArrayDataReference<" + item + ">(value));");
-                w.Line("for (int slotIndex = 0; slotIndex < length; slotIndex++)");
+                    ".DangerousGetArrayDataReference<" + item + ">(" + (shared ? "target" : "reusable") + "));");
+                w.Line("int slotIndex = 0;");
+                w.Line("do");
                 w.Open();
                 w.Line("ref var slot = ref " + Unsafe + ".Add(ref firstSlot, (nint)(uint)slotIndex);");
                 FormatterElementEmitter.Read(w, set, element, "slot");
                 w.Close();
-                w.Line("return;");
+                w.Line("while (++slotIndex < length);");
+                if (!shared)
+                    w.Line("return;");
                 w.Close();
+                if (shared)
+                {
+                    w.Line("if (reusable is null) value = target;");
+                    return;
+                }
                 w.Blank();
             }
             w.Line("var replacement = " + array + ";");
