@@ -8,7 +8,6 @@ from cpython.float cimport PyFloat_AS_DOUBLE
 from cpython.bytes cimport PyBytes_AS_STRING, PyBytes_FromStringAndSize
 from cpython.pycapsule cimport PyCapsule_IsValid, PyCapsule_GetPointer
 from cpython.buffer cimport Py_buffer, PyObject_GetBuffer, PyBuffer_Release, PyBUF_WRITABLE, PyBUF_SIMPLE
-from cpython.unicode cimport PyUnicode_DecodeLatin1
 import sys
 
 cdef extern from *:
@@ -18,6 +17,21 @@ cdef extern from *:
     #include <limits>
     #include <new>
     #include <stdexcept>
+
+    // Every compact byte is a Latin-1 scalar. Select the canonical CPython
+    // representation before filling the unshared string. Leave singletons
+    // and longer scans to the interpreter.
+    static PyObject* lp_latin1(const char* data, Py_ssize_t length) {
+        if (length < 2 || length > 64)
+            return PyUnicode_DecodeLatin1(data, length, nullptr);
+        unsigned char mask = 0;
+        for (Py_ssize_t i = 0; i < length; ++i)
+            mask |= static_cast<unsigned char>(data[i]);
+        PyObject* text = PyUnicode_New(length, mask < 128 ? 127 : 255);
+        if (text) std::memcpy(PyUnicode_1BYTE_DATA(text), data, length);
+        return text;
+    }
+
     class DirectBytes {
         PyObject* value = nullptr;
         Py_ssize_t used = 0, capacity = 0;
@@ -72,6 +86,7 @@ cdef extern from *:
         }
     };
     """
+    object lp_latin1(const char*, Py_ssize_t)
     cppclass DirectBytes:
         DirectBytes() noexcept
         void reserve(Py_ssize_t) except +
@@ -166,7 +181,7 @@ cdef class Reader:
         if h < 0 or (h >> 1) > STRING_LIMIT:
             raise ValueError("Invalid string length")
         if h & 1:
-            return PyUnicode_DecodeLatin1(self.take(h >> 1), h >> 1, NULL)
+            return lp_latin1(self.take(h >> 1), h >> 1)
         return self.take(h)[:h].decode('utf-16-le','surrogatepass')
 
 cdef inline int write_int(DirectBytes& out, int32_t v) except -1:

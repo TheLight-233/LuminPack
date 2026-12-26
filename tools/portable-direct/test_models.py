@@ -199,6 +199,12 @@ for text in [None,'','a'*1000,'b\\xffc','\\u96ea',chr(0xd800)]:
     obj=dict(owned, row=dict(owned['row'], text=text))
     first=message.encode_binary(obj)
     assert message.encode_binary(message.decode_binary(first)) == first
+for length in [0, 1, 2, 3, 7, 8, 15, 16, 31, 32, 63, 64, 65, 128, 4096]:
+    for byte in range(256):
+        text = (chr(0) * (length // 2) + chr(byte) + 't' * length)[:length]
+        data = message.encode_binary(dict(owned, row=dict(owned['row'], text=text)))
+        result = message.decode_binary(data)['row']['text']
+        assert text == result and text.isascii() == result.isascii() and hash(text) == hash(result)
 for size in [0,1,1024,1025,2048]:
     obj=dict(owned, byte=[255]*size, int=list(range(size)), long=[-(2**63)]*size,
              float=[-0.0]*size, map={str(i):i for i in range(size)})
@@ -214,6 +220,54 @@ class Scalar(float): pass
 assert message.encode_binary(dict(owned, int=[-1, Number(42)])) == wire
 assert message.encode_binary(dict(owned, row=dict(owned['row'],float=Scalar(-0.0)))) == wire
 assert message.encode_binary(dict(owned, row=dict(owned['row'],extra=object()))) == wire
+""")
+
+    def test_compiled_scalar_rows(self):
+        projection = manifest()
+        root = projection["contracts"][0]
+        profile = root["profile"]
+        profile["maxCollection"] = 2048
+        root["members"] = []
+        projection["valueLayouts"] = []
+        for kind in ("byte", "int", "long", "float", "bool"):
+            name = kind.title() + "Row"
+            scalar = {"kind": "scalar", "type": kind}
+            fields = ["left", "right"]
+            projection["valueLayouts"].append({"type": name, "fields": fields})
+            projection["contracts"].append({
+                "kind": "Struct", "storageKind": "RawUnmanaged", "type": name, "name": name,
+                "profile": profile,
+                "members": [{"name": f, "profile": profile, "wire": scalar} for f in fields],
+            })
+            root["members"].append({
+                "name": kind, "profile": profile,
+                "wire": {"kind": "sequence", "element": {"kind": "contract", "type": name}},
+            })
+        self.check_module(projection, """
+import message
+import struct
+rows = [('byte','B',0,255),('int','i',-2**31,2**31-1),('long','q',-2**63,2**63-1),
+        ('float','f',-0.0,1.25),('bool','?',True,False)]
+def rejected(data):
+    try: message.decode_binary(data)
+    except ValueError: return
+    raise AssertionError('Accepted malformed scalar rows')
+for count in (0,1,2,1024,1025,2048):
+    data = bytes([len(rows)])
+    for key, fmt, a, b in rows:
+        data += struct.pack('<i',count) + struct.pack('<'+fmt*2,a,b)*count
+    result = message.decode_binary(data)
+    assert message.encode_binary(result) == data
+    for key, _, a, b in rows:
+        assert result[key] == [dict(left=a, right=b)] * count
+        if count > 1:
+            assert result[key][0] is not result[key][1]
+    if count:
+        rejected(data[:-1] + bytes([2]))
+    if count == 2:
+        for end in range(len(data)): rejected(data[:end])
+    rejected(data[:len(data)//2])
+rejected(bytes([len(rows)]) + struct.pack('<i',2049) + bytes(4098))
 """)
 
 

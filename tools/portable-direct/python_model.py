@@ -52,6 +52,32 @@ def write_scalar_list(shape):
     ]
 
 
+def read_numeric_rows(contract):
+    """Schema has verified uniform scalar storage in declaration order."""
+    if not contract or contract["kind"] != "Struct":
+        return []
+    fields = contract["members"]
+    shape = fields[0]["wire"]["type"]
+    if shape not in NUMERIC_TYPES or not 2 <= len(fields) <= 16:
+        return []
+    width = SCALARS[shape][3]
+    initial = "{}" if len(fields) <= 5 else f"_PyDict_NewPresized({len(fields)})"
+    body = [
+        f"cdef const char* data=r.take(count*{width * len(fields)})",
+        f"cdef {NATIVE_TYPES[shape]} raw",
+        "cdef dict item",
+        "for i in range(count):",
+        f"    item={initial}",
+    ]
+    for field in fields:
+        body.extend([
+            f"    memcpy(&raw,data,{width})",
+            f"    data+={width}",
+            f"    item[{field['name']!r}]=raw",
+        ])
+    return body
+
+
 def ordered_fields(pairs):
     """Write a flat record in one existing bytes window when every key matches."""
     count = len(pairs)
@@ -294,7 +320,13 @@ def emit(s):
                     f"    return [rd_{ch}(r) for i in range(count)]",
                     "values=PyList_New(count)",
                 ]
-                if ch in NUMERIC_TYPES:
+                rows = read_numeric_rows(
+                    s.contracts[elem["type"].replace("global::", "")]
+                    if elem["kind"] == "contract" else None
+                )
+                if rows:
+                    rd += rows
+                elif ch in NUMERIC_TYPES:
                     width = SCALARS[ch][3]
                     rd += [
                         "cdef object item",
