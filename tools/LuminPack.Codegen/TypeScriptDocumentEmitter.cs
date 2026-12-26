@@ -52,20 +52,28 @@ internal static partial class PortableGenerateCommand
                 heads.Add(text, index = heads.Count);
             return "jsonHead" + index;
         }
-        /// <summary>Combines four bytes into the little-endian word expected by the TypeScript writer.</summary>
+        /// <summary>Combines four bytes into the little-endian word used by the TypeScript cursors.</summary>
         static uint ReadHead(ReadOnlySpan<byte> bytes) =>
             (uint)bytes[0] | ((uint)bytes[1] << 8) | ((uint)bytes[2] << 16) | ((uint)bytes[3] << 24);
 
-        string WriteHead(string text)
+        string PropertyHead(string text, bool read = false)
         {
             var bytes = Encoding.UTF8.GetBytes(text);
             if (bytes.Length is >= 4 and <= 8)
             {
                 uint first = ReadHead(bytes);
                 uint last = ReadHead(bytes.AsSpan(bytes.Length - 4));
-                return $"out.head({first},{last},{bytes.Length})";
+                return read ? $"r.head({Quote(text)},{first},{last})" : $"out.head({first},{last},{bytes.Length})";
             }
-            return $"out.literal({Head(text)})";
+            if (bytes.Length is >= 9 and <= 16)
+            {
+                uint first = ReadHead(bytes), second = ReadHead(bytes.AsSpan(4));
+                uint third = bytes.Length > 12 ? ReadHead(bytes.AsSpan(8)) : 0;
+                uint last = ReadHead(bytes.AsSpan(bytes.Length - 4));
+                return read ? $"r.longHead({Quote(text)},{first},{second},{third},{last})" :
+                    $"out.longHead({first},{second},{third},{last},{bytes.Length})";
+            }
+            return read ? $"r.expect({Quote(text)})" : $"out.literal({Head(text)})";
         }
         void Line(string s) => output.AppendLine(s);
         string root = Id((string)schema["root"]!);
@@ -159,12 +167,10 @@ internal static partial class PortableGenerateCommand
             Line("  r.depth(d);");
             if (union)
             {
+                Line("  switch(r.unionHash()){");
                 foreach (var item in cases)
-                {
-                    string head = "{\"$type\":" + item["hash"] + ",\"$value\":";
-                    Line($"  if(r.consume({Quote(head)})){{const value=gr{Id((string)item["type"]!)}(r,d+1);r.expect('}}');return value===null?null:{{type:{Quote(PortableManifest.Normalize((string)item["id"]!))},value}};}}");
-                }
-                Line("  return r.miss();");
+                    Line($"    case {item["hash"]}:{{const value=gr{Id((string)item["type"]!)}(r,d+1);r.expect('}}');return value===null?null:{{type:{Quote(PortableManifest.Normalize((string)item["id"]!))},value}};}}");
+                Line("    default:return r.miss();}");
             }
             else
             {
@@ -174,7 +180,7 @@ internal static partial class PortableGenerateCommand
                 {
                     var f = fields[i];
                     string head = (i == 0 ? "{" : ",") + Quote((string)f["name"]!) + ":";
-                    Line($"  r.expect({Quote(head)});const v{i}=gr{Shape((JsonObject)f["wire"]!)}(r,d+1);");
+                    Line($"  {PropertyHead(head, true)};const v{i}=gr{Shape((JsonObject)f["wire"]!)}(r,d+1);");
                 }
                 Line("  r.expect('}');return {" + string.Join(",", fields.Select((f, i) => (string?)f["name"] == "__proto__" ? $"[\"__proto__\"]:v{i}" : $"{Quote((string)f["name"]!)}:v{i}")) + "};");
             }
@@ -206,7 +212,14 @@ internal static partial class PortableGenerateCommand
                         "contract" when (string?)contracts[PortableManifest.Normalize((string)wire["type"]!)]["kind"] == "Struct" => $"out.zero({Quote((string)c["id"]!)},{i})",
                         _ => "null"
                     };
-                    Line($"  {WriteHead(head)};gw{Shape(wire)}(out,Object.prototype.hasOwnProperty.call(obj,{field})?obj[{field}]:{fallback},d+1);");
+                    string value = $"Object.hasOwn(obj,{field})?obj[{field}]:{fallback}";
+                    if (Shape(wire) == "Sfloat" && head.Length is >= 4 and <= 8)
+                    {
+                        var bytes = Encoding.UTF8.GetBytes(head);
+                        Line($"  out.floatField({ReadHead(bytes)},{ReadHead(bytes.AsSpan(bytes.Length - 4))},{bytes.Length},{value});");
+                    }
+                    else
+                        Line($"  {PropertyHead(head)};gw{Shape(wire)}(out,{value},d+1);");
                 }
                 Line("  out.token(125);");
             }

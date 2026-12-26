@@ -69,7 +69,15 @@ function wideInteger(value: unknown, type: string): bigint {
 }
 
 export function writeScalar(output: BinaryWriter, type: string, value: unknown, nativeBytes: number): void {
-    if (type === "bool") {
+    if (type === "int") {
+        if (typeof value !== "number" || (value | 0) !== value)
+            throw new WireError("LuminPack scalar is outside the int range.");
+        output.i32(value);
+    } else if (type === "byte") {
+        if (typeof value !== "number" || (value & 255) !== value)
+            throw new WireError("LuminPack scalar is outside the byte range.");
+        output.u8(value);
+    } else if (type === "bool") {
         if (typeof value !== "boolean") throw new WireError("Expected a LuminPack Boolean.");
         output.u8(Number(value));
     } else if (type === "char") {
@@ -253,6 +261,15 @@ export function writeScalars(output: BinaryWriter, values: readonly unknown[], t
         return;
     }
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (scalar === "int") {
+        for (let index = 0; index < values.length; index++) {
+            const n = values[index];
+            if (typeof n !== "number" || (n | 0) !== n)
+                throw new WireError("LuminPack scalar is outside the int range.");
+            view.setInt32(index * 4, n, true);
+        }
+        return;
+    }
     if (wide) {
         for (let index = 0; index < values.length; index++) view.setBigUint64(index * width, wideInteger(values[index], scalar), true);
         return;

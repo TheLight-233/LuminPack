@@ -442,10 +442,7 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
             }
             if (body && plan.jsonBody && !contract.versioned && !contract.sequenceBase && !contract.sequenceWire &&
                 members.every(m => !m.compressed && !m.fixedNullable)) {
-                plan.binaryBody = { body,
-                    reads: members.map(m => (input, profile, state) => this.readMember(m, input, profile, state)),
-                    writes: members.map(m => (output, value, profile, state) =>
-                        this.writeMember(m, output, this.field(value, m), profile, state)) };
+                plan.binaryBody = { body, reads: [], writes: [] };
             }
             const declaredCases = contract.cases ?? [];
             for (const entry of declaredCases) {
@@ -490,8 +487,35 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
         };
         this.jsonDepth = limit(profile.jsonDepth || undefined, options.limits?.maxDepth, 1024);
         for (const plan of new Set(this.plans.values())) {
+            if (plan.binaryBody) this.bindBinaryMembers(plan.binaryBody, plan.contract.members ?? []);
             if (plan.jsonBody) {
                 plan.jsonBody.reads = plan.jsonHeads.map(({ member }) => this.bindOrderedReader(member.wire));
+            }
+        }
+    }
+
+    // All referenced plans have been bound by this point. Only ordinary
+    // uncompressed, unversioned generated members reach this table.
+    private bindBinaryMembers(body: NonNullable<Plan["binaryBody"]>, members: readonly Member[]): void {
+        for (const member of members) {
+            const wire = member.wire;
+            const target = wire.kind === "contract" ? this.plans.get(wire.type) ?? this.plans.get(identity(wire.type)) : undefined;
+            if (target) {
+                body.reads.push((input, profile, state) =>
+                    this.readContract(target, input, useProfile(member.profile, profile), state));
+                body.writes.push((output, value, profile, state) => this.writeContract(target, output,
+                    this.field(value, member), useProfile(member.profile, profile), state));
+            } else if (wire.kind === "string") {
+                body.reads.push((input, profile) => readString(input, useProfile(member.profile, profile)));
+                body.writes.push((output, value, profile) => writeString(output, this.field(value, member) as string | null,
+                    useProfile(member.profile, profile)));
+            } else if (wire.kind === "scalar") {
+                body.reads.push(input => readScalar(input, wire.type, this.nativeBytes));
+                body.writes.push((output, value) => writeScalar(output, wire.type, this.field(value, member), this.nativeBytes));
+            } else {
+                body.reads.push((input, profile, state) => this.readMember(member, input, profile, state));
+                body.writes.push((output, value, profile, state) =>
+                    this.writeMember(member, output, this.field(value, member), profile, state));
             }
         }
     }
@@ -531,7 +555,8 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
         const text = encoding === "utf8" ? decodeUtf8(bytes, true) : decodeUtf16(bytes);
         // The ordered attempt has no callbacks or reference registrations to replay.
         if (this.orderedJson) {
-            const input = new OrderedJsonCursor(text, this.jsonDepth, this.limits.maxString, this.limits.maxCollection);
+            const input = new OrderedJsonCursor(text, this.jsonDepth, this.limits.maxString, this.limits.maxCollection,
+                encoding === "utf8" && this.graph ? bytes : undefined);
             try {
                 const value = this.graph ? this.graph.read(input, 1) : this.rootWire ? this.readOrderedJsonWire(this.rootWire, input, encoding === "utf8", 1) :
                     this.readOrderedJsonContract(this.root!, input, encoding === "utf8", 1);
@@ -555,19 +580,19 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
     }
 
     writeJson(value: TInput, encoding: JsonEncoding = this.jsonEncoding): Uint8Array {
-        const state = new WriteState();
         if (encoding === "utf8" && this.root && (this.graph || this.root.jsonBody)) {
             const output = this.spareJson ?? new JsonByteOutput(this.jsonDepth, this.limits.maxCollection,
                 (id, ordinal) => this.zero(this.plan(id).contract.members[ordinal].wire));
             this.spareJson = undefined;
             try {
                 if (this.graph) this.graph.write(output, value, 1);
-                else this.writeJsonContract(this.root, value, encoding, state, output);
+                else this.writeJsonContract(this.root, value, encoding, new WriteState(), output);
                 return output.finish();
             } finally {
                 if (output.reset()) this.spareJson = output;
             }
         }
+        const state = new WriteState();
         const parts: string[] = [];
         if (this.rootWire) this.writeJsonWire(this.rootWire, value, encoding, state, parts);
         else this.writeJsonContract(this.root!, value, encoding, state, parts);
@@ -846,9 +871,11 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
                 const nullable = wire.value.kind === "nullable" && wire.value.nativeNullableElement ? wire.value : undefined;
                 const model = nullable ? this.nullableStorage(nullable)[0] : undefined;
                 for (let index = 0; index < count; index++) {
-                    const key = this.readWire(wire.key, input, profile, state);
+                    const key = wire.key.kind === "scalar" ? readScalar(input, wire.key.type, this.nativeBytes) :
+                        wire.key.kind === "string" ? readString(input, profile) : this.readWire(wire.key, input, profile, state);
                     if (key === null || dictionary.has(key)) throw new WireError("Invalid or duplicate LuminPack dictionary key.");
-                    dictionary.set(key, nullable && model ? this.readNullableStorage(input, model, nullable) :
+                    dictionary.set(key, wire.value.kind === "scalar" ? readScalar(input, wire.value.type, this.nativeBytes) :
+                        nullable && model ? this.readNullableStorage(input, model, nullable) :
                         this.readWire(wire.value, input, profile, state));
                 }
                 return dictionary;
@@ -958,8 +985,11 @@ class CompiledCodec<T, TInput> implements Codec<T, TInput> {
                 const model = nullable ? this.nullableStorage(nullable)[0] : undefined;
                 for (const [key, item] of value) {
                     if (key === null) throw new WireError("Null LuminPack dictionary key.");
-                    this.writeWire(wire.key, output, key, profile, state);
-                    if (nullable && model) this.writeNullableStorage(output, item, model, nullable);
+                    if (wire.key.kind === "scalar") writeScalar(output, wire.key.type, key, this.nativeBytes);
+                    else if (wire.key.kind === "string") writeString(output, key, profile);
+                    else this.writeWire(wire.key, output, key, profile, state);
+                    if (wire.value.kind === "scalar") writeScalar(output, wire.value.type, item, this.nativeBytes);
+                    else if (nullable && model) this.writeNullableStorage(output, item, model, nullable);
                     else this.writeWire(wire.value, output, item, profile, state);
                 }
                 return;

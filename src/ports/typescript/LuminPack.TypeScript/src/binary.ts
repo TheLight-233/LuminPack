@@ -99,7 +99,10 @@ export class BinaryWriter {
         if (!Number.isSafeInteger(width) || width < 0 || end > 0x7fff_ffff)
             throw new RangeError("LuminPack output exceeds its maximum size.");
         if (end > this.#buffer.length) {
-            const grown = new Uint8Array(Math.max(end, Math.min(0x7fff_ffff, this.#buffer.length * 2)));
+            // Skip intermediate copies for small documents. Keep the existing
+            // growth bound once the backing array reaches 4 KiB.
+            const capacity = this.#buffer.length;
+            const grown = new Uint8Array(Math.max(end, Math.min(0x7fff_ffff, capacity * (capacity < 4096 ? 3 : 2))));
             grown.set(this.#buffer);
             this.#buffer = grown;
             this.#view = new DataView(grown.buffer);
@@ -151,6 +154,26 @@ export class BinaryWriter {
         if (value === null) { this.i32(-1); return; }
         const text = value ?? "";
         if (typeof text !== "string" || text.length > 0x3fff_ffff) throw new WireError("Invalid LuminPack string.");
+        if (text.length > 0 && text.length <= 16 && this.#buffer.length - this.#position >= 4 + 2 * text.length) {
+            // Copy and check a short Latin-1 candidate in the same pass.
+            // A wide unit requires the original full UTF-16 representation.
+            const n = text.length;
+            const start = this.reserve(4 + n);
+            let units = 0;
+            for (let i = 0; i < n; i++) {
+                const code = text.charCodeAt(i);
+                units |= code;
+                this.#buffer[start + 4 + i] = code;
+            }
+            if (units <= 255) {
+                this.#view.setInt32(start, n * 2 + 1, true);
+            } else {
+                this.reserve(n);
+                this.#view.setInt32(start, n * 2, true);
+                this.#writeUtf16(start + 4, text, false);
+            }
+            return;
+        }
         const latin1 = text.length !== 0 && isLatin1(text);
         const position = this.reserve(4 + text.length * (latin1 ? 1 : 2));
         this.#view.setInt32(position, text.length * 2 + Number(latin1), true);
@@ -283,6 +306,9 @@ function readShortUtf16(input: BinaryReader, start: number, count: number, latin
     let index = start;
     if (latin1) {
         const end = start + count;
+        for (; index + 8 <= end; index += 8)
+            value += String.fromCharCode(bytes[index], bytes[index + 1], bytes[index + 2], bytes[index + 3],
+                bytes[index + 4], bytes[index + 5], bytes[index + 6], bytes[index + 7]);
         for (; index + 4 <= end; index += 4)
             value += String.fromCharCode(bytes[index], bytes[index + 1], bytes[index + 2], bytes[index + 3]);
         for (; index < end; index++) value += String.fromCharCode(bytes[index]);

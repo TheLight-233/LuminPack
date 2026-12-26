@@ -36,7 +36,34 @@ export class OrderedJsonCursor {
     private readonly numberPattern = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
     private position = 0;
 
-    constructor(private readonly text: string, private readonly maxDepth: number, private readonly maxString = 2147483647, private readonly maximumCount = 2147483647) {}
+    private readonly words?: DataView;
+
+    constructor(private readonly text: string, private readonly maxDepth: number, private readonly maxString = 2147483647,
+        private readonly maximumCount = 2147483647, utf8?: Uint8Array) {
+        // Strict UTF-8 has one byte per UTF-16 unit only for ASCII. Shared
+        // buffers must keep using the decoded snapshot.
+        if (utf8 && utf8.byteLength === text.length && utf8.buffer instanceof ArrayBuffer)
+            this.words = new DataView(utf8.buffer, utf8.byteOffset, utf8.byteLength);
+    }
+
+    head(token: string, first: number, last: number): void {
+        const view = this.words;
+        if (!view) return this.expect(token);
+        const p = this.position, end = p + token.length;
+        if (end > view.byteLength || view.getUint32(p, true) !== first ||
+            view.getUint32(end - 4, true) !== last) throw orderedJsonMiss;
+        this.position = end;
+    }
+
+    longHead(token: string, first: number, second: number, third: number, last: number): void {
+        const view = this.words;
+        if (!view) return this.expect(token);
+        const p = this.position, end = p + token.length;
+        if (end > view.byteLength || view.getUint32(p, true) !== first ||
+            view.getUint32(p + 4, true) !== second || (token.length > 12 && view.getUint32(p + 8, true) !== third) ||
+            view.getUint32(end - 4, true) !== last) throw orderedJsonMiss;
+        this.position = end;
+    }
 
     consume(token: string): boolean {
         if (token.length === 1) {
@@ -116,7 +143,7 @@ export class OrderedJsonCursor {
             value = value * 10 + digit;
         }
         const next = this.text.charCodeAt(cursor);
-        if (cursor > first && (next === 44 || next === 125 || next === 93 || cursor === this.text.length)) {
+        if (cursor > first && (next === 44 || next === 125 || next === 93 || next === 34 || cursor === this.text.length)) {
             this.position = cursor;
             return BigInt(negative ? -value : value);
         }
@@ -173,6 +200,25 @@ export class OrderedJsonCursor {
         const result = single ? Math.fround(value) : value;
         if (!Number.isFinite(result)) throw orderedJsonMiss;
         return result;
+    }
+
+    // A canonical Union head carries one unsigned decimal hash. Leave
+    // whitespace, escapes and alternative field order to the manifest reader.
+    unionHash(): number {
+        this.expect('{"$type":');
+        let cursor = this.position;
+        let hash = this.text.charCodeAt(cursor++) - 48;
+        if (!(hash >= 1 && hash <= 9)) throw orderedJsonMiss;
+        for (;;) {
+            const digit = this.text.charCodeAt(cursor) - 48;
+            if (!(digit >= 0 && digit <= 9)) break;
+            hash = hash * 10 + digit;
+            if (hash > 0xffffffff) throw orderedJsonMiss;
+            cursor++;
+        }
+        this.position = cursor;
+        this.expect(',"$value":');
+        return hash;
     }
 
     int32(): number {

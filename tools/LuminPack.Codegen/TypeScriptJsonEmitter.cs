@@ -40,7 +40,8 @@ internal static partial class PortableGenerateCommand
                     "byte" => "input.u8()",
                     _ => $"nested[{i}](input, profile, state)"
                 };
-                output.Append("      [").Append(Quote(name)).Append("]: ").Append(read).AppendLine(",");
+                string property = name == "__proto__" ? "[\"__proto__\"]" : Quote(name);
+                output.Append("      ").Append(property).Append(": ").Append(read).AppendLine(",");
             }
             output.AppendLine("    }; },\n    writeBinary(output, value, profile, state, nested) {");
             for (int i = 0; i < fields.Length; i++)
@@ -51,7 +52,7 @@ internal static partial class PortableGenerateCommand
                     string field = Quote(name);
                     string zero = kind switch { "long" => "0n", "bool" => "false", _ => "0" };
                     output.Append("      writeGeneratedScalar(output, ").Append(Quote(kind))
-                        .Append(", Object.prototype.hasOwnProperty.call(value, ").Append(field).Append(") ? value[")
+                        .Append(", Object.hasOwn(value, ").Append(field).Append(") ? value[")
                         .Append(field).Append("] : ").Append(zero).AppendLine(", 8);");
                 }
                 else
@@ -85,7 +86,7 @@ internal static partial class PortableGenerateCommand
                     string field = Quote(name);
                     string zero = kind == "bool" ? "false" : "0";
                     output.Append("      parts.push(").Append(Head(i)).Append(" + formatGeneratedJsonScalar(")
-                        .Append(Quote(kind)).Append(", Object.prototype.hasOwnProperty.call(value, ").Append(field)
+                        .Append(Quote(kind)).Append(", Object.hasOwn(value, ").Append(field)
                         .Append(") ? value[").Append(field).Append("] : ").Append(zero).AppendLine(", 8));");
                 }
                 else
@@ -98,7 +99,7 @@ internal static partial class PortableGenerateCommand
                 var (name, kind) = fields[i];
                 output.Append("      out.ascii(").Append(Head(i)).AppendLine(");");
                 string field = Quote(name);
-                string value = $"Object.prototype.hasOwnProperty.call(value, {field}) ? value[{field}] : 0";
+                string value = $"Object.hasOwn(value, {field}) ? value[{field}] : 0";
                 if (kind == "int")
                     output.Append("      out.int(").Append(value).AppendLine(");");
                 else if (kind is "float" or "double")

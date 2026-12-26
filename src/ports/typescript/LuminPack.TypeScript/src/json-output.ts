@@ -2,13 +2,21 @@ import { WireError, encodeUtf8 } from "./binary.ts";
 import { scalarCollectionView } from "./scalar.ts";
 import { formatJsonNumber, jsonNumberCapacity, writeFloat32Bytes } from "./json-number.ts";
 
-const quads = new Uint8Array(40000);
+// Words are written little-endian on every host. Padded groups always have
+// four digits, while the leading group omits zero padding.
+const digitHeads = new Uint32Array(10000);
+const digitWidths = new Uint8Array(10000);
+const quadWords = new Uint32Array(10000);
 for (let i = 0; i < 10000; i++) {
-    let n = i;
-    for (let p = i * 4 + 3; p >= i * 4; p--) {
-        quads[p] = 48 + n % 10;
+    let n = i, word = 0;
+    for (let shift = 24; shift >= 0; shift -= 8) {
+        word |= (48 + n % 10) << shift;
         n = Math.trunc(n / 10);
     }
+    const length = i < 10 ? 1 : i < 100 ? 2 : i < 1000 ? 3 : 4;
+    digitHeads[i] = word >>> ((4 - length) * 8);
+    digitWidths[i] = length;
+    quadWords[i] = word;
 }
 
 /** Operation-local UTF-8 cursor. The returned document owns its bytes. */
@@ -83,6 +91,33 @@ export class JsonByteOutput {
         this.position += length;
     }
 
+    // Three or four overlapping words cover nine to sixteen literal bytes.
+    longHead(first: number, second: number, third: number, last: number, length: number): void {
+        this.room(length);
+        const p = this.position;
+        this.words.setUint32(p, first, true);
+        this.words.setUint32(p + 4, second, true);
+        if (length > 12) this.words.setUint32(p + 8, third, true);
+        this.words.setUint32(p + length - 4, last, true);
+        this.position = p + length;
+    }
+
+    // Small integral Single values are exact after conversion to binary32.
+    // Signed zero and fractional values stay on the usual formatting path.
+    floatField(first: number, last: number, length: number, value: unknown): void {
+        if (typeof value === "number" && (value | 0) === value && value >= 0 && value < 10000 && !Object.is(value, -0)) {
+            this.room(length + 4);
+            const p = this.position;
+            this.words.setUint32(p, first, true);
+            this.words.setUint32(p + length - 4, last, true);
+            this.words.setUint32(p + length, digitHeads[value], true);
+            this.position = p + length + digitWidths[value];
+            return;
+        }
+        this.head(first, last, length);
+        this.float(value, true);
+    }
+
     literal(bytes: Uint8Array): void {
         this.room(bytes.length);
         this.bytes.set(bytes, this.position);
@@ -127,41 +162,41 @@ export class JsonByteOutput {
         this.magnitude(x);
     }
 
+    // The caller reserves the entire number including space for a four-byte
+    // head. Unused high bytes are overwritten or excluded by finish().
     private magnitude(x: number): void {
-        if (x < 100) {
-            if (x >= 10) this.bytes[this.position++] = quads[x * 4 + 2];
-            this.bytes[this.position++] = quads[x * 4 + 3];
+        const p = this.position;
+        if (x < 10000) {
+            this.words.setUint32(p, digitHeads[x], true);
+            this.position = p + digitWidths[x];
             return;
         }
-        let high = x, middle = -1, low = -1;
-        if (high >= 10000) {
-            high = Math.trunc(x / 10000);
-            low = (x - high * 10000) * 4;
-            if (high >= 10000) {
-                const top = Math.trunc(high / 10000);
-                middle = (high - top * 10000) * 4;
-                high = top;
-            }
+        const high = Math.trunc(x / 10000);
+        const low = quadWords[x - high * 10000];
+        if (high < 10000) {
+            const q = p + digitWidths[high];
+            this.words.setUint32(p, digitHeads[high], true);
+            this.words.setUint32(q, low, true);
+            this.position = q + 4;
+        } else {
+            const top = Math.trunc(high / 10000);
+            const q = p + digitWidths[top];
+            this.words.setUint32(p, digitHeads[top], true);
+            this.words.setUint32(q, quadWords[high - top * 10000], true);
+            this.words.setUint32(q + 4, low, true);
+            this.position = q + 8;
         }
-        let p = this.position;
-        const head = high * 4, b = this.bytes;
-        if (high >= 1000) b[p++] = quads[head];
-        if (high >= 100) b[p++] = quads[head + 1];
-        if (high >= 10) b[p++] = quads[head + 2];
-        b[p++] = quads[head + 3];
-        if (middle >= 0) {
-            b[p++] = quads[middle]; b[p++] = quads[middle+1]; b[p++] = quads[middle+2]; b[p++] = quads[middle+3];
-        }
-        if (low >= 0) {
-            b[p++] = quads[low]; b[p++] = quads[low+1]; b[p++] = quads[low+2]; b[p++] = quads[low+3];
-        }
-        this.position = p;
     }
 
     float(value: unknown, single: boolean): void {
         if (typeof value !== "number") throw new WireError("Expected a LuminPack floating-point value.");
         const x = single ? Math.fround(value) : value;
-        if ((x | 0) === x && Math.abs(x) < 16777216 && !Object.is(x, -0)) { this.int(x); return; }
+        if ((x | 0) === x && Math.abs(x) < 16777216 && !Object.is(x, -0)) {
+            this.room(9);
+            if (x < 0) this.bytes[this.position++] = 45;
+            this.magnitude(Math.abs(x));
+            return;
+        }
         const magnitude = Math.abs(x);
         if (single && magnitude >= 0.0001 && magnitude < 1000000) {
             // Use the same exact round-trip and significant-digit limits as shortDecimal.
@@ -177,8 +212,9 @@ export class JsonByteOutput {
                 this.magnitude(Math.trunc(scaled / divisor));
                 if (places) {
                     this.bytes[this.position++] = 46;
-                    const q = (scaled % divisor) * 4;
-                    for (let i = 4 - places; i < 4; i++) this.bytes[this.position++] = quads[q + i];
+                    const tail = quadWords[scaled % divisor] >>> (8 * (4 - places));
+                    this.words.setUint32(this.position, tail, true);
+                    this.position += places;
                 }
                 return;
             }
