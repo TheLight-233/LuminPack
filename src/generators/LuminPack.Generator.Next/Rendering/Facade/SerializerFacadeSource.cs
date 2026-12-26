@@ -217,7 +217,11 @@ namespace LuminPack
         {
             [ThreadStatic] private static LuminImmutablePayload? s_last;
             private const int Limit = 32 * 1024;
+#if NET10_0_OR_GREATER && !UNITY_5_3_OR_NEWER
+            private readonly LuminImmutableCandidate<object>.CandidateSlot _result = new LuminImmutableCandidate<object>.CandidateSlot();
+#else
             private readonly global::System.WeakReference<object> _result = new global::System.WeakReference<object>(null!);
+#endif
             private byte[] _bytes = global::System.Array.Empty<byte>();
             private int _length;
             private long _treeProbe = -1;
@@ -381,12 +385,13 @@ namespace LuminPack
                 return repeat;
             }
 
-            // A supplied destination must itself be the cached result. Wait for a repeated
-            // sample after a miss. Fresh alternating inputs can use both weak slots.
+            // From eight items a supplied tree can share unchanged branches. Sample
+            // its ends so an interior edit can seed the next fully checked replacement.
+            // Shorter trees and fresh small records also sample the middle.
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             private static bool AdmitTree(global::System.ReadOnlySpan<byte> payload, int count, bool replacing)
             {
-                if (count < MinimumSequenceCount)
+                if (count < MinimumTreeCount || (!replacing && count < MinimumSequenceCount))
                     return AdmitSampledTree(payload, count, replacing);
                 return replacing ? AdmitShort(payload) : AdmitSequence(payload, count, MinimumSequenceCount);
             }
