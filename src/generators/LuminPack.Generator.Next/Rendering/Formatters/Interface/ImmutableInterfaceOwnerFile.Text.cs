@@ -116,42 +116,99 @@ internal static partial class ImmutableInterfaceOwnerFile
             else
                 w.Line(list ? "if (candidate is not null && candidate.Count == length)" : "if (candidate is not null)");
             w.Open();
-            w.Line("bool same = true;");
             if (list)
-                w.Line("while (filled < length)");
+                ReadListCandidate(w, cache);
             else
             {
+                w.Line("bool same = true;");
                 w.Line("var remaining = " + (queue ? "front!" : "candidate") + ";");
                 w.Line("while (filled < length && !remaining.IsEmpty)");
-            }
-            w.Open();
-            if (list)
-                w.Line("string? prior = filled == 0 ? candidate[0] : pooled[filled];");
-            else
-            {
+                w.Open();
                 w.Line("string? prior = remaining.Peek();");
                 w.Line("remaining = remaining.Pop();");
+                w.Line("string? decoded = operationState.Read<TLuminProfile>(prior);");
+                w.Line("pooled[filled++] = decoded!;");
+                w.Line("if (!global::System.Object.ReferenceEquals(prior, decoded))");
+                w.Open();
+                w.Line("same = false;");
+                w.Line("break;");
+                w.Close();
+                w.Close();
+                w.Line("if (same && filled == length && remaining.IsEmpty)");
+                w.Open();
+                w.Line("value = candidate;");
+                w.Line("goto operationComplete_RootRead;");
+                w.Close();
             }
-            w.Line("string? decoded = operationState.Read<TLuminProfile>(prior);");
-            w.Line("pooled[filled++] = decoded!;");
-            w.Line("if (!global::System.Object.ReferenceEquals(prior, decoded))");
-            w.Open();
-            w.Line("same = false;");
-            w.Line("break;");
-            w.Close();
-            if (list)
-                w.Line("if (filled == 1) global::LuminPack.Utility.LuminTreeStorage.CopyTo(candidate, pooled);");
-            w.Close();
-            w.Line("if (same && filled == length" + (list ? "" : " && remaining.IsEmpty") + ")");
-            w.Open();
-            w.Line("value = candidate;");
-            w.Line("goto operationComplete_RootRead;");
             w.Close();
             w.Close();
-            w.Close();
+            bool slots = list && c.Supports("ReadImmutableListStrings");
+            if (slots)
+            {
+                w.Line("if (track)");
+                w.Open();
+                w.Line("var tail = new global::System.Span<string?>(pooled, filled, length - filled);");
+                // A second mismatch in the first three records bypasses the tree copy.
+                w.Line("if (filled <= 3) tail.Clear();");
+                w.Line("operationState.ReadStrings<TLuminProfile>(tail);");
+                w.Close();
+                w.Line("else");
+                w.Open();
+            }
             w.Line("for (; filled < length; filled++)");
             w.Indented(() => w.Line("pooled[filled] = operationState.Read<TLuminProfile>((string?)null);"));
+            if (slots)
+                w.Close();
         });
+    }
+
+    /// <summary>Retains a verified list or shares its unmodified branches after one replacement.</summary>
+    /// <param name="w">The destination formatter writer.</param>
+    /// <param name="cache">The completed list's weak reference.</param>
+    private static void ReadListCandidate(CodeWriter w, string cache)
+    {
+        // Probe a short prefix before copying the tree, so one common slot cannot trigger a full copy.
+        w.Line("int changed = -1;");
+        Probe(prefix: true);
+        w.Line("if (filled == 3)");
+        w.Open();
+        w.Line("string? replacement = changed < 0 ? null : pooled[changed];");
+        w.Line("global::LuminPack.Utility.LuminTreeStorage.CopyTo(candidate, pooled);");
+        w.Line("if (changed >= 0) pooled[changed] = replacement!;");
+        Probe(prefix: false);
+        w.Close();
+        w.Line("if (filled == length)");
+        w.Open();
+        w.Line("if (changed < 0)");
+        w.Indented(() => w.Line("value = candidate;"));
+        w.Line("else");
+        w.Open();
+        w.Line("var updated = candidate.SetItem(changed, pooled[changed]);");
+        w.Line("value = updated;");
+        w.Line(cache + ".SetTarget(updated);");
+        w.Close();
+        w.Line("goto operationComplete_RootRead;");
+        w.Close();
+        // The second replacement has already been decoded when the loop breaks.
+        w.Line("filled++;");
+
+        void Probe(bool prefix)
+        {
+            w.Line("for (; filled < " + (prefix ? "3" : "length") + "; filled++)");
+            w.Open();
+            w.Line("string? prior = " + (prefix ? "candidate" : "pooled") + "[filled];");
+            w.Line("string? decoded = operationState.Read<TLuminProfile>(prior);");
+            if (prefix)
+                w.Line("pooled[filled] = decoded!;");
+            w.Line("if (!global::System.Object.ReferenceEquals(prior, decoded))");
+            w.Open();
+            if (!prefix)
+                w.Line("pooled[filled] = decoded!;");
+            w.Line("if (changed >= 0) break;");
+            w.Line("changed = filled;");
+            w.Close();
+            w.Close();
+        }
     }
 
     /// <summary>Limits comparisons against a previous result to built-in binary text profiles.</summary>

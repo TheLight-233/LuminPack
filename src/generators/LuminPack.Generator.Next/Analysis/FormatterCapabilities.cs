@@ -261,6 +261,10 @@ internal static class FormatterCapabilities
         if (definition.StartsWith("System.Collections.Immutable.", StringComparison.Ordinal))
         {
             string concrete = named.Name.StartsWith("IImmutable", StringComparison.Ordinal) ? named.Name.Substring(1) : named.Name;
+            if (concrete == "ImmutableList" && modern && !unity &&
+                named.TypeArguments[0].SpecialType == SpecialType.System_String &&
+                FormatterRuntimeTraits.HasStringSpanReader(compilation, named.TypeArguments[0]))
+                result.Add("ReadImmutableListStrings");
             if (concrete == "ImmutableArray" && modern && !unity && named.TypeArguments[0].IsUnmanagedType &&
                 named.TypeArguments[0].OriginalDefinition.SpecialType != SpecialType.System_Nullable_T &&
                 FormatterImmutableTraits.HasRawArrayReader(compilation))

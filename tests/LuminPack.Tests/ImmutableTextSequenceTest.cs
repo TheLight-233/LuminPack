@@ -105,6 +105,72 @@ public sealed class ImmutableTextSequenceTest
         }
     }
 
+    /// <summary>Checks staged prefixes, single replacements, input failures and the pooled suffix.</summary>
+    [Fact]
+    public void BinaryListEditsShareOnlyVerifiedReferences()
+    {
+        Check<LuminPackUtf16LengthOptions>();
+        Check<LuminPackUtf8LengthOptions>();
+        Check<LuminPackUtf16TokenOptions>();
+        Check<LuminPackUtf8TokenOptions>();
+        Check<LuminPackUtf16VarIntOptions>();
+        Check<LuminPackUtf8VarIntOptions>();
+
+        static void Check<TOptions>() where TOptions : struct, ILuminPackOptions
+        {
+            // Token framing represents a null string with the same terminator as an empty string.
+            string? nullRecord = typeof(TOptions) == typeof(LuminPackUtf16TokenOptions) ||
+                typeof(TOptions) == typeof(LuminPackUtf8TokenOptions) ? string.Empty : null;
+            string?[] source = Values();
+            source[2] = nullRecord;
+            var original = ImmutableList.CreateRange(source);
+            foreach (int index in new[] { 0, 1, 2, 3, 24, source.Length - 1 })
+            {
+                string?[] edits = (string?[])source.Clone();
+                edits[index] = index == 0 ? null : "edited";
+                byte[] bytes = LuminPackSerializer.Serialize<string?[], TOptions>(edits);
+                IImmutableList<string?> result = original;
+                Assert.ThrowsAny<Exception>(() =>
+                    LuminPackSerializer.Deserialize<IImmutableList<string?>, TOptions>(bytes[..^1], ref result));
+                Assert.Same(original, result);
+                Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize<IImmutableList<string?>, TOptions>(bytes, ref result));
+                Assert.NotSame(original, result);
+                for (int i = 0; i < edits.Length; i++)
+                {
+                    Assert.Same(source[i], original[i]);
+                    if (i == index)
+                        Assert.Equal(edits[i] ?? nullRecord, result[i]);
+                    else
+                        Assert.Same(source[i], result[i]);
+                }
+            }
+
+            foreach (int[] changes in new[] { new[] { 0, 1 }, new[] { 0, 2 }, new[] { 1, 2 }, new[] { 2, 3 }, new[] { 3, 17, 48 } })
+            {
+                string?[] edits = (string?[])source.Clone();
+                foreach (int index in changes)
+                    edits[index] = "edit-" + index;
+                var result = original;
+                byte[] bytes = LuminPackSerializer.Serialize<string?[], TOptions>(edits);
+                Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize<ImmutableList<string?>, TOptions>(bytes, ref result));
+                Assert.Equal(edits, result.ToArray());
+                Assert.Equal(source, original.ToArray());
+            }
+        }
+
+        string?[] large = Enumerable.Range(0, 4097).Select(i => i % 7 == 0 ? null : $"large-{i}").ToArray();
+        var before = ImmutableList.CreateRange(large);
+        large[0] = "changed";
+        large[3] = null;
+        var after = before;
+        byte[] wire = LuminPackSerializer.Serialize(large);
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(wire[..^1], ref after));
+        Assert.Same(before, after);
+        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref after));
+        Assert.Equal(large, after.ToArray());
+        Assert.Same(before[4096], after[4096]);
+    }
+
     /// <summary>Checks JSON seed limits and escaped versus raw text in concrete and interface readers.</summary>
     [Fact]
     public void JsonRequiresAnEqualSequenceThroughTheClosingToken()
