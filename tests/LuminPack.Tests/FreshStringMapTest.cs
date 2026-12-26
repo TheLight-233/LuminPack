@@ -70,6 +70,82 @@ public sealed class FreshStringMapTest
             Assert.Equal(BitConverter.DoubleToInt64Bits(pair.Value), BitConverter.DoubleToInt64Bits(doubles[pair.Key]));
     }
 
+    /// <summary>Changes separated keys, consecutive runs and the incoming order across multiple table sizes.</summary>
+    /// <param name="count">The number of entries in each map.</param>
+    [Theory]
+    [InlineData(8)]
+    [InlineData(17)]
+    [InlineData(256)]
+    [InlineData(257)]
+    public void ChangedRunsPreserveLookupsAndEnumeration(int count)
+    {
+        for (int iteration = 0; iteration < 24; ++iteration)
+        {
+            int start = (iteration % 3) switch { 0 => 0, 1 => count / 2, _ => count - 1 };
+            int changes = iteration < 4 ? 0 : iteration % 7 + 1;
+            var source = new Dictionary<string, string>(count);
+            for (int i = 0; i < count; ++i)
+            {
+                int index = iteration >= 20 ? count - i - 1 : i;
+                string key = (uint)(i - start) < changes ? $"new-{index}-{iteration}" : $"k-{index}\0\u4e2d";
+                source.Add(key, i % 11 == 0 ? null! : $"value-{iteration}-{index}");
+            }
+
+            byte[] wire = LuminPackSerializer.Serialize(source);
+            var result = LuminPackSerializer.Deserialize<Dictionary<string, string>>(wire);
+            Assert.Same(EqualityComparer<string>.Default, result.Comparer);
+            Assert.Equal(source.ToArray(), result.ToArray());
+            result.EnsureCapacity(count * 3);
+            foreach (var pair in source)
+                Assert.Equal(pair.Value, result[pair.Key]);
+            foreach (string key in source.Keys)
+                Assert.True(result.Remove(key));
+            Assert.Empty(result);
+        }
+    }
+
+    /// <summary>Exercises framework lookups across the compact, raw and out-of-index key lengths.</summary>
+    [Fact]
+    public void FreshHashesAgreeWithFrameworkOperationsAfterGrowth()
+    {
+        var source = new Dictionary<string, int>();
+        for (int length = 0; length <= 257; ++length)
+        {
+            source.Add(new string('\u00e9', length), length);
+            source.Add("x\0" + new string('\u4e2d', length) + "\U0001f600", ~length);
+        }
+        byte[] wire = LuminPackSerializer.Serialize(source);
+        var result = LuminPackSerializer.Deserialize<Dictionary<string, int>>(wire);
+        Assert.Equal(source.ToArray(), result.ToArray());
+        result.EnsureCapacity(2048);
+        foreach (var pair in source)
+        {
+            Assert.False(result.TryAdd(pair.Key, -1));
+            Assert.Equal(pair.Value, result[pair.Key]);
+        }
+        result.TrimExcess();
+        foreach (var pair in source)
+            Assert.Equal(pair.Value, result[pair.Key]);
+    }
+
+    /// <summary>Rejects a duplicate introduced before a later key that still matches the old order.</summary>
+    [Fact]
+    public void AChangedKeyCannotHideALaterDuplicate()
+    {
+        var source = Enumerable.Range(0, 17).ToDictionary(i => $"k{i:D2}", i => i);
+        byte[] wire = LuminPackSerializer.Serialize(source);
+        for (int i = 0; i < 5; ++i)
+            _ = LuminPackSerializer.Deserialize<Dictionary<string, int>>(wire);
+
+        "k13"u8.CopyTo(wire.AsSpan(wire.AsSpan().IndexOf("k02"u8)));
+        Dictionary<string, int>? result = null;
+        Assert.Throws<ArgumentException>(() => LuminPackSerializer.Deserialize(wire, ref result));
+        Assert.Null(result);
+        var error = Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(wire.AsSpan(0, wire.Length - 1), ref result));
+        Assert.IsNotType<ArgumentException>(error);
+        Assert.Null(result);
+    }
+
     /// <summary>Requires full payload validation before exposing the result, including after a partial prefix hit.</summary>
     [Fact]
     public void CachedPrefixesCannotHideMalformedPairs()

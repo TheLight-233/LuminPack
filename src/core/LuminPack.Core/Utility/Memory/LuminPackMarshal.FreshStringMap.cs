@@ -1,7 +1,6 @@
 #if NET8_0_OR_GREATER
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using LuminPack.Core;
 using LuminPack.Option;
 using LuminPack.Utility;
@@ -12,7 +11,7 @@ public static partial class LuminPackMarshal
 {
     // One weak, shared entry for the whole process. The two hints affect admission only.
     private static WeakReference<StringMapIndex>? _lastStringIndex;
-    private static uint _stringMapSample;
+    private static ulong _stringMapSample;
     private static uint _stringMapOrder;
 
     /// <summary>Private copies of the ordered immutable keys, links and bucket heads, never a returned dictionary.</summary>
@@ -108,7 +107,7 @@ public static partial class LuminPackMarshal
             {
                 ref var prior = ref index.Keys[i];
                 string key = prior.Key;
-                if (!TryReadMapKey(ref reader, key))
+                if (!reader.TryConsumeStringKey(key))
                     break;
                 TValue item = default!;
                 default(TReader).Read<TOptions>(ref reader, ref item);
@@ -164,7 +163,7 @@ public static partial class LuminPackMarshal
         {
             string key = reader.ReadUtf16LengthString(null)!;
             // This is the framework comparer of the default dictionary we just allocated.
-            uint hash = direct && key is not null ? unchecked((uint)comparer!.GetHashCode(key)) : 0;
+            uint hash = direct && key is not null ? GetStringMapHash(comparer!, key) : 0;
             TValue item = default!;
             default(TReader).Read<TOptions>(ref reader, ref item);
             if (direct && key is not null && ReferenceEquals(result, value) && view._count == i && view._version == i &&
@@ -172,15 +171,8 @@ public static partial class LuminPackMarshal
                 ReferenceEquals(view._comparer, comparer))
             {
                 ref int head = ref heads![FastMod(hash, (uint)heads.Length, multiplier)];
-                int prior = head - 1;
-                int collisions = 0;
-                while ((uint)prior < (uint)i)
-                {
-                    ref var other = ref entries![prior];
-                    if (++collisions > 100 || (other.HashCode == hash && comparer!.Equals(other.Key, key)))
-                        goto insert;
-                    prior = other.Next;
-                }
+                if (!CanLinkStringKey(ref GetNotNullArrayReference(entries!), head - 1, i, hash, key, comparer!))
+                    goto insert;
                 ref var entry = ref entries![i];
                 entry.Key = key;
                 entry.Value = item;
@@ -217,6 +209,7 @@ public static partial class LuminPackMarshal
         var input = reader;
         var weak = Volatile.Read(ref _lastStringIndex);
         int i = 0;
+        int matched = 0;
         if (weak is not null && weak.TryGetTarget(out var index) && index.Keys.Length == count &&
             index.Buckets.Length == view._buckets.Length && ReferenceEquals(index.Comparer, view._comparer))
         {
@@ -225,7 +218,7 @@ public static partial class LuminPackMarshal
             do
             {
                 string key = prior.Key;
-                if (!TryReadMapKey(ref input, key))
+                if (!input.TryConsumeStringKey(key))
                     break;
                 entry.Key = key;
                 entry.Value = ReadMapValue<TValue>(ref input);
@@ -242,17 +235,20 @@ public static partial class LuminPackMarshal
                 input.CopyTo(ref reader);
                 return result;
             }
+            matched = i;
+            i = ReadChangedStringKeys(ref input, ref first, index, i, count);
+            entry = ref Unsafe.Add(ref first, i);
         }
 
-        // Buckets are still empty. Complete the remaining pairs and rebuild every link, including the matched prefix.
-        do
+        int hashed = i;
+        while (i < count)
         {
             entry.Key = input.ReadUtf16LengthString(null)!;
             entry.Value = ReadMapValue<TValue>(ref input);
             entry = ref Unsafe.Add(ref entry, 1);
+            ++i;
         }
-        while (++i < count);
-        if (TryRebuildFreshDictionaryBuckets(view, count))
+        if (LinkFreshStringMap(view, count, matched, hashed))
             RememberStringMapIndex(view, count);
         else
         {
@@ -268,21 +264,45 @@ public static partial class LuminPackMarshal
         return result;
     }
 
-    /// <summary>Consumes a complete equal key and leaves a different record for ordinary decoding.</summary>
-    /// <param name="input">The checked cursor at the key.</param>
-    /// <param name="key">The immutable key at this position in a prior index.</param>
-    /// <returns>Whether the entire key matched.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool TryReadMapKey(scoped ref LuminPackReader input, string key)
+    /// <summary>Checks the rest of a near match until four consecutive misses make further comparisons unlikely to help.</summary>
+    /// <typeparam name="TValue">The independent scalar or string value.</typeparam>
+    /// <param name="input">The private reader at the first key that differed.</param>
+    /// <param name="first">The start of the new dictionary's entry array.</param>
+    /// <param name="index">An index with the same count, comparer and capacity.</param>
+    /// <param name="matched">The number of identical keys preceding this run.</param>
+    /// <param name="count">The validated entry count.</param>
+    /// <returns>The number of entries decoded so far, including the matching prefix.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int ReadChangedStringKeys<TValue>(scoped ref LuminPackReader input,
+        ref DictionaryView<string, TValue>.Entry first, StringMapIndex index, int matched, int count)
     {
-        if (!input.TryPeekUtf16Payload(key.Length, out int bytes, out bool compact))
-            return false;
-        ref byte payload = ref Unsafe.Add(ref input.Cursor, sizeof(int));
-        if (compact ? !StringSerializer.MatchesLatin1(ref payload, key) :
-            !MemoryMarshal.CreateReadOnlySpan(ref payload, bytes).SequenceEqual(MemoryMarshal.AsBytes(key.AsSpan())))
-            return false;
-        input.Advance(sizeof(int) + bytes);
-        return true;
+        int i = matched;
+        ref var entry = ref Unsafe.Add(ref first, i);
+        ref var prior = ref Unsafe.Add(ref GetNotNullArrayReference(index.Keys), i);
+        int skipped = 0;
+        do
+        {
+            // A matching key can retain its hash. A changed predecessor invalidates the old chain.
+            if (i != matched && input.TryConsumeStringKey(prior.Key))
+            {
+                entry.Key = prior.Key;
+                entry.HashCode = prior.Hash;
+                skipped = 0;
+            }
+            else
+            {
+                if (++skipped == 4)
+                    break;
+                entry.Key = input.ReadUtf16LengthString(null)!;
+                if (entry.Key is not null)
+                    entry.HashCode = GetStringMapHash(index.Comparer, entry.Key);
+            }
+            entry.Value = ReadMapValue<TValue>(ref input);
+            prior = ref Unsafe.Add(ref prior, 1);
+            entry = ref Unsafe.Add(ref entry, 1);
+        }
+        while (++i < count);
+        return i;
     }
 
     /// <summary>Reads an independent string or fixed-width scalar from a validated profile.</summary>
@@ -314,14 +334,19 @@ public static partial class LuminPackMarshal
             view._entries is not { } entries || entries.Length < count)
             return;
         ref var first = ref GetNotNullArrayReference(entries);
-        uint sample = unchecked((uint)count * 397 ^ first.HashCode ^ Unsafe.Add(ref first, count / 2).HashCode ^
-            Unsafe.Add(ref first, count - 1).HashCode);
-        if (Volatile.Read(ref _stringMapSample) != sample)
+        // Independent samples let one half change without discarding matches in the other half.
+        uint front = unchecked(((uint)count * 397 ^ first.HashCode) * 31 + Unsafe.Add(ref first, count / 4).HashCode);
+        uint back = unchecked(((uint)count * 397 ^ Unsafe.Add(ref first, count / 2).HashCode) * 31 + Unsafe.Add(ref first, count - 1).HashCode);
+        ulong sample = ((ulong)front << 32) | back;
+        ulong previous = Volatile.Read(ref _stringMapSample);
+        if (previous != sample)
         {
             Volatile.Write(ref _stringMapSample, sample);
-            return;
+            if (published || ((uint)(previous >> 32) != front && unchecked((uint)previous) != back))
+                return;
         }
-        // A sample can coincide for changing maps. Check the complete order before allocating a snapshot.
+        // A repeated order can replace a compatible live index. A recurring sample can
+        // seed an empty or incompatible weak slot from a fully checked private dictionary.
         int chars = 0;
         uint sequence = (uint)count;
         for (int i = 0; i < count; ++i)
@@ -335,7 +360,10 @@ public static partial class LuminPackMarshal
         if (Volatile.Read(ref _stringMapOrder) != sequence)
         {
             Volatile.Write(ref _stringMapOrder, sequence);
-            return;
+            var existing = Volatile.Read(ref _lastStringIndex);
+            if (published || existing is not null && existing.TryGetTarget(out var live) &&
+                live.Keys.Length == count && live.Buckets.Length == view._buckets.Length && ReferenceEquals(live.Comparer, view._comparer))
+                return;
         }
         if (published)
         {

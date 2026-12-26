@@ -567,6 +567,31 @@ namespace LuminPack.Core
         public string? Read(string? current = null) => Read<LuminPackDefaultOptions>(current);
 
 #if NET8_0_OR_GREATER
+        /// <summary>Consumes one complete raw or compact key when the verified UTF-16 map profile matches it.</summary>
+        /// <param name="key">A known immutable key from a bounded index.</param>
+        /// <returns>Whether the entire record matched and advanced the cursor.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool TryConsumeStringKey(string key)
+        {
+            nint available = Unsafe.ByteOffset(ref Cursor, ref _end);
+            if (available < sizeof(int) || available > _buffer.Length)
+                return false;
+            int header = Read<int>(ref Current);
+            int length = key.Length;
+            if ((uint)length > 64)
+                return false;
+            bool latin1 = length != 0 && header == StringSerializer.Latin1Header(length);
+            int bytes = latin1 ? length : length * sizeof(char);
+            if ((!latin1 && header != bytes) || bytes > available - sizeof(int))
+                return false;
+            ref byte payload = ref Unsafe.Add(ref Current, sizeof(int));
+            if (latin1 ? !StringSerializer.MatchesLatin1(ref payload, key) :
+                !MemoryMarshal.CreateReadOnlySpan(ref payload, bytes).SequenceEqual(MemoryMarshal.AsBytes(key.AsSpan())))
+                return false;
+            AdvanceValidated(sizeof(int) + bytes);
+            return true;
+        }
+
         /// <summary>Consumes a checked positional window when its compact string matches an occupied slot.</summary>
         /// <typeparam name="TOptions">The compiled record profile.</typeparam>
         /// <param name="text">The current immutable field value.</param>
