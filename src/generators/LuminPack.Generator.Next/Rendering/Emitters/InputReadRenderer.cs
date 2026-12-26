@@ -265,7 +265,9 @@ internal static class InputReadRenderer
                 if (site >= 0 && (site == 0 || !(char.IsLetterOrDigit(line[site - 1]) || line[site - 1] is '_' or '.')))
                     line = line.Substring(0, site) + policy + ".CheckCompressedCount(" + reader + ".GetSpan().Slice(" + reader + ".Position), " +
                         Literal(limits.Collection) + "); " + line.Substring(site);
-                if (line.IndexOf(reader + ".ReadRawImmutableArray<", StringComparison.Ordinal) >= 0)
+                // Raw collection kernels consume their own header. Check the count before they create or resize storage.
+                if (line.IndexOf(reader + ".ReadRawImmutableArray<", StringComparison.Ordinal) >= 0 ||
+                    line.IndexOf(reader + ".ReadRawList<", StringComparison.Ordinal) >= 0)
                 {
                     int statement = line.Length - line.TrimStart().Length;
                     line = line.Insert(statement, policy + ".PeekCollectionHeader(ref " + reader + ", out _, 0, " +

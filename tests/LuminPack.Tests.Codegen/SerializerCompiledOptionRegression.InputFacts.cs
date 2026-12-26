@@ -143,6 +143,8 @@ internal static partial class SerializerCompiledOptionRegression
             public class BoundedArrays { public int[] Values; }
             [LuminPackable, LuminPackOption(UntrustedData = false, MaxCollectionLength = 2)]
             public class BoundedLists { public List<int> Values; }
+            [LuminPackable, LuminPackOption(UntrustedData = true, MaxCollectionLength = 2)]
+            public class BoundedListView { public IList<int> Values; }
             [LuminPackable, LuminPackOption(MaxInputBytes = 2, UntrustedData = false)]
             public class BoundedDocument { public bool Flag; }
             [LuminPackable, LuminPackOption(UntrustedData = false, MaxStringLength = 2)]
@@ -211,6 +213,15 @@ internal static partial class SerializerCompiledOptionRegression
                     LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(new BoundedLists { Values = new List<int> { 4, 5 } }), ref list);
                     if (!ReferenceEquals(listStorage, list.Values) || listStorage.Count != 2 || listStorage[0] != 4)
                         throw new Exception("The list member stopped reusing storage at its collection limit.");
+
+                    var view = new BoundedListView();
+                    var oversized = LuminPackSerializer.Serialize(new BoundedListView { Values = new List<int> { 4, 5, 6 } });
+                    Reject(() => LuminPackSerializer.Deserialize(oversized, ref view), "Accepted an oversized list through an interface.");
+                    if (view.Values != null)
+                        throw new Exception("The reader published a new list before checking its collection limit.");
+                    LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(new BoundedListView { Values = new List<int> { 4, 5 } }), ref view);
+                    if (view.Values == null || view.Values.Count != 2 || view.Values[1] != 5)
+                        throw new Exception("The reader rejected an interface list at its collection limit.");
                 }
 
                 private static void Reject(Action read, string message)
