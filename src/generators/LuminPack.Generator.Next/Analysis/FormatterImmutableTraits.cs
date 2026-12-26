@@ -21,6 +21,25 @@ internal static class FormatterImmutableTraits
             SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, span.Construct(method.TypeParameters[0])));
     }
 
+    /// <summary>Checks for the changed string suffix reader in the referenced runtime.</summary>
+    /// <param name="compilation">The consumer's runtime and framework references.</param>
+    /// <returns>Whether the reader can decode into a private string array.</returns>
+    internal static bool HasChangedStrings(Compilation compilation)
+    {
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader");
+        var text = compilation.GetSpecialType(SpecialType.System_String);
+        var span = compilation.GetTypeByMetadataName("System.ReadOnlySpan`1")?.Construct(text);
+        return reader is not null && span is not null &&
+            reader.GetMembers("ReadChangedUtf16LengthStrings").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: false, DeclaredAccessibility: Accessibility.Public, Arity: 0,
+                    ReturnsByRef: false, ReturnsByRefReadonly: false } &&
+                method.ReturnType is IArrayTypeSymbol { IsSZArray: true, ElementType.SpecialType: SpecialType.System_String } &&
+                method.Parameters.Length == 3 && method.Parameters[0].RefKind == RefKind.None &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, span) &&
+                method.Parameters[1] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32 } &&
+                method.Parameters[2] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_String });
+    }
+
     /// <summary>Checks for the direct raw array reader in the referenced runtime.</summary>
     /// <param name="compilation">The consumer's actual framework and runtime references.</param>
     /// <param name="reuse">Whether the method must accept the existing immutable array.</param>

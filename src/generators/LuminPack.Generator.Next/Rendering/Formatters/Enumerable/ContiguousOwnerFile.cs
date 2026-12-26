@@ -514,13 +514,24 @@ internal static class ContiguousOwnerFile
             }
             else
             {
-                // Keep using the original slots as candidates for short suffixes. Longer
-                // suffixes benefit from the bulk decoders with a fully seeded array.
+                // Keep short suffixes in the existing loop. The UTF-16 length reader can fill
+                // longer suffixes directly while retaining the original strings as candidates.
                 w.Line("if (changed is null)");
                 w.Open();
                 w.Line("if (global::System.Object.ReferenceEquals(decoded, previous)) continue;");
                 w.Line("if (length - i > 8 || (length - i > 4 && decoded is not null && decoded.Length > 16))");
                 w.Open();
+                if (model.Supports("ReadChangedUtf16LengthStrings"))
+                {
+                    w.Line("if (" + profile + " == typeof(" + options + "LuminPackUtf16LengthOptions) ||");
+                    w.Line("    " + profile + " == typeof(" + options + "LuminPackDefaultOptions) ||");
+                    w.Line("    " + profile + " == typeof(" + options + "LuminPackFixedOptions<" + options + "LuminPackUtf16LengthOptions>) ||");
+                    w.Line("    " + profile + " == typeof(" + options + "LuminPackFixedOptions<" + options + "LuminPackDefaultOptions>))");
+                    w.Open();
+                    w.Line("changed = reader.ReadChangedUtf16LengthStrings(prior, i, decoded);");
+                    w.Line("break;");
+                    w.Close();
+                }
                 w.Line("changed = prior.ToArray();");
                 w.Line("changed[i] = decoded!;");
                 w.Line("reader.ReadStrings<TLuminProfile>(new global::System.Span<string>(changed).Slice(i + 1));");

@@ -194,6 +194,46 @@ public sealed class ImmutableArrayStorageReuseTest
         }
     }
 
+    /// <summary>Checks changes, reuse and failure at every byte of a mixed-width immutable suffix.</summary>
+    [Fact]
+    public void MixedStringSuffixChecksEachRecordBeforePublishing()
+    {
+        var prior = ImmutableArray.Create<string?>(new string('a', 5), "old", new string('\u00e9', 4),
+            new string('\u4e2d', 4), null, "", new string('b', 8), new string('\u4e00', 16),
+            new string('c', 16), "d", "ef", new string('g', 17), new string('\u4e2d', 65), "last");
+        var source = prior.SetItem(1, "replacement").SetItem(6, new string('\u4e00', 8)).SetItem(13, null);
+        var target = prior;
+        var original = ImmutableCollectionsMarshal.AsArray(prior);
+        byte[] bytes = LuminPackSerializer.Serialize(source);
+        for (int cut = 0; cut < bytes.Length; cut++)
+        {
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(bytes.AsSpan(0, cut), ref target));
+            Assert.Same(original, ImmutableCollectionsMarshal.AsArray(target));
+        }
+
+        int offset = sizeof(int) + LuminPackSerializer.Serialize(source[0]).Length + LuminPackSerializer.Serialize(source[1]).Length;
+        foreach (int header in new[] { -2, int.MinValue, int.MaxValue, int.MaxValue - 1 })
+        {
+            byte[] malformed = (byte[])bytes.Clone();
+            BitConverter.GetBytes(header).CopyTo(malformed, offset);
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(malformed, ref target));
+            Assert.Same(original, ImmutableCollectionsMarshal.AsArray(target));
+        }
+
+        byte[] shifted = new byte[bytes.Length + 5];
+        bytes.CopyTo(shifted, 1);
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(shifted.AsSpan(1), ref target));
+        Assert.NotSame(original, ImmutableCollectionsMarshal.AsArray(target));
+        Assert.Equal(source.ToArray(), target.ToArray());
+        Assert.Equal("old", prior[1]);
+        Assert.Equal("last", prior[13]);
+        for (int i = 0; i < target.Length; i++)
+        {
+            if (i is not (1 or 6 or 13))
+                Assert.Same(prior[i], target[i]);
+        }
+    }
+
     /// <summary>A truncated final record cannot replace the caller's original immutable array.</summary>
     [Fact]
     public void IncompleteStringSuffixNeverPublishesTheChangedPrefix()

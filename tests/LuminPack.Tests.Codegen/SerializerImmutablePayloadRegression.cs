@@ -28,6 +28,7 @@ internal static class SerializerImmutablePayloadRegression
         const string StackWriter = "WriteImmutableRawStack";
         const string RecordWriter = "TryAllocateImmutableRecord";
         const string Borrow = "TryReadSmallNativeSpan";
+        const string ChangedStrings = "ReadChangedUtf16LengthStrings";
         const string JsonHash = "CreateJsonImmutableDictionary";
         const string JsonSorted = "CreateJsonImmutableSortedDictionary";
         var parse = new CSharpParseOptions(LanguageVersion.Preview,
@@ -36,7 +37,8 @@ internal static class SerializerImmutablePayloadRegression
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         string[][] omissions = [[], [StringMap], [StringSet], [IdentitySet], [List], [Dictionary], [Queue], [Traversal], [Reversal], [StackWriter], [RecordWriter], [Borrow],
-            [JsonHash], [JsonSorted], [StringMap, StringSet, IdentitySet, List, Dictionary, Queue, Traversal, Reversal, StackWriter, RecordWriter, Borrow, JsonHash, JsonSorted], []];
+            [ChangedStrings], [JsonHash], [JsonSorted], [StringMap, StringSet, IdentitySet, List, Dictionary, Queue, Traversal, Reversal,
+                StackWriter, RecordWriter, Borrow, ChangedStrings, JsonHash, JsonSorted], []];
         bool checkCandidate = true;
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -59,7 +61,7 @@ internal static class SerializerImmutablePayloadRegression
                 if (!generated.SequenceEqual(Sources(Create().RunGenerators(input))))
                     throw new InvalidOperationException("Stale immutable capability in " + mode);
                 string all = string.Join("\n", generated);
-                foreach (string helper in new[] { IdentitySet, List, Dictionary, Queue, JsonHash, JsonSorted })
+                foreach (string helper in new[] { IdentitySet, List, Dictionary, Queue, ChangedStrings, JsonHash, JsonSorted })
                     if (all.Contains("." + helper + "(", StringComparison.Ordinal) ==
                         missing.Contains(helper))
                         throw new InvalidOperationException("Incorrect selection of " + helper + " in " + mode);
@@ -193,8 +195,20 @@ internal static class SerializerImmutablePayloadRegression
 
         public static class PayloadCases
         {
+            private static void CheckChangedStrings()
+            {
+                var prior = ImmutableArray.CreateRange(Enumerable.Range(0, 17).Select(i => new string((char)('a' + i), 8)));
+                var source = prior.SetItem(1, "changed!");
+                byte[] bytes = LuminPackSerializer.Serialize(source);
+                var value = prior;
+                if (LuminPackSerializer.Deserialize(bytes, ref value) != bytes.Length || !value.SequenceEqual(source) ||
+                    value == prior || !ReferenceEquals(value[10], prior[10]) || prior[1] == source[1])
+                    throw new Exception("Incorrect immutable string replacement.");
+            }
+
             public static void Check()
             {
+                CheckChangedStrings();
                 var objects = new IdentityItem[] { new() { Number = 7 }, null, new() { Number = 7 } };
                 byte[] members = LuminPackSerializer.Serialize(objects);
                 IImmutableSet<IdentityItem> set = null;

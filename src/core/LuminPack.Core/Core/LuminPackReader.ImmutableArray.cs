@@ -3,7 +3,10 @@ using System.Collections.Immutable;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using LuminPack.Code;
+using LuminPack.Option;
+using LuminPack.Utility;
 
 namespace LuminPack.Core;
 
@@ -60,6 +63,67 @@ public ref partial struct LuminPackReader
         LuminPackMarshal.CopyBlockUnaligned(ref destination, MemoryMarshal.CreateReadOnlySpan(ref payload, bytes), destinationIsNew: true);
         AdvanceValidated(recordBytes);
         return ImmutableCollectionsMarshal.AsImmutableArray(array);
+    }
+
+    /// <summary>Finishes a changed immutable array using the built-in UTF-16 length profile.</summary>
+    /// <param name="prior">The prior, equally sized immutable array.</param>
+    /// <param name="index">Index of the first different string, already decoded.</param>
+    /// <param name="replacement">The decoded value at that index.</param>
+    /// <returns>Private storage containing all the checked elements.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
+    public string?[] ReadChangedUtf16LengthStrings(scoped ReadOnlySpan<string?> prior, int index, string? replacement)
+    {
+        if ((uint)index >= (uint)prior.Length)
+            LuminPackExceptionHelper.ThrowArgumentOutOfRangeException(nameof(index));
+
+        var result = new string?[prior.Length];
+        if (index != 0)
+            prior.Slice(0, index).CopyTo(result);
+        result[index] = replacement;
+        int i = index + 1;
+        if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && i < prior.Length)
+        {
+            uint remaining = (uint)ValidateCurrentCollectionPayload(ref Current, 0);
+            ref byte cursor = ref Current;
+            while (i < prior.Length && remaining >= sizeof(int))
+            {
+                int header = Read<int>(ref cursor);
+                // Even widths are UTF-16 bytes. Odd widths encode a compact byte
+                // count. Headers 8 through 33 cover four to sixteen code units.
+                if (unchecked((uint)(header - 8)) > 25)
+                {
+                    if (header < LuminPackCode.NullCollection || header > 1)
+                        break;
+                    cursor = ref Unsafe.Add(ref cursor, sizeof(int));
+                    Cursor = ref cursor;
+                    remaining -= sizeof(int);
+                    result[i++] = header == LuminPackCode.NullCollection ? null : string.Empty;
+                    continue;
+                }
+
+                bool compact = (header & 1) != 0;
+                int width = compact ? header >> 1 : header;
+                ref byte payload = ref Unsafe.Add(ref cursor, sizeof(int));
+                int bytes = sizeof(int) + width;
+                cursor = ref NextStringCursor(ref cursor, bytes, remaining);
+                Cursor = ref cursor;
+                remaining -= (uint)bytes;
+                string? previous = prior[i];
+                string value = compact
+                    ? StringSerializer.ReadShortLatin1Payload(ref payload, width, previous)
+                    : StringSerializer.ReadUtf16Payload(ref payload, width, previous);
+                result[i++] = value;
+            }
+        }
+
+        // Seed the remaining slots for other widths, scalar decoding and truncated input.
+        if (i < prior.Length)
+        {
+            prior.Slice(i).CopyTo(result.AsSpan(i));
+            ReadStrings<LuminPackUtf16LengthOptions>(result.AsSpan(i));
+        }
+        return result;
     }
 
     /// <summary>Rejects changed words before comparing equally long immutable payloads.</summary>
