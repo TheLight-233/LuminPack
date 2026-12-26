@@ -506,15 +506,19 @@ namespace LuminPack
 
             // A verified set may also supply a weak candidate for other profiles.
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            internal static bool RecordScalarSet<T>(object value, T[] items, int count, bool replacing, bool hashed = false) where T : unmanaged
+            internal static bool RecordScalarSet<T>(object value, T[] items, int count, bool replacing, bool hashed = false) where T : unmanaged =>
+                RecordScalarSet<T>(value, new global::System.ReadOnlySpan<T>(items, 0, count), replacing, hashed);
+
+            internal static bool RecordScalarSet<T>(object value, global::System.ReadOnlySpan<T> items, bool replacing, bool hashed = false) where T : unmanaged
             {
+                int count = items.Length;
                 if (count <= 0 || count > Limit / global::System.Runtime.CompilerServices.Unsafe.SizeOf<T>())
                     return true;
                 // A singleton always has canonical order and cardinality. The next
                 // read can compare the typed weak candidate before taking a snapshot.
                 if (!replacing && count == 1)
                     return true;
-                var source = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(items.AsSpan(0, count));
+                var source = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(items);
                 bool cold = hashed && (s_last is null || s_last._secondProbe >> 32 != count);
                 // Even a singleton hash set needs a bucket. Both samples can qualify a replacement.
                 bool admit = hashed
@@ -530,12 +534,16 @@ namespace LuminPack
             // Only a complete comparison against the typed weak candidate can confirm
             // a short set directly. Other short inputs must repeat the admission sample.
             internal static void Record<T>(object value, T[] items, int count, bool tree = false, bool confirmed = false)
-                where T : unmanaged
+                where T : unmanaged =>
+                Record<T>(value, new global::System.ReadOnlySpan<T>(items, 0, count), tree, confirmed);
+
+            internal static void Record<T>(object value, global::System.ReadOnlySpan<T> items, bool tree = false, bool confirmed = false) where T : unmanaged
             {
+                int count = items.Length;
                 if (count < (tree ? 1 : MinimumSequenceCount) ||
                     count > Limit / global::System.Runtime.CompilerServices.Unsafe.SizeOf<T>())
                     return;
-                var source = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(items.AsSpan(0, count));
+                var source = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(items);
                 if (confirmed || count >= MinimumSequenceCount || AdmitSampledTree(source, count))
                     Store(value, source);
             }

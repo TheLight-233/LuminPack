@@ -199,7 +199,8 @@ internal static class FormatterImmutableTraits
     internal static bool HasSpanFactory(Compilation compilation, string family)
     {
         bool list = family == "ImmutableList";
-        var storage = compilation.GetTypeByMetadataName(list ? "LuminPack.Utility.LuminTreeStorage" : "LuminPack.Code.LuminPackCollectionAccess");
+        var storage = compilation.GetTypeByMetadataName(list || family == "ImmutableSortedSet"
+            ? "LuminPack.Utility.LuminTreeStorage" : "LuminPack.Code.LuminPackCollectionAccess");
         var sequence = compilation.GetTypeByMetadataName("System.Collections.Immutable." + family + "`1");
         var span = compilation.GetTypeByMetadataName("System.ReadOnlySpan`1");
         return storage is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && sequence != null && span != null &&

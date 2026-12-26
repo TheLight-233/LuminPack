@@ -4,7 +4,7 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 
 /// <summary>Renders the shared binary and JSON formatter owner of one closed <c>ImmutableSortedSet&lt;T&gt;</c> of raw scalars.</summary>
 /// <remarks>The members mirror the legacy formatter generator's immutable-sorted-set roots and extension methods. The binary write
-/// stores the tree storage through the shared raw kernel; the read rebuilds the set from the pooled block and reuses the last
+/// stores the tree through the shared raw kernel. The reader stages a checked block and reuses the last
 /// candidate when its comparer, count and bytes match; the JSON roots transfer their elements through the shared scalar owner and
 /// build the decoded values through the ordered-set fast path or a rented sorted-set builder.</remarks>
 internal static class ImmutableSortedSetOwnerFile
@@ -150,33 +150,49 @@ internal static class ImmutableSortedSetOwnerFile
                     break;
                 case FormatterSection.Roots:
                 {
-                    bool remember = set.FindFormatter(sequence)?.Supports("ImmutableScalarPayload") == true;
+                    var formatter = set.FindFormatter(sequence);
+                    bool remember = formatter?.Supports("ImmutableScalarPayload") == true;
+                    bool staging = remember && formatter?.Supports("CollectionStaging") == true;
+                    bool directMatch = GenericIdentity.IsRaw(scalar) && formatter?.Supports("MatchRawSet") == true;
+                    bool arrayFactory = formatter?.Supports("BuildBinaryImmutableSortedSet") == true;
+                    bool shortBlock = arrayFactory && staging && directMatch && formatter?.Supports("ImmutableOrderedBlock") == true;
                     ImmutableInterfaceOwnerFile.BeginTreeRead(w, sequence, scalar, remember);
-                    bool staging = remember && set.FindFormatter(sequence)?.Supports("CollectionStaging") == true;
-                    w.Line(staging
-                        ? "var pooled = global::LuminPack.Utility.LuminStaging<" + scalar + ">.Rent(length);"
-                        : "var pooled = global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Rent(length);");
+
+                    if (shortBlock)
+                    {
+                        // The capability admits only primitives up to four bytes. Even a full
+                        // window uses at most 128 bytes and never escapes this checked read.
+                        w.Line(scalar + "[]? pooled = null;");
+                        w.Line("scoped global::System.Span<" + scalar + "> buffer = length <= 32 ? stackalloc " + scalar + "[32] :");
+                        w.Line("    (pooled = global::LuminPack.Utility.LuminStaging<" + scalar + ">.Rent(length));");
+                    }
+                    else
+                        w.Line(staging
+                            ? "var pooled = global::LuminPack.Utility.LuminStaging<" + scalar + ">.Rent(length);"
+                            : "var pooled = global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Rent(length);");
                     w.Line("try");
                     w.Open();
+                    string first = shortBlock ? marshal + ".GetReference(buffer)" :
+                        "global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(pooled)";
                     w.Line("reader.Read(");
-                    w.Indented(() =>
-                    {
-                        w.Line("ref " + memory + ".As<" + scalar + ", byte>(ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(pooled)),");
-                        w.Line("unchecked(length * " + memory + ".SizeOf<" + scalar + ">()));");
-                    });
+                    w.Line("    ref " + memory + ".As<" + scalar + ", byte>(ref " + first + "),");
+                    w.Line("    unchecked(length * " + memory + ".SizeOf<" + scalar + ">()));");
+                    w.Line(shortBlock
+                        ? "global::System.ReadOnlySpan<" + scalar + "> items = buffer.Slice(0, length);"
+                        : "var items = new global::System.ReadOnlySpan<" + scalar + ">(pooled, 0, length);");
                     w.Blank();
                     w.Line("bool fromCache = value is null;");
-                    if (remember && GenericIdentity.IsRaw(scalar) && set.FindFormatter(sequence)?.Supports("ImmutableSetReplacement") == true)
+                    if (remember && GenericIdentity.IsRaw(scalar) && formatter?.Supports("ImmutableSetReplacement") == true)
                     {
                         w.Line("if (length >= LuminImmutablePayload.MinimumTreeCount && " + memory + ".SizeOf<global::System.IntPtr>() == 8 &&");
-                        w.Line("    LuminImmutablePayload.TryEdit(null, value, new global::System.ReadOnlySpan<" + scalar + ">(pooled, 0, length),");
+                        w.Line("    LuminImmutablePayload.TryEdit(null, value, items,");
                         w.Line("        out var priorSet, out int change, out var removed) && priorSet.Count == length &&");
                         w.Line("    object.ReferenceEquals(priorSet.KeyComparer, global::System.Collections.Generic.Comparer<" + scalar + ">.Default))");
                         w.Open();
-                        w.Line("var patched = " + tree + ".ReplaceImmutableSetItem(priorSet, removed, pooled[change]);");
+                        w.Line("var patched = " + tree + ".ReplaceImmutableSetItem(priorSet, removed, items[change]);");
                         w.Line("if (patched.Count == length)");
                         w.Open();
-                        w.Line("if (LuminImmutablePayload.RecordScalarSet(patched, pooled, length, replacing: !fromCache))");
+                        w.Line("if (LuminImmutablePayload.RecordScalarSet(patched, items, replacing: !fromCache))");
                         w.Indented(() => w.Line(candidate + ".Last.SetTarget(patched);"));
                         w.Line("value = patched;");
                         w.Line("return;");
@@ -191,12 +207,11 @@ internal static class ImmutableSortedSetOwnerFile
                     w.Line("    object.ReferenceEquals(candidate.KeyComparer, global::System.Collections.Generic.Comparer<" + scalar +
                         ">.Default) &&");
                     w.Line(remember
-                        ? "    (!fromCache || length < LuminImmutablePayload.MinimumTreeCount || CandidateHasFirst(candidate, pooled[0])))"
-                        : "    (!fromCache || CandidateHasFirst(candidate, pooled[0])))");
+                        ? "    (!fromCache || length < LuminImmutablePayload.MinimumTreeCount || CandidateHasFirst(candidate, items[0])))"
+                        : "    (!fromCache || CandidateHasFirst(candidate, items[0])))");
                     w.Open();
-                    bool directMatch = GenericIdentity.IsRaw(scalar) && set.FindFormatter(sequence)?.Supports("MatchRawSet") == true;
                     if (directMatch)
-                        w.Line("if (" + tree + ".MatchesRaw(candidate, new global::System.ReadOnlySpan<" + scalar + ">(pooled, 0, length)))");
+                        w.Line("if (" + tree + ".MatchesRaw(candidate, items))");
                     else
                     {
                         w.Line("var prior = global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Rent(length);");
@@ -204,18 +219,17 @@ internal static class ImmutableSortedSetOwnerFile
                         w.Open();
                         w.Line(tree + ".CopyTo(candidate, prior);");
                         w.Line("var previousItems = new global::System.ReadOnlySpan<" + scalar + ">(prior, 0, length);");
-                        w.Line("var currentItems = new global::System.ReadOnlySpan<" + scalar + ">(pooled, 0, length);");
                         w.Line("if (global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(previousItems).SequenceEqual(");
                         w.Indented(() =>
                         {
-                            w.Line("global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(currentItems)))");
+                            w.Line("global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(items)))");
                         });
                     }
                     w.Open();
                     if (remember)
                     {
                         w.Line("if (" + candidate + ".Last.TryGetTarget(out var built) && object.ReferenceEquals(candidate, built))");
-                        w.Line("    LuminImmutablePayload.Record(candidate, pooled, length, tree: true, confirmed: true);");
+                        w.Line("    LuminImmutablePayload.Record(candidate, items, tree: true, confirmed: true);");
                     }
                     w.Line(candidate + ".Last.SetTarget(candidate);");
                     w.Line("value = candidate;");
@@ -231,10 +245,19 @@ internal static class ImmutableSortedSetOwnerFile
                     }
                     w.Close();
                     w.Blank();
-                    w.Line("var completed = " + tree + ".CreateImmutableSortedSet(pooled, length);");
+                    if (shortBlock)
+                    {
+                        w.Line("var completed = pooled is null ? " + tree + ".CreateImmutableSortedSet(items)");
+                        w.Line("    : " + tree + ".CreateImmutableSortedSet(pooled, length);");
+                    }
+                    else if (arrayFactory)
+                        w.Line("var completed = " + tree + ".CreateImmutableSortedSet(pooled, length);");
+                    else
+                        w.Line("var completed = global::System.Collections.Immutable.ImmutableSortedSet.CreateRange(" +
+                            "new global::System.ArraySegment<" + scalar + ">(pooled, 0, length));");
                     if (remember)
                     {
-                        w.Line("if (LuminImmutablePayload.RecordScalarSet(completed, pooled, length, replacing: !fromCache))");
+                        w.Line("if (LuminImmutablePayload.RecordScalarSet(completed, items, replacing: !fromCache))");
                         w.Indented(() => w.Line(candidate + ".Last.SetTarget(completed);"));
                     }
                     else
@@ -244,7 +267,7 @@ internal static class ImmutableSortedSetOwnerFile
                     w.Line("finally");
                     w.Open();
                     w.Line(staging
-                        ? "global::LuminPack.Utility.LuminStaging<" + scalar + ">.Return(pooled, length);"
+                        ? (shortBlock ? "if (pooled is not null) " : "") + "global::LuminPack.Utility.LuminStaging<" + scalar + ">.Return(pooled, length);"
                         : "global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Return(pooled, false);");
                     w.Close();
                     w.Blank();

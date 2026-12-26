@@ -148,6 +148,67 @@ public sealed class ImmutableScalarSetReuseTest
         Assert.True(hashed.SetEquals(b));
     }
 
+    /// <summary>Checks private windows on both sides of the stack limit and every root rank after persistent edits.</summary>
+    [Fact]
+    public void OrderedSetWindowsKeepTheWholeInputAndPriorTree()
+    {
+        foreach (int count in new[] { 1, 2, 3, 4, 7, 8, 9, 15, 16, 23, 31, 32, 33, 63, 64 })
+        {
+            int[] items = Enumerable.Range(-13, count).Select(i => 3 * i).ToArray();
+            var original = ImmutableSortedSet<int>.Empty;
+            foreach (int item in items.Reverse())
+                original = original.Add(item);
+            var current = original;
+            byte[] wire = LuminPackSerializer.Serialize(items);
+            Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref current));
+            Assert.Same(original, current);
+
+            byte[] frame = new byte[wire.Length + 4];
+            for (int i = 0; i < count; i++)
+            {
+                items[i]++;
+                LuminPackSerializer.Serialize(items).CopyTo(frame, 3);
+                current = original;
+                Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(frame.AsSpan(3, wire.Length - 1), ref current));
+                Assert.Same(original, current);
+                Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(frame.AsSpan(3), ref current));
+                Assert.NotSame(original, current);
+                Assert.Equal(items, current);
+                Assert.Equal(items[i], current[i]);
+                Assert.Equal(items[i] - 1, original[i]);
+                items[i]--;
+            }
+
+            Array.Reverse(items);
+            if (items.Length > 1)
+                items[1] = items[0];
+            LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(items), ref current);
+            Assert.Equal(items.Distinct().OrderBy(i => i), current);
+        }
+    }
+
+    /// <summary>Checks the framework's choice of representative when distinct bits compare equal.</summary>
+    [Fact]
+    public void OrderedSetFallbackKeepsEquivalentFloatBits()
+    {
+        var first = BitConverter.Int32BitsToSingle(unchecked((int)0xffc00001));
+        var second = BitConverter.Int32BitsToSingle(0x7fc00002);
+        foreach (int count in new[] { 2, 8, 32, 33 })
+        {
+            float[] items = Enumerable.Range(0, count).Select(i => (i % 4) switch
+            {
+                0 => first,
+                1 => second,
+                2 => -0f,
+                _ => 0f
+            }).ToArray();
+            var expected = ImmutableSortedSet.CreateRange(new ArraySegment<float>(items));
+            var current = ImmutableSortedSet.Create(2f);
+            LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(items), ref current);
+            Assert.Equal(expected.Select(BitConverter.SingleToInt32Bits), current.Select(BitConverter.SingleToInt32Bits));
+        }
+    }
+
     /// <summary>Preserves complete wider framework storage without typed aggregate reads.</summary>
     [Fact]
     public void WideFrameworkScalarsKeepTheirBits()

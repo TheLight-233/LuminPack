@@ -492,6 +492,10 @@ public static partial class LuminTreeStorage
                 return RawEqual(Field<T>(rootFirst ? root : left, offsets.Key), items[0]) &&
                     RawEqual(Field<T>(rootFirst ? Field<object>(root, offsets.Right) : root, offsets.Key), items[1]);
             }
+            // The left subtree size gives the root's exact in-order rank, including after an edit.
+            if (items.Length > 2 && !RawEqual(Field<T>(root, offsets.Key),
+                items[Field<int>(Field<object>(root, offsets.Left), offsets.Count)]))
+                return false;
             return MatchAvl(root, in offsets, items, 0) == items.Length;
         }
         int index = 0;
@@ -814,6 +818,51 @@ public static partial class LuminTreeStorage
         Field<int>(set, SortedSetLayout<T>.Count) = count;
         Field<int>(set, SortedSetLayout<T>.Version) = unchecked(Field<int>(set, SortedSetLayout<T>.Version) + count);
     }
+
+#if NET10_0_OR_GREATER
+    /// <summary>Builds a default-comparer immutable set from a short, privately staged block.</summary>
+    /// <typeparam name="T">The raw element type.</typeparam>
+    /// <param name="items">The complete, stable input in wire order.</param>
+    /// <returns>The same set as the array-based constructor.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ImmutableSortedSet<T> CreateImmutableSortedSet<T>(ReadOnlySpan<T> items) where T : unmanaged
+    {
+        if (items.IsEmpty || !typeof(T).IsPrimitive || !BclTrees.ImmutableSortedSet<T>.Available)
+            return BuildStagedSet(items);
+        if (items.Length == 1)
+            return BclTrees.ImmutableSortedSet<T>.Single(items[0]);
+
+        // Only primitive comparisons can run before staging a fallback. Equal keys
+        // need the framework's ordinary choice of representative and cardinality.
+        var comparer = Comparer<T>.Default;
+        for (int i = 1; i < items.Length; i++)
+            if (comparer.Compare(items[i - 1], items[i]) >= 0)
+                return BuildStagedSet(items);
+
+        return items.Length == 2
+            ? BclTrees.ImmutableSortedSet<T>.Pair(items[0], items[1])
+            : BclTrees.ImmutableSortedSet<T>.Build(items, items.Length);
+    }
+
+    /// <summary>Uses the ordinary array path for noncanonical input or an unavailable constructor.</summary>
+    /// <typeparam name="T">The raw element type.</typeparam>
+    /// <param name="items">The complete staged input.</param>
+    /// <returns>The completed immutable set.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static ImmutableSortedSet<T> BuildStagedSet<T>(ReadOnlySpan<T> items) where T : unmanaged
+    {
+        var buffer = LuminStaging<T>.Rent(items.Length);
+        try
+        {
+            items.CopyTo(buffer);
+            return CreateImmutableSortedSet(buffer, items.Length);
+        }
+        finally
+        {
+            LuminStaging<T>.Return(buffer, items.Length);
+        }
+    }
+#endif
 
     /// <summary>Builds an immutable sorted set with the default comparer from items.</summary>
     /// <typeparam name="T">The element type.</typeparam>
@@ -2281,7 +2330,7 @@ public static partial class LuminTreeStorage
             /// <param name="items">The items.</param>
             /// <param name="count">The number of items, at least one.</param>
             /// <returns>The set.</returns>
-            internal static System.Collections.Immutable.ImmutableSortedSet<T> Build(T[] items, int count) =>
+            internal static System.Collections.Immutable.ImmutableSortedSet<T> Build(ReadOnlySpan<T> items, int count) =>
                 Wrap(CompactTree<T, SetShape>.Available
                     ? CompactTree<T, SetShape>.Link(items, 0, count, Empty!)
                     : Link(items, 0, count - 1, Empty!), Comparer<T>.Default);
@@ -2292,7 +2341,7 @@ public static partial class LuminTreeStorage
             /// <param name="end">The last index.</param>
             /// <param name="empty">The set's shared empty node.</param>
             /// <returns>The subtree root.</returns>
-            private static object Link(T[] items, int start, int end, object empty)
+            private static object Link(ReadOnlySpan<T> items, int start, int end, object empty)
             {
                 int middle = start + ((end - start) >> 1);
                 return NewNode(items[middle],
@@ -2594,7 +2643,7 @@ public static partial class LuminTreeStorage
         internal static readonly int Root = ObjectField(typeof(ImmutableSortedSet<T>), "_root");
         internal static readonly NodeOffsets Nodes = AvlList(FieldType(typeof(ImmutableSortedSet<T>), "_root"), null);
         internal static readonly bool Available = Root >= 0 && Nodes.Located &&
-            FieldType(Nodes.Type, "_key") == typeof(T) &&
+            FieldType(Nodes.Type, "_key") == typeof(T) && FieldType(Nodes.Type, "_count") == typeof(int) &&
             (ImmutableSortedSetLayout<int>.Available || Check(ImmutableSortedSetLayout<int>.Probe));
 
         /// <summary>Checks this family's storage through its public API.</summary>

@@ -21,6 +21,7 @@ internal static class SerializerImmutablePayloadRegression
         const string StringSet = "TryReadImmutableStringSet";
         const string IdentitySet = "TryCreateIdentityImmutableHashSet";
         const string List = "CreateImmutableList";
+        const string OrderedSet = "CreateImmutableSortedSet";
         const string Dictionary = "CreateImmutableDictionary";
         const string Queue = "CreateImmutableQueue";
         const string Stack = "CreateImmutableStack";
@@ -40,8 +41,8 @@ internal static class SerializerImmutablePayloadRegression
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         string[][] omissions = [[], [StringMap], [StringSet], [IdentitySet], [List], [Dictionary], [Queue], [Stack], [Rewrap],
             [Traversal], [Reversal], [StackWriter], [RecordWriter], [Borrow],
-            [ChangedStrings], [JsonHash], [JsonSorted], [StringMap, StringSet, IdentitySet, List, Dictionary, Queue, Stack, Rewrap, Traversal, Reversal,
-                StackWriter, RecordWriter, Borrow, ChangedStrings, JsonHash, JsonSorted], []];
+            [ChangedStrings], [OrderedSet], [JsonHash], [JsonSorted], [StringMap, StringSet, IdentitySet, List, Dictionary, Queue, Stack, Rewrap, Traversal, Reversal,
+                StackWriter, RecordWriter, Borrow, ChangedStrings, OrderedSet, JsonHash, JsonSorted], []];
         bool checkCandidate = true;
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -68,6 +69,8 @@ internal static class SerializerImmutablePayloadRegression
                     if (all.Contains("." + helper + "(", StringComparison.Ordinal) ==
                         missing.Contains(helper))
                         throw new InvalidOperationException("Incorrect selection of " + helper + " in " + mode);
+                if (all.Contains("." + OrderedSet + "(items)", StringComparison.Ordinal) == missing.Contains(OrderedSet))
+                    throw new InvalidOperationException("Stale ordered set span construction in " + mode);
                 if (all.Contains("." + StringMap + "<", StringComparison.Ordinal) == missing.Contains(StringMap))
                     throw new InvalidOperationException("Stale string-key map reader in " + mode);
                 if (all.Contains("." + StringSet + "<", StringComparison.Ordinal) == missing.Contains(StringSet))
@@ -216,6 +219,12 @@ internal static class SerializerImmutablePayloadRegression
             public static void Check()
             {
                 CheckChangedStrings();
+                var ordered = ImmutableSortedSet.CreateRange(Enumerable.Range(1, 16));
+                var orderedBytes = LuminPackSerializer.Serialize(ordered);
+                ImmutableSortedSet<int> sorted = null;
+                if (LuminPackSerializer.Deserialize(orderedBytes, ref sorted) != orderedBytes.Length ||
+                    !ordered.SequenceEqual(sorted) || sorted[7] != 8 || !sorted.Add(0).Remove(0).SetEquals(ordered))
+                    throw new Exception("Incorrect ordered set construction.");
                 var objects = new IdentityItem[] { new() { Number = 7 }, null, new() { Number = 7 } };
                 byte[] members = LuminPackSerializer.Serialize(objects);
                 IImmutableSet<IdentityItem> set = null;

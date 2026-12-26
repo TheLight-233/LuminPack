@@ -297,6 +297,11 @@ internal static class FormatterCapabilities
             if (definition == "System.Collections.Immutable.ImmutableSortedSet" && result.Contains("ImmutableScalarPayload") &&
                 FormatterImmutableTraits.HasSetReplacement(compilation))
                 result.Add("ImmutableSetReplacement");
+            if (definition == "System.Collections.Immutable.ImmutableSortedSet" && result.Contains("ImmutableScalarPayload") &&
+                named.TypeArguments[0].SpecialType is (SpecialType.System_Byte or SpecialType.System_SByte or SpecialType.System_Char or
+                    SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Int32 or SpecialType.System_UInt32 or
+                    SpecialType.System_Single) && FormatterImmutableTraits.HasSpanFactory(compilation, concrete))
+                result.Add("ImmutableOrderedBlock");
             if (named.Arity == 1 && result.Contains("ImmutableScalarPayload"))
                 CaptureIntegerRunReader(compilation, named.TypeArguments[0], result);
             if (modern && !unity && (concrete is "ImmutableDictionary" or "ImmutableSortedDictionary") &&
