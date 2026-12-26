@@ -125,6 +125,26 @@ namespace LuminPack.Code
             throw new FormatException(message);
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>Rejects an out-of-range day number in standalone temporal storage.</summary>
+        [DoesNotReturn]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ThrowInvalidDateOnly() => throw InvalidTemporalValue(false);
+
+        /// <summary>Rejects an out-of-range time of day in standalone temporal storage.</summary>
+        [DoesNotReturn]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ThrowInvalidTimeOnly() => throw InvalidTemporalValue(true);
+
+        /// <summary>Builds the failure off the reader path while keeping each throw visible to the JIT.</summary>
+        /// <param name="time">Whether the rejected value is a time of day.</param>
+        /// <returns>The error describing the rejected temporal storage.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static InvalidDataException InvalidTemporalValue(bool time) =>
+            new InvalidDataException(time ? "The TimeOnly storage is outside its valid range." :
+                "The DateOnly storage is outside its valid range.");
+#endif
+
         /// <summary>Raises the exception for invalid data exception.</summary>
         /// <param name="message">The message describing the failure.</param>
         [DoesNotReturn]

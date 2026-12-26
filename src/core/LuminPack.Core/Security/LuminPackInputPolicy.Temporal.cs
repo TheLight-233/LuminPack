@@ -1,5 +1,4 @@
 #if NET8_0_OR_GREATER
-using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using LuminPack.Code;
 using LuminPack.Core;
@@ -49,7 +48,7 @@ public static partial class LuminPackInputPolicy
     private static DateOnly CheckDate(DateOnly value)
     {
         if (unchecked((uint)value.DayNumber) > (uint)DateOnly.MaxValue.DayNumber)
-            InvalidTemporalValue(nameof(DateOnly));
+            LuminPackExceptionHelper.ThrowInvalidDateOnly();
         return value;
     }
 
@@ -60,13 +59,8 @@ public static partial class LuminPackInputPolicy
     private static TimeOnly CheckTime(TimeOnly value)
     {
         if (unchecked((ulong)value.Ticks) >= (ulong)TimeSpan.TicksPerDay)
-            InvalidTemporalValue(nameof(TimeOnly));
+            LuminPackExceptionHelper.ThrowInvalidTimeOnly();
         return value;
     }
-
-    /// <summary>Rejects temporal storage outside the type's supported range.</summary>
-    /// <param name="type">The temporal type receiving the value.</param>
-    [DoesNotReturn]
-    private static void InvalidTemporalValue(string type) => LuminPackExceptionHelper.ThrowInvalidDataException("The " + type + " storage is outside its valid range.");
 }
 #endif

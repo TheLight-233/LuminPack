@@ -18,7 +18,8 @@ public class NinoTemporalRegressionTest
         {
             byte[] bytes = BitConverter.GetBytes(day);
             DateOnly destination = DateOnly.MaxValue;
-            Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize<DateOnly>(bytes));
+            var error = Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize<DateOnly>(bytes));
+            Assert.Equal("The DateOnly storage is outside its valid range.", error.Message);
             Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize<DateOnly, LuminPackUtf16TokenOptions>(bytes));
             Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize(bytes, ref destination));
             Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize<DateOnly>(new ReadOnlySequence<byte>(bytes)));
@@ -37,7 +38,8 @@ public class NinoTemporalRegressionTest
         {
             byte[] bytes = BitConverter.GetBytes(ticks);
             TimeOnly destination = TimeOnly.MaxValue;
-            Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize<TimeOnly>(bytes));
+            var error = Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize<TimeOnly>(bytes));
+            Assert.Equal("The TimeOnly storage is outside its valid range.", error.Message);
             Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize<TimeOnly, LuminPackUtf16TokenOptions>(bytes));
             Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize(bytes, ref destination));
             Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize<TimeOnly>(new ReadOnlySequence<byte>(bytes)));
