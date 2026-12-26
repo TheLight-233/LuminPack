@@ -103,6 +103,7 @@ internal sealed class LuminIdentityMap
     /// <summary>Registers an identity unless it is already present.</summary>
     /// <param name="key">The object identity.</param>
     /// <param name="value">The identifier.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void TryAdd(object key, uint value)
     {
         int index = PrepareSlot(key, out bool exists);
@@ -141,7 +142,7 @@ internal sealed class LuminIdentityMap
     /// <param name="mask">The table size minus one.</param>
     /// <returns>The first probe index.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int Slot(object key, int mask)
+    internal static int Slot(object key, int mask)
     {
         int hash = RuntimeHelpers.GetHashCode(key);
 #if NET8_0_OR_GREATER

@@ -146,6 +146,9 @@ namespace LuminPack.Core
             sbyte typeCode = this.Read<sbyte>();
             if (typeCode >= 0)
                 return (uint)typeCode;
+            // The writer uses this tag for every reference identifier from 128 through 65535.
+            if (typeCode == VarIntCodes.UInt16)
+                return this.Read<ushort>();
             return ReadExtendedVarIntUInt32(typeCode);
         }
 
@@ -161,8 +164,6 @@ namespace LuminPack.Core
                     return this.Read<byte>();
                 case VarIntCodes.SByte:
                     return checked((uint)this.Read<sbyte>());
-                case VarIntCodes.UInt16:
-                    return this.Read<ushort>();
                 case VarIntCodes.Int16:
                     return checked((uint)this.Read<short>());
                 case VarIntCodes.UInt32:

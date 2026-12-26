@@ -124,6 +124,7 @@ namespace LuminPack.Option
         /// <returns>The new identifier, or the bitwise complement of the identifier assigned earlier.</returns>
         /// <remarks>One probe of the identity table answers both cases, and the single integer result stays in a register.</remarks>
         [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int TrackReference(object value)
         {
             if (_hashed)
