@@ -149,6 +149,16 @@ internal static partial class SerializerCompiledOptionRegression
             public class BoundedDocument { public bool Flag; }
             [LuminPackable, LuminPackOption(UntrustedData = false, MaxStringLength = 2)]
             public class BoundedText { public string Value; }
+            [LuminPackable]
+            public class SlotRow { public int Id; public string Text; public List<int> Items; }
+            [LuminPackable, LuminPackOption(UntrustedData = false, MaxCollectionLength = 2, MaxStringLength = 5)]
+            public class BoundedSlots
+            {
+                public SlotRow[,] Matrix;
+                public System.Collections.ObjectModel.ReadOnlyCollection<SlotRow> Wrapper;
+                public List<SlotRow> List;
+                public Queue<SlotRow> Queue;
+            }
             [LuminPackable, LuminPackOption(UntrustedData = false, MaxStringLength = 4)]
             public class BoundedNames { public ImmutableArray<string> Names; }
             [LuminPackable, LuminPackOption(UntrustedData = false, MaxCollectionLength = 2)]
@@ -167,6 +177,7 @@ internal static partial class SerializerCompiledOptionRegression
                 {
                     CheckCollectionReuse();
                     CheckImmutableReads();
+                    CheckNestedSlots();
                     var document = new BoundedDocument { Flag = true };
                     var binary = LuminPackSerializer.Serialize(document);
                     LuminPackSerializer.Deserialize(binary, ref document);
@@ -197,6 +208,33 @@ internal static partial class SerializerCompiledOptionRegression
                     var recursive = new BoundedDepth { Child = new BoundedDepth() };
                     Reject(() => LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(recursive), ref recursive),
                         "The declared depth limit was lost in a trusted scope.");
+                }
+
+                private static void CheckNestedSlots()
+                {
+                    foreach (var row in new[]
+                    {
+                        new SlotRow { Text = "longer", Items = new List<int> { 1, 2 } },
+                        new SlotRow { Text = "名12345", Items = new List<int> { 1, 2 } },
+                        new SlotRow { Text = "abcde", Items = new List<int> { 1, 2, 3 } },
+                        new SlotRow { Text = "abcde", Items = new List<int> { 1, 2 } }
+                    })
+                    {
+                        Probe(new BoundedSlots { Matrix = new SlotRow[,] { { row } } });
+                        Probe(new BoundedSlots { Wrapper = new System.Collections.ObjectModel.ReadOnlyCollection<SlotRow>(new[] { row }) });
+                        Probe(new BoundedSlots { List = new List<SlotRow> { row } });
+                        Probe(new BoundedSlots { Queue = new Queue<SlotRow>(new[] { row }) });
+
+                        void Probe(BoundedSlots target)
+                        {
+                            // Even an exact string match in an occupied slot must enforce the parent's limits.
+                            byte[] bytes = LuminPackSerializer.Serialize(target);
+                            if (row.Text.Length > 5 || row.Items.Count > 2)
+                                Reject(() => LuminPackSerializer.Deserialize(bytes, ref target), "Accepted an oversized field in a retained slot.");
+                            else if (LuminPackSerializer.Deserialize(bytes, ref target) != bytes.Length)
+                                throw new Exception("Failed to consume a retained slot at its exact limits.");
+                        }
+                    }
                 }
 
                 private static void CheckImmutableReads()

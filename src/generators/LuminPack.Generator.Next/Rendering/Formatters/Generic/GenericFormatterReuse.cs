@@ -693,6 +693,8 @@ internal static class GenericFormatterReuse
                     slot.MemberCount.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")) { value = default!; return; }", slot.Reader);
             if (slot.Reader != null)
                 return (null, slot.Reader);
+            if (FormatterElementEmitter.ProfiledSlot(_set, element, "TOptions") is { } reader)
+                return (null, reader);
             return (FormatterElementEmitter.CanSkipEmptySlotPeek(element)
                 ? "if (value is not null && reader.PeekIsNullObject()) value = default!;"
                 : "if (reader.PeekIsNullObject()) value = default!;", null);

@@ -157,6 +157,11 @@ internal static class FormatterElementEmitter
                 w.Line(slot.Reader + "(ref " + state + ", ref " + expression + ");");
                 return;
             }
+            if (ProfiledSlot(set, model, profile) is { } reader)
+            {
+                w.Line(reader + "(ref " + state + ", ref " + expression + ");");
+                return;
+            }
             if (model.Definition == "$strategy")
             {
                 // The generated comment keeps the ordinary and nonordinary shared owner shapes distinct.
@@ -191,6 +196,21 @@ internal static class FormatterElementEmitter
             return BinaryEmitter.HasEquivalentFixedPayloadRead(rendered) ? (rendered.Members.Length, owner + ".RootReadUnion") : default;
         // Leave trusted declarations on the ordinary route so an untrusted parent can project the read.
         return !rendered.Trusted && BinaryEmitter.CanReadFixedSlot(rendered) ? (0, owner + ".RootReadElement") : default;
+    }
+
+    /// <summary>Finds a positional reader that can clear a slot while consuming the checked marker.</summary>
+    /// <param name="set">The consuming compilation and runtime options.</param>
+    /// <param name="model">The concrete element contract.</param>
+    /// <param name="profile">The caller's compiled profile parameter.</param>
+    /// <returns>The typed slot reader, or null when the caller must handle the marker.</returns>
+    internal static string? ProfiledSlot(SharedFormatterSet set, FormatterModel model, string profile)
+    {
+        if (set.Options?.Net8 != true || set.Options.Unity ||
+            model is not { Definition: FormatterDefinitions.PayloadReference, Payload: RecordModel { Derived: false, FixedUnionCase: false } record } ||
+            RenderModelFactory.Create(record, set.Options) is not { } rendered || !BinaryEmitter.HasReadProfile(rendered) ||
+            !BinaryEmitter.CanReadListSlot(rendered) && !BinaryEmitter.CanReadTextSlot(rendered))
+            return null;
+        return "global::LuminPack.LuminPackSerializer.LuminRoots_" + rendered.Readable + ".RootReadSlot<" + profile + ">";
     }
 
     /// <summary>Checks whether a null destination needs no pre-emptive clearing before its own checked record read.</summary>
