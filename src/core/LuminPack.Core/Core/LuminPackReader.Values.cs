@@ -46,7 +46,7 @@ namespace LuminPack.Core
         public ref byte PeekInput(int length, out bool available)
         {
 #if NET8_0_OR_GREATER
-            long room = (long)Unsafe.ByteOffset(ref Cursor, ref _end);
+            long room = (long)Unsafe.ByteOffset(ref Cursor, ref _boundary.End);
 #else
             long room = (long)Unsafe.ByteOffset(ref Current, ref MemoryMarshal.GetReference(_end));
 #endif
@@ -191,7 +191,7 @@ namespace LuminPack.Core
 #if NET8_0_OR_GREATER
             if (Unsafe.SizeOf<IntPtr>() == 8)
             {
-                long room = (long)Unsafe.ByteOffset(ref input, ref _end);
+                long room = (long)Unsafe.ByteOffset(ref input, ref _boundary.End);
                 if (room < (long)(uint)byteCount || room > _buffer.Length)
                     ThrowPayloadOutOfRange((int)Unsafe.ByteOffset(ref MemoryMarshal.GetReference(_buffer), ref input), byteCount);
                 return (int)room - byteCount;
@@ -339,7 +339,7 @@ namespace LuminPack.Core
         private readonly int EnsureReadableByte(scoped ref byte source)
         {
 #if NET8_0_OR_GREATER
-            nint remaining = Unsafe.ByteOffset(ref source, ref _end);
+            nint remaining = Unsafe.ByteOffset(ref source, ref _boundary.End);
             int length = _buffer.Length;
             // Only distances in [1, length] let this byte start inside the window on either pointer width.
             if (unchecked((nuint)(remaining - 1)) >= (uint)length)

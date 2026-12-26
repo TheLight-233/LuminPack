@@ -18,7 +18,7 @@ public ref partial struct LuminPackReader
     {
         const int recordWidth = 1 + sizeof(int);
         ref byte cursor = ref Cursor;
-        ref byte end = ref _end;
+        ref byte end = ref _boundary.End;
         long remaining = (long)Unsafe.ByteOffset(ref cursor, ref end);
         ref int? first = ref MemoryMarshal.GetReference(values);
         long offset = (long)Unsafe.ByteOffset(ref cursor, ref Unsafe.As<int?, byte>(ref first));

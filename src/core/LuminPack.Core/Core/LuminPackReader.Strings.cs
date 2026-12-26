@@ -573,7 +573,7 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal bool TryConsumeStringKey(string key)
         {
-            nint available = Unsafe.ByteOffset(ref Cursor, ref _end);
+            nint available = Unsafe.ByteOffset(ref Cursor, ref _boundary.End);
             if (available < sizeof(int) || available > _buffer.Length)
                 return false;
             int header = Read<int>(ref Current);
@@ -610,7 +610,7 @@ namespace LuminPack.Core
                 return false;
             int headerOffset = members == 0 ? prefix : 1 + prefix;
             int width = headerOffset + sizeof(int) + text.Length + suffix;
-            nint available = Unsafe.ByteOffset(ref Cursor, ref _end);
+            nint available = Unsafe.ByteOffset(ref Cursor, ref _boundary.End);
             if (available < width || available > _buffer.Length || members != 0 && Current != members)
                 return false;
             ref byte header = ref Unsafe.Add(ref Current, headerOffset);
@@ -646,7 +646,7 @@ namespace LuminPack.Core
                 // Reserve both headers, then prove each payload against the same window. The second header
                 // is read only after the first slot has been published, even when the two slots alias.
                 const int overhead = 2 * sizeof(int);
-                nint available = Unsafe.ByteOffset(ref Cursor, ref _end);
+                nint available = Unsafe.ByteOffset(ref Cursor, ref _boundary.End);
                 if (available >= overhead && available <= _buffer.Length)
                 {
                     int firstHeader = Read<int>(ref Current);
@@ -727,7 +727,7 @@ namespace LuminPack.Core
             if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 &&
                 !strings.IsEmpty)
             {
-                nint available = Unsafe.ByteOffset(ref Cursor, ref _end);
+                nint available = Unsafe.ByteOffset(ref Cursor, ref _boundary.End);
                 if (available >= sizeof(int) && available <= _buffer.Length)
                 {
                     int header = Read<int>(ref Current);
@@ -984,7 +984,7 @@ namespace LuminPack.Core
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get =>
 #if NET8_0_OR_GREATER
-                (int)Unsafe.ByteOffset(ref Cursor, ref _end);
+                (int)Unsafe.ByteOffset(ref Cursor, ref _boundary.End);
 #else
                 (int)Unsafe.ByteOffset(ref Current, ref MemoryMarshal.GetReference(_end));
 #endif
@@ -1006,7 +1006,7 @@ namespace LuminPack.Core
         {
 #if NET8_0_OR_GREATER
             // Check both ends before the first load. Keep the measured window through the payload check.
-            nint available = Unsafe.ByteOffset(ref Cursor, ref _end);
+            nint available = Unsafe.ByteOffset(ref Cursor, ref _boundary.End);
             if (available < sizeof(int) || available > _buffer.Length)
                 LuminPackExceptionHelper.ThrowSpanOutOfRange(sizeof(int));
             int header = LuminPackReader.Read<int>(ref Current);
@@ -1069,7 +1069,7 @@ namespace LuminPack.Core
 #if NET8_0_OR_GREATER
             if (Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian)
             {
-                nint available = Unsafe.ByteOffset(ref Cursor, ref _end);
+                nint available = Unsafe.ByteOffset(ref Cursor, ref _boundary.End);
                 if (available >= sizeof(long) && available <= _buffer.Length)
                 {
                     long header = LuminPackReader.Read<long>(ref Current);

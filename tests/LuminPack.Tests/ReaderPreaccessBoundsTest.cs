@@ -51,6 +51,40 @@ public sealed class ReaderPreaccessBoundsTest
     }
 
 #if NET8_0_OR_GREATER
+    /// <summary>Copies the current window end and refreshes it independently when a reader changes slices.</summary>
+    [Fact]
+    public void CopiesKeepTheirOwnInputWindows()
+    {
+        byte[] storage = new byte[48];
+        storage[7] = 37;
+        storage[25] = 91;
+        scoped Span<byte> first = storage.AsSpan(5, 3);
+        scoped Span<byte> second = storage.AsSpan(23, 10);
+        var reader = new LuminPackReader(ref first) { Position = 2 };
+        var copy = new LuminPackReader(ref second);
+        reader.CopyTo(ref copy);
+        reader.SetSpan(ref second);
+
+        copy.PeekInput(2, out bool fits);
+        Assert.False(fits);
+        Assert.Equal(37, copy.Read<byte>());
+        copy.PeekInput(1, out fits);
+        Assert.False(fits);
+        Assert.Equal(2, reader.Position);
+        reader.PeekInput(8, out fits);
+        Assert.True(fits);
+        Assert.Equal(91, reader.Read<byte>());
+
+        reader.CopyTo(ref copy);
+        reader.Flush();
+        reader.PeekInput(1, out fits);
+        Assert.False(fits);
+        copy.Advance(7);
+        Assert.Equal(second.Length, copy.Position);
+        copy.PeekInput(1, out fits);
+        Assert.False(fits);
+    }
+
     /// <summary>Checks both endpoints of every short logical input inside a larger allocation.</summary>
     [Fact]
     public void CursorRangesStayInsideTheLogicalSlice()

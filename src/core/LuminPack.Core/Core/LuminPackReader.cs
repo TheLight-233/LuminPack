@@ -34,10 +34,20 @@ namespace LuminPack.Core
         public Span<byte> Cursor;
 #endif
         private Span<byte> _buffer;
-        /// <summary>The first byte after the readable window, cached with every window change.</summary>
 #if NET8_0_OR_GREATER
-        private ref byte _end;
+        // CoreCLR groups direct byrefs together. An ARM64 paired load of Cursor and the end
+        // then overlaps each preceding single cursor store. Keep the GC-tracked end in its
+        // own value field so the advancing cursor can be reloaded independently.
+        private InputBoundary _boundary;
+
+        /// <summary>Keeps the cached input end separate from the advancing cursor.</summary>
+        private ref struct InputBoundary
+        {
+            /// <summary>The first byte after the readable window.</summary>
+            internal ref byte End;
+        }
 #else
+        /// <summary>The first byte after the readable window, cached with every window change.</summary>
         private Span<byte> _end;
 #endif
 
@@ -50,7 +60,7 @@ namespace LuminPack.Core
             {
                 _buffer = value;
 #if NET8_0_OR_GREATER
-                _end = ref Unsafe.Add(ref MemoryMarshal.GetReference(value), (nint)(uint)value.Length);
+                _boundary.End = ref Unsafe.Add(ref MemoryMarshal.GetReference(value), (nint)(uint)value.Length);
 #else
                 _end = MemoryMarshal.CreateSpan(ref Unsafe.Add(ref MemoryMarshal.GetReference(value), (nint)value.Length), 0);
 #endif
@@ -143,7 +153,7 @@ namespace LuminPack.Core
             destination.InputDepth = InputDepth;
 #if NET8_0_OR_GREATER
             destination.Cursor = ref Cursor;
-            destination._end = ref _end;
+            destination._boundary.End = ref _boundary.End;
 #else
             destination.Cursor = Cursor;
             destination._end = _end;
@@ -175,7 +185,7 @@ namespace LuminPack.Core
         {
             // Signed 64-bit distances reject a cursor past the end and every negative or oversized count on all targets.
 #if NET8_0_OR_GREATER
-            long room = (long)Unsafe.ByteOffset(ref Cursor, ref _end);
+            long room = (long)Unsafe.ByteOffset(ref Cursor, ref _boundary.End);
             int length = _buffer.Length;
             if (count == 1)
             {
