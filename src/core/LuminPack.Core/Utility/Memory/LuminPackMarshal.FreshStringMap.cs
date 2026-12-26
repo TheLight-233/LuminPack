@@ -395,7 +395,8 @@ public static partial class LuminPackMarshal
             // on admission, validating uniqueness and allowing the runtime's collision fallback.
             if (!CanPopulateDictionaryEntries<string, byte>())
                 return;
-            var copy = new Dictionary<string, byte>(count);
+            // A rented builder can have spare capacity. Preserve its bucket width when deriving links.
+            var copy = new Dictionary<string, byte>(view._buckets.Length);
             for (int i = 0; i < count; ++i)
             {
                 var key = Unsafe.Add(ref first, i).Key;
@@ -403,7 +404,7 @@ public static partial class LuminPackMarshal
                     return;
             }
             var safe = GetDictionaryView<string, byte>(copy);
-            if (ReferenceEquals(view._comparer, safe._comparer))
+            if (safe._buckets.Length == view._buckets.Length && ReferenceEquals(view._comparer, safe._comparer))
                 PublishStringMapIndex(safe, count);
             return;
         }

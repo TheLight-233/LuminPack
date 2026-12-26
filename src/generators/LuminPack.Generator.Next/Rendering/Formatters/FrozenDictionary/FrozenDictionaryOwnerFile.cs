@@ -7,8 +7,21 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 /// read stages entries in a dictionary that is frozen after the last entry.</remarks>
 internal static class FrozenDictionaryOwnerFile
 {
-    private static readonly PairedDictionarySpec Spec = new PairedDictionarySpec(Write, Read, "staged.Add(key!, itemValue);",
-        BeforeJson, AfterJson, capturesJsonPairs: true);
+    private static readonly PairedDictionarySpec Spec = CreateSpec(allowPrepared: true);
+
+    /// <summary>Selects the individual string reads for an enclosing checked owner.</summary>
+    /// <param name="allowPrepared">Whether a batch can read the strings directly.</param>
+    /// <returns>The formatter specification for the requested input policy.</returns>
+    private static PairedDictionarySpec CreateSpec(bool allowPrepared) =>
+        new PairedDictionarySpec(Write, c => Read(c, allowPrepared), "staged.Add(key!, itemValue);",
+            BeforeJson, AfterJson, capturesJsonPairs: true);
+
+    /// <summary>Exposes individual string reads to the enclosing root's quota projection.</summary>
+    /// <param name="set">The shared owner catalog.</param>
+    /// <param name="fact">The closed frozen dictionary.</param>
+    /// <returns>The projectable binary read body.</returns>
+    internal static string RenderInputRead(SharedFormatterSet set, DictionaryOwnerFact fact) =>
+        PairedDictionaryOwnerTemplate.Render(set, fact, GeneratedOperations.BinaryRead, CreateSpec(allowPrepared: false));
 
     /// <summary>Renders the file.</summary>
     /// <param name="set">The required owners and the extension container.</param>
@@ -54,7 +67,8 @@ internal static class FrozenDictionaryOwnerFile
 
     /// <summary>Handles read for <c>FrozenDictionaryOwnerFile</c>.</summary>
     /// <param name="c">The case or formatter context in scope.</param>
-    private static void Read(PairedDictionaryContext c)
+    /// <param name="allowPrepared">Whether to permit the batch reader for unrestricted strings.</param>
+    private static void Read(PairedDictionaryContext c, bool allowPrepared)
     {
         var w = c.W;
         w.Line("if (length == 0)");
@@ -91,6 +105,14 @@ internal static class FrozenDictionaryOwnerFile
             w.Line("if (!global::LuminPack.Utility.LuminFrozenConstruction.TryAddRawDictionaryPairs(ref operationState, dict, length))");
             w.Open();
         }
+        bool prepared = allowPrepared && ordered && c.Key == "string" && c.Supports("ReadPreparedFrozenMap");
+        if (prepared)
+        {
+            w.Line("if (!matching && length >= 8 && global::LuminPack.Code.LuminPackMarshal.TryReadPreparedStringMap<" + c.Value + ", TLuminProfile>(ref operationState, length, dict))");
+            w.Line("    frozenIndex = length;");
+            w.Line("else");
+            w.Open();
+        }
         w.Line("int remaining = length;");
         w.Line("do");
         w.Open();
@@ -103,7 +125,7 @@ internal static class FrozenDictionaryOwnerFile
         w.Line((ordered ? "if (!matching) " : "") + "dict.Add(key!, itemValue);");
         w.Close();
         w.Line("while (--remaining != 0);");
-        if (bounded)
+        if (bounded || prepared)
             w.Close();
         if (ordered)
             FrozenOrderEmitter.Finish(w, "dict", c.Key, map: true);

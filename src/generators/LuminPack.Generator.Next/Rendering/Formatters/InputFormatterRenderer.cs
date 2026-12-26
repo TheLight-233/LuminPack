@@ -29,6 +29,15 @@ internal static class InputFormatterRenderer
                 if (redirect.Limits.String != int.MaxValue && owner.Supports("ImmutableStringSetReader") &&
                     FormatterRegistry.FindSequence(owner.Definition) is { } immutableSet)
                     return ImmutableInterfaceOwnerFile.RenderInputRead(set, SequenceOwnerFact.ForScalar(immutableSet, owner.Type, "string"));
+                if (redirect.Limits.String != int.MaxValue && owner.Supports("ReadPreparedFrozenStrings") &&
+                    FormatterRegistry.FindSequence(owner.Definition) is { } frozenSet)
+                    return FrozenSetOwnerFile.RenderInputRead(set, SequenceOwnerFact.ForScalar(frozenSet, owner.Type, "string"));
+                if (redirect.Limits.String != int.MaxValue && owner.Supports("ReadPreparedFrozenMap") &&
+                    FormatterRegistry.FindDictionary(owner.Type) is { } frozenMap)
+                {
+                    var fact = new DictionaryOwnerFact(frozenMap, owner.Type, owner.Arguments[0].Type, owner.Arguments[1].Type);
+                    return FrozenDictionaryOwnerFile.RenderInputRead(set, fact);
+                }
                 if (redirect.Limits.String != int.MaxValue && owner.Supports("StringSetRefill") &&
                     FormatterRegistry.FindSequence(owner.Definition) is { } stringSet)
                     return CheckedSet(SequenceOwnerFact.ForScalar(stringSet, owner.Type, "string"));
@@ -81,6 +90,8 @@ internal static class InputFormatterRenderer
                 {
                     if (sequence.Supports("ImmutableStringSetReader"))
                         return ImmutableInterfaceOwnerFile.RenderInputRead(set, fact);
+                    if (sequence.Supports("ReadPreparedFrozenStrings"))
+                        return FrozenSetOwnerFile.RenderInputRead(set, fact);
                     if (sequence.Supports("StringSetRefill"))
                         return CheckedSet(fact);
                 }
@@ -90,6 +101,8 @@ internal static class InputFormatterRenderer
         foreach (DictionaryOwnerFact fact in set.DictionaryOwners ?? Array.Empty<DictionaryOwnerFact>())
             if (Matches(fact.DeclaredType, target))
             {
+                if (redirect.Limits.String != int.MaxValue && set.FindFormatter(fact.DeclaredType)?.Supports("ReadPreparedFrozenMap") == true)
+                    return FrozenDictionaryOwnerFile.RenderInputRead(set, fact);
                 if (set.FindFormatter(fact.DeclaredType)?.Supports("PriorityStringBuild") == true)
                     return PriorityQueueOwnerFile.RenderInputRead(set, fact);
                 if (set.FindFormatter(fact.DeclaredType) is { } map &&

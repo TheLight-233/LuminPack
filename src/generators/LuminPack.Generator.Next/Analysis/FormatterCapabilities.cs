@@ -437,7 +437,7 @@ internal static class FormatterCapabilities
                 result.Add("OrderedDictionaryValues");
             if (modern && !unity && (named.TypeArguments[1].SpecialType == SpecialType.System_String ||
                 CanCompareImmutableBytes(compilation, named.TypeArguments[1])) &&
-                FormatterConcurrentTraits.HasFreshStringMapReader(compilation, named.OriginalDefinition))
+                FormatterConcurrentTraits.HasStringMapReader(compilation, named.OriginalDefinition))
                 result.Add("FreshStringMap");
             if (modern && !unity && named.TypeArguments[1] is INamedTypeSymbol { IsSealed: true, TypeKind: TypeKind.Class } record &&
                 TypeModelFactory.IsPackable(record) && !TypeModelFactory.TracksReferences(record) &&
@@ -948,6 +948,9 @@ internal static class FormatterCapabilities
             if (element.SpecialType == SpecialType.System_String &&
                 FormatterRuntimeTraits.HasReadOnlySpanWriter(compilation, "LuminPackWriter", "WriteStrings", element))
                 result.Add("WriteFrozenStrings");
+            if (modern && !unity && element.SpecialType == SpecialType.System_String &&
+                FormatterConcurrentTraits.HasStringSetReader(compilation, json: false, prepared: true))
+                result.Add("ReadPreparedFrozenStrings");
             if (FormatterFrozenTraits.Available(compilation, "Set", 1))
                 result.Add("RentFrozenSet");
             if (RawCallbackFreeSetElement(element) && compilation.GetTypeByMetadataName("System.Collections.Generic.HashSet`1") is { } hashSet &&
@@ -974,6 +977,11 @@ internal static class FormatterCapabilities
                 t.TypeKind != TypeKind.Enum && RawCallbackFreeSetElement(t) &&
                 t.SpecialType is not (SpecialType.System_Single or SpecialType.System_Double)))
                 result.Add("FrozenOrder");
+            if (definition == "System.Collections.Frozen.FrozenDictionary" && result.Contains("FrozenOrder") &&
+                named.TypeArguments[0].SpecialType == SpecialType.System_String &&
+                compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") is { } frozenBuilder &&
+                FormatterConcurrentTraits.HasStringMapReader(compilation, frozenBuilder, prepared: true))
+                result.Add("ReadPreparedFrozenMap");
             if (definition == "System.Collections.Frozen.FrozenDictionary" &&
                 named.TypeArguments.All(t => CanCompareImmutableBytes(compilation, t)))
                 result.Add("FrozenScalarPayload");

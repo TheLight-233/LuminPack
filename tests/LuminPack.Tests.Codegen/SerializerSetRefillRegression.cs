@@ -17,7 +17,8 @@ internal static class SerializerSetRefillRegression
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         string[] helpers = ["TryRefillStringSet", "TryReadJsonStringSet", "ClearSortedSet", "TryRefillSortedSet",
-            "ClearSortedDictionary", "RefillSortedDictionary", "TryCopyTo", "TryReadRetainedIntegerSetJson", "TryReadPreparedStringSet"];
+            "ClearSortedDictionary", "RefillSortedDictionary", "TryCopyTo", "TryReadRetainedIntegerSetJson", "TryReadPreparedStringSet",
+            "TryReadPreparedStringMap", "LuminFrozenConstruction.RentSet", "LuminFrozenConstruction.ReturnDictionary"];
         var variants = helpers.Select(name => MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, name))).ToArray();
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -43,7 +44,14 @@ internal static class SerializerSetRefillRegression
                         throw new InvalidOperationException("Incorrect selection of " + helpers[i] + " in " + mode);
                 string removed = (uint)missing < (uint)helpers.Length ? helpers[missing] : "";
                 bool prepared = removed is not ("TryRefillStringSet" or "TryReadPreparedStringSet");
-                if (all.Contains(".TryReadPreparedStringSet<", StringComparison.Ordinal) != prepared)
+                static bool RentsFrozenSet(string source) => source.Contains("LuminFrozenConstruction.RentSet<", StringComparison.Ordinal);
+                bool frozenMap = removed is not ("TryReadPreparedStringMap" or "LuminFrozenConstruction.ReturnDictionary");
+                bool frozenSet = removed is not ("TryReadPreparedStringSet" or "LuminFrozenConstruction.RentSet" or
+                    "LuminFrozenConstruction.ReturnDictionary");
+                if (all.Contains(".TryReadPreparedStringMap<", StringComparison.Ordinal) != frozenMap ||
+                    generated.Any(s => RentsFrozenSet(s) && s.Contains(".TryReadPreparedStringSet<", StringComparison.Ordinal)) != frozenSet)
+                    throw new InvalidOperationException("Incomplete frozen builder contract in " + mode + " without " + removed);
+                if (generated.Any(s => !RentsFrozenSet(s) && s.Contains(".TryReadPreparedStringSet<", StringComparison.Ordinal)) != prepared)
                     throw new InvalidOperationException("Incomplete prepared string set contract in " + mode + " without " + removed);
                 bool reuseSet = removed is not ("ClearSortedSet" or "TryRefillSortedSet" or "TryCopyTo");
                 bool reuseMap = removed is not ("ClearSortedDictionary" or "RefillSortedDictionary" or "TryCopyTo");
@@ -63,6 +71,7 @@ internal static class SerializerSetRefillRegression
     }
 
     private const string Source = """
+        using System.Collections.Frozen;
         using System.Collections.Generic;
         using LuminPack;
         using LuminPack.Attribute;
@@ -70,6 +79,11 @@ internal static class SerializerSetRefillRegression
         [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
         public static class SetEntry
         {
+            public static void ReadFrozen(byte[] bytes, ref FrozenSet<string> items, ref FrozenDictionary<string, int> map)
+            {
+                LuminPackSerializer.Deserialize(bytes, ref items);
+                LuminPackSerializer.Deserialize(bytes, ref map);
+            }
             public static void Read(byte[] bytes, string json, ref HashSet<string> set, ref ISet<string> mutable,
                 ref IReadOnlySet<string> readOnly, ref ISet<long> numbers)
             {

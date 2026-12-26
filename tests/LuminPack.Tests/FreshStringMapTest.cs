@@ -1,4 +1,5 @@
 #if LUMINPACK_NEXT_GENERATOR && !LUMINPACK_TEST_NETSTANDARD_CORE
+using System.Collections.Frozen;
 using LuminPack;
 using LuminPack.Code;
 using LuminPack.Core;
@@ -176,6 +177,86 @@ public sealed class FreshStringMapTest
         Assert.Null(LuminPackMarshal.ReadFreshStringMap<int, LuminPackUtf8LengthOptions>(ref reader, source.Count));
         Assert.Null(LuminPackMarshal.ReadFreshStringMap<object, LuminPackUtf16LengthOptions>(ref reader, source.Count));
         Assert.Equal(sizeof(int), reader.Position);
+    }
+
+    /// <summary>Exercises spare capacity, changed keys, early duplicate errors and the cleared rental after failure.</summary>
+    [Fact]
+    public void FrozenMapsPublishOnlyAfterEveryPairSucceeds()
+    {
+        var source = Enumerable.Range(0, 33).ToDictionary(i => $"k{i:D2}", i => i);
+        var valid = LuminPackSerializer.Serialize(source);
+        var previous = source.ToFrozenDictionary();
+        for (int i = 0; i < 5; ++i)
+        {
+            source["k08"] = -i;
+            var wire = LuminPackSerializer.Serialize(source);
+            Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref previous));
+            Assert.Equal(source.ToFrozenDictionary().ToArray(), previous.ToArray());
+        }
+        var prior = previous;
+        var duplicate = (byte[])valid.Clone();
+        "k13"u8.CopyTo(duplicate.AsSpan(duplicate.AsSpan().IndexOf("k08"u8)));
+        // Framework Add rejects the second k13 before reaching the truncated final pair.
+        Assert.Throws<ArgumentException>(() => LuminPackSerializer.Deserialize(duplicate.AsSpan(0, duplicate.Length - 1), ref previous));
+        Assert.Same(prior, previous);
+        for (int size = 0; size < valid.Length; size++)
+        {
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(valid.AsSpan(0, size), ref previous));
+            Assert.Same(prior, previous);
+        }
+        Assert.Equal(valid.Length, LuminPackSerializer.Deserialize(valid, ref previous));
+        Assert.Equal(8, previous["k08"]);
+        Assert.Equal(-4, prior["k08"]);
+    }
+
+    /// <summary>Ensures prepared readers decline unsupported storage and leave a usable prefix after exceptions.</summary>
+    [Fact]
+    public void PreparedMapKeepsFrameworkInsertionSemantics()
+    {
+        var source = Enumerable.Range(0, 21).ToDictionary(i => $"k{i:D2}", i => i);
+        byte[] bytes = LuminPackSerializer.Serialize(source);
+        Span<byte> buffer = bytes;
+        var reader = new LuminPackReader(ref buffer);
+        reader.Advance(sizeof(int));
+        var custom = new Dictionary<string, int>(47, StringComparer.OrdinalIgnoreCase);
+        Assert.False(LuminPackMarshal.TryReadPreparedStringMap<int, LuminPackUtf16LengthOptions>(ref reader, source.Count, custom));
+        Assert.False(LuminPackMarshal.TryReadPreparedStringMap<int, LuminPackUtf16LengthOptions>(ref reader, source.Count, source));
+        var builder = new Dictionary<string, int>(47);
+        Assert.False(LuminPackMarshal.TryReadPreparedStringMap<int, LuminPackUtf8LengthOptions>(ref reader, source.Count, builder));
+        Assert.False(LuminPackMarshal.TryReadPreparedStringMap<int, LuminPackUtf16LengthOptions>(ref reader, 99, builder));
+        Assert.Equal(sizeof(int), reader.Position);
+        if (!LuminPackMarshal.TryReadPreparedStringMap<int, LuminPackUtf16LengthOptions>(ref reader, source.Count, builder))
+            return;
+        Assert.Equal(bytes.Length, reader.Position);
+        Assert.Equal(source.ToArray(), builder.ToArray());
+        for (int i = 0; i < 4; ++i)
+        {
+            builder.Clear();
+            Decode(bytes);
+            Assert.Equal(source.ToArray(), builder.ToArray());
+        }
+
+        builder.Clear();
+        var duplicate = (byte[])bytes.Clone();
+        "k17"u8.CopyTo(duplicate.AsSpan(duplicate.AsSpan().IndexOf("k09"u8)));
+        Assert.Throws<ArgumentException>(() => Decode(duplicate));
+        Assert.Equal(17, builder.Count);
+        Assert.Equal(9, builder["k17"]);
+        Assert.False(builder.ContainsKey("k09"));
+        builder.Clear();
+        Assert.ThrowsAny<Exception>(() => Decode(bytes[..^1]));
+        Assert.Equal(source.Take(20), builder);
+        builder.Clear();
+        Decode(bytes);
+        Assert.Equal(source.ToArray(), builder.ToArray());
+
+        void Decode(Span<byte> input)
+        {
+            var cursor = new LuminPackReader(ref input);
+            cursor.Advance(sizeof(int));
+            Assert.True(LuminPackMarshal.TryReadPreparedStringMap<int, LuminPackUtf16LengthOptions>(ref cursor, source.Count, builder));
+            Assert.Equal(input.Length, cursor.Position);
+        }
     }
 
     /// <summary>Confirms that concurrent publications keep the exact keys and the independent value payload together.</summary>

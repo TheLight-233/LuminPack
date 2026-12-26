@@ -8,8 +8,21 @@ namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
 /// builder after all elements are read. Fixed callback-free elements can fill the builder directly from checked input.</remarks>
 internal static class FrozenSetOwnerFile
 {
-    private static readonly EnumerableOwnerSpec Spec = new EnumerableOwnerSpec(Write, Read, "staged.Add(item);",
-        BeforeJson, AfterJson, readInlining: "NoInlining", outlineJson: true, jsonEmptyBeforeStaging: true);
+    private static readonly EnumerableOwnerSpec Spec = CreateSpec(allowPrepared: true);
+
+    /// <summary>Selects the individual string reads for an enclosing checked owner.</summary>
+    /// <param name="allowPrepared">Whether a batch can read the strings directly.</param>
+    /// <returns>The formatter specification for the requested input policy.</returns>
+    private static EnumerableOwnerSpec CreateSpec(bool allowPrepared) =>
+        new EnumerableOwnerSpec(Write, c => Read(c, allowPrepared), "staged.Add(item);",
+            BeforeJson, AfterJson, readInlining: "NoInlining", outlineJson: true, jsonEmptyBeforeStaging: true);
+
+    /// <summary>Exposes individual string reads to the enclosing root's quota projection.</summary>
+    /// <param name="set">The shared owner catalog.</param>
+    /// <param name="fact">The closed frozen set.</param>
+    /// <returns>The projectable binary read body.</returns>
+    internal static string RenderInputRead(SharedFormatterSet set, SequenceOwnerFact fact) =>
+        EnumerableOwnerTemplate.Render(set, fact, GeneratedOperations.BinaryRead, CreateSpec(allowPrepared: false));
 
     /// <summary>Renders the file.</summary>
     /// <param name="set">The required owners and the extension container.</param>
@@ -45,7 +58,8 @@ internal static class FrozenSetOwnerFile
 
     /// <summary>Handles read for <c>FrozenSetOwnerFile</c>.</summary>
     /// <param name="c">The case or formatter context in scope.</param>
-    private static void Read(EnumerableOwnerContext c)
+    /// <param name="allowPrepared">Whether to permit the batch reader for unrestricted strings.</param>
+    private static void Read(EnumerableOwnerContext c, bool allowPrepared)
     {
         var w = c.W;
         w.Line("if (length == 0)");
@@ -76,6 +90,14 @@ internal static class FrozenSetOwnerFile
         }
         if (ordered)
         {
+            bool prepared = allowPrepared && c.Supports("ReadPreparedFrozenStrings");
+            if (prepared)
+            {
+                w.Line("if (!matching && length >= 8 && global::LuminPack.Code.LuminPackMarshal.TryReadPreparedStringSet<TLuminProfile>(ref operationState, hashSet, length))");
+                w.Line("    frozenIndex = length;");
+                w.Line("else");
+                w.Open();
+            }
             w.Line("do");
             w.Open();
             w.Line("string item = " + FrozenOrderEmitter.Seed("Items") + ";");
@@ -84,6 +106,8 @@ internal static class FrozenSetOwnerFile
             w.Line("if (!matching) hashSet.Add(item);");
             w.Close();
             w.Line("while (frozenIndex < length);");
+            if (prepared)
+                w.Close();
             FrozenOrderEmitter.Finish(w, "hashSet", c.Scalar, map: false);
         }
         else if (raw)

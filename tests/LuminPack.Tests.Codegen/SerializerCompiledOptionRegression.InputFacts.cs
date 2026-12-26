@@ -130,6 +130,7 @@ internal static partial class SerializerCompiledOptionRegression
     {
         const string source = """
             using System;
+            using System.Collections.Frozen;
             using System.Collections.Generic;
             using System.Collections.Immutable;
             using System.Linq;
@@ -148,6 +149,8 @@ internal static partial class SerializerCompiledOptionRegression
             public class BoundedText { public string Value; }
             [LuminPackable, LuminPackOption(UntrustedData = false, MaxStringLength = 2)]
             public class BoundedSet { public ImmutableHashSet<string> Items; public IImmutableSet<string> View; }
+            [LuminPackable, LuminPackOption(UntrustedData = false, MaxStringLength = 2)]
+            public class BoundedFrozen { public FrozenSet<string> Items; public FrozenDictionary<string, string> Pairs; }
             [LuminPackable, LuminPackOption(MaxDepth = 1)]
             public class BoundedDepth { public BoundedDepth Child; }
             public static class Entry
@@ -175,6 +178,13 @@ internal static partial class SerializerCompiledOptionRegression
                     Reject(() => LuminPackSerializer.Deserialize(view, ref bounded), "Accepted an oversized immutable set interface element.");
                     if (!ReferenceEquals(bounded.Items, names) || !ReferenceEquals(bounded.View, names))
                         throw new Exception("An immutable set was replaced before validation completed.");
+                    var frozen = new BoundedFrozen { Items = names.ToFrozenSet(), Pairs = names.ToFrozenDictionary(s => s) };
+                    byte[] set = LuminPackSerializer.Serialize(new BoundedFrozen { Items = longer.ToFrozenSet() });
+                    byte[] keys = LuminPackSerializer.Serialize(new BoundedFrozen { Pairs = longer.ToFrozenDictionary(s => s, _ => "x") });
+                    byte[] values = LuminPackSerializer.Serialize(new BoundedFrozen { Pairs = names.ToFrozenDictionary(s => s, s => s == "0" ? "abc" : s) });
+                    Reject(() => LuminPackSerializer.Deserialize(set, ref frozen), "Accepted an oversized frozen set item.");
+                    Reject(() => LuminPackSerializer.Deserialize(keys, ref frozen), "Accepted an oversized frozen dictionary key.");
+                    Reject(() => LuminPackSerializer.Deserialize(values, ref frozen), "Accepted an oversized frozen dictionary value.");
                     var recursive = new BoundedDepth { Child = new BoundedDepth() };
                     Reject(() => LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(recursive), ref recursive),
                         "The declared depth limit was lost in a trusted scope.");
