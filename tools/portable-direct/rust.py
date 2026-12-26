@@ -11,6 +11,15 @@ def store_scalar(target, offset, source, width):
     return f"{target}[{offset}..{offset + width}].copy_from_slice(&{source}.to_le_bytes());"
 
 
+def load_scalar(source, offset, scalar, ty):
+    end = offset + SCALARS[scalar][3]
+    if scalar == "bool":
+        return f'match {source}[{offset}]{{0=>false,1=>true,_=>return Err("Invalid boolean")}}'
+    if scalar == "byte":
+        return f"{source}[{offset}]"
+    return f"{ty}::from_le_bytes({source}[{offset}..{end}].try_into().unwrap())"
+
+
 def bodies(n, entries):
     reads, writes = [], []
     for scalar, run in groupby(entries, key=lambda e: e[1] in SCALARS):
@@ -26,14 +35,7 @@ def bodies(n, entries):
         offset = 0
         for f, ch, ty in fields:
             end = offset + SCALARS[ch][3]
-            if end == offset + 1:
-                expr = f"block[{offset}]"
-                if ch == "bool":
-                    expr = f'match {expr}{{0=>false,1=>true,_=>return Err("Invalid boolean")}}'
-            else:
-                expr = (
-                    f"{ty}::from_le_bytes(block[{offset}..{end}].try_into().unwrap())"
-                )
+            expr = load_scalar("block", offset, ch, ty)
             writes.append(store_scalar("block", offset, f"v.{f}", end - offset))
             reads.append(f"let {f}={expr};")
             offset = end
@@ -63,6 +65,33 @@ def write_blocks(width, block):
         + block
         + "}"
     )
+
+
+def struct_blocks(child, fields, stride):
+    # Schema proves uniform scalar storage and count() checks the entire byte
+    # extent. Derive offsets from the wire widths, independent of Rust layout.
+    shape = fields[0]["wire"]["type"]
+    ty, _, _, width = SCALARS[shape]
+    if shape == "bool":
+        # Keep incremental allocation and per-field validation on invalid input.
+        read = (
+            "let mut items=Vec::with_capacity(n.min(1024));"
+            f"for _ in 0..n {{items.push(read_{child}(r)?);}}Ok(Some(items))"
+        )
+    else:
+        loads = ",".join(
+            f"f_{symbol(field['name'])}:" + load_scalar("block", i * width, shape, ty)
+            for i, field in enumerate(fields)
+        )
+        read = (
+            f"let bytes=r.take(n*{stride})?;"
+            f"Ok(Some(bytes.chunks_exact({stride}).map(|block|{child}{{{loads}}}).collect()))"
+        )
+    stores = "".join(
+        store_scalar("slot", i * width, "x.f_" + symbol(field["name"]), width)
+        for i, field in enumerate(fields)
+    )
+    return read, write_blocks(stride, stores) + "Ok(())"
 
 
 def emit(s):
@@ -96,6 +125,11 @@ def emit(s):
             elem = w["value" if dictionary else "element"]
             child = s.shape(elem)
             minimum = s.width(elem) + (s.width(key) if dictionary else 0)
+            contract = (
+                s.contracts[elem["type"].replace("global::", "")]
+                if not dictionary and elem["kind"] == "contract"
+                else None
+            )
             read = f"let Some(n)=r.count({minimum})? else {{return Ok(None)}};"
             write = "let Some(items)=v else {out.extend_from_slice(&(-1i32).to_le_bytes());return Ok(())}; write_count(out,items.len())?;"
             if (
@@ -112,6 +146,10 @@ def emit(s):
                     write += write_blocks(
                         minimum, "slot.copy_from_slice(&x.to_le_bytes());"
                     ) + "Ok(())"
+            elif contract and contract["kind"] == "Struct":
+                unpack, pack = struct_blocks(child, contract["members"], minimum)
+                read += unpack
+                write += pack
             else:
                 read += (
                     "let mut items="
@@ -135,23 +173,7 @@ def emit(s):
                         )
                 else:
                     read += f"for _ in 0..n {{items.push(read_{child}(r)?);}}"
-                    contract = (
-                        s.contracts[elem["type"].replace("global::", "")]
-                        if elem["kind"] == "contract"
-                        else None
-                    )
-                    if contract and contract["kind"] == "Struct":
-                        # The schema proves uniform, consecutive scalar storage. Write
-                        # each declared field without assuming the host struct layout.
-                        fields = contract["members"]
-                        width = s.width(fields[0]["wire"])
-                        block = "".join(
-                            store_scalar("slot", i * width, "x.f_" + symbol(m["name"]), width)
-                            for i, m in enumerate(fields)
-                        )
-                        write += write_blocks(minimum, block)
-                    else:
-                        write += f"for x in items {{write_{child}(out,x)?;}}"
+                    write += f"for x in items {{write_{child}(out,x)?;}}"
                 read += "Ok(Some(items))"
                 write += "Ok(())"
         function(n, s.rust_type(w), read, write)
