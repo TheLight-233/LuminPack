@@ -809,6 +809,49 @@ struct coordinate_lookup
     }
 };
 
+// A derived sink always receives the individual token calls.
+template<json_encoding Encoding>
+struct token_writer : basic_json_writer<Encoding>
+{
+    using basic_json_writer<Encoding>::basic_json_writer;
+};
+
+template<json_encoding Encoding, std::uint32_t Hash>
+void checked_union_writes()
+{
+    using single = json_codec<luminpack::scalar_codec<float>>;
+    using body = luminpack::json_lookup_record_body<coordinates, coordinate_lookup,
+        json_record_member<u"x", &coordinates::x, single>, json_record_member<u"y", &coordinates::y, single>>;
+    using tagged = luminpack::json_union_codec<luminpack::union_case<Hash, body>>;
+    for (const coordinates point : {coordinates{0.01f, 9999.99f}, {123.1f, 0.0f}, {-0.0f, 42.05f},
+        {0.001f, 10000.0f}, {-2.25f, 1.0e-20f}})
+    {
+        const typename tagged::value_type value = point;
+        const auto write = [&]<class Writer>(std::size_t capacity) {
+            std::array<std::byte, 192> bytes;
+            bytes.fill(std::byte{0xa5});
+            Writer sink{std::span(bytes).subspan(1, capacity)};
+            bool complete = true;
+            try
+            {
+                tagged::write(sink, value);
+            }
+            catch (const std::length_error&)
+            {
+                complete = false;
+            }
+            return std::tuple{complete, sink.written().size(), bytes};
+        };
+        const auto [complete, size, full] = write.template operator()<token_writer<Encoding>>(190);
+        require(complete && full.front() == std::byte{0xa5} && full.back() == std::byte{0xa5},
+            "The token writer stays within an unaligned destination.");
+        for (std::size_t capacity = 0; capacity <= size; ++capacity)
+            require(write.template operator()<basic_json_writer<Encoding>>(capacity) ==
+                write.template operator()<token_writer<Encoding>>(capacity),
+                "Union and Single heads preserve every partial write, cursor and guard byte.");
+    }
+}
+
 template<json_encoding Encoding>
 void single_records()
 {
@@ -1268,6 +1311,10 @@ int main(int argc, char** argv)
         generated_opening_heads();
         single_records<json_encoding::utf8>();
         single_records<json_encoding::utf16>();
+        checked_union_writes<json_encoding::utf8, 1>();
+        checked_union_writes<json_encoding::utf8, 4294967295u>();
+        checked_union_writes<json_encoding::utf16, 12345>();
+        checked_union_writes<json_encoding::utf16, 4294967295u>();
         generated_integer_writes();
         utf16_string_writes();
         tracked_json_graphs();

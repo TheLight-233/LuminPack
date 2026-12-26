@@ -44,38 +44,6 @@ struct native_transcode_access
     }
 
     template<auto Name, bool First>
-    static bool write_single(json_output& output, float value)
-    {
-        // Match the short decimal test from format_float, including the
-        // Single round trip and the bound of six significant digits.
-        const auto bits = std::bit_cast<std::uint32_t>(value);
-        if (bits >= std::bit_cast<std::uint32_t>(10000.0f))
-            return false;
-        const auto scaled = static_cast<unsigned>(static_cast<double>(value) * 100.0 + 0.5);
-        const auto candidate = static_cast<float>(static_cast<double>(scaled) * 0.01);
-        if (std::bit_cast<std::uint32_t>(candidate) != bits || scaled >= 1000000u)
-            return false;
-        const auto whole = scaled / 100u;
-        const auto tail = scaled - whole * 100u;
-        const auto digits = short_width(whole);
-        const auto fraction = tail == 0 ? 0u : 2u + (tail % 10 != 0);
-        constexpr auto& head = json_property_head<json_encoding::utf8, Name, First ? '{' : ','>;
-        const auto field = output.output_.reserve(head.size() + digits + fraction);
-        auto* point = field.data() + head.size() + digits;
-        store_json_digit_quad<false>(point - 4, whole);
-        std::memcpy(field.data(), head.data(), head.size());
-        if (fraction)
-        {
-            *point = std::byte{'.'};
-            if (fraction == 3)
-                store_json_digit_pair<false>(point + 1, tail);
-            else
-                *(point + 1) = static_cast<std::byte>('0' + tail / 10);
-        }
-        return true;
-    }
-
-    template<auto Name, bool First>
     static void write_boolean(json_output& output, bool value)
     {
         constexpr auto& head = json_property_head<json_encoding::utf8, Name, First ? '{' : ','>;
@@ -90,26 +58,7 @@ struct native_transcode_access
     template<std::uint32_t Hash>
     static void write_case(json_output& output)
     {
-        static constexpr auto header = [] {
-            constexpr auto& type = json_property_head<json_encoding::utf8, json_union_type_name, '{'>;
-            constexpr auto& value = json_property_head<json_encoding::utf8, json_union_value_name>;
-            constexpr auto width = [] {
-                unsigned size = 1;
-                for (auto number = Hash; number >= 10; number /= 10)
-                    ++size;
-                return size;
-            }();
-            std::array<char, type.size() + width + value.size()> result;
-            std::copy(type.begin(), type.end(), result.begin());
-            auto number = Hash;
-            for (unsigned i = 0; i < width; ++i)
-            {
-                result[type.size() + width - i - 1] = static_cast<char>('0' + number % 10);
-                number /= 10;
-            }
-            std::copy(value.begin(), value.end(), result.begin() + type.size() + width);
-            return result;
-        }();
+        constexpr auto& header = json_union_head<json_encoding::utf8, Hash>;
         std::memcpy(output.output_.reserve(header.size()).data(), header.data(), header.size());
     }
 

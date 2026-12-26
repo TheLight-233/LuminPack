@@ -115,7 +115,7 @@ struct member<T, record_member<Field, Binary, Batch>, json_record_member<Name, F
         else if constexpr (std::same_as<value, float>)
         {
             const auto number = Binary::read(input);
-            if (access::write_single<Name, First>(output, number))
+            if (short_single_field::write<Name, First>(output, number))
                 return;
             write_head<First>(output);
             Json::write(output, number);

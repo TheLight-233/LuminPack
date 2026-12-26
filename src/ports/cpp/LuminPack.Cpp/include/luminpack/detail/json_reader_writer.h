@@ -62,6 +62,7 @@ inline std::size_t json_ascii_prefix(std::span<const std::byte> bytes) noexcept
 }
 
 struct integral_single_record;
+struct short_single_field;
 inline constexpr auto json_end_of_input = std::uint32_t{0x110000};
 std::size_t json_utf8_encoded_length(std::u16string_view name) noexcept;
 
@@ -635,8 +636,11 @@ private:
 template<json_encoding Encoding = json_encoding::utf16>
 class basic_json_writer
 {
+    friend struct detail::short_single_field;
     friend struct detail::integral_single_record;
     friend struct detail::native_transcode_access;
+    template<class...>
+    friend struct json_union_codec;
 
 public:
     using unit = json_code_unit<Encoding>;

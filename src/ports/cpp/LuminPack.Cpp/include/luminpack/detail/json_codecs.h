@@ -411,6 +411,49 @@ struct json_name
     [[nodiscard]] constexpr std::u16string_view view() const noexcept { return {units, Size - 1}; }
 };
 
+namespace detail
+{
+struct short_single_field
+{
+    template<auto Name, bool First>
+    static bool write(basic_json_writer<json_encoding::utf8>& output, float value)
+    {
+        // Match the short decimal test from format_float, including the
+        // Single round trip and the bound of six significant digits.
+        const auto bits = std::bit_cast<std::uint32_t>(value);
+        if (bits >= std::bit_cast<std::uint32_t>(10000.0f))
+            return false;
+        const auto scaled = static_cast<unsigned>(static_cast<double>(value) * 100.0 + 0.5);
+        const auto candidate = static_cast<float>(static_cast<double>(scaled) * 0.01);
+        if (std::bit_cast<std::uint32_t>(candidate) != bits || scaled >= 1000000u)
+            return false;
+        const auto whole = scaled / 100u;
+        const auto tail = scaled - whole * 100u;
+        const auto digits = 1u + (whole >= 10) + (whole >= 100) + (whole >= 1000);
+        const auto fraction = tail == 0 ? 0u : 2u + (tail % 10 != 0);
+        constexpr auto& head = json_property_head<json_encoding::utf8, Name, First ? '{' : ','>;
+        static_assert(head.size() >= 4);
+        const auto width = head.size() + digits + fraction;
+        if (width > output.output_.remaining())
+            return false;
+        const auto field = output.output_.reserve(width);
+        auto* point = field.data() + head.size() + digits;
+        // The property head covers the unused high digits of the padded quad.
+        store_json_digit_quad<false>(point - 4, whole);
+        std::memcpy(field.data(), head.data(), head.size());
+        if (fraction)
+        {
+            *point = std::byte{'.'};
+            if (fraction == 3)
+                store_json_digit_pair<false>(point + 1, tail);
+            else
+                *(point + 1) = static_cast<std::byte>('0' + tail / 10);
+        }
+        return true;
+    }
+};
+}
+
 /// Names and aliases describe JSON properties independently of binary member framing.
 template<json_name Name, auto Field, class Codec, json_name... FormerNames>
 struct json_record_member
@@ -434,6 +477,11 @@ struct json_record_member
 
     static void write(auto& output, const auto& object, bool& first)
     {
+        if constexpr (can_write_single<decltype(output), decltype((object.*Field))>)
+        {
+            if (!first && detail::short_single_field::write<Name, false>(output, object.*Field))
+                return;
+        }
         const bool initial = std::exchange(first, false);
         if constexpr (requires { output.template write_ordered_property<Name>(initial); })
             output.template write_ordered_property<Name>(initial);
@@ -449,6 +497,11 @@ struct json_record_member
     static void write_opening(auto& output, const auto& object)
         requires requires { output.template write_opening_property<Name>(); }
     {
+        if constexpr (can_write_single<decltype(output), decltype((object.*Field))>)
+        {
+            if (detail::short_single_field::write<Name, true>(output, object.*Field))
+                return;
+        }
         output.template write_opening_property<Name>();
         Codec::write(output, object.*Field);
     }
@@ -456,6 +509,11 @@ struct json_record_member
 private:
     template<class, class...>
     friend struct json_record_body;
+
+    template<class Output, class Value>
+    static constexpr bool can_write_single = std::same_as<Output, basic_json_writer<json_encoding::utf8>&> &&
+        std::same_as<Codec, json_codec<scalar_codec<float>>> && std::same_as<Value, const float&> &&
+        detail::plain_json_property_name<Name>;
 
     static constexpr auto ordered_name = Name.view();
 
@@ -903,6 +961,30 @@ struct registered_custom_json_codec
 inline constexpr auto json_union_type_name = json_name{u"$type"};
 inline constexpr auto json_union_value_name = json_name{u"$value"};
 
+// The opening delimiter, discriminator, unsigned hash and value head are fixed.
+template<json_encoding Encoding, std::uint32_t Hash>
+inline constexpr auto json_union_head = [] {
+    constexpr auto& type = json_property_head<Encoding, json_union_type_name, '{'>;
+    constexpr auto& value = json_property_head<Encoding, json_union_value_name>;
+    constexpr auto width = [] {
+        unsigned size = 1;
+        for (auto number = Hash; number >= 10; number /= 10)
+            ++size;
+        return size;
+    }();
+    using unit = json_code_unit<Encoding>;
+    std::array<unit, type.size() + width + value.size()> result{};
+    std::copy(type.begin(), type.end(), result.begin());
+    auto number = Hash;
+    for (unsigned i = 0; i < width; ++i)
+    {
+        result[type.size() + width - i - 1] = static_cast<unit>('0' + number % 10);
+        number /= 10;
+    }
+    std::copy(value.begin(), value.end(), result.begin() + type.size() + width);
+    return result;
+}();
+
 template<auto Name>
 bool matches_json_union_name(const auto& name)
 {
@@ -1053,17 +1135,40 @@ private:
         return result;
     }
 
+    template<class Item, class Output>
+    static void write_head(Output& output)
+    {
+        if constexpr ((std::same_as<Output, basic_json_writer<json_encoding::utf8>> ||
+            std::same_as<Output, basic_json_writer<json_encoding::utf16>>) &&
+            requires { requires std::same_as<Item, union_case<Item::hash, typename Item::codec>>; })
+        {
+            using unit = typename Output::unit;
+            constexpr auto encoding = std::same_as<unit, char> ? json_encoding::utf8 : json_encoding::utf16;
+            constexpr auto& head = detail::json_union_head<encoding, Item::hash>;
+            constexpr auto bytes = head.size() * sizeof(unit);
+            if (bytes <= output.output_.remaining())
+            {
+                std::memcpy(output.output_.reserve(bytes).data(), head.data(), bytes);
+                return;
+            }
+        }
+
+        // Custom sinks keep the token calls. A short destination also needs
+        // their original partial bytes and failure position.
+        output.token('{');
+        output.template write_property<detail::json_union_type_name>();
+        output.write_number(Item::hash);
+        output.token(',');
+        output.template write_property<detail::json_union_value_name>();
+    }
+
     template<std::size_t Index>
     static bool write_if(auto& output, const variant_type& value)
     {
         using item = std::tuple_element_t<Index, cases>;
         if (value.index() != Index)
             return false;
-        output.token('{');
-        output.template write_property<detail::json_union_type_name>();
-        output.write_number(item::hash);
-        output.token(',');
-        output.template write_property<detail::json_union_value_name>();
+        write_head<item>(output);
         item::codec::write(output, std::get<Index>(value));
         output.token('}');
         return true;
