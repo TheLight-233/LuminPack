@@ -96,6 +96,12 @@ public static partial class LuminPackMarshal
             CopySliceGroup(ref destination, ref source, last);
             return;
         }
+
+        if (AdvSimd.Arm64.IsSupported && count is >= 4 * 1024 and <= 16 * 1024)
+        {
+            CopyDisjointArm64(ref destination, ref source, count);
+            return;
+        }
 #endif
         CopyBlockUnaligned(ref destination, ref source, count, destinationIsNew);
     }
@@ -177,6 +183,62 @@ public static partial class LuminPackMarshal
             array = new T[count];
             return ref Unsafe.As<T, byte>(ref MemoryMarshal.GetArrayDataReference(array));
         }
+    }
+
+    /// <summary>Copies a complete, validated list payload to private backing storage.</summary>
+    /// <typeparam name="T">The unmanaged element type.</typeparam>
+    /// <param name="count">The positive element count.</param>
+    /// <param name="payload">Exactly the checked bytes of all elements.</param>
+    /// <returns>The fully populated array.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static T[] CopyBlockUnaligned<T>(int count, scoped ReadOnlySpan<byte> payload) where T : unmanaged
+    {
+        System.Diagnostics.Debug.Assert(count > 0 && (long)count * Unsafe.SizeOf<T>() == payload.Length);
+        // The upper bound leaves 64 bytes for the array header and allocation alignment
+        // before ordinary list allocation becomes preferable again.
+        if (AdvSimd.Arm64.IsSupported && payload.Length is >= 12 * 1024 and < 32 * 1024 - 64)
+        {
+            return CopyLargeList(count, payload);
+        }
+
+        var array = new T[count];
+        ref byte destination = ref Unsafe.As<T, byte>(ref MemoryMarshal.GetArrayDataReference(array));
+        CopyBlockUnaligned(ref destination, payload, destinationIsNew: true);
+        return array;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static T[] CopyLargeList(int count, ReadOnlySpan<byte> payload)
+        {
+            var items = AllocateUninitializedArray<T>(count);
+            ref byte first = ref Unsafe.As<T, byte>(ref MemoryMarshal.GetArrayDataReference(items));
+            CopyDisjointArm64(ref first, ref MemoryMarshal.GetReference(payload), (uint)payload.Length);
+            return items;
+        }
+    }
+
+    /// <summary>Copies a checked, disjoint ARM64 slice in groups of eight 128-bit vectors.</summary>
+    /// <param name="destination">The first byte of the writable slice.</param>
+    /// <param name="source">The first byte of the readable slice.</param>
+    /// <param name="count">The complete byte width of both ranges, between 4 and 32 KiB.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void CopyDisjointArm64(ref byte destination, ref byte source, nuint count)
+    {
+        nuint last = count - 128;
+        CopySliceGroup(ref destination, ref source, 0);
+
+        // The first group covers the 1..64 byte prefix. Relocation only affects alignment.
+        nuint address = (nuint)Unsafe.ByteOffset(ref Unsafe.NullRef<byte>(), ref destination);
+        nuint offset = (~address & 63) + 1;
+        do
+        {
+            CopySliceGroup(ref destination, ref source, offset);
+            CopySliceGroup(ref destination, ref source, offset + 64);
+            offset += 128;
+        } while (offset < last);
+
+        // The final group pair covers any remaining bytes and ends at the checked boundary.
+        CopySliceGroup(ref destination, ref source, last);
+        CopySliceGroup(ref destination, ref source, last + 64);
     }
 
     /// <summary>Copies one complete 64-byte group between disjoint slice ranges.</summary>

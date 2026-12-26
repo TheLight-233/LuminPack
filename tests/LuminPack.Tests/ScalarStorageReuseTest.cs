@@ -272,7 +272,8 @@ public sealed class ScalarStorageReuseTest
     [Fact]
     public void RawListInterfacesPublishCompleteStorage()
     {
-        foreach (int count in new[] { 0, 1, 8, 9, 17, 32, 33, 64, 128, 129, 1024, 4096, 8192 })
+        foreach (int count in new[] { 0, 1, 8, 9, 17, 32, 33, 64, 128, 129, 1023, 1024, 1025,
+            3071, 3072, 3073, 4095, 4096, 4097, 6144, 8175, 8176, 8177, 8191, 8192, 8193 })
         {
             int[] source = Enumerable.Range(0, count).Select(i => ~i).ToArray();
             byte[] data = LuminPackSerializer.Serialize(source);
@@ -313,17 +314,19 @@ public sealed class ScalarStorageReuseTest
         Assert.Equal(new[] { 101, 19, 23, 29, 103 }, storage);
     }
 
-    /// <summary>Checks every short byte width in both overlap directions against a snapshot copy.</summary>
+    /// <summary>Checks short copies, aligned body tails and overlap in both directions against a snapshot copy.</summary>
     [Fact]
     public void RawSpanReadsTolerateUnalignedOverlap()
     {
-        foreach (int length in Enumerable.Range(0, 514).Concat(new[] { 1023, 1024, 1025 }))
+        var lengths = Enumerable.Range(0, 514).Concat(new[] { 1023, 1024, 1025 })
+            .Concat(Enumerable.Range(4095, 130)).Concat(new[] { 8192, 16383, 16384, 16385 });
+        foreach (int length in lengths)
         {
             foreach (int displacement in new[] { -33, -16, -7, -1, 0, 1, 15, 16, 31, length, length + 1 })
             {
                 const int source = 39;
                 int destination = source + displacement;
-                byte[] storage = Enumerable.Range(0, 2 * length + 80).Select(i => unchecked((byte)(i * 43))).ToArray();
+                byte[] storage = Enumerable.Range(0, 2 * length + 80).Select(i => unchecked((byte)(i * 43 + (i >> 8)))).ToArray();
                 byte[] expected = (byte[])storage.Clone();
                 storage.AsSpan(source, length).CopyTo(expected.AsSpan(destination));
                 ReadOnlySpan<byte> input = storage.AsSpan(source, length);

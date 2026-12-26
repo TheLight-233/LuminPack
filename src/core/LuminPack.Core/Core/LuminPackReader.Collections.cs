@@ -125,9 +125,7 @@ namespace LuminPack.Core
             }
 
             // Fill the private array before publishing the list and its initial version.
-            var items = new T[count];
-            ref byte first = ref Unsafe.As<T, byte>(ref MemoryMarshal.GetArrayDataReference(items));
-            CopyBlockUnaligned(ref first, CreateReadOnlySpan(ref Current, bytes), destinationIsNew: true);
+            var items = CopyBlockUnaligned<T>(count, CreateReadOnlySpan(ref Current, bytes));
             AdvanceValidated(bytes);
             value = WrapDirectList(items, count);
         }
