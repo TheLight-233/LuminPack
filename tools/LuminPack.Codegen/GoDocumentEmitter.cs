@@ -400,9 +400,22 @@ internal static partial class PortableGenerateCommand
                     Line("luminpack.DocumentDepth(d)");
                     foreach (var m in members.Select((value, index) => (value, index)))
                     {
+                        var wire = Child(m.value, "wire");
                         if (json)
-                            Line("w.Raw(" + Quote((m.index == 0 ? "{" : ",") + ("\"" + (string)m.value["name"]! + "\"") + ":") + ")");
-                        Line($"{Function(write, Child(m.value, "wire"))}(w,v.{Field(m.value)},d-1)");
+                        {
+                            string head = (m.index == 0 ? "{" : ",") + "\"" + (string)m.value["name"]! + "\":";
+                            if (Kind(wire) == "scalar" && (string?)wire["type"] == "float" && head.Length <= 8)
+                            {
+                                // The document eligibility check requires plain ASCII names.
+                                ulong word = 0;
+                                for (int i = 0; i < head.Length; i++)
+                                    word |= (ulong)head[i] << (8 * i);
+                                Line($"w.FloatField({word},{head.Length},v.{Field(m.value)})");
+                                continue;
+                            }
+                            Line("w.Raw(" + Quote(head) + ")");
+                        }
+                        Line($"{Function(write, wire)}(w,v.{Field(m.value)},d-1)");
                     }
                     if (json)
                         Line(members.Length == 0 ? "w.Raw(\"{}\")" : "w.Raw(\"}\")");

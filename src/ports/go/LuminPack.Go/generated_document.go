@@ -2,6 +2,7 @@ package luminpack
 
 import (
 	"bytes"
+	"encoding/binary"
 	"math"
 	"strconv"
 	"unsafe"
@@ -393,6 +394,26 @@ func (w *DocumentJSONWriter) Byte(v byte)  { w.data = appendJSONUint32(w.data, u
 func (w *DocumentJSONWriter) Float(v float32) {
 	w.data = appendJSONFloat32(w.data, math.Float32bits(v))
 }
+
+// FloatField writes a generated four- to eight-byte property head and its Single.
+func (w *DocumentJSONWriter) FloatField(head uint64, width int, v float32) {
+	if width < 4 || width > 8 {
+		fail(-1, "invalid generated JSON property width")
+	}
+	start := len(w.data)
+	data := binary.LittleEndian.AppendUint64(w.data, head)
+	data = data[:start+width]
+	bits := math.Float32bits(v)
+	// Exclude the sign bit (including negative zero) and non-finite values.
+	if bits < math.Float32bits(10_000) {
+		if whole := uint32(v); v == float32(whole) {
+			w.data = appendPackedJSON(data, whole)
+			return
+		}
+	}
+	w.data = appendJSONFloat32(data, bits)
+}
+
 func (w *DocumentJSONWriter) Bool(v bool) { w.data = strconv.AppendBool(w.data, v) }
 func (w *DocumentJSONWriter) Text(v Text) {
 	if !v.Present {

@@ -1,11 +1,44 @@
 package luminpack
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math"
 	"strconv"
 	"testing"
 )
+
+func TestGeneratedFloatField(t *testing.T) {
+	for _, head := range []string{"{\"\":", ",\"x\":", "{\"ab\":", ",\"xyz\":", "{\"abcd\":"} {
+		var word [8]byte
+		copy(word[:], head)
+		write := func(w *DocumentJSONWriter, v float32, _ int) {
+			w.Raw(" ")
+			w.FloatField(binary.LittleEndian.Uint64(word[:]), len(head), v)
+			w.Raw("}")
+		}
+		for _, value := range []float32{0, math.Float32frombits(1 << 31), 9, 10, 9999, 10000,
+			-4, 1.25, 0.01, math.SmallestNonzeroFloat32, math.MaxFloat32} {
+			got, err := WriteJSONDocument(value, 1, write)
+			want := appendJSONFloat32([]byte(" "+head), math.Float32bits(value))
+			if err != nil || string(got) != string(append(want, '}')) {
+				t.Fatalf("head %q, value %v: got %q (%v)", head, value, got, err)
+			}
+		}
+		for _, value := range []float32{float32(math.Inf(-1)), float32(math.Inf(1)), float32(math.NaN())} {
+			if _, err := WriteJSONDocument(value, 1, write); err == nil {
+				t.Fatal("accepted a non-finite Single")
+			}
+		}
+	}
+	for _, width := range []int{-1, 0, 3, 9, math.MaxInt} {
+		if _, err := WriteJSONDocument(width, 1, func(w *DocumentJSONWriter, n, _ int) {
+			w.FloatField(0, n, 0)
+		}); err == nil {
+			t.Fatalf("accepted a property width of %d", width)
+		}
+	}
+}
 
 func TestGeneratedDocumentFloat(t *testing.T) {
 	limits := GeneratedLimits{Input: 1024, JSONDepth: 32}
