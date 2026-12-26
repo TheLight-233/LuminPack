@@ -16,14 +16,21 @@ public static partial class LuminTreeStorage
     /// <summary>Uses the ordered set allocator and lower median.</summary>
     private readonly struct SetShape { }
 
-    /// <summary>Links compact frozen scalar nodes after verifying the exact allocator, fields and sentinels.</summary>
-    /// <typeparam name="T">A primitive key that fits before the count field.</typeparam>
+    /// <summary>Links compact frozen nodes after verifying the exact allocator, fields and sentinels.</summary>
+    /// <typeparam name="T">A small primitive key or a list element stored by reference.</typeparam>
     /// <typeparam name="TShape">Selects the framework allocator and median convention.</typeparam>
     private static class CompactTree<T, TShape> where TShape : struct
     {
-        private const int Count = 20, Frozen = 24;
+        // A reference key precedes the two child references. A small scalar follows them.
+        private static int Left => typeof(T).IsValueType ? CompactAvlNode.Left : 8;
+        private static int Right => typeof(T).IsValueType ? CompactAvlNode.Right : 16;
+        private static int Key => typeof(T).IsValueType ? CompactAvlNode.Key : 0;
+        private static int Count => typeof(T).IsValueType ? 20 : 24;
+        private static int Frozen => typeof(T).IsValueType ? 24 : 28;
+        private static int Height => typeof(T).IsValueType ? CompactAvlNode.Height : 29;
         private static bool IsList => typeof(TShape) == typeof(ListShape);
-        internal static readonly bool Available = typeof(T).IsPrimitive && Unsafe.SizeOf<T>() <= 4 &&
+        internal static readonly bool Available =
+            (typeof(T).IsPrimitive && Unsafe.SizeOf<T>() <= 4 || IsList && !typeof(T).IsValueType) &&
             RuntimeFeature.IsDynamicCodeCompiled && Environment.Version is { Major: 10 or 11, Minor: 0 } &&
             RuntimeInformation.ProcessArchitecture is (Architecture.X64 or Architecture.Arm64) && Check(Probe);
 
@@ -35,8 +42,10 @@ public static partial class LuminTreeStorage
         /// <returns>The fully linked root.</returns>
         internal static object Link(T[] items, int start, int count, object empty)
         {
+            if (count == 7)
+                return Node(items[start + 3], Three(items, start, empty), Three(items, start + 4, empty), 7);
             if (count == 3)
-                return Node(items[start + 1], Node(items[start], empty, empty, 1), Node(items[start + 2], empty, empty, 1), 3);
+                return Three(items, start, empty);
 
             int before = (IsList ? count : count - 1) >> 1;
             int middle = start + before;
@@ -48,6 +57,15 @@ public static partial class LuminTreeStorage
             return Node(items[middle], left, right, count);
         }
 
+        /// <summary>Links the leaves of a three-item subtree.</summary>
+        /// <param name="items">The initialized item storage.</param>
+        /// <param name="start">The index of the left leaf.</param>
+        /// <param name="empty">The framework's shared empty node.</param>
+        /// <returns>The frozen parent and both leaves.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static object Three(T[] items, int start, object empty) =>
+            Node(items[start + 1], Node(items[start], empty, empty, 1), Node(items[start + 2], empty, empty, 1), 3);
+
         /// <summary>Initializes an unpublished node and freezes it before the parent can observe it.</summary>
         /// <param name="value">The median item.</param>
         /// <param name="left">The completed left child.</param>
@@ -58,11 +76,11 @@ public static partial class LuminTreeStorage
         private static object Node(T value, object left, object right, int count)
         {
             object node = IsList ? NodeAllocators.ImmutableListNode<T>.New() : BclTrees.ImmutableSortedSet<T>.Allocate();
-            Field<object>(node, CompactAvlNode.Left) = left;
-            Field<object>(node, CompactAvlNode.Right) = right;
-            Field<T>(node, CompactAvlNode.Key) = value;
+            Field<object>(node, Left) = left;
+            Field<object>(node, Right) = right;
+            Field<T>(node, Key) = value;
             Field<int>(node, Count) = count;
-            Field<byte>(node, CompactAvlNode.Height) = (byte)(1 + BitOperations.Log2((uint)count));
+            Field<byte>(node, Height) = (byte)(1 + BitOperations.Log2((uint)count));
             Field<bool>(node, Frozen) = true;
             return node;
         }
@@ -76,7 +94,8 @@ public static partial class LuminTreeStorage
             var offsets = IsList ? ImmutableListLayout<T>.Nodes : ImmutableSortedSetLayout<T>.Nodes;
             const BindingFlags instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
             if (offsets.Type?.GetFields(instance).Length != 6 || offsets.Type.BaseType != typeof(object) ||
-                !CompactAvlNode.Matches(in offsets) || offsets.Count != Count || offsets.Frozen != Frozen ||
+                Unsafe.SizeOf<IntPtr>() != 8 || offsets.Left != Left || offsets.Right != Right ||
+                offsets.Key != Key || offsets.Height != Height || offsets.Count != Count || offsets.Frozen != Frozen ||
                 FieldType(offsets.Type, "_key") != typeof(T) || FieldType(offsets.Type, "_count") != typeof(int) ||
                 FieldType(offsets.Type, "_frozen") != typeof(bool))
                 return false;
@@ -87,7 +106,7 @@ public static partial class LuminTreeStorage
                 Field<object>(ImmutableSortedSet<T>.Empty, ImmutableSortedSetLayout<T>.Root);
             object root = Link(new T[10], 0, 10, empty);
             if (!ProbeAvlHeight(root, in offsets) || Field<int>(root, Count) != 10 || !Field<bool>(root, Frozen) ||
-                Field<int>(Field<object>(root, CompactAvlNode.Left), Count) != (IsList ? 5 : 4))
+                Field<int>(Field<object>(root, Left), Count) != (IsList ? 5 : 4))
                 return false;
             if (IsList)
             {
@@ -95,7 +114,7 @@ public static partial class LuminTreeStorage
                 var builder = list.ToBuilder();
                 builder.RemoveAt(4);
                 return builder.Count == 9 && list.Count == 10 && Field<int>(root, Count) == 10 &&
-                    Unsafe.AreSame(ref Field<T>(root, CompactAvlNode.Key), ref Unsafe.AsRef(in list.ItemRef(5)));
+                    Unsafe.AreSame(ref Field<T>(root, Key), ref Unsafe.AsRef(in list.ItemRef(5)));
             }
             // Use distinct integers to exercise the comparer and persistence once per node family.
             if (typeof(T) != typeof(int))

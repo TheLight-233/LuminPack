@@ -46,6 +46,43 @@ public sealed partial class TreeNodeAllocationTest
 #endif
 
 #if NET10_0_OR_GREATER
+    /// <summary>Checks reference keys, shared leaves, covariant prefixes and persistent builder edits.</summary>
+    [Fact]
+    public void FrozenListsRetainOnlyTheRequestedReferences()
+    {
+        object shared = new();
+        foreach (int count in new[] { 1, 7, 8, 9, 13, 14, 15, 16, 17, 30, 31, 32, 33, 255, 256, 257, 4097 })
+        {
+            var items = new object?[count + 1];
+            for (int i = 0; i < count; i++)
+                items[i] = i % 5 == 0 ? null : i % 7 == 0 ? shared : new object();
+            items[count] = new object();
+            var original = items[..count];
+            var list = LuminTreeStorage.CreateImmutableList(items, count);
+            Array.Clear(items);
+            Assert.Equal(count, list.Count);
+            var builder = list.ToBuilder();
+            for (int i = count - 1; i >= 0; i--)
+            {
+                Assert.Same(original[i], builder[i]);
+                if ((i & 1) == 0)
+                    builder.RemoveAt(i);
+                else
+                    builder[i] = shared;
+            }
+            Assert.Equal(count / 2, builder.Count);
+            Assert.All(builder, item => Assert.Same(shared, item));
+            for (int i = 0; i < count; i++)
+                Assert.Same(original[i], list[i]);
+        }
+        object[] strings = Enumerable.Range(0, 17).Select(i => $"item-{i}").ToArray();
+        var objects = LuminTreeStorage.CreateImmutableList(strings, 16);
+        Assert.Same(strings[15], objects[15]);
+        Assert.Same(shared, objects.SetItem(15, shared)[15]);
+        Assert.Same(strings[15], objects[15]);
+        Assert.ThrowsAny<Exception>(() => LuminTreeStorage.CreateImmutableList(strings, strings.Length + 1));
+    }
+
     /// <summary>Checks the count, height, child direction and persistence of both compact trees.</summary>
     [Fact]
     public void CompactScalarNodesMatchFrameworkUpdates()
