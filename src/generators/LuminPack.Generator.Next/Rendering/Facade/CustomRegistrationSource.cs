@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 using LuminPack.SourceGenerator.Next.Rendering.Emitters;
 
@@ -43,6 +44,7 @@ internal static class CustomRegistrationSource
         IReadOnlyList<(string Definition, string Tags)>? openUnionTags = null,
         IEnumerable<(string Type, string Readable)>? checkedKnown = null, bool shareStructPayloads = false, bool nativeTimestamp = false, bool unity = false)
     {
+        string tableType = unity ? "GeneratedFormatterTable" : "global::System.Collections.Generic.Dictionary<nint, global::LuminPack.Code.LuminPackFormatter>";
         string assembly = Sanitize(assemblyName);
         string? registryNamespace = assembly == "Unknown" ? null : "LuminPackRegisters." + assembly;
         string registry = registryNamespace == null ? "LuminPackCustomFormatterRegistry" : registryNamespace + ".LuminPackCustomFormatterRegistry";
@@ -58,8 +60,8 @@ internal static class CustomRegistrationSource
             """).Append('\n');
         if (custom.Count != 0)
         {
-            file.Append("""
-                        private static readonly global::System.Collections.Generic.Dictionary<nint, global::LuminPack.Code.LuminPackFormatter> DefaultGeneratedFormatters;
+            file.Append($$"""
+                        private static readonly {{tableType}} DefaultGeneratedFormatters;
 
                         static LuminPackSerializer()
                         {
@@ -73,17 +75,17 @@ internal static class CustomRegistrationSource
         else
         {
             // The original default field remained null during reentry from facade field initializers.
-            file.Append("""
+            file.Append($$"""
                         private static bool _generatedFormattersReady;
 
                         static LuminPackSerializer() => _generatedFormattersReady = true;
 
-                        private static global::System.Collections.Generic.Dictionary<nint, global::LuminPack.Code.LuminPackFormatter> DefaultGeneratedFormatters
+                        private static {{tableType}} DefaultGeneratedFormatters
                             => _generatedFormattersReady ? DeclaredGeneratedFormatters.Table : null!;
 
                         private static class DeclaredGeneratedFormatters
                         {
-                            internal static readonly global::System.Collections.Generic.Dictionary<nint, global::LuminPack.Code.LuminPackFormatter> Table =
+                            internal static readonly {{tableType}} Table =
                 """).Append('\n');
             file.Append("                RegisterGeneratedFormatters<").Append(profile).Append(", ")
                 .Append(jsonReadProfile).Append(">();\n        }\n\n");
@@ -103,19 +105,31 @@ internal static class CustomRegistrationSource
         const string key = "global::LuminPack.Code.LuminPackMarshal.GetMethodTable(typeof(T))";
         if (unity)
         {
-            // These identities cannot change. Keep table selection and lookup outside the initializer
-            // so facade reentry and registrations published after the first call stay observable.
+            // Force table publication (or the original reentrant null failure) before initializing
+            // the index. A miss still consults the live Core table. No delegate is copied into a cache.
             file.Append($$"""
                         private static class GeneratedLookup<T, TOptions>
+                            where TOptions : struct, global::LuminPack.Option.ILuminPackOptions
                         {
                             internal static readonly bool Declared = {{declared}};
                             internal static readonly nint Key = {{key}};
+
+                            internal static class Position
+                            {
+                                internal static readonly int Slot;
+
+                                static Position()
+                                {
+                                    var table = Declared ? DefaultGeneratedFormatters : GeneratedFormatters<TOptions>.Table;
+                                    Slot = table.Indices.TryGetValue(Key, out int index) ? index : -1;
+                                }
+                            }
                         }
 
+                        [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
                 """).Append('\n');
         }
         string useDefault = unity ? "GeneratedLookup<T, TOptions>.Declared" : declared;
-        string payloadKey = unity ? "GeneratedLookup<T, TOptions>.Key" : key;
         file.Append($$"""
                     private static global::LuminPack.Code.LuminPackFormatter FindGeneratedFormatter<T, TOptions>()
                         where TOptions : struct, global::LuminPack.Option.ILuminPackOptions
@@ -123,23 +137,38 @@ internal static class CustomRegistrationSource
                         var table = {{useDefault}}
                             ? DefaultGeneratedFormatters
                             : GeneratedFormatters<TOptions>.Table;
-                        var key = {{payloadKey}};
-                        if (table.TryGetValue(key, out var formatter))
-                            return formatter;
             """).Append('\n');
+        if (unity)
+        {
+            file.Append("""
+                            var entries = table.Entries;
+                            int slot = GeneratedLookup<T, TOptions>.Position.Slot;
+                            if (slot >= 0)
+                                return entries[slot];
+                            global::LuminPack.Code.LuminPackFormatter formatter = default;
+                """).Append('\n');
+            if (known)
+                file.Append("            var key = GeneratedLookup<T, TOptions>.Key;\n");
+        }
+        else
+            file.Append($$"""
+                            var key = {{key}};
+                            if (table.TryGetValue(key, out var formatter))
+                                return formatter;
+                """).Append('\n');
         if (known)
             file.Append("            var known = ").Append(useDefault).Append('\n')
                 .Append("                ? global::LuminPack.Code.LuminPackKnownFormatters.Register<").Append(jsonReadProfile).Append(">()\n")
                 .Append("                : global::LuminPack.Code.LuminPackKnownFormatters.Register<TOptions>();\n")
                 .Append("            known.TryGetValue(key, out formatter);\n");
-        file.Append("""
+        file.Append($$"""
                         return formatter;
                     }
 
                     private static class GeneratedFormatters<TOptions>
                         where TOptions : struct, global::LuminPack.Option.ILuminPackOptions
                     {
-                        internal static readonly global::System.Collections.Generic.Dictionary<nint, global::LuminPack.Code.LuminPackFormatter> Table =
+                        internal static readonly {{tableType}} Table =
             """).Append('\n');
         if (profile == jsonReadProfile)
         {
@@ -149,18 +178,20 @@ internal static class CustomRegistrationSource
         }
         else
             file.Append("                RegisterGeneratedFormatters<TOptions, TOptions>();\n");
-        file.Append("""
+        file.Append($$"""
                     }
 
-                    private static global::System.Collections.Generic.Dictionary<nint, global::LuminPack.Code.LuminPackFormatter> RegisterGeneratedFormatters<TOptions, TJsonReadOptions>()
+                    private static {{tableType}} RegisterGeneratedFormatters<TOptions, TJsonReadOptions>()
                         where TOptions : struct, global::LuminPack.Option.ILuminPackOptions
                         where TJsonReadOptions : struct, global::LuminPack.Option.ILuminPackOptions
                     {
                         // The consuming assembly owns generated delegates, including operations for framework payloads.
-                        var table = new global::System.Collections.Generic.Dictionary<nint, global::LuminPack.Code.LuminPackFormatter>();
+                        var table = new {{tableType}}();
             """).Append('\n');
+        int capacity = 0;
         foreach (var entry in generated)
         {
+            capacity++;
             bool shareStruct = shareStructPayloads && entry.StructPayload;
             if (shareStruct)
                 file.Append("            RegisterGeneratedStruct(table, typeof(").Append(entry.Type).Append("),\n");
@@ -190,14 +221,18 @@ internal static class CustomRegistrationSource
             }
         }
         if (known && nativeTimestamp)
+        {
+            capacity++;
             file.Append("""
                         var timestampKey = global::LuminPack.Code.LuminPackMarshal.GetMethodTable(typeof(global::System.DateTimeOffset));
                         table.TryAdd(timestampKey, global::LuminPack.Code.LuminPackKnownFormatters.NativeTimestamp<TJsonReadOptions>());
                 """).Append('\n');
+        }
         bool emitKnownReadRegistration = false;
         if (checkedKnown != null)
             foreach (var (type, readable) in checkedKnown)
             {
+                capacity++;
                 if (!emitKnownReadRegistration)
                 {
                     file.Append("            var known = global::LuminPack.Code.LuminPackKnownFormatters.Register<TJsonReadOptions>();\n");
@@ -207,11 +242,13 @@ internal static class CustomRegistrationSource
                     .Append(InputRedirect.FrameworkHelper).Append(".Read_").Append(readable).Append("<TOptions>));\n");
             }
         file.Append("            return table;\n        }\n");
+        if (unity)
+            AppendUnityTable(file, capacity);
         if (emitKnownReadRegistration)
-            file.Append("""
+            file.Append($$"""
 
                         private static void RegisterKnownFrameworkRead<T>(
-                            global::System.Collections.Generic.Dictionary<nint, global::LuminPack.Code.LuminPackFormatter> table,
+                            {{tableType}} table,
                             global::LuminPack.Code.LuminPackFormatterTable known,
                             global::LuminPack.Code.LuminPackReadDelegate<T> read)
                         {
@@ -224,11 +261,11 @@ internal static class CustomRegistrationSource
                         }
                 """).Append('\n');
         if (shareStructPayloads)
-            file.Append("""
+            file.Append($$"""
 
                     [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
                     private static void RegisterGeneratedStruct(
-                        global::System.Collections.Generic.Dictionary<nint, global::LuminPack.Code.LuminPackFormatter> table,
+                        {{tableType}} table,
                         global::System.Type type, global::System.Delegate? write, global::System.Delegate? read,
                         global::System.Delegate? writeJson, global::System.Delegate? readJson)
                     {
@@ -244,10 +281,10 @@ internal static class CustomRegistrationSource
                     }
                 """).Append('\n');
         file.Append("\n        internal static void EnsureFormatterRegistration() { }\n");
-        file.Append("""
+        file.Append($$"""
 
                     private static void RegisterGenerated<T>(
-                        global::System.Collections.Generic.Dictionary<nint, global::LuminPack.Code.LuminPackFormatter> table,
+                        {{tableType}} table,
                         global::LuminPack.Code.LuminPackWriteDelegate<T>? write,
                         global::LuminPack.Code.LuminPackReadDelegate<T>? read,
                         global::LuminPack.Code.LuminPackJsonWriteDelegate<T>? writeJson,
@@ -290,6 +327,29 @@ internal static class CustomRegistrationSource
         if (registryNamespace != null)
             file.Append("}\n");
         return file.ToString();
+    }
+
+    /// <summary>Stores generated delegates once and indexes the closed table by payload key.</summary>
+    /// <param name="file">The registry source being assembled.</param>
+    /// <param name="capacity">The maximum number of insertions in a single profile table.</param>
+    private static void AppendUnityTable(StringBuilder file, int capacity)
+    {
+        file.Append($$"""
+
+                    private sealed class GeneratedFormatterTable
+                    {
+                        private const int Capacity = {{capacity.ToString(CultureInfo.InvariantCulture)}};
+                        internal readonly global::System.Collections.Generic.Dictionary<nint, int> Indices = new(Capacity);
+                        internal readonly global::LuminPack.Code.LuminPackFormatter[] Entries = new global::LuminPack.Code.LuminPackFormatter[Capacity];
+
+                        internal void TryAdd(nint key, global::LuminPack.Code.LuminPackFormatter formatter)
+                        {
+                            int index = Indices.Count;
+                            if (Indices.TryAdd(key, index))
+                                Entries[index] = formatter;
+                        }
+                    }
+            """).Append('\n');
     }
 
     /// <summary>Preserves the assembly-derived namespace of the Custom registry.</summary>
