@@ -70,10 +70,12 @@ internal sealed class BinaryObjectWindow
         w.Open();
         w.Line("reader.EnsureReadable(remaining);");
         w.Line("ref byte source = ref reader.Cursor;");
+        w.Line("ref byte start = ref source;");
+        // Every current position up to and including this one fits a complete non-null record.
+        w.Line("ref byte lastStart = ref " + Memory + ".Add(ref source, remaining - " + width + ");");
         w.Line("do");
         w.Open();
         w.Line("ref var element = ref " + Memory + ".Add(ref firstItem, (nint)(uint)index);");
-        w.Line("ref byte start = ref " + Memory + ".Add(ref source, (nint)(uint)consumed);");
         w.Line("if (start == " + fields.Length.ToString(CultureInfo.InvariantCulture) + ")");
         w.Open();
         w.Line("var current = element;");
@@ -106,17 +108,18 @@ internal sealed class BinaryObjectWindow
         JsonEmitter.Lines(w, loads);
         if (last > 0)
             w.Close();
-        w.Line("consumed += " + width + ";");
+        w.Line("start = ref " + Memory + ".Add(ref start, " + width + ");");
         w.Close();
         w.Line("else if (start == global::LuminPack.Code.LuminPackCode.NullObject)");
         w.Open();
         w.Line("element = default!;");
-        w.Line("consumed++;");
+        w.Line("start = ref " + Memory + ".Add(ref start, 1);");
         w.Close();
         w.Line("else break;");
         w.Line("index++;");
         w.Close();
-        w.Line("while (index < length && consumed <= remaining - " + width + ");");
+        w.Line("while (index < length && !" + Memory + ".IsAddressGreaterThan(ref start, ref lastStart));");
+        w.Line("consumed = (int)" + Memory + ".ByteOffset(ref source, ref start);");
         w.Close();
     }
 

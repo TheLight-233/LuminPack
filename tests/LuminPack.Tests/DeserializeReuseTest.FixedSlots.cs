@@ -42,6 +42,42 @@ public partial class DeserializeReuseTest
         Assert.Equal((byte)0x5A, reader.Read<byte>());
     }
 
+    /// <summary>Checks the last complete record and the shorter null suffix at every input alignment.</summary>
+    [Fact]
+    public void FixedSlotsLeaveTrailingInputUntouched()
+    {
+        var entry = new FlagSlot { Index = 42, Value = -7, Valid = true };
+        int width = LuminPackSerializer.Serialize(entry).Length;
+        for (int tail = 0; tail <= width; ++tail)
+        {
+            var values = new FlagSlot?[tail + 3];
+            values[0] = values[2] = entry;
+            byte[] bytes = LuminPackSerializer.Serialize(values);
+            for (int offset = 0; offset < 8; ++offset)
+            {
+                byte[] storage = new byte[offset + bytes.Length + 1];
+                bytes.CopyTo(storage, offset);
+                storage[^1] = 0x6E;
+                ReadOnlySpan<byte> input = storage;
+                var reader = new LuminPackReader(ref input);
+                reader.Advance(offset);
+                var first = new FlagSlot();
+                var slots = Enumerable.Repeat<FlagSlot?>(first, values.Length).ToArray();
+                slots[2] = null;
+                LuminPackSerializer.Deserialize(ref reader, ref slots);
+                Assert.Same(first, slots[0]);
+                Assert.Equal(42, first.Index);
+                Assert.Equal(-7, slots[2]?.Value);
+                Assert.True(slots[2]?.Valid);
+                Assert.Null(slots[1]);
+                for (int i = 3; i < slots.Length; ++i)
+                    Assert.Null(slots[i]);
+                Assert.Equal(offset + bytes.Length, reader.Position);
+                Assert.Equal((byte)0x6E, reader.Read<byte>());
+            }
+        }
+    }
+
     /// <summary>Replays every incomplete record and both invalid marker kinds at the first unfinished list slot.</summary>
     [Fact]
     public void FixedSlotsLeaveAnInvalidSuffixToTheCheckedReader()

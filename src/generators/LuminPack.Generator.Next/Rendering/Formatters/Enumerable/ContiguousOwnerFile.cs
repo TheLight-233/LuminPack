@@ -863,6 +863,12 @@ internal static class ContiguousOwnerFile
                 w.Line("reader.Advance(consumed);");
                 w.Line("return;");
                 w.Close();
+                // Keep the reader copy and failed-record replay out of the complete loop's stack frame.
+                w.Line("ReadSuffix(ref reader, ref firstItem, length, index, consumed);");
+                w.Line(w.MethodImpl("NoInlining"));
+                w.Line("static void ReadSuffix(scoped ref global::LuminPack.Core.LuminPackReader reader, scoped ref " +
+                    element.Type + " firstItem, int length, int index, int consumed)");
+                w.Open();
             }
             if (readLocal)
                 w.Line("var loopReader = reader;");
@@ -899,6 +905,8 @@ internal static class ContiguousOwnerFile
             w.Line("while (++index < length);");
             if (readLocal)
                 w.Line("loopReader.CopyTo(ref reader);");
+            if (fixedPrefix)
+                w.Close();
             w.Close();
         }
     }

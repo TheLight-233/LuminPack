@@ -1268,11 +1268,16 @@ internal static class SerializerBinaryEntryShapeRegression
                 string body = roots[0].Body!.ToString();
                 int check = body.IndexOf("reader.EnsureReadable(remaining)", StringComparison.Ordinal);
                 int access = body.IndexOf("ref reader.Cursor", StringComparison.Ordinal);
+                int limit = body.IndexOf("ref byte lastStart", StringComparison.Ordinal);
+                int stop = body.IndexOf("IsAddressGreaterThan(ref start, ref lastStart)", StringComparison.Ordinal);
+                int count = body.IndexOf("ByteOffset(ref source, ref start)", StringComparison.Ordinal);
                 int complete = body.IndexOf("reader.Advance(consumed)", StringComparison.Ordinal);
+                int suffix = body.IndexOf("static void ReadSuffix(", StringComparison.Ordinal);
                 int local = body.IndexOf("var loopReader = reader", StringComparison.Ordinal);
                 int advance = body.IndexOf("loopReader.Advance(consumed)", StringComparison.Ordinal);
                 int fallback = body.IndexOf("ReadBoundaryCellReader.ReadElement(", StringComparison.Ordinal);
-                if (check < 0 || access <= check || complete <= access || local <= complete ||
+                if (check < 0 || access <= check || limit <= access || stop <= limit || count <= stop || complete <= count ||
+                    suffix <= complete || local <= suffix ||
                     advance <= local || fallback <= advance)
                     throw new InvalidOperationException("A fixed list lost its checked record window or single-marker fallback.");
             }
