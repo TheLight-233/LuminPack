@@ -32,6 +32,35 @@ using json_code_unit = std::conditional_t<Encoding == json_encoding::utf8, char,
 
 namespace detail
 {
+// Plain ASCII is identical in the compact Latin-1 payload and quoted
+// UTF-8. Stop at the first control byte, high bit, quote or backslash.
+inline std::size_t json_ascii_prefix(std::span<const std::byte> bytes) noexcept
+{
+    std::size_t i = 0;
+    if constexpr (sizeof(void*) == 8)
+    {
+        constexpr auto ones = 0x0101010101010101ull;
+        for (; bytes.size() - i >= 8; i += 8)
+        {
+            std::uint64_t word;
+            std::memcpy(&word, bytes.data() + i, sizeof(word));
+            const auto quotes = word ^ (ones * '"');
+            const auto slashes = word ^ (ones * '\\');
+            const auto hits = (word | (word - ones * 32) | ((quotes - ones) & ~quotes) |
+                ((slashes - ones) & ~slashes)) & (ones * 128);
+            if (hits != 0)
+                return i + std::countr_zero(hits) / 8;
+        }
+    }
+    for (; i < bytes.size(); ++i)
+    {
+        const auto c = std::to_integer<unsigned>(bytes[i]);
+        if (c < 32 || c == '"' || c == '\\' || c >= 128)
+            break;
+    }
+    return i;
+}
+
 struct integral_single_record;
 inline constexpr auto json_end_of_input = std::uint32_t{0x110000};
 std::size_t json_utf8_encoded_length(std::u16string_view name) noexcept;

@@ -224,7 +224,7 @@ struct native_transcode_access
         const auto length = static_cast<std::size_t>(header >> 1);
         const auto text = next.take(length);
         next.check_string_length(length);
-        if (ascii_prefix(text) != length)
+        if (json_ascii_prefix(text) != length)
             return false;
         const auto field = output.output_.reserve(length + 2);
         field.front() = field.back() = std::byte{'"'};
@@ -238,7 +238,7 @@ struct native_transcode_access
         if (input.at(input.position_) != '"')
             return false;
         const auto tail = input.input_.subspan(input.position_ + 1);
-        const auto length = ascii_prefix(tail);
+        const auto length = json_ascii_prefix(tail);
         if (length == tail.size() || tail[length] != std::byte{'"'} ||
             length > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()) / 2)
             return false;
@@ -393,35 +393,6 @@ private:
             }
         }
         std::memcpy(destination, source, size);
-    }
-
-    // Plain ASCII is identical in the compact Latin-1 payload and quoted
-    // UTF-8. Stop at the first control byte, high bit, quote or backslash.
-    static std::size_t ascii_prefix(std::span<const std::byte> bytes) noexcept
-    {
-        std::size_t i = 0;
-        if constexpr (sizeof(void*) == 8)
-        {
-            constexpr auto ones = 0x0101010101010101ull;
-            for (; bytes.size() - i >= 8; i += 8)
-            {
-                std::uint64_t word;
-                std::memcpy(&word, bytes.data() + i, sizeof(word));
-                const auto quotes = word ^ (ones * '"');
-                const auto slashes = word ^ (ones * '\\');
-                const auto hits = (word | (word - ones * 32) | ((quotes - ones) & ~quotes) |
-                    ((slashes - ones) & ~slashes)) & (ones * 128);
-                if (hits != 0)
-                    return i + std::countr_zero(hits) / 8;
-            }
-        }
-        for (; i < bytes.size(); ++i)
-        {
-            const auto c = std::to_integer<unsigned>(bytes[i]);
-            if (c < 32 || c == '"' || c == '\\' || c >= 128)
-                break;
-        }
-        return i;
     }
 };
 }

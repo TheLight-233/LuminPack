@@ -687,6 +687,30 @@ void checked_numbers()
         (void)read_json_document<luminpack::json_dictionary_codec<number, small>, Encoding>(
             bytes(std::basic_string_view<unit>(input)));
     }, "A narrow integer still checks its own range.");
+
+    using scores = luminpack::json_dictionary_codec<luminpack::json_string_codec, number>;
+    const auto names = document(R"({"":0,"abc":3,"12345678":4,"1234567890123456":9999,"abc":9,"\u0061bc":11,"x\"":-1})");
+    const auto by_name = read_json_document<scores, Encoding>(bytes(std::basic_string_view<unit>(names)));
+    require(by_name && by_name->size() == 5 && by_name->at(u"") == 0 && by_name->at(u"abc") == 11 &&
+        by_name->at(u"12345678") == 4 && by_name->at(u"1234567890123456") == 9999 && by_name->at(u"x\"") == -1,
+        "Keep escaped names and duplicate replacement after short ASCII keys.");
+    for (std::size_t length = 0; length <= 18; ++length)
+    {
+        const auto key = std::string(length, 'K');
+        const auto text = document("{\"first\":1,\"" + key + "\":9999}");
+        const auto source = bytes(std::basic_string_view<unit>(text));
+        require(read_json_document<scores, Encoding>(source)->at(std::u16string(length, u'K')) == 9999,
+            "Read a final property exactly at the end of the document.");
+        for (std::size_t i = 0; i < source.size(); ++i)
+            malformed([&] { (void)read_json_document<scores, Encoding>(source.first(i)); }, "Truncated string key entry.");
+    }
+    for (auto invalid : {R"({"first":1,"k":0123,"z":0})", R"({"first":1,"12345678\q":1234})",
+        R"({"first":1,"k":2147483648})", R"({"first":1,"k":1234,})", "{\"first\":1,\"k\tk\":1}"})
+    {
+        const auto input = document(invalid);
+        malformed([&] { (void)read_json_document<scores, Encoding>(bytes(std::basic_string_view<unit>(input))); },
+            "Invalid string property after a short entry.");
+    }
 }
 
 void validation()

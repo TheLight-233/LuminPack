@@ -230,27 +230,47 @@ struct json_dictionary_codec
     }
 
 private:
-    // Commit one complete short integer property at a time. After a comma
-    // the ordinary key reader resumes at the first unrecognized property.
+    // Commit one complete property at a time. A longer number, an escaped
+    // name or a non-ASCII key resumes ordinary parsing at that property.
     static bool read_integer_prefix(basic_json_reader<json_encoding::utf8>& input, auto& entries)
     {
-        // Four key digits, four value digits, two quotes, a colon and one delimiter.
+        // Four key digits, four value digits, two quotes, a colon and a delimiter.
         while (input.input_.size() - input.position_ >= 12)
         {
-            const auto* start = reinterpret_cast<const unsigned char*>(input.input_.data() + input.position_);
+            const auto tail = input.input_.subspan(input.position_);
+            const auto* start = reinterpret_cast<const unsigned char*>(tail.data());
             if (*start != '"')
                 break;
+
             auto* cursor = start + 1;
-            const auto key = input.short_integer(cursor);
-            if (key >= 10000 || cursor[0] != '"' || cursor[1] != ':')
+            unsigned number = 0;
+            if constexpr (integer_keys)
+            {
+                number = input.short_integer(cursor);
+                if (number >= 10000)
+                    break;
+            }
+            else
+            {
+                // Keep room for the closing quote, colon, four digits and
+                // delimiter. Bound lookahead even for an unterminated key.
+                const auto name = tail.subspan(1, std::min<std::size_t>(tail.size() - 8, 16));
+                cursor += detail::json_ascii_prefix(name);
+            }
+            if (cursor[0] != '"' || cursor[1] != ':')
                 break;
+            const auto* end = cursor;
             cursor += 2;
             const auto value = input.short_integer(cursor);
             if (value >= 10000 || (*cursor != ',' && *cursor != '}'))
                 break;
             const bool complete = *cursor == '}';
             input.position_ += static_cast<std::size_t>(cursor - start);
-            entries.insert_or_assign(static_cast<key_type>(key), static_cast<typename Value::value_type>(value));
+            const auto mapped = static_cast<typename Value::value_type>(value);
+            if constexpr (integer_keys)
+                entries.insert_or_assign(static_cast<key_type>(number), mapped);
+            else
+                entries.insert_or_assign(key_type(start + 1, end), mapped);
             ++input.position_;
             if (complete)
                 return true;
@@ -285,8 +305,9 @@ private:
                 const auto container = input.begin('{');
                 if (input.consume('}'))
                     return;
-                if constexpr (integer_keys && detail::json_integer_key<Value> && sizeof(key_type) >= 2 &&
-                    sizeof(typename Value::value_type) >= 2 && std::same_as<Hash, detail::key_hash<key_type>> &&
+                if constexpr (((integer_keys && sizeof(key_type) >= 2) || std::same_as<key_type, std::u16string>) &&
+                    detail::json_integer_key<Value> && sizeof(typename Value::value_type) >= 2 &&
+                    std::same_as<Hash, detail::key_hash<key_type>> &&
                     std::same_as<Equal, detail::key_equal<key_type>> &&
                     std::same_as<std::remove_cvref_t<decltype(input)>, basic_json_reader<json_encoding::utf8>>)
                 {
