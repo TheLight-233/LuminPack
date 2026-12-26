@@ -14,7 +14,7 @@ public sealed class ImmutableArrayStorageReuseTest
     [Fact]
     public void RawImmutableArrayComparesTheCompletePayload()
     {
-        foreach (int length in Enumerable.Range(1, 139).Concat(new[] { 255, 256, 257, 511, 512, 513 }))
+        foreach (int length in Enumerable.Range(1, 513))
         {
             var original = Enumerable.Range(0, length).Select(i => unchecked((byte)(i * 17))).ToImmutableArray();
             var backing = ImmutableCollectionsMarshal.AsArray(original);
@@ -47,7 +47,7 @@ public sealed class ImmutableArrayStorageReuseTest
     [Fact]
     public void RawImmutableArrayPreservesSignedZeroAndTheFollowingRecord()
     {
-        for (int count = 1; count <= 13; count++)
+        for (int count = 1; count <= 65; count++)
         {
             var original = ImmutableArray.CreateRange(new double[count]);
             var backing = ImmutableCollectionsMarshal.AsArray(original);

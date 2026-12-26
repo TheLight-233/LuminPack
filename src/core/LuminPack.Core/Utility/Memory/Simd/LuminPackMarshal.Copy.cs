@@ -110,7 +110,7 @@ public static partial class LuminPackMarshal
     /// <summary>Reuses matching immutable storage or copies a complete short ARM64 payload into a private array.</summary>
     /// <typeparam name="T">The raw element type.</typeparam>
     /// <param name="current">The immutable array whose byte width equals the validated payload length.</param>
-    /// <param name="payload">The complete input, between 8 and 96 bytes inclusive.</param>
+    /// <param name="payload">The complete input, between 8 and 512 bytes inclusive.</param>
     /// <returns>The original array if every byte matches, otherwise an independent copy.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static T[] CopyBlockUnaligned<T>(T[] current, scoped ReadOnlySpan<byte> payload) where T : unmanaged
@@ -118,6 +118,9 @@ public static partial class LuminPackMarshal
         ref byte source = ref MemoryMarshal.GetReference(payload);
         ref byte previous = ref Unsafe.As<T, byte>(ref MemoryMarshal.GetArrayDataReference(current));
         uint length = (uint)payload.Length;
+
+        if (length > 96)
+            return CopyImmutableGroups(current, ref source, ref previous, length);
 
         // Compare complete windows, then reload only on a miss. Holding vectors across
         // the allocation would spill them. Overlapping windows store identical bytes.
@@ -183,6 +186,52 @@ public static partial class LuminPackMarshal
             array = new T[count];
             return ref Unsafe.As<T, byte>(ref MemoryMarshal.GetArrayDataReference(array));
         }
+    }
+
+    /// <summary>Compares complete ARM64 groups before reusing a validated immutable array.</summary>
+    /// <typeparam name="T">The native element type.</typeparam>
+    /// <param name="current">The retained immutable storage.</param>
+    /// <param name="source">The start of the checked input.</param>
+    /// <param name="previous">The start of the retained array.</param>
+    /// <param name="length">The complete width of both ranges, between 97 and 512 bytes.</param>
+    /// <returns>The unchanged storage or a private copy.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static T[] CopyImmutableGroups<T>(T[] current, ref byte source, ref byte previous, nuint length) where T : unmanaged
+    {
+        // The two end groups cover up to 128 bytes. Each extra group closes
+        // another 64-byte gap. Only a mismatch can skip the full comparison.
+        nuint last = length - 64;
+        nuint end = length - sizeof(uint);
+        nuint middle = length / 2;
+        if (Unsafe.ReadUnaligned<uint>(ref source) == Unsafe.ReadUnaligned<uint>(ref previous) &&
+            Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref source, end)) ==
+                Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref previous, end)) &&
+            Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref source, middle)) ==
+                Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref previous, middle)))
+        {
+            var bits = Difference64(ref source, ref previous, 0) |
+                Difference64(ref Unsafe.Add(ref source, last), ref Unsafe.Add(ref previous, last), 0);
+            if (length > 128)
+            {
+                bits |= Difference64(ref source, ref previous, 64);
+                for (nuint offset = 128; offset < last; offset += 64)
+                    bits |= Difference64(ref Unsafe.Add(ref source, offset), ref Unsafe.Add(ref previous, offset), 0);
+            }
+            if (BothHalvesZero(bits))
+                return current;
+        }
+
+        var array = new T[current.Length];
+        ref byte destination = ref Unsafe.As<T, byte>(ref MemoryMarshal.GetArrayDataReference(array));
+        CopySliceGroup(ref destination, ref source, 0);
+        if (length > 128)
+        {
+            CopySliceGroup(ref destination, ref source, 64);
+            for (nuint offset = 128; offset < last; offset += 64)
+                CopySliceGroup(ref Unsafe.Add(ref destination, offset), ref Unsafe.Add(ref source, offset), 0);
+        }
+        CopySliceGroup(ref Unsafe.Add(ref destination, last), ref Unsafe.Add(ref source, last), 0);
+        return array;
     }
 
     /// <summary>Copies a complete, validated list payload to private backing storage.</summary>
