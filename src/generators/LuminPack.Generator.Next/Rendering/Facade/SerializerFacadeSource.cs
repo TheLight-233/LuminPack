@@ -135,13 +135,20 @@ namespace LuminPack
                 global::System.ReadOnlySpan<byte> input = default) where T : class
             {
                 var slot = s_last;
-                if (slot?._previous is { } previous && previous._count == count && previous._family == typeof(T) &&
-                    (current is null ? slot._count != count || input.Length < slot._bytes || Hint(input.Slice(0, slot._bytes)) != slot._hint :
-                        previous._result.TryGetTarget(out var prior) && global::System.Object.ReferenceEquals(current, prior)))
-                    slot = previous;
+                bool eligible = current is null;
+                if (count > 0 && slot?._previous is { } previous && slot._count != 0 && previous._count != 0 &&
+                    slot._family == typeof(T) && previous._family == typeof(T))
+                {
+                    // Only the recorded destination can switch to its paired result. The hint
+                    // selects a candidate for the ordinary full comparison in wire order.
+                    eligible = eligible || slot.Owns(current!) || previous.Owns(current!);
+                    if (eligible && previous._count == count && (slot._count != count || input.Length < slot._bytes ||
+                        Hint(input.Slice(0, slot._bytes)) != slot._hint))
+                        slot = previous;
+                }
                 if (slot is not null && slot._count != 0 && (count < 0 || count == slot._count) &&
                     slot._result.TryGetTarget(out var target) && target is T candidate &&
-                    (current is null || global::System.Object.ReferenceEquals(current, candidate)))
+                    (eligible || global::System.Object.ReferenceEquals(current, candidate)))
                 {
                     order = slot._positions.AsSpan(0, slot._count);
                     return candidate;
@@ -150,15 +157,18 @@ namespace LuminPack
                 return null;
             }
 
-            // Require a recurrence before splitting the position budget between two fresh binary results.
-            internal static bool Admit<T>(T result, int hint, int freshCount = 0, int bytes = 0)
+            private bool Owns(object current) =>
+                _result.TryGetTarget(out var target) && global::System.Object.ReferenceEquals(target, current);
+
+            // Require a recurrence before splitting the position budget between two binary results.
+            internal static bool Admit<T>(T result, int hint, int binaryCount = 0, int bytes = 0)
             {
                 var slot = s_last ??= new LuminFrozenOrder();
                 bool same = slot._family == typeof(T);
                 bool repeated = same && slot._hint == hint;
-                bool alternating = same && freshCount > 0 && freshCount <= Limit / 2 && slot._count <= Limit / 2 &&
+                bool alternating = same && binaryCount > 0 && binaryCount <= Limit / 2 && slot._count <= Limit / 2 &&
                     !repeated && slot._previousHint == hint;
-                int? preceding = same && freshCount > 0 && slot._bytes > 0 ? slot._hint : (int?)null;
+                int? preceding = same && binaryCount > 0 && slot._bytes > 0 ? slot._hint : (int?)null;
                 if (alternating && slot._count != 0)
                 {
                     if (slot._positions.Length > Limit / 2)
@@ -171,7 +181,7 @@ namespace LuminPack
                 else
                     slot._previous = null;
                 slot._previousHint = preceding;
-                slot._bytes = freshCount > 0 ? bytes : 0;
+                slot._bytes = binaryCount > 0 ? bytes : 0;
                 slot._hint = hint;
                 slot._family = typeof(T);
                 slot._count = 0;

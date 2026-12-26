@@ -51,6 +51,88 @@ public sealed class FrozenOrderReuseTest
     /// <summary>Checks the shared position budget and full comparisons for two recurring binary inputs.</summary>
     /// <param name="count">The number of positions required by each result.</param>
     /// <param name="fits">Whether both position arrays fit the shared budget.</param>
+    /// <summary>Switches only between verified binary results with enough shared order storage.</summary>
+    [Theory]
+    [InlineData(15, 15, false)]
+    [InlineData(16, 16, true)]
+    [InlineData(17, 31, true)]
+    [InlineData(2048, 2048, true)]
+    [InlineData(2049, 2049, false)]
+    public void RecurringStringSetsRequireARecognizedDestination(int count, int otherCount, bool fits)
+    {
+        string?[] leftItems = Enumerable.Range(0, count).Select(i => i == 0 ? null : "left-" + i).ToArray();
+        string?[] rightItems = Enumerable.Range(0, otherCount).Select(i => i == 0 ? null : "right-" + i).ToArray();
+        var first = LuminPackSerializer.Serialize(leftItems);
+        var second = LuminPackSerializer.Serialize(rightItems);
+        FrozenSet<string?> target = null!;
+        for (int i = 0; i < 2; i++)
+        {
+            Read(first);
+            Read(second);
+        }
+        var left = Read(first);
+        var right = Read(second);
+        Assert.Equal(fits, ReferenceEquals(left, Read(first)));
+        Assert.Equal(fits, ReferenceEquals(right, Read(second)));
+        Assert.True(left.SetEquals(leftItems));
+        Assert.True(right.SetEquals(rightItems));
+
+        var prior = target;
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(first.AsSpan(0, first.Length - 1), ref target));
+        Assert.Same(prior, target);
+        var unrelated = leftItems.ToFrozenSet();
+        target = unrelated;
+        Read(first);
+        Assert.NotSame(unrelated, target);
+        Assert.NotSame(left, target);
+        Assert.True(target.SetEquals(leftItems));
+        GC.KeepAlive(right);
+
+        FrozenSet<string?> Read(byte[] bytes)
+        {
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref target));
+            return target;
+        }
+    }
+
+    /// <summary>Checks changed values, unconsumed bytes and failures with both weak candidates alive.</summary>
+    [Fact]
+    public void RecurringMapReplacementsCheckTheEntireRecord()
+    {
+        var input = Enumerable.Range(0, 128).ToDictionary(i => "item-" + i);
+        var first = LuminPackSerializer.Serialize(input);
+        input["item-61"] = -1;
+        var second = LuminPackSerializer.Serialize(input);
+        FrozenDictionary<string, int> target = null!;
+        for (int i = 0; i < 2; i++)
+        {
+            Read(first);
+            Read(second);
+        }
+        var left = Read(first);
+        var right = Read(second);
+        Assert.Same(left, Read(first));
+        Assert.Same(right, Read(second));
+        byte[] joined = [.. first, .. second];
+        Assert.Equal(first.Length, LuminPackSerializer.Deserialize(joined, ref target));
+        Assert.Same(left, target);
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(second.AsSpan(0, second.Length - 1), ref target));
+        Assert.Same(left, target);
+
+        input["item-127"] = -2;
+        var changed = Read(LuminPackSerializer.Serialize(input));
+        Assert.Equal(-2, changed["item-127"]);
+        Assert.Equal(-1, changed["item-61"]);
+        Assert.Equal(61, left["item-61"]);
+        Assert.Equal(127, right["item-127"]);
+
+        FrozenDictionary<string, int> Read(byte[] bytes)
+        {
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref target));
+            return target;
+        }
+    }
+
     [Theory]
     [InlineData(16, true)]
     [InlineData(2048, true)]

@@ -115,7 +115,7 @@ internal static class FrozenOrderEmitter
             w.Line("int hint = LuminFrozenOrder.Hint(operationState.Buffer.Slice(frozenStart, frozenBytes));");
         }
         w.Line(builder == "staged" ? "if (LuminFrozenOrder.Admit(result, hint))" :
-            "if (LuminFrozenOrder.Admit(result, hint, value is null ? frozenIndex : 0, frozenBytes))");
+            "if (LuminFrozenOrder.Admit(result, hint, frozenIndex, frozenBytes))");
         w.Open();
         w.Line("var positions = " + runtime + "RentDictionary<" + key + ", int>(frozenIndex);");
         w.Line("try");
