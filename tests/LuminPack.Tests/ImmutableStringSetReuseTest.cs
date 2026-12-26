@@ -96,6 +96,61 @@ public sealed class ImmutableStringSetReuseTest
         }
     }
 
+    /// <summary>Exercises singleton and pair reads with default, missing and equal candidate strings.</summary>
+    [Fact]
+    public void ShortSetsValidateEveryStringBeforePublication()
+    {
+        Check<LuminPackUtf8LengthOptions>();
+        Check<LuminPackUtf16LengthOptions>();
+        Check<LuminPackUtf8TokenOptions>();
+        Check<LuminPackUtf16TokenOptions>();
+        Check<LuminPackUtf8VarIntOptions>();
+        Check<LuminPackUtf16VarIntOptions>();
+
+        static void Check<TOptions>() where TOptions : struct, ILuminPackOptions
+        {
+            foreach (string[] source in new string[][]
+            {
+                [null!], [""], ["one"], ["\u4e2d"], ["same", "same"], ["z", "a"], [null!, ""]
+            })
+            {
+                byte[] bytes = LuminPackSerializer.Serialize<string[], TOptions>(source);
+                string[] decoded = null!;
+                LuminPackSerializer.Deserialize<string[], TOptions>(bytes, ref decoded);
+                var hashed = ImmutableHashSet.Create("old");
+                var sorted = ImmutableSortedSet.Create("old");
+                var originalHash = hashed;
+                var originalSorted = sorted;
+                for (int end = 0; end < bytes.Length; end++)
+                {
+                    Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize<ImmutableHashSet<string>, TOptions>(
+                        bytes.AsSpan(0, end), ref hashed));
+                    Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize<ImmutableSortedSet<string>, TOptions>(
+                        bytes.AsSpan(0, end), ref sorted));
+                    Assert.Same(originalHash, hashed);
+                    Assert.Same(originalSorted, sorted);
+                }
+
+                Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize<ImmutableHashSet<string>, TOptions>(bytes, ref hashed));
+                Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize<ImmutableSortedSet<string>, TOptions>(bytes, ref sorted));
+                Assert.Equal(decoded.ToImmutableHashSet().ToArray(), hashed.ToArray());
+                Assert.Equal(decoded.ToImmutableSortedSet().ToArray(), sorted.ToArray());
+                Assert.True(hashed.Add("extra").Remove("extra").SetEquals(decoded));
+                Assert.Equal("old", Assert.Single(originalHash));
+                Assert.Equal("old", Assert.Single(originalSorted));
+
+                var hashRecord = LuminPackSerializer.Serialize<ImmutableHashSet<string>, TOptions>(hashed);
+                var sortedRecord = LuminPackSerializer.Serialize<ImmutableSortedSet<string>, TOptions>(sorted);
+                var sameHash = hashed;
+                var sameSorted = sorted;
+                LuminPackSerializer.Deserialize<ImmutableHashSet<string>, TOptions>(hashRecord, ref sameHash);
+                LuminPackSerializer.Deserialize<ImmutableSortedSet<string>, TOptions>(sortedRecord, ref sameSorted);
+                Assert.Same(hashed, sameHash);
+                Assert.Same(sorted, sameSorted);
+            }
+        }
+    }
+
     /// <summary>Rebuilds out-of-order duplicate groups and publishes the candidate only after the final checked string.</summary>
     [Fact]
     public void ReorderedStringGroupsKeepFirstOccurrenceAndFailureBoundary()

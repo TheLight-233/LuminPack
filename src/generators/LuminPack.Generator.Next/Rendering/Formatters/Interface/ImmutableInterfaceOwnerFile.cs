@@ -639,7 +639,7 @@ internal static partial class ImmutableInterfaceOwnerFile
         if (allowStringSetReader && !sorted && c.Supports("ImmutableStringSetReader"))
         {
             if (!throughInterface)
-                TextProbeGuard(w, minimum: 3);
+                TextProbeGuard(w, minimum: 1);
             w.Line("if (track && " + tree + ".TryReadImmutableStringSet<TLuminProfile>(");
             w.Line("    ref operationState, items, length, candidate, probeFirst) is { } decoded)");
             w.Open();
@@ -658,7 +658,9 @@ internal static partial class ImmutableInterfaceOwnerFile
         w.Line("do");
         w.Open();
         w.Line("ref string slot = ref " + c.Memory + ".Add(ref first, (nint)(uint)i);");
-        w.Line("string prior = hasPrior ? probeFirst && i == 0 ? CandidateFirst(candidate!) : slot : default!;");
+        // A sorted set exposes the first element without renting an enumerator stack.
+        string firstItem = sorted ? "candidate!.Min!" : "CandidateFirst(candidate!)";
+        w.Line("string prior = hasPrior ? probeFirst && i == 0 ? " + firstItem + " : slot : default!;");
         w.Line("string selected = prior;");
         w.Line("operationState.Read<TLuminProfile>(ref selected);");
         w.Line("if (!object.ReferenceEquals(prior, selected))");
@@ -717,6 +719,8 @@ internal static partial class ImmutableInterfaceOwnerFile
         w.Open();
         w.Line(pool + ".Return(items, " + (staging ? "length" : "true") + ");");
         w.Close();
+        if (sorted)
+            return;
         w.Blank();
         w.Line("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
         w.Line("static string CandidateFirst(" + concrete + " candidate2)");

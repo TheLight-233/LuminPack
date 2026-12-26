@@ -26,10 +26,35 @@ public static partial class LuminTreeStorage
         scoped ref LuminPackReader reader, string[] items, int count, ImmutableHashSet<string>? candidate, bool prefixOnly)
         where TOptions : struct, ILuminPackOptions
     {
-        if (count < 3 || count > items.Length || !ImmutableHashSetLayout<string>.Available || !GroupedHashLayout.Available)
+        if (count <= 0 || count > items.Length || !ImmutableHashSetLayout<string>.Available || !GroupedHashLayout.Available)
             return null;
 
         reader.EnsureReadable(count);
+#if NET10_0_OR_GREATER
+        if (count == 1 && ImmutableHashSetConstructors<string>.Wrap is { } wrap &&
+            ImmutableHashSetConstructorLayout.Available && ImmutableHashSetLayout<string>.Hash.Tree.HasFactory)
+        {
+            // A singleton has one bucket with no collision list. It needs no key buffer.
+            bool seed = candidate is not null && candidate.Count == 1 &&
+                ReferenceEquals(candidate.KeyComparer, EqualityComparer<string>.Default);
+            ref readonly var offsets = ref ImmutableHashSetLayout<string>.Hash;
+            string? prior = null;
+            if (seed)
+            {
+                object root = Field<object>(candidate!, ImmutableHashSetLayout<string>.Root);
+                prior = Field<string>(root, offsets.Tree.Value + offsets.First);
+            }
+            string? decoded = reader.Read<TOptions>(prior);
+            items[0] = decoded!;
+            if (seed && ReferenceEquals(decoded, prior))
+                return candidate;
+            object empty = ImmutableHashSetConstructors<string>.EmptyTree!;
+            var node = InitializeHashNode(NodeAllocators.ImmutableHashSetNode<string>.New(),
+                ImmutableHashSetConstructors<string>.EmptyList!, in offsets, decoded?.GetHashCode() ?? 0,
+                decoded!, empty, empty, 1);
+            return wrap(node, ImmutableHashSetConstructors<string>.Comparer, 1);
+        }
+#endif
         var keys = LuminStaging<long>.Rent(count);
         try
         {
