@@ -22,6 +22,17 @@ type Read =
     unsafe extern "C" fn(*const u8, usize, i32, *mut *mut c_void, *mut c_char, usize) -> i32;
 type Write =
     unsafe extern "C" fn(*const c_void, *mut u8, usize, i32, *mut usize, *mut c_char, usize) -> i32;
+type Transcode = unsafe extern "C" fn(
+    *const u8,
+    usize,
+    i32,
+    *mut u8,
+    usize,
+    i32,
+    *mut usize,
+    *mut c_char,
+    usize,
+) -> i32;
 type Free = unsafe extern "C" fn(*mut c_void);
 
 /// Decode only the supplied error buffer, even when the native message fills every byte.
@@ -33,10 +44,17 @@ fn native_error(buffer: &[u8]) -> String {
     String::from_utf8_lossy(&buffer[..end]).into_owned()
 }
 
+fn written_prefix(output: &[u8], written: usize) -> Result<&[u8], String> {
+    output
+        .get(..written)
+        .ok_or_else(|| "Invalid native result length".into())
+}
+
 pub struct Codec {
     read: Read,
     write: Write,
     free: Free,
+    transcode: Option<Transcode>,
     _library: Library,
 }
 
@@ -67,6 +85,8 @@ impl Codec {
             read: *lib.get(b"lp_read").map_err(|e| e.to_string())?,
             write: *lib.get(b"lp_write").map_err(|e| e.to_string())?,
             free: *lib.get(b"lp_free").map_err(|e| e.to_string())?,
+            // The original ABI 1 libraries only export the document operations.
+            transcode: lib.get::<Transcode>(b"lp_transcode").ok().map(|f| *f),
             _library: lib,
         })
     }
@@ -126,9 +146,7 @@ impl Document<'_> {
                 return Err(native_error(&err));
             }
         }
-        output
-            .get(..written)
-            .ok_or_else(|| "Invalid native result length".into())
+        written_prefix(output, written)
     }
 }
 
@@ -140,7 +158,15 @@ impl Drop for Document<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::native_error;
+    use super::{native_error, written_prefix};
+
+    #[test]
+    fn native_result_is_bounded_by_the_destination() {
+        assert_eq!(written_prefix(b"abc", 2).unwrap(), b"ab");
+        assert_eq!(written_prefix(b"", 0).unwrap(), b"");
+        assert!(written_prefix(b"abc", 4).is_err());
+        assert!(written_prefix(b"", usize::MAX).is_err());
+    }
 
     #[test]
     fn native_messages_stop_at_the_first_zero_or_the_end() {

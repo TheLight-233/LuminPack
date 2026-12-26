@@ -5,6 +5,12 @@ from itertools import groupby
 from generate import SCALARS, symbol
 
 
+def store_scalar(target, offset, source, width):
+    if width == 1:
+        return f"{target}[{offset}]={source} as u8;"
+    return f"{target}[{offset}..{offset + width}].copy_from_slice(&{source}.to_le_bytes());"
+
+
 def bodies(n, entries):
     reads, writes = [], []
     for scalar, run in groupby(entries, key=lambda e: e[1] in SCALARS):
@@ -24,14 +30,11 @@ def bodies(n, entries):
                 expr = f"block[{offset}]"
                 if ch == "bool":
                     expr = f'match {expr}{{0=>false,1=>true,_=>return Err("Invalid boolean")}}'
-                writes.append(f"block[{offset}]=v.{f} as u8;")
             else:
                 expr = (
                     f"{ty}::from_le_bytes(block[{offset}..{end}].try_into().unwrap())"
                 )
-                writes.append(
-                    f"block[{offset}..{end}].copy_from_slice(&v.{f}.to_le_bytes());"
-                )
+            writes.append(store_scalar("block", offset, f"v.{f}", end - offset))
             reads.append(f"let {f}={expr};")
             offset = end
         writes.append("out.extend_from_slice(&block);")
@@ -48,6 +51,18 @@ def bodies(n, entries):
         + "Ok(())}"
     )
     return read, write
+
+
+def write_blocks(width, block):
+    return (
+        f'let count=items.len().checked_mul({width}).ok_or("Collection too large")?;'
+        "let start=out.len();"
+        'if count > isize::MAX as usize - start {return Err("Collection too large")}'
+        "out.resize(start+count,0);"
+        f"for (x,slot) in items.iter().zip(out[start..].chunks_exact_mut({width})){{"
+        + block
+        + "}"
+    )
 
 
 def emit(s):
@@ -94,7 +109,9 @@ def emit(s):
                     write += "out.extend_from_slice(items);Ok(())"
                 else:
                     read += f"Ok(Some(r.take(n*{minimum})?.chunks_exact({minimum}).map(|b|{ty}::from_le_bytes(b.try_into().unwrap())).collect()))"
-                    write += f'out.reserve(items.len().checked_mul({minimum}).ok_or("Collection too large")?); for x in items {{out.extend_from_slice(&x.to_le_bytes());}} Ok(())'
+                    write += write_blocks(
+                        minimum, "slot.copy_from_slice(&x.to_le_bytes());"
+                    ) + "Ok(())"
             else:
                 read += (
                     "let mut items="
@@ -107,19 +124,34 @@ def emit(s):
                         write += f"for(k,x)in items{{put_text(out,Some(k))?;write_{child}(out,x)?;}}"
                     else:
                         kn = s.shape(key)
-                        seen = "let mut seen=std::collections::HashSet::new();"
-                        dup = 'if !seen.insert(k){return Err("Duplicate key")};'
+                        seen = "let mut seen=luminpack::direct::IntegerKeys::default();"
                         read += (
                             seen
-                            + f"for _ in 0..n {{let k=read_{kn}(r)?;{dup}items.push((k,read_{child}(r)?));}}"
+                            + f"for _ in 0..n {{let k=read_{kn}(r)?;seen.check(k)?;items.push((k,read_{child}(r)?));}}"
                         )
                         write += (
                             seen
-                            + f"for(k,x)in items{{{dup}write_{kn}(out,k)?;write_{child}(out,x)?;}}"
+                            + f"for(k,x)in items{{seen.check(*k)?;write_{kn}(out,k)?;write_{child}(out,x)?;}}"
                         )
                 else:
                     read += f"for _ in 0..n {{items.push(read_{child}(r)?);}}"
-                    write += f"for x in items {{write_{child}(out,x)?;}}"
+                    contract = (
+                        s.contracts[elem["type"].replace("global::", "")]
+                        if elem["kind"] == "contract"
+                        else None
+                    )
+                    if contract and contract["kind"] == "Struct":
+                        # The schema proves uniform, consecutive scalar storage. Write
+                        # each declared field without assuming the host struct layout.
+                        fields = contract["members"]
+                        width = s.width(fields[0]["wire"])
+                        block = "".join(
+                            store_scalar("slot", i * width, "x.f_" + symbol(m["name"]), width)
+                            for i, m in enumerate(fields)
+                        )
+                        write += write_blocks(minimum, block)
+                    else:
+                        write += f"for x in items {{write_{child}(out,x)?;}}"
                 read += "Ok(Some(items))"
                 write += "Ok(())"
         function(n, s.rust_type(w), read, write)
@@ -187,13 +219,13 @@ def emit(s):
     out.append("""
 pub fn decode_json(codec:&luminpack::Codec, data:&[u8], format:luminpack::Format,
                    binary_scratch:&mut [u8])->std::result::Result<Root,String>{
-    let doc=codec.decode(data,format)?;
-    decode_binary(doc.encode_into(binary_scratch,luminpack::Format::Binary)?).map_err(String::from)
+    let bytes=luminpack::direct::transcode(codec,data,format,binary_scratch,luminpack::Format::Binary)?;
+    decode_binary(bytes).map_err(String::from)
 }
 pub fn encode_json<'a>(codec:&luminpack::Codec, value:&Root, format:luminpack::Format,
                        output:&'a mut [u8])->std::result::Result<&'a [u8],String>{
     let binary=encode_binary(value)?;
-    codec.decode(&binary,luminpack::Format::Binary)?.encode_into(output,format)
+    luminpack::direct::transcode(codec,&binary,luminpack::Format::Binary,output,format)
 }
 """)
     out.append("pub use self::{encode_binary as serialize, decode_binary as deserialize};")
