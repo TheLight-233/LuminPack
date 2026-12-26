@@ -159,16 +159,18 @@ internal static class ImmutableQueueOwnerFile
                     w.Line("return;");
                     w.Close();
                     w.Blank();
+                    bool remember = set.FindFormatter(queue)?.Supports("ImmutableScalarPayload") == true;
                     if (!boolean && set.FindFormatter(queue)?.Supports("ImmutableQueueSmallNativeRead") == true)
                     {
                         // Borrow the validated bytes on 64-bit targets. A typed span never escapes construction.
-                        w.Line("if (reader.TryReadSmallNativeSpan<" + scalar + ">(length, out var items))");
+                        w.Line("if (" + (remember ? "length < LuminImmutablePayload.MinimumTreeCount && " : "") + "reader.TryReadSmallNativeSpan<" + scalar + ">(length, out var items))");
                         w.Open();
                         w.Line("value = " + factory + ".Create(items);");
                         w.Line("return;");
                         w.Close();
                     }
-                    bool remember = set.FindFormatter(queue)?.Supports("ImmutableScalarPayload") == true;
+                    if (remember && set.FindFormatter(queue)?.Supports("ImmutableSpan") == true)
+                        ImmutableInterfaceOwnerFile.ReadRawQueue(w, memory, scalar, isolated: false);
                     if (remember)
                         ImmutableInterfaceOwnerFile.TryReadPayload(w, queue, memory, scalar);
                     w.Line("var pooled = global::System.Buffers.ArrayPool<" + scalar + ">.Shared.Rent(length);");

@@ -431,6 +431,52 @@ internal static partial class ImmutableInterfaceOwnerFile
         w.Close();
     }
 
+    /// <summary>Checks a full window and selects the input, an independent copy or an exact immutable hit.</summary>
+    /// <param name="w">The generated writer.</param>
+    /// <param name="target">The concrete result type.</param>
+    /// <param name="memory">The alias for Unsafe.</param>
+    /// <param name="scalar">The raw scalar type.</param>
+    /// <param name="isolated">Whether the caller has a local reader.</param>
+    /// <param name="eager">The count at which new sequences can be admitted on first use, or zero to skip retention.</param>
+    private static void SequenceWindow(CodeWriter w, string target, string memory, string scalar, bool isolated, int eager)
+    {
+        string reader = isolated ? "operationState" : "reader";
+        w.Line("int bytes = checked(length * " + memory + ".SizeOf<" + scalar + ">());");
+        if (eager == 0)
+        {
+            w.Line("ref byte start = ref " + reader + ".PeekInput(0, out _);");
+            w.Line(reader + ".Advance(bytes);");
+            return;
+        }
+        w.Line("int position = " + reader + ".Position;");
+        w.Line(reader + ".Advance(bytes);");
+        w.Line("var window = LuminImmutablePayload.SelectSequence<" + target + ">(");
+        w.Line("    " + reader + ".Buffer.Slice(position, bytes), length, " + eager + ", value, out var completed, out var snapshot);");
+        w.Line("if (completed is not null)");
+        w.Open();
+        w.Line("value = completed;");
+        w.Line(isolated ? "goto operationComplete_RootRead;" : "return;");
+        w.Close();
+    }
+
+    /// <summary>Builds the queue from a checked native span without an intermediate pooled array.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="memory">The alias for Unsafe.</param>
+    /// <param name="scalar">The raw scalar element.</param>
+    /// <param name="isolated">Whether the caller has a local reader.</param>
+    internal static void ReadRawQueue(CodeWriter w, string memory, string scalar, bool isolated)
+    {
+        w.Line("if (" + memory + ".SizeOf<global::System.IntPtr>() == 8)");
+        w.Open();
+        SequenceWindow(w, Namespace + "ImmutableQueue<" + scalar + ">", memory, scalar, isolated, 16);
+        w.Line("var result = global::System.Collections.Immutable.ImmutableQueue.Create<" + scalar + ">(");
+        w.Line("    global::System.Runtime.InteropServices.MemoryMarshal.Cast<byte, " + scalar + ">(window));");
+        w.Line("snapshot?.PublishSequence(result, bytes);");
+        w.Line("value = result;");
+        w.Line(isolated ? "goto operationComplete_RootRead;" : "return;");
+        w.Close();
+    }
+
     /// <summary>Rebuilds the immutable stack from its complete top-first window.</summary>
     /// <param name="w">The generated source writer.</param>
     /// <param name="target">The concrete immutable stack type.</param>
@@ -439,25 +485,12 @@ internal static partial class ImmutableInterfaceOwnerFile
     /// <param name="remember">Whether this scalar permits byte-exact immutable reuse.</param>
     internal static void ReadRawStack(CodeWriter w, string target, string memory, string scalar, bool remember)
     {
-        w.Line("int bytes = checked(length * " + memory + ".SizeOf<" + scalar + ">());");
+        SequenceWindow(w, target, memory, scalar, isolated: true, eager: remember ? 128 : 0);
         if (remember)
-        {
-            w.Line("bool track = LuminImmutablePayload.CanStageStack(length, bytes);");
-            w.Line("if (track)");
-            w.Open();
-            TryReadPayload(w, target, memory, scalar, isolated: true);
-            w.Close();
-        }
-        w.Line("ref byte start = ref operationState.PeekInput(0, out _);");
-        w.Line("operationState.Advance(bytes);");
-        if (remember)
-        {
-            w.Line("LuminImmutablePayload? snapshot = null;");
-            w.Line("if (track) start = ref LuminImmutablePayload.StageStack(ref start, bytes, out snapshot);");
-        }
+            w.Line("ref byte start = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(window);");
         w.Line("var stack = BuildStack(ref start, bytes);");
         if (remember)
-            w.Line("snapshot?.PublishStack(stack, bytes);");
+            w.Line("snapshot?.PublishSequence(stack, bytes);");
         w.Line("value = stack;");
         w.Blank();
         w.Line(w.MethodImpl("NoInlining"));
@@ -519,6 +552,8 @@ internal static partial class ImmutableInterfaceOwnerFile
         }
         bool remember = c.RawTreeElements && c.Supports("ImmutableScalarPayload") &&
             (family is "ImmutableList" or "ImmutableQueue" || buildFrameworkInterface);
+        if (remember && family == "ImmutableQueue" && c.Supports("ImmutableSpan"))
+            ReadRawQueue(w, c.Memory, c.Scalar, isolated: true);
         if (remember)
             TryReadPayload(w, Namespace + family + "<" + c.Scalar + ">", c.Memory, c.Scalar, isolated: true);
         if (buildHashTree || buildFrameworkInterface)

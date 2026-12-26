@@ -150,7 +150,7 @@ namespace LuminPack
             }
         }
 
-        // A single bounded record per thread, shared by all closed immutable scalar readers.
+        // Two recent records share one byte budget across the immutable scalar readers on this thread.
         private sealed class LuminImmutablePayload
         {
             [ThreadStatic] private static LuminImmutablePayload? s_last;
@@ -159,31 +159,39 @@ namespace LuminPack
             private byte[] _bytes = global::System.Array.Empty<byte>();
             private int _length;
             private long _treeProbe = -1;
+            private long _sequenceProbe = -1;
+            private long _secondProbe = -1;
+            private LuminImmutablePayload? _previous;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static bool TryRead<T>(ref LuminPackReader reader, object? current, int bytes, out T value) where T : class
             {
-                var slot = s_last;
                 value = null!;
-                if (slot is null || slot._length != bytes || !slot._result.TryGetTarget(out object? target) ||
-                    target is not T same || (current is not null && !global::System.Object.ReferenceEquals(current, same)) ||
-                    !global::LuminPack.Code.LuminPackMarshal.MemoryCompare(
-                        reader.Buffer.Slice(reader.Position, bytes), slot._bytes.AsSpan(0, bytes)))
+                if (s_last is null || !TryMatch(current, reader.Buffer.Slice(reader.Position, bytes), out value))
                     return false;
                 reader.Advance(bytes);
-                value = same;
                 return true;
             }
 
-            // A fully decoded integer run has the same storage order as the raw binary payload.
+            // Both binary data and fully decoded integer runs retain the raw payload order.
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static bool TryMatch<T>(object? current, global::System.ReadOnlySpan<byte> decoded, out T value) where T : class
             {
                 var slot = s_last;
+                if (slot != null && (slot.Matches(current, decoded, out value) ||
+                    slot._previous is { } prior && prior.Matches(current, decoded, out value)))
+                    return true;
                 value = null!;
-                if (slot is null || slot._length != decoded.Length || !slot._result.TryGetTarget(out object? target) ||
+                return false;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private bool Matches<T>(object? current, global::System.ReadOnlySpan<byte> decoded, out T value) where T : class
+            {
+                value = null!;
+                if (_length == 0 || _length != decoded.Length || !_result.TryGetTarget(out object? target) ||
                     target is not T same || (current is not null && !global::System.Object.ReferenceEquals(current, same)) ||
-                    !global::LuminPack.Code.LuminPackMarshal.MemoryCompare(decoded, slot._bytes.AsSpan(0, decoded.Length)))
+                    !global::LuminPack.Code.LuminPackMarshal.MemoryCompare(decoded, _bytes.AsSpan(0, decoded.Length)))
                     return false;
                 value = same;
                 return true;
@@ -193,35 +201,98 @@ namespace LuminPack
             private static LuminImmutablePayload Prepare(int bytes)
             {
                 var slot = s_last ??= new LuminImmutablePayload();
+                // Two consecutive smaller records can reclaim excess capacity after a large input.
+                if (bytes <= Limit / 2 && slot._length > 0 && slot._length <= Limit / 2 && slot._bytes.Length > Limit / 2)
+                    global::System.Array.Resize(ref slot._bytes, slot._length);
+                int available = Limit;
+                if (slot._length != 0 && bytes <= Limit - slot._bytes.Length)
+                {
+                    // Evict the older result. Both allocated capacities count against the same limit.
+                    available -= slot._bytes.Length;
+                    var next = slot._previous ?? new LuminImmutablePayload();
+                    slot._previous = null;
+                    next._previous = slot;
+                    next._treeProbe = slot._treeProbe;
+                    next._sequenceProbe = slot._sequenceProbe;
+                    next._secondProbe = slot._secondProbe;
+                    s_last = slot = next;
+                }
+                else
+                    slot._previous = null;
                 slot._length = 0;
                 if (slot._bytes.Length < bytes)
-                    slot._bytes = new byte[global::System.Math.Max(bytes, global::System.Math.Min(Limit, slot._bytes.Length * 2))];
+                    slot._bytes = new byte[global::System.Math.Max(bytes, global::System.Math.Min(available, slot._bytes.Length * 2))];
                 return slot;
             }
 
-            // Small stacks cost less to build directly than to compare and republish on a miss.
-            internal static bool CanStageStack(int count, int bytes) => count >= 128 && bytes <= Limit;
+            // The first and last words are an admission hint only. They never authorize a cache hit.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static uint Sample(global::System.ReadOnlySpan<byte> source) =>
+                global::System.Runtime.InteropServices.MemoryMarshal.Read<uint>(source) ^
+                unchecked(global::System.Runtime.InteropServices.MemoryMarshal.Read<uint>(source.Slice(source.Length - 4)) * 397u);
 
-            // Stack nodes are built in reverse wire order. Decode directly from the captured bytes so
-            // a later input mutation cannot associate different bytes with the completed nodes.
-            internal static ref byte StageStack(ref byte source, int bytes, out LuminImmutablePayload? snapshot)
+            private static bool AdmitShort(global::System.ReadOnlySpan<byte> source)
             {
-                snapshot = Prepare(bytes);
-                // Keep this storage private until all nodes have been constructed.
-                s_last = null;
-                ref byte start = ref snapshot._bytes[0];
-                global::LuminPack.Code.LuminPackMarshal.CopyBlockUnaligned(ref start, ref source, (uint)bytes);
-                return ref start;
+                uint sample = Sample(source);
+                var prior = s_last ??= new LuminImmutablePayload();
+                if (prior._treeProbe == sample)
+                    return true;
+                prior._treeProbe = sample;
+                return false;
             }
 
-            internal void PublishStack(object value, int bytes)
+            // Skip comparisons and staging when both recent samples differ in a stream of new records.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static bool AdmitSequence(global::System.ReadOnlySpan<byte> source, int count, int eager)
+            {
+                long sample = ((long)count << 32) | Sample(source);
+                var slot = s_last ??= new LuminImmutablePayload();
+                if (slot._sequenceProbe == sample || slot._secondProbe == sample)
+                    return true;
+                bool admit = count >= eager && (slot._sequenceProbe >> 32 != count || slot._secondProbe >> 32 != count);
+                slot._secondProbe = slot._sequenceProbe;
+                slot._sequenceProbe = sample;
+                return admit;
+            }
+
+            // The caller has advanced over the complete window. Only a private copy can supply a
+            // future hit, and the nodes must be built from exactly that copy.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static global::System.ReadOnlySpan<byte> SelectSequence<T>(global::System.ReadOnlySpan<byte> payload,
+                int count, int eager, object? current, out T? cached, out LuminImmutablePayload? snapshot) where T : class
+            {
+                cached = null;
+                snapshot = null;
+                if (count < MinimumTreeCount || payload.Length > Limit || !AdmitSequence(payload, count, eager))
+                    return payload;
+                if (TryMatch<T>(current, payload, out var same))
+                {
+                    cached = same;
+                    return payload;
+                }
+                return Capture(payload, out snapshot);
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static global::System.ReadOnlySpan<byte> Capture(global::System.ReadOnlySpan<byte> payload,
+                out LuminImmutablePayload? snapshot)
+            {
+                snapshot = Prepare(payload.Length);
+                // Keep this storage private until all nodes have been constructed.
+                s_last = null;
+                var copy = snapshot._bytes.AsSpan(0, payload.Length);
+                payload.CopyTo(copy);
+                return copy;
+            }
+
+            internal void PublishSequence(object value, int bytes)
             {
                 _result.SetTarget(value);
                 _length = bytes;
                 s_last = this;
             }
 
-            // Tree construction starts using the staged builder at eight elements.
+            // Trees and raw sequences require at least eight elements before sampling.
             internal const int MinimumTreeCount = 8;
             internal const int MinimumSequenceCount = 16;
 
@@ -231,18 +302,8 @@ namespace LuminPack
                     count > Limit / global::System.Runtime.CompilerServices.Unsafe.SizeOf<T>())
                     return;
                 var source = global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(items.AsSpan(0, count));
-                if (count < MinimumSequenceCount)
-                {
-                    // Only short trees qualify. A repeated sample admits a private copy, never a hit.
-                    uint sample = global::System.Runtime.InteropServices.MemoryMarshal.Read<uint>(source) ^
-                        unchecked(global::System.Runtime.InteropServices.MemoryMarshal.Read<uint>(source.Slice(source.Length - 4)) * 397u);
-                    var prior = s_last ??= new LuminImmutablePayload();
-                    if (prior._treeProbe != sample)
-                    {
-                        prior._treeProbe = sample;
-                        return;
-                    }
-                }
+                if (count < MinimumSequenceCount && !AdmitShort(source))
+                    return;
                 var slot = Prepare(source.Length);
                 source.CopyTo(slot._bytes);
                 slot._result.SetTarget(value);

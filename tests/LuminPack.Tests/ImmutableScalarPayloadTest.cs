@@ -194,6 +194,94 @@ public sealed class ImmutableScalarPayloadTest
         Assert.Equal(0x7ff8000000000002, BitConverter.DoubleToInt64Bits(list[51]));
     }
 
+#if NET10_0_OR_GREATER && !LUMINPACK_TEST_NETSTANDARD_CORE
+    /// <summary>Warms two records with identical endpoints and checks the complete middle and actual result type.</summary>
+    /// <param name="count">The number of integers in the queue.</param>
+    [Theory]
+    [InlineData(8)]
+    [InlineData(15)]
+    [InlineData(16)]
+    [InlineData(257)]
+    public void AlternatingQueuesNeedCompleteMatches(int count)
+    {
+        int[] first = Enumerable.Range(0, count).ToArray();
+        int[] second = first.ToArray();
+        second[count / 2] = -13;
+        byte[] a = LuminPackSerializer.Serialize(first);
+        byte[] b = LuminPackSerializer.Serialize(second);
+        ImmutableQueue<int> left = null!;
+        IImmutableQueue<int> right = null!;
+        for (int round = 0; round < 4; ++round)
+        {
+            left = LuminPackSerializer.Deserialize<ImmutableQueue<int>>(a);
+            right = LuminPackSerializer.Deserialize<IImmutableQueue<int>>(b);
+            Assert.Equal(first, left);
+            Assert.Equal(second, right);
+        }
+        if (IntPtr.Size == 8)
+        {
+            Assert.Same(left, LuminPackSerializer.Deserialize<IImmutableQueue<int>>(a));
+            Assert.Same(right, LuminPackSerializer.Deserialize<ImmutableQueue<int>>(b));
+        }
+        var destination = right;
+        Assert.Equal(a.Length, LuminPackSerializer.Deserialize(a, ref destination));
+        Assert.NotSame(left, destination);
+        Assert.Equal(first, destination);
+        Assert.Equal(second, right);
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(a.AsSpan(0, a.Length - 1), ref destination));
+        Assert.Equal(first, destination);
+        Array.Clear(a);
+        Array.Clear(b);
+        Assert.Equal(first, left);
+        Assert.Equal(second, right);
+    }
+
+    /// <summary>Ensures a full-capacity payload cannot permanently evict a second small, differently typed record.</summary>
+    [Fact]
+    public void SmallerPayloadsCanShareStorageAfterALargeStack()
+    {
+        byte[] wide = LuminPackSerializer.Serialize(Enumerable.Range(0, 8192).ToArray());
+        var big = LuminPackSerializer.Deserialize<ImmutableStack<int>>(wide);
+        Assert.Equal(0, big.Peek());
+        byte[] bytes = LuminPackSerializer.Serialize(Enumerable.Range(10, 9).ToArray());
+        ImmutableStack<int> stack = null!;
+        ImmutableQueue<int> queue = null!;
+        for (int i = 0; i < 4; ++i)
+        {
+            stack = LuminPackSerializer.Deserialize<ImmutableStack<int>>(bytes);
+            queue = LuminPackSerializer.Deserialize<ImmutableQueue<int>>(bytes);
+        }
+        Assert.Equal(Enumerable.Range(10, 9), stack);
+        Assert.Equal(Enumerable.Range(10, 9), queue);
+        if (IntPtr.Size == 8)
+        {
+            Assert.Same(stack, LuminPackSerializer.Deserialize<IImmutableStack<int>>(bytes));
+            Assert.Same(queue, LuminPackSerializer.Deserialize<IImmutableQueue<int>>(bytes));
+        }
+        Assert.Equal(Enumerable.Range(0, 8192), big);
+    }
+
+    /// <summary>Checks the complete bytes of unaligned scalar windows including different floating point bit patterns.</summary>
+    [Fact]
+    public void ShortStacksAndQueuesRetainEveryBit()
+    {
+        long[] bits = [0, long.MinValue, 1, 0x7ff8000000000000, 0x7ff8000000000001, 3, 4, 5];
+        double[] items = Array.ConvertAll(bits, BitConverter.Int64BitsToDouble);
+        byte[] source = LuminPackSerializer.Serialize(items);
+        byte[] storage = new byte[source.Length + 3];
+        source.CopyTo(storage, 3);
+        for (int i = 0; i < 5; ++i)
+        {
+            var stack = LuminPackSerializer.Deserialize<ImmutableStack<double>>(storage.AsSpan(3));
+            var queue = LuminPackSerializer.Deserialize<ImmutableQueue<double>>(storage.AsSpan(3));
+            Assert.Equal(bits, stack.Select(BitConverter.DoubleToInt64Bits));
+            Assert.Equal(bits, queue.Select(BitConverter.DoubleToInt64Bits));
+            bits[4] ^= 1;
+            storage[3 + sizeof(int) + 4 * sizeof(long)] ^= 1;
+        }
+    }
+#endif
+
     /// <summary>Checks that a retained byte snapshot does not keep its result tree alive.</summary>
     [Fact]
     public void PayloadHoldsOnlyAWeakResult()
