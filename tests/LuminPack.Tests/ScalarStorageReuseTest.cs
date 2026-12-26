@@ -76,6 +76,50 @@ public sealed class ScalarStorageReuseTest
         }
     }
 
+    /// <summary>Publishes exact growth after a complete record while preserving identity and invalidating old enumerators.</summary>
+    [Fact]
+    public void RawListGrowthReplacesOnlyTheBackingArray()
+    {
+        foreach (int count in new[] { 1, 2, 3, 4, 8, 17, 64, 1025, 8192 })
+        {
+            var source = Enumerable.Range(0, count).Select(i => int.MinValue + 23 * i).ToList();
+            byte[] record = LuminPackSerializer.Serialize(source);
+            byte[] input = new byte[record.Length + 2];
+            record.CopyTo(input, 1);
+            input[^1] = 91;
+            foreach (int capacity in new[] { 0, count / 2, count - 1 })
+            {
+                var target = new List<int>(capacity);
+                for (int i = 0; i < capacity; i++)
+                    target.Add(i + 37);
+                var original = target;
+                var iterator = original.GetEnumerator();
+                Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(input.AsSpan(1, record.Length - 1), ref target));
+                Assert.Same(original, target);
+                Assert.Equal(capacity, original.Capacity);
+                Assert.Equal(Enumerable.Range(37, capacity), original);
+                Assert.Equal(capacity > 0, iterator.MoveNext());
+
+                Assert.Equal(record.Length, LuminPackSerializer.Deserialize(input.AsSpan(1), ref target));
+                Assert.Same(original, target);
+                Assert.Equal(count, original.Capacity);
+                Assert.Equal(source, original);
+                Assert.Throws<InvalidOperationException>(() => iterator.MoveNext());
+                Assert.Equal(91, input[^1]);
+                original.Add(37);
+                Assert.Equal(37, original[^1]);
+            }
+        }
+
+        List<int> derived = new DerivedList { 7 };
+        var originalDerived = derived;
+        var expanded = Enumerable.Range(1, 13).ToList();
+        var wire = LuminPackSerializer.Serialize(expanded);
+        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire, ref derived));
+        Assert.Same(originalDerived, derived);
+        Assert.Equal(expanded, derived);
+    }
+
     /// <summary>Reads unaligned records from reused list storage without disturbing bytes beyond the new count.</summary>
     [Fact]
     public void ConcreteListsReadOverlappingStorage()

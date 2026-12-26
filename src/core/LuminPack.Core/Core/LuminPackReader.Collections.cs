@@ -92,8 +92,18 @@ namespace LuminPack.Core
             // ReadLength proved that every element fits before resizing or allocating.
             int bytes = unchecked(count * Unsafe.SizeOf<T>());
             if (value is { } current && LuminCollectionLayouts.ListLayout.ConsecutiveFields &&
-                LuminFieldLayout.Field<T[]>(current, 0) is { } storage && storage.Length >= count)
+                LuminFieldLayout.Field<T[]>(current, 0) is { } storage)
             {
+                if (storage.Length < count)
+                {
+                    if (current.GetType() == typeof(List<T>))
+                        GrowRawList(current, count, ref Current, bytes);
+                    else
+                        StoreResizedList(ref value, count, ref Current, bytes);
+                    AdvanceValidated(bytes);
+                    return;
+                }
+
                 // Unmanaged elements need no clearing on shrink. Match SetCount's
                 // version increment even at equal length and preserve overlapping input.
                 LuminFieldLayout.Field<int>(current, Unsafe.SizeOf<IntPtr>()) = count;
@@ -122,7 +132,25 @@ namespace LuminPack.Core
             value = WrapDirectList(items, count);
         }
 
-        /// <summary>Handles growth, new empty lists and layouts without direct access.</summary>
+        /// <summary>Fills exact replacement storage for a verified list whose capacity is insufficient.</summary>
+        /// <typeparam name="T">The native element type.</typeparam>
+        /// <param name="list">The retained list.</param>
+        /// <param name="count">The checked positive count.</param>
+        /// <param name="input">The first byte of the checked payload.</param>
+        /// <param name="bytes">The validated payload width.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void GrowRawList<T>(List<T> list, int count, ref byte input, int bytes) where T : unmanaged
+        {
+            // No old element survives this read. Fill the entire array before publishing it.
+            var items = new T[count];
+            ref byte first = ref Unsafe.As<T, byte>(ref MemoryMarshal.GetArrayDataReference(items));
+            CopyValidatedPayload(ref first, ref input, bytes, destinationIsNew: true);
+            LuminFieldLayout.Field<T[]>(list, 0) = items;
+            LuminFieldLayout.Field<int>(list, Unsafe.SizeOf<IntPtr>()) = count;
+            LuminFieldLayout.Field<int>(list, Unsafe.SizeOf<IntPtr>() + sizeof(int))++;
+        }
+
+        /// <summary>Handles derived list growth, new empty lists and layouts without direct access.</summary>
         /// <typeparam name="T">An unmanaged element with the native wire layout.</typeparam>
         /// <param name="value">The list to resize or initialize.</param>
         /// <param name="count">The validated number of elements.</param>
