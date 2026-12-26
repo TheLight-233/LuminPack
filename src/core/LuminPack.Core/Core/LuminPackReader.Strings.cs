@@ -592,6 +592,19 @@ namespace LuminPack.Core
             return true;
         }
 
+        /// <summary>Reads a checked positional window containing a short UTF-16 length record.</summary>
+        /// <typeparam name="TOptions">The compiled binary profile.</typeparam>
+        /// <param name="text">The existing field. Receives the decoded string on success.</param>
+        /// <param name="members">The non-null marker or zero for a preframed payload.</param>
+        /// <param name="prefix">The fixed payload bytes before the string header.</param>
+        /// <param name="suffix">The fixed bytes following the string.</param>
+        /// <returns>Whether the complete window was consumed. A miss leaves the reader and field unchanged.</returns>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool TryReadShortStringWindow<TOptions>(scoped ref string? text, byte members, int prefix, int suffix)
+            where TOptions : struct, ILuminPackOptions =>
+            TryReadStringWindow<TOptions>(ref text, members, prefix, suffix, decode: true);
+
         /// <summary>Consumes a checked positional window when its compact string matches an occupied slot.</summary>
         /// <typeparam name="TOptions">The compiled record profile.</typeparam>
         /// <param name="text">The current immutable field value.</param>
@@ -602,25 +615,74 @@ namespace LuminPack.Core
         [EditorBrowsable(EditorBrowsableState.Never)]
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool TryReadMatchedStringWindow<TOptions>(string? text, byte members, int prefix, int suffix)
+            where TOptions : struct, ILuminPackOptions =>
+            TryReadStringWindow<TOptions>(ref text, members, prefix, suffix, decode: false);
+
+        /// <summary>Validates the fixed fields and short text as one record before consuming any of it.</summary>
+        /// <typeparam name="TOptions">The compiled binary profile.</typeparam>
+        /// <param name="text">The retained string and optional replacement destination.</param>
+        /// <param name="members">The expected marker, or zero for a framed payload.</param>
+        /// <param name="prefix">The fixed bytes before the string header.</param>
+        /// <param name="suffix">The fixed bytes following the string.</param>
+        /// <param name="decode">Whether to accept changed text and raw UTF-16 records.</param>
+        /// <returns>Whether this call consumed the window.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private bool TryReadStringWindow<TOptions>(scoped ref string? text, byte members, int prefix, int suffix, bool decode)
             where TOptions : struct, ILuminPackOptions
         {
             if (typeof(TOptions) != typeof(LuminPackUtf16LengthOptions) || Unsafe.SizeOf<IntPtr>() != 8 ||
-                !Vector128.IsHardwareAccelerated || text is null || unchecked((uint)(text.Length - 4)) > 28 ||
-                unchecked((uint)prefix) > 256 || unchecked((uint)suffix) > 256 || members == LuminPackCode.NullObject)
+                !Vector128.IsHardwareAccelerated || unchecked((uint)prefix) > 256 || unchecked((uint)suffix) > 256 ||
+                members == LuminPackCode.NullObject)
                 return false;
-            int headerOffset = members == 0 ? prefix : 1 + prefix;
-            int width = headerOffset + sizeof(int) + text.Length + suffix;
+            var current = text;
+            if (current is null || unchecked((uint)(current.Length - 4)) > 28)
+                return false;
+
+            int offset = members == 0 ? prefix : 1 + prefix;
+            int fixedBytes = offset + sizeof(int) + suffix;
+            int width = fixedBytes + current.Length;
             nint available = Unsafe.ByteOffset(ref Cursor, ref _boundary.End);
             if (available < width || available > _buffer.Length || members != 0 && Current != members)
                 return false;
-            ref byte header = ref Unsafe.Add(ref Current, headerOffset);
-            if (Read<int>(ref header) != text.Length * 2 + 1)
-                return false;
+
+            ref byte header = ref Unsafe.Add(ref Current, offset);
+            int bits = Read<int>(ref header);
             ref byte payload = ref Unsafe.Add(ref header, sizeof(int));
-            if (text.Length <= 16 ? !StringSerializer.MatchesShortLatin1(ref payload, text, text.Length)
-                                  : !StringSerializer.MatchesLatin1(ref payload, text))
-                return false;
-            AdvanceValidated(width);
+            if (bits == current.Length * 2 + 1)
+            {
+                // Only a decoder can consume this record regardless of the comparison result.
+                if (decode)
+                    AdvanceValidated(width);
+                if (current.Length <= 16 ? StringSerializer.MatchesShortLatin1(ref payload, current, current.Length)
+                                         : StringSerializer.MatchesMediumLatin1(ref payload, current))
+                {
+                    if (!decode)
+                        AdvanceValidated(width);
+                    return true;
+                }
+                if (!decode)
+                    return false;
+            }
+            else
+            {
+                // An even header counts raw bytes, an odd header encodes twice the character count plus one.
+                if (!decode || unchecked((uint)(bits - 8)) > 57)
+                    return false;
+                width = fixedBytes + ((bits & 1) != 0 ? bits >> 1 : bits);
+                if (width > available)
+                    return false;
+                AdvanceValidated(width);
+            }
+            if ((bits & 1) != 0)
+            {
+                // A matching length has already failed the full comparison.
+                text = StringSerializer.ReadLatin1Payload(ref payload, bits >> 1, null);
+                return true;
+            }
+
+            string decoded = StringSerializer.ReadUtf16Payload(ref payload, bits, current);
+            if (!ReferenceEquals(current, decoded))
+                text = decoded;
             return true;
         }
 #endif

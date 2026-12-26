@@ -25,6 +25,17 @@ internal enum QuotedScalarSupport
     All,
 }
 
+/// <summary>The checked positional string window supported by the referenced reader.</summary>
+internal enum StringWindowSupport : byte
+{
+    /// <summary>Read the fields separately.</summary>
+    None,
+    /// <summary>Consume a compact record only when the retained text matches.</summary>
+    Match,
+    /// <summary>Consume a complete short record and replace changed text.</summary>
+    Read,
+}
+
 /// <summary>The project-level facts a payload model and its renderer depend on.</summary>
 internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
 {
@@ -96,8 +107,8 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <summary>Whether the referenced Core exposes the two-field binary string reader.</summary>
     internal readonly bool BinaryStringPairReader;
 
-    /// <summary>Whether Core can validate a positional window containing a retained string.</summary>
-    internal readonly bool MatchedStringWindow;
+    /// <summary>The checked positional string window supported by the reader.</summary>
+    internal readonly StringWindowSupport StringWindow;
 
     /// <summary>Whether the referenced Core validates compressed List storage before allocating it.</summary>
     internal readonly bool CompressedListReader;
@@ -189,7 +200,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <param name="sequenceStagingCapacity">Whether Core can rent a sized sequence staging lease.</param>
     /// <param name="denseDictionaryView">Whether Core exposes its 64-bit dense dictionary probe.</param>
     /// <param name="generatedJsonInt32Writer">Whether Core exposes checked windows for Int32 property groups.</param>
-    /// <param name="matchedStringWindow">Whether Core exposes a checked window for a retained string.</param>
+    /// <param name="stringWindow">The checked positional string window supported by the reader.</param>
     /// <param name="rawListReader">Whether Core exposes the checked raw list reader.</param>
     internal GeneratorOptions(bool net8, int csharpVersion, bool @unsafe, bool unity, RegisterMode registerMode, int availableAliases,
         string assemblyName, bool interceptors, bool ilRewrite = false, bool pointerCursor = false, TypeNameAmbiguities? ambiguousNames = null,
@@ -201,7 +212,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         bool concurrentStackSeed = false, bool binaryStringPairReader = false, bool framedGroupings = false, bool checkCultureInfo = false,
         bool requireCompleteBinaryInput = false, bool compressedListReader = false, string[]? readOnlyReferenceBridgeSymbols = null,
         bool sequenceStagingCapacity = false, bool denseDictionaryView = false, bool followingJsonProperty = false,
-        bool generatedJsonInt32Writer = false, bool nativeTimestamp = false, bool matchedStringWindow = false,
+        bool generatedJsonInt32Writer = false, bool nativeTimestamp = false, StringWindowSupport stringWindow = StringWindowSupport.None,
         bool rawListReader = false)
     {
         DenseDictionaryView = denseDictionaryView;
@@ -213,7 +224,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         CheckCultureInfo = checkCultureInfo;
         FramedGroupings = framedGroupings;
         BinaryStringPairReader = binaryStringPairReader;
-        MatchedStringWindow = matchedStringWindow;
+        StringWindow = stringWindow;
         ConcurrentStackSeed = concurrentStackSeed;
         ConcurrentDictionaryRefill = concurrentDictionaryRefill;
         ConcurrentDictionaryRefillCleanup = concurrentDictionaryRefillCleanup;
@@ -254,7 +265,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         NativeTimestamp == other.NativeTimestamp && KnownFormatters == other.KnownFormatters && QuotedScalarReader == other.QuotedScalarReader &&
         GeneratedJsonPropertyWriter == other.GeneratedJsonPropertyWriter && GeneratedJsonInt32Reader == other.GeneratedJsonInt32Reader &&
         GeneratedJsonInt32Writer == other.GeneratedJsonInt32Writer && FollowingJsonProperty == other.FollowingJsonProperty &&
-        MatchedStringWindow == other.MatchedStringWindow &&
+        StringWindow == other.StringWindow &&
         FramedGroupings == other.FramedGroupings && BinaryStringPairReader == other.BinaryStringPairReader && CheckCultureInfo == other.CheckCultureInfo &&
         RequireCompleteBinaryInput == other.RequireCompleteBinaryInput && CompressedListReader == other.CompressedListReader &&
         RawListReader == other.RawListReader && SequenceStagingCapacity == other.SequenceStagingCapacity &&

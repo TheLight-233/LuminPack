@@ -802,6 +802,14 @@ public static partial class StringSerializer
             ? Vector128.WidenLower(Vector128.CreateScalarUnsafe(bytes).AsByte())
             : Vector128.CreateScalarUnsafe(WidenLatin1(bytes)).AsUInt16();
 
+    /// <summary>Compares a verified seventeen-to-thirty-two byte Latin-1 payload against the equal-length candidate.</summary>
+    /// <param name="payload">The start of the checked payload.</param>
+    /// <param name="current">The candidate with the same character count.</param>
+    /// <returns>Whether every code unit agrees.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool MatchesMediumLatin1(ref byte payload, string current) =>
+        Latin1Medium(ref payload, ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(current.AsSpan())), current.Length, compare: true);
+
     /// <summary>Widens or compares 17 to 64 Latin-1 bytes with a leading and an overlapping trailing block.</summary>
     /// <param name="source">The first of <paramref name="length"/> readable payload bytes.</param>
     /// <param name="chars">The first character of the candidate or of the unpublished destination string.</param>

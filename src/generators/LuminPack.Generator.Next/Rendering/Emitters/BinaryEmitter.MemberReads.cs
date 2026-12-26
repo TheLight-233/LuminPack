@@ -1,6 +1,7 @@
 #nullable disable
 using System.Collections.Generic;
 using System.Globalization;
+using LuminPack.SourceGenerator.Next.Model;
 
 namespace LuminPack.SourceGenerator.Next.Rendering.Emitters;
 
@@ -14,7 +15,7 @@ internal static partial class BinaryEmitter
     /// <returns>The last member of a payload fallback to close in the field loop, or -1 for an ordinary body.</returns>
     private static int BeginMatchedStringWindow(List<string> body, PayloadRenderModel model, CodeWriter w, bool payload)
     {
-        if (!model.MatchedStringWindow || !CanReadTextSlot(model) && (payload || !CanReadListSlot(model)))
+        if (model.StringWindow == StringWindowSupport.None || !CanReadTextSlot(model) && (payload || !CanReadListSlot(model)))
             return -1;
 
         // A Boolean in the prefix could fail before the string is read. Preserve its publication boundary.
@@ -49,8 +50,10 @@ internal static partial class BinaryEmitter
         if (!payload)
             body.Add("var prior = value;");
         body.Add("ref byte textStart = ref reader.Cursor;");
-        body.Add("if (" + (payload ? "" : "prior is not null && ") + proof + "reader.TryReadMatchedStringWindow<" +
-            Profile + ">(" + owner + "." + fields[text].Name + ", " + marker + ", " + bytes + ", " + tailBytes + "))");
+        bool decode = model.StringWindow == StringWindowSupport.Read;
+        string method = decode ? "TryReadShortStringWindow" : "TryReadMatchedStringWindow";
+        body.Add("if (" + (payload ? "" : "prior is not null && ") + proof + "reader." + method + "<" + Profile +
+            ">(" + (decode ? "ref " : "") + owner + "." + fields[text].Name + ", " + marker + ", " + bytes + ", " + tailBytes + "))");
         body.Add("{");
         body.Add(w.A("LuminPackMarshal") + ".CopyBlockUnaligned(ref " + Bytes(w, fields[0], owner, false) +
             ", ref " + start + ", " + bytes + "u);");

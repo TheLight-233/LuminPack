@@ -18,8 +18,10 @@ internal static class SerializerBclTextRegression
             .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
-        var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, helper, "AllocateUtf16Field"));
-        var scalar = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "WriteReservedUtf16Record"));
+        var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, helper, "AllocateUtf16Field",
+            "TryReadShortStringWindow"));
+        var scalar = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "WriteReservedUtf16Record",
+            "TryReadShortStringWindow", "TryReadMatchedStringWindow"));
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("Text" + mode,
@@ -37,6 +39,9 @@ internal static class SerializerBclTextRegression
                     throw new InvalidOperationException(string.Join("\n", emit.Diagnostics.Concat(diagnostics)
                         .Where(item => item.Severity == DiagnosticSeverity.Error)));
                 string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()));
+                if (generated.Contains(".TryReadShortStringWindow<", StringComparison.Ordinal) != (runtime == original) ||
+                    generated.Contains(".TryReadMatchedStringWindow<", StringComparison.Ordinal) != (runtime == reduced))
+                    throw new InvalidOperationException("Incorrect positional string window capability in " + mode);
                 bool reservedWrite = generated.Contains(".WriteReservedUtf16Record(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref start,", StringComparison.Ordinal) ||
                     generated.Contains(".WriteReservedUtf16Record(ref Unsafe.Add(ref start,", StringComparison.Ordinal);
                 if (generated.Contains("." + helper + "(", StringComparison.Ordinal) != present ||
@@ -59,10 +64,22 @@ internal static class SerializerBclTextRegression
         using LuminPack.Option;
         [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
 
+        [LuminPackable]
+        public sealed class TextRow
+        {
+            public int Id;
+            public string Name;
+        }
+
         public static class TextCases
         {
             public static void Check()
             {
+                var row = new TextRow { Id = 42, Name = "retained" };
+                var wire = LuminPackSerializer.Serialize(row);
+                var copy = new TextRow { Id = 12, Name = "replaced" };
+                if (LuminPackSerializer.Deserialize(wire, ref copy) != wire.Length || copy.Id != 42 || copy.Name != row.Name)
+                    throw new Exception("A positional text window lost a field.");
                 var uri = new Uri("relative/path", UriKind.Relative);
                 var culture = CultureInfo.GetCultureInfo("en-US");
                 var bare = LuminPackSerializer.Serialize("relative/path");
