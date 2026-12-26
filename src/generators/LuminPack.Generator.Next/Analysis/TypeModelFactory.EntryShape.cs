@@ -214,11 +214,12 @@ internal static partial class TypeModelFactory
                 type is INamedTypeSymbol { TypeArguments.Length: 1 } bag && IsKnownScalar(bag.TypeArguments[0]) &&
                 formatter.Arguments[0] is { RawCollection: true, Layout: null })
                 return new EntryShape(formatter.Supports("BagRecord") ? EntryKind.RawBagRecord : EntryKind.RawBag);
-            if (HasRetainedDirectWrite && member is SpecialMember { Formatter: { Arguments.Length: 1 } queue } &&
-                queue.Supports("QueueRecord") && queue.Arguments[0] is { RawCollection: true, Layout: null } &&
+            if (HasRetainedDirectWrite && member is SpecialMember { Formatter: { Arguments.Length: 1 } concurrentRoot } &&
+                (concurrentRoot.Supports("QueueRecord") || concurrentRoot.Supports("StackRecord")) &&
+                concurrentRoot.Arguments[0] is { RawCollection: true, Layout: null } &&
                 type is INamedTypeSymbol { TypeArguments.Length: 1 } concurrent && IsKnownScalar(concurrent.TypeArguments[0]) &&
-                IsFrameworkCollection(concurrent, "System.Collections.Concurrent.ConcurrentQueue`1"))
-                return new EntryShape(EntryKind.RawQueueRecord);
+                IsFrameworkCollection(concurrent, "System.Collections.Concurrent." + concurrent.MetadataName))
+                return new EntryShape(concurrentRoot.Supports("QueueRecord") ? EntryKind.RawQueueRecord : EntryKind.RawStackRecord);
             if (HasRetainedDirectWrite && member is SpecialMember { Formatter: { Arguments.Length: 1 } linear } &&
                 linear.Supports("ImmutableRawRecord") && linear.Arguments[0] is { RawCollection: true, Layout: null } &&
                 type is INamedTypeSymbol { TypeArguments.Length: 1 } immutable && IsKnownScalar(immutable.TypeArguments[0]) &&

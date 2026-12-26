@@ -688,7 +688,12 @@ internal static class FormatterCapabilities
             result.Add("ReadConcurrentStackRange");
         if (definition == "System.Collections.Concurrent.ConcurrentStack" && named.TypeArguments[0].IsUnmanagedType &&
             FormatterConcurrentTraits.HasStackRawWrite(compilation, named))
+        {
             result.Add("WriteConcurrentStackTopFirst");
+            if (modern && !unity && CallbackFree(named.TypeArguments[0]) &&
+                FormatterRuntimeTraits.HasRawRecordWriter(compilation, named, "TryAllocateStackRecord"))
+                result.Add("StackRecord");
+        }
         if (definition is "System.Collections.Generic.ISet" or "System.Collections.Generic.IReadOnlySet" && modern)
         {
             var element = named.TypeArguments[0];

@@ -208,6 +208,9 @@ internal enum EntryKind
     /// <summary>A raw concurrent queue with an exact allocating snapshot writer.</summary>
     RawQueueRecord,
 
+    /// <summary>A raw concurrent stack with an allocating chain writer.</summary>
+    RawStackRecord,
+
     /// <summary>A counted native immutable queue or stack of raw scalars.</summary>
     RawImmutableRecord,
 }

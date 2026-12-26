@@ -49,7 +49,7 @@ public static partial class LuminPackCollectionAccess
         Span<byte> window = stackalloc byte[512];
         int left = 0, right = window.Length;
         if (FillImmutableWindow(window, ref left, ref right, ref first, ref second, reverse))
-            return FinishImmutableRecord<T>(window, left, right);
+            return FinishStackRecord<T>(window, left, right);
         return ContinueImmutableStacks(window[..left], window[right..], first, second, reverse);
     }
 
@@ -117,7 +117,7 @@ public static partial class LuminPackCollectionAccess
     /// <param name="right">The suffix start.</param>
     /// <returns>The complete counted record.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static byte[] FinishImmutableRecord<T>(Span<byte> window, int left, int right) where T : unmanaged
+    private static byte[] FinishStackRecord<T>(Span<byte> window, int left, int right) where T : unmanaged
     {
         int tail = window.Length - right;
         int used = left + tail;
@@ -166,7 +166,7 @@ public static partial class LuminPackCollectionAccess
                 right = window.Length - tail;
                 window.Slice(left, tail).CopyTo(window[right..]);
             }
-            return FinishImmutableRecord<T>(window, left, right);
+            return FinishStackRecord<T>(window, left, right);
         }
         finally
         {

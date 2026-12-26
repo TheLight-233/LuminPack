@@ -9,6 +9,35 @@ namespace LuminPackUnitTest;
 /// <summary>Checks the typed concurrent-stack range push against the framework range push.</summary>
 public sealed class ConcurrentStackRangePushTest
 {
+#if NET10_0_OR_GREATER
+    /// <summary>Checks the complete top-first bytes on both sides of the local and pooled window boundaries.</summary>
+    [Fact]
+    public void AllocatingStackRecordsPreserveOneChain()
+    {
+        Assert.Null(LuminPackCollectionAccess.TryAllocateStackRecord<int>(null));
+        Assert.Null(LuminPackCollectionAccess.TryAllocateStackRecord(new ConcurrentStack<(Guid, Guid, int)>()));
+        foreach (int count in new[] { 0, 1, 8, 31, 32, 33, 63, 64, 65, 127, 128, 129, 4097, 66001 })
+        {
+            var items = Enumerable.Range(0, count).Select(i => ((long)i << 32) | (uint)~i).ToArray();
+            var stack = new ConcurrentStack<long>(items);
+            byte[]? record = LuminPackCollectionAccess.TryAllocateStackRecord(stack);
+            if (record is null)
+            {
+                Assert.False(Environment.Is64BitProcess && System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeCompiled &&
+                    Environment.Version is { Major: 10 or 11, Minor: 0 } && Type.GetType("Mono.RuntimeStructs") is null);
+                return;
+            }
+            Assert.Equal(count, stack.Count);
+            stack.Clear();
+            stack.Push(-1);
+            Assert.Equal(count, BitConverter.ToInt32(record));
+            Assert.Equal(sizeof(int) + count * sizeof(long), record.Length);
+            Array.Reverse(items);
+            Assert.True(System.Runtime.InteropServices.MemoryMarshal.AsBytes(items.AsSpan()).SequenceEqual(record.AsSpan(sizeof(int))));
+        }
+    }
+#endif
+
     /// <summary>Checks both raw stack orders at an odd offset with exact and undersized output windows.</summary>
     [Fact]
     public void RawStackWritersRespectOrderAndWindow()
