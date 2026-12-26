@@ -1,8 +1,10 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.IO;
 using System.Runtime.CompilerServices;
 using LuminPack;
+using LuminPack.Attribute;
 using LuminPack.Code;
 using Xunit;
 
@@ -80,6 +82,32 @@ public sealed class WrapperStringRefillTest
             Assert.Equal(new string?[] { "xxxx", null, null }, value);
     }
 
+    /// <summary>Checks null slots, a partial final record and resizing through a previously empty backing list.</summary>
+    [Fact]
+    public void BinaryInitialAndResizedStoragePublishEachCompletedString()
+    {
+        var incoming = new ObservableCollection<string> { "first", null!, "", new string('x', 17), "last" };
+        byte[] wire = LuminPackSerializer.Serialize(incoming);
+        ObservableCollection<string> value = null!;
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(wire.AsSpan(0, wire.Length - 1), ref value));
+        Assert.Equal(new string?[] { "first", null, "", new string('x', 17), null }, value);
+        var previous = value;
+        value.Clear();
+        Assert.Equal(wire.Length, LuminPackSerializer.Deserialize(wire.AsSpan(), ref value));
+        Assert.Same(previous, value);
+        Assert.Equal(incoming, value);
+    }
+
+    /// <summary>Checks that a bulk reader cannot bypass the enclosing string quota.</summary>
+    [Fact]
+    public void BinaryObservableStringsKeepTheEnclosingLengthLimit()
+    {
+        byte[] wire = LuminPackSerializer.Serialize(new ObservableQuotaEnvelope { Values = new() { "ok", "too long" } });
+        var target = new ObservableQuotaEnvelope();
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize(wire, ref target));
+        Assert.Equal(new string?[] { "ok", null }, target.Values);
+    }
+
     /// <summary>Reuses only string objects and never mutates the list of an earlier read-only wrapper.</summary>
     [Fact]
     public void BinaryReadOnlyObservableOwnsANewList()
@@ -143,5 +171,12 @@ public sealed class WrapperStringRefillTest
         LuminPackSerializer.Deserialize(wire.AsSpan(), ref observed);
         Assert.Equal(expected, events);
     }
+}
+
+/// <summary>Exercises checked strings in the generated observable collection owner.</summary>
+[LuminPackable, LuminPackOption(UntrustedData = true, MaxStringLength = 4)]
+public sealed partial class ObservableQuotaEnvelope
+{
+    public ObservableCollection<string> Values = new();
 }
 #endif

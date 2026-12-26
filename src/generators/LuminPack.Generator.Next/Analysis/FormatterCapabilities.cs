@@ -178,6 +178,10 @@ internal static class FormatterCapabilities
         }
         if (definition == "System.Collections.ObjectModel.ObservableCollection" && FormatterRuntimeTraits.HasUnobservedObservableList(compilation))
             result.Add("UnobservedObservableList");
+        if (modern && !unity && definition == "System.Collections.ObjectModel.ObservableCollection" &&
+            named.TypeArguments[0].SpecialType == SpecialType.System_String &&
+            FormatterRuntimeTraits.HasStringSpanReader(compilation, named.TypeArguments[0]))
+            result.Add("ReadObservableStrings");
         if (modern && !unity && named.TypeArguments.Length == 1 && named.TypeArguments[0].SpecialType == SpecialType.System_String &&
             (definition == "System.Collections.ObjectModel.ObservableCollection" && result.Contains("UnobservedObservableList") &&
                     FormatterRuntimeTraits.HasStaging(compilation) ||

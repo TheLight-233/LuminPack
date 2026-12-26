@@ -78,6 +78,15 @@ internal static class ObservableCollectionOwnerFile
         // Both the observed path and the direct span can declare packed or tagged transfer locals.
         if (c.ContiguousLayout)
             w.Open();
+        if (c.Text && c.Supports("ReadObservableStrings"))
+        {
+            w.Line("if (typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackUtf16LengthOptions) ||");
+            w.Line("    typeof(TLuminProfile) == typeof(global::LuminPack.Option.LuminPackDefaultOptions))");
+            w.Open();
+            w.Line("operationState.ReadStrings<TLuminProfile>(span);");
+            w.Line("goto operationComplete_RootRead;");
+            w.Close();
+        }
         if (slot == null)
             WrapperTraversal.ReadSpan(c, "span");
         else

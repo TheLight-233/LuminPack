@@ -38,6 +38,26 @@ public class ListSizeVersionTest
         Assert.Equal(Enumerable.Range(10, count), list);
     }
 
+    /// <summary>Checks publication of the first string array before its slots are filled.</summary>
+    /// <param name="count">The number of requested slots.</param>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(8)]
+    [InlineData(257)]
+    public void FirstStringSpanPublishesZeroedStorageAndInvalidatesTheEnumerator(int count)
+    {
+        var list = new List<string?>();
+        using var enumerator = list.GetEnumerator();
+        var slots = LuminPackMarshal.GetListSpan(list, count);
+        Assert.Equal(count, list.Count);
+        Assert.Equal(count, list.Capacity);
+        Assert.Throws<InvalidOperationException>(() => enumerator.MoveNext());
+        Assert.All(list, Assert.Null);
+        slots[^1] = "last";
+        Assert.Equal("last", list[^1]);
+    }
+
     /// <summary>Checks exact growth and clearing of reference slots when a resized span is requested.</summary>
     [Fact]
     public void ResizedSpanClearsRemovedReferencesAndKeepsExactCapacity()

@@ -457,7 +457,9 @@ internal static class WrapperTraversal
         w.Line("string? current = prior[filled];");
         w.Line("string? decoded = operationState.Read<TLuminProfile>(current);");
         w.Line("bool match = global::System.Object.ReferenceEquals(current, decoded);");
-        w.Line((mutable ? "prior" : "span") + "[filled++] = decoded!;");
+        // The mutable list already contains matching references. Its version was advanced at entry.
+        w.Line(mutable ? "if (!match) prior[filled] = decoded!;" : "span[filled] = decoded!;");
+        w.Line("filled++;");
         w.Line("if (!match) break;");
         w.Close();
         w.Line("while (filled < length);");
