@@ -1,9 +1,13 @@
 package luminpack;
 
 import java.nio.charset.StandardCharsets;
+import java.util.AbstractMap;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.SplittableRandom;
 
 /** Exercises the default SWAR kernels and the optional Vector API provider. */
@@ -20,6 +24,7 @@ public final class FastPathChecks {
         checkScalarBlock();
         checkScalarRoot();
         checkOrderedJson();
+        checkAsciiJson();
         checkIntegerKeys();
         checkNamedJson();
         checkFloatingJson();
@@ -167,6 +172,57 @@ public final class FastPathChecks {
         }
     }
 
+    private static void checkAsciiJson() {
+        for (int n = 0; n <= 24; n++) {
+            var field = new Schema.Field(Map.of("name", "x".repeat(n), "profile", Map.of()));
+            for (boolean first : new boolean[]{true, false}) {
+                byte[] head = first ? field.firstJsonHead : field.nextJsonHead;
+                var writer = new JsonUtf8Writer();
+                writer.raw(head);
+                require(Arrays.equals(writer.finish(), head), "JSON property head length");
+                var reader = new Json.Reader(head, 2);
+                require(reader.matchField(field, first) && reader.atEnd(), "Complete property head");
+                for (int i = 0; i < head.length; i++) {
+                    reader = new Json.Reader(Arrays.copyOf(head, i), 2);
+                    require(!reader.matchField(field, first) && reader.position() == 0, "Truncated property head");
+                    byte[] changed = head.clone();
+                    changed[i] ^= 1;
+                    reader = new Json.Reader(changed, 2);
+                    require(!reader.matchField(field, first) && reader.position() == 0, "Property mismatch");
+                }
+            }
+            String prefix = "s".repeat(n);
+            String escaped = "\"" + prefix + "\\\"ab\\\\c\\u00e9\\tmore\"";
+            var text = new Json.Reader(escaped.getBytes(StandardCharsets.US_ASCII), 2);
+            require(text.string().equals(prefix + "\"ab\\c\u00e9\tmore") && text.atEnd(), "Escaped ASCII string");
+            for (int c = 0; c < 32; c++) {
+                String invalid = "\"" + prefix + (char) c + "abcdefgh\"";
+                try {
+                    new Json.Reader(invalid.getBytes(StandardCharsets.US_ASCII), 2).string();
+                    throw new AssertionError("Unescaped JSON control");
+                } catch (IllegalArgumentException expected) {
+                    // All lanes and short tails must reach the control character check.
+                }
+            }
+        }
+        for (String token : List.of("0", "-0", "123456789", "-9876543210", "999999999999999999",
+                "-9223372036854775808", "9223372036854775807")) {
+            var reader = new Json.Reader(token.getBytes(StandardCharsets.US_ASCII), 2);
+            require(reader.signedInteger() == Long.parseLong(token) && reader.atEnd(), "Integer width");
+        }
+        for (int i = 1; i <= 8; i++) {
+            byte[] digits = "1234567890".getBytes(StandardCharsets.US_ASCII);
+            for (int c = 0; c <= 127; c++) {
+                digits[i] = (byte) c;
+                var reader = new Json.Reader(digits, 2);
+                if (c == '.' || c == 'e' || c == 'E') continue;
+                int end = c >= '0' && c <= '9' ? digits.length : i;
+                long want = Long.parseLong(new String(digits, 0, end, StandardCharsets.US_ASCII));
+                require(reader.signedInteger() == want && reader.position() == end, "Packed integer lane");
+            }
+        }
+    }
+
     private static void checkNamedJson() {
         var codec = LuminPack.fromManifest("""
             {"version":1,"root":"Shape","rootWire":{"kind":"tuple","elements":[
@@ -202,6 +258,31 @@ public final class FastPathChecks {
              "profile":{},"members":[{"name":"Map","profile":{},"wire":{"kind":"dictionary","key":{"kind":"scalar","type":"int"},
              "value":{"kind":"scalar","type":"bool"}}}]}]}
             """);
+        var entries = new LinkedHashMap<Integer, Boolean>();
+        for (int key : new int[]{0, 63, 64, 127, 128, 191, 192, 255, 256, -1, Integer.MAX_VALUE, Integer.MIN_VALUE})
+            entries.put(key, true);
+        byte[] binary = codec.writeBinary(Map.of("Map", entries));
+        require(codec.readBinary(binary).equals(Map.of("Map", entries)), "Binary integer key boundaries");
+        System.arraycopy(binary, binary.length - 10, binary, binary.length - 5, 4);
+        try {
+            codec.readBinary(binary);
+            throw new AssertionError("Accepted duplicate binary key");
+        } catch (IllegalArgumentException expected) {
+            // Even when values are null, membership is checked before reading the value.
+        }
+        for (int second : new int[]{64, -1}) {
+            var duplicate = new AbstractMap<Integer, Boolean>() {
+                @Override public Set<Entry<Integer, Boolean>> entrySet() {
+                    return new LinkedHashSet<>(List.of(Map.entry(63, true), Map.entry(second, true), Map.entry(63, false)));
+                }
+            };
+            try {
+                codec.writeBinary(Map.of("Map", duplicate));
+                throw new AssertionError("Accepted duplicate output key");
+            } catch (IllegalArgumentException expected) {
+                // Both the bitmap and the promoted set must include all earlier keys.
+            }
+        }
         for (int encoding : new int[]{LuminPack.UTF8, LuminPack.UTF16}) {
             var charset = encoding == LuminPack.UTF8 ? StandardCharsets.UTF_8 : StandardCharsets.UTF_16LE;
             byte[] document = "{\"Map\":{\"5\":true,\"-7\":false}}".getBytes(charset);
@@ -222,13 +303,15 @@ public final class FastPathChecks {
     private static void checkFloatingJson() {
         for (String token : List.of("-0", "-0.00", "0.000001", "9999999", "-321.125", "9.999999", "12.123456",
             "1.000000059604644775390625", "1e-38")) {
-            var reader = new Json.Reader(token, 4);
-            double shortcut = reader.shortDecimal();
-            Number value = Double.isNaN(shortcut) ? (Number) reader.value(0) : Double.valueOf(shortcut);
-            require(reader.atEnd() && Double.doubleToRawLongBits(value.doubleValue()) ==
-                Double.doubleToRawLongBits(Double.parseDouble(token)), "Double decimal parsing");
-            require(Float.floatToRawIntBits(value.floatValue()) == Float.floatToRawIntBits(Float.parseFloat(token)),
-                "Float decimal parsing");
+            for (var reader : List.of(new Json.Reader(token, 4),
+                    new Json.Reader(token.getBytes(StandardCharsets.US_ASCII), 4))) {
+                double shortcut = reader.shortDecimal();
+                Number value = Double.isNaN(shortcut) ? (Number) reader.value(0) : Double.valueOf(shortcut);
+                require(reader.atEnd() && Double.doubleToRawLongBits(value.doubleValue()) ==
+                    Double.doubleToRawLongBits(Double.parseDouble(token)), "Double decimal parsing");
+                require(Float.floatToRawIntBits(value.floatValue()) == Float.floatToRawIntBits(Float.parseFloat(token)),
+                    "Float decimal parsing");
+            }
         }
         var random = new SplittableRandom(881627);
         for (int index = 0; index < 4096; index++) {

@@ -45,9 +45,19 @@ final class JsonUtf8Writer {
     }
 
     void raw(byte[] value) {
-        reserve(value.length);
-        System.arraycopy(value, 0, buffer, position, value.length);
-        position += value.length;
+        int n = value.length;
+        reserve(n);
+        // The bounded first and last stores overlap only within this head.
+        if (n >= 8 && n <= 16) {
+            Json.WORD.set(buffer, position, (long) Json.WORD.get(value, 0));
+            Json.WORD.set(buffer, position + n - 8, (long) Json.WORD.get(value, n - 8));
+        } else if (n >= 4 && n < 8) {
+            Json.HALF.set(buffer, position, (int) Json.HALF.get(value, 0));
+            Json.HALF.set(buffer, position + n - 4, (int) Json.HALF.get(value, n - 4));
+        } else {
+            System.arraycopy(value, 0, buffer, position, n);
+        }
+        position += n;
     }
 
     void nullValue() { raw(NULL); }
@@ -93,12 +103,13 @@ final class JsonUtf8Writer {
         // Copy an ordinary ASCII prefix with one capacity check. Escaped and
         // non-ASCII tails retain the checked Unicode path.
         reserve(text.length());
-        int i = 0;
+        int i = 0, start = position;
         for (; i < text.length(); i++) {
             char c = text.charAt(i);
             if (c < ' ' || c >= 128 || c == '"' || c == '\\') break;
-            buffer[position++] = (byte) c;
+            buffer[start + i] = (byte) c;
         }
+        position = start + i;
         for (; i < text.length(); i++) {
             char c = text.charAt(i);
             reserve(6);

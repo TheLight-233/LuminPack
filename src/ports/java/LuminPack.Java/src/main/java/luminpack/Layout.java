@@ -419,7 +419,7 @@ final class Layout {
         for (Leaf leaf : model.order) {
             zeroes(output, model.offsets[leaf.index] - (output.position() - start));
             if (leaf.index == 0) output.writeU8(1);
-            else document.writeScalar(output, leaf.type, value);
+            else document.writeScalar(output, leaf.scalar, leaf.type, value);
         }
         zeroes(output, model.stride - (output.position() - start));
     }
@@ -441,7 +441,7 @@ final class Layout {
             int offset = model.offsets[leaf.index];
             if (retain) padding = readPadding(input, start, offset, model.stride, padding);
             else input.skip(offset - (input.position() - start));
-            values[leaf.index] = BinaryDocument.readScalar(input, leaf.type, leaf.width);
+            values[leaf.index] = BinaryDocument.readScalar(input, leaf.scalar, leaf.type, leaf.width);
         }
         if (retain) padding = readPadding(input, start, model.stride, model.stride, padding);
         else input.skip(model.stride - (input.position() - start));
@@ -472,7 +472,7 @@ final class Layout {
         byte[] retained = padding != null && model.sameOffsets(padding.model) ? padding.bytes : null;
         for (Leaf leaf : model.order) {
             writePadding(output, output.position() - start, model.offsets[leaf.index], retained);
-            document.writeScalar(output, leaf.type, values[leaf.index]);
+            document.writeScalar(output, leaf.scalar, leaf.type, values[leaf.index]);
         }
         writePadding(output, output.position() - start, model.stride, retained);
     }
@@ -496,7 +496,11 @@ final class Layout {
         return values;
     }
 
-    private record Leaf(int index, String type, int width) {}
+    private record Leaf(int index, String type, int width, Schema.Scalar scalar) {
+        Leaf(int index, String type, int width) {
+            this(index, type, width, Schema.Scalar.of(type));
+        }
+    }
 
     private static final class Model {
         final int stride;
@@ -720,10 +724,10 @@ final class Layout {
         public Object read(Object[] values, Padding padding) { return values[leaf.index]; }
         public void collect(Object value, Object[] values) { values[leaf.index] = value; }
         public Object readSequential(BinaryCursor.Reader input) {
-            return BinaryDocument.readScalar(input, leaf.type, leaf.width);
+            return BinaryDocument.readScalar(input, leaf.scalar, leaf.type, leaf.width);
         }
         public void writeSequential(BinaryDocument document, BinaryCursor.Writer output, Object value) {
-            document.writeScalar(output, leaf.type, value);
+            document.writeScalar(output, leaf.scalar, leaf.type, value);
         }
     }
 

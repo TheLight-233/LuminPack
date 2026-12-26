@@ -1,8 +1,13 @@
 package luminpack;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -10,6 +15,9 @@ import java.util.Map;
 /** Small checked JSON codec used by manifests and the wire projection. */
 final class Json {
     private static final char[] HEX = "0123456789abcdef".toCharArray();
+
+    static final VarHandle WORD = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
+    static final VarHandle HALF = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
 
     private Json() {}
 
@@ -163,50 +171,105 @@ final class Json {
 
     static final class Reader {
         private final String text;
+        private final byte[] ascii;
+        private final int length;
         private final int maximumDepth;
         private int position;
 
         Reader(String text, int maximumDepth) {
             this.text = text;
+            ascii = null;
+            length = text.length();
             this.maximumDepth = maximumDepth;
+        }
+
+        // Only used after checking the complete UTF-8 document for ASCII.
+        Reader(byte[] ascii, int maximumDepth) {
+            this.ascii = ascii;
+            text = null;
+            length = ascii.length;
+            this.maximumDepth = maximumDepth;
+        }
+
+        String document() {
+            return ascii == null ? text : slice(0, length);
+        }
+
+        private char at(int index) {
+            return ascii == null ? text.charAt(index) : (char) ascii[index];
+        }
+
+        private String slice(int start, int end) {
+            return ascii == null ? text.substring(start, end) :
+                new String(ascii, start, end - start, StandardCharsets.ISO_8859_1);
+        }
+
+        private StringBuilder append(StringBuilder result, int start, int end) {
+            if (ascii == null) return result.append(text, start, end);
+            for (int i = start; i < end; i++) result.append((char) ascii[i]);
+            return result;
         }
 
         int position() { return position; }
 
         void position(int value) { position = value; }
 
-        boolean atEnd() { return position == text.length(); }
+        boolean atEnd() { return position == length; }
 
         void checkDepth(int depth) {
             if (depth >= maximumDepth) throw failure("LuminPack JSON depth limit exceeded");
         }
 
+        boolean matchField(Schema.Field field, boolean first) {
+            if (ascii == null) return match(first ? field.jsonName.token() : field.nextJsonToken);
+            byte[] head = first ? field.firstJsonHead : field.nextJsonHead;
+            int n = head.length;
+            if (length - position < n) return false;
+            // Two possibly overlapping loads cover both ends of the token.
+            // Every loaded byte is within the token and the checked input.
+            if (n >= 8 && n <= 16) {
+                long firstDiff = (long) WORD.get(ascii, position) ^ (long) WORD.get(head, 0);
+                long lastDiff = (long) WORD.get(ascii, position + n - 8) ^ (long) WORD.get(head, n - 8);
+                if ((firstDiff | lastDiff) != 0) return false;
+            } else if (n >= 4 && n < 8) {
+                int firstDiff = (int) HALF.get(ascii, position) ^ (int) HALF.get(head, 0);
+                int lastDiff = (int) HALF.get(ascii, position + n - 4) ^ (int) HALF.get(head, n - 4);
+                if ((firstDiff | lastDiff) != 0) return false;
+            } else if (!Arrays.equals(ascii, position, position + n, head, 0, n)) return false;
+            position += n;
+            return true;
+        }
+
         boolean match(String token) {
-            if (!text.startsWith(token, position)) return false;
+            if (ascii != null) {
+                if (length - position < token.length()) return false;
+                for (int i = 0; i < token.length(); i++)
+                    if (ascii[position + i] != token.charAt(i)) return false;
+            } else if (!text.startsWith(token, position)) return false;
             position += token.length();
             return true;
         }
 
         boolean consumeNull() {
             space();
-            return match("null");
+            return !atEnd() && at(position) == 'n' && match("null");
         }
 
         boolean next(char token) {
             space();
-            return !atEnd() && text.charAt(position) == token;
+            return !atEnd() && at(position) == token;
         }
 
         void space() {
-            while (position < text.length()) {
-                char c = text.charAt(position);
+            while (position < length) {
+                char c = at(position);
                 if (c != ' ' && c != '\t' && c != '\r' && c != '\n') return;
                 position++;
             }
         }
 
         boolean consume(char c) {
-            if (position == text.length() || text.charAt(position) != c) return false;
+            if (position == length || at(position) != c) return false;
             position++;
             return true;
         }
@@ -218,8 +281,8 @@ final class Json {
 
         Object value(int depth) {
             space();
-            if (position == text.length()) throw failure("Truncated LuminPack JSON");
-            return switch (text.charAt(position)) {
+            if (position == length) throw failure("Truncated LuminPack JSON");
+            return switch (at(position)) {
                 case '[' -> array(depth);
                 case '{' -> object(depth);
                 case '"' -> string();
@@ -231,8 +294,7 @@ final class Json {
         }
 
         private Object literal(String literal, Object value) {
-            if (!text.startsWith(literal, position)) throw failure("Invalid LuminPack JSON literal");
-            position += literal.length();
+            if (!match(literal)) throw failure("Invalid LuminPack JSON literal");
             return value;
         }
 
@@ -271,26 +333,42 @@ final class Json {
             if (!consume('"')) throw failure("Expected a JSON string");
             int start = position;
             StringBuilder result = null;
-            while (position < text.length()) {
-                int index = position;
-                char character = text.charAt(position++);
+            int cursor = position;
+            if (ascii != null) {
+                // Leave the first group containing a quote, escape or control
+                // character to the scalar reader, including any false positives.
+                while (cursor <= length - Long.BYTES) {
+                    long word = (long) WORD.get(ascii, cursor);
+                    long quote = word ^ 0x2222222222222222L;
+                    long escape = word ^ 0x5c5c5c5c5c5c5c5cL;
+                    long special = (word - 0x2020202020202020L) | (quote - 0x0101010101010101L)
+                        | (escape - 0x0101010101010101L);
+                    if ((special & 0x8080808080808080L) != 0) break;
+                    cursor += Long.BYTES;
+                }
+            }
+            while (cursor < length) {
+                int index = cursor;
+                char character = at(cursor++);
                 if (character == '"') {
-                    if (result == null) return text.substring(start, index);
-                    return result.append(text, start, index).toString();
+                    position = cursor;
+                    if (result == null) return slice(start, index);
+                    return append(result, start, index).toString();
                 }
                 if (character < 32) throw failure("Unescaped control character in JSON string");
                 if (character == '\\') {
                     if (result == null) result = new StringBuilder();
-                    result.append(text, start, index).append(escaped());
-                    start = position;
+                    position = cursor;
+                    append(result, start, index).append(escaped());
+                    start = cursor = position;
                 }
             }
             throw failure("Unterminated JSON string");
         }
 
         private char escaped() {
-            if (position == text.length()) throw failure("Truncated JSON escape");
-            return switch (text.charAt(position++)) {
+            if (position == length) throw failure("Truncated JSON escape");
+            return switch (at(position++)) {
                 case '"' -> '"';
                 case '\\' -> '\\';
                 case '/' -> '/';
@@ -305,10 +383,10 @@ final class Json {
         }
 
         private char unicode() {
-            if (text.length() - position < 4) throw failure("Truncated JSON Unicode escape");
+            if (length - position < 4) throw failure("Truncated JSON Unicode escape");
             int code = 0;
             for (int index = 0; index < 4; index++) {
-                char character = text.charAt(position++);
+                char character = at(position++);
                 int digit = character <= 127 ? Character.digit(character, 16) : -1;
                 if (digit < 0) throw failure("Invalid JSON Unicode escape");
                 code = code * 16 + digit;
@@ -317,7 +395,7 @@ final class Json {
         }
 
         private boolean digit() {
-            return position < text.length() && text.charAt(position) >= '0' && text.charAt(position) <= '9';
+            return position < length && at(position) >= '0' && at(position) <= '9';
         }
 
         private void digits() {
@@ -325,28 +403,58 @@ final class Json {
             do position++; while (digit());
         }
 
-        // The complete token still needs a delimiter check in its enclosing record or array.
+        // At most 18 digits fit regardless of sign. Larger magnitudes, fractions
+        // and exponents stay on the exact conversion path.
+        private long shortInteger(boolean quoted) {
+            int cursor = position;
+            int end = length;
+            if (quoted && (cursor == end || at(cursor++) != '"')) return Long.MIN_VALUE;
+            boolean negative = cursor < end && at(cursor) == '-';
+            if (negative) cursor++;
+            if (cursor == end) return Long.MIN_VALUE;
+            int first = at(cursor++) - '0';
+            if (first < 0 || first > 9 || (quoted && negative && first == 0)) return Long.MIN_VALUE;
+            long value = first;
+            if (first != 0) {
+                int limit = cursor + Math.min(17, end - cursor);
+                if (ascii != null && limit - cursor >= 8) {
+                    long word = (long) WORD.get(ascii, cursor);
+                    long digits = word - 0x3030303030303030L;
+                    if (((digits | (word + 0x4646464646464646L)) & 0x8080808080808080L) == 0) {
+                        long pairs = (digits * 10 + (digits >>> 8)) & 0x00ff00ff00ff00ffL;
+                        long quads = (pairs * 100 + (pairs >>> 16)) & 0x0000ffff0000ffffL;
+                        value = first * 100_000_000L + (quads & 0xffff) * 10_000 + (quads >>> 32);
+                        cursor += 8;
+                    }
+                }
+                while (cursor < limit) {
+                    int digit = at(cursor) - '0';
+                    if (digit < 0 || digit > 9) break;
+                    value = value * 10 + digit;
+                    cursor++;
+                }
+            }
+            if (quoted) {
+                if (cursor == end || at(cursor++) != '"') return Long.MIN_VALUE;
+            } else if (cursor < end) {
+                char c = at(cursor);
+                if (c == '.' || c == 'e' || c == 'E' || c >= '0' && c <= '9') return Long.MIN_VALUE;
+            }
+            position = cursor;
+            return negative ? -value : value;
+        }
+
+        // Long.MIN_VALUE is outside the 18-digit fast path. On a miss the
+        // property reader still owns the opening quote and the complete key.
+        long integerKey() {
+            return shortInteger(true);
+        }
+
+        // The enclosing record or array checks the delimiter.
         long signedInteger() {
             space();
-            int start = position;
-            boolean negative = consume('-');
-            if (consume('0')) {
-                if (!fractionStarts()) return 0;
-            } else if (digit()) {
-                long value = 0;
-                long limit = negative ? Long.MIN_VALUE : -Long.MAX_VALUE;
-                do {
-                    int digit = text.charAt(position++) - '0';
-                    if (value < limit / 10 || value * 10 < limit + digit) {
-                        position = start;
-                        return Schema.longValue(number());
-                    }
-                    value = value * 10 - digit;
-                } while (digit());
-                if (!fractionStarts()) return negative ? value : -value;
-            }
-            position = start;
-            return Schema.longValue(value(0));
+            long integer = shortInteger(false);
+            return integer == Long.MIN_VALUE ? Schema.longValue(value(0)) : integer;
         }
 
         // For at most seven significant digits and six decimal places both operands
@@ -356,23 +464,27 @@ final class Json {
         double shortDecimal() {
             space();
             int cursor = position;
-            boolean negative = cursor < text.length() && text.charAt(cursor) == '-';
+            boolean negative = cursor < length && at(cursor) == '-';
             if (negative) cursor++;
+            if (cursor == length) return Double.NaN;
             int start = cursor;
-            int coefficient = 0;
-            while (cursor < text.length()) {
-                int digit = text.charAt(cursor) - '0';
-                if (digit < 0 || digit > 9) break;
-                if (cursor - start >= 7 || cursor != start && coefficient == 0) return Double.NaN;
-                coefficient = coefficient * 10 + digit;
-                cursor++;
+            int coefficient = at(cursor++) - '0';
+            if (coefficient < 0 || coefficient > 9) return Double.NaN;
+            if (coefficient != 0) {
+                while (cursor < length) {
+                    int digit = at(cursor) - '0';
+                    if (digit < 0 || digit > 9) break;
+                    if (cursor - start >= 7) return Double.NaN;
+                    coefficient = coefficient * 10 + digit;
+                    cursor++;
+                }
             }
-            if (cursor == start) return Double.NaN;
-            int scale = 1;
-            if (cursor < text.length() && text.charAt(cursor) == '.') {
+            double value = coefficient;
+            if (cursor < length && at(cursor) == '.') {
                 int fraction = ++cursor;
-                while (cursor < text.length()) {
-                    int digit = text.charAt(cursor) - '0';
+                int scale = 1;
+                while (cursor < length) {
+                    int digit = at(cursor) - '0';
                     if (digit < 0 || digit > 9) break;
                     if (cursor - start > 7 || cursor - fraction >= 6) return Double.NaN;
                     coefficient = coefficient * 10 + digit;
@@ -380,17 +492,14 @@ final class Json {
                     cursor++;
                 }
                 if (cursor == fraction) return Double.NaN;
+                value = (double) coefficient / scale;
             }
-            if (cursor < text.length() && (text.charAt(cursor) == 'e' || text.charAt(cursor) == 'E')) return Double.NaN;
+            if (cursor < length) {
+                char c = at(cursor);
+                if (c == 'e' || c == 'E' || (c >= '0' && c <= '9')) return Double.NaN;
+            }
             position = cursor;
-            double value = (double) coefficient / scale;
             return negative ? -value : value;
-        }
-
-        private boolean fractionStarts() {
-            if (atEnd()) return false;
-            char c = text.charAt(position);
-            return c == '.' || c == 'e' || c == 'E';
         }
 
         private Number number() {
@@ -404,7 +513,7 @@ final class Json {
                 if (!consume('+')) consume('-');
                 digits();
             }
-            String number = text.substring(start, position);
+            String number = slice(start, position);
             if (decimal) {
                 BigDecimal value = new BigDecimal(number);
                 return value.signum() == 0 && number.charAt(0) == '-' ? -0.0 : value;

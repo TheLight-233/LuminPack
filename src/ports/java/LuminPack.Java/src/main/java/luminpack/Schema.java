@@ -206,7 +206,33 @@ final class Schema {
         }
     }
 
+    // Resolve scalar dispatch once per projected wire or fixed storage leaf.
+    enum Scalar {
+        BOOL, BYTE, SBYTE, SHORT, USHORT, CHAR, INT, UINT, LONG, ULONG, NINT, NUINT, FLOAT, DOUBLE, OTHER;
+
+        static Scalar of(String type) {
+            return switch (type) {
+                case "bool" -> BOOL;
+                case "byte" -> BYTE;
+                case "sbyte" -> SBYTE;
+                case "short" -> SHORT;
+                case "ushort" -> USHORT;
+                case "char" -> CHAR;
+                case "int" -> INT;
+                case "uint" -> UINT;
+                case "long" -> LONG;
+                case "ulong" -> ULONG;
+                case "nint" -> NINT;
+                case "nuint" -> NUINT;
+                case "float" -> FLOAT;
+                case "double" -> DOUBLE;
+                default -> OTHER;
+            };
+        }
+    }
+
     static final class Wire {
+        final Scalar scalar;
         final int kind;
         final String type;
         final Wire element;
@@ -239,6 +265,7 @@ final class Schema {
                 default -> throw fail("Unsupported wire descriptor " + metadata.get("kind"));
             };
             type = metadata.get("type") instanceof String text ? normalize(text) : "";
+            scalar = kind == SCALAR ? Scalar.of(type) : Scalar.OTHER;
             element = metadata.get("element") instanceof Map<?, ?> item ? new Wire(item) : null;
             key = metadata.get("key") instanceof Map<?, ?> item ? new Wire(item) : null;
             value = metadata.get("value") instanceof Map<?, ?> item ? new Wire(item) : null;
@@ -311,6 +338,8 @@ final class Schema {
         if (value instanceof Long number) return number;
         if (value instanceof Byte number) return number;
         if (value instanceof Short number) return number;
+        // Check decimal range before expanding a positive exponent into a BigInteger.
+        if (value instanceof BigDecimal decimal) return decimal.longValueExact();
         return bigInteger(value).longValueExact();
     }
 

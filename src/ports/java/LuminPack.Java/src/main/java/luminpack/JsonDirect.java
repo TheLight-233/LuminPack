@@ -25,16 +25,15 @@ final class JsonDirect {
         maximumDepth = schema.rootProfile.jsonDepth();
     }
 
-    Object read(String input) {
+    Object read(Json.Reader reader) {
         try {
-            var reader = new Json.Reader(input, maximumDepth);
             Object value = schema.rootWire == null ? readContract(reader, schema.root, 0) : readWire(reader, schema.rootWire, 0);
             reader.space();
             if (reader.atEnd()) return value;
         } catch (IllegalArgumentException | ArithmeticException invalidTypedValue) {
             // A later duplicate key can replace an invalid earlier value in the ordinary reader.
         }
-        return general.read(input);
+        return general.read(reader.document());
     }
 
     byte[] write(Object value) {
@@ -75,11 +74,11 @@ final class JsonDirect {
             int index = 0;
             for (; index < fields.length; index++) {
                 Schema.Field field = fields[index];
-                if (!reader.match(index == 0 ? field.jsonName.token() : field.nextJsonToken)) {
+                if (!reader.matchField(field, index == 0)) {
                     reader.space();
                     if (index != 0 && !reader.consume(',')) break;
                     reader.space();
-                    if (!reader.match(field.jsonName.token())) break;
+                    if (!reader.matchField(field, true)) break;
                 }
                 result[index] = type.floatRow ? readFloat(reader, depth + 1) : readWire(reader, field.wire, depth + 1);
             }
@@ -93,7 +92,7 @@ final class JsonDirect {
 
     private Object readWire(Json.Reader reader, Schema.Wire wire, int depth) {
         return switch (wire.kind) {
-            case SCALAR -> readScalar(reader, wire.type, depth);
+            case SCALAR -> readScalar(reader, wire, depth);
             case STRING -> readString(reader, depth);
             case CONTRACT -> readContract(reader, wire.contract, depth);
             case SEQUENCE -> readSequence(reader, wire, depth);
@@ -116,25 +115,25 @@ final class JsonDirect {
         return Double.isNaN(value) ? (Float) general.scalar("float", reader.value(depth)) : (float) value;
     }
 
-    private Object readScalar(Json.Reader reader, String type, int depth) {
-        return switch (type) {
-            case "float" -> readFloat(reader, depth);
-            case "double" -> {
+    private Object readScalar(Json.Reader reader, Schema.Wire wire, int depth) {
+        return switch (wire.scalar) {
+            case FLOAT -> readFloat(reader, depth);
+            case DOUBLE -> {
                 double value = reader.shortDecimal();
-                yield Double.isNaN(value) ? general.scalar(type, reader.value(depth)) : value;
+                yield Double.isNaN(value) ? general.scalar(wire.type, reader.value(depth)) : value;
             }
-            case "int" -> Math.toIntExact(reader.signedInteger());
-            case "long" -> reader.signedInteger();
-            case "uint" -> checked(reader.signedInteger(), 0, UINT32_MAX);
-            case "short" -> (int) checked(reader.signedInteger(), Short.MIN_VALUE, Short.MAX_VALUE);
-            case "ushort" -> (int) checked(reader.signedInteger(), 0, 65535);
-            case "sbyte" -> (int) checked(reader.signedInteger(), Byte.MIN_VALUE, Byte.MAX_VALUE);
-            case "byte" -> (int) checked(reader.signedInteger(), 0, 255);
-            case "nint" -> {
+            case INT -> Math.toIntExact(reader.signedInteger());
+            case LONG -> reader.signedInteger();
+            case UINT -> checked(reader.signedInteger(), 0, UINT32_MAX);
+            case SHORT -> (int) checked(reader.signedInteger(), Short.MIN_VALUE, Short.MAX_VALUE);
+            case USHORT -> (int) checked(reader.signedInteger(), 0, 65535);
+            case SBYTE -> (int) checked(reader.signedInteger(), Byte.MIN_VALUE, Byte.MAX_VALUE);
+            case BYTE -> (int) checked(reader.signedInteger(), 0, 255);
+            case NINT -> {
                 long value = reader.signedInteger();
                 yield schema.nativeBytes == 8 ? value : (int) value;
             }
-            default -> general.scalar(type, reader.value(depth));
+            default -> general.scalar(wire.type, reader.value(depth));
         };
     }
 
@@ -177,7 +176,9 @@ final class JsonDirect {
             if (!reader.consume('}')) {
                 do {
                     reader.space();
-                    Object key = general.readPropertyKey(wire.key, reader.string());
+                    long number = wire.key.kind == STRING ? Long.MIN_VALUE : reader.integerKey();
+                    Object key = number == Long.MIN_VALUE ? general.readPropertyKey(wire.key, reader.string())
+                        : general.scalar(wire.key.type, number);
                     reader.expect(':');
                     values.put(key, readWire(reader, wire.value, depth + 1));
                     general.checkCollection(values.size());
@@ -251,7 +252,7 @@ final class JsonDirect {
                 Schema.Field field = fields[i];
                 output.raw(i == 0 ? field.firstJsonHead : field.nextJsonHead);
                 if (slots[i] instanceof Float f) output.floating(f);
-                else writeScalar(output, "float", slots[i]);
+                else writeScalar(output, field.wire, slots[i]);
             }
         } else {
             for (int i = 0; i < fields.length; i++) {
@@ -281,7 +282,7 @@ final class JsonDirect {
 
     private void writeWire(JsonUtf8Writer output, Schema.Wire wire, Object value, int depth) {
         switch (wire.kind) {
-            case SCALAR -> writeScalar(output, wire.type, value);
+            case SCALAR -> writeScalar(output, wire, value);
             case STRING -> output.string(general.string(value));
             case CONTRACT -> writeContract(output, wire.contract, value, depth);
             case SEQUENCE -> writeSequence(output, wire, value, depth);
@@ -296,11 +297,13 @@ final class JsonDirect {
         }
     }
 
-    private void writeScalar(JsonUtf8Writer output, String type, Object value) {
-        if (value instanceof Integer number && type.equals("int")) { output.integer32(number); return; }
-        if (value instanceof Long number && type.equals("long")) { output.integer(number); return; }
-        if (value instanceof Float number && type.equals("float")) { output.floating(number); return; }
-        if (value instanceof Double number && type.equals("double")) { output.floating(number); return; }
+    private void writeScalar(JsonUtf8Writer output, Schema.Wire wire, Object value) {
+        if (wire.scalar == Schema.Scalar.INT && value instanceof Integer number) { output.integer32(number); return; }
+        if (wire.scalar == Schema.Scalar.LONG && value instanceof Long number) { output.integer(number); return; }
+        if (wire.scalar == Schema.Scalar.FLOAT && value instanceof Float number) { output.floating(number); return; }
+        if (wire.scalar == Schema.Scalar.DOUBLE && value instanceof Double number) { output.floating(number); return; }
+        if (wire.scalar == Schema.Scalar.BOOL && value instanceof Boolean flag) { output.booleanValue(flag); return; }
+        String type = wire.type;
         Object scalar = value == null ? BinaryDocument.defaultScalar(type) : general.scalar(type, value);
         if (scalar instanceof Boolean flag) output.booleanValue(flag);
         else if (scalar instanceof Character character) output.string(character.toString());
@@ -351,7 +354,12 @@ final class JsonDirect {
             Object key = entry.getKey();
             if (key == null) throw Schema.fail("Null LuminPack JSON dictionary key");
             if (properties) {
-                output.string(general.writePropertyKey(wire.key, key));
+                if (wire.key.kind == STRING) output.string(general.string(key));
+                else {
+                    output.token('"');
+                    writeScalar(output, wire.key, key);
+                    output.token('"');
+                }
                 output.token(':');
                 writeWire(output, wire.value, entry.getValue(), depth + 1);
             } else {

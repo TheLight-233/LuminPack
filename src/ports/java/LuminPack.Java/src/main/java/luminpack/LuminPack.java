@@ -80,13 +80,15 @@ public final class LuminPack {
         var charset = charset(encoding);
         try {
             boolean direct = useDirectJson(encoding);
+            if (direct && BinaryCursor.firstNonAscii(input, 0, input.length) == input.length)
+                return new JsonDirect(schema, bindings).read(new Json.Reader(input, schema.rootProfile.jsonDepth()));
             String text = direct ? new String(input, StandardCharsets.UTF_8) : null;
             // HotSpot can decode an ordinary UTF-8 array directly. Its replacement character also
             // identifies when an exact decoder must distinguish malformed input from a valid U+FFFD.
             if (text == null || text.indexOf('\ufffd') >= 0)
                 text = charset.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                     .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(input)).toString();
-            if (direct) return new JsonDirect(schema, bindings).read(text);
+            if (direct) return new JsonDirect(schema, bindings).read(new Json.Reader(text, schema.rootProfile.jsonDepth()));
             return new JsonDocument(schema, bindings, encoding).read(text);
         } catch (CharacterCodingException error) {
             throw new IllegalArgumentException("Invalid LuminPack JSON text encoding.", error);

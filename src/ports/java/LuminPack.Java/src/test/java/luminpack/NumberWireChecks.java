@@ -34,9 +34,31 @@ public final class NumberWireChecks {
             reject(() -> FLOAT.writeJson(Float.NaN, encoding));
             reject(() -> DOUBLE.writeJson(Double.POSITIVE_INFINITY, encoding));
         }
+        checkIntegerExponents();
         checkOpaque();
         checkTypedFallback();
         if (args.length == 1) verifyOracle(Path.of(args[0]));
+    }
+
+    private static void checkIntegerExponents() {
+        for (String type : new String[]{"long", "ulong"}) {
+            LuminPack codec = scalar(type);
+            for (int encoding : new int[]{LuminPack.UTF8, LuminPack.UTF16}) {
+                var charset = encoding == LuminPack.UTF8 ? StandardCharsets.UTF_8 : StandardCharsets.UTF_16LE;
+                String exact = type.equals("long") ? "-9.223372036854775808E18" : "1.8446744073709551615E19";
+                Object expected = type.equals("long") ? Long.MIN_VALUE : new BigInteger("18446744073709551615");
+                require(codec.readJson(exact.getBytes(charset), encoding).equals(expected), "Exact exponent boundary");
+                require(((Number) codec.readJson("0E200".getBytes(charset), encoding)).longValue() == 0, "Zero exponent");
+                for (String invalid : new String[]{"1E20", "1.1", "1E100000"}) {
+                    try {
+                        codec.readJson(invalid.getBytes(charset), encoding);
+                        throw new AssertionError("Accepted out-of-range or fractional integer");
+                    } catch (IllegalArgumentException | ArithmeticException expectedFailure) {
+                        // Decimal inputs must be exact and fit the declared width.
+                    }
+                }
+            }
+        }
     }
 
     private static void checkTypedFallback() {

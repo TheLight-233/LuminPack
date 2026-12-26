@@ -4,6 +4,7 @@ import static luminpack.Schema.Wire.*;
 import static luminpack.Schema.fail;
 import static luminpack.Schema.object;
 
+import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -231,7 +232,7 @@ final class BinaryDocument {
 
     Object readWire(BinaryCursor.Reader input, Schema.Wire wire, int profile, int depth) {
         return switch (wire.kind) {
-            case SCALAR -> readScalar(input, wire.type);
+            case SCALAR -> readScalar(input, wire.scalar, wire.type, schema.nativeBytes);
             case STRING -> input.readString(profile);
             case CONTRACT -> readContract(input, wire.contract, profile, depth, false);
             case SEQUENCE -> readSequence(input, wire, profile, depth);
@@ -249,7 +250,7 @@ final class BinaryDocument {
 
     void writeWire(BinaryCursor.Writer output, Schema.Wire wire, Object value, int profile, int depth) {
         switch (wire.kind) {
-            case SCALAR -> writeScalar(output, wire.type, value);
+            case SCALAR -> writeScalar(output, wire.scalar, wire.type, value);
             case STRING -> output.writeString(value == null ? null : Schema.string(value), profile);
             case CONTRACT -> writeContract(output, wire.contract, value, profile, depth, false);
             case SEQUENCE -> writeSequence(output, wire.element, value, profile, depth, value == null && wire.nullSequenceIsEmpty(), wire.segmented());
@@ -299,26 +300,62 @@ final class BinaryDocument {
     private Object readDictionary(BinaryCursor.Reader input, Schema.Wire wire, int profile, int depth) {
         int count = input.readCollectionCount(minimum(wire.key) + minimum(wire.value));
         if (count < 0) return null;
-        var values = new LinkedHashMap<Object, Object>(Math.min(count, 256));
-        var keys = new HashSet<Object>();
+        var values = new LinkedHashMap<Object, Object>(dictionaryCapacity(count));
+        // Decoded integer, Boolean and string keys already use the map's exact
+        // equality semantics. Other types retain the normalized key set.
+        boolean exact = wire.key.kind == STRING || wire.key.kind == SCALAR
+            && wire.key.scalar != Schema.Scalar.FLOAT && wire.key.scalar != Schema.Scalar.DOUBLE;
+        var keys = exact ? null : new HashSet<Object>();
         for (int index = 0; index < count; index++) {
             Object key = readWire(input, wire.key, profile, depth);
-            if (key == null || !keys.add(normalizeKey(key))) throw fail("Null or duplicate LuminPack dictionary key");
+            if (key == null || (keys == null ? values.containsKey(key) : !keys.add(normalizeKey(key))))
+                throw fail("Null or duplicate LuminPack dictionary key");
             values.put(key, Layout.readDictionaryValue(this, input, wire.value, profile, depth));
         }
         return values;
     }
 
+    private static int dictionaryCapacity(int size) {
+        // Account for the default load factor without trusting a wire count.
+        return (Math.min(size, 256) * 4 + 2) / 3;
+    }
+
     private void writeDictionary(BinaryCursor.Writer output, Schema.Wire wire, Object value, int profile, int depth) {
         if (value == null) { output.writeI32(-1); return; }
         Map<?, ?> map = object(value);
-        output.writeI32(map.size());
-        var keys = new HashSet<Object>();
+        int count = map.size();
+        output.writeI32(count);
+        var keys = new DictionaryKeys();
         for (var entry : map.entrySet()) {
             Object key = entry.getKey();
-            if (key == null || !keys.add(normalizeKey(key))) throw fail("Null or duplicate LuminPack dictionary key");
+            keys.check(key, count);
             writeWire(output, wire.key, key, profile, depth);
             Layout.writeDictionaryValue(this, output, wire.value, entry.getValue(), profile, depth);
+        }
+    }
+
+    private static final class DictionaryKeys {
+        private HashSet<Object> keys;
+        private long[] small;
+
+        void check(Object key, int count) {
+            if (keys == null && key instanceof Integer n && n >= 0 && n < 256) {
+                if (small == null) small = new long[4];
+                long mask = 1L << (n & 63);
+                if ((small[n >>> 6] & mask) != 0) throw fail("Null or duplicate LuminPack dictionary key");
+                small[n >>> 6] |= mask;
+                return;
+            }
+            if (keys == null) {
+                keys = new HashSet<>(dictionaryCapacity(count));
+                // Preserve equality against earlier keys for mixed maps.
+                if (small != null) {
+                    for (int i = 0; i < small.length; i++)
+                        for (long bits = small[i]; bits != 0; bits &= bits - 1)
+                            keys.add(64 * i + Long.numberOfTrailingZeros(bits));
+                }
+            }
+            if (key == null || !keys.add(normalizeKey(key))) throw fail("Null or duplicate LuminPack dictionary key");
         }
     }
 
@@ -411,52 +448,60 @@ final class BinaryDocument {
     }
 
     static Object readScalar(BinaryCursor.Reader input, String type, int nativeWidth) {
-        return switch (type) {
-            case "bool" -> {
+        return readScalar(input, Schema.Scalar.of(type), type, nativeWidth);
+    }
+
+    static Object readScalar(BinaryCursor.Reader input, Schema.Scalar scalar, String type, int nativeWidth) {
+        return switch (scalar) {
+            case BOOL -> {
                 int marker = input.readU8();
                 if (marker > 1) throw fail("Invalid LuminPack Boolean marker");
                 yield marker != 0;
             }
-            case "byte" -> input.readU8();
-            case "sbyte" -> (int) (byte) input.readU8();
-            case "short" -> (int) (short) input.readU16();
-            case "ushort" -> input.readU16();
-            case "char" -> (char) input.readU16();
-            case "int" -> input.readI32();
-            case "uint" -> Integer.toUnsignedLong(input.readI32());
-            case "long" -> input.readI64();
-            case "ulong" -> unsigned64(input.readI64());
-            case "nint" -> nativeWidth == 8 ? input.readI64() : (long) input.readI32();
-            case "nuint" -> nativeWidth == 8 ? unsigned64(input.readI64()) : BigInteger.valueOf(Integer.toUnsignedLong(input.readI32()));
-            case "float" -> Float.intBitsToFloat(input.readI32());
-            case "double" -> Double.longBitsToDouble(input.readI64());
+            case BYTE -> input.readU8();
+            case SBYTE -> (int) (byte) input.readU8();
+            case SHORT -> (int) (short) input.readU16();
+            case USHORT -> input.readU16();
+            case CHAR -> (char) input.readU16();
+            case INT -> input.readI32();
+            case UINT -> Integer.toUnsignedLong(input.readI32());
+            case LONG -> input.readI64();
+            case ULONG -> unsigned64(input.readI64());
+            case NINT -> nativeWidth == 8 ? input.readI64() : (long) input.readI32();
+            case NUINT -> nativeWidth == 8 ? unsigned64(input.readI64()) : BigInteger.valueOf(Integer.toUnsignedLong(input.readI32()));
+            case FLOAT -> Float.intBitsToFloat(input.readI32());
+            case DOUBLE -> Double.longBitsToDouble(input.readI64());
             default -> throw fail("Unsupported LuminPack scalar " + type);
         };
     }
 
     void writeScalar(BinaryCursor.Writer output, String type, Object value) {
+        writeScalar(output, Schema.Scalar.of(type), type, value);
+    }
+
+    void writeScalar(BinaryCursor.Writer output, Schema.Scalar scalar, String type, Object value) {
         if (value == null) value = defaultScalar(type);
-        switch (type) {
-            case "bool" -> output.writeU8(checkedBoolean(value) ? 1 : 0);
-            case "char" -> output.writeU16(character(value));
-            case "byte" -> output.writeU8((int) checkedInteger(value, 0, 255));
-            case "sbyte" -> output.writeU8((int) checkedInteger(value, Byte.MIN_VALUE, Byte.MAX_VALUE) & 255);
-            case "short" -> output.writeU16((int) checkedInteger(value, Short.MIN_VALUE, Short.MAX_VALUE) & 65535);
-            case "ushort" -> output.writeU16((int) checkedInteger(value, 0, 65535));
-            case "int" -> output.writeI32((int) checkedInteger(value, Integer.MIN_VALUE, Integer.MAX_VALUE));
-            case "uint" -> output.writeI32((int) checkedInteger(value, 0, MAX_UINT32));
-            case "long" -> output.writeI64(Schema.longValue(value));
-            case "ulong" -> output.writeI64(checkedUnsigned64(value));
-            case "nint" -> {
+        switch (scalar) {
+            case BOOL -> output.writeU8(checkedBoolean(value) ? 1 : 0);
+            case CHAR -> output.writeU16(character(value));
+            case BYTE -> output.writeU8((int) checkedInteger(value, 0, 255));
+            case SBYTE -> output.writeU8((int) checkedInteger(value, Byte.MIN_VALUE, Byte.MAX_VALUE) & 255);
+            case SHORT -> output.writeU16((int) checkedInteger(value, Short.MIN_VALUE, Short.MAX_VALUE) & 65535);
+            case USHORT -> output.writeU16((int) checkedInteger(value, 0, 65535));
+            case INT -> output.writeI32((int) checkedInteger(value, Integer.MIN_VALUE, Integer.MAX_VALUE));
+            case UINT -> output.writeI32((int) checkedInteger(value, 0, MAX_UINT32));
+            case LONG -> output.writeI64(Schema.longValue(value));
+            case ULONG -> output.writeI64(checkedUnsigned64(value));
+            case NINT -> {
                 if (schema.nativeBytes == 8) output.writeI64(Schema.longValue(value));
                 else output.writeI32((int) checkedInteger(value, Integer.MIN_VALUE, Integer.MAX_VALUE));
             }
-            case "nuint" -> {
+            case NUINT -> {
                 if (schema.nativeBytes == 8) output.writeI64(checkedUnsigned64(value));
                 else output.writeI32((int) checkedInteger(value, 0, MAX_UINT32));
             }
-            case "float" -> output.writeI32(Float.floatToRawIntBits(number(value).floatValue()));
-            case "double" -> output.writeI64(Double.doubleToRawLongBits(number(value).doubleValue()));
+            case FLOAT -> output.writeI32(Float.floatToRawIntBits(number(value).floatValue()));
+            case DOUBLE -> output.writeI64(Double.doubleToRawLongBits(number(value).doubleValue()));
             default -> throw fail("Unsupported LuminPack scalar " + type);
         }
     }
@@ -496,6 +541,10 @@ final class BinaryDocument {
     }
 
     static long checkedUnsigned64(Object value) {
+        // An expanded nonzero decimal wider than 20 digits cannot fit a UInt64.
+        if (value instanceof BigDecimal decimal && decimal.scale() < 0 && decimal.signum() != 0
+            && (long) decimal.precision() - decimal.scale() > 20)
+            throw fail("LuminPack unsigned integer exceeds its width");
         BigInteger number = Schema.bigInteger(value);
         if (number.signum() < 0 || number.bitLength() > 64) throw fail("LuminPack unsigned integer exceeds its width");
         return number.longValue();

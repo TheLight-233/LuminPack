@@ -20,6 +20,15 @@ final class BinaryCursor {
     private static final int VECTOR_SCAN_THRESHOLD = 64;
     private static final StringKernels STRING_KERNELS = StringKernels.load();
 
+    static int firstNonAscii(byte[] data, int index, int limit) {
+        if (STRING_KERNELS != null && limit - index >= VECTOR_SCAN_THRESHOLD)
+            return STRING_KERNELS.firstNonAscii(data, index, limit);
+        while (index <= limit - Long.BYTES && ((long) INT64.get(data, index) & ASCII_MASK) == 0)
+            index += Long.BYTES;
+        while (index < limit && data[index] >= 0) index++;
+        return index;
+    }
+
     private BinaryCursor() {}
 
     static final class Reader {
@@ -299,15 +308,7 @@ final class BinaryCursor {
             }
             checkStringLength(expected);
             int limit = index + width;
-            int ascii;
-            if (STRING_KERNELS != null && width >= VECTOR_SCAN_THRESHOLD) {
-                ascii = STRING_KERNELS.firstNonAscii(data, index, limit);
-            } else {
-                ascii = index;
-                while (ascii <= limit - Long.BYTES && ((long) INT64.get(data, ascii) & ASCII_MASK) == 0)
-                    ascii += Long.BYTES;
-                while (ascii < limit && data[ascii] >= 0) ascii++;
-            }
+            int ascii = firstNonAscii(data, index, limit);
             if (ascii == limit) {
                 checkCharacterCount(expected, width);
                 return skip ? null : new String(data, index, width, StandardCharsets.ISO_8859_1);
@@ -412,7 +413,7 @@ final class BinaryCursor {
             }
             int required = index + width;
             if (required > data.length) {
-                long grown = data.length + (long) (data.length >>> 1);
+                long grown = data.length + (long) (data.length < 64 * 1024 ? data.length : data.length >>> 1);
                 data = Arrays.copyOf(data, Math.max(required, (int) Math.min(grown, Integer.MAX_VALUE - 8L)));
             }
         }
