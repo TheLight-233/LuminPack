@@ -24,6 +24,27 @@ internal static class CollectionOwnerFile
     internal static string Render(SharedFormatterSet set, SequenceOwnerFact fact, GeneratedOperations operations) =>
         EnumerableOwnerTemplate.Render(set, fact, operations, Spec, inlineRawRead: true);
 
+    /// <summary>Reads the whole list before publishing a new scalar collection wrapper.</summary>
+    /// <param name="c">The checked native collection owner.</param>
+    internal static void ReadFresh(EnumerableOwnerContext c)
+    {
+        var w = c.W;
+        w.Line("if (value is null)");
+        w.Open();
+        w.Line("value = ReadNewCollection(ref operationState);");
+        w.Line("goto operationComplete_RootRead;");
+        w.Blank();
+        // Keep allocation and the raw list copy outside the existing-wrapper refill loop.
+        w.Line(w.MethodImpl("NoInlining"));
+        w.Line("static " + c.Sequence + " ReadNewCollection(scoped ref " + w.A("LuminPackReader") + " state)");
+        w.Open();
+        w.Line("global::System.Collections.Generic.List<" + c.Scalar + "> fresh = null!;");
+        w.Line("state.ReadRawList<" + c.Scalar + ">(ref fresh);");
+        w.Line("return fresh is null ? null : new " + c.Sequence + "(fresh);");
+        w.Close();
+        w.Close();
+    }
+
     /// <summary>Handles read for <c>CollectionOwnerFile</c>.</summary>
     /// <param name="c">The case or formatter context in scope.</param>
     private static void Read(EnumerableOwnerContext c)
@@ -63,11 +84,14 @@ internal static class CollectionOwnerFile
             w.Line("goto operationComplete_RootRead;");
             w.Close();
         }
-        w.Line("if (value is null)");
-        w.Indented(() => w.Line("value = new " + c.Sequence + "(new global::System.Collections.Generic.List<" + t + ">(length));"));
+        if (!c.ReadsFreshCollection)
+        {
+            w.Line("if (value is null)");
+            w.Indented(() => w.Line("value = new " + c.Sequence + "(new " + list + "(length));"));
+        }
         // An exact collection's Clear only clears its list, so the list's items stay as reuse seeds like a reused list;
         // a derived collection keeps its overridden ClearItems.
-        w.Line("else if (length == 0 || value.GetType() != typeof(" + c.Sequence + "))");
+        w.Line((c.ReadsFreshCollection ? "if" : "else if") + " (length == 0 || value.GetType() != typeof(" + c.Sequence + "))");
         if (fixedBacking)
         {
             w.Open();

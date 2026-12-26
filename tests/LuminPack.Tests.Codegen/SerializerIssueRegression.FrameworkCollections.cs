@@ -65,6 +65,11 @@ internal static partial class SerializerIssueRegression
             {
                 public static void Check()
                 {
+                    var items = new System.Collections.ObjectModel.Collection<short> { -3, 0, short.MaxValue };
+                    System.Collections.ObjectModel.Collection<short> wrapper = null;
+                    var input = LuminPackSerializer.Serialize(items);
+                    if (LuminPackSerializer.Deserialize(input, ref wrapper) != input.Length || !wrapper.SequenceEqual(items))
+                        throw new Exception("Fresh collection wrapper changed.");
                     var rows = new List<int> { -1, 37, int.MinValue };
                     byte[] data = LuminPackSerializer.Serialize(rows);
                     var fresh = LuminPackSerializer.Deserialize<List<int>>(data);
@@ -97,6 +102,7 @@ internal static partial class SerializerIssueRegression
                 string generated = string.Join("\n", result.GeneratedTrees.Select(tree => tree.GetText().ToString()));
                 if (generated.Contains(".ReadRawList<int>(", StringComparison.Ordinal) != available ||
                     generated.Contains(".ReadRawList<long>(", StringComparison.Ordinal) != available ||
+                    generated.Contains(".ReadRawList<short>(", StringComparison.Ordinal) != available ||
                     generated.Contains(".ReadRawList<bool>(", StringComparison.Ordinal))
                     throw new InvalidOperationException("Incorrect raw list reader availability for " + mode);
             });

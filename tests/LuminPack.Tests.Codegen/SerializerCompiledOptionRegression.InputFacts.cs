@@ -145,6 +145,8 @@ internal static partial class SerializerCompiledOptionRegression
             public class BoundedLists { public List<int> Values; }
             [LuminPackable, LuminPackOption(UntrustedData = true, MaxCollectionLength = 2)]
             public class BoundedListView { public IList<int> Values; }
+            [LuminPackable, LuminPackOption(UntrustedData = true, MaxCollectionLength = 2)]
+            public class BoundedWrapper { public System.Collections.ObjectModel.Collection<int> Values; }
             [LuminPackable, LuminPackOption(MaxInputBytes = 2, UntrustedData = false)]
             public class BoundedDocument { public bool Flag; }
             [LuminPackable, LuminPackOption(UntrustedData = false, MaxStringLength = 2)]
@@ -292,6 +294,16 @@ internal static partial class SerializerCompiledOptionRegression
                     LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(new BoundedListView { Values = new List<int> { 4, 5 } }), ref view);
                     if (view.Values == null || view.Values.Count != 2 || view.Values[1] != 5)
                         throw new Exception("The reader rejected an interface list at its collection limit.");
+
+                    var wrapper = new BoundedWrapper();
+                    byte[] wide = LuminPackSerializer.Serialize(new BoundedWrapper { Values = new System.Collections.ObjectModel.Collection<int> { 1, 2, 3 } });
+                    Reject(() => LuminPackSerializer.Deserialize(wide, ref wrapper), "Accepted an oversized fresh collection wrapper.");
+                    if (wrapper.Values != null)
+                        throw new Exception("The reader published a wrapper before checking the collection limit.");
+                    var pair = new BoundedWrapper { Values = new System.Collections.ObjectModel.Collection<int> { 1, 2 } };
+                    LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(pair), ref wrapper);
+                    if (wrapper.Values == null || wrapper.Values.Count != 2 || wrapper.Values[1] != 2)
+                        throw new Exception("The reader rejected a wrapper at its collection limit.");
                 }
 
                 private static void Reject(Action read, string message)

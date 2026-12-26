@@ -46,6 +46,14 @@ internal sealed partial class EnumerableOwnerContext
     /// <returns>Whether the input satisfies the supports check.</returns>
     internal bool Supports(string capability) => _set.FindFormatter(Sequence)?.Supports(capability) == true;
 
+    /// <summary>Whether a fresh target can use the checked native list reader for this element.</summary>
+    internal bool CanReadRawList => !Counted && !ContiguousLayout && !NativeNullableElement && Scalar != "bool" &&
+        _set.Options is { RawListReader: true, PointerCursor: false, SpanCursor: false };
+
+    /// <summary>Whether the binary reader handles a null collection wrapper before reading the length.</summary>
+    internal bool ReadsFreshCollection => CanReadRawList &&
+        _set.FindFormatter(Sequence)?.Definition == "System.Collections.ObjectModel.Collection";
+
     /// <summary>Gets whether the referenced Core can prepare a reused hash set for a direct refill.</summary>
     internal bool HashSetRefill => _set.Options?.HashSetRefill == true;
 
@@ -795,10 +803,10 @@ internal static class EnumerableOwnerTemplate
                         w.Line(reader + " operationState = default;");
                         w.Line("reader.CopyTo(ref operationState);");
                     }
-                    // A null IList has no exact array or list to retain. Let the concrete
-                    // reader check and consume the complete record before publication.
-                    if (spec.InterfaceListReuse && !text && !context.ContiguousLayout && !context.NativeNullableElement &&
-                        scalar != "bool" && set.Options is { RawListReader: true, PointerCursor: false, SpanCursor: false } &&
+                    // A wrapper and an interface can both take ownership of a freshly decoded native list.
+                    if (fact.Family.Kind == CollectionKind.Wrapper && context.ReadsFreshCollection)
+                        CollectionOwnerFile.ReadFresh(context);
+                    else if (spec.InterfaceListReuse && context.CanReadRawList &&
                         set.FindFormatter(sequence) is { Definition: "System.Collections.Generic.IList" } list &&
                         list.Supports("InterfaceTargetReuse"))
                     {

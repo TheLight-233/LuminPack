@@ -79,6 +79,40 @@ public class CollectionFastPathTest
     }
 
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
+    /// <summary>Reads fresh scalar wrappers only from complete records and keeps exact list aliases on refill.</summary>
+    [Fact]
+    public void ScalarWrapperPublishesCompleteLists()
+    {
+        foreach (int count in new[] { 0, 1, 32, 129, 256, 1024, 4096, 6144 })
+        {
+            int[] items = Ints(count);
+            byte[] record = LuminPackSerializer.Serialize(items);
+            Collection<int>? target = null;
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(record.AsSpan(0, record.Length - 1), ref target));
+            Assert.Null(target);
+            Assert.Equal(record.Length, LuminPackSerializer.Deserialize(record, ref target));
+            Assert.Equal(items, Assert.IsType<Collection<int>>(target));
+            target!.Add(123);
+            Assert.Equal(123, target[^1]);
+
+            var list = new List<int> { 9, 11 };
+            var wrapper = new Collection<int>(list);
+            target = wrapper;
+            var prior = list.GetEnumerator();
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(record.AsSpan(0, record.Length - 1), ref target));
+            Assert.Same(wrapper, target);
+            Assert.True(prior.MoveNext());
+            Assert.Equal(record.Length, LuminPackSerializer.Deserialize(record, ref target));
+            Assert.Same(wrapper, target);
+            Assert.Throws<InvalidOperationException>(() => prior.MoveNext());
+            Assert.Equal(items, list);
+            Assert.Equal(items, target);
+            Assert.Equal(4, LuminPackSerializer.Deserialize(new byte[] { 255, 255, 255, 255 }, ref target));
+            Assert.Null(target);
+            Assert.Equal(items, list);
+        }
+    }
+
     /// <summary>Checks listener, derived-type and enumeration behavior when refilling scalar storage.</summary>
     /// <param name="count">The replacement length.</param>
     [Theory]
