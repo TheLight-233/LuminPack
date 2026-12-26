@@ -703,7 +703,18 @@ internal static partial class BinaryEmitter
             if (writes)
             {
                 var write = CircleBinaryEmitter.WriteHeader(model, w, Root("WriteReferenceRecord", genericWrite));
-                Method(ApplyBoundedWrite(model, write), "RootWrite", genericWrite, writeParameters, inline);
+                if (CircleBinaryEmitter.CanWriteSelfLink(model))
+                {
+                    // Pass the registered owner only down direct edges. The normal root starts
+                    // with no owner and the shared entry keeps the stack and buffer checks.
+                    Method(new List<string> { Root("WriteLink", genericWrite) + "(ref writer, input, null, 0);" },
+                        "RootWrite", genericWrite, writeParameters, inline, prepared: true);
+                    w.Blank();
+                    Method(Prepare(write, "RootWrite", writeParameters), "WriteLink", genericWrite,
+                        "(scoped ref " + writer + " writer, " + type + "? input, " + type + "? owner, int ownerId)", inline, prepared: true);
+                }
+                else
+                    Method(ApplyBoundedWrite(model, write), "RootWrite", genericWrite, writeParameters, inline);
                 w.Blank();
                 Alias("RootWriteUnion", "RootWrite", genericWrite, writeParameters, "ref writer, input");
                 w.Blank();
@@ -2549,7 +2560,10 @@ internal static partial class BinaryEmitter
             // A framework member writes through its shared formatter owner, which frames its own null record.
             if (member.Kind == RenderMemberKind.Special)
             {
-                body.Add(member.BinaryFormatter + ".Write<" + WriteProfile(model, w, member) + ">(ref writer, " + owner + "." + member.Name + ");");
+                if (depth == 0 && member.TrackedReference && CircleBinaryEmitter.CanWriteSelfLink(model))
+                    body.Add("WriteLink<" + Profile + ">(ref writer, " + owner + "." + member.Name + ", " + owner + ", reference);");
+                else
+                    body.Add(member.BinaryFormatter + ".Write<" + WriteProfile(model, w, member) + ">(ref writer, " + owner + "." + member.Name + ");");
                 continue;
             }
             if (member.Kind == RenderMemberKind.ForwardedCollection)

@@ -235,6 +235,33 @@ public sealed class ReferenceTrackedCollectionTest
         }
     }
 
+    /// <summary>An active definition uses its own id even when the parent and child have the same scalar values.</summary>
+    [Fact]
+    public void RecursiveWritesKeepTheRegisteredOwnerAcrossIdWidths()
+    {
+        using var state = new LuminPackWriterOptionalState();
+        for (int i = 0; i < 127; i++)
+            Assert.Equal(i, state.TrackReference(new object()));
+
+        var child = new Link { Value = 7 };
+        child.Next = child;
+        var root = new Link { Value = 7, Next = child };
+        Span<byte> bytes = stackalloc byte[64];
+        var writer = new LuminPackWriter(ref bytes, state);
+        writer.Write(root);
+        writer.Write(child);
+        root.Next = root;
+        writer.Write(root);
+        Assert.True(bytes[..writer.Position].SequenceEqual(Convert.FromHexString(
+            "027F0207000000028580000207000000FA858000FA858000FA7F")));
+        Assert.Equal(129, state.TrackReference(new object()));
+
+        state.Reset();
+        writer.Position = 0;
+        writer.Write(root);
+        Assert.True(bytes[..writer.Position].SequenceEqual(Convert.FromHexString("02000207000000FA00")));
+    }
+
     /// <summary>Failed recursive lookups retain the registered shell without publishing the incomplete definition.</summary>
     [Fact]
     public void RecursiveBackReferenceConsumesOnlyCompleteIdComponents()

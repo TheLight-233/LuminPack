@@ -691,6 +691,14 @@ internal static partial class SerializerIssueRegression
                 var definition = methods.Single(m => m.Identifier.ValueText == "ReadReferenceRecord");
                 var record = methods.Single(m => m.Identifier.ValueText == "ReadRecord");
                 bool compactLink = owner == "ChainLinkFormatter";
+                var link = methods.SingleOrDefault(m => m.Identifier.ValueText == "WriteLink");
+                if ((link != null) != compactLink || link != null &&
+                    (!link.Body!.Statements[0].ToString().Contains("EnsureSufficientStack", StringComparison.Ordinal) ||
+                     !link.Body.Statements[1].ToString().Contains("CheckBuffer", StringComparison.Ordinal) ||
+                     !link.Body.ToString().Contains("ReferenceEquals(value, owner)", StringComparison.Ordinal) ||
+                     !methods.Single(m => m.Identifier.ValueText == "WriteReferenceRecord").Body!.ToString()
+                         .Contains("WriteLink<", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("Incorrect recursive writer identity or guard on " + owner);
                 if (!Reader(owner).Body!.Statements[0].ToString().Contains("EnsureSufficientStack", StringComparison.Ordinal) ||
                     !definition.AttributeLists.ToString().Contains("NoInlining", StringComparison.Ordinal) ||
                     definition.ParameterList.Parameters.Count != (compactLink ? 3 : 2) ||

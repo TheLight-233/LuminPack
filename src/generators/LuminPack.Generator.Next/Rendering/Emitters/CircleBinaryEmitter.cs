@@ -33,6 +33,13 @@ internal static class CircleBinaryEmitter
         model.Members.All(m => !m.Property && !m.Volatile && !m.Mirrored && !m.Raw && m.ScopeProfile == null &&
             (m.IsFixed || m.Kind == RenderMemberKind.Text || allowLinks && m.TrackedReference));
 
+    /// <summary>Checks whether direct links can refer back to the definition currently being written.</summary>
+    /// <param name="model">The reference-tracked record being emitted.</param>
+    /// <returns>True when only fixed fields and links to the same guarded writer can occur.</returns>
+    internal static bool CanWriteSelfLink(PayloadRenderModel model) =>
+        model.Recursive && CompactRecord(model) &&
+        model.Members.All(m => m.IsFixed || m.TrackedReference && m.TypeName == model.GlobalName);
+
     /// <summary>Writes null and back references inline and forwards a first occurrence to its record body.</summary>
     /// <param name="model">The tracked declaration.</param>
     /// <param name="w">The source writer.</param>
@@ -49,7 +56,11 @@ internal static class CircleBinaryEmitter
         body.Add("return;");
         body.Add("}");
         body.Add("");
-        body.Add("int reference = writer.OptionState.TrackReference(value);");
+        // A self link already has the id assigned before this definition. Distinct objects
+        // and links to any earlier definition still go through the operation's identity map.
+        body.Add(CanWriteSelfLink(model)
+            ? "int reference = global::System.Object.ReferenceEquals(value, owner) ? ~ownerId : writer.OptionState.TrackReference(value);"
+            : "int reference = writer.OptionState.TrackReference(value);");
         body.Add("if (reference < 0)");
         body.Add("{");
         body.Add("writer.WriteObjectReferenceId((uint)~reference);");
