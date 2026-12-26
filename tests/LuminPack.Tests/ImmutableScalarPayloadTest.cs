@@ -400,6 +400,64 @@ public sealed class ImmutableScalarPayloadTest
         Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(buffer.AsSpan(1, record.Length - 1), ref stack));
     }
 
+    /// <summary>Switches live destinations without returning a peer root or accepting an incomplete match.</summary>
+    [Fact]
+    public void ReplacingAnImmutableRootPreservesBothPreviousValues()
+    {
+        int[] first = Enumerable.Range(0, 32).ToArray();
+        int[] second = Enumerable.Range(128, 32).ToArray();
+        byte[] a = LuminPackSerializer.Serialize(first);
+        byte[] b = LuminPackSerializer.Serialize(second);
+        Check(static (ReadOnlySpan<byte> bytes, ref ImmutableList<int> value) => LuminPackSerializer.Deserialize(bytes, ref value));
+        Check(static (ReadOnlySpan<byte> bytes, ref ImmutableSortedSet<int> value) => LuminPackSerializer.Deserialize(bytes, ref value));
+        Check(static (ReadOnlySpan<byte> bytes, ref ImmutableHashSet<int> value) => LuminPackSerializer.Deserialize(bytes, ref value));
+        Check(static (ReadOnlySpan<byte> bytes, ref IImmutableQueue<int> value) => LuminPackSerializer.Deserialize(bytes, ref value));
+        Check(static (ReadOnlySpan<byte> bytes, ref ImmutableStack<int> value) => LuminPackSerializer.Deserialize(bytes, ref value));
+
+        void Check<T>(ReadTree<T> read) where T : class, IEnumerable<int>
+        {
+            T left = null!;
+            T right = null!;
+            for (int round = 0; round < 4; round++)
+            {
+                left = right = null!;
+                Assert.Equal(a.Length, read(a, ref left));
+                Assert.Equal(b.Length, read(b, ref right));
+            }
+
+            T target = right;
+            for (int round = 0; round < 3; round++)
+            {
+                Assert.Equal(a.Length, read(a, ref target));
+                Assert.NotSame(left, target);
+                Assert.Equal(first, target.ToArray());
+                Assert.Equal(second, right.ToArray());
+                if (IntPtr.Size == 8 && RuntimeFeature.IsDynamicCodeCompiled &&
+                    left is ImmutableStack<int> previous && target is ImmutableStack<int> replacement)
+                    Assert.Same(previous.Pop(), replacement.Pop());
+                left = target;
+                Assert.Equal(a.Length, read(a, ref target));
+                Assert.Same(left, target);
+                Assert.Equal(b.Length, read(b, ref target));
+                Assert.NotSame(right, target);
+                Assert.Equal(second, target.ToArray());
+                Assert.Equal(first, left.ToArray());
+                right = target;
+            }
+
+            var other = first.ToArray();
+            other[5] = 45;
+            byte[] changed = LuminPackSerializer.Serialize(other);
+            Assert.ThrowsAny<Exception>(() => read(changed.AsSpan(0, changed.Length - 1), ref target));
+            Assert.Same(right, target);
+            Assert.Equal(changed.Length, read(changed, ref target));
+            Assert.NotSame(left, target);
+            Assert.Equal(other.OrderBy(x => x), target.OrderBy(x => x));
+            Assert.Equal(first, left.ToArray());
+            Assert.Equal(second, right.ToArray());
+        }
+    }
+
     /// <summary>Warms two records with identical endpoints and checks the complete middle and actual result type.</summary>
     /// <param name="count">The number of integers in the queue.</param>
     [Theory]

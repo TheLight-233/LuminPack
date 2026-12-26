@@ -451,7 +451,8 @@ internal static partial class ImmutableInterfaceOwnerFile
     /// <param name="scalar">The raw scalar type.</param>
     /// <param name="isolated">Whether the caller has a local reader.</param>
     /// <param name="eager">The count at which new sequences can be admitted on first use, or zero to skip retention.</param>
-    private static void SequenceWindow(CodeWriter w, string target, string memory, string scalar, bool isolated, int eager)
+    /// <param name="stack">Whether a replacement can rebuild the top node with public stack operations.</param>
+    private static void SequenceWindow(CodeWriter w, string target, string memory, string scalar, bool isolated, int eager, bool stack = false)
     {
         string reader = isolated ? "operationState" : "reader";
         w.Line("int bytes = checked(length * " + memory + ".SizeOf<" + scalar + ">());");
@@ -465,7 +466,8 @@ internal static partial class ImmutableInterfaceOwnerFile
         w.Line(reader + ".Advance(bytes);");
         w.Line("var window = LuminImmutablePayload.SelectSequence<" + target + ">(");
         w.Line("    " + reader + ".Buffer.Slice(position, bytes), length, " + memory + ".SizeOf<" + scalar + ">(), " +
-            eager + ", value, out var completed, out var snapshot);");
+            eager + ", value, out var completed, out var snapshot" +
+            (stack ? ", static source => source.Pop().Push(source.Peek())" : "") + ");");
         w.Line("if (completed is not null)");
         w.Open();
         w.Line("value = completed;");
@@ -499,7 +501,7 @@ internal static partial class ImmutableInterfaceOwnerFile
     /// <param name="remember">Whether this scalar permits byte-exact immutable reuse.</param>
     internal static void ReadRawStack(CodeWriter w, string target, string memory, string scalar, bool remember)
     {
-        SequenceWindow(w, target, memory, scalar, isolated: true, eager: remember ? 128 : 0);
+        SequenceWindow(w, target, memory, scalar, isolated: true, eager: remember ? 128 : 0, stack: true);
         if (remember)
             w.Line("ref byte start = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(window);");
         w.Line("var stack = BuildStack(ref start, bytes);");

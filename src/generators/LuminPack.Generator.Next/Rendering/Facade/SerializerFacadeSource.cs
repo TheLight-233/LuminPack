@@ -234,7 +234,6 @@ namespace LuminPack
 #endif
             private byte[] _bytes = global::System.Array.Empty<byte>();
             private int _length;
-            private long _treeProbe = -1;
             private long _sequenceProbe = -1;
             private long _secondProbe = -1;
             private LuminImmutablePayload? _previous;
@@ -243,23 +242,70 @@ namespace LuminPack
             internal static bool TryRead<T>(ref LuminPackReader reader, object? current, int bytes, out T value) where T : class
             {
                 value = null!;
-                if (s_last is null || !TryMatch(current, reader.Buffer.Slice(reader.Position, bytes), out value))
+                if (s_last is null || !TryMatch(current, reader.Buffer.Slice(reader.Position, bytes), out value, binary: true))
                     return false;
                 reader.Advance(bytes);
                 return true;
             }
 
-            // Both binary data and fully decoded integer runs retain the raw payload order.
+            // Only a binary replacement of a verified result can reuse another immutable root's nodes.
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            internal static bool TryMatch<T>(object? current, global::System.ReadOnlySpan<byte> decoded, out T value) where T : class
+            internal static bool TryMatch<T>(object? current, global::System.ReadOnlySpan<byte> payload,
+                out T value, bool binary = false, global::System.Func<T, T>? rebuild = null) where T : class
             {
                 var slot = s_last;
-                if (slot != null && (slot.Matches(current, decoded, out value) ||
-                    slot._previous is { } prior && prior.Matches(current, decoded, out value)))
-                    return true;
+                if (slot is not null)
+                {
+                    if (slot.Matches(current, payload, out value))
+                        return true;
+                    if (slot._previous is { } previous)
+                    {
+#if NET10_0_OR_GREATER && !UNITY_5_3_OR_NEWER
+                        if (binary && current is not null)
+                            return TryPair(current, payload, slot, previous, rebuild, out value);
+#endif
+                        return previous.Matches(current, payload, out value);
+                    }
+                }
                 value = null!;
                 return false;
             }
+
+#if NET10_0_OR_GREATER && !UNITY_5_3_OR_NEWER
+            // The most recent match already failed. An unrelated instance always uses the normal builder.
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static bool TryPair<T>(object current, global::System.ReadOnlySpan<byte> payload, LuminImmutablePayload first,
+                LuminImmutablePayload second, global::System.Func<T, T>? rebuild, out T value) where T : class
+            {
+                value = null!;
+                if (!first._result.TryGetTarget(out var known) || !global::System.Object.ReferenceEquals(current, known))
+                {
+                    if (!second._result.TryGetTarget(out known) || !global::System.Object.ReferenceEquals(current, known))
+                        return false;
+                    if (second.HasPayload(payload) && current is T same)
+                    {
+                        value = same;
+                        return true;
+                    }
+                    // The input may instead describe the most recent result.
+                    var temp = first;
+                    first = second;
+                    second = temp;
+                }
+                if (!global::System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeCompiled || first._length == 0 ||
+                    !second.Matches<T>(null, payload, out var matched) ||
+                    current.GetType() != typeof(T) || matched.GetType() != typeof(T))
+                    return false;
+
+                // A replacement has distinct identity. Only immutable descendants are shared.
+                value = rebuild is null ? (T)CopyRoot(matched) : rebuild(matched);
+                second._result.SetTarget(value);
+                return true;
+            }
+
+            [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = ""MemberwiseClone"")]
+            private static extern object CopyRoot(object source);
+#endif
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             private bool Matches<T>(object? current, global::System.ReadOnlySpan<byte> decoded, out T value) where T : class
@@ -268,14 +314,21 @@ namespace LuminPack
                 if (_length == 0 || _length != decoded.Length || !_result.TryGetTarget(out object? target) ||
                     target is not T same || (current is not null && !global::System.Object.ReferenceEquals(current, same)))
                     return false;
-                var snapshot = _bytes.AsSpan(0, decoded.Length);
-                bool equal = decoded.Length < 16
-                    ? global::System.MemoryExtensions.SequenceEqual<byte>(decoded, snapshot)
-                    : global::LuminPack.Code.LuminPackMarshal.MemoryCompare(decoded, snapshot);
-                if (!equal)
+                if (!HasPayload(decoded))
                     return false;
                 value = same;
                 return true;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private bool HasPayload(global::System.ReadOnlySpan<byte> decoded)
+            {
+                if (_length == 0 || _length != decoded.Length)
+                    return false;
+                var snapshot = _bytes.AsSpan(0, decoded.Length);
+                return decoded.Length < 16
+                    ? global::System.MemoryExtensions.SequenceEqual<byte>(decoded, snapshot)
+                    : global::LuminPack.Code.LuminPackMarshal.MemoryCompare(decoded, snapshot);
             }
 
             // Invalidate before replacing the storage. A failed copy cannot associate old results with new bytes.
@@ -293,7 +346,6 @@ namespace LuminPack
                     var next = slot._previous ?? new LuminImmutablePayload();
                     slot._previous = null;
                     next._previous = slot;
-                    next._treeProbe = slot._treeProbe;
                     next._sequenceProbe = slot._sequenceProbe;
                     next._secondProbe = slot._secondProbe;
                     s_last = slot = next;
@@ -311,17 +363,6 @@ namespace LuminPack
             private static uint Sample(global::System.ReadOnlySpan<byte> source) =>
                 global::System.Runtime.InteropServices.MemoryMarshal.Read<uint>(source) ^
                 unchecked(global::System.Runtime.InteropServices.MemoryMarshal.Read<uint>(source.Slice(source.Length - 4)) * 397u);
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            private static bool AdmitShort(global::System.ReadOnlySpan<byte> source)
-            {
-                uint sample = Sample(source);
-                var prior = s_last ??= new LuminImmutablePayload();
-                if (prior._treeProbe == sample)
-                    return true;
-                prior._treeProbe = sample;
-                return false;
-            }
 
             // Skip comparisons and staging when both recent samples differ in a stream of new records.
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -341,7 +382,8 @@ namespace LuminPack
             // future hit, and the nodes must be built from exactly that copy.
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static global::System.ReadOnlySpan<byte> SelectSequence<T>(global::System.ReadOnlySpan<byte> payload,
-                int count, int width, int eager, object? current, out T? cached, out LuminImmutablePayload? snapshot) where T : class
+                int count, int width, int eager, object? current, out T? cached, out LuminImmutablePayload? snapshot,
+                global::System.Func<T, T>? rebuild = null) where T : class
             {
                 cached = null;
                 snapshot = null;
@@ -353,7 +395,7 @@ namespace LuminPack
                     payload.Slice((count >> 1) * width));
                 if (!AdmitSequence(bits, count, eager))
                     return payload;
-                if (TryMatch<T>(current, payload, out var same))
+                if (TryMatch<T>(current, payload, out var same, binary: true, rebuild: rebuild))
                 {
                     cached = same;
                     return payload;
@@ -395,7 +437,7 @@ namespace LuminPack
                         payload.Slice((payload.Length - 4) >> 1));
                 long sample = ((long)count << 32) | bits;
                 var prior = s_last ??= new LuminImmutablePayload();
-                bool repeat = prior._sequenceProbe == sample || (!replacing && prior._secondProbe == sample);
+                bool repeat = prior._sequenceProbe == sample || ((!replacing || count >= 4) && prior._secondProbe == sample);
                 prior._secondProbe = prior._sequenceProbe;
                 prior._sequenceProbe = sample;
                 return repeat;
@@ -409,7 +451,7 @@ namespace LuminPack
             {
                 if (count < MinimumTreeCount || (!replacing && count < MinimumSequenceCount))
                     return AdmitSampledTree(payload, count, replacing);
-                return replacing ? AdmitShort(payload) : AdmitSequence(Sample(payload), count, MinimumSequenceCount);
+                return AdmitSequence(Sample(payload), count, replacing ? int.MaxValue : MinimumSequenceCount);
             }
 
             // A prior result can seed a persistent edit only when all other storage matches.
