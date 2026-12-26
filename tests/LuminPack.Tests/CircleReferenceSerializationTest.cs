@@ -29,6 +29,15 @@ public class CircleReferenceSerializationTest
         Assert.Equal(expected.Length, writer.Position);
         Assert.Equal(expected, storage.ToArray());
 
+        // A definition writes the same tagged id after its member count.
+        storage.Fill(0xAA);
+        var definition = new LuminPackWriter(ref storage);
+        definition.WriteObjectHeader(3);
+        definition.WriteVarInt(referenceId);
+        Assert.Equal(expected.Length, definition.Position);
+        Assert.Equal((byte)3, storage[0]);
+        Assert.True(storage[1..].SequenceEqual(expected.AsSpan(1)));
+
         Span<byte> shortStorage = stackalloc byte[expected.Length - 1];
         shortStorage.Fill(0xAA);
         var shortWriter = new LuminPackWriter(ref shortStorage);

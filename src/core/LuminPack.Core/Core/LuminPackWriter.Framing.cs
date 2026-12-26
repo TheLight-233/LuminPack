@@ -94,6 +94,12 @@ namespace LuminPack.Core
                 return;
             }
             ref byte destination = ref Current;
+            if (x <= ushort.MaxValue)
+            {
+                StoreUInt16VarInt(ref destination, (ushort)x);
+                Advance(3);
+                return;
+            }
             ref byte end = ref StoreExtendedVarInt(ref destination, x);
             Advance((int)Unsafe.ByteOffset(ref destination, ref end));
         }

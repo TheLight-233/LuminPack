@@ -163,6 +163,16 @@ namespace LuminPack.Core
             return ref StoreExtendedVarInt(ref cursor, value);
         }
 
+        /// <summary>Stores a two-byte unsigned payload after its wire tag.</summary>
+        /// <param name="cursor">The first of three reserved bytes.</param>
+        /// <param name="value">The unsigned payload.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void StoreUInt16VarInt(ref byte cursor, ushort value)
+        {
+            cursor = unchecked((byte)VarIntCodes.UInt16);
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref cursor, 1), value);
+        }
+
         /// <summary>Stores a variable-length unsigned integer wider than one byte.</summary>
         /// <param name = "cursor">The caller's current position in reserved room.</param>
         /// <param name = "value">The value, above the single-byte range.</param>
@@ -172,8 +182,7 @@ namespace LuminPack.Core
         {
             if (value <= ushort.MaxValue)
             {
-                cursor = unchecked((byte)VarIntCodes.UInt16);
-                Unsafe.WriteUnaligned(ref Unsafe.Add(ref cursor, 1), (ushort)value);
+                StoreUInt16VarInt(ref cursor, (ushort)value);
                 return ref Unsafe.Add(ref cursor, 3);
             }
             cursor = unchecked((byte)VarIntCodes.UInt32);
@@ -201,6 +210,13 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void WriteExtendedObjectReferenceId(uint referenceId)
         {
+            if (BitConverter.IsLittleEndian && referenceId <= ushort.MaxValue)
+            {
+                EnsureAdditionalCapacity(4);
+                const uint header = LuminPackCode.ReferenceId | ((uint)unchecked((byte)VarIntCodes.UInt16) << 8);
+                Write(header | (referenceId << 16));
+                return;
+            }
             int width = referenceId <= ushort.MaxValue ? 4 : 6;
             EnsureAdditionalCapacity(width);
             ref byte destination = ref Current;
