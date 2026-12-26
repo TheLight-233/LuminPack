@@ -101,6 +101,84 @@ public static partial class LuminPackMarshal
     }
 
 #if NET8_0_OR_GREATER
+    /// <summary>Reuses matching immutable storage or copies a complete short ARM64 payload into a private array.</summary>
+    /// <typeparam name="T">The raw element type.</typeparam>
+    /// <param name="current">The immutable array whose byte width equals the validated payload length.</param>
+    /// <param name="payload">The complete input, between 8 and 96 bytes inclusive.</param>
+    /// <returns>The original array if every byte matches, otherwise an independent copy.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static T[] CopyBlockUnaligned<T>(T[] current, scoped ReadOnlySpan<byte> payload) where T : unmanaged
+    {
+        ref byte source = ref MemoryMarshal.GetReference(payload);
+        ref byte previous = ref Unsafe.As<T, byte>(ref MemoryMarshal.GetArrayDataReference(current));
+        uint length = (uint)payload.Length;
+
+        // Compare complete windows, then reload only on a miss. Holding vectors across
+        // the allocation would spill them. Overlapping windows store identical bytes.
+        if (length <= 16)
+        {
+            nuint last = length - 8;
+            var head = Vector64.LoadUnsafe(ref source) ^ Vector64.LoadUnsafe(ref previous);
+            var tail = Vector64.LoadUnsafe(ref source, last) ^ Vector64.LoadUnsafe(ref previous, last);
+            if ((head | tail) == Vector64<byte>.Zero)
+                return current;
+
+            ref byte destination = ref Allocate(current.Length, out var array);
+            Vector64.LoadUnsafe(ref source).StoreUnsafe(ref destination);
+            Vector64.LoadUnsafe(ref source, last).StoreUnsafe(ref destination, last);
+            return array;
+        }
+
+        if (length <= 32)
+        {
+            nuint last = length - 16;
+            var head = Vector128.LoadUnsafe(ref source) ^ Vector128.LoadUnsafe(ref previous);
+            var tail = Vector128.LoadUnsafe(ref source, last) ^ Vector128.LoadUnsafe(ref previous, last);
+            if ((head | tail) == Vector128<byte>.Zero)
+                return current;
+
+            ref byte destination = ref Allocate(current.Length, out var array);
+            Vector128.LoadUnsafe(ref source).StoreUnsafe(ref destination);
+            Vector128.LoadUnsafe(ref source, last).StoreUnsafe(ref destination, last);
+            return array;
+        }
+
+        if (length <= 64)
+        {
+            nuint last = length - 32;
+            var head = Vector256.LoadUnsafe(ref source) ^ Vector256.LoadUnsafe(ref previous);
+            var tail = Vector256.LoadUnsafe(ref source, last) ^ Vector256.LoadUnsafe(ref previous, last);
+            if (BothHalvesZero(head | tail))
+                return current;
+
+            ref byte destination = ref Allocate(current.Length, out var array);
+            Vector256.LoadUnsafe(ref source).StoreUnsafe(ref destination);
+            Vector256.LoadUnsafe(ref source, last).StoreUnsafe(ref destination, last);
+            return array;
+        }
+        else
+        {
+            // For 65 to 96 bytes the last 32-byte window overlaps or adjoins the first 64.
+            nuint last = length - 32;
+            var head = Difference64(ref source, ref previous, 0);
+            var tail = Vector256.LoadUnsafe(ref source, last) ^ Vector256.LoadUnsafe(ref previous, last);
+            if (BothHalvesZero(head | tail))
+                return current;
+
+            ref byte destination = ref Allocate(current.Length, out var array);
+            CopySliceGroup(ref destination, ref source, 0);
+            Vector256.LoadUnsafe(ref source, last).StoreUnsafe(ref destination, last);
+            return array;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static ref byte Allocate(int count, out T[] array)
+        {
+            array = new T[count];
+            return ref Unsafe.As<T, byte>(ref MemoryMarshal.GetArrayDataReference(array));
+        }
+    }
+
     /// <summary>Copies one complete 64-byte group between disjoint slice ranges.</summary>
     /// <param name="destination">The first output byte.</param>
     /// <param name="source">The first input byte.</param>

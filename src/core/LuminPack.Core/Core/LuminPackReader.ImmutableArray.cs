@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using LuminPack.Code;
 using LuminPack.Option;
 using LuminPack.Utility;
@@ -50,6 +51,13 @@ public ref partial struct LuminPackReader
         var existing = ImmutableCollectionsMarshal.AsArray(current);
         if (existing is not null && existing.Length == count)
         {
+            if (AdvSimd.Arm64.IsSupported && bytes is >= 8 and <= 96)
+            {
+                var storage = LuminPackMarshal.CopyBlockUnaligned(existing, MemoryMarshal.CreateReadOnlySpan(ref payload, bytes));
+                AdvanceValidated(recordBytes);
+                return ImmutableCollectionsMarshal.AsImmutableArray(storage);
+            }
+
             ref byte previous = ref Unsafe.As<T, byte>(ref MemoryMarshal.GetArrayDataReference(existing));
             if (MatchesImmutableStorage<T>(ref payload, ref previous, bytes))
             {

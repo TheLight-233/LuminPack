@@ -43,6 +43,40 @@ public sealed class ImmutableArrayStorageReuseTest
         }
     }
 
+    /// <summary>Checks wide elements across short block boundaries, including equal values with distinct bits.</summary>
+    [Fact]
+    public void RawImmutableArrayPreservesSignedZeroAndTheFollowingRecord()
+    {
+        for (int count = 1; count <= 13; count++)
+        {
+            var original = ImmutableArray.CreateRange(new double[count]);
+            var backing = ImmutableCollectionsMarshal.AsArray(original);
+            int bytes = count * sizeof(double);
+            var buffer = new byte[1 + sizeof(int) + bytes + 1];
+            Span<byte> record = buffer.AsSpan(1);
+            BitConverter.TryWriteBytes(record, count);
+            record[^1] = 42;
+            var bits = MemoryMarshal.Cast<byte, long>(record.Slice(sizeof(int), bytes));
+            for (int index = 0; index < count; index++)
+            {
+                bits[index] = long.MinValue;
+                var reader = new LuminPack.Core.LuminPackReader(ref record);
+                var changed = reader.ReadRawImmutableArray(original);
+                Assert.Equal(record.Length - 1, reader.Position);
+                Assert.NotSame(backing, ImmutableCollectionsMarshal.AsArray(changed));
+                Assert.True(MemoryMarshal.Cast<double, long>(changed.AsSpan()).SequenceEqual(bits));
+
+                var repeat = new LuminPack.Core.LuminPackReader(ref record);
+                var same = repeat.ReadRawImmutableArray(changed);
+                Assert.Same(ImmutableCollectionsMarshal.AsArray(changed), ImmutableCollectionsMarshal.AsArray(same));
+                Assert.Equal(record.Length - 1, repeat.Position);
+                Assert.Equal(42, record[^1]);
+                bits[index] = 0;
+                Assert.True(MemoryMarshal.Cast<double, long>(original.AsSpan()).SequenceEqual(bits));
+            }
+        }
+    }
+
     /// <summary>Rejects truncated raw records and forged widths without publishing storage or moving the cursor.</summary>
     [Fact]
     public void RawImmutableArrayRejectsInvalidWidthsBeforeReading()
