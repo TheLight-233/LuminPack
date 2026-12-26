@@ -166,7 +166,7 @@ public static partial class LuminFrozenConstruction
     /// <param name="reader">The reader immediately after the complete checked count.</param>
     /// <param name="value">The existing frozen set and the result.</param>
     /// <param name="length">The strictly positive encoded element count.</param>
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void ReadRawSetReuse<T>(scoped ref LuminPackReader reader, scoped ref FrozenSet<T>? value, int length)
         where T : unmanaged
     {
@@ -181,13 +181,16 @@ public static partial class LuminFrozenConstruction
                 Unsafe.AreSame(ref reader.CurrentReference, ref Unsafe.Add(ref start, position)))
                 input = buffer.Slice(position, bytes);
 
-            var existing = value;
-            if (!input.IsEmpty && existing is not null && RawSetCertificate<T>.Last is { } previous &&
-                previous.TryGetTarget(out var known) && ReferenceEquals(known, existing) &&
-                LuminPackMarshal.MemoryCompare(input, MemoryMarshal.AsBytes(existing.Items.AsSpan())))
+            if (!input.IsEmpty && RawSetCertificate<T>.Cache is { } entries)
             {
-                reader.Advance(bytes);
-                return;
+                if (value is null && !entries.Recurring(input))
+                    input = default;
+                else if (entries.Find(value, input) is { } match)
+                {
+                    reader.Advance(bytes);
+                    value = match;
+                    return;
+                }
             }
         }
 
@@ -209,7 +212,7 @@ public static partial class LuminFrozenConstruction
 
     /// <summary>Remembers one stock fixed point weakly per raw type and thread.</summary>
     /// <typeparam name="T">The raw element type.</typeparam>
-    private static class RawSetCertificate<T> where T : unmanaged
+    private sealed class RawSetCertificate<T> where T : unmanaged
     {
         /// <summary>Whether the framework freeze uses deterministic callback-free hashing in this runtime.</summary>
         internal static readonly bool Available = RuntimeFeature.IsDynamicCodeCompiled &&
@@ -218,20 +221,88 @@ public static partial class LuminFrozenConstruction
             typeof(T) != typeof(bool) && (typeof(T).IsPrimitive || typeof(T).IsEnum);
 
         /// <summary>The last certified immutable result for the current thread.</summary>
-        [ThreadStatic] internal static WeakReference<FrozenSet<T>>? Last;
+        [ThreadStatic] internal static RawSetCertificate<T>? Cache;
 
-        /// <summary>Records a result whose Items exactly match its checked input in order.</summary>
-        /// <param name="value">The result of ordinary freezing.</param>
+        // Each thread owns two non-resurrecting weak handles. Neither record keeps the
+        // frozen set or a copy of its input bytes alive.
+        private WeakGCHandle<FrozenSet<T>> _first = new(null!, false);
+        private WeakGCHandle<FrozenSet<T>> _second = new(null!, false);
+        private bool _replaceSecond;
+        private uint _recentSample;
+        private uint _olderSample;
+
+        /// <summary>Releases both handles when their thread or closed type goes away.</summary>
+        ~RawSetCertificate()
+        {
+            if (_first.IsAllocated)
+                _first.Dispose();
+            if (_second.IsAllocated)
+                _second.Dispose();
+        }
+
+        /// <summary>Skips indexing fresh streams that keep changing at the sampled positions.</summary>
+        /// <param name="input">The complete nonempty payload.</param>
+        /// <returns>Whether a recent sample may match. Only the full byte comparison authorizes reuse.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool Recurring(ReadOnlySpan<byte> input)
+        {
+            ref byte first = ref MemoryMarshal.GetReference(input);
+            uint sample = input.Length >= 4 ? Unsafe.ReadUnaligned<uint>(ref first) : first;
+            if (input.Length >= 8)
+            {
+                uint middle = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref first, input.Length >> 1));
+                uint tail = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref first, input.Length - 4));
+                sample = System.Numerics.BitOperations.RotateLeft(sample, 11) ^
+                    System.Numerics.BitOperations.RotateLeft(middle, 21) ^ tail;
+            }
+            bool seen = sample == _recentSample || sample == _olderSample;
+            _olderSample = _recentSample;
+            _recentSample = sample;
+            return seen;
+        }
+
+        /// <summary>Checks both weak results, preferring the supplied instance when it is known.</summary>
+        /// <param name="current">The supplied result or null for a fresh read.</param>
+        /// <param name="input">The validated nonempty element bytes.</param>
+        /// <returns>A byte-identical result in recorded enumeration order, if available.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal FrozenSet<T>? Find(FrozenSet<T>? current, ReadOnlySpan<byte> input)
+        {
+            _first.TryGetTarget(out var first);
+            _second.TryGetTarget(out var second);
+            GC.KeepAlive(this);
+            if (current is not null && !ReferenceEquals(current, first))
+            {
+                if (!ReferenceEquals(current, second))
+                    return null;
+                (first, second) = (second, first);
+            }
+            if (Matches(first, input))
+                return first;
+            return Matches(second, input) ? second : null;
+        }
+
+        /// <summary>Requires exact storage and enumeration order, including every floating-point bit.</summary>
+        /// <param name="set">A previously verified result that may have been collected.</param>
+        /// <param name="input">All the bytes following the collection header.</param>
+        /// <returns>Whether the complete bytes match the set in public order.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool Matches(FrozenSet<T>? set, ReadOnlySpan<byte> input) =>
+            set is not null && LuminPackMarshal.MemoryCompare(input, MemoryMarshal.AsBytes(set.Items.AsSpan()));
+
+        /// <summary>Rotates the verified weak results after stock freezing succeeds.</summary>
+        /// <param name="value">The immutable result in exactly the received order.</param>
         internal static void Remember(FrozenSet<T> value)
         {
-            if (Last is { } previous)
-            {
-                previous.SetTarget(value);
-                return;
-            }
             try
             {
-                Last = new WeakReference<FrozenSet<T>>(value);
+                var cache = Cache ??= new RawSetCertificate<T>();
+                if (cache._replaceSecond)
+                    cache._second.SetTarget(value);
+                else
+                    cache._first.SetTarget(value);
+                cache._replaceSecond = !cache._replaceSecond;
+                GC.KeepAlive(cache);
             }
             catch (OutOfMemoryException)
             {

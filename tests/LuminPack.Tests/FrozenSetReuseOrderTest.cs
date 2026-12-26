@@ -9,6 +9,7 @@ using Xunit;
 namespace LuminPackUnitTest;
 
 /// <summary>Checks identity and byte order when reusing an immutable binary frozen set.</summary>
+[Collection(nameof(RuntimeStateCollection))]
 public sealed class FrozenSetReuseOrderTest
 {
     /// <summary>Requires a prior verified result and preserves it when a later record is truncated.</summary>
@@ -34,6 +35,93 @@ public sealed class FrozenSetReuseOrderTest
     }
 
     /// <summary>Preserves the first occurrence and public insertion fallback for nonempty builders.</summary>
+    /// <summary>Verifies the complete payload before retaining or switching between recorded results.</summary>
+    [Theory]
+    [InlineData(8)]
+    [InlineData(256)]
+    public void RecurringRawSetsVerifyTheFullInputAndDestination(int count)
+    {
+        var external = Enumerable.Range(0, count).Select(i => i * 17).ToFrozenSet();
+        var other = Enumerable.Range(0, count).Select(i => i * 17 + 1).ToFrozenSet();
+        byte[] first = LuminPackSerializer.Serialize(external);
+        byte[] second = LuminPackSerializer.Serialize(other);
+        FrozenSet<int>? target = external;
+        var a = Read(first);
+        Assert.NotSame(external, a);
+        var b = Read(second);
+        Assert.True(a.SetEquals(external));
+        Assert.True(b.SetEquals(other));
+        bool supported = RuntimeFeature.IsDynamicCodeCompiled && Environment.Version is { Major: 10 or 11, Minor: 0 } &&
+            typeof(FrozenSet<int>).Assembly.GetName().Version?.Major == Environment.Version.Major;
+        Assert.Equal(supported, ReferenceEquals(a, Read(first)));
+        Assert.Equal(supported, ReferenceEquals(b, Read(second)));
+
+        target = null;
+        for (int i = 0; i < 3; i++)
+        {
+            target = null;
+            a = Read(first);
+            target = null;
+            b = Read(second);
+        }
+        target = null;
+        Assert.Equal(supported, ReferenceEquals(a, Read(first)));
+        target = null;
+        Assert.Equal(supported, ReferenceEquals(b, Read(second)));
+
+        var prior = target;
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(first.AsSpan(0, first.Length - 1), ref target));
+        Assert.Same(prior, target);
+        var changed = (byte[])first.Clone();
+        changed[2 * sizeof(int)] ^= 1;
+        var result = Read(changed);
+        var expected = external.ToArray();
+        expected[1] ^= 1;
+        Assert.True(result.SetEquals(expected));
+        Assert.True(a.SetEquals(external));
+        Assert.True(b.SetEquals(other));
+
+        target = external;
+        var supplied = Read(first);
+        Assert.NotSame(external, supplied);
+        target = external;
+        var replacement = Read(first);
+        Assert.NotSame(supplied, replacement);
+        Assert.Equal(supported, ReferenceEquals(replacement, Read(first)));
+        target = supplied;
+        Assert.Equal(supported, ReferenceEquals(supplied, Read(first)));
+
+        FrozenSet<int> Read(byte[] bytes)
+        {
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref target));
+            return target!;
+        }
+    }
+
+    /// <summary>Both recorded results must remain collectable while the decoding thread is alive.</summary>
+    [Fact]
+    public void RawResultsAreWeak()
+    {
+        var (first, second) = CreateResults();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.False(first.TryGetTarget(out _));
+        Assert.False(second.TryGetTarget(out _));
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static (WeakReference<FrozenSet<int>>, WeakReference<FrozenSet<int>>) CreateResults()
+        {
+            FrozenSet<int> result = FrozenSet<int>.Empty;
+            var first = LuminPackSerializer.Serialize(Enumerable.Range(0, 256).ToFrozenSet());
+            var second = LuminPackSerializer.Serialize(Enumerable.Range(4096, 256).ToFrozenSet());
+            LuminPackSerializer.Deserialize(first, ref result);
+            var left = new WeakReference<FrozenSet<int>>(result);
+            LuminPackSerializer.Deserialize(second, ref result);
+            return (left, new WeakReference<FrozenSet<int>>(result));
+        }
+    }
+
     [Fact]
     public void IntegerBuilderUsesStockOrderAndPreflightsItsWindow()
     {
@@ -71,6 +159,10 @@ public sealed class FrozenSetReuseOrderTest
             FrozenSet<int>? fresh = null;
             LuminPackSerializer.Deserialize(bytes, ref fresh);
             LuminPackSerializer.Deserialize(bytes, ref target);
+            var entries = LuminPackSerializer.Deserialize<int[]>(bytes);
+            var expected = entries.ToHashSet().ToFrozenSet();
+            Assert.Equal(expected.ToArray(), fresh!.ToArray());
+            Assert.Equal(expected.ToArray(), target!.ToArray());
             Assert.Equal(LuminPackSerializer.Serialize(fresh), LuminPackSerializer.Serialize(target));
         }
     }

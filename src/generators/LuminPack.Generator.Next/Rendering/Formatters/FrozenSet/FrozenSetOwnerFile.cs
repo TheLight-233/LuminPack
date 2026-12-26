@@ -72,11 +72,9 @@ internal static class FrozenSetOwnerFile
         bool raw = !c.Counted && c.Supports("ReadFrozenRawSetItems");
         if (raw && rented && c.Supports("ReturnRawFrozenSet") && c.Supports("ReadRawFrozenSetReuse"))
         {
-            w.Line("if (value is not null)");
-            w.Open();
             w.Line("global::LuminPack.Utility.LuminFrozenConstruction.ReadRawSetReuse(ref operationState, ref value, length);");
             w.Line("goto operationComplete_RootRead;");
-            w.Close();
+            return;
         }
         bool ordered = c.Text && c.Supports("FrozenOrder");
         if (ordered)
