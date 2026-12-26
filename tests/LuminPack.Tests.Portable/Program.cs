@@ -1,22 +1,9 @@
 using System.Buffers;
 using System.Text.Json.Nodes;
 using LuminPack;
-using LuminPack.Attribute;
 using LuminPack.Option;
 using LuminPackBenchmark;
 using LuminPackPortableFixtures;
-
-[assembly: LuminPackable(typeof(SimpleClass))]
-[assembly: LuminPackable(typeof(CharacterSaveData))]
-[assembly: LuminPackable(typeof(IFoo))]
-[assembly: LuminPackable(typeof(ItemBase))]
-[assembly: LuminPackable(typeof(SkillBase))]
-[assembly: LuminPackable(typeof(EventLogBase))]
-[assembly: LuminPackable(typeof(Transform))]
-[assembly: LuminPackable(typeof(CharacterStats))]
-[assembly: LuminPackable(typeof(GuildInfo))]
-[assembly: LuminPackable(typeof(ActiveBuff))]
-[assembly: LuminPackable(typeof(Envelope<>))]
 
 if (args is ["write-recursive-lists" or "read-recursive-lists", var recursiveDirectory])
 {

@@ -4,8 +4,12 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- Bind the fixture calls to the local generated facade, as in LuminPack.Tests.Portable. -->
+    <NoWarn>$(NoWarn);CS0436</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../LuminPack.Tests.Portable/BenchmarkContracts.cs" Link="BenchmarkContracts.cs" />
     <ProjectReference Include="../../benchmarks/LuminPack.Benchmark/LuminPack.Benchmark.csproj" />
+    <ProjectReference Include="../../src/generators/LuminPack.Generator.Next/LuminPack.Generator.Next.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>
