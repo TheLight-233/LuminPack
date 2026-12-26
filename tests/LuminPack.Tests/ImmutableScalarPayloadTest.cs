@@ -101,6 +101,58 @@ public sealed class ImmutableScalarPayloadTest
         }
     }
 
+    /// <summary>Records successive end edits and still compares bytes outside all sampled words.</summary>
+    /// <param name="count">The byte count around the three-word sampling boundary.</param>
+    [Theory]
+    [InlineData(23)]
+    [InlineData(24)]
+    [InlineData(25)]
+    [InlineData(49)]
+    public void TreeEndSamplesNeverAuthorizeAnEdit(int count)
+    {
+        Check(ImmutableList<byte>.Empty, static (ReadOnlySpan<byte> bytes, ref ImmutableList<byte> value) =>
+            LuminPackSerializer.Deserialize(bytes, ref value));
+        Check(ImmutableSortedSet<byte>.Empty, static (ReadOnlySpan<byte> bytes, ref ImmutableSortedSet<byte> value) =>
+            LuminPackSerializer.Deserialize(bytes, ref value));
+
+        void Check<T>(T current, ReadTree<T> read) where T : class, IEnumerable<byte>
+        {
+            byte[] items = Enumerable.Range(0, count).Select(i => (byte)(4 * i)).ToArray();
+            foreach (int index in new[] { 0, 0, count - 1, count - 1, count / 2, count / 2 })
+            {
+                var prior = current;
+                byte[] saved = prior.ToArray();
+                items[index]++;
+                byte[] wire = LuminPackSerializer.Serialize(items);
+                byte[] input = new byte[wire.Length + 3];
+                wire.CopyTo(input, 3);
+                Assert.ThrowsAny<Exception>(() => read(input.AsSpan(3, wire.Length - 1), ref current));
+                Assert.Same(prior, current);
+                Assert.Equal(wire.Length, read(input.AsSpan(3), ref current));
+                Assert.NotSame(prior, current);
+                Assert.Equal(items, current.ToArray());
+                Assert.Equal(saved, prior.ToArray());
+                if (IntPtr.Size == 8 && count >= 24 && saved.Length != 0)
+                {
+                    T fresh = null!;
+                    Assert.Equal(wire.Length, read(wire, ref fresh));
+                    Assert.Same(current, fresh);
+                }
+            }
+
+            // At 49 bytes both changes are in the unsampled gaps. At smaller
+            // lengths they exercise edits crossing the boundaries of the words.
+            T retained = current;
+            byte[] before = retained.ToArray();
+            items[9]++;
+            items[^10]++;
+            byte[] changed = LuminPackSerializer.Serialize(items);
+            Assert.Equal(changed.Length, read(changed, ref current));
+            Assert.Equal(items, current.ToArray());
+            Assert.Equal(before, retained.ToArray());
+        }
+    }
+
     /// <summary>Checks sub-word samples, shifted inputs, type identity and complete byte comparisons.</summary>
     [Fact]
     public void ShortTreeSnapshotsCheckEveryByte()

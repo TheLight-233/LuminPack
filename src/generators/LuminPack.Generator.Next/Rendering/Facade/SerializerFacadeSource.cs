@@ -449,14 +449,41 @@ namespace LuminPack
                 return repeat;
             }
 
-            // From eight items a supplied tree can share unchanged branches. Sample
-            // its ends so an interior edit can seed the next fully checked replacement.
-            // Shorter trees and fresh small records also sample the middle.
+            // A change at either end should also be eligible for a path copy. Pack three
+            // independent ten-bit samples below the count in each existing probe.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static bool AdmitTreeEdit(global::System.ReadOnlySpan<byte> payload, int count)
+            {
+                long sample = ((long)count << 32) | TreeWord(payload) |
+                    (TreeWord(payload.Slice((payload.Length - 8) >> 1)) << 10) |
+                    (TreeWord(payload.Slice(payload.Length - 8)) << 20);
+                var slot = s_last ??= new LuminImmutablePayload();
+                // Keep exact two-way alternation eligible as well as a single edit to the latest sample.
+                bool admit = RepeatedTreeSample(slot._sequenceProbe ^ sample) || slot._secondProbe == sample;
+                slot._secondProbe = slot._sequenceProbe;
+                slot._sequenceProbe = sample;
+                return admit;
+            }
+
+            // The high product bits reflect changes anywhere in the checked word.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static long TreeWord(global::System.ReadOnlySpan<byte> source) =>
+                (long)(unchecked(global::System.Runtime.InteropServices.MemoryMarshal.Read<ulong>(source) * 11400714819323198485UL) >> 54);
+
+            // At most one word may differ. Even a perfect match only permits
+            // recording, never reuse or an edit without the full byte comparison.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static bool RepeatedTreeSample(long difference) =>
+                (difference & ~1023L) == 0 || (difference & ~(1023L << 10)) == 0 || (difference & ~(1023L << 20)) == 0;
+
+            // Short trees and fresh small records require a repeated whole sample.
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             private static bool AdmitTree(global::System.ReadOnlySpan<byte> payload, int count, bool replacing)
             {
                 if (count < MinimumTreeCount || (!replacing && count < MinimumSequenceCount))
                     return AdmitSampledTree(payload, count, both: !replacing || count >= 4);
+                if (replacing && global::System.IntPtr.Size == 8 && payload.Length >= 24)
+                    return AdmitTreeEdit(payload, count);
                 return AdmitSequence(Sample(payload), count, replacing ? int.MaxValue : MinimumSequenceCount);
             }
 
