@@ -102,6 +102,44 @@ internal static class SerializerUnionUnityDispatchRegression
                     throw new Exception("A late binary registration must take precedence and leave generated JSON available.");
             }
 
+            private static void CheckShortTagWrite(Root input)
+            {
+                byte[] storage = [91, 92, 93, 94, 95];
+                var shortWindow = storage.AsSpan(1, 3);
+                var writer = new LuminPackWriter(ref shortWindow);
+                try
+                {
+                    LuminPackSerializer.Serialize<Root>(ref writer, in input);
+                    throw new Exception("A Union tag exceeded the destination window.");
+                }
+                catch (Exception error) when (error.GetType().Name == "LuminPackException")
+                {
+                    if (writer.CurrentIndex != 0 || storage is not [91, 92, 93, 94, 95])
+                        throw new Exception("An incomplete tag reservation changed the cursor or output.");
+                }
+            }
+
+            private static void CheckTruncatedCase()
+            {
+                Root input = new OpenDerived { Value = 13, Extra = 14 };
+                var full = LuminPackSerializer.Serialize(input);
+                for (int length = 0; length < full.Length; length++)
+                {
+                    var seed = new OpenDerived { Value = 91, Extra = 92 };
+                    Root result = seed;
+                    try
+                    {
+                        LuminPackSerializer.Deserialize(full.AsSpan(0, length), ref result);
+                        throw new Exception("A truncated Union tag or field run was accepted.");
+                    }
+                    catch (Exception error) when (error.GetType().Name == "LuminPackException")
+                    {
+                        if (!ReferenceEquals(seed, result) || seed is not { Value: 91, Extra: 92 })
+                            throw new Exception("A truncated fixed run changed the reused case.");
+                    }
+                }
+            }
+
             private static void CheckCaseReuse(Root input, Root seed, bool reuse)
             {
                 Root binary = seed;
@@ -132,6 +170,10 @@ internal static class SerializerUnionUnityDispatchRegression
 
             public static void Check()
             {
+                // Standalone tags reserve four bytes. Fixed case writers have a separate headroom contract.
+                CheckShortTagWrite(null!);
+                CheckShortTagWrite(new TextCase());
+                CheckTruncatedCase();
                 CheckCaseReuse(new SealedCase { Value = 21 }, new SealedCase(), true);
                 CheckCaseReuse(new TextCase { Id = 42 }, new OpenCase(), false);
                 CheckCaseReuse(new OpenCase(), new OpenDerived(), false);
@@ -251,6 +293,9 @@ internal static class SerializerUnionUnityDispatchRegression
         Require(generated.Contains("as global::SealedCase", StringComparison.Ordinal) == unity &&
             generated.Contains("AsExact<global::OpenLeaf>", StringComparison.Ordinal),
             "Only sealed Unity cases can use an assignability check for reuse.");
+        Require(generated.Contains("Read<uint>(ref tagCursor)", StringComparison.Ordinal) == unity &&
+            generated.Contains("Write(ref tagCursor,", StringComparison.Ordinal) == unity,
+            "Only Unity should read and write through the captured Union tag address.");
         Require(generated.Contains("StringListProfile<TOptions>.Utf16Length", StringComparison.Ordinal) == unity,
             "The direct short string list writer must be confined to Unity.");
         if (unity)

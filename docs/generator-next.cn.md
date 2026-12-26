@@ -44,6 +44,8 @@ Next 对不超过 32 个 case 的 Union 使用精确类型比较链，直接调�
 
 二进制和 JSON Union 读取器只有在实例的运行时类型与所选 case 完全一致时才复用该实例。在 Unity 中，如果 case 是密封类，`as Case` 转换成功即可证明类型相同。对于非密封类，即使 Union 没有列出任何派生 case，也仍需精确检查类型，以免复用未列出的派生类实例。
 
+在使用 Span 游标的 Unity 目标上，Next 先检查二进制 Union 标签的四字节范围，再从同一地址读出标签并推进游标。单独写入标签时，先预留四字节，再获取写入地址，以免扩容使地址失效。读写两条路径都在分派前更新游标。连续定长字段的读取也会在检查完整宽度后复用已取得的地址。
+
 ## Owner 结构体与共享泛型 Formatter
 
 生成的 Formatter owner 是只含静态操作、无字段的 `readonly` 结构体。Core 为每种操作声明一个接口：`ILuminPackWriter<T>`、`ILuminPackReader<T>`、`ILuminPackJsonWriter<T>` 和 `ILuminPackJsonReader<T>`。这些成员在所有目标框架上都是实例成员，共享代码通过 `default(TFormatter).Write<TOptions>(...)` 调用。调用在每个实例化中绑定到确切的 owner，既不装箱也不分派，转发方法内联后空接收者也随之消失。不使用 static abstract 成员：NativeAOT 无法编译在引用类型元素上共享的泛型代码中的静态虚调用。

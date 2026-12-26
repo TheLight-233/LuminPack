@@ -67,8 +67,7 @@ internal static class UnionEmitter
         {
             w.Line("if (value is null)");
             w.Open();
-            w.Line("writer.EnsureAdditionalCapacity(4);");
-            w.Line("writer.Write(0u);");
+            WriteTag(w, model.Unity && !model.Net8, "0u");
             w.Line("return;");
             w.Close();
             w.Blank();
@@ -401,6 +400,44 @@ internal static class UnionEmitter
     /// <param name="w">The generated source writer.</param>
     internal static void ReadSwitch(PayloadRenderModel model, CodeWriter w) => ReusedElementRead(model, w, PlanFixedReads(model, w), listSlot: false);
 
+    /// <summary>Reserves and publishes a four-byte Union tag before entering the payload writer.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="useCursor">Whether to store from a captured Unity cursor.</param>
+    /// <param name="tag">The unsigned marker or name hash.</param>
+    private static void WriteTag(CodeWriter w, bool useCursor, string tag)
+    {
+        w.Line("writer.EnsureAdditionalCapacity(4);");
+        if (!useCursor)
+        {
+            w.Line("writer.Write(" + tag + ");");
+            return;
+        }
+
+        // Expose the fixed width at the store site instead of an indirect shared-generic advance.
+        w.Line("ref byte tagCursor = ref writer.Cursor;");
+        w.Line(w.A("LuminPackWriter") + ".Write(ref tagCursor, " + tag + ");");
+        w.Line("writer.Cursor = ref " + w.A("Unsafe") + ".Add(ref tagCursor, 4);");
+    }
+
+    /// <summary>Reads a checked name hash and publishes the cursor before dispatching its case.</summary>
+    /// <param name="model">The Union root.</param>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="reader">The input state at the tag.</param>
+    private static void ReadTag(PayloadRenderModel model, CodeWriter w, string reader)
+    {
+        if (!model.Unity || model.Net8)
+        {
+            w.Line("uint tag = " + reader + ".Read<uint>();");
+            return;
+        }
+
+        // IL2CPP leaves a separate GetReference call for each use of a span cursor.
+        w.Line(reader + ".EnsureReadable(4);");
+        w.Line("ref byte tagCursor = ref " + reader + ".Cursor;");
+        w.Line("uint tag = " + w.A("LuminPackReader") + ".Read<uint>(ref tagCursor);");
+        w.Line(reader + ".Cursor = ref " + w.A("Unsafe") + ".Add(ref tagCursor, 4);");
+    }
+
     /// <summary>Emits the root's complete checked case dispatch inside a loop that reads existing slots.</summary>
     /// <param name="model">The Union root whose read operation the loop calls.</param>
     /// <param name="w">The collection source writer.</param>
@@ -413,7 +450,7 @@ internal static class UnionEmitter
         string target = listSlot ? "slot" : "value";
         string exit = listSlot ? "goto elementComplete;" : "return;";
         Reject(model, w);
-        w.Line("uint tag = reader.Read<uint>();");
+        ReadTag(model, w, "reader");
         w.Blank();
         var blocks = SharedBlocks.Plan(fixedReads, "readBlock");
         blocks.Declare(model, w, reuse: true);
@@ -569,7 +606,7 @@ internal static class UnionEmitter
         BinaryEmitter.UnionCaseRead[] fixedReads = null)
     {
         Reject(model, w);
-        w.Line("uint tag = " + reader + ".Read<uint>();");
+        ReadTag(model, w, reader);
         w.Blank();
         fixedReads ??= PlanFixedReads(model, w);
         var blocks = SharedBlocks.Plan(fixedReads, label + "Block");
@@ -1079,8 +1116,7 @@ internal static class UnionEmitter
     {
         w.Line("if (value is null)");
         w.Open();
-        w.Line("writer.EnsureAdditionalCapacity(4);");
-        w.Line("writer.Write(0u);");
+        WriteTag(w, unity, "0u");
         w.Line("return;");
         w.Close();
         w.Line("bool useDefault = " + MatchesDeclaredBinaryProfile(w, model.StandardBinary) + ";");
@@ -1433,8 +1469,7 @@ internal static class UnionEmitter
             }
             else
             {
-                w.Line("writer.EnsureAdditionalCapacity(4);");
-                w.Line("writer.Write(" + NameHash(item) + ");");
+                WriteTag(w, model.Unity && !model.Net8, NameHash(item));
                 w.Line(StructCase(item)
                     ? CaseOwner(model, item) + ".Write<" + Profile + ">(ref writer, in concreteValue);"
                     : w.A("LuminPackSerializer") + ".SerializeUnion_" + item.Readable + "<" + Profile + ">(ref writer, concreteValue);");
@@ -1502,8 +1537,7 @@ internal static class UnionEmitter
             w.Open();
             if (!json)
             {
-                w.Line("writer.EnsureAdditionalCapacity(4);");
-                w.Line("writer.Write(uint.MaxValue);");
+                WriteTag(w, model.Unity && !model.Net8, "uint.MaxValue");
             }
             w.Line("((global::LuminPack.Code." + delegateName + "<" + model.GlobalName + ">)registration." + operation + ")(ref writer, ref value);");
             w.Close();
@@ -1548,8 +1582,7 @@ internal static class UnionEmitter
                     BinaryEmitter.WriteOneOfArm(item, w, "this");
                 else
                 {
-                    w.Line("writer.EnsureAdditionalCapacity(4);");
-                    w.Line("writer.Write(" + NameHash(item) + ");");
+                    WriteTag(w, model.Unity && !model.Net8, NameHash(item));
                     w.Line("var concreteValue = this;");
                     w.Line(StructCase(item)
                         ? CaseOwner(model, item) + ".Write<" + (slot.Profile == Profile ? Profile : w.A(slot.Profile)) + ">(ref writer, in concreteValue);"
@@ -1738,8 +1771,7 @@ internal static class UnionEmitter
     {
         if (!json)
         {
-            w.Line("writer.EnsureAdditionalCapacity(4);");
-            w.Line("writer.Write(" + NameHash(item) + ");");
+            WriteTag(w, model.Unity && !model.Net8, NameHash(item));
             w.Line(w.A("LuminPackSerializer") + ".SerializeUnion_" + item.Readable + "<" + Prefix(item) + profile + ">(ref writer, " + value + ");");
             return;
         }

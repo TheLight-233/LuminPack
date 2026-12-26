@@ -3345,9 +3345,6 @@ internal static partial class BinaryEmitter
                 bool useFieldProof = !union || fixedUnionBlock || freshBlock;
                 string cursor = "cursor" + (cursors++ == 0 ? string.Empty : cursors.ToString(CultureInfo.InvariantCulture));
                 string widthText = Width(members, index, last);
-                // A runtime-sized advance is spelled as the unsigned native offset of the cursor projection.
-                string advance = int.TryParse(widthText, NumberStyles.None, CultureInfo.InvariantCulture, out _) ? widthText
-                    : "unchecked((nint)(uint)((" + widthText + ")))";
                 if (useFieldProof)
                 {
                     body.Add("if (" + (freshBlock ? "freshInstance && " : string.Empty) + Proof(w, members, index, last, "instance", readOnly: false, coreLayout: true) + ")");
@@ -3375,9 +3372,7 @@ internal static partial class BinaryEmitter
                     body.Add("else");
                     body.Add("{");
                 }
-                body.Add("ref byte " + cursor + " = ref reader.Cursor;");
-                body.Add("reader.EnsureReadable(" + widthText + ");");
-                body.Add("reader.Cursor = ref " + w.A("Unsafe") + ".Add(ref reader.Cursor, " + advance + ");");
+                AddFixedReadCursor(model, w, body, cursor, widthText);
                 string offset = "0";
                 for (int item = index; item <= last; item++)
                 {
@@ -3443,6 +3438,23 @@ internal static partial class BinaryEmitter
             AddCollectionBaseRefill(statements, model.CollectionBase, w);
             return statements;
         }
+    }
+
+    /// <summary>Captures and advances a complete checked run of fixed fields.</summary>
+    /// <param name="model">The record that owns the fields.</param>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="body">The receiving read body.</param>
+    /// <param name="cursor">The local used for the subsequent scalar reads.</param>
+    /// <param name="width">The complete byte width expression.</param>
+    private static void AddFixedReadCursor(PayloadRenderModel model, CodeWriter w, List<string> body, string cursor, string width)
+    {
+        string advance = int.TryParse(width, NumberStyles.None, CultureInfo.InvariantCulture, out _) ? width
+            : "unchecked((nint)(uint)((" + width + ")))";
+        // Reuse the captured address on IL2CPP to avoid projecting the same span cursor twice.
+        string start = model.Unity && !model.Net8 ? cursor : "reader.Cursor";
+        body.Add("ref byte " + cursor + " = ref reader.Cursor;");
+        body.Add("reader.EnsureReadable(" + width + ");");
+        body.Add("reader.Cursor = ref " + w.A("Unsafe") + ".Add(ref " + start + ", " + advance + ");");
     }
 
     /// <summary>Transfers a replacement list into the existing derived record without replacing its identity.</summary>
@@ -3653,9 +3665,6 @@ internal static partial class BinaryEmitter
             }
             string cursor = "cursor" + (cursors++ == 0 ? string.Empty : cursors.ToString(CultureInfo.InvariantCulture));
             string widthText = Width(members, index, last);
-            // A runtime-sized advance is spelled as the unsigned native offset of the cursor projection.
-            string advance = int.TryParse(widthText, NumberStyles.None, CultureInfo.InvariantCulture, out _) ? widthText
-                : "unchecked((nint)(uint)((" + widthText + ")))";
             if (prove)
             {
                 body.Add("if (" + Proof(w, members, index, last, owner, readOnly: false, coreLayout: true) + ")");
@@ -3677,9 +3686,7 @@ internal static partial class BinaryEmitter
                 body.Add("else");
                 body.Add("{");
             }
-            body.Add("ref byte " + cursor + " = ref reader.Cursor;");
-            body.Add("reader.EnsureReadable(" + widthText + ");");
-            body.Add("reader.Cursor = ref " + w.A("Unsafe") + ".Add(ref reader.Cursor, " + advance + ");");
+            AddFixedReadCursor(model, w, body, cursor, widthText);
             string offset = "0";
             for (int item = index; item <= last; item++)
             {

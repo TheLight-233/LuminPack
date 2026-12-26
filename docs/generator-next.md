@@ -48,6 +48,8 @@ Next writes up to 32 Union cases through an exact type comparison chain to concr
 
 Binary and JSON Union readers reuse a class instance only when its runtime type exactly matches the selected case. In Unity, a successful `as Case` cast proves this for a sealed class. An unsealed class still requires an exact type check, even when the Union lists no derived cases. This prevents the reader from reusing an instance of an unlisted subtype.
 
+On Unity targets with span cursors, Next reads a binary Union tag from a checked four-byte window and advances from the captured address. A standalone tag write reserves four bytes before capturing its destination, so buffer growth cannot invalidate the address. Both operations publish the cursor before dispatch. Fixed field runs also reuse the captured address after checking their full width.
+
 ## Owner structs and shared generic formatters
 
 Generated formatter owners are field-free `readonly` structs with static operations. Core declares one interface per operation: `ILuminPackWriter<T>`, `ILuminPackReader<T>`, `ILuminPackJsonWriter<T>` and `ILuminPackJsonReader<T>`. Their members are instance members on every target, and shared code calls them as `default(TFormatter).Write<TOptions>(...)`. The call binds to the exact owner of each instantiation without boxing or dispatch, and the empty receiver disappears once the forwarder is inlined. Static abstract members are not used: NativeAOT cannot compile static virtual calls in generic code shared over reference-type elements.
