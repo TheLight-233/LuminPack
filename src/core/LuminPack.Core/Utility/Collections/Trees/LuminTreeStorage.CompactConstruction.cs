@@ -40,7 +40,7 @@ public static partial class LuminTreeStorage
         /// <param name="count">The subtree size.</param>
         /// <param name="empty">The framework's shared empty node.</param>
         /// <returns>The fully linked root.</returns>
-        internal static object Link(T[] items, int start, int count, object empty)
+        internal static object Link(ReadOnlySpan<T> items, int start, int count, object empty)
         {
             if (count == 7)
                 return Node(items[start + 3], Three(items, start, empty), Three(items, start + 4, empty), 7);
@@ -63,7 +63,7 @@ public static partial class LuminTreeStorage
         /// <param name="empty">The framework's shared empty node.</param>
         /// <returns>The frozen parent and both leaves.</returns>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static object Three(T[] items, int start, object empty) =>
+        private static object Three(ReadOnlySpan<T> items, int start, object empty) =>
             Node(items[start + 1], Node(items[start], empty, empty, 1), Node(items[start + 2], empty, empty, 1), 3);
 
         /// <summary>Initializes an unpublished node and freezes it before the parent can observe it.</summary>

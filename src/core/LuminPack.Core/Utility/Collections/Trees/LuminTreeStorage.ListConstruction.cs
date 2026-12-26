@@ -17,9 +17,18 @@ public static partial class LuminTreeStorage
     {
         if ((uint)count > (uint)items.Length)
             LuminPackExceptionHelper.ThrowSpanOutOfRange(count);
-        if (count >= 8 && ListConstruction<T>.Available)
-            return ListConstruction<T>.Build(items, count);
-        return ImmutableList.Create(new ReadOnlySpan<T>(items, 0, count));
+        return CreateImmutableList(new ReadOnlySpan<T>(items, 0, count));
+    }
+
+    /// <summary>Builds a balanced immutable list from a complete, validated native window.</summary>
+    /// <typeparam name="T">The element type.</typeparam>
+    /// <param name="items">The source values, never retained by the list.</param>
+    /// <returns>The immutable list in input order.</returns>
+    public static ImmutableList<T> CreateImmutableList<T>(ReadOnlySpan<T> items)
+    {
+        if (items.Length >= 8 && ListConstruction<T>.Available)
+            return ListConstruction<T>.Build(items);
+        return ImmutableList.Create(items);
     }
 
     /// <summary>Binds the framework list and frozen node constructors for a verified layout.</summary>
@@ -50,12 +59,11 @@ public static partial class LuminTreeStorage
 
         /// <summary>Links the complete nonempty prefix without recursively visiting singleton subtrees.</summary>
         /// <param name="items">The staged items.</param>
-        /// <param name="count">The prefix length.</param>
         /// <returns>The immutable list.</returns>
-        internal static ImmutableList<T> Build(T[] items, int count) =>
+        internal static ImmutableList<T> Build(ReadOnlySpan<T> items) =>
             Wrap(CompactTree<T, ListShape>.Available
-                ? CompactTree<T, ListShape>.Link(items, 0, count, Empty!)
-                : Link(items, 0, count, Empty!));
+                ? CompactTree<T, ListShape>.Link(items, 0, items.Length, Empty!)
+                : Link(items, 0, items.Length, Empty!));
 
         /// <summary>Builds a subtree using the framework's median, with the extra item on the left.</summary>
         /// <param name="items">The staged prefix.</param>
@@ -63,7 +71,7 @@ public static partial class LuminTreeStorage
         /// <param name="count">The number of items, at least two.</param>
         /// <param name="empty">The verified empty node.</param>
         /// <returns>The subtree root.</returns>
-        private static object Link(T[] items, int start, int count, object empty)
+        private static object Link(ReadOnlySpan<T> items, int start, int count, object empty)
         {
             // Complete both leaves in the current frame for a full three-node subtree.
             if (count == 3)
@@ -82,7 +90,7 @@ public static partial class LuminTreeStorage
         /// <returns>Whether the exact runtime layout and constructor bindings passed.</returns>
         private static bool Probe()
         {
-            var list = Build(new T[10], 10);
+            var list = Build(new T[10]);
             if (list.Count != 10)
                 return false;
             var offsets = ImmutableListLayout<T>.Nodes;

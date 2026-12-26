@@ -83,6 +83,40 @@ public sealed partial class TreeNodeAllocationTest
         Assert.ThrowsAny<Exception>(() => LuminTreeStorage.CreateImmutableList(strings, strings.Length + 1));
     }
 
+    /// <summary>Exercises both ancestor bounds, changes of rank and duplicate keys on persistent trees.</summary>
+    [Fact]
+    public void SortedReplacementsMatchFrameworkRemovalAndInsertion()
+    {
+        foreach (int length in new[] { 7, 8, 9, 15, 16, 31, 32, 33, 65 })
+        {
+            var items = Enumerable.Range(0, length).Select(i => 3 * i).ToArray();
+            var original = LuminTreeStorage.CreateImmutableSortedSet(items, length);
+            var reversed = ImmutableSortedSet.CreateRange(Comparer<int>.Create((a, b) => b.CompareTo(a)), items);
+            var uneven = original.Add(-2).Add(-3).Add(-1).Remove(-2);
+            foreach (var set in new[] { original, reversed, uneven })
+            {
+                int[] before = set.ToArray();
+                foreach (int old in before.Append(1000))
+                {
+                    foreach (int replacement in new[] { old, old - 1, old + 1, old - 3, old + 3, old - 4, old + 4, -9, 997 })
+                    {
+                        var changed = LuminTreeStorage.ReplaceImmutableSetItem(set, old, replacement);
+                        var expected = set.Remove(old).Add(replacement);
+                        Assert.Same(set.KeyComparer, changed.KeyComparer);
+                        Assert.Equal(expected.ToArray(), changed.ToArray());
+                        Assert.Equal(expected.Count, changed.Count);
+                        Assert.Equal(expected.Add(999).Remove(3).ToArray(), changed.Add(999).Remove(3).ToArray());
+                    }
+                }
+                Assert.Equal(before, set.ToArray());
+            }
+
+            var list = LuminTreeStorage.CreateImmutableList<int>(items.AsSpan(1));
+            Array.Clear(items);
+            Assert.Equal(Enumerable.Range(1, length - 1).Select(i => 3 * i), list);
+        }
+    }
+
     /// <summary>Checks the count, height, child direction and persistence of both compact trees.</summary>
     [Fact]
     public void CompactScalarNodesMatchFrameworkUpdates()

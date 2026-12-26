@@ -828,6 +828,25 @@ public static partial class LuminTreeStorage
     }
 
 #if NET10_0_OR_GREATER
+    /// <summary>Replaces a distinct default-comparer key while keeping unaffected frozen branches.</summary>
+    /// <typeparam name="T">The key type.</typeparam>
+    /// <param name="source">The previous immutable set.</param>
+    /// <param name="previous">The key removed from the input.</param>
+    /// <param name="replacement">The key now occupying that input position.</param>
+    /// <returns>The result of removing the old key and adding the replacement.</returns>
+    public static ImmutableSortedSet<T> ReplaceImmutableSetItem<T>(ImmutableSortedSet<T> source, T previous, T replacement)
+    {
+        if (source.Count >= 8 && DefaultOrdering<T>.CallbackFree && ReferenceEquals(source.KeyComparer, Comparer<T>.Default) &&
+            BclTrees.ImmutableSortedSet<T>.Available && CompactTree<T, SetShape>.Available)
+        {
+            object root = Field<object>(source, ImmutableSortedSetLayout<T>.Root);
+            object? edited = BclTrees.ImmutableSortedSet<T>.Replace(root, previous, replacement);
+            if (edited is not null)
+                return BclTrees.ImmutableSortedSet<T>.Wrap(edited, source.KeyComparer);
+        }
+        return source.Remove(previous).Add(replacement);
+    }
+
     /// <summary>Links a completed JSON integer set when its input is strictly ascending.</summary>
     /// <param name="items">The staged elements.</param>
     /// <param name="count">The valid element count.</param>
@@ -2171,6 +2190,49 @@ public static partial class LuminTreeStorage
                 ? Field<object>(System.Collections.Immutable.ImmutableSortedSet<T>.Empty, ImmutableSortedSetLayout<T>.Root) : null;
 
             internal static readonly bool Available = Probe();
+
+            /// <summary>Copies a single path if the new key stays between its predecessor and successor.</summary>
+            /// <param name="node">The root of this frozen subtree.</param>
+            /// <param name="previous">The old key.</param>
+            /// <param name="replacement">The new key.</param>
+            /// <returns>The updated root, or null if the key is absent or changes position.</returns>
+            internal static object? Replace(object node, T previous, T replacement)
+            {
+                object? left = Field<object?>(node, CompactAvlNode.Left);
+                if (left is null)
+                    return null;
+                object right = Field<object>(node, CompactAvlNode.Right);
+                T key = Field<T>(node, CompactAvlNode.Key);
+                int before = Comparer<T>.Default.Compare(previous, key);
+                int after = Comparer<T>.Default.Compare(replacement, key);
+                if (before < 0)
+                {
+                    if (after >= 0)
+                        return null;
+                    var updated = Replace(left, previous, replacement);
+                    return updated is null ? null : NewNode(key, updated, right, true);
+                }
+                if (before > 0)
+                {
+                    if (after <= 0)
+                        return null;
+                    var updated = Replace(right, previous, replacement);
+                    return updated is null ? null : NewNode(key, left, updated, true);
+                }
+                // The search established the ancestor bounds. Check the extreme key of the
+                // child on the side toward which the replacement moves.
+                object edge = after < 0 ? left : right;
+                if (after != 0 && !ReferenceEquals(edge, Empty))
+                {
+                    int direction = after < 0 ? CompactAvlNode.Right : CompactAvlNode.Left;
+                    while (!ReferenceEquals(Field<object>(edge, direction), Empty))
+                        edge = Field<object>(edge, direction);
+                    int bound = Comparer<T>.Default.Compare(replacement, Field<T>(edge, CompactAvlNode.Key));
+                    if (after < 0 ? bound <= 0 : bound >= 0)
+                        return null;
+                }
+                return NewNode(replacement, left, right, true);
+            }
 
             /// <summary>Builds a default-comparer set of strictly ascending items.</summary>
             /// <param name="items">The items.</param>
