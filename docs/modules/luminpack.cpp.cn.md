@@ -103,11 +103,13 @@ CLR 矩形数组映射为 `std::optional<rectangular_array<T, Rank>>`，其中 `
 
 跨模型 Tagged 原始块根据导出的偏移构建与 C# 一致的重排和分组转换计划。SIMD 只处理完整窗口，尾部由标量路径处理。异布局读取保留目标填充，同布局复制保留原始字节，写入规范布局时将填充清零。
 
-Reader 在 Release 构建中也会校验输入范围。用 `reader_limits` 限制集合元素数量和解码后的 UTF-16 码元数量。读入缓冲区的操作返回借用目标存储的视图，在使用视图期间保持缓冲区有效。跨布局转换或字符串转换遇到输入输出重叠时，会在堆上暂存输入。
+Reader 在 Release 构建中也会校验输入范围。用 `reader_limits` 限制集合元素数量和解码后的 UTF-16 码元数量。读入缓冲区的操作返回借用目标存储的视图，在使用视图期间保持缓冲区有效。跨布局转换或字符串转换遇到输入输出重叠时，会在覆盖前保留源数据。较大的转换可能需要临时堆存储。
 
-x64 启用 SIMD 时，UTF-16 Length 写入 1–16 个码元会使用与 C# 相同的有界短 Latin-1 路径。写入 17–64 个码元时，若原始 payload 完整放得下且输入输出 payload 不重叠，写入器使用 C# 的头尾路径。UTF-8 Length 写入使用 C# 的短 ASCII 路径，SSE2 和 NEON 支持 4–16 个码元，AVX2 支持 17–32 个码元。ASCII payload 需要完整放得下，且输入输出 payload 不重叠。通用 x64 Latin-1 内核按 CPU 支持和完整块大小选择 AVX-512BW、AVX2 或 SSE2。ARM64 可以用 NEON 扩展 Latin-1。设置 `LUMINPACK_CPP_MAX_SIMD_BITS` 为 `128`、`256` 或 `512` 可限制编译的最大向量宽度。设置 `LUMINPACK_CPP_SIMD=OFF` 使用可移植实现。
+在 x64 和 ARM64 上启用 SIMD 时，UTF-16 Length 写入器会先检查 1–32 个码元的短字符串能否用 Latin-1 表示，再写入紧凑数据。即使目标缓冲区与输入重叠，也只读取传入范围内的码元。SSE2 和 NEON 处理完整的向量分组。在 x64 上，若输入输出不重叠且目标空间足以存放完整原始数据，写入器还有适用于 17–64 个码元的专用路径。
 
-UTF-16 Length 新建字符串和读取符合条件的列表前缀时，使用 C# 的 4–16 码元 Latin-1 扩展路径。每条记录在解码前检查完整窗口与字符串配额。
+UTF-8 Length 写入使用 C# 的短 ASCII 路径，SSE2 和 NEON 支持 4–16 个码元，AVX2 支持 17–32 个码元。ASCII payload 需要完整放得下，且输入输出 payload 不重叠。通用 x64 Latin-1 内核按 CPU 支持和完整块大小选择 AVX-512BW、AVX2 或 SSE2。ARM64 可以用 NEON 扩展 Latin-1。设置 `LUMINPACK_CPP_MAX_SIMD_BITS` 为 `128`、`256` 或 `512` 可限制 x64 编译的最大向量宽度。设置 `LUMINPACK_CPP_SIMD=OFF` 使用可移植实现。
+
+x64 启用 SIMD 后，UTF-16 Length 读取新字符串和符合条件的列表前缀时，使用 C# 的 4–16 码元 Latin-1 扩展路径。每条记录在解码前检查完整窗口与字符串配额。
 
 UTF-8 字节计数用 AVX-512BW、AVX2、SSE2、NEON 或打包字查找 ASCII 前缀终点。较长的 Unicode 输入由 SSE2 和 NEON 在完整向量内计算额外字节并校验代理对，余下部分交给标量解码器。固定 UTF-8 Length 写入使用 C# 的 AVX-512BW 或 AVX2 长 ASCII 分组，以及连续双字节或三字节 UTF-8 字符的 SIMD 路径。写入器先为完整记录预留空间，再写入 payload。ARM64 用 NEON 缩窄完整 Latin-1 块。三字节 BMP 使用常量重排表，可以在单个 ASCII 分隔符后继续处理下一段。
 

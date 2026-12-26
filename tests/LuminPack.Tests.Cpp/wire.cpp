@@ -218,9 +218,9 @@ void short_utf16_records()
     using codec = luminpack::string_codec<luminpack::string_profile::utf16_length>;
     using required = luminpack::required_codec<codec>;
 
-    std::array<char16_t, 16> characters{};
+    std::array<char16_t, 32> characters{};
     for (std::size_t index = 0; index < characters.size(); ++index)
-        characters[index] = static_cast<char16_t>(0xff - index * 11);
+        characters[index] = static_cast<char16_t>(0xff - index * 7);
 
     for (std::size_t length = 1; length <= characters.size(); ++length)
     {
@@ -236,17 +236,24 @@ void short_utf16_records()
             input.require_end();
         };
 
-        std::array<byte, 38> bytes;
+        std::array<byte, sizeof(characters) + sizeof(std::int32_t) + 2> bytes;
         bytes.fill(byte{204});
         writer output(std::span<byte>(bytes).subspan(1, raw_bound));
         codec::write(output, codec::value_type(std::in_place, expected));
         check_compact(output.written());
         check(bytes.front() == byte{204} && bytes[1 + output.written().size()] == byte{204}, "Short UTF-16 write bounds.");
 
-        std::array<char16_t, 20> alias;
+        std::array<char16_t, 36> alias;
         alias.fill(u'\u0100');
         std::ranges::copy(expected, alias.begin());
         output = writer(std::as_writable_bytes(std::span(alias)).first(raw_bound));
+        required::write(output, std::u16string_view(alias.data(), length));
+        check_compact(output.written());
+
+        // The unaligned compact destination shares its header and payload
+        // with the source. The last code unit may be read only before storing.
+        std::ranges::copy(expected, alias.begin());
+        output = writer(std::as_writable_bytes(std::span(alias)).subspan(1, sizeof(std::int32_t) + length));
         required::write(output, std::u16string_view(alias.data(), length));
         check_compact(output.written());
     }

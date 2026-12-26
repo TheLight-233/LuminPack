@@ -292,7 +292,7 @@ struct list_codec
                 std::memmove(record.data() + minimum_size, source.data(), source.size());
             detail::store_count(record, count);
         }
-#if defined(LUMINPACK_CPP_INLINE_SSE2)
+#if defined(LUMINPACK_CPP_INLINE_SSE2) || defined(LUMINPACK_CPP_UTF16_NEON)
         else if constexpr (std::same_as<Element, string_codec<string_profile::utf16_length>>)
         {
             next.write(count);
@@ -482,7 +482,7 @@ public:
         alignas(32) writer next = output;
         auto transaction = detail::version_transaction(context...);
         next.write(detail::collection_count(std::ranges::size(entries)));
-#if defined(LUMINPACK_CPP_INLINE_SSE2)
+#if defined(LUMINPACK_CPP_INLINE_SSE2) || defined(LUMINPACK_CPP_UTF16_NEON)
         if constexpr (std::same_as<Entries, dictionary_type> && scalar_storage<Value> &&
             std::same_as<Key, required_codec<string_codec<string_profile::utf16_length>>>)
             write_utf16_scalar_pairs(next, entries);
@@ -516,7 +516,7 @@ private:
         }
     }
 
-#if defined(LUMINPACK_CPP_INLINE_SSE2)
+#if defined(LUMINPACK_CPP_INLINE_SSE2) || defined(LUMINPACK_CPP_UTF16_NEON)
     static void write_utf16_scalar_pairs(writer& output, const dictionary_type& entries)
     {
         detail::utf16_length_window window(output);

@@ -73,6 +73,8 @@ if(LUMINPACK_CPP_SIMD)
             endif()
             target_compile_definitions(luminpack_cpp PRIVATE LUMINPACK_CPP_AVX512BW LUMINPACK_CPP_LAYOUT_AVX512)
         endif()
+    elseif(CMAKE_SIZEOF_VOID_P EQUAL 8 AND luminpack_arch MATCHES "^(ARM64|arm64|aarch64)(-|$)")
+        target_compile_definitions(luminpack_cpp PUBLIC LUMINPACK_CPP_INLINE_NEON)
     endif()
 endif()
 
