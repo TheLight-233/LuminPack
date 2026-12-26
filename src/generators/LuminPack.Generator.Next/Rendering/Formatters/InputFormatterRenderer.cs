@@ -16,8 +16,9 @@ internal static class InputFormatterRenderer
     {
         if (redirect.Limits.String != int.MaxValue && Matches("System.TimeZoneInfo", target))
             return TimeZoneInfoOwnerFile.RenderInputRead(set);
-        if (set.Options.CheckCultureInfo && Matches(FormatterRegistry.CultureInfo, target))
-            return CultureInfoOwnerFile.Render(set, GeneratedOperations.BinaryRead, checkInput: true);
+        if ((set.Options.CheckCultureInfo || redirect.Limits.String != int.MaxValue) && Matches(FormatterRegistry.CultureInfo, target))
+            return CultureInfoOwnerFile.Render(set, GeneratedOperations.BinaryRead, checkInput: set.Options.CheckCultureInfo,
+                allowCachedRecord: redirect.Limits.String == int.MaxValue);
         // General contracts take precedence over family specializations in the original publisher. Preserve that choice.
         foreach (FormatterModel owner in set.GeneralOwners ?? Array.Empty<FormatterModel>())
             if (owner.Definition != FormatterDefinitions.PayloadReference && Matches(owner.Type, target))

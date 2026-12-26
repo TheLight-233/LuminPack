@@ -118,8 +118,8 @@ internal readonly partial struct SharedFormatterSet : IEquatable<SharedFormatter
     /// <summary>The alias mask the consuming project leaves available.</summary>
     internal readonly int AvailableAliases;
 
-    /// <summary>Whether the referenced runtime exposes the culture-info cache the shared owner resolves names through.</summary>
-    internal readonly bool CultureInfoReuse;
+    /// <summary>The verified cache operations for the shared culture owner.</summary>
+    internal readonly CultureCacheSupport CultureCache;
 
     /// <summary>The sequence owners, sorted by declared sequence spelling.</summary>
     internal readonly SequenceOwnerFact[] SequenceOwners;
@@ -142,13 +142,13 @@ internal readonly partial struct SharedFormatterSet : IEquatable<SharedFormatter
     /// <param name="extension">The extension used by this operation.</param>
     /// <param name="owners">The owners used by this operation.</param>
     /// <param name="availableAliases">The available aliases used by this operation.</param>
-    /// <param name="cultureInfoReuse">The culture info reuse used by this operation.</param>
+    /// <param name="cultureInfoReuse">The culture cache operations available on the referenced runtime.</param>
     /// <param name="sequenceOwners">The sequence owners used by this operation.</param>
     /// <param name="scalars">The scalars used by this operation.</param>
     /// <param name="dictionaryOwners">The dictionary owners used by this operation.</param>
     /// <param name="generalOwners">The general owners used by this operation.</param>
     /// <param name="options">The options used by this operation.</param>
-    private SharedFormatterSet(string extension, string[] owners, int availableAliases, bool cultureInfoReuse,
+    private SharedFormatterSet(string extension, string[] owners, int availableAliases, CultureCacheSupport cultureInfoReuse,
         SequenceOwnerFact[] sequenceOwners, string[] scalars, DictionaryOwnerFact[] dictionaryOwners, FormatterModel[] generalOwners, GeneratorOptions options)
     {
         Options = options;
@@ -156,7 +156,7 @@ internal readonly partial struct SharedFormatterSet : IEquatable<SharedFormatter
         DictionaryOwners = dictionaryOwners;
         Scalars = scalars;
         SequenceOwners = sequenceOwners;
-        CultureInfoReuse = cultureInfoReuse;
+        CultureCache = cultureInfoReuse;
         AvailableAliases = availableAliases;
         Owners = owners;
         Extension = extension;
@@ -188,7 +188,7 @@ internal readonly partial struct SharedFormatterSet : IEquatable<SharedFormatter
     {
         string extension = seed.Extension ?? GeneratedNames.Extension(options.AssemblyName);
         int aliases = seed.Extension == null ? options.AvailableAliases : seed.AvailableAliases;
-        bool cultureInfoReuse = seed.CultureInfoReuse;
+        CultureCacheSupport cultureInfoReuse = seed.CultureCache;
         var facts = new List<SequenceOwnerFact>(seed.SequenceOwners ?? Array.Empty<SequenceOwnerFact>());
         var scalars = new List<string>(seed.Scalars ?? Array.Empty<string>());
         var owners = new List<string>(seed.Owners ?? Array.Empty<string>());
@@ -210,7 +210,10 @@ internal readonly partial struct SharedFormatterSet : IEquatable<SharedFormatter
         }
         foreach (FormatterModel formatter in general.Values)
         {
-            cultureInfoReuse |= formatter.Supports("CanReuseCultureInfo");
+            if (formatter.Supports("CanReuseCultureInfo"))
+                cultureInfoReuse |= CultureCacheSupport.Name;
+            if (formatter.Supports("CanReadCachedCulture"))
+                cultureInfoReuse |= CultureCacheSupport.Record;
             if (formatter.Payload != null)
                 Walk(formatter.Payload, options, facts, scalars, owners, dictionaries, ref cultureInfoReuse, requirements);
         }
@@ -227,7 +230,7 @@ internal readonly partial struct SharedFormatterSet : IEquatable<SharedFormatter
     /// <param name="keys">Receives the owner type keys.</param>
     internal static void CollectKeys(IEnumerable<TypeModel> models, GeneratorOptions options, IEnumerable<MemberModel>? roots, HashSet<string> keys)
     {
-        bool cultureInfoReuse = false;
+        CultureCacheSupport cultureInfoReuse = CultureCacheSupport.None;
         var facts = new List<SequenceOwnerFact>();
         var scalars = new List<string>();
         var owners = new List<string>();
@@ -264,7 +267,7 @@ internal readonly partial struct SharedFormatterSet : IEquatable<SharedFormatter
 
     /// <inheritdoc/>
     public bool Equals(SharedFormatterSet other) => Extension == other.Extension && SameStrings(Owners, other.Owners) &&
-        AvailableAliases == other.AvailableAliases && CultureInfoReuse == other.CultureInfoReuse && Equals(Options, other.Options) &&
+        AvailableAliases == other.AvailableAliases && CultureCache == other.CultureCache && Equals(Options, other.Options) &&
         SameFacts(SequenceOwners, other.SequenceOwners) && SameStrings(Scalars, other.Scalars) &&
         SameDictionaries(DictionaryOwners, other.DictionaryOwners) &&
         SameGeneral(GeneralOwners, other.GeneralOwners);
@@ -276,7 +279,7 @@ internal readonly partial struct SharedFormatterSet : IEquatable<SharedFormatter
     public override int GetHashCode()
     {
         int hash = (Extension == null ? 0 : Extension.GetHashCode()) ^ AvailableAliases ^
-            (CultureInfoReuse ? 1 << 20 : 0);
+            ((int)CultureCache << 20);
         // The fact and scalar hashes combine with XOR, so the sorted order never changes the result.
         if (SequenceOwners != null)
             for (int index = 0; index < SequenceOwners.Length; index++)
@@ -356,10 +359,10 @@ internal readonly partial struct SharedFormatterSet : IEquatable<SharedFormatter
     /// <param name="scalars">The scalars supplied to <c>Walk</c>.</param>
     /// <param name="owners">The owners supplied to <c>Walk</c>.</param>
     /// <param name="dictionaries">The dictionaries supplied to <c>Walk</c>.</param>
-    /// <param name="cultureInfoReuse">Whether to enable culture info reuse for this operation.</param>
+    /// <param name="cultureInfoReuse">The culture cache operations required by the current owners.</param>
     /// <param name="visited">The visited supplied to <c>Walk</c>.</param>
     private static void Walk(TypeModel model, GeneratorOptions options, List<SequenceOwnerFact> facts,
-        List<string> scalars, List<string> owners, List<DictionaryOwnerFact> dictionaries, ref bool cultureInfoReuse,
+        List<string> scalars, List<string> owners, List<DictionaryOwnerFact> dictionaries, ref CultureCacheSupport cultureInfoReuse,
         HashSet<string> visited)
     {
         if (!visited.Add(model.Identity.GlobalName))
@@ -399,11 +402,11 @@ internal readonly partial struct SharedFormatterSet : IEquatable<SharedFormatter
     /// <param name="scalars">The scalars supplied to <c>WalkMember</c>.</param>
     /// <param name="owners">The owners supplied to <c>WalkMember</c>.</param>
     /// <param name="dictionaries">The dictionaries supplied to <c>WalkMember</c>.</param>
-    /// <param name="cultureInfoReuse">Whether to enable culture info reuse for this operation.</param>
+    /// <param name="cultureInfoReuse">The culture cache operations required by the current owners.</param>
     /// <param name="visited">The visited supplied to <c>WalkMember</c>.</param>
     /// <param name="text">Whether to enable text for this operation.</param>
     private static void WalkMember(MemberModel member, GeneratorOptions options, List<SequenceOwnerFact> facts, List<string> scalars,
-        List<string> owners, List<DictionaryOwnerFact> dictionaries, ref bool cultureInfoReuse, HashSet<string> visited, ref bool text)
+        List<string> owners, List<DictionaryOwnerFact> dictionaries, ref CultureCacheSupport cultureInfoReuse, HashSet<string> visited, ref bool text)
     {
         switch (member)
         {
@@ -414,7 +417,7 @@ internal readonly partial struct SharedFormatterSet : IEquatable<SharedFormatter
             // managed struct, a versioned record or a record beside a dictionary keeps the original pipeline.
             case CultureInfoMember culture:
                 owners.Add(FormatterRegistry.CultureInfo);
-                cultureInfoReuse |= culture.CanReuse;
+                cultureInfoReuse |= culture.Cache;
                 break;
             // A framework member always publishes its own owner; every direct write path calls the owner in place.
             case ScalarMember { Builtin: true } builtin:
@@ -463,10 +466,10 @@ internal readonly partial struct SharedFormatterSet : IEquatable<SharedFormatter
     /// <param name="scalars">The scalars supplied to <c>WalkRoot</c>.</param>
     /// <param name="owners">The owners supplied to <c>WalkRoot</c>.</param>
     /// <param name="dictionaries">The dictionaries supplied to <c>WalkRoot</c>.</param>
-    /// <param name="cultureInfoReuse">Whether to enable culture info reuse for this operation.</param>
+    /// <param name="cultureInfoReuse">The culture cache operations required by the current owners.</param>
     /// <param name="visited">The visited supplied to <c>WalkRoot</c>.</param>
     private static void WalkRoot(MemberModel member, GeneratorOptions options, List<SequenceOwnerFact> facts, List<string> scalars,
-        List<string> owners, List<DictionaryOwnerFact> dictionaries, ref bool cultureInfoReuse, HashSet<string> visited)
+        List<string> owners, List<DictionaryOwnerFact> dictionaries, ref CultureCacheSupport cultureInfoReuse, HashSet<string> visited)
     {
         bool text = false;
         switch (member)
@@ -495,10 +498,10 @@ internal readonly partial struct SharedFormatterSet : IEquatable<SharedFormatter
     /// <param name="dictionaries">The dictionary owners collected so far.</param>
     /// <param name="options">The options governing the operation.</param>
     /// <param name="facts">The facts supplied to <c>CollectDictionary</c>.</param>
-    /// <param name="cultureInfoReuse">Whether to enable culture info reuse for this operation.</param>
+    /// <param name="cultureInfoReuse">The culture cache operations required by the current owners.</param>
     /// <param name="visited">The visited supplied to <c>CollectDictionary</c>.</param>
     private static void CollectDictionary(DictionaryMember member, GeneratorOptions options, List<string> scalars, List<string> owners,
-        List<DictionaryOwnerFact> dictionaries, List<SequenceOwnerFact> facts, ref bool cultureInfoReuse, HashSet<string> visited)
+        List<DictionaryOwnerFact> dictionaries, List<SequenceOwnerFact> facts, ref CultureCacheSupport cultureInfoReuse, HashSet<string> visited)
     {
         // A packable class value publishes a payload owner and the owners its record body needs.
         if (member.Nested != null)
@@ -573,11 +576,11 @@ internal readonly partial struct SharedFormatterSet : IEquatable<SharedFormatter
     /// <param name="scalars">The scalars supplied to <c>Collect</c>.</param>
     /// <param name="owners">The owners supplied to <c>Collect</c>.</param>
     /// <param name="dictionaries">The dictionaries supplied to <c>Collect</c>.</param>
-    /// <param name="cultureInfoReuse">Whether to enable culture info reuse for this operation.</param>
+    /// <param name="cultureInfoReuse">The culture cache operations required by the current owners.</param>
     /// <param name="visited">The visited supplied to <c>Collect</c>.</param>
     private static void Collect(CollectionMember member, GeneratorOptions options,
         List<SequenceOwnerFact> facts, List<string> scalars,
-        List<string> owners, List<DictionaryOwnerFact> dictionaries, ref bool cultureInfoReuse, HashSet<string> visited)
+        List<string> owners, List<DictionaryOwnerFact> dictionaries, ref CultureCacheSupport cultureInfoReuse, HashSet<string> visited)
     {
         // A list of raw key and value pairs publishes its own pair owner.
         if (member.Shape is { EntryType: not null, Key: not null } pair && (pair.ValueText || pair.Value != null))
@@ -645,10 +648,10 @@ internal readonly partial struct SharedFormatterSet : IEquatable<SharedFormatter
     /// <param name="scalars">The scalars supplied to <c>CollectForwarded</c>.</param>
     /// <param name="owners">The owners supplied to <c>CollectForwarded</c>.</param>
     /// <param name="dictionaries">The dictionaries supplied to <c>CollectForwarded</c>.</param>
-    /// <param name="cultureInfoReuse">Whether to enable culture info reuse for this operation.</param>
+    /// <param name="cultureInfoReuse">The culture cache operations required by the current owners.</param>
     /// <param name="visited">The visited supplied to <c>CollectForwarded</c>.</param>
     private static void CollectForwarded(MemberModel member, GeneratorOptions options, List<SequenceOwnerFact> facts,
-        List<string> scalars, List<string> owners, List<DictionaryOwnerFact> dictionaries, ref bool cultureInfoReuse, HashSet<string> visited)
+        List<string> scalars, List<string> owners, List<DictionaryOwnerFact> dictionaries, ref CultureCacheSupport cultureInfoReuse, HashSet<string> visited)
     {
         if (member is CollectionMember sequence)
             Collect(sequence, options, facts, scalars, owners, dictionaries, ref cultureInfoReuse, visited);

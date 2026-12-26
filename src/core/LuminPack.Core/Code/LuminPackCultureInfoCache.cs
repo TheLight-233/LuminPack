@@ -3,6 +3,9 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using LuminPack.Core;
+using LuminPack.Option;
+using LuminPack.Utility;
 
 namespace LuminPack.Code;
 
@@ -10,17 +13,76 @@ namespace LuminPack.Code;
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class LuminPackCultureInfoCache
 {
-    [ThreadStatic] private static string? _name;
-    [ThreadStatic] private static bool _nameChecked;
-    [ThreadStatic] private static CultureInfo? _culture;
-    [ThreadStatic] private static WeakReference<Dictionary<string, CultureInfo>>? _owner;
+    [ThreadStatic] private static CultureEntry _entry;
+
+    /// <summary>Groups the name, policy and compact bytes in one thread-local slot.</summary>
+    private struct CultureEntry
+    {
+        internal string? Name;
+        internal bool Checked;
+        internal CultureInfo? Culture;
+        internal WeakReference<Dictionary<string, CultureInfo>>? Owner;
+        internal ulong FirstWord;
+        internal ulong LastWord;
+        internal int Width;
+    }
+
     private static readonly bool Available = Probe();
 
     private readonly struct TrustedName;
     private readonly struct CheckedName;
 
     /// <summary>Gets a bounded name candidate for the existing checked string reader.</summary>
-    public static string? Name => _name;
+    public static string? Name => _entry.Name;
+
+    /// <summary>Checks the complete compact binary record and the current framework cache before reusing a culture.</summary>
+    /// <typeparam name="TOptions">The binary profile selected by the generated owner.</typeparam>
+    /// <param name="reader">The input at the culture object marker.</param>
+    /// <param name="requireCheckedName">Whether the cached name must have passed platform validation.</param>
+    /// <param name="culture">The current read-only culture on a complete match.</param>
+    /// <returns>Whether the full record was consumed.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool TryReadCachedCulture<TOptions>(scoped ref LuminPackReader reader, bool requireCheckedName, out CultureInfo? culture)
+        where TOptions : struct, ILuminPackOptions
+    {
+        culture = null;
+        if (typeof(TOptions) != typeof(LuminPackUtf16LengthOptions) || !BitConverter.IsLittleEndian)
+            return false;
+        ref var entry = ref _entry;
+        // Only a successful framework probe and a confirmed table entry can set Culture.
+        var cached = entry.Culture;
+        int width = entry.Width;
+        if (cached is null || (requireCheckedName && !entry.Checked) || width == 0 || !reader.CanReadRectangularRecord(width))
+            return false;
+        ref byte start = ref reader.Cursor;
+        if (((LuminPackReader.Read<ulong>(ref start) ^ entry.FirstWord) |
+            (LuminPackReader.Read<ulong>(ref Unsafe.Add(ref start, width - sizeof(ulong))) ^ entry.LastWord)) != 0 ||
+            !entry.Owner!.TryGetTarget(out var owner) || !ReferenceEquals(owner, Volatile.Read(ref NameCache(null))))
+            return false;
+        reader.Advance(width);
+        culture = cached;
+        return true;
+    }
+
+    /// <summary>Stores the complete marker, compact header and ASCII payload when two overlapping words cover it.</summary>
+    /// <param name="name">A canonical ASCII name verified against the framework table.</param>
+    private static void RememberRecord(string name)
+    {
+        int width = 1 + sizeof(int) + name.Length;
+        if (Unsafe.SizeOf<IntPtr>() != 8 || !BitConverter.IsLittleEndian || width is < 8 or > 16)
+        {
+            _entry.Width = 0;
+            return;
+        }
+        Span<byte> record = stackalloc byte[16];
+        record[0] = 0;
+        LuminPackWriter.Write(ref record[1], StringSerializer.Latin1Header(name.Length));
+        for (int i = 0; i < name.Length; ++i)
+            record[1 + sizeof(int) + i] = (byte)name[i];
+        _entry.FirstWord = LuminPackReader.Read<ulong>(ref record[0]);
+        _entry.LastWord = LuminPackReader.Read<ulong>(ref record[width - sizeof(ulong)]);
+        _entry.Width = width;
+    }
 
     /// <summary>Resolves a decoded name through the framework or its verified canonical cache entry.</summary>
     /// <param name="name">The decoded culture name.</param>
@@ -43,26 +105,26 @@ public static class LuminPackCultureInfoCache
             return CultureInfo.GetCultureInfo(checkName ? LuminPackCultureInfoInput.AllowedName(name) : name);
 
         var table = Volatile.Read(ref NameCache(null));
-        bool repeated = string.Equals(name, _name, StringComparison.Ordinal);
-        if (repeated && (!checkName || _nameChecked) && _culture is { } cached && table is not null &&
-            _owner!.TryGetTarget(out var owner) && ReferenceEquals(table, owner))
+        bool repeated = string.Equals(name, _entry.Name, StringComparison.Ordinal);
+        if (repeated && (!checkName || _entry.Checked) && _entry.Culture is { } cached && table is not null &&
+            _entry.Owner!.TryGetTarget(out var owner) && ReferenceEquals(table, owner))
             return cached;
 
-        if (checkName && !(repeated && _nameChecked))
+        if (checkName && !(repeated && _entry.Checked))
         {
             name = LuminPackCultureInfoInput.AllowedName(name);
             if (repeated)
             {
-                repeated = string.Equals(name, _name, StringComparison.Ordinal);
-                _nameChecked = repeated;
+                repeated = string.Equals(name, _entry.Name, StringComparison.Ordinal);
+                _entry.Checked = repeated;
             }
         }
         var resolved = CultureInfo.GetCultureInfo(name);
-        _culture = null;
+        _entry.Culture = null;
         if (!repeated)
         {
-            _name = name.Length <= 85 && name == resolved.Name ? resolved.Name : null;
-            _nameChecked = checkName;
+            _entry.Name = name.Length <= 85 && name == resolved.Name ? resolved.Name : null;
+            _entry.Checked = checkName;
             return resolved;
         }
         if (table is null || !ReferenceEquals(table, Volatile.Read(ref NameCache(null))))
@@ -76,11 +138,12 @@ public static class LuminPackCultureInfoCache
         {
             if (!table.TryGetValue(key, out var canonical) || !ReferenceEquals(resolved, canonical))
                 return resolved;
-            if (_owner is null)
-                _owner = new(table);
+            if (_entry.Owner is null)
+                _entry.Owner = new(table);
             else
-                _owner.SetTarget(table);
-            _culture = canonical;
+                _entry.Owner.SetTarget(table);
+            RememberRecord(name);
+            _entry.Culture = canonical;
         }
         return resolved;
     }

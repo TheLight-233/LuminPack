@@ -1,6 +1,9 @@
+extern alias ModelBasedAnalyzer;
+
 using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using ModelBasedGenerator = ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator;
 
 internal static partial class SerializerFrameworkEntryRegression
 {
@@ -18,9 +21,59 @@ internal static partial class SerializerFrameworkEntryRegression
             var driver = Create(parse).RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
             Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
             Execute(output);
+            VerifyNextCulture(compilation, parse, mode);
             if (mode == "Minimal") VerifyTypeNameCapability(compilation, references, parse, driver);
         }
         Console.WriteLine("Passed type-name wire forms and allocations, culture/URI/lazy graph round trips, failure publication and runtime capability edits in four tiers.");
+    }
+
+    /// <summary>Checks Next member readers with and without the compact runtime operation.</summary>
+    /// <param name="compilation">The existing consumer, including its generation tier.</param>
+    /// <param name="parse">The target parser configuration.</param>
+    /// <param name="mode">The consumer generation tier.</param>
+    private static void VerifyNextCulture(CSharpCompilation compilation, CSharpParseOptions parse, string mode)
+    {
+        const string source = """
+            using System;
+            using System.Globalization;
+            using LuminPack;
+            using LuminPack.Attribute;
+            [assembly:LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
+            [LuminPackable]
+            public sealed class Locale { public CultureInfo Culture; }
+            public static class FrameworkEntry
+            {
+                public static void Check()
+                {
+                    var bytes = LuminPackSerializer.Serialize(new Locale { Culture = CultureInfo.GetCultureInfo("fr-FR") });
+                    for (int i = 0; i < 5; i++)
+                    {
+                        if (i == 3) CultureInfo.InvariantCulture.ClearCachedData();
+                        var result = LuminPackSerializer.Deserialize<Locale>(bytes.AsSpan());
+                        if (!ReferenceEquals(result.Culture, CultureInfo.GetCultureInfo("fr-FR")))
+                            throw new InvalidOperationException("Stale culture in a generated payload.");
+                    }
+                }
+            }
+            """;
+        var tree = compilation.SyntaxTrees.Single();
+        bool edit = mode == "Minimal";
+        compilation = compilation.ReplaceSyntaxTree(tree, CSharpSyntaxTree.ParseText(source.Replace("MODE", mode, StringComparison.Ordinal), parse, "Locale.cs"));
+        var original = compilation.References.OfType<PortableExecutableReference>().Single(reference => Path.GetFileName(reference.FilePath) == "LuminPack.Core.dll");
+        GeneratorDriver CreateNext() => CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
+        var driver = CreateNext();
+        foreach (string? missing in edit ? new string?[] { null, "TryReadCachedCulture", "LuminPackCultureInfoCache.ResolveCulture", null } : [null])
+        {
+            var current = missing == null ? compilation : compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+                FrameworkRuntimeMetadata.WithoutMethods(original.FilePath!, missing)));
+            driver = driver.RunGeneratorsAndUpdateCompilation(current, out var output, out var diagnostics);
+            Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
+            Require(Trees(driver).Any(text => text.Contains("TryReadCachedCulture<TLuminProfile>", StringComparison.Ordinal)) == (missing == null),
+                "Stale Next compact culture reader capability in " + compilation.AssemblyName + " after hiding " + missing);
+            if (edit)
+                Require(Trees(driver).SequenceEqual(Trees(CreateNext().RunGenerators(current))), "Stale Next reader after culture metadata edits.");
+            Execute(output);
+        }
     }
 
     /// <summary>Replaces the optional writer capability and compares retained generation and execution with a fresh driver.</summary>

@@ -1,3 +1,4 @@
+using LuminPack.SourceGenerator.Next.Model;
 using LuminPack.SourceGenerator.Next.Rendering.Emitters;
 
 namespace LuminPack.SourceGenerator.Next.Rendering.Formatters;
@@ -12,14 +13,15 @@ internal static class CultureInfoOwnerFile
     /// <param name="set">The required owners and the extension container.</param>
     /// <param name="operations">The operations requested for this owner.</param>
     /// <returns>The complete source.</returns>
-    internal static string Render(SharedFormatterSet set, GeneratedOperations operations) => Render(set, operations, checkInput: false);
+    internal static string Render(SharedFormatterSet set, GeneratedOperations operations) => Render(set, operations, checkInput: false, allowCachedRecord: true);
 
     /// <summary>Renders the owner with a checked name resolver for untrusted binary input.</summary>
     /// <param name="set">The required owners and extension container.</param>
     /// <param name="operations">The operations requested for this owner.</param>
     /// <param name="checkInput">Whether the binary read must check culture names.</param>
+    /// <param name="allowCachedRecord">Whether the owner can consume a complete record without a policy redirect.</param>
     /// <returns>The complete source.</returns>
-    internal static string Render(SharedFormatterSet set, GeneratedOperations operations, bool checkInput)
+    internal static string Render(SharedFormatterSet set, GeneratedOperations operations, bool checkInput, bool allowCachedRecord = false)
     {
         using var w = new CodeWriter(set.AvailableAliases);
         string serializer = w.A("LuminPackSerializer");
@@ -35,7 +37,8 @@ internal static class CultureInfoOwnerFile
         string inline = w.MethodImpl("AggressiveInlining");
         string extension = set.Extension!;
         string cache = "global::LuminPack.Code.LuminPackCultureInfoCache";
-        string resolve = set.CultureInfoReuse ? cache + ".ResolveCulture" : "global::System.Globalization.CultureInfo.GetCultureInfo";
+        bool reuse = (set.CultureCache & CultureCacheSupport.Name) != 0;
+        string resolve = reuse ? cache + ".ResolveCulture" : "global::System.Globalization.CultureInfo.GetCultureInfo";
         string resolveBinary = checkInput ? "global::LuminPack.Code.LuminPackCultureInfoInput.ResolveCulture" : resolve;
 
         return FormatterOwnerFile.Render(w, operations, "internal static partial class LuminRoots_CultureInfo", "internal static partial class Binary_" + extension + "_CultureInfo",
@@ -148,13 +151,27 @@ internal static class CultureInfoOwnerFile
                     w.Line("    scoped ref global::System.Globalization.CultureInfo value)");
                     w.Line("    where TLuminProfile : struct, " + options);
                     w.Open();
+                    bool shortRecord = allowCachedRecord && reuse && (set.CultureCache & CultureCacheSupport.Record) != 0;
+                    if (shortRecord)
+                    {
+                        w.Line("if (" + cache + ".TryReadCachedCulture<TLuminProfile>(ref reader, " + (checkInput ? "true" : "false") + ", out var cached))");
+                        w.Open();
+                        w.Line("value = cached;");
+                        w.Line("return;");
+                        w.Close();
+                        w.Line("ReadName(ref reader, ref value);");
+                        w.Blank();
+                        w.Line(w.MethodImpl("NoInlining"));
+                        w.Line("static void ReadName(scoped ref " + reader + " reader, scoped ref global::System.Globalization.CultureInfo value)");
+                        w.Open();
+                    }
                     w.Line("if (!reader.TryReadObjectHead())");
                     w.Open();
                     w.Line("value = null;");
                     w.Line("return;");
                     w.Close();
                     w.Blank();
-                    if (set.CultureInfoReuse)
+                    if (reuse)
                     {
                         w.Line("var name = value?.GetType() == typeof(global::System.Globalization.CultureInfo) && value.IsReadOnly");
                         w.Line("    ? value.Name");
@@ -164,6 +181,8 @@ internal static class CultureInfoOwnerFile
                         w.Line("var name = value?.GetType() == typeof(global::System.Globalization.CultureInfo) && value.IsReadOnly ? value.Name : null;");
                     w.Line("var str = reader.Read<TLuminProfile>(name);");
                     w.Line("value = " + resolveBinary + "(str ?? string.Empty);");
+                    if (shortRecord)
+                        w.Close();
                     w.Close();
                     w.Blank();
                     break;
@@ -274,7 +293,7 @@ internal static class CultureInfoOwnerFile
                     w.Line("return;");
                     w.Close();
                     w.Blank();
-                    if (set.CultureInfoReuse)
+                    if (reuse)
                     {
                         w.Line("string str = " + cache + ".Name!;");
                         w.Line("if (str is not null && reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.String)");

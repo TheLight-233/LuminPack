@@ -7,6 +7,37 @@ namespace LuminPack.SourceGenerator.Next.Analysis;
 /// <summary>Preserves the runtime capability checks of specialized framework formatters.</summary>
 internal static class FormatterBuiltinCapabilities
 {
+    /// <summary>Checks both culture operations for standalone formatters and declared members.</summary>
+    /// <param name="compilation">The consuming compilation.</param>
+    /// <param name="type">The framework culture type.</param>
+    /// <returns>The cache operations available in this runtime.</returns>
+    internal static CultureCacheSupport GetCultureCacheSupport(Compilation compilation, ITypeSymbol type)
+    {
+        var cache = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCultureInfoCache");
+        if (cache?.DeclaredAccessibility != Accessibility.Public ||
+            !cache.GetMembers("Name").OfType<IPropertySymbol>().Any(property => property.IsStatic &&
+                property.GetMethod?.DeclaredAccessibility == Accessibility.Public && property.Type.SpecialType == SpecialType.System_String) ||
+            !cache.GetMembers("ResolveCulture").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, Arity: 0, DeclaredAccessibility: Accessibility.Public, Parameters.Length: 1 } &&
+                SymbolEqualityComparer.Default.Equals(method.ReturnType, type) &&
+                method.Parameters[0] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_String }))
+            return CultureCacheSupport.None;
+        var binary = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader");
+        var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        if (binary is not null && options is not null &&
+            cache.GetMembers("TryReadCachedCulture").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, Arity: 1, DeclaredAccessibility: Accessibility.Public, ReturnsByRef: false,
+                    ReturnsByRefReadonly: false, ReturnType.SpecialType: SpecialType.System_Boolean, Parameters.Length: 3 } &&
+                method.Parameters[0].RefKind == RefKind.Ref && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, binary) &&
+                method.Parameters[1] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Boolean } &&
+                method.Parameters[2].RefKind == RefKind.Out && SymbolEqualityComparer.Default.Equals(method.Parameters[2].Type, type) &&
+                method.TypeParameters[0].HasValueTypeConstraint && !method.TypeParameters[0].HasUnmanagedTypeConstraint &&
+                method.TypeParameters[0].ConstraintTypes.Length == 1 &&
+                SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options)))
+            return CultureCacheSupport.Name | CultureCacheSupport.Record;
+        return CultureCacheSupport.Name;
+    }
+
     /// <summary>Checks the catalog record operations against the referenced runtime.</summary>
     /// <param name="compilation">The consuming compilation and its runtime references.</param>
     /// <param name="type">The time-zone type.</param>
@@ -190,9 +221,11 @@ internal static class FormatterBuiltinCapabilities
 
         if (display == "global::System.Globalization.CultureInfo")
         {
-            var cache = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCultureInfoCache");
-            if (cache?.DeclaredAccessibility == Accessibility.Public && cache.GetMembers("Name").OfType<IPropertySymbol>().Any(property => property.IsStatic && property.GetMethod?.DeclaredAccessibility == Accessibility.Public && property.Type.SpecialType == SpecialType.System_String) && cache.GetMembers("ResolveCulture").OfType<IMethodSymbol>().Any(method => method.IsStatic && method.Arity == 0 && method.DeclaredAccessibility == Accessibility.Public && SymbolEqualityComparer.Default.Equals(method.ReturnType, type) && method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None && method.Parameters[0].Type.SpecialType == SpecialType.System_String))
+            var support = GetCultureCacheSupport(compilation, type);
+            if ((support & CultureCacheSupport.Name) != 0)
                 result.Add("CanReuseCultureInfo");
+            if ((support & CultureCacheSupport.Record) != 0)
+                result.Add("CanReadCachedCulture");
         }
 
         if (display == "global::System.Version")

@@ -205,7 +205,7 @@ internal static partial class TypeModelFactory
         private readonly Dictionary<ITypeSymbol, MemberModel?> _roots = new Dictionary<ITypeSymbol, MemberModel?>(SymbolEqualityComparer.Default);
         private readonly Dictionary<INamedTypeSymbol, bool> _packedFields = new Dictionary<INamedTypeSymbol, bool>(SymbolEqualityComparer.Default);
         private readonly object _gate = new object();
-        private bool? _canReuseCultureInfo;
+        private CultureCacheSupport? _cultureCache;
 
         /// <summary>Initializes a <c>Session</c> from the supplied data.</summary>
         /// <param name="compilation">The compilation that supplies source symbols and references.</param>
@@ -256,25 +256,6 @@ internal static partial class TypeModelFactory
             MemberModel? model = Classify(new MemberSite("Root", type, isVolatile: false, containing: null), MemberStorage.Field, _assemblyPolicy,
                 _compilation.GetSpecialType(SpecialType.System_Object), depth: 0, issues, new Path());
             return issues.Count == 0 ? model : null;
-        }
-
-        /// <summary>Whether the referenced runtime exposes the validated culture-info cache the shared owner uses.</summary>
-        private bool CanReuseCultureInfo => _canReuseCultureInfo ??= CultureInfoCacheAvailable();
-
-        /// <summary>Checks the cache declaration the generated owner resolves names through.</summary>
-        /// <returns>Whether <c>LuminPack.Code.LuminPackCultureInfoCache.Name</c> and <c>ResolveCulture</c> are public.</returns>
-        private bool CultureInfoCacheAvailable()
-        {
-            INamedTypeSymbol? cache = _compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCultureInfoCache");
-            return cache?.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public &&
-                cache.GetMembers("Name").OfType<IPropertySymbol>().Any(property => property.IsStatic &&
-                    property.GetMethod?.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public &&
-                    property.Type.SpecialType == SpecialType.System_String) &&
-                cache.GetMembers("ResolveCulture").OfType<IMethodSymbol>().Any(method => method.IsStatic && method.Arity == 0 &&
-                    method.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public &&
-                    method.ReturnType.ToDisplayString() == "System.Globalization.CultureInfo" &&
-                    method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None &&
-                    method.Parameters[0].Type.SpecialType == SpecialType.System_String);
         }
 
         /// <summary>Returns a completed model when one exists, otherwise analyzes one payload and records it.</summary>
@@ -757,7 +738,8 @@ internal static partial class TypeModelFactory
                 return new TextMember(name, storage, policy);
             if (IsCultureInfo(type))
                 return new CultureInfoMember(name, storage, policy, type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-                    type.NullableAnnotation == NullableAnnotation.Annotated, storage == MemberStorage.AutoProperty, CanReuseCultureInfo);
+                    type.NullableAnnotation == NullableAnnotation.Annotated, storage == MemberStorage.AutoProperty,
+                    _cultureCache ??= FormatterBuiltinCapabilities.GetCultureCacheSupport(_compilation, type));
             // A key and value pair, a nullable or lazy value or a tuple of raw scalars and strings has a closed generic owner.
             if (GenericIdentity.Of(type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)) is { } genericIdentity)
                 return new SpecialMember(name, storage, policy, "global::" + genericIdentity, false, storage == MemberStorage.AutoProperty);

@@ -146,6 +146,18 @@ internal sealed class TextMember : MemberModel
     protected override bool EqualsCore(MemberModel other) => true;
 }
 
+/// <summary>The independently probed runtime operations used by generated culture owners.</summary>
+[Flags]
+internal enum CultureCacheSupport
+{
+    /// <summary>Resolve names through the framework.</summary>
+    None = 0,
+    /// <summary>Reuse a verified read-only culture by name.</summary>
+    Name = 1,
+    /// <summary>Match complete compact binary records before resolving a name.</summary>
+    Record = 2
+}
+
 /// <summary>A culture-info member, written and read through its shared generated formatter owner.</summary>
 internal sealed class CultureInfoMember : MemberModel
 {
@@ -158,8 +170,8 @@ internal sealed class CultureInfoMember : MemberModel
     /// <summary>Whether the member is an auto-property whose storage is reached through the layout mirror.</summary>
     internal readonly bool Property;
 
-    /// <summary>Whether the referenced runtime exposes <c>LuminPack.Code.LuminPackCultureInfoCache</c>.</summary>
-    internal readonly bool CanReuse;
+    /// <summary>The culture operations available on the referenced runtime.</summary>
+    internal readonly CultureCacheSupport Cache;
 
     /// <summary>Captures a culture-info member.</summary>
     /// <param name="name">The name to look up or emit.</param>
@@ -168,12 +180,12 @@ internal sealed class CultureInfoMember : MemberModel
     /// <param name="declared">The declared supplied to <c>CultureInfoMember</c>.</param>
     /// <param name="nullable">Whether the type can hold a null value.</param>
     /// <param name="property">Whether to enable property for this operation.</param>
-    /// <param name="canReuse">Whether to enable can reuse for this operation.</param>
+    /// <param name="cache">The cache operations available on the referenced runtime.</param>
     internal CultureInfoMember(string name, MemberStorage storage, WirePolicy policy, string declared, bool nullable, bool property,
-        bool canReuse)
+        CultureCacheSupport cache)
         : base(name, storage, policy)
     {
-        CanReuse = canReuse;
+        Cache = cache;
         Property = property;
         Nullable = nullable;
         Declared = declared;
@@ -183,7 +195,7 @@ internal sealed class CultureInfoMember : MemberModel
     protected override bool EqualsCore(MemberModel other)
     {
         var member = (CultureInfoMember)other;
-        return Declared == member.Declared && Nullable == member.Nullable && Property == member.Property && CanReuse == member.CanReuse;
+        return Declared == member.Declared && Nullable == member.Nullable && Property == member.Property && Cache == member.Cache;
     }
 }
 
