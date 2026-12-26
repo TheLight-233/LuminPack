@@ -30,6 +30,36 @@ public sealed class ScalarStorageReuseTest
         }
     }
 
+    /// <summary>Reads unaligned records from reused list storage without disturbing bytes beyond the new count.</summary>
+    [Fact]
+    public void ConcreteListsReadOverlappingStorage()
+    {
+        Span<byte> empty = default;
+        var reader = new LuminPack.Core.LuminPackReader(ref empty);
+        foreach (int count in new[] { 1, 4, 8, 9, 16, 17, 24, 31, 32, 33, 64, 127, 128, 129, 1024 })
+        {
+            int[] source = Enumerable.Range(0, count).Select(i => i * 7919 - 257).ToArray();
+            byte[] record = LuminPackSerializer.Serialize(source);
+            foreach (int offset in new[] { 0, 1, 4, 13 })
+            {
+                int[] storage = reader.CreateFreshListArray<int>(count + 8, out var list);
+                list.RemoveRange(count, 8);
+                var original = list;
+                var iterator = list.GetEnumerator();
+                Span<byte> bytes = MemoryMarshal.AsBytes(storage.AsSpan());
+                bytes.Fill(0xAD);
+                record.CopyTo(bytes.Slice(offset));
+                byte[] expected = bytes.ToArray();
+                MemoryMarshal.AsBytes(source.AsSpan()).CopyTo(expected);
+                Assert.Equal(record.Length, LuminPackSerializer.Deserialize(bytes.Slice(offset, record.Length), ref list));
+                Assert.Same(original, list);
+                Assert.Throws<InvalidOperationException>(() => iterator.MoveNext());
+                Assert.Equal(source, list);
+                Assert.True(bytes.SequenceEqual(expected));
+            }
+        }
+    }
+
     /// <summary>Checks the capacity, initial references and subsequent version transitions of fresh list storage.</summary>
     [Fact]
     public void InitialListStorageContainsOnlyDefaultItems()
