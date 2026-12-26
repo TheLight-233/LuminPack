@@ -92,6 +92,40 @@ public static partial class LuminTreeStorage
     {
         internal static readonly bool Available = Check(Probe);
 
+        internal static readonly bool CanCopyEmpty = Available && IntPtr.Size == 8 &&
+            Environment.Version is { Major: 10 or 11, Minor: 0 } && Check(ProbeEmptyCopy);
+
+        /// <summary>Reuses the default comparer state of the empty integer set in a distinct instance.</summary>
+        /// <param name="root">The completed frozen tree of distinct integer keys.</param>
+        /// <param name="count">The number of nodes in the tree.</param>
+        /// <returns>The newly wrapped tree.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static ImmutableHashSet<int> AttachIntegers(object root, int count)
+        {
+            // Install both fields on the unpublished copy only. The shared empty set stays untouched.
+            var result = (ImmutableHashSet<int>)Clone(ImmutableHashSet<int>.Empty);
+            Field<object>(result, ImmutableHashSetLayout<int>.Root) = root;
+            Field<int>(result, ImmutableHashSetLayout<int>.Count) = count;
+            return result;
+        }
+
+        /// <summary>Checks the copied root, default comparer, empty sentinel and persistent edits.</summary>
+        /// <returns>Whether a private copy can wrap an ordered integer tree.</returns>
+        private static bool ProbeEmptyCopy()
+        {
+            var empty = ImmutableHashSet<int>.Empty;
+            var original = ImmutableHashSet.Create(-11, 0, 9);
+            object root = Field<object>(original, ImmutableHashSetLayout<int>.Root);
+            var copy = AttachIntegers(root, original.Count);
+            var edited = copy.Remove(0).Add(13);
+            return !ReferenceEquals(empty, copy) && ReferenceEquals(copy.KeyComparer, empty.KeyComparer) &&
+                ReferenceEquals(Field<object>(copy, ImmutableHashSetLayout<int>.Root), root) &&
+                copy.Count == original.Count && copy.SequenceEqual(original) && copy.Contains(0) &&
+                !edited.Contains(0) && edited.Contains(13) && !copy.Contains(13) &&
+                empty.IsEmpty && ReferenceEquals(Field<object>(empty, ImmutableHashSetLayout<int>.Root),
+                    ImmutableHashSetConstructors<int>.EmptyTree);
+        }
+
         /// <summary>Checks the bound constructor independently of the fallback layout probe.</summary>
         /// <returns>Whether the wrapper preserves the linked tree and default comparer.</returns>
         private static bool Probe()

@@ -86,7 +86,10 @@ public static partial class LuminTreeStorage
         {
             object root = LinkOrderedIntegers((int[])(object)items, 0, count,
                 ImmutableHashSetConstructors<int>.EmptyTree!, ImmutableHashSetConstructors<int>.EmptyList!);
-            return (ImmutableHashSet<T>)(object)wrap(root, ImmutableHashSetConstructors<int>.Comparer, count);
+            var result = ImmutableHashSetConstructorLayout.CanCopyEmpty
+                ? ImmutableHashSetConstructorLayout.AttachIntegers(root, count)
+                : wrap(root, ImmutableHashSetConstructors<int>.Comparer, count);
+            return (ImmutableHashSet<T>)(object)result;
         }
 #endif
         if (count == 1)

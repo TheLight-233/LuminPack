@@ -20,6 +20,37 @@ public sealed partial class TreeNodeAllocationTest
         Assert.Equal(new long[] { 7, 11 }, items);
     }
 
+    /// <summary>Checks repeated integer trees against their shared empty sentinel and later builder edits.</summary>
+    [Fact]
+    public void FrameworkHashIntegerRootsRemainPrivate()
+    {
+        var empty = ImmutableHashSet<int>.Empty;
+        foreach (int[] items in new int[][]
+        {
+            [int.MinValue], [-3, int.MaxValue], [int.MinValue, -1, 0, 1, int.MaxValue],
+            [7, -4, 11, 7], [13, 13], Enumerable.Range(-64, 129).ToArray()
+        })
+        {
+            var expected = ImmutableHashSet.CreateRange(items);
+            var first = LuminTreeStorage.CreateFrameworkImmutableHashSet(items, items.Length);
+            var second = LuminTreeStorage.CreateFrameworkImmutableHashSet(items, items.Length);
+            Assert.NotSame(first, second);
+            Assert.Same(empty.KeyComparer, first.KeyComparer);
+            Assert.Equal(expected.ToArray(), first.ToArray());
+            var builder = first.ToBuilder();
+            Assert.True(builder.Remove(items[0]));
+            Assert.True(builder.Add(1234));
+            var changed = builder.ToImmutable();
+            Assert.Equal(expected.Remove(items[0]).Add(1234).ToArray(), changed.ToArray());
+            Assert.True(first.Contains(items[0]));
+            Assert.False(first.Contains(1234));
+            Assert.Equal(expected.ToArray(), second.ToArray());
+            Assert.Same(empty, ImmutableHashSet<int>.Empty);
+            Assert.Empty(empty);
+            Assert.Equal(new[] { 1234 }, empty.Add(1234).ToArray());
+        }
+    }
+
     /// <summary>Requires duplicate and colliding framework sets to allocate only their final owner and reachable nodes.</summary>
     /// <param name="count">The decoded element count around collision-list rotation boundaries.</param>
     [Theory]
