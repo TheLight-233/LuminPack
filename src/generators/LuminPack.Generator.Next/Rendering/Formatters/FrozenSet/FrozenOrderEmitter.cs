@@ -19,8 +19,11 @@ internal static class FrozenOrderEmitter
         }
         else
             ImmutableInterfaceOwnerFile.TextProbeGuard(w);
+        if (!json)
+            w.Line("int frozenStart = operationState.Position;");
         w.Line("global::System.ReadOnlySpan<ushort> frozenOrder = default;");
-        w.Line("var frozen = track ? LuminFrozenOrder.Find<" + type + ">(value, " + (json ? "-1" : "length") + ", out frozenOrder) : null;");
+        w.Line("var frozen = track ? LuminFrozenOrder.Find<" + type + ">(value, " + (json ? "-1" : "length") + ", out frozenOrder" +
+            (json ? "" : ", operationState.Buffer.Slice(frozenStart)") + ") : null;");
         w.Line("bool matching = frozen is not null;");
         w.Line("int frozenIndex = 0;");
     }
@@ -99,11 +102,20 @@ internal static class FrozenOrderEmitter
         w.Line("var result = global::System.Collections.Frozen." + family + ".To" + family + "(" + builder + ");");
         w.Line("if (track && frozenIndex >= 16 && frozenIndex <= 4096 && result.Count == frozenIndex)");
         w.Open();
-        w.Line("var firstEntry = " + builder + ".GetEnumerator();");
-        w.Line("firstEntry.MoveNext();");
-        w.Line("int hint = " + (map ? "global::System.HashCode.Combine(firstEntry.Current.Key, firstEntry.Current.Value)" :
-            "global::System.Collections.Generic.EqualityComparer<" + key + ">.Default.GetHashCode(firstEntry.Current!)") + ";");
-        w.Line("if (LuminFrozenOrder.Admit(result, hint))");
+        if (builder == "staged")
+        {
+            w.Line("var firstEntry = " + builder + ".GetEnumerator();");
+            w.Line("firstEntry.MoveNext();");
+            w.Line("int hint = " + (map ? "global::System.HashCode.Combine(firstEntry.Current.Key, firstEntry.Current.Value)" :
+                "global::System.Collections.Generic.EqualityComparer<" + key + ">.Default.GetHashCode(firstEntry.Current!)") + ";");
+        }
+        else
+        {
+            w.Line("int frozenBytes = operationState.Position - frozenStart;");
+            w.Line("int hint = LuminFrozenOrder.Hint(operationState.Buffer.Slice(frozenStart, frozenBytes));");
+        }
+        w.Line(builder == "staged" ? "if (LuminFrozenOrder.Admit(result, hint))" :
+            "if (LuminFrozenOrder.Admit(result, hint, value is null ? frozenIndex : 0, frozenBytes))");
         w.Open();
         w.Line("var positions = " + runtime + "RentDictionary<" + key + ", int>(frozenIndex);");
         w.Line("try");

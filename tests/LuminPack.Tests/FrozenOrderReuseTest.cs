@@ -48,6 +48,49 @@ public sealed class FrozenOrderReuseTest
         }
     }
 
+    /// <summary>Checks the shared position budget and full comparisons for two recurring binary inputs.</summary>
+    /// <param name="count">The number of positions required by each result.</param>
+    /// <param name="fits">Whether both position arrays fit the shared budget.</param>
+    [Theory]
+    [InlineData(16, true)]
+    [InlineData(2048, true)]
+    [InlineData(2049, false)]
+    public void AlternatingFreshMapsCheckEveryValue(int count, bool fits)
+    {
+        var input = Enumerable.Range(0, count).ToDictionary(i => "key-" + i);
+        string key = "key-" + (count / 2);
+        byte[] first = LuminPackSerializer.Serialize(input);
+        input[key] = -1;
+        byte[] second = LuminPackSerializer.Serialize(input);
+        for (int i = 0; i < 2; i++)
+        {
+            Read(first);
+            Read(second);
+        }
+
+        var left = Read(first);
+        var right = Read(second);
+        Assert.Equal(fits, ReferenceEquals(left, Read(first)));
+        Assert.Equal(fits, ReferenceEquals(right, Read(second)));
+        Assert.Equal(count / 2, left[key]);
+        Assert.Equal(-1, right[key]);
+        var target = left;
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(second.AsSpan(0, second.Length - 1), ref target));
+        Assert.Same(left, target);
+        input[key] = -2;
+        var changed = Read(LuminPackSerializer.Serialize(input));
+        Assert.Equal(-2, changed[key]);
+        Assert.Equal(count / 2, left[key]);
+        Assert.Equal(-1, right[key]);
+
+        static FrozenDictionary<string, int> Read(byte[] bytes)
+        {
+            FrozenDictionary<string, int> result = null!;
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref result));
+            return result;
+        }
+    }
+
     /// <summary>Exercises mismatches near each end and in the middle of an ordered pair prefix.</summary>
     /// <param name="index">The first value that changes.</param>
     [Theory]

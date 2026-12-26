@@ -82,19 +82,32 @@ namespace LuminPack
             internal static readonly global::System.WeakReference<TValue> Last = new global::System.WeakReference<TValue>(null!);
         }
 
-        // One weak frozen result per thread. Only positions in its public arrays survive the read.
+        // Two weak frozen results can share one budget for positions in their public arrays.
         private sealed class LuminFrozenOrder
         {
             [ThreadStatic] private static LuminFrozenOrder? s_last;
+            private const int Limit = 4096;
             private readonly global::System.WeakReference<object> _result = new global::System.WeakReference<object>(null!);
             private ushort[] _positions = global::System.Array.Empty<ushort>();
             private int _count;
             private int _hint;
             private global::System.Type? _family;
+            private int? _previousHint;
+            private int _bytes;
+            private LuminFrozenOrder? _previous;
 
-            internal static T? Find<T>(T? current, int count, out global::System.ReadOnlySpan<ushort> order) where T : class
+            // Only selects a candidate or suppresses indexing. Never proves a payload match.
+            internal static int Hint(global::System.ReadOnlySpan<byte> data) =>
+                global::LuminPack.Internal.XxHash3.Hash64(ref MemoryMarshal.GetReference(data), (uint)data.Length).GetHashCode();
+
+            internal static T? Find<T>(T? current, int count, out global::System.ReadOnlySpan<ushort> order,
+                global::System.ReadOnlySpan<byte> input = default) where T : class
             {
                 var slot = s_last;
+                if (slot?._previous is { } previous && previous._count == count && previous._family == typeof(T) &&
+                    (current is null ? slot._count != count || input.Length < slot._bytes || Hint(input.Slice(0, slot._bytes)) != slot._hint :
+                        previous._result.TryGetTarget(out var prior) && global::System.Object.ReferenceEquals(current, prior)))
+                    slot = previous;
                 if (slot is not null && slot._count != 0 && (count < 0 || count == slot._count) &&
                     slot._result.TryGetTarget(out var target) && target is T candidate &&
                     (current is null || global::System.Object.ReferenceEquals(current, candidate)))
@@ -106,15 +119,32 @@ namespace LuminPack
                 return null;
             }
 
-            // This hint only skips indexing changing inputs. A hit always requires every decoded item to match.
-            internal static bool Admit<T>(T result, int hint)
+            // Require a recurrence before splitting the position budget between two fresh binary results.
+            internal static bool Admit<T>(T result, int hint, int freshCount = 0, int bytes = 0)
             {
                 var slot = s_last ??= new LuminFrozenOrder();
-                bool admit = slot._family != typeof(T) || slot._hint == hint;
+                bool same = slot._family == typeof(T);
+                bool repeated = same && slot._hint == hint;
+                bool alternating = same && freshCount > 0 && freshCount <= Limit / 2 && slot._count <= Limit / 2 &&
+                    !repeated && slot._previousHint == hint;
+                int? preceding = same && freshCount > 0 && slot._bytes > 0 ? slot._hint : (int?)null;
+                if (alternating && slot._count != 0)
+                {
+                    if (slot._positions.Length > Limit / 2)
+                        global::System.Array.Resize(ref slot._positions, slot._count);
+                    var next = slot._previous ?? new LuminFrozenOrder();
+                    slot._previous = null;
+                    next._previous = slot;
+                    s_last = slot = next;
+                }
+                else
+                    slot._previous = null;
+                slot._previousHint = preceding;
+                slot._bytes = freshCount > 0 ? bytes : 0;
                 slot._hint = hint;
                 slot._family = typeof(T);
                 slot._count = 0;
-                return admit;
+                return !same || repeated || alternating;
             }
 
             // The builder enumerates in insertion order. Freezing can reorder even already frozen input.
@@ -133,8 +163,9 @@ namespace LuminPack
                 }
                 var slot = s_last ??= new LuminFrozenOrder();
                 slot._count = 0;
+                int available = Limit - (slot._previous?._positions.Length ?? 0);
                 if (slot._positions.Length < count)
-                    slot._positions = new ushort[global::System.Math.Max(count, global::System.Math.Min(4096, slot._positions.Length * 2))];
+                    slot._positions = new ushort[global::System.Math.Max(count, global::System.Math.Min(available, slot._positions.Length * 2))];
                 for (int i = 0; i < count; i++)
                 {
                     if (!cursor.MoveNext())
