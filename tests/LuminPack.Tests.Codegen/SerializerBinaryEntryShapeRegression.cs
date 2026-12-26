@@ -277,6 +277,12 @@ internal static class SerializerBinaryEntryShapeRegression
                         throw new Exception("The ordinary root null marker changed target publication.");
                     CheckNullReadOutlining(nullObject);
                     CheckFixedReadCursor();
+                    int? optional = 3;
+                    byte[] numberRecord = LuminPackSerializer.Serialize<int?>(-123);
+                    if (LuminPackSerializer.Deserialize(numberRecord, ref optional) != numberRecord.Length ||
+                        optional != -123 || LuminPackSerializer.Deserialize<int?>(numberRecord) != -123 ||
+                        LuminPackSerializer.Deserialize<bool?>(LuminPackSerializer.Serialize<bool?>(true)) != true)
+                        throw new Exception("A nullable span root did not preserve its marker or payload.");
                     CheckSequenceLease();
                     CheckRawScalarRoots();
                     CheckAliasedBinarySlices();
@@ -1058,6 +1064,15 @@ internal static class SerializerBinaryEntryShapeRegression
             throw new InvalidOperationException("The trailing list must use the captured span in the reserved Union payload.\n" + batch);
         var methods = declarations.Where(method => method.Identifier.ValueText.StartsWith("LuminIntercept_", StringComparison.Ordinal)).ToArray();
         VerifyNullReadBoundaries(output, methods);
+        var nullableReaders = methods.Where(method => method.ParameterList.Parameters.FirstOrDefault()?.Type?.ToString() == "ReadOnlySpan<byte>" &&
+            method.Identifier.ValueText.StartsWith("LuminIntercept_NullableOf", StringComparison.Ordinal)).ToArray();
+        var integerReaders = nullableReaders.Where(method =>
+            method.Identifier.ValueText.StartsWith("LuminIntercept_NullableOfInt_", StringComparison.Ordinal)).ToArray();
+        if (integerReaders.Length != 2 || integerReaders.Any(method =>
+            !method.ToString().Contains("ReadNullableSlow", StringComparison.Ordinal) ||
+            !method.ToString().Contains("LuminPackReader.Read<int>", StringComparison.Ordinal)) ||
+            nullableReaders.Except(integerReaders).Any(method => method.ToString().Contains("ReadNullableSlow", StringComparison.Ordinal)))
+            throw new InvalidOperationException("Nullable span roots lost the primitive read or bypassed a checked payload.");
         foreach (string container in new[] { "Memory", "ReadOnlyMemory", "ArraySegment", "ImmutableArray" })
         {
             var entries = methods.Where(method => method.ReturnType.ToString() == "byte[]" &&

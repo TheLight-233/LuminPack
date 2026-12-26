@@ -292,6 +292,9 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
         if (api == SerializerApi.SerializeBuffer && profile != RootEntry.DefaultProfile &&
             bodyKey.Shape.Kind is EntryKind.RootString or EntryKind.RootUri or EntryKind.RootCulture or EntryKind.LazyString)
             bodyKey = (api, EntryShape.Pooled, false);
+        if (root.CheckedFrameworkRead && bodyKey.Shape.NativeNullableRead &&
+            api is SerializerApi.DeserializeSpan or SerializerApi.DeserializeSpanRef)
+            bodyKey = (api, new EntryShape(EntryKind.Pooled, statelessRead: true), false);
         // A retained text body names this type's fields. The shared template key only knows the entry shape.
         string? body;
         if (api == SerializerApi.SerializeBuffer && profile == RootEntry.DefaultProfile &&
@@ -527,6 +530,10 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
         {
             if (shape.Kind == EntryKind.RawScalar)
                 binaryRead = RawRead;
+            else if (shape.NativeNullableRead && api is SerializerApi.DeserializeSpan or SerializerApi.DeserializeSpanRef)
+                binaryRead = NativeNullableRead.Replace("%ELEMENT%", shape.Element!) + "\n" +
+                    "                [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]\n" +
+                    LocalRead("ReadNullableSlow", "ReadOnlySpan<byte>", StatelessRead.Replace("%ENUMCHECK%", string.Empty));
             else if (shape.Kind == EntryKind.FixedTimestamp && shape.StatelessRead &&
                 api is SerializerApi.DeserializeSpan or SerializerApi.DeserializeSpanRef)
                 binaryRead = TimestampRead.Replace("%WIDTH%", shape.Width!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -1321,6 +1328,35 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
                             LuminPackExceptionHelper.ThrowSpanOutOfRange(%WIDTH%);
                         value = global::LuminPack.Code.LuminPackDateTimeOffset.ReadReserved(ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(buffer));
                         return %WIDTH%;
+        """ + "\n";
+
+    // Only ordinary native primitives can skip the formatter on success. It still owns malformed input.
+    private const string NativeNullableRead = """
+                        if (!buffer.IsEmpty)
+                        {
+                            byte marker = buffer[0];
+                            if (marker == 0 && buffer.Length > global::System.Runtime.CompilerServices.Unsafe.SizeOf<%ELEMENT%>())
+                            {
+                                ref byte start = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(buffer);
+                                var item = LuminPackReader.Read<%ELEMENT%>(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref start, 1));
+                                if (global::System.IntPtr.Size == 8)
+                                {
+                                    global::System.Runtime.CompilerServices.Unsafe.AsRef(in global::System.Nullable.GetValueRefOrDefaultRef(in value)) = item;
+                                    global::System.Runtime.CompilerServices.Unsafe.As<%TYPE%, bool>(ref value) = true;
+                                }
+                                else
+                                {
+                                    value = item;
+                                }
+                                return 1 + global::System.Runtime.CompilerServices.Unsafe.SizeOf<%ELEMENT%>();
+                            }
+                            if (marker == global::LuminPack.Code.LuminPackCode.NullObject)
+                            {
+                                value = default;
+                                return 1;
+                            }
+                        }
+                        return ReadNullableSlow(buffer, ref value);
         """ + "\n";
 
     private const string RawRead = """

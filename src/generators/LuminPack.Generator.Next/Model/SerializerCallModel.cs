@@ -248,6 +248,15 @@ internal readonly struct EntryShape : IEquatable<EntryShape>
     /// <summary>Whether a single text record can use the runtime's exact allocation helper.</summary>
     internal readonly bool AllocatesText;
 
+    /// <summary>Whether a nullable span root has an unchecked native primitive domain and no reader state.</summary>
+    internal bool NativeNullableRead => StatelessRead && Kind == EntryKind.NullableDirect && Width == null &&
+        Element is "sbyte" or "byte" or "short" or "ushort" or "int" or "uint" or "long" or "ulong" or
+            "nint" or "nuint" or "char" or "float" or "double";
+
+    /// <summary>Whether the closed span reader owns its document body.</summary>
+    internal bool DirectSpanRead => Kind == EntryKind.RawScalar || NativeNullableRead ||
+        Kind == EntryKind.FixedTimestamp && StatelessRead;
+
     /// <summary>Initializes a <c>EntryShape</c> from the supplied data.</summary>
     /// <param name="kind">The kind supplied to <c>EntryShape</c>.</param>
     /// <param name="element">The collection element or its formatter contract.</param>

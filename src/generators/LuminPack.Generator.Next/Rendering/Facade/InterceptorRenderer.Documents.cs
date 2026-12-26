@@ -37,10 +37,8 @@ internal static partial class InterceptorRenderer
             {
                 SerializerApi.SerializeArray when shape.Kind == EntryKind.Pooled => "in value",
                 SerializerApi.SerializeBufferWriter => "in value, bufferWriter",
-                SerializerApi.DeserializeSpan when shape.Kind != EntryKind.RawScalar &&
-                    (shape.Kind != EntryKind.FixedTimestamp || !shape.StatelessRead) => "buffer",
-                SerializerApi.DeserializeSpanRef when shape.Kind != EntryKind.RawScalar &&
-                    (shape.Kind != EntryKind.FixedTimestamp || !shape.StatelessRead) => "buffer, ref value",
+                SerializerApi.DeserializeSpan when !shape.DirectSpanRead => "buffer",
+                SerializerApi.DeserializeSpanRef when !shape.DirectSpanRead => "buffer, ref value",
                 SerializerApi.DeserializeBuffer or SerializerApi.DeserializeJsonBuffer => "bufferWriter",
                 SerializerApi.DeserializeBufferRef or SerializerApi.DeserializeJsonBufferRef => "bufferWriter, ref value",
                 SerializerApi.DeserializeSequence or SerializerApi.DeserializeSequenceRef => call.Api == SerializerApi.DeserializeSequence ? "in buffer" : "buffer, ref value",
