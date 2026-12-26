@@ -205,6 +205,9 @@ internal enum EntryKind
     /// <summary>A raw bag with both retained and allocating snapshot writers.</summary>
     RawBagRecord,
 
+    /// <summary>A raw concurrent queue with an exact allocating snapshot writer.</summary>
+    RawQueueRecord,
+
     /// <summary>A counted native immutable queue or stack of raw scalars.</summary>
     RawImmutableRecord,
 }

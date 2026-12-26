@@ -53,9 +53,11 @@ public sealed class ConcurrentQueueSnapshotTest
             storage.AsSpan().Fill(0xA5);
             Span<byte> window = storage.AsSpan(3, expected.Length);
             var writer = new LuminPackWriter(ref window);
+            byte[]? record = LuminPackCollectionAccess.TryAllocateQueueRecord(queue);
             bool written = LuminPackCollectionAccess.TryWriteConcurrentQueueItems(ref writer, queue, out int observed);
             if (!written)
             {
+                Assert.Null(record);
                 Assert.Equal(0, observed);
                 Assert.Equal(0, writer.Position);
                 Assert.False(storage.AsSpan().ContainsAnyExcept((byte)0xA5));
@@ -63,6 +65,9 @@ public sealed class ConcurrentQueueSnapshotTest
                     Environment.Version is { Major: 10 or 11, Minor: 0 } && Type.GetType("Mono.RuntimeStructs") is null);
                 return;
             }
+            Assert.NotNull(record);
+            Assert.Equal(count, BitConverter.ToInt32(record));
+            Assert.True(expected.SequenceEqual(record.AsSpan(sizeof(int))));
             Assert.Equal(count, observed);
             Assert.Equal(expected.Length, writer.Position);
             Assert.True(expected.SequenceEqual(window));
@@ -107,7 +112,10 @@ public sealed class ConcurrentQueueSnapshotTest
     [Fact]
     public void DerivedQueuesKeepPublicEnumeration()
     {
+        Assert.Null(LuminPackCollectionAccess.TryAllocateQueueRecord<int>(null));
+        Assert.Null(LuminPackCollectionAccess.TryAllocateQueueRecord(new ConcurrentQueue<(Guid, Guid, int)>()));
         ConcurrentQueue<int> queue = new DerivedQueue();
+        Assert.Null(LuminPackCollectionAccess.TryAllocateQueueRecord(queue));
         queue.Enqueue(321);
         Span<byte> storage = stackalloc byte[sizeof(int)];
         storage.Fill(0xA5);

@@ -214,6 +214,11 @@ internal static partial class TypeModelFactory
                 type is INamedTypeSymbol { TypeArguments.Length: 1 } bag && IsKnownScalar(bag.TypeArguments[0]) &&
                 formatter.Arguments[0] is { RawCollection: true, Layout: null })
                 return new EntryShape(formatter.Supports("BagRecord") ? EntryKind.RawBagRecord : EntryKind.RawBag);
+            if (HasRetainedDirectWrite && member is SpecialMember { Formatter: { Arguments.Length: 1 } queue } &&
+                queue.Supports("QueueRecord") && queue.Arguments[0] is { RawCollection: true, Layout: null } &&
+                type is INamedTypeSymbol { TypeArguments.Length: 1 } concurrent && IsKnownScalar(concurrent.TypeArguments[0]) &&
+                IsFrameworkCollection(concurrent, "System.Collections.Concurrent.ConcurrentQueue`1"))
+                return new EntryShape(EntryKind.RawQueueRecord);
             if (HasRetainedDirectWrite && member is SpecialMember { Formatter: { Arguments.Length: 1 } linear } &&
                 linear.Supports("ImmutableRawRecord") && linear.Arguments[0] is { RawCollection: true, Layout: null } &&
                 type is INamedTypeSymbol { TypeArguments.Length: 1 } immutable && IsKnownScalar(immutable.TypeArguments[0]) &&
@@ -376,7 +381,7 @@ internal static partial class TypeModelFactory
             return SymbolEqualityComparer.Default.Equals(assembly, _compilation.GetSpecialType(SpecialType.System_Object).ContainingAssembly) ||
                 assembly.Identity.Name == "System.Memory" && assembly.Identity.PublicKeyToken.SequenceEqual(
                     new byte[] { 0xcc, 0x7b, 0x13, 0xff, 0xcd, 0x2d, 0xdd, 0x51 }) ||
-                assembly.Identity.Name is "System.Collections" or "System.Collections.Immutable" && assembly.Identity.PublicKeyToken.SequenceEqual(
+                assembly.Identity.Name is "System.Collections" or "System.Collections.Immutable" or "System.Collections.Concurrent" && assembly.Identity.PublicKeyToken.SequenceEqual(
                     new byte[] { 0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a });
         }
 

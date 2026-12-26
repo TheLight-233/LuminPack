@@ -632,9 +632,14 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
             return AllocatingTextWrite(shape.Kind);
         if (shape.Kind == EntryKind.RawScalar)
             return RawWrite;
-        if (shape.Kind is EntryKind.RawBagRecord or EntryKind.RawImmutableRecord)
+        if (shape.Kind is EntryKind.RawBagRecord or EntryKind.RawQueueRecord or EntryKind.RawImmutableRecord)
         {
-            string family = shape.Kind == EntryKind.RawBagRecord ? "Bag" : "Immutable";
+            string family = shape.Kind switch
+            {
+                EntryKind.RawBagRecord => "Bag",
+                EntryKind.RawQueueRecord => "Queue",
+                _ => "Immutable",
+            };
             return "                if (global::LuminPack.Code.LuminPackCollectionAccess.TryAllocate" + family + "Record(value) is { } record) return record;\n" +
                 "                return Write" + family + "Slow(in value);\n\n                [MethodImpl(MethodImplOptions.NoInlining)]\n" +
                 "                static byte[] Write" + family + "Slow(in %TYPE% value)\n                {\n" + Indent(PooledWrite) + "                }\n";

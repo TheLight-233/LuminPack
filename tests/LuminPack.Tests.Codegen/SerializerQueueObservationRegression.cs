@@ -16,7 +16,7 @@ internal static class SerializerQueueObservationRegression
             .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
-        string[] operations = ["TryWriteConcurrentQueueItems", "TryBeginPriorityStringRefill", "PriorityStringRefill`1.Enqueue", "PriorityStringRefill`1.Finish", "TryReadRawConcurrentQueue"];
+        string[] operations = ["TryWriteConcurrentQueueItems", "TryBeginPriorityStringRefill", "PriorityStringRefill`1.Enqueue", "PriorityStringRefill`1.Finish", "TryReadRawConcurrentQueue", "TryAllocateQueueRecord"];
         var variants = operations.Select(name => MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, name))).ToArray();
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -39,6 +39,8 @@ internal static class SerializerQueueObservationRegression
                     throw new InvalidOperationException("Stale queue observation capability in " + mode);
                 string all = string.Join("\n", generated);
                 bool expected = missing != 0;
+                if (all.Contains(".TryAllocateQueueRecord(value)", StringComparison.Ordinal) != (missing is not (0 or 5)))
+                    throw new InvalidOperationException("Incorrect allocating queue writer in " + mode + " with omission " + missing);
                 if (all.Contains(".TryBeginPriorityStringRefill(", StringComparison.Ordinal) != (missing is not (1 or 2 or 3)))
                     throw new InvalidOperationException("Unexpected priority queue refill after changing helper " + missing + " in " + mode);
                 if (all.Contains(".TryReadRawConcurrentQueue<int>(ref operationState,", StringComparison.Ordinal) != (missing != 4) ||

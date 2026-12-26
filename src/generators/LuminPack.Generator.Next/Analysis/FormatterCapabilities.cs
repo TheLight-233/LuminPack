@@ -655,7 +655,11 @@ internal static class FormatterCapabilities
             result.Add("ClearConcurrentQueue");
         if (definition == "System.Collections.Concurrent.ConcurrentQueue" && modern && !unity &&
             CallbackFree(named.TypeArguments[0]) && FormatterConcurrentTraits.HasQueueObservation(compilation, named))
+        {
             result.Add("ObserveQueue");
+            if (FormatterRuntimeTraits.HasRawRecordWriter(compilation, named, "TryAllocateQueueRecord"))
+                result.Add("QueueRecord");
+        }
         if (definition == "System.Collections.Concurrent.ConcurrentQueue" && modern && !unity &&
             named.TypeArguments[0].SpecialType == SpecialType.System_String && FormatterRuntimeTraits.HasStaging(compilation) &&
             FormatterConcurrentTraits.HasQueueStringTransfer(compilation, named))
