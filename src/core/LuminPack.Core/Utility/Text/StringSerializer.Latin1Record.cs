@@ -648,29 +648,33 @@ public static partial class StringSerializer
 #if NET8_0_OR_GREATER
         if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && length >= 4)
         {
-            // Keep the common medium comparison next to the allocation path on ARM64.
-            if (AdvSimd.Arm64.IsSupported && current is not null && (uint)(length - 17) <= 15)
+            // A different length rules out reuse. Share the allocation and widening code with an empty slot.
+            if (current is not null && current.Length == length)
             {
-                if (current.Length == length &&
-                    Latin1Medium(ref payload, ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(current.AsSpan())), length, compare: true))
-                    return current;
-                current = null;
-            }
-            if (current is null)
-            {
-                // Allocate once before selecting a widening width. Keep the input out of SIMD registers across allocation.
-                string value = FastString.Allocate(length);
-                ref ushort destination = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in value.GetPinnableReference()));
                 if (length <= 16)
-                    WidenShortLatin1(ref payload, ref destination, length);
-                else if (length <= 32 || Vector256.IsHardwareAccelerated && length <= 64)
-                    Latin1Medium(ref payload, ref destination, length, compare: false);
+                {
+                    if (MatchesShortLatin1(ref payload, current, length))
+                        return current;
+                }
+                else if (AdvSimd.Arm64.IsSupported && length <= 32)
+                {
+                    if (Latin1Medium(ref payload, ref Unsafe.As<char, ushort>(ref MemoryMarshal.GetReference(current.AsSpan())), length, compare: true))
+                        return current;
+                }
                 else
-                    WidenLatin1Long(ref payload, ref destination, (nuint)(uint)length);
-                return value;
+                    return ReadLatin1PayloadSlow(ref payload, length, current);
             }
+
+            // Allocate once before selecting a widening width. Keep the input out of SIMD registers across allocation.
+            string value = FastString.Allocate(length);
+            ref ushort destination = ref Unsafe.As<char, ushort>(ref Unsafe.AsRef(in value.GetPinnableReference()));
             if (length <= 16)
-                return ReadShortLatin1Payload(ref payload, length, current);
+                WidenShortLatin1(ref payload, ref destination, length);
+            else if (length <= 32 || Vector256.IsHardwareAccelerated && length <= 64)
+                Latin1Medium(ref payload, ref destination, length, compare: false);
+            else
+                WidenLatin1Long(ref payload, ref destination, (nuint)(uint)length);
+            return value;
         }
         // Resolve single characters without entering the multi-byte decoder.
         if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && length == 1)

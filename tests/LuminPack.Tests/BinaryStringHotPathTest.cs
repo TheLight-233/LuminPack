@@ -38,11 +38,11 @@ public partial class BinaryStringHotPathTest
         }
     }
 
-    /// <summary>Checks every lane of the overlapping short Latin-1 comparisons against a retained UTF-16 string.</summary>
+    /// <summary>Checks changed lengths and both bytes of every retained character through the Latin-1 vector widths.</summary>
     [Fact]
     public void ShortLatin1ReuseComparesBothBytesOfEveryCharacter()
     {
-        for (int length = 4; length <= 33; length++)
+        for (int length = 4; length <= 65; length++)
         {
             var chars = Enumerable.Range(0, length).Select(i => (char)(0xFF - i)).ToArray();
             string expected = new string(chars);
@@ -52,6 +52,12 @@ public partial class BinaryStringHotPathTest
             ReadOnlySpan<byte> input = storage.AsSpan(1);
             var reader = new LuminPackReader(ref input);
             Assert.Same(expected, reader.Read<LuminPackUtf16LengthOptions>(expected));
+            foreach (string previous in new[] { expected[..^1], expected + "a" })
+            {
+                reader.Position = 0;
+                Assert.Equal(expected, reader.Read<LuminPackUtf16LengthOptions>(previous));
+                Assert.Equal(input.Length, reader.Position);
+            }
             foreach (int mask in new[] { 1, 256 })
             for (int index = 0; index < length; index++)
             {
