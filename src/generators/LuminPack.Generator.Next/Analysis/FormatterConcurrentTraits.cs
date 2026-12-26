@@ -94,6 +94,29 @@ internal static class FormatterConcurrentTraits
         });
     }
 
+    /// <summary>Checks the optional fresh string map reader against the actual framework types.</summary>
+    /// <param name="compilation">The consuming compilation.</param>
+    /// <param name="dictionary">The open dictionary definition.</param>
+    /// <returns>Whether the referenced runtime exposes the complete generated signature.</returns>
+    internal static bool HasFreshStringMapReader(Compilation compilation, INamedTypeSymbol dictionary)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader");
+        var profile = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        var key = compilation.GetSpecialType(SpecialType.System_String);
+        return owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && reader != null && profile != null &&
+            owner.GetMembers("ReadFreshStringMap").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 2, ReturnsByRef: false,
+                    ReturnsByRefReadonly: false, Parameters.Length: 2 } &&
+                method.TypeParameters[0] is { HasValueTypeConstraint: false, HasReferenceTypeConstraint: false,
+                    HasNotNullConstraint: false, HasConstructorConstraint: false, ConstraintTypes.Length: 0 } &&
+                method.TypeParameters[1] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
+                SymbolEqualityComparer.Default.Equals(method.TypeParameters[1].ConstraintTypes[0], profile) &&
+                method.Parameters[0].RefKind == RefKind.Ref && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, reader) &&
+                method.Parameters[1] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32 } &&
+                SymbolEqualityComparer.Default.Equals(method.ReturnType, dictionary.Construct(key, method.TypeParameters[0])));
+    }
+
     /// <summary>Checks the optional checked ordered-key reader for direct raw values.</summary>
     /// <param name="compilation">The actual consumer references.</param>
     /// <param name="dictionary">The open framework dictionary type.</param>

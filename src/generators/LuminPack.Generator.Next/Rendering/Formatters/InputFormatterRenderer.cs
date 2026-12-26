@@ -33,7 +33,8 @@ internal static class InputFormatterRenderer
                     var fact = new DictionaryOwnerFact(queue, owner.Type, owner.Arguments[0].Type, owner.Arguments[1].Type);
                     return PriorityQueueOwnerFile.RenderInputRead(set, fact);
                 }
-                if (owner.Supports("OrderedDictionaryValues") && FormatterRegistry.FindDictionary(owner.Type) is { } rawMap)
+                if ((owner.Supports("OrderedDictionaryValues") || owner.Supports("FreshStringMap")) &&
+                    FormatterRegistry.FindDictionary(owner.Type) is { } rawMap)
                 {
                     var fact = new DictionaryOwnerFact(rawMap, owner.Type, owner.Arguments[0].Type, owner.Arguments[1].Type);
                     return DictionaryOwnerFile.Render(set, fact, GeneratedOperations.BinaryRead, allowOrderedValues: false);
@@ -75,7 +76,8 @@ internal static class InputFormatterRenderer
             {
                 if (set.FindFormatter(fact.DeclaredType)?.Supports("PriorityStringBuild") == true)
                     return PriorityQueueOwnerFile.RenderInputRead(set, fact);
-                if (set.FindFormatter(fact.DeclaredType)?.Supports("OrderedDictionaryValues") == true)
+                if (set.FindFormatter(fact.DeclaredType) is { } map &&
+                    (map.Supports("OrderedDictionaryValues") || map.Supports("FreshStringMap")))
                     return DictionaryOwnerFile.Render(set, fact, GeneratedOperations.BinaryRead, allowOrderedValues: false);
                 if (set.FindFormatter(fact.DeclaredType)?.Supports("StableReadOnlyDictionaryRead") == true)
                     return ReadOnlyDictionaryOwnerFile.RenderInputRead(set, fact);

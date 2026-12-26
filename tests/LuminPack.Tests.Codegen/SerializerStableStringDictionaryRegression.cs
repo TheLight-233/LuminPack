@@ -25,9 +25,11 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "GetObjectCapacityHint")));
         var noProperty = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadCompactProperty")));
+        var noFreshMap = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+            FrameworkRuntimeMetadata.WithoutMethods(path, "ReadFreshStringMap")));
         string? transcript = null;
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-        foreach (var input in new[] { compilation, previous, noCapacity, noProperty, compilation })
+        foreach (var input in new[] { compilation, previous, noCapacity, noProperty, noFreshMap, compilation })
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
             using var stream = new MemoryStream();
@@ -38,7 +40,9 @@ internal static class SerializerStableStringDictionaryRegression
 
             string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()));
             bool expected = input != previous;
-            if (generated.Contains(".TryReadCompactProperty<", StringComparison.Ordinal) != (input != noProperty) ||
+            if (generated.Contains(".ReadFreshStringMap<int, TLuminProfile>", StringComparison.Ordinal) != (input != noFreshMap) ||
+                generated.Contains(".ReadFreshStringMap<string, TLuminProfile>", StringComparison.Ordinal) != (input != noFreshMap) ||
+                generated.Contains(".TryReadCompactProperty<", StringComparison.Ordinal) != (input != noProperty) ||
                 generated.Contains(".GetObjectCapacityHint<", StringComparison.Ordinal) != (input != noCapacity) ||
                 generated.Contains(".TryCommitStableStringKeys(value, entries, count)", StringComparison.Ordinal) != expected ||
                 generated.Contains(".TryCommitStableStringKeys(destination, items, count)", StringComparison.Ordinal) != expected ||
@@ -50,6 +54,7 @@ internal static class SerializerStableStringDictionaryRegression
                 throw new InvalidOperationException("The staged string dictionary did not follow the referenced Core or lost its fallback.");
 
             var calls = System.Reflection.Assembly.Load(stream.ToArray()).GetType("Calls")!;
+            calls.GetMethod("CheckLimitedMap")!.Invoke(null, null);
             string actual = (string)calls.GetMethod("PropertyTranscript")!.Invoke(null, null)!;
             transcript ??= actual;
             if (!actual.Contains("key=1", StringComparison.Ordinal) || actual != transcript)
@@ -248,8 +253,31 @@ internal static class SerializerStableStringDictionaryRegression
             [LuminPackOnDeserialized] public void After() { }
         }
 
+        [LuminPackable, LuminPackOption(UntrustedData = true, MaxStringLength = 4)]
+        public sealed class BoundedMap
+        {
+            public Dictionary<string, string> Map;
+        }
+
         public static class Calls
         {
+            public static void CheckLimitedMap()
+            {
+                foreach (bool longKeys in new[] { false, true })
+                {
+                    var map = new Dictionary<string, string>();
+                    for (int i = 0; i < 12; ++i)
+                        map.Add((longKeys ? "exceeds-" : "k") + i, longKeys ? "ok" : "long value");
+                    var plain = LuminPackSerializer.Serialize(map);
+                    for (int i = 0; i < 5; ++i)
+                        _ = LuminPackSerializer.Deserialize<Dictionary<string, string>>(plain);
+                    var bytes = LuminPackSerializer.Serialize(new BoundedMap { Map = map });
+                    try { _ = LuminPackSerializer.Deserialize<BoundedMap>(bytes); }
+                    catch (System.Exception) { continue; }
+                    throw new System.Exception("An ordered dictionary skipped the key or value length limit.");
+                }
+            }
+
             public static string PropertyTranscript()
             {
                 var log = new System.Text.StringBuilder();

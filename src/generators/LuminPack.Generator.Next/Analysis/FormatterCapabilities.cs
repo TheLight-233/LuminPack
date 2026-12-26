@@ -410,6 +410,10 @@ internal static class FormatterCapabilities
             if (result.Contains("StableStringKeyCommit") && CanCompareImmutableBytes(compilation, named.TypeArguments[1]) &&
                 FormatterConcurrentTraits.HasOrderedDictionaryReader(compilation, named.OriginalDefinition))
                 result.Add("OrderedDictionaryValues");
+            if (modern && !unity && (named.TypeArguments[1].SpecialType == SpecialType.System_String ||
+                CanCompareImmutableBytes(compilation, named.TypeArguments[1])) &&
+                FormatterConcurrentTraits.HasFreshStringMapReader(compilation, named.OriginalDefinition))
+                result.Add("FreshStringMap");
         }
         if (definition == "System.Collections.Generic.Dictionary" && modern && !unity && CallbackFree(named.TypeArguments[0]))
         {

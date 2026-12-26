@@ -591,6 +591,15 @@ internal static class DictionaryOwnerFile
                     w.Line("goto operationComplete_RootRead;");
                     w.Close();
                     w.Blank();
+                    if (allowOrderedValues && key == "string" && !sparse && contractModel?.Supports("FreshStringMap") == true)
+                    {
+                        w.Line("if (global::LuminPack.Code.LuminPackMarshal.ReadFreshStringMap<" + value + ", TLuminProfile>(ref operationState, length) is { } fresh)");
+                        w.Open();
+                        w.Line("value = fresh;");
+                        w.Line("goto operationComplete_RootRead;");
+                        w.Close();
+                        w.Blank();
+                    }
                     w.Line("if (!global::LuminPack.Code.LuminPackMarshal.CanPopulateDictionaryEntries<" + key + ", " + value + ">())");
                     w.Open();
                     w.Line("var fallback = new " + dictionary + "(length);");
