@@ -225,6 +225,9 @@ internal static partial class TypeModelFactory
                 type is INamedTypeSymbol { TypeArguments.Length: 1 } immutable && IsKnownScalar(immutable.TypeArguments[0]) &&
                 IsFrameworkCollection(immutable, "System.Collections.Immutable." + immutable.MetadataName))
                 return new EntryShape(EntryKind.RawImmutableRecord);
+            if (HasRetainedDirectWrite && !Options.Unity && IsStringSequence(type, member) &&
+                FormatterRuntimeTraits.HasStringSequenceRecord(_compilation))
+                return new EntryShape(EntryKind.StringSequenceRecord);
             if (HasRetainedDirectWrite && member is SpecialMember { Formatter: { Arguments.Length: 1 } wrapper } &&
                 wrapper.Supports("WrapperArrayWrite") && wrapper.Arguments[0] is { RawCollection: true, Layout: null } &&
                 type is INamedTypeSymbol { TypeArguments.Length: 1 } container && IsKnownScalar(container.TypeArguments[0]))
@@ -317,6 +320,23 @@ internal static partial class TypeModelFactory
                 }
             }
             return EntryShape.Pooled;
+        }
+
+        /// <summary>Recognizes built-in string sequences that use a count and unadorned string records.</summary>
+        /// <param name="type">The closed call root.</param>
+        /// <param name="member">The corresponding normalized formatter or collection shape.</param>
+        /// <returns>Whether this entry may write an exact array, list or verified wrapper.</returns>
+        private bool IsStringSequence(ITypeSymbol type, MemberModel? member)
+        {
+            if (type is IArrayTypeSymbol { IsSZArray: true, ElementType.SpecialType: SpecialType.System_String })
+                return member is SpecialMember { Formatter: { } arrayFormatter } && arrayFormatter.Supports("WriteArrayStrings");
+            if (type is not INamedTypeSymbol { TypeArguments.Length: 1 } sequence ||
+                sequence.TypeArguments[0].SpecialType != SpecialType.System_String)
+                return false;
+            if (member is not SpecialMember { Formatter: { } formatter })
+                return false;
+            return formatter.Supports("WriteWrappedStrings") ||
+                formatter.Definition == "System.Collections.Generic.List" && IsFrameworkCollection(sequence, "System.Collections.Generic.List`1");
         }
 
         /// <summary>Finds a published positional class writer with an exact callback-free fixed width.</summary>

@@ -283,8 +283,9 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
         bool binaryShape = api is SerializerApi.SerializeArray or SerializerApi.SerializeBuffer or SerializerApi.DeserializeSpan or SerializerApi.DeserializeSpanRef or
             SerializerApi.DeserializeStream or SerializerApi.DeserializeStreamValue;
         var bodyKey = (Api: api, Shape: binaryShape ? bound.Shape : EntryShape.Pooled, Measured: binaryShape && measured);
-        // The compound's exact writer encodes strings under its fixed profile. Read state follows the formatter graph.
-        if (api == SerializerApi.SerializeArray && bodyKey.Shape.Kind == EntryKind.CompoundDirect && profile != RootEntry.DefaultProfile)
+        // Fixed UTF-16 length writers only apply to the matching profile. Reads still follow the formatter graph.
+        if (api == SerializerApi.SerializeArray && profile != RootEntry.DefaultProfile &&
+            bodyKey.Shape.Kind is EntryKind.CompoundDirect or EntryKind.StringSequenceRecord)
             bodyKey = (api, EntryShape.Pooled, false);
         if (api == SerializerApi.SerializeArray && bodyKey.Shape.AllocatesText && profile != RootEntry.DefaultProfile)
             bodyKey = (api, new EntryShape(bodyKey.Shape.Kind), measured);
@@ -632,13 +633,15 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
             return AllocatingTextWrite(shape.Kind);
         if (shape.Kind == EntryKind.RawScalar)
             return RawWrite;
-        if (shape.Kind is EntryKind.RawBagRecord or EntryKind.RawQueueRecord or EntryKind.RawStackRecord or EntryKind.RawImmutableRecord)
+        if (shape.Kind is EntryKind.RawBagRecord or EntryKind.RawQueueRecord or EntryKind.RawStackRecord or EntryKind.RawImmutableRecord or
+            EntryKind.StringSequenceRecord)
         {
             string family = shape.Kind switch
             {
                 EntryKind.RawBagRecord => "Bag",
                 EntryKind.RawQueueRecord => "Queue",
                 EntryKind.RawStackRecord => "Stack",
+                EntryKind.StringSequenceRecord => "StringSequence",
                 _ => "Immutable",
             };
             return "                if (global::LuminPack.Code.LuminPackCollectionAccess.TryAllocate" + family + "Record(value) is { } record) return record;\n" +

@@ -387,6 +387,21 @@ internal static class FormatterRuntimeTraits
                 SymbolEqualityComparer.Default.Equals(method.ReturnType, dictionary.Construct(text, parameter)));
     }
 
+    /// <summary>Checks the exact allocating writer for sequences of UTF-16 length strings.</summary>
+    /// <param name="compilation">The referenced runtime and framework metadata.</param>
+    /// <returns>Whether the consumer can allocate a string sequence record directly.</returns>
+    internal static bool HasStringSequenceRecord(Compilation compilation)
+    {
+        var access = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
+        var sequence = compilation.GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1");
+        return access is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && sequence is not null &&
+            access.GetMembers("TryAllocateStringSequenceRecord").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 0, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
+                method.ReturnType is IArrayTypeSymbol { IsSZArray: true, ElementType.SpecialType: SpecialType.System_Byte } &&
+                method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, sequence.Construct(compilation.GetSpecialType(SpecialType.System_String))));
+    }
+
     /// <summary>Checks the binary writer that accepts an enumerable string wrapper.</summary>
     /// <param name="compilation">The referenced runtime and framework metadata.</param>
     /// <returns>Whether the exact profile-aware operation is available.</returns>

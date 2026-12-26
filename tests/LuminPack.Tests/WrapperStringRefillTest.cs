@@ -6,6 +6,8 @@ using System.Runtime.CompilerServices;
 using LuminPack;
 using LuminPack.Attribute;
 using LuminPack.Code;
+using LuminPack.Option;
+using LuminPack.Utility;
 using Xunit;
 
 namespace LuminPackUnitTest;
@@ -14,6 +16,80 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class WrapperStringRefillTest
 {
+    /// <summary>Checks direct records, pooled continuations and ordinary fallbacks against an external writer.</summary>
+    [Fact]
+    public void AllocatingStringSequencesPreserveTheWholeRecord()
+    {
+        foreach (int count in new[] { 0, 1, 8, 32, 64, 65 })
+        {
+            var items = Enumerable.Range(0, count).Select(i => (i % 5) switch
+            {
+                0 => "a",
+                1 => "",
+                2 => null,
+                3 => "é\u0100",
+                _ => new string('x', 60),
+            }).ToArray();
+            Check(items);
+            if (count == 0)
+                continue;
+            items[count / 2] = new string('\u0100', 70_000);
+            Check(items);
+        }
+        Check([new string('a', 1022), new string('b', 509), new string('\u0100', 253), "end"]);
+        Check([new string('\u0100', 1022), null, "", "after"]);
+
+        static void Check(string?[] items)
+        {
+            using var buffer = new LuminBufferWriter(true);
+            LuminPackSerializer.Serialize(items, buffer);
+            byte[] expected = buffer.GetSpan().ToArray();
+            var list = items.ToList();
+            var wrapper = new Collection<string?>(list);
+            var observable = new ObservableCollection<string?>(items);
+            Assert.Equal(expected, LuminPackSerializer.Serialize(items));
+            Assert.Equal(expected, LuminPackSerializer.Serialize(list));
+            Assert.Equal(expected, LuminPackSerializer.Serialize(wrapper));
+            Assert.Equal(expected, LuminPackSerializer.Serialize(new Collection<string?>(items)));
+            Assert.Equal(expected, LuminPackSerializer.Serialize(new ReadOnlyCollection<string?>(list)));
+            Assert.Equal(expected, LuminPackSerializer.Serialize(observable));
+            Assert.Equal(expected, LuminPackSerializer.Serialize(new ReadOnlyObservableCollection<string?>(observable)));
+            Assert.Equal(expected, LuminPackSerializer.Serialize(new ReadOnlyCollectionBuilder<string?>(items)));
+            Assert.Equal(expected, LuminPackSerializer.Serialize<IEnumerable<string?>>(wrapper));
+            Assert.Equal(expected, LuminPackSerializer.Serialize<IList<string?>>(items));
+            Assert.Equal(expected, LuminPackSerializer.Serialize<IReadOnlyList<string?>>(list));
+            if (items.Length <= 64)
+                Assert.Equal(expected, LuminPackCollectionAccess.TryAllocateStringSequenceRecord(items));
+            else
+                Assert.Null(LuminPackCollectionAccess.TryAllocateStringSequenceRecord(items));
+        }
+    }
+
+    /// <summary>Leaves custom storage and other string profiles to the selected formatter.</summary>
+    [Fact]
+    public void DirectSequenceRequiresKnownStorageAndMatchingProfile()
+    {
+        var items = new string?[] { "é", null, "\u0100", "tail" };
+        var list = new DerivedList();
+        list.AddRange(items);
+        var wrapper = new Collection<string?>(list);
+        Assert.Null(LuminPackCollectionAccess.TryAllocateStringSequenceRecord(null));
+        Assert.Null(LuminPackCollectionAccess.TryAllocateStringSequenceRecord(list));
+        Assert.Null(LuminPackCollectionAccess.TryAllocateStringSequenceRecord(wrapper));
+        Assert.Null(LuminPackCollectionAccess.TryAllocateStringSequenceRecord(items.Select<string?, string?>(_ => throw new InvalidOperationException())));
+        Assert.Equal(LuminPackSerializer.Serialize(items), LuminPackSerializer.Serialize(wrapper));
+
+        var known = new Collection<string?>(items);
+        byte[] utf8 = LuminPackSerializer.Serialize<string?[], LuminPackUtf8LengthOptions>(items);
+        Assert.NotEqual(LuminPackSerializer.Serialize(known), utf8);
+        Assert.Equal(utf8, LuminPackSerializer.Serialize<Collection<string?>, LuminPackUtf8LengthOptions>(known));
+        Assert.Equal(LuminPackSerializer.Serialize<string?[], LuminPackUtf16TokenOptions>(items),
+            LuminPackSerializer.Serialize<List<string?>, LuminPackUtf16TokenOptions>(items.ToList()));
+    }
+
+    /// <summary>A derived list must retain its own enumeration contract.</summary>
+    private sealed class DerivedList : List<string?> { }
+
     /// <summary>Overwrites earlier slots, removes the suffix and invalidates existing enumerators.</summary>
     [Fact]
     public void JsonRefillHandlesLengthChangesAndFailedItems()

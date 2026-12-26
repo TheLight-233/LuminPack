@@ -1594,6 +1594,58 @@ namespace LuminPack.Core
             return (int)used;
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>Encodes a short run into private storage and publishes only a complete result.</summary>
+        /// <param name="values">The captured string slots.</param>
+        /// <returns>The complete record with its element count.</returns>
+        [SkipLocalsInit]
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static byte[] AllocateStringRun(scoped ReadOnlySpan<string?> values)
+        {
+            Span<byte> buffer = stackalloc byte[2048];
+            ref byte start = ref MemoryMarshal.GetReference(buffer);
+            int count = 0;
+            int length = WriteUtf16Run(ref start, (uint)buffer.Length, values, ref count);
+            if (count != values.Length)
+                return ContinueStringRun(values, count, buffer[..length]);
+
+            byte[] record = new byte[sizeof(int) + length];
+            ref byte first = ref MemoryMarshal.GetArrayDataReference(record);
+            Unsafe.WriteUnaligned(ref first, count);
+            if (length != 0)
+                CopyCollectionPayload(ref Unsafe.Add(ref first, sizeof(int)), ref start, (uint)length);
+            return record;
+        }
+
+        /// <summary>Completes an oversized run in a private writer without encoding its prefix again.</summary>
+        /// <param name="values">The complete string payload.</param>
+        /// <param name="count">The number of records already written.</param>
+        /// <param name="prefix">Only the initialized portion of the local buffer.</param>
+        /// <returns>The complete counted record.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static byte[] ContinueStringRun(scoped ReadOnlySpan<string?> values, int count, scoped ReadOnlySpan<byte> prefix)
+        {
+            var owner = LuminBufferWriterPool.Rent();
+            try
+            {
+                var writer = new LuminPackWriter(owner);
+                writer.EnsureAdditionalCapacity(sizeof(int) + prefix.Length);
+                writer.WriteCollectionHeader(values.Length);
+                if (!prefix.IsEmpty)
+                    writer.Write(ref MemoryMarshal.GetReference(prefix), prefix.Length);
+                writer.WriteStrings<LuminPackUtf16LengthOptions>(values[count..]);
+                writer.CheckBuffer();
+                var result = AllocateUninitializedArray<byte>(writer.CurrentIndex);
+                writer.GetSpan().CopyTo(result);
+                return result;
+            }
+            finally
+            {
+                LuminBufferWriterPool.Return(owner);
+            }
+        }
+#endif
+
         /// <summary>Writes UTF-16 length records while the raw upper bound of the next record fits the remaining room.</summary>
         /// <param name="current">The first record position.</param>
         /// <param name="room">The bytes available from <paramref name="current"/> under the capacity and completion limits.</param>

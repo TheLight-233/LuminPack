@@ -74,6 +74,60 @@ public static partial class LuminPackCollectionAccess
         }
     }
 
+#if NET8_0_OR_GREATER
+    // At 64 elements the 2 KiB local buffer has 32 bytes per record on average.
+    private const int StringSequenceLimit = 64;
+
+    /// <summary>Attempts a counted root write of UTF-16 length strings in a known sequence.</summary>
+    /// <param name="sequence">The original sequence selected by the generated entry.</param>
+    /// <returns>The complete result, or null to use the ordinary writer.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static byte[]? TryAllocateStringSequenceRecord(IEnumerable<string?>? sequence)
+    {
+        var type = sequence?.GetType();
+        object? storage = type == typeof(List<string?>) || type == typeof(string[]) ? sequence : GetDirectStringStorage(sequence);
+        if (storage is List<string?> list)
+        {
+            if (list.Count > StringSequenceLimit || LuminCollectionLayouts.ListLayout.Version < 0)
+                return null;
+            ref int version = ref LuminFieldLayout.Field<int>(list, LuminCollectionLayouts.ListLayout.Version);
+            int captured = version;
+            var items = LuminPackMarshal.GetListSpan(list);
+            byte[] record = items.IsEmpty ? new byte[sizeof(int)] : LuminPackWriter.AllocateStringRun(items);
+            if (version != captured)
+                LuminPackExceptionHelper.ThrowCollectionModifiedDuringSerialization();
+            return record;
+        }
+
+        if (storage is string?[] array)
+        {
+            if (array.Length > StringSequenceLimit)
+                return null;
+            return array.Length == 0 ? new byte[sizeof(int)] : LuminPackWriter.AllocateStringRun(array);
+        }
+
+        return sequence is ReadOnlyCollectionBuilder<string?> builder ? TryAllocateBuilderStrings(builder) : null;
+    }
+
+    /// <summary>Captures the builder array under its enumeration version.</summary>
+    /// <param name="builder">The framework builder.</param>
+    /// <returns>A complete short record or null to use ordinary enumeration.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static byte[]? TryAllocateBuilderStrings(ReadOnlyCollectionBuilder<string?> builder)
+    {
+        if (builder.Count > StringSequenceLimit || (LuminCollectionLayouts.BuilderLayout.Items | BuilderVersion<string?>.Offset) < 0)
+            return null;
+        ref int version = ref LuminFieldLayout.Field<int>(builder, BuilderVersion<string?>.Offset);
+        int captured = version;
+        var items = LuminFieldLayout.Field<string?[]>(builder, LuminCollectionLayouts.BuilderLayout.Items).AsSpan(0, builder.Count);
+        byte[] record = items.IsEmpty ? new byte[sizeof(int)] : LuminPackWriter.AllocateStringRun(items);
+        if (version != captured)
+            LuminPackExceptionHelper.ThrowCollectionModifiedDuringSerialization();
+        return record;
+    }
+#endif
+
     /// <summary>Writes a wrapped string sequence with the same capture and count publication as its enumerator.</summary>
     /// <typeparam name="TOptions">The compiled binary profile.</typeparam>
     /// <param name="writer">The original collection writer.</param>
@@ -86,7 +140,7 @@ public static partial class LuminPackCollectionAccess
     {
         if (!LuminPackMarshal.ConstantStringProfile<TOptions>() || !writer.UsesUtf16LengthRecords<TOptions>())
             return false;
-        object? storage = GetObservableStringList(wrapper) ?? GetWrapperStorage(wrapper);
+        object? storage = GetDirectStringStorage(wrapper) ?? GetWrapperStorage(wrapper);
         if (storage is string?[] array)
         {
             int position = writer.BeginCollection();
@@ -123,11 +177,11 @@ public static partial class LuminPackCollectionAccess
         return true;
     }
 
-    /// <summary>Finds the exact list behind a framework observable wrapper through the known layouts.</summary>
-    /// <param name="wrapper">The wrapped string sequence.</param>
-    /// <returns>The exact backing list, or null when the general storage probe is needed.</returns>
+    /// <summary>Gets the exact list or array behind a standard string collection wrapper.</summary>
+    /// <param name="wrapper">The sequence selected for enumeration.</param>
+    /// <returns>The directly verified storage, or null for the nested storage probe.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static List<string?>? GetObservableStringList(IEnumerable<string?>? wrapper)
+    private static object? GetDirectStringStorage(IEnumerable<string?>? wrapper)
     {
         var type = wrapper?.GetType();
         if (type == typeof(ReadOnlyObservableCollection<string?>) && LuminCollectionLayouts.ReadOnlyObservableLayout.List >= 0)
@@ -135,11 +189,15 @@ public static partial class LuminPackCollectionAccess
             wrapper = LuminFieldLayout.Field<IList<string?>?>(wrapper!, LuminCollectionLayouts.ReadOnlyObservableLayout.List);
             type = wrapper?.GetType();
         }
-        if (type != typeof(ObservableCollection<string?>) || LuminCollectionLayouts.ObservableLayout.Items < 0)
+
+        int offset = type == typeof(Collection<string?>) ? LuminCollectionLayouts.CollectionLayout.Items :
+            type == typeof(ObservableCollection<string?>) ? LuminCollectionLayouts.ObservableLayout.Items :
+            type == typeof(ReadOnlyCollection<string?>) ? LuminCollectionLayouts.ReadOnlyLayout.List : -1;
+        if (offset < 0)
             return null;
 
-        var items = LuminFieldLayout.Field<IList<string?>?>(wrapper!, LuminCollectionLayouts.ObservableLayout.Items);
-        return items?.GetType() == typeof(List<string?>) ? Unsafe.As<List<string?>>(items!) : null;
+        var items = LuminFieldLayout.Field<IList<string?>?>(wrapper!, offset);
+        return items?.GetType() == typeof(List<string?>) || items is string[] ? items : null;
     }
 
     /// <summary>Writes integers directly from the storage selected by an exact wrapper's enumeration.</summary>

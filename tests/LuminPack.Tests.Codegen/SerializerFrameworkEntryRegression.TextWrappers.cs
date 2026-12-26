@@ -22,6 +22,7 @@ internal static partial class SerializerFrameworkEntryRegression
             Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
             Execute(output);
             VerifyNextCulture(compilation, parse, mode);
+            VerifyNextStringSequence(compilation, parse, mode);
             if (mode == "Minimal") VerifyTypeNameCapability(compilation, references, parse, driver);
         }
         Console.WriteLine("Passed type-name wire forms and allocations, culture/URI/lazy graph round trips, failure publication and runtime capability edits in four tiers.");
@@ -72,6 +73,63 @@ internal static partial class SerializerFrameworkEntryRegression
                 "Stale Next compact culture reader capability in " + compilation.AssemblyName + " after hiding " + missing);
             if (edit)
                 Require(Trees(driver).SequenceEqual(Trees(CreateNext().RunGenerators(current))), "Stale Next reader after culture metadata edits.");
+            Execute(output);
+        }
+    }
+
+    /// <summary>Executes Next string entries across runtime writer capability changes and explicit profiles.</summary>
+    /// <param name="compilation">The consumer with the original runtime metadata.</param>
+    /// <param name="parse">The target parser configuration.</param>
+    /// <param name="mode">The consumer generation tier.</param>
+    private static void VerifyNextStringSequence(CSharpCompilation compilation, CSharpParseOptions parse, string mode)
+    {
+        const string source = """
+            using System;
+            using System.Collections.Generic;
+            using System.Collections.ObjectModel;
+            using LuminPack;
+            using LuminPack.Attribute;
+            using LuminPack.Option;
+            using LuminPack.Utility;
+            [assembly:LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
+            public static class FrameworkEntry
+            {
+                public static void Check()
+                {
+                    string[] items = ["record", "é", "", null, new string('\u754C', 1030), "tail"];
+                    var list = new List<string>(items);
+                    var wrapper = new Collection<string>(list);
+                    using var buffer = new LuminBufferWriter(true);
+                    LuminPackSerializer.Serialize(items, buffer);
+                    var expected = buffer.GetSpan();
+                    if (!expected.SequenceEqual(LuminPackSerializer.Serialize(items)) ||
+                        !expected.SequenceEqual(LuminPackSerializer.Serialize(list)) ||
+                        !expected.SequenceEqual(LuminPackSerializer.Serialize(wrapper)) ||
+                        !expected.SequenceEqual(LuminPackSerializer.Serialize<IEnumerable<string>>(wrapper)))
+                        throw new InvalidOperationException("Inconsistent string sequence record.");
+                    var utf8 = LuminPackSerializer.Serialize<Collection<string>, LuminPackUtf8LengthOptions>(wrapper);
+                    if (expected.SequenceEqual(utf8) ||
+                        !utf8.AsSpan().SequenceEqual(LuminPackSerializer.Serialize<string[], LuminPackUtf8LengthOptions>(items)))
+                        throw new InvalidOperationException("Unexpected string sequence profile.");
+                }
+            }
+            """;
+        var tree = CSharpSyntaxTree.ParseText(source.Replace("MODE", mode, StringComparison.Ordinal), parse, "StringSequence.cs");
+        compilation = compilation.ReplaceSyntaxTree(compilation.SyntaxTrees.Single(), tree);
+        var original = compilation.References.OfType<PortableExecutableReference>().Single(reference => Path.GetFileName(reference.FilePath) == "LuminPack.Core.dll");
+        GeneratorDriver CreateNext() => CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
+        var driver = CreateNext();
+        const string operation = "TryAllocateStringSequenceRecord";
+        foreach (bool available in mode == "Minimal" ? new[] { true, false, true } : [true])
+        {
+            var current = available ? compilation : compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+                FrameworkRuntimeMetadata.WithoutMethods(original.FilePath!, operation)));
+            driver = driver.RunGeneratorsAndUpdateCompilation(current, out var output, out var diagnostics);
+            Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
+            int entries = Trees(driver).Sum(text => text.Split(operation + "(", StringSplitOptions.None).Length - 1);
+            Require(entries == (available ? 4 : 0), $"Unexpected string sequence entry count {entries} in {mode}.");
+            if (mode == "Minimal")
+                Require(Trees(driver).SequenceEqual(Trees(CreateNext().RunGenerators(current))), "Stale string sequence capability.");
             Execute(output);
         }
     }
