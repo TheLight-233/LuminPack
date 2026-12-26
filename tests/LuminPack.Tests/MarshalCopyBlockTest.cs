@@ -66,7 +66,7 @@ public unsafe class MarshalCopyBlockTest
     [Fact]
     public void ByteComparisonAcceptsOverlappingSlices()
     {
-        foreach (int length in Enumerable.Range(15, 243).Concat(new[] { 383, 384, 385, 1023, 1024 }))
+        foreach (int length in Enumerable.Range(15, 499).Concat(new[] { 1023, 1024 }))
         {
             foreach (int shift in new[] { 1, 3, 7, 13 })
             {

@@ -1158,10 +1158,10 @@ public static partial class LuminPackMarshal
             var a0 = Vector256.LoadUnsafe(ref left) ^ Vector256.LoadUnsafe(ref right);
             var b0 = Vector256.LoadUnsafe(ref left, last) ^ Vector256.LoadUnsafe(ref right, last);
             if (a.Length <= 64)
-                return (a0 | b0) == Vector256<byte>.Zero;
+                return BothHalvesZero(a0 | b0);
             var a1 = Vector256.LoadUnsafe(ref left, 32) ^ Vector256.LoadUnsafe(ref right, 32);
             var b1 = Vector256.LoadUnsafe(ref left, last - 32) ^ Vector256.LoadUnsafe(ref right, last - 32);
-            return ((a0 | b0) | (a1 | b1)) == Vector256<byte>.Zero;
+            return BothHalvesZero((a0 | b0) | (a1 | b1));
         }
         if (a.Length >= 256 && Vector256.IsHardwareAccelerated && !Vector512.IsHardwareAccelerated)
             return EqualBlocks(ref left, ref right, (nuint)a.Length);
@@ -1220,11 +1220,20 @@ public static partial class LuminPackMarshal
         if (Unsafe.AreSame(ref a, ref b))
             return true;
         nuint last = length - 128;
-        if (AdvSimd.Arm64.IsSupported && length <= 256)
+        if (AdvSimd.Arm64.IsSupported && length <= 512)
         {
-            // Both groups are in range and together cover the full input. Evaluate
-            // both to avoid branching on the location of a single changed byte.
-            return EqualBlock(ref a, ref b, 0) & EqualBlock(ref a, ref b, last);
+            // Accumulate complete groups before a single reduction. The final 64 bytes
+            // may overlap the preceding group. No load can cross either end of the span.
+            var bits = Difference128(ref a, ref b, 0);
+            nuint at = 128;
+            while (at < last)
+            {
+                bits |= Difference128(ref a, ref b, at);
+                at += 128;
+            }
+            if (length - at > 64)
+                bits |= Difference64(ref a, ref b, at);
+            return BothHalvesZero(bits | Difference64(ref a, ref b, length - 64));
         }
 
         nuint i = 0;
@@ -1237,6 +1246,33 @@ public static partial class LuminPackMarshal
         return EqualBlock(ref a, ref b, last);
     }
 
+    /// <summary>Combines the differences from two complete 32-byte windows.</summary>
+    /// <param name="a">First range.</param><param name="b">Second range.</param>
+    /// <param name="offset">Start of the validated group in both ranges.</param>
+    /// <returns>Zero if and only if every corresponding byte matches.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector256<byte> Difference64(ref byte a, ref byte b, nuint offset)
+    {
+        var lo = Vector256.LoadUnsafe(ref a, offset) ^ Vector256.LoadUnsafe(ref b, offset);
+        var hi = Vector256.LoadUnsafe(ref a, offset + 32) ^ Vector256.LoadUnsafe(ref b, offset + 32);
+        return lo | hi;
+    }
+
+    /// <summary>Combines the differences across a complete 128-byte group.</summary>
+    /// <param name="a">First range.</param><param name="b">Second range.</param>
+    /// <param name="offset">Start of the validated group in both ranges.</param>
+    /// <returns>Zero if and only if every corresponding byte matches.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector256<byte> Difference128(ref byte a, ref byte b, nuint offset) =>
+        Difference64(ref a, ref b, offset) | Difference64(ref a, ref b, offset + 64);
+
+    /// <summary>Folds the two NEON vectors before the horizontal zero test.</summary>
+    /// <param name="bits">Accumulated differences.</param>
+    /// <returns>Whether every bit is zero.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool BothHalvesZero(Vector256<byte> bits) =>
+        (bits.GetLower() | bits.GetUpper()) == Vector128<byte>.Zero;
+
     /// <summary>Compares one complete group with a single combined equality test.</summary>
     /// <param name="a">The first input.</param>
     /// <param name="b">The second input.</param>
@@ -1245,11 +1281,8 @@ public static partial class LuminPackMarshal
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool EqualBlock(ref byte a, ref byte b, nuint i)
     {
-        var x0 = Vector256.LoadUnsafe(ref a, i) ^ Vector256.LoadUnsafe(ref b, i);
-        var x1 = Vector256.LoadUnsafe(ref a, i + 32) ^ Vector256.LoadUnsafe(ref b, i + 32);
-        var x2 = Vector256.LoadUnsafe(ref a, i + 64) ^ Vector256.LoadUnsafe(ref b, i + 64);
-        var x3 = Vector256.LoadUnsafe(ref a, i + 96) ^ Vector256.LoadUnsafe(ref b, i + 96);
-        return ((x0 | x1) | (x2 | x3)) == Vector256<byte>.Zero;
+        var bits = Difference128(ref a, ref b, i);
+        return AdvSimd.Arm64.IsSupported ? BothHalvesZero(bits) : bits == Vector256<byte>.Zero;
     }
 #endif
 
