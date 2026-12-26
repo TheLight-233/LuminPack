@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LuminPack.Code;
+using LuminPack.Internal;
 using LuminPack.Option;
 
 namespace LuminPack.Core;
@@ -28,6 +29,57 @@ public readonly struct LuminPackVersionFieldScope
 
 public ref partial struct LuminPackReader
 {
+#if NET8_0_OR_GREATER
+    /// <summary>Consumes a tracked definition and its fixed prefix for an exact short UTF-16 length record.</summary>
+    /// <param name="owner">The receiving model's descriptor cache.</param>
+    /// <param name="width">The verified byte width of the initial scalar fields.</param>
+    /// <param name="id">The definition id on success.</param>
+    /// <returns>True when the entire prefix was consumed. A miss leaves the reader and registrations unchanged.</returns>
+    /// <remarks>Generated readers probe an isolated cursor. The caller registers the shell before reading fields
+    /// and publishes the cursor only after the complete record succeeds.</remarks>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryReadTrackedVersion(LuminPackVersionMapCache owner, int width, out uint id)
+    {
+        const int compact = 2, extended = 4, version = 3;
+        id = 0;
+        if ((uint)width > int.MaxValue - extended - version)
+            return false;
+        int prefix = compact + version + width;
+        ref byte source = ref PeekInput(prefix, out bool available);
+        if (!available || source >= LuminPackCode.ReferenceId)
+            return false;
+
+        int offset = compact;
+        uint number = Unsafe.Add(ref source, 1);
+        if (number > VarIntCodes.MaxSingleValue)
+        {
+            // All other tags retain the ordinary decoder's checked conversions and failure order.
+            if (number != unchecked((byte)VarIntCodes.UInt16))
+                return false;
+            offset = extended;
+            prefix = extended + version + width;
+            PeekInput(prefix, out available);
+            if (!available)
+                return false;
+            number = Read<ushort>(ref Unsafe.Add(ref source, compact));
+        }
+
+        ref byte header = ref Unsafe.Add(ref source, offset);
+        if (header != LuminPackVersionRecord.Marker ||
+            Unsafe.Add(ref header, 1) != (LuminPackVersionRecord.Short | default(LuminPackUtf16LengthOptions).BinaryProfile))
+            return false;
+        uint ordinal = Unsafe.Add(ref header, 2);
+        if (ordinal >= 128 || _options is not { } state ||
+            !state.VersionRegistry.TryGetOwnerMap(ordinal, owner, out var map) || map != null)
+            return false;
+
+        Advance(prefix);
+        id = number;
+        return true;
+    }
+#endif
+
     /// <summary>Reads and resolves the framing of one positional or mapped version-tolerant record.</summary>
     /// <typeparam name="TOptions">The selected binary string profile.</typeparam>
     /// <param name="schema">The generated identity of the receiving model.</param>

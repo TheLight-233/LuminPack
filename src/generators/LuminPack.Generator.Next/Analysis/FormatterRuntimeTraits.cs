@@ -25,6 +25,21 @@ internal static class FormatterRuntimeTraits
                 SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, type.OriginalDefinition.Construct(method.TypeParameters[0])));
     }
 
+    /// <summary>Checks the reader's optional short tracked version probe.</summary>
+    /// <param name="compilation">The consumer's referenced Core metadata.</param>
+    /// <returns>Whether generated readers can probe a complete fixed prefix.</returns>
+    internal static bool HasTrackedVersionWindow(Compilation compilation)
+    {
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader");
+        var cache = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackVersionMapCache");
+        return cache != null && reader?.GetMembers("TryReadTrackedVersion").OfType<IMethodSymbol>().Any(method =>
+            !method.IsStatic && method.Arity == 0 && method.DeclaredAccessibility == Accessibility.Public &&
+            method.ReturnType.SpecialType == SpecialType.System_Boolean && method.Parameters.Length == 3 &&
+            method.Parameters[0].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, cache) &&
+            method.Parameters[1].RefKind == RefKind.None && method.Parameters[1].Type.SpecialType == SpecialType.System_Int32 &&
+            method.Parameters[2].RefKind == RefKind.Out && method.Parameters[2].Type.SpecialType == SpecialType.System_UInt32) == true;
+    }
+
     /// <summary>Checks whether the referenced version cache can publish an exact alternate table marker.</summary>
     /// <param name="compilation">The consumer's referenced Core metadata.</param>
     /// <returns>Whether the paired cache and its mapped result are available.</returns>

@@ -573,6 +573,90 @@ internal static partial class BinaryEmitter
         }
     }
 
+    /// <summary>Stages a checked scalar prefix and its remaining scalar or string fields before publication.</summary>
+    /// <param name="w">The source writer.</param>
+    /// <param name="body">The generated read statements.</param>
+    /// <param name="members">The ordered fields.</param>
+    /// <param name="profile">The built-in string codec.</param>
+    /// <param name="count">The number of scalar fields covered by the checked prefix.</param>
+    private static void AppendStagedVersionFields(CodeWriter w, List<string> body, RenderMember[] members, string profile, int count)
+    {
+        // Built-in reads cannot replace the input. Keep the checked prefix live and stage every value
+        // before the first receiver store, including when the input and destination overlap.
+        for (int i = count; i < members.Length; i++)
+        {
+            if (members[i].IsFixed)
+                body.Add("var staged" + VersionNumber(i) + " = reader.Read<" + members[i].Scalar + ">();");
+            else
+                body.Add("string? staged" + VersionNumber(i) + " = reader.Read<" + profile + ">(receiver." + members[i].Name + ");");
+        }
+        AppendVersionScalarLoads(w, body, members, 0, count, "var staged");
+        for (int i = 0; i < members.Length; i++)
+        {
+            string slot = "receiver." + members[i].Name;
+            string staged = "staged" + VersionNumber(i);
+            string assignment = slot + " = " + staged + "!;";
+            body.Add(members[i].IsFixed ? assignment : "if (!global::System.Object.ReferenceEquals(" + slot + ", " + staged + ")) " + assignment);
+        }
+    }
+
+    /// <summary>Checks the fields that can be consumed without nested scopes or observable user code.</summary>
+    /// <param name="model">The receiving record.</param>
+    /// <returns>Whether the isolated state reader can try the short positional form.</returns>
+    private static bool CanReadTrackedVersion(PayloadRenderModel model)
+    {
+        if (model.Version?.TrackedWindow != true || model.Recursive || model.Rejection != null ||
+            model.Limits?.Explicit == true || model.Redirect != null || !CircleBinaryEmitter.PlainReceiver(model) ||
+            model.Members.Length is 0 or > VersionWindowInlineLimit || OutlineVersionStrings(model))
+            return false;
+        for (int i = 0; i < model.Members.Length; ++i)
+            if (model.Members[i].Kind == RenderMemberKind.Text ? model.Version.Width(i) != 254 : !IsVersionScalar(model, i))
+                return false;
+        return true;
+    }
+
+    /// <summary>Uses an exact active registration to read a short definition with an isolated cursor.</summary>
+    /// <param name="model">The eligible tracked class.</param>
+    /// <param name="w">The source writer.</param>
+    /// <returns>The checked read, with the caller retaining the complete fallback on a miss.</returns>
+    private static List<string> TrackedVersionWindow(PayloadRenderModel model, CodeWriter w)
+    {
+        string schema = GeneratedHelperNames.Resolve(model.GlobalName, model.Version.Schema);
+        int count = 0, width = 0;
+        while (count < model.Members.Length && model.Members[count].IsFixed)
+            width += model.Members[count++].Size;
+
+        // No nested record can register a schema on this path. Keep the cursor local until every field succeeds.
+        var body = new List<string>
+        {
+            "if (!" + Utf16RecordProfiles(w, Profile) + ") return false;",
+            "var reader = state;"
+        };
+        if (!model.FreshResult)
+            body.Add("if (value is not { } receiver) return false;");
+        body.Add("if (!reader.TryReadTrackedVersion(" + schema + ".Cache, " + VersionNumber(width) + ", out uint number)) return false;");
+        body.Add("var references = state.Options!;");
+        if (model.FreshResult)
+        {
+            body.Add("var receiver = value;");
+            body.Add("if (receiver is null || !references.ClaimReference(number, receiver))");
+            body.Add("{");
+            CircleBinaryEmitter.AddNewInstance(body, model, "receiver");
+            body.Add("references.AddObjectReference(number, receiver);");
+            body.Add("}");
+        }
+        else
+            body.Add("if (!references.ClaimReference(number, receiver)) return false;");
+        if (count != 0)
+            body.Add("ref byte start = ref " + w.A("Unsafe") + ".Subtract(ref reader.Cursor, " + VersionNumber(width) + ");");
+        AppendStagedVersionFields(w, body, model.Members, Profile, count);
+        if (model.FreshResult)
+            body.Add("if (!global::System.Object.ReferenceEquals(value, receiver)) value = receiver;");
+        body.Add("state.Cursor = ref reader.Cursor;");
+        body.Add("return true;");
+        return body;
+    }
+
     /// <summary>Reuses a plain receiver without passing its staged scalar values through the mapped reader.</summary>
     /// <param name="model">The receiving class.</param>
     /// <param name="w">The source writer.</param>
@@ -611,23 +695,7 @@ internal static partial class BinaryEmitter
             body.Add("{");
             body.Add("reader.Advance(" + VersionNumber(width) + ");");
         }
-        // Built-in reads cannot replace the input. Keep the checked prefix live and stage every value
-        // before the first receiver store, including when the input and destination overlap.
-        for (int i = count; i < members.Length; i++)
-        {
-            if (members[i].IsFixed)
-                body.Add("var staged" + VersionNumber(i) + " = reader.Read<" + members[i].Scalar + ">();");
-            else
-                body.Add("string? staged" + VersionNumber(i) + " = reader.Read<" + profile + ">(receiver." + members[i].Name + ");");
-        }
-        AppendVersionScalarLoads(w, body, members, 0, count, "var staged");
-        for (int i = 0; i < members.Length; i++)
-        {
-            string slot = "receiver." + members[i].Name;
-            string staged = "staged" + VersionNumber(i);
-            string assignment = slot + " = " + staged + "!;";
-            body.Add(members[i].IsFixed ? assignment : "if (!global::System.Object.ReferenceEquals(" + slot + ", " + staged + ")) " + assignment);
-        }
+        AppendStagedVersionFields(w, body, members, profile, count);
         body.Add("return;");
         if (count != 0)
             body.Add("}");

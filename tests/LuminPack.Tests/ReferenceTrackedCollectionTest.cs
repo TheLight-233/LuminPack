@@ -129,6 +129,89 @@ public sealed class ReferenceTrackedCollectionTest
         Assert.Same(shared, slots[2]);
     }
 
+    /// <summary>Checks both id widths, split retained aliases and subsequent back references.</summary>
+    [Fact]
+    public void ShortDefinitionsKeepDistinctAndSharedIdsAcrossTheByteBoundary()
+    {
+        var records = Enumerable.Range(0, 131).Select(i => new VersionedItem { Number = i }).ToList();
+        var input = new List<VersionedItem?>(records) { null, records[127], records[128] };
+        byte[] bytes = LuminPackSerializer.Serialize(input);
+        var shared = new VersionedItem { Number = -1 };
+        var target = Enumerable.Repeat<VersionedItem?>(shared, input.Count).ToList();
+        Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(bytes, ref target));
+        Assert.Same(shared, target[0]);
+        Check(target);
+        Check(LuminPackSerializer.Deserialize<List<VersionedItem?>>(bytes)!);
+
+        static void Check(List<VersionedItem?> values)
+        {
+            for (int i = 0; i < 131; ++i)
+                Assert.Equal(i, values[i]?.Number);
+            Assert.Null(values[131]);
+            Assert.Same(values[127], values[132]);
+            Assert.Same(values[128], values[133]);
+        }
+    }
+
+    /// <summary>A short record stages its scalar prefix and string before publishing the receiver and cursor.</summary>
+    /// <param name="reuse">Whether a retained object is available for the second definition.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShortDefinitionCommitsOnlyAfterTheLastField(bool reuse)
+    {
+        Span<byte> storage = new byte[512];
+        var writer = new LuminPackWriter(ref storage, new LuminPackWriterOptionalState());
+        var first = new TaggedText { Number = 1, Text = "first" };
+        var second = new TaggedText { Number = -2, Text = "second", Stamp = long.MaxValue };
+        writer.Write(first);
+        int boundary = writer.Position;
+        writer.Write(second);
+        Assert.Equal(0, storage[boundary + 4]);
+
+        for (int end = boundary; end <= writer.Position; ++end)
+        {
+            ReadOnlySpan<byte> input = storage[..end];
+            var state = new LuminPackReaderOptionalState();
+            var reader = new LuminPackReader(ref input, state);
+            TaggedText? initial = null;
+            reader.Read(ref initial);
+            Assert.Equal(boundary, reader.Position);
+            Assert.Equal(1, reader.EnterVersionScope());
+            var retained = new TaggedText { Number = 7, Text = "old", Stamp = -3 };
+            TaggedText? value = reuse ? retained : null;
+            Exception? failure = null;
+            try { reader.Read(ref value); }
+            catch (Exception error) { failure = error; }
+
+            Assert.Equal(1, reader.EnterVersionScope());
+            Assert.Same(initial, state.GetObjectReference(0));
+            if (end != writer.Position)
+            {
+                Assert.NotNull(failure);
+                Assert.Equal(boundary, reader.Position);
+                Assert.Same(reuse ? retained : null, value);
+                Assert.Equal(7, retained.Number);
+                Assert.Equal("old", retained.Text);
+                Assert.Equal(-3, retained.Stamp);
+                if (end >= boundary + 2)
+                {
+                    var shell = Assert.IsType<TaggedText>(state.GetObjectReference(1));
+                    if (reuse) Assert.Same(retained, shell);
+                    else Assert.Null(shell.Text);
+                }
+                continue;
+            }
+            Assert.Null(failure);
+            Assert.Equal(end, reader.Position);
+            Assert.Same(value, state.GetObjectReference(1));
+            if (reuse) Assert.Same(retained, value);
+            Assert.Equal(second.Number, value!.Number);
+            Assert.Equal(second.Text, value.Text);
+            Assert.Equal(second.Stamp, value.Stamp);
+        }
+    }
+
     /// <summary>Direct reads consume complete header components, then publish only a validated reference.</summary>
     [Fact]
     public void DirectReferencesCheckTheIdAndTypeBeforePublication()
@@ -172,6 +255,20 @@ public sealed class ReferenceTrackedCollectionTest
                 Assert.Same(state, reader.Options);
             }
         }
+    }
+
+    /// <summary>Mixes a fixed prefix with variable text and a fixed suffix.</summary>
+    [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true)]
+    public sealed class TaggedText
+    {
+        /// <summary>The scalar prefix.</summary>
+        [LuminPackOrder(0)] public int Number;
+
+        /// <summary>The variable field.</summary>
+        [LuminPackOrder(1)] public string? Text;
+
+        /// <summary>The trailing scalar.</summary>
+        [LuminPackOrder(2)] public long Stamp;
     }
 
     /// <summary>Tracks the identity of a version-tolerant value.</summary>

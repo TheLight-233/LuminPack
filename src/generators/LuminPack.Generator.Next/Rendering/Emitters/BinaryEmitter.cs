@@ -446,6 +446,13 @@ internal static partial class BinaryEmitter
                 w.Line("if (!global::System.Object.ReferenceEquals(value, resolved)) value = resolved;");
                 w.Line("return;");
                 w.Close();
+                if (CanReadTrackedVersion(model))
+                {
+                    w.Line("if (marker < " + w.A("LuminPackCode") + ".ReferenceId && " +
+                        Serializer() + "." + container + "." + Invoke("TryReadDefinition", profile) +
+                        "(ref state, ref value))");
+                    w.Indented(() => w.Line("return;"));
+                }
                 w.Close();
                 w.Line("ReadIsolated(ref state, ref value);");
                 w.Line(w.MethodImpl("NoInlining"));
@@ -728,6 +735,13 @@ internal static partial class BinaryEmitter
                 Method(read, "ReadReferenceRecord", genericRead, definition, readHint, prepared: true);
                 w.Blank();
                 Method(TrackedRecordReadBody(model, w), "ReadRecord", genericRead, readParameters, readHint, prepared: true);
+                if (CanReadTrackedVersion(model))
+                {
+                    w.Blank();
+                    Method(TrackedVersionWindow(model, w), "TryReadDefinition", true,
+                        "(scoped ref " + reader + " state, scoped ref " + type +
+                        "? value)", inline, "bool", prepared: true);
+                }
             }
             w.Suppressed = false;
 

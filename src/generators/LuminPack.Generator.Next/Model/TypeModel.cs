@@ -162,6 +162,9 @@ internal sealed class VersionSchemaModel : IEquatable<VersionSchemaModel>
     /// <summary>Whether each fixed-width field uses a padded nullable payload.</summary>
     internal readonly bool[] FixedNullable;
 
+    /// <summary>Whether this tracked class and the referenced runtime permit a short version window.</summary>
+    internal readonly bool TrackedWindow;
+
     /// <summary>The proven open declaration contract for this observed closed specialization.</summary>
     internal readonly VersionPairCandidate? Pair;
 
@@ -186,9 +189,10 @@ internal sealed class VersionSchemaModel : IEquatable<VersionSchemaModel>
     /// <param name="oldNames">The former member names.</param>
     /// <param name="fixedNullable">The members with a fixed-width nullable representation.</param>
     /// <param name="pair">The proven open contract for a distinct closed specialization.</param>
+    /// <param name="trackedWindow">Whether the short tracked record probe is available for this class.</param>
     internal VersionSchemaModel(string schema, ulong[] descriptors, bool[] runtimeContracts, uint[][] nameKeys,
         string[] fieldEntries, string?[] legacyContracts, string[] tempTypes, string layout, string[] layoutFields,
-        string[][] oldNames, bool[] fixedNullable, VersionPairCandidate? pair = null)
+        string[][] oldNames, bool[] fixedNullable, VersionPairCandidate? pair = null, bool trackedWindow = false)
     {
         Schema = schema;
         Descriptors = descriptors;
@@ -201,13 +205,14 @@ internal sealed class VersionSchemaModel : IEquatable<VersionSchemaModel>
         LayoutFields = layoutFields;
         OldNames = oldNames;
         FixedNullable = fixedNullable;
+        TrackedWindow = trackedWindow;
         Pair = pair;
     }
 
     /// <inheritdoc/>
     public bool Equals(VersionSchemaModel? other) => ReferenceEquals(this, other) || other != null && Schema == other.Schema &&
         Layout == other.Layout && Descriptors.SequenceEqual(other.Descriptors) && RuntimeContracts.SequenceEqual(other.RuntimeContracts) &&
-        FixedNullable.SequenceEqual(other.FixedNullable) && FieldEntries.SequenceEqual(other.FieldEntries) &&
+        TrackedWindow == other.TrackedWindow && FixedNullable.SequenceEqual(other.FixedNullable) && FieldEntries.SequenceEqual(other.FieldEntries) &&
         LegacyContracts.SequenceEqual(other.LegacyContracts) &&
         TempTypes.SequenceEqual(other.TempTypes) && LayoutFields.SequenceEqual(other.LayoutFields) &&
         Equals(Pair, other.Pair) && SameGroups(NameKeys, other.NameKeys) && SameGroups(OldNames, other.OldNames);

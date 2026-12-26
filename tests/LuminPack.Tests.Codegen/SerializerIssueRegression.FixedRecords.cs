@@ -107,6 +107,18 @@ internal static partial class SerializerIssueRegression
                 [LuminPackOrder(1)] public string Name;
             }
 
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true)]
+            public sealed class InitializedLabel
+            {
+                [LuminPackOrder(0)] public string Name = "initial";
+            }
+
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true)]
+            public sealed class TrackedProperty
+            {
+                [LuminPackOrder(0)] public int Number { get; set; }
+            }
+
             [LuminPackable, LuminPackOption(TrackReferences = true)]
             public sealed class CompactPoint
             {
@@ -513,6 +525,12 @@ internal static partial class SerializerIssueRegression
                     if (!ReferenceEquals(original, target) || target.Name != earlier.Name || target.Key != earlier.Key ||
                         target.State != 0 || target.Text != null)
                         throw new Exception("A tracked definition bypassed its descriptor map.");
+                    var latest = new EarlierLabel { Key = 17, Name = "next" };
+                    bytes = LuminPackSerializer.Serialize(new[] { earlier, latest, earlier });
+                    var mapped = LuminPackSerializer.Deserialize<TrackedLabel[]>(bytes);
+                    if (mapped[1].Key != latest.Key || mapped[1].Name != latest.Name || mapped[1].Text != null ||
+                        !ReferenceEquals(mapped[0], mapped[2]) || ReferenceEquals(mapped[0], mapped[1]))
+                        throw new Exception("A short mapped record used the receiving layout or lost an alias.");
                 }
 
                 private static void CheckVersionScalarRuns()
@@ -627,6 +645,18 @@ internal static partial class SerializerIssueRegression
                 !tracked.Contains("ClaimReference(id,", StringComparison.Ordinal) ||
                 !tracked.Contains("ReadOther(ref reader, ref value, record)", StringComparison.Ordinal))
                 throw new InvalidOperationException("Expected claimed receiver staging with a mapped and custom profile fallback.");
+            if (!tracked.Contains("TryReadTrackedVersion(", StringComparison.Ordinal) ||
+                !tracked.Contains("ClaimReference(number, receiver)", StringComparison.Ordinal) ||
+                !tracked.Contains("AddObjectReference(number, receiver)", StringComparison.Ordinal) ||
+                !tracked.Contains("state.Cursor = ref reader.Cursor", StringComparison.Ordinal))
+                throw new InvalidOperationException("A short tracked definition lost its checked and staged read.");
+            string initialized = files.Single(text => text.Contains("struct InitializedLabelFormatter", StringComparison.Ordinal) &&
+                text.Contains("ReadVersionRecord", StringComparison.Ordinal));
+            if (!initialized.Contains("value is not { } receiver", StringComparison.Ordinal) ||
+                initialized.Contains("AddObjectReference(number, receiver)", StringComparison.Ordinal) ||
+                files.Any(text => text.Contains("struct TrackedPropertyFormatter", StringComparison.Ordinal) &&
+                    text.Contains("TryReadTrackedVersion(", StringComparison.Ordinal)))
+                throw new InvalidOperationException("The short definition path must not run constructors or property accessors.");
             var compact = result.GeneratedTrees.Single(tree => tree.ToString().Contains("struct CompactPointFormatter", StringComparison.Ordinal) &&
                 tree.ToString().Contains("ReadReferenceRecord", StringComparison.Ordinal));
             var bodies = compact.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
@@ -660,6 +690,8 @@ internal static partial class SerializerIssueRegression
             using LuminPack.Attribute;
             using LuminPack.Core;
             using LuminPack.Option;
+            [LuminPackable, LuminPackOption(GeneratorType = GeneratorType.Version, TrackReferences = true)]
+            public sealed class KeyedPoint { [LuminPackOrder(0)] public long Id; }
             [LuminPackable] public sealed class Coordinates { public int X; public int Y; }
             [LuminPackable] public sealed class OptionalPoint { public int X; public long? Y; }
             [LuminPackable] public sealed class Sample { public short A; public int B; public double C; public Guid? Key; }
@@ -743,13 +775,16 @@ internal static partial class SerializerIssueRegression
             """;
         string path = typeof(LuminPack.Core.LuminPackWriter).Assembly.Location;
         var runtime = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
-        var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackWriter.RecordRoom"));
+        var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path,
+            "LuminPackWriter.RecordRoom", "LuminPackReader.TryReadTrackedVersion"));
         foreach (bool available in new[] { true, false })
         {
             var input = available ? references : references.Select(item => item == runtime ? reduced : item).ToArray();
             Execute(input, source, "ObjectWindows" + available, result =>
             {
                 string generated = string.Join("\n", result.GeneratedTrees.Select(tree => tree.GetText().ToString()));
+                if (generated.Contains(".TryReadTrackedVersion(", StringComparison.Ordinal) != available)
+                    throw new InvalidOperationException("The tracked definition reader must follow the referenced Core API.");
                 if (generated.Contains(".RecordRoom(ref cursor)", StringComparison.Ordinal) != available ||
                     generated.Contains("int remainingRoom = operationState.RecordRoom(ref cursor);", StringComparison.Ordinal) != available ||
                     generated.Contains(".WriteBoundedNullableRoot(ref cursor, item)", StringComparison.Ordinal) != available ||
