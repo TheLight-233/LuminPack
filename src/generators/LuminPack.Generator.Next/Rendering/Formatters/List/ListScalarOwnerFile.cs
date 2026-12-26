@@ -33,6 +33,8 @@ internal static class ListScalarOwnerFile
         string scalar = fact.Scalar!;
         bool nullable = GenericIdentity.NullableScalar(scalar) != null;
         string collection = fact.DeclaredType;
+        bool freshArray = !nullable && scalar != "bool" && set.Options is { Net8: true, PointerCursor: false, SpanCursor: false };
+        bool rawList = freshArray && set.Options?.RawListReader == true;
         string readable = ReadableTypeName.Of(GeneratedNames.PayloadKey(collection));
         string elementOwner = "global::LuminPack." + GeneratedNames.Owner(extension, scalar);
 
@@ -171,12 +173,48 @@ internal static class ListScalarOwnerFile
             }
         }
 
-        void FreshPayload(CodeWriter w)
+        void ReadRecord(CodeWriter w, bool fresh)
         {
-            w.Line("var items = reader.CreateFreshListArray<" + scalar + ">(length, out value);");
+            if (rawList)
+            {
+                if (fresh)
+                    w.Line(collection + " fresh = null!;");
+                w.Line("reader.ReadRawList<" + scalar + ">(ref " + (fresh ? "fresh" : "value") + ");");
+                if (fresh)
+                    w.Line("value = fresh;");
+                return;
+            }
+
+            w.Line("int length = reader.ReadLength(" + memory + ".SizeOf<" + scalar + ">());");
+            w.Line("if (length < 0)");
+            w.Open();
+            w.Line("value = null;");
+            w.Line("return;");
+            w.Close();
+            w.Blank();
+            if (fresh)
+            {
+                w.Line("var items = reader.CreateFreshListArray<" + scalar + ">(length, out value);");
+                w.Line("if (length != 0)");
+                w.Line("    reader.Read(" + formatter + ".CreateSpan(ref " + memory + ".As<" + scalar + ", byte>(ref " +
+                    formatter + ".GetNotNullArrayReference(items)), unchecked(length * " + memory + ".SizeOf<" + scalar + ">())));");
+                return;
+            }
+            if (freshArray)
+            {
+                w.Line("global::System.Span<" + scalar + "> payload = value is null");
+                w.Line("    ? reader.CreateFreshListArray<" + scalar + ">(length, out value)");
+                w.Line("    : " + formatter + ".GetListSpan(value, length);");
+            }
+            else
+            {
+                w.Line("value ??= new " + collection + "(length);");
+                w.Line("var payload = " + formatter + ".GetListSpan(value, length);");
+            }
             w.Line("if (length != 0)");
+            // The checked payload may start inside the list's existing backing array.
             w.Line("    reader.Read(" + formatter + ".CreateSpan(ref " + memory + ".As<" + scalar + ", byte>(ref " +
-                formatter + ".GetNotNullArrayReference(items)), unchecked(length * " + memory + ".SizeOf<" + scalar + ">())));");
+                marshal + ".GetReference(payload)), unchecked(length * " + memory + ".SizeOf<" + scalar + ">())));");
         }
 
         void EmitBinaryRead(FormatterSection section)
@@ -231,28 +269,7 @@ internal static class ListScalarOwnerFile
                     w.Line(inline);
                     w.Line("internal static void RootRead(scoped ref " + reader + " reader, scoped ref " + collection + " value)");
                     w.Open();
-                    w.Line("int length = reader.ReadLength(" + memory + ".SizeOf<" + scalar + ">());");
-                    w.Line("if (length < 0)");
-                    w.Open();
-                    w.Line("value = null;");
-                    w.Line("return;");
-                    w.Close();
-                    w.Blank();
-                    if (!nullable && scalar != "bool" && set.Options is { Net8: true, PointerCursor: false, SpanCursor: false })
-                    {
-                        w.Line("global::System.Span<" + scalar + "> payload = value is null");
-                        w.Line("    ? reader.CreateFreshListArray<" + scalar + ">(length, out value)");
-                        w.Line("    : " + formatter + ".GetListSpan(value, length);");
-                    }
-                    else
-                    {
-                        w.Line("value ??= new " + collection + "(length);");
-                        w.Line("var payload = " + formatter + ".GetListSpan(value, length);");
-                    }
-                    w.Line("if (length != 0)");
-                    // The checked payload may start inside the list's existing backing array.
-                    w.Line("    reader.Read(" + formatter + ".CreateSpan(ref " + memory + ".As<" + scalar + ", byte>(ref " +
-                        marshal + ".GetReference(payload)), unchecked(length * " + memory + ".SizeOf<" + scalar + ">())));");
+                    ReadRecord(w, fresh: false);
                     w.Close();
                     w.Blank();
                     w.Line(preserve);
@@ -295,14 +312,7 @@ internal static class ListScalarOwnerFile
                     w.Line("    scoped ref " + reader + " reader,");
                     w.Line("    scoped ref " + collection + " value)");
                     w.Open();
-                    w.Line("int length = reader.ReadLength(" + memory + ".SizeOf<" + scalar + ">());");
-                    w.Line("if (length < 0)");
-                    w.Open();
-                    w.Line("value = null;");
-                    w.Line("return;");
-                    w.Close();
-                    w.Blank();
-                    FreshPayload(w);
+                    ReadRecord(w, fresh: true);
                     w.Close();
                     w.Blank();
                     break;

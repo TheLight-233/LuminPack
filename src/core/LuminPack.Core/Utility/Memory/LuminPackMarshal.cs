@@ -333,6 +333,22 @@ public static partial class LuminPackMarshal
         return true;
     }
 
+    /// <summary>Assigns a private backing array on the verified consecutive list layout.</summary>
+    /// <remarks>Only called after checking <see cref="LuminCollectionLayouts.ListLayout.ConsecutiveFields"/>.</remarks>
+    /// <typeparam name="T">The list element type.</typeparam>
+    /// <param name="items">The complete new array.</param>
+    /// <param name="count">The exact element count.</param>
+    /// <returns>The newly initialized list.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static List<T> WrapDirectList<T>(T[] items, int count)
+    {
+        var list = new List<T>();
+        LuminFieldLayout.Field<T[]>(list, 0) = items;
+        LuminFieldLayout.Field<int>(list, Unsafe.SizeOf<IntPtr>()) = count;
+        LuminFieldLayout.Field<int>(list, Unsafe.SizeOf<IntPtr>() + sizeof(int)) = 1;
+        return list;
+    }
+
     /// <summary>Fills a large first backing array privately before publishing it to an empty list.</summary>
     /// <typeparam name="T">The callback-free native element type.</typeparam>
     /// <param name="reader">The input at the start of the element block.</param>

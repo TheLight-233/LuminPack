@@ -49,6 +49,60 @@ internal static partial class SerializerIssueRegression
         }
     }
 
+    /// <summary>Checks raw list reads and the fallback for a runtime without that entry.</summary>
+    /// <param name="references">Platform and runtime references.</param>
+    private static void VerifyRawListReader(MetadataReference[] references)
+    {
+        const string source = """
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            using LuminPack;
+            using LuminPack.Attribute;
+            using LuminPack.Option;
+            [assembly: LuminPackGeneratorOptions(LuminPackGenerationMode.MODE)]
+            public static class Entry
+            {
+                public static void Check()
+                {
+                    var rows = new List<int> { -1, 37, int.MinValue };
+                    byte[] data = LuminPackSerializer.Serialize(rows);
+                    var fresh = LuminPackSerializer.Deserialize<List<int>>(data);
+                    List<int> list = new List<int> { 1 };
+                    var identity = list;
+                    IList<long> view = null;
+                    long[] values = { -1, long.MaxValue };
+                    byte[] wide = LuminPackSerializer.Serialize(values);
+                    if (LuminPackSerializer.Deserialize(data, ref list) != data.Length || !ReferenceEquals(list, identity) ||
+                        !list.SequenceEqual(rows) || !fresh.SequenceEqual(rows) || fresh.Capacity != rows.Count ||
+                        LuminPackSerializer.Deserialize(wide, ref view) != wide.Length || view is not List<long> direct ||
+                        direct.Capacity != values.Length || !direct.SequenceEqual(values))
+                        throw new Exception("Raw list storage changed.");
+                    List<bool> flags = null;
+                    var bits = new List<bool> { true, false };
+                    LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(bits), ref flags);
+                    if (!flags.SequenceEqual(bits)) throw new Exception("Boolean list changed.");
+                }
+            }
+            """;
+        string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
+        var runtime = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
+        var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackReader.ReadRawList"));
+        foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
+        foreach (bool available in new[] { true, false })
+        {
+            var input = available ? references : references.Select(item => item == runtime ? reduced : item).ToArray();
+            Execute(input, source.Replace("MODE", mode, StringComparison.Ordinal), "RawList" + mode + available, result =>
+            {
+                string generated = string.Join("\n", result.GeneratedTrees.Select(tree => tree.GetText().ToString()));
+                if (generated.Contains(".ReadRawList<int>(", StringComparison.Ordinal) != available ||
+                    generated.Contains(".ReadRawList<long>(", StringComparison.Ordinal) != available ||
+                    generated.Contains(".ReadRawList<bool>(", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Incorrect raw list reader availability for " + mode);
+            });
+        }
+    }
+
     /// <summary>Checks framework scalar collection dependencies in both binary and JSON output.</summary>
     /// <param name="references">Platform and runtime references.</param>
     internal static void RunFrameworkCollections(MetadataReference[] references)
@@ -142,6 +196,7 @@ internal static partial class SerializerIssueRegression
         Execute(references, singleOperation.Replace("OPERATION", "if (LuminPackSerializer.SerializeJson(value) != \"[[1,2,3,4]]\") throw new Exception();", StringComparison.Ordinal), "VectorJsonOnly");
         VerifyMemoryStorageInitializer(references);
         VerifyBlockingScalarWriter(references);
+        VerifyRawListReader(references);
         Console.WriteLine("Passed framework scalar arrays, lists and nested collections across four generation modes.");
     }
 

@@ -110,7 +110,8 @@ internal static class GeneratorOptionsFactory
             nativeTimestamp: TypeModelFactory.NativeTimestamp(compilation),
             framedGroupings: AssemblySwitch(compilation, "FramedGroupings"), checkCultureInfo: HasCheckedCultureResolver(compilation),
             requireCompleteBinaryInput: AssemblySwitch(compilation, "RequireCompleteBinaryInput"),
-            compressedListReader: HasCompressedListReader(compilation),
+            compressedListReader: HasListReader(compilation, "ReadCompressedList", unmanaged: false),
+            rawListReader: net8 && !unity && HasListReader(compilation, "ReadRawList", unmanaged: true),
             readOnlyReferenceBridgeSymbols: language == 1100 && HasReadOnlyReferenceBridge(compilation)
                 ? symbols.OrderBy(symbol => symbol, StringComparer.Ordinal).ToArray() : null,
             sequenceStagingCapacity: HasSequenceStagingCapacity(compilation),
@@ -172,16 +173,21 @@ internal static class GeneratorOptionsFactory
             SymbolEqualityComparer.Default.Equals(method.ReturnType, method.TypeParameters[0]);
     }
 
-    /// <summary>Checks the optional compressed List reader on the selected Core asset.</summary>
+    /// <summary>Checks a by-reference list reader without changing the formatter graph of any element.</summary>
     /// <param name="compilation">The compilation binding the referenced Core.</param>
+    /// <param name="name">The requested reader method.</param>
+    /// <param name="unmanaged">Whether the method requires unmanaged elements.</param>
     /// <returns>Whether its typed by-reference operation is available.</returns>
-    private static bool HasCompressedListReader(Compilation compilation) =>
-        compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader")?.GetMembers("ReadCompressedList")
-            .OfType<IMethodSymbol>().Any(method => !method.IsStatic && method.ReturnsVoid && method.Arity == 1 &&
-                method.DeclaredAccessibility == Accessibility.Public && method.Parameters.Length == 1 &&
-                method.Parameters[0].RefKind == RefKind.Ref && method.Parameters[0].Type is INamedTypeSymbol { Arity: 1 } list &&
-                list.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.List<T>" &&
-                SymbolEqualityComparer.Default.Equals(list.TypeArguments[0], method.TypeParameters[0])) == true;
+    private static bool HasListReader(Compilation compilation, string name, bool unmanaged)
+    {
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader");
+        var list = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1");
+        return reader is not null && list is not null && reader.GetMembers(name).OfType<IMethodSymbol>().Any(method =>
+            method is { IsStatic: false, Arity: 1, DeclaredAccessibility: Accessibility.Public, ReturnsVoid: true } &&
+            method.TypeParameters[0].HasUnmanagedTypeConstraint == unmanaged && method.Parameters.Length == 1 &&
+            method.Parameters[0].RefKind == RefKind.Ref &&
+            SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, list.Construct(method.TypeParameters[0])));
+    }
 
     /// <summary>Checks that the selected Core exposes the checked culture resolver.</summary>
     /// <param name="compilation">The compilation binding the referenced Core.</param>

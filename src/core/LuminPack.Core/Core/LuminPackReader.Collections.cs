@@ -74,6 +74,73 @@ namespace LuminPack.Core
             return LuminPackMarshal.DangerousGetFreshListArray(value, count);
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>Reads one checked native record into a new or reusable list.</summary>
+        /// <typeparam name="T">An unmanaged element with the native wire layout.</typeparam>
+        /// <param name="value">The reusable list, a new exact-capacity list or null for the null marker.</param>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void ReadRawList<T>(scoped ref List<T>? value) where T : unmanaged
+        {
+            int count = ReadLength(Unsafe.SizeOf<T>());
+            if (count < 0)
+            {
+                value = null;
+                return;
+            }
+
+            // ReadLength proved that every element fits before resizing or allocating.
+            int bytes = unchecked(count * Unsafe.SizeOf<T>());
+            if (value is { } current && LuminCollectionLayouts.ListLayout.ConsecutiveFields &&
+                LuminFieldLayout.Field<T[]>(current, 0) is { } storage && storage.Length >= count)
+            {
+                // Unmanaged elements need no clearing on shrink. Match SetCount's
+                // version increment even at equal length and preserve overlapping input.
+                LuminFieldLayout.Field<int>(current, Unsafe.SizeOf<IntPtr>()) = count;
+                LuminFieldLayout.Field<int>(current, Unsafe.SizeOf<IntPtr>() + sizeof(int))++;
+                if (count != 0)
+                {
+                    ref byte destination = ref Unsafe.As<T, byte>(ref MemoryMarshal.GetArrayDataReference(storage));
+                    CopyValidatedPayload(ref destination, ref Current, bytes, destinationIsNew: false);
+                    AdvanceValidated(bytes);
+                }
+                return;
+            }
+
+            if (value is not null || count == 0 || !LuminCollectionLayouts.ListLayout.ConsecutiveFields)
+            {
+                StoreResizedList(ref value, count, ref Current, bytes);
+                AdvanceValidated(bytes);
+                return;
+            }
+
+            // Fill the private array before publishing the list and its initial version.
+            var items = new T[count];
+            ref byte first = ref Unsafe.As<T, byte>(ref MemoryMarshal.GetArrayDataReference(items));
+            CopyBlockUnaligned(ref first, CreateReadOnlySpan(ref Current, bytes), destinationIsNew: true);
+            AdvanceValidated(bytes);
+            value = WrapDirectList(items, count);
+        }
+
+        /// <summary>Handles growth, new empty lists and layouts without direct access.</summary>
+        /// <typeparam name="T">An unmanaged element with the native wire layout.</typeparam>
+        /// <param name="value">The list to resize or initialize.</param>
+        /// <param name="count">The validated number of elements.</param>
+        /// <param name="input">The start of their complete payload.</param>
+        /// <param name="bytes">The validated payload width.</param>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void StoreResizedList<T>(scoped ref List<T>? value, int count, ref byte input, int bytes) where T : unmanaged
+        {
+            value ??= new List<T>(count);
+            var payload = GetListSpan(value, count);
+            if (count != 0)
+            {
+                ref byte destination = ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(payload));
+                CopyValidatedPayload(ref destination, ref input, bytes, destinationIsNew: false);
+            }
+        }
+#endif
+
         /// <summary>Bounds a presizing hint for a collection whose elements occupy at least one input byte each.</summary>
         /// <param name = "count">The nonnegative count read from the collection header.</param>
         /// <returns>The count, limited by the remaining input so a forged header cannot force a large allocation.</returns>

@@ -28,6 +28,12 @@ internal static class LuminCollectionLayouts
         public static readonly int Size = s_offsets[1];
         /// <summary>Gets the offset of <c>List&lt;T&gt;._version</c>.</summary>
         public static readonly int Version = s_offsets[2];
+#if NET8_0_OR_GREATER
+
+        /// <summary>Whether the verified list fields start with a reference followed by count and version.</summary>
+        internal static readonly bool ConsecutiveFields = Items == 0 && Size == Unsafe.SizeOf<IntPtr>() &&
+            Version == Unsafe.SizeOf<IntPtr>() + sizeof(int);
+#endif
     }
 
     /// <summary>Holds the offsets for the stack storage.</summary>

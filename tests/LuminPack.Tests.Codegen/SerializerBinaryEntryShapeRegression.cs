@@ -1253,16 +1253,30 @@ internal static class SerializerBinaryEntryShapeRegression
                     target.OriginalDefinition.DeclaringSyntaxReferences.SingleOrDefault()?.GetSyntax() is MethodDeclarationSyntax body
                         ? body : method)
                 .Where(method => method.Identifier.ValueText is "Read" or "RootRead" &&
-                    method.Body?.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(call =>
-                        call.Expression is MemberAccessExpressionSyntax access && access.Name.Identifier.ValueText == "ReadLength") == true)
+                    (expectedType == "List<int>"
+                        ? method.TypeParameterList is null && method.ExpressionBody?.Expression is InvocationExpressionSyntax direct &&
+                            compilation.GetSemanticModel(method.SyntaxTree).GetSymbolInfo(direct).Symbol is IMethodSymbol
+                            {
+                                Name: "ReadRawList", TypeArguments: [{ SpecialType: SpecialType.System_Int32 }]
+                            } helper && helper.ContainingType.ToDisplayString() == "LuminPack.Core.LuminPackReader"
+                        : method.Body?.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(call =>
+                            call.Expression is MemberAccessExpressionSyntax access && access.Name.Identifier.ValueText == "ReadLength") == true))
                 .DistinctBy(method => (method.SyntaxTree, method.Span))
                 .ToArray();
             if (roots.Length != 1)
                 throw new InvalidOperationException("Expected one binary read body for " + expectedType + ", found " + roots.Length + ".");
             string attributes = roots[0].AttributeLists.ToString();
-            string expectedHint = expectedType == "List<int>" ? "AggressiveInlining" : "NoInlining";
+            // Scalar interfaces inline the checked run. The class reader keeps its independent window and fallback.
+            string expectedHint = expectedType == "List<ReadBoundaryCell>" ? "NoInlining" : "AggressiveInlining";
             if (!attributes.Contains(expectedHint, StringComparison.Ordinal) || attributes.Contains("AggressiveOptimization", StringComparison.Ordinal))
                 throw new InvalidOperationException(expectedType + " did not retain the expected binary read JIT boundary.");
+            if (expectedType == "List<int>")
+            {
+                var reader = typeof(LuminPack.Core.LuminPackReader).GetMethod(nameof(LuminPack.Core.LuminPackReader.ReadRawList))!;
+                if ((reader.MethodImplementationFlags & (MethodImplAttributes.AggressiveInlining | MethodImplAttributes.NoInlining)) !=
+                    MethodImplAttributes.AggressiveInlining)
+                    throw new InvalidOperationException("The native list reader lost its inlining boundary.");
+            }
             if (expectedType == "List<ReadBoundaryCell>")
             {
                 string body = roots[0].Body!.ToString();

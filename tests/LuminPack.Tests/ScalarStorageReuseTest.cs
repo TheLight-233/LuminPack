@@ -30,20 +30,67 @@ public sealed class ScalarStorageReuseTest
         }
     }
 
+    /// <summary>Checks both creation paths, count framing and version changes on raw list reads.</summary>
+    [Fact]
+    public void RawListRecordsConsumeOnlyTheirCheckedBytes()
+    {
+        foreach (int count in new[] { 0, 1, 8, 33, 129, 2048, 4096, 8192 })
+        {
+            var source = Enumerable.Range(0, count).Select(i => i * 7919 - 1).ToList();
+            byte[] bytes = LuminPackSerializer.Serialize(source);
+            byte[] pair = new byte[1 + bytes.Length * 2];
+            bytes.CopyTo(pair, 1);
+            bytes.CopyTo(pair, 1 + bytes.Length);
+            var target = LuminPackSerializer.Deserialize<List<int>>(bytes);
+            Assert.Equal(source, target);
+            Assert.Equal(count, target!.Capacity);
+
+            List<int>? allocated = null;
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(pair.AsSpan(1), ref allocated));
+            Assert.Equal(source, allocated);
+            Assert.Equal(count, allocated!.Capacity);
+            var original = allocated;
+            var iterator = allocated.GetEnumerator();
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(pair.AsSpan(1 + bytes.Length, bytes.Length - 1), ref allocated));
+            Assert.Same(original, allocated);
+            Assert.Equal(source, allocated);
+            Assert.Equal(count != 0, iterator.MoveNext());
+            Assert.Equal(bytes.Length, LuminPackSerializer.Deserialize(pair.AsSpan(1 + bytes.Length), ref allocated));
+            Assert.Same(original, allocated);
+            Assert.Throws<InvalidOperationException>(() => iterator.MoveNext());
+        }
+
+        foreach (int count in new[] { -2, int.MinValue, int.MaxValue, 1 << 30 })
+        {
+            byte[] header = BitConverter.GetBytes(count);
+            List<int>? list = new() { 37 };
+            var identity = list;
+            var iterator = list.GetEnumerator();
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(header, ref list));
+            Assert.Same(identity, list);
+            Assert.True(iterator.MoveNext());
+            Assert.Equal(37, iterator.Current);
+            IList<int>? blank = null;
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(header, ref blank));
+            Assert.Null(blank);
+        }
+    }
+
     /// <summary>Reads unaligned records from reused list storage without disturbing bytes beyond the new count.</summary>
     [Fact]
     public void ConcreteListsReadOverlappingStorage()
     {
         Span<byte> empty = default;
         var reader = new LuminPack.Core.LuminPackReader(ref empty);
-        foreach (int count in new[] { 1, 4, 8, 9, 16, 17, 24, 31, 32, 33, 64, 127, 128, 129, 1024 })
+        foreach (int count in new[] { 0, 1, 4, 8, 9, 16, 17, 24, 31, 32, 33, 64, 127, 128, 129, 1024 })
         {
             int[] source = Enumerable.Range(0, count).Select(i => i * 7919 - 257).ToArray();
             byte[] record = LuminPackSerializer.Serialize(source);
             foreach (int offset in new[] { 0, 1, 4, 13 })
+            foreach (int previous in new[] { count / 2, count, count + 8 })
             {
                 int[] storage = reader.CreateFreshListArray<int>(count + 8, out var list);
-                list.RemoveRange(count, 8);
+                list.RemoveRange(previous, list.Count - previous);
                 var original = list;
                 var iterator = list.GetEnumerator();
                 Span<byte> bytes = MemoryMarshal.AsBytes(storage.AsSpan());
@@ -53,6 +100,7 @@ public sealed class ScalarStorageReuseTest
                 MemoryMarshal.AsBytes(source.AsSpan()).CopyTo(expected);
                 Assert.Equal(record.Length, LuminPackSerializer.Deserialize(bytes.Slice(offset, record.Length), ref list));
                 Assert.Same(original, list);
+                Assert.Equal(storage.Length, list.Capacity);
                 Assert.Throws<InvalidOperationException>(() => iterator.MoveNext());
                 Assert.Equal(source, list);
                 Assert.True(bytes.SequenceEqual(expected));
@@ -180,7 +228,7 @@ public sealed class ScalarStorageReuseTest
     [Fact]
     public void RawListInterfacesPublishCompleteStorage()
     {
-        foreach (int count in new[] { 0, 1, 8, 9, 17, 32, 33, 64, 128, 129, 1024 })
+        foreach (int count in new[] { 0, 1, 8, 9, 17, 32, 33, 64, 128, 129, 1024, 4096, 8192 })
         {
             int[] source = Enumerable.Range(0, count).Select(i => ~i).ToArray();
             byte[] data = LuminPackSerializer.Serialize(source);

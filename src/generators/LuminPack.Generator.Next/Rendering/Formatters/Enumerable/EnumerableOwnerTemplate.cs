@@ -795,6 +795,21 @@ internal static class EnumerableOwnerTemplate
                         w.Line(reader + " operationState = default;");
                         w.Line("reader.CopyTo(ref operationState);");
                     }
+                    // A null IList has no exact array or list to retain. Let the concrete
+                    // reader check and consume the complete record before publication.
+                    if (spec.InterfaceListReuse && !text && !context.ContiguousLayout && !context.NativeNullableElement &&
+                        scalar != "bool" && set.Options is { RawListReader: true, PointerCursor: false, SpanCursor: false } &&
+                        set.FindFormatter(sequence) is { Definition: "System.Collections.Generic.IList" } list &&
+                        list.Supports("InterfaceTargetReuse"))
+                    {
+                        w.Line("if (value is null)");
+                        w.Open();
+                        w.Line("global::System.Collections.Generic.List<" + scalar + "> fresh = null!;");
+                        w.Line("operationState.ReadRawList<" + scalar + ">(ref fresh);");
+                        w.Line("value = fresh;");
+                        w.Line("goto operationComplete_RootRead;");
+                        w.Close();
+                    }
                     w.Line("int length = operationState.ReadLength(" + minimum + ");");
                     w.Line("if (length < 0)");
                     w.Open();
