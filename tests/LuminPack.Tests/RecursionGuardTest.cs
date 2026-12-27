@@ -85,6 +85,62 @@ public class RecursionGuardTest
         Assert.Throws<InvalidDataException>(() => ConcreteReads.Read<DeepChain>(forged, static (b, ref v) => LuminPackSerializer.Deserialize(b, ref v)));
     }
 
+#if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
+    /// <summary>Checks both directions on a small stack after warming the guard and again after rejection.</summary>
+    [Fact]
+    public void TrackedChainChecksDeeperFramesAndRecovers()
+    {
+        const int depth = 100_000;
+        Span<byte> storage = new byte[depth * 7 + 1];
+        var writer = new LuminPack.Core.LuminPackWriter(ref storage);
+        TrackedLink? head = null;
+        for (int i = 0; i < depth; i++)
+        {
+            head = new TrackedLink { Next = head };
+            writer.WriteObjectHeader(1);
+            writer.WriteVarInt((uint)i);
+            writer.WriteObjectHeader(1);
+        }
+        writer.WriteNullObjectHeader();
+        var bytes = storage[..writer.Position].ToArray();
+
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var cycle = new TrackedLink();
+                cycle.Next = cycle;
+                var warm = LuminPackSerializer.Serialize(cycle);
+                var restored = Read(warm);
+                Assert.Same(restored, restored.Next);
+                Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Serialize(head));
+                Assert.Throws<InvalidDataException>(() => Read(bytes));
+                restored = Read(LuminPackSerializer.Serialize(cycle));
+                Assert.Same(restored, restored.Next);
+            }
+            catch (Exception error)
+            {
+                failure = error;
+            }
+        }, 512 * 1024);
+        thread.Start();
+        thread.Join();
+        Assert.Null(failure);
+
+        static TrackedLink Read(byte[] data) => ConcreteReads.Read<TrackedLink>(data,
+            static (input, ref target) => LuminPackSerializer.Deserialize(input, ref target));
+    }
+
+    /// <summary>Re-enters the guarded binary operations at each direct link.</summary>
+    [LuminPackable, LuminPackOption(TrackReferences = true)]
+    public sealed class TrackedLink
+    {
+        /// <summary>The next definition or a back reference.</summary>
+        public TrackedLink? Next;
+    }
+#endif
+
     /// <summary>Builds a singly linked chain without recursion.</summary>
     /// <param name="depth">The number of nodes.</param>
     /// <returns>The head of the chain.</returns>

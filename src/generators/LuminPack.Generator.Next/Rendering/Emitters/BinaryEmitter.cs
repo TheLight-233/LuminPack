@@ -741,7 +741,7 @@ internal static partial class BinaryEmitter
                     model.Rejection == null && model.Limits?.Explicit != true && model.Redirect == null;
                 var header = CircleBinaryEmitter.ReadHeader(model, w, Root("ReadReferenceRecord", genericRead), inlineId);
                 if (model.Recursive)
-                    header.Insert(0, w.A("LuminPackExceptionHelper") + ".EnsureSufficientStack();");
+                    header.Insert(0, StackCheck(model, w, write: false));
                 Method(header, "RootRead", genericRead, readParameters, inline, prepared: true);
                 w.Blank();
                 Alias("RootReadUnion", "RootRead", genericRead, readParameters, "ref reader, ref value");
@@ -852,8 +852,9 @@ internal static partial class BinaryEmitter
                 if (model.Recursive && name is "RootWrite" or "RootRead" or "RootWriteUnion" or "RootReadUnion")
                 {
                     body = new List<string>(body);
-                    body.Insert(0, w.A("LuminPackExceptionHelper") + ".EnsureSufficientStack();");
-                    if (parameters.Contains(" writer, "))
+                    bool writing = parameters.Contains(" writer, ");
+                    body.Insert(0, StackCheck(model, w, writing));
+                    if (writing)
                         body.Insert(1, "writer.CheckBuffer();");
                 }
             }
@@ -1711,10 +1712,18 @@ internal static partial class BinaryEmitter
         w.Indented(() => w.Line("where TLuminProfile : struct, " + w.A("ILuminPackOptions")));
         w.Open();
         if (model.Recursive)
-            w.Line(w.A("LuminPackExceptionHelper") + ".EnsureSufficientStack();");
+            w.Line(StackCheck(model, w, write: false));
         JsonEmitter.Lines(w, body);
         w.Close();
     }
+
+    /// <summary>Selects the stack check at a recursive binary entry.</summary>
+    /// <param name="model">The recursive payload.</param>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="write">Whether the operation is a write.</param>
+    /// <returns>The check that precedes any input or output access.</returns>
+    private static string StackCheck(PayloadRenderModel model, CodeWriter w, bool write) =>
+        (model.BinaryStackGuard ? (write ? "writer" : "reader") : w.A("LuminPackExceptionHelper")) + ".EnsureSufficientStack();";
 
     /// <summary>Reads into the registered instance with the selected record's ordinary member operations.</summary>
     /// <param name="model">The record policy and member operations.</param>

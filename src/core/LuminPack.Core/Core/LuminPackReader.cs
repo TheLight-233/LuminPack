@@ -28,6 +28,21 @@ namespace LuminPack.Core
 #if NET8_0_OR_GREATER
         /// <summary>The advancing data cursor.</summary>
         public ref byte Cursor;
+
+        // A stack-only state can reuse a floor certified on its thread. Zero forces the first check.
+        private nuint _stackFloorComplement;
+
+        /// <summary>Checks the current frame before entering a recursive binary operation.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void EnsureSufficientStack()
+        {
+            // Only the address is observed. The probe belongs to this frame, even when the
+            // binary state was created by a caller much farther up the stack.
+            Unsafe.SkipInit(out byte probe);
+            if ((nuint)LuminPackMarshal.AddressOf(ref probe) < ~_stackFloorComplement)
+                _stackFloorComplement = LuminPackExceptionHelper.RefreshStackFloor();
+        }
 #endif
 #if !NET8_0_OR_GREATER
         /// <summary>A one-element span carrying the cursor address. Use only after validating the accessed range.</summary>
@@ -153,6 +168,7 @@ namespace LuminPack.Core
             destination.InputDepth = InputDepth;
 #if NET8_0_OR_GREATER
             destination.Cursor = ref Cursor;
+            destination._stackFloorComplement = _stackFloorComplement;
             destination._boundary.End = ref _boundary.End;
 #else
             destination.Cursor = Cursor;

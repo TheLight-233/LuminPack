@@ -107,6 +107,9 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <summary>Whether the referenced Core exposes the two-field binary string reader.</summary>
     internal readonly bool BinaryStringPairReader;
 
+    /// <summary>Whether both binary states expose a stack-local recursion guard.</summary>
+    internal readonly bool BinaryStackGuard;
+
     /// <summary>The checked positional string window supported by the reader.</summary>
     internal readonly StringWindowSupport StringWindow;
 
@@ -202,6 +205,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <param name="generatedJsonInt32Writer">Whether Core exposes checked windows for Int32 property groups.</param>
     /// <param name="stringWindow">The checked positional string window supported by the reader.</param>
     /// <param name="rawListReader">Whether Core exposes the checked raw list reader.</param>
+    /// <param name="binaryStackGuard">Whether recursive roots can check their stack through the binary state.</param>
     internal GeneratorOptions(bool net8, int csharpVersion, bool @unsafe, bool unity, RegisterMode registerMode, int availableAliases,
         string assemblyName, bool interceptors, bool ilRewrite = false, bool pointerCursor = false, TypeNameAmbiguities? ambiguousNames = null,
         int formatterInterfaces = 0, bool knownFormatters = false, QuotedScalarSupport quotedScalarReader = QuotedScalarSupport.None, bool spanCursor = false,
@@ -213,7 +217,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         bool requireCompleteBinaryInput = false, bool compressedListReader = false, string[]? readOnlyReferenceBridgeSymbols = null,
         bool sequenceStagingCapacity = false, bool denseDictionaryView = false, bool followingJsonProperty = false,
         bool generatedJsonInt32Writer = false, bool nativeTimestamp = false, StringWindowSupport stringWindow = StringWindowSupport.None,
-        bool rawListReader = false)
+        bool rawListReader = false, bool binaryStackGuard = false)
     {
         DenseDictionaryView = denseDictionaryView;
         ReadOnlyReferenceBridgeSymbols = readOnlyReferenceBridgeSymbols;
@@ -224,6 +228,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         CheckCultureInfo = checkCultureInfo;
         FramedGroupings = framedGroupings;
         BinaryStringPairReader = binaryStringPairReader;
+        BinaryStackGuard = binaryStackGuard;
         StringWindow = stringWindow;
         ConcurrentStackSeed = concurrentStackSeed;
         ConcurrentDictionaryRefill = concurrentDictionaryRefill;
@@ -266,6 +271,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         GeneratedJsonPropertyWriter == other.GeneratedJsonPropertyWriter && GeneratedJsonInt32Reader == other.GeneratedJsonInt32Reader &&
         GeneratedJsonInt32Writer == other.GeneratedJsonInt32Writer && FollowingJsonProperty == other.FollowingJsonProperty &&
         StringWindow == other.StringWindow &&
+        BinaryStackGuard == other.BinaryStackGuard &&
         FramedGroupings == other.FramedGroupings && BinaryStringPairReader == other.BinaryStringPairReader && CheckCultureInfo == other.CheckCultureInfo &&
         RequireCompleteBinaryInput == other.RequireCompleteBinaryInput && CompressedListReader == other.CompressedListReader &&
         RawListReader == other.RawListReader && SequenceStagingCapacity == other.SequenceStagingCapacity &&

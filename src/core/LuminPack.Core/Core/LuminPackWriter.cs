@@ -29,6 +29,21 @@ namespace LuminPack.Core
         /// <summary>The advancing data cursor.</summary>
         public ref byte Cursor;
 
+        // A stack-only state can reuse a floor certified on its thread. Zero forces the first check.
+        private nuint _stackFloorComplement;
+
+        /// <summary>Checks the current frame before entering a recursive binary operation.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void EnsureSufficientStack()
+        {
+            // Only the address is observed. The probe belongs to this frame, even when the
+            // binary state was created by a caller much farther up the stack.
+            Unsafe.SkipInit(out byte probe);
+            if ((nuint)LuminPackMarshal.AddressOf(ref probe) < ~_stackFloorComplement)
+                _stackFloorComplement = LuminPackExceptionHelper.RefreshStackFloor();
+        }
+
         // CoreCLR groups direct byrefs together. On ARM64 a paired load of Cursor and the
         // cached end can straddle two stack pages on every iteration of a collection loop.
         // Keep the same GC-tracked end in a separate value field ahead of the buffer span.
@@ -186,6 +201,7 @@ namespace LuminPack.Core
             destination._usesOwnerState = _usesOwnerState;
 #if NET8_0_OR_GREATER
             destination.Cursor = ref Cursor;
+            destination._stackFloorComplement = _stackFloorComplement;
 #else
             destination.Cursor = Cursor;
 #endif

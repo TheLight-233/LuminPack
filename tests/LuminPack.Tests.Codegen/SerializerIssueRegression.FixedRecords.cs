@@ -760,6 +760,8 @@ internal static partial class SerializerIssueRegression
                 public double Offset;
                 public bool Valid;
             }
+            [LuminPackable, LuminPackOption(TrackReferences = true)]
+            public sealed class GuardedBranch { public GuardedBranch Next; }
             [LuminPackable] public sealed class ObservedPoint
             {
                 public int Number;
@@ -769,6 +771,13 @@ internal static partial class SerializerIssueRegression
             {
                 public static void Check()
                 {
+                    var branch = new GuardedBranch();
+                    branch.Next = branch;
+                    var branchBytes = LuminPackSerializer.Serialize(branch);
+                    var restored = LuminPackSerializer.Deserialize<GuardedBranch>(branchBytes);
+                    if (restored == null || !ReferenceEquals(restored, restored.Next))
+                        throw new Exception("A guarded recursive reference failed to round trip.");
+
                     var point = new Coordinates { X = 71, Y = -9 };
                     var list = new List<Coordinates> { point, null, point };
                     IList<Coordinates> contract = list;
@@ -826,13 +835,18 @@ internal static partial class SerializerIssueRegression
         string path = typeof(LuminPack.Core.LuminPackWriter).Assembly.Location;
         var runtime = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path,
-            "LuminPackWriter.RecordRoom", "LuminPackReader.TryReadTrackedVersion"));
+            "LuminPackWriter.RecordRoom", "LuminPackReader.TryReadTrackedVersion",
+            "LuminPackWriter.EnsureSufficientStack", "LuminPackReader.EnsureSufficientStack"));
         foreach (bool available in new[] { true, false })
         {
             var input = available ? references : references.Select(item => item == runtime ? reduced : item).ToArray();
             Execute(input, source, "ObjectWindows" + available, result =>
             {
                 string generated = string.Join("\n", result.GeneratedTrees.Select(tree => tree.GetText().ToString()));
+                if (generated.Contains("writer.EnsureSufficientStack();", StringComparison.Ordinal) != available ||
+                    generated.Contains("reader.EnsureSufficientStack();", StringComparison.Ordinal) != available ||
+                    !available && !generated.Contains("LuminPackExceptionHelper.EnsureSufficientStack();", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Recursive binary entries must select an available stack guard.");
                 if (generated.Contains(".TryReadTrackedVersion(", StringComparison.Ordinal) != available)
                     throw new InvalidOperationException("The tracked definition reader must follow the referenced Core API.");
                 if (generated.Contains(".RecordRoom(ref cursor)", StringComparison.Ordinal) != available ||

@@ -367,6 +367,17 @@ namespace LuminPack.Code
                 EnsureSufficientStackSlow();
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>Consults the existing thread guard from a deeper frame before updating a binary state.</summary>
+        /// <returns>The complemented address of a frame already accepted by the runtime.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static nuint RefreshStackFloor()
+        {
+            EnsureSufficientStack();
+            return s_acceptedStackFloorComplement;
+        }
+#endif
+
         /// <summary>The complement of the lowest stack address on this thread at which the runtime reported sufficient stack.</summary>
         /// <remarks>The default zero stands for no accepted frame, so the first check always consults the runtime. Each thread
         /// owns one fixed stack, so the floor stays valid for the thread's lifetime.</remarks>

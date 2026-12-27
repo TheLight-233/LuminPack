@@ -105,6 +105,8 @@ internal static class GeneratorOptionsFactory
             concurrentDictionaryRefill: FormatterConcurrentTraits.HasConcurrentDictionaryRefill(compilation),
             concurrentDictionaryRefillCleanup: FormatterConcurrentTraits.HasConcurrentDictionaryRefillCleanup(compilation),
             concurrentStackSeed: FormatterConcurrentTraits.HasConcurrentStackSeed(compilation),
+            binaryStackGuard: net8 && !unity && HasStackGuard(compilation, "LuminPack.Core.LuminPackReader") &&
+                HasStackGuard(compilation, "LuminPack.Core.LuminPackWriter"),
             binaryStringPairReader: net8 && !unity && HasBinaryStringPairReader(compilation),
             stringWindow: net8 && !unity ? StringWindow(compilation) : StringWindowSupport.None,
             nativeTimestamp: TypeModelFactory.NativeTimestamp(compilation),
@@ -222,6 +224,15 @@ internal static class GeneratorOptionsFactory
                 method.Parameters[2].RefKind == RefKind.None && method.Parameters[2].Type.SpecialType == SpecialType.System_Int32 &&
                 method.Parameters[3].RefKind == RefKind.None && method.Parameters[3].Type.SpecialType == SpecialType.System_Int32) == true;
     }
+
+    /// <summary>Checks whether a binary state can validate a recursive frame directly.</summary>
+    /// <param name="compilation">The compilation referencing Core.</param>
+    /// <param name="state">The metadata name of the reader or writer.</param>
+    /// <returns>Whether the instance call can bind to the public parameterless guard.</returns>
+    private static bool HasStackGuard(Compilation compilation, string state) =>
+        compilation.GetTypeByMetadataName(state)?.GetMembers("EnsureSufficientStack").OfType<IMethodSymbol>().Any(method =>
+            !method.IsStatic && method.ReturnsVoid && method.Arity == 0 && method.Parameters.Length == 0 &&
+            method.DeclaredAccessibility == Accessibility.Public) == true;
 
     /// <summary>Checks the complete shape of the optional binary reader entry.</summary>
     /// <param name="compilation">The compilation binding the referenced Core.</param>

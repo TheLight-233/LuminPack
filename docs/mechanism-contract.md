@@ -344,7 +344,7 @@ The history of individual approvals lives in Git. When this document, the code a
 2. **Check before access.** Generated cursor arithmetic that replaces `Advance` keeps its range check before moving the cursor. Scalar reads and fixed-field fallbacks validate the complete range before any unsafe load or destination write.
 3. **Dynamic checks stay.** Collection, string and bulk-payload header and payload validation is mandatory. A count is validated against the remaining input before any allocation sized from it.
 4. **Separate unchecked contracts.** Fixed Writer stores into reserved room and address-only raw kernels keep their existing unchecked contracts. This does not permit removing Reader checks or adding blanket Writer checks.
-5. **Recursion.** Operations of recursive payloads call `EnsureSufficientStack`, and recursive binary writes check capacity on re-entry.
+5. **Recursion.** Operations of recursive payloads call `EnsureSufficientStack`, and recursive binary writes check capacity on re-entry. On modern .NET, each stack-only binary reader and writer may cache a copy of the thread's runtime-verified stack floor. Compare the current frame on every entry. An empty cache or a deeper frame must consult the thread guard before updating the copy. Keep the floor out of pooled or shared state. Unity and runtimes without the state methods use the thread guard directly.
 6. **Signed comparisons.** Range checks against cached ends use signed 64-bit distances so a cursor past the end and negative counts are rejected on every target.
 7. **Exceptions** are thrown through `LuminPackExceptionHelper` (runtime) or the generator's own helper. Keep exception types, argument names, cleanup and original stacks.
 

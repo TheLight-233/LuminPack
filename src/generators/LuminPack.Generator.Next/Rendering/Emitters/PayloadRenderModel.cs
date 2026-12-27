@@ -490,6 +490,8 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
     /// <summary>Whether the project targets .NET 8 or later, whose operations take <c>scoped</c> state and write generated JSON
     /// literals.</summary>
     internal readonly bool Net8;
+    /// <summary>Whether the recursive binary entry can consult its stack-only state.</summary>
+    internal readonly bool BinaryStackGuard;
     /// <summary>Whether the consuming project is Unity, where sealed Union cases use type patterns instead of
     /// <c>GetType()</c> comparisons.</summary>
     internal readonly bool Unity;
@@ -735,6 +737,7 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
     /// <param name="protobuf">The explicit field contracts for a Protobuf message.</param>
     /// <param name="protobufUnknown">Optional storage for unknown fields.</param>
     /// <param name="unity">Whether the consuming project is Unity.</param>
+    /// <param name="binaryStackGuard">Whether the binary state provides a recursion guard.</param>
     internal PayloadRenderModel(string globalName, string readable, string extension, string jsonHelper, bool freshResult, bool uniqueEntries,
         RenderMember[] members, bool proven, string mirror, string[] mirrorFields, bool derived, bool isStruct, string view, bool viewElided,
         bool fixedUnionCase, bool measureRecord, ConstructorArgumentModel[] constructorArguments, string[] constructorMembers, bool memberWrite, bool net8, bool utf8Literals,
@@ -752,9 +755,10 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
         string sequenceBase = null, string sequenceElement = null, bool scalarHeader = false, bool stringPairs = false,
         string referenceConstruction = null, string collectionBase = null, RequiredConstructionModel requiredConstruction = null,
         bool followingJsonProperty = false, bool generatedInt32Writes = false, ProtobufField[] protobuf = null, string protobufUnknown = null,
-        bool unity = false, StringWindowSupport stringWindow = StringWindowSupport.None)
+        bool unity = false, StringWindowSupport stringWindow = StringWindowSupport.None, bool binaryStackGuard = false)
     {
         Unity = unity;
+        BinaryStackGuard = binaryStackGuard;
         Protobuf = protobuf;
         ProtobufUnknown = protobufUnknown;
         StringPairs = stringPairs;
@@ -854,6 +858,7 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
         Same(ConstructorArguments, other.ConstructorArguments) && Same(ConstructorMembers, other.ConstructorMembers) &&
         Same(DeclaredOrder, other.DeclaredOrder) && Bounded == other.Bounded &&
         StringWindow == other.StringWindow &&
+        BinaryStackGuard == other.BinaryStackGuard &&
         StringPairs == other.StringPairs && Net8 == other.Net8 && Unity == other.Unity && Utf8Literals == other.Utf8Literals && GeneratedPropertyHeads == other.GeneratedPropertyHeads &&
         GeneratedInt32Runs == other.GeneratedInt32Runs && GeneratedInt32Writes == other.GeneratedInt32Writes &&
         FollowingJsonProperty == other.FollowingJsonProperty &&
