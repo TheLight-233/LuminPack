@@ -171,6 +171,88 @@ public static partial class LuminPackCollectionAccess
         writer.Cursor = ref cursor;
         return count;
     }
+
+    /// <summary>Writes the observed text keys and native values directly from a verified concurrent table.</summary>
+    /// <typeparam name="TOptions">The selected string profile.</typeparam>
+    /// <typeparam name="TValue">The native scalar stored after each key.</typeparam>
+    /// <param name="writer">The writer immediately after the counted header.</param>
+    /// <param name="dictionary">The dictionary to enumerate once.</param>
+    /// <param name="count">The number of entries written.</param>
+    /// <returns>True after a complete traversal, or false before any writes for an unsupported profile or layout.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static bool TryWriteConcurrentStringKeys<TOptions, TValue>(ref LuminPackWriter writer,
+        ConcurrentDictionary<string, TValue> dictionary, out int count)
+        where TOptions : struct, global::LuminPack.Option.ILuminPackOptions
+        where TValue : unmanaged
+    {
+        count = 0;
+        if (!LuminPackMarshal.ConstantStringProfile<TOptions>() || !writer.UsesUtf16LengthRecords<TOptions>() ||
+            writer.Owner is null || IntPtr.Size != 8 || Unsafe.SizeOf<TValue>() > sizeof(long) ||
+            !ConcurrentDictionaryStorage<string, TValue>.Available || !ConcurrentDictionaryTiming.Available)
+            return false;
+
+        // Observe a single table. Its count can change during the traversal, so only
+        // completed pairs contribute to the caller's count patch.
+        int observed = 0;
+        object tables = Volatile.Read(ref LuminFieldLayout.Field<object>(dictionary, ConcurrentBucketStorage<string, TValue>.Tables));
+        var buckets = LuminFieldLayout.Field<System.Array>(tables, ConcurrentBucketStorage<string, TValue>.Buckets);
+        ref byte first = ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(buckets);
+        int width = Unsafe.SizeOf<TValue>();
+        int room = writer.RecordRoom();
+        ref byte cursor = ref writer.Cursor;
+        int length = buckets.Length;
+        for (int index = 0; index < length; index++)
+        {
+            ref byte slot = ref Unsafe.AddByteOffset(ref first, (nint)index * Unsafe.SizeOf<IntPtr>());
+            object? node = Volatile.Read(ref Unsafe.As<byte, object?>(ref slot));
+            while (node is not null)
+            {
+                string key = LuminFieldLayout.Field<string>(node, ConcurrentDictionaryStorage<string, TValue>.Key);
+                TValue value = LuminFieldLayout.Field<TValue>(node, ConcurrentDictionaryStorage<string, TValue>.Value);
+                object? next = ConcurrentDictionaryTiming.ReadNextBeforeYield
+                    ? Volatile.Read(ref LuminFieldLayout.Field<object?>(node, ConcurrentDictionaryStorage<string, TValue>.Next)) : null;
+                // Bound the full UTF-16 key and value. Only the actual record widths consume room.
+                if (room >= sizeof(int) + width + 2L * key.Length)
+                {
+                    int written = LuminPackWriter.WriteReservedUtf16Record(ref cursor, key);
+                    LuminPackWriter.Write(ref Unsafe.Add(ref cursor, written), in value);
+                    cursor = ref Unsafe.Add(ref cursor, written + width);
+                    room -= written + width;
+                }
+                else
+                {
+                    writer.Cursor = ref cursor;
+                    WriteStringEntryAcrossLimit<TOptions, TValue>(ref writer, key, value);
+                    cursor = ref writer.Cursor;
+                    room = writer.RecordRoom();
+                }
+                observed++;
+                node = ConcurrentDictionaryTiming.ReadNextBeforeYield
+                    ? next : Volatile.Read(ref LuminFieldLayout.Field<object?>(node, ConcurrentDictionaryStorage<string, TValue>.Next));
+            }
+        }
+        writer.Cursor = ref cursor;
+        count = observed;
+        return true;
+    }
+
+    /// <summary>Writes the captured key and scalar with their original capacity checks across a window boundary.</summary>
+    /// <typeparam name="TOptions">The selected string profile.</typeparam>
+    /// <typeparam name="TValue">The native scalar type.</typeparam>
+    /// <param name="writer">The writer with the complete prefix published.</param>
+    /// <param name="key">The captured key.</param>
+    /// <param name="value">The corresponding value from the same node.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void WriteStringEntryAcrossLimit<TOptions, TValue>(ref LuminPackWriter writer, string key, TValue value)
+        where TOptions : struct, global::LuminPack.Option.ILuminPackOptions
+        where TValue : unmanaged
+    {
+        writer.Write<TOptions>(key);
+        writer.CheckBuffer();
+        writer.EnsureAdditionalCapacity(Unsafe.SizeOf<TValue>());
+        writer.Advance(LuminPackWriter.Write(ref writer.Cursor, in value));
+    }
 #endif
 
     /// <summary>Preserves the individual key and value capacity checks on a split pair.</summary>

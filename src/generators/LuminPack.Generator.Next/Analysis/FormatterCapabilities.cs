@@ -904,11 +904,7 @@ internal static class FormatterCapabilities
             FormatterConcurrentTraits.HasBinaryTextPairWriter(compilation))
         {
             result.Add("SortedListBinaryBoundedKey");
-            if (named.TypeArguments[1].SpecialType is SpecialType.System_SByte or SpecialType.System_Byte or
-                SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Char or
-                SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Single or
-                SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_Double &&
-                FormatterOrderedCollectionTraits.HasStringKeyRuns(compilation))
+            if (StringKeyScalar(named.TypeArguments[1]) && FormatterOrderedCollectionTraits.HasStringKeyRuns(compilation))
                 result.Add("SortedListStringKeyRuns");
         }
         if (definition == "System.Collections.Concurrent.ConcurrentDictionary" && modern && !unity &&
@@ -923,7 +919,11 @@ internal static class FormatterCapabilities
         if (definition == "System.Collections.Concurrent.ConcurrentDictionary" && modern && !unity &&
             named.TypeArguments[0].SpecialType == SpecialType.System_String && named.TypeArguments[1].IsUnmanagedType &&
             FormatterConcurrentTraits.HasBinaryTextPairWriter(compilation))
+        {
             result.Add("ConcurrentBinaryTextPair");
+            if (StringKeyScalar(named.TypeArguments[1]) && FormatterConcurrentTraits.HasStringKeyWriter(compilation, named))
+                result.Add("ConcurrentStringKeyRuns");
+        }
         if (definition == "System.Collections.Concurrent.ConcurrentDictionary" && modern && !unity &&
             named.TypeArguments.All(argument => argument.IsUnmanagedType) &&
             FormatterConcurrentTraits.HasRawCollectionWriter(compilation,
@@ -1056,6 +1056,14 @@ internal static class FormatterCapabilities
 
         return result.ToArray();
     }
+
+    /// <summary>Identifies native values supported by the string-key pair writers.</summary>
+    /// <param name="value">The dictionary value type.</param>
+    /// <returns>Whether the value uses a direct scalar store of at most eight bytes.</returns>
+    private static bool StringKeyScalar(ITypeSymbol value) => value.SpecialType is SpecialType.System_SByte or SpecialType.System_Byte or
+        SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Char or
+        SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Single or
+        SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_Double;
 
     /// <summary>Identifies sequences with bounded positional element loops.</summary>
     /// <param name="definition">The open framework name.</param>

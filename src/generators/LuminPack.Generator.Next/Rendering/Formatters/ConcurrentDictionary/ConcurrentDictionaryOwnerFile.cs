@@ -41,6 +41,13 @@ internal static class ConcurrentDictionaryOwnerFile
         string width = c.Memory + ".SizeOf<" + c.Value + ">()";
         w.Line("int countPosition = operationState.BeginCollection();");
         w.Line("int count = 0;");
+        bool stringKeyRuns = c.Supports("ConcurrentStringKeyRuns");
+        if (stringKeyRuns)
+        {
+            w.Line("if (!global::LuminPack.Code.LuminPackCollectionAccess.TryWriteConcurrentStringKeys<TLuminProfile, " +
+                c.Value + ">(ref operationState, value, out count))");
+            w.Open();
+        }
         if (pairCursor)
         {
             w.Line("ref byte cursor = ref operationState.Cursor;");
@@ -79,6 +86,8 @@ internal static class ConcurrentDictionaryOwnerFile
         w.Close();
         if (pairCursor)
             w.Line("operationState.CommitRecords(ref cursor);");
+        if (stringKeyRuns)
+            w.Close();
         w.Line("operationState.EndCollection(countPosition, count);");
         w.Line("operationState.CheckBuffer();");
         w.Blank();

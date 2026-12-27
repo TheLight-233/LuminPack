@@ -204,6 +204,30 @@ internal static class FormatterConcurrentTraits
         });
     }
 
+    /// <summary>Checks for a profile-aware concurrent writer accepting string keys and native values.</summary>
+    /// <param name="compilation">The consumer's runtime references.</param>
+    /// <param name="dictionary">The closed concurrent dictionary type.</param>
+    /// <returns>Whether the helper accepts the writer by reference and returns the observed count.</returns>
+    internal static bool HasStringKeyWriter(Compilation compilation, INamedTypeSymbol dictionary)
+    {
+        var access = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
+        var writer = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackWriter");
+        var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        if (access is not { IsStatic: true, DeclaredAccessibility: Accessibility.Public } || writer is null || options is null)
+            return false;
+
+        return access.GetMembers("TryWriteConcurrentStringKeys").OfType<IMethodSymbol>().Any(m =>
+            m is { DeclaredAccessibility: Accessibility.Public, IsStatic: true, Arity: 2, RefKind: RefKind.None,
+                ReturnType.SpecialType: SpecialType.System_Boolean, Parameters.Length: 3 } &&
+            m.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
+            SymbolEqualityComparer.Default.Equals(m.TypeParameters[0].ConstraintTypes[0], options) &&
+            m.TypeParameters[1].HasUnmanagedTypeConstraint && m.TypeParameters[1].ConstraintTypes.IsEmpty &&
+            m.Parameters[0].RefKind == RefKind.Ref && SymbolEqualityComparer.Default.Equals(m.Parameters[0].Type, writer) &&
+            m.Parameters[1].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(m.Parameters[1].Type,
+                dictionary.OriginalDefinition.Construct(dictionary.TypeArguments[0], m.TypeParameters[1])) &&
+            m.Parameters[2] is { RefKind: RefKind.Out, Type.SpecialType: SpecialType.System_Int32 });
+    }
+
     /// <summary>Recognizes the optional bounded raw reader of a rented or concurrent dictionary.</summary>
     /// <param name="compilation">The consumer's Core and framework references.</param>
     /// <param name="concurrent">Whether the helper owns the existing concurrent fresh or reuse operation.</param>

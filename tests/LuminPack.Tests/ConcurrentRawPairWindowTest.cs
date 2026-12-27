@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using LuminPack;
 using LuminPack.Code;
 using LuminPack.Core;
+using LuminPack.Option;
 using LuminPack.Utility;
 using Xunit;
 
@@ -39,6 +40,88 @@ public sealed class ConcurrentRawPairWindowTest
                 var writer = new LuminPackWriter(ref destination);
                 return LuminPackCollectionAccess.WriteConcurrentRawPairs(ref writer, map);
             }
+        }
+    }
+
+    /// <summary>Checks a collision chain with a removed node, mixed encodings and a key larger than the initial window.</summary>
+    [Fact]
+    public void StringKeysRespectTheObservedChainAndWriterWindow()
+    {
+        var map = new ConcurrentDictionary<string, long>(new OneStringBucket());
+        foreach (int size in new[] { 0, 1, 7, 8, 16, 17, 31, 64, 65, 4096, 32768 })
+        {
+            map.TryAdd(new string('é', size), long.MinValue + size);
+            map.TryAdd(new string('雪', size), long.MaxValue - size);
+        }
+        map.TryRemove(new string('雪', 16), out _);
+        using var storage = new LuminBufferWriter(true);
+        var writer = new LuminPackWriter(storage);
+        int header = writer.BeginCollection();
+        foreach (var pair in map)
+        {
+            writer.Write<LuminPackUtf16LengthOptions>(pair.Key);
+            writer.CheckBuffer();
+            writer.EnsureAdditionalCapacity(sizeof(long));
+            writer.Write(pair.Value);
+        }
+        writer.EndCollection(header, map.Count);
+        Assert.True(LuminPackSerializer.Serialize(map).AsSpan().SequenceEqual(writer.GetSpan()));
+
+        // Neither a caller-owned short buffer nor a different profile may publish a partial entry.
+        Span<byte> window = stackalloc byte[37];
+        window.Fill(0xCD);
+        var bounded = new LuminPackWriter(ref window);
+        Assert.False(LuminPackCollectionAccess.TryWriteConcurrentStringKeys<LuminPackUtf16LengthOptions, long>(ref bounded, map, out int count));
+        Assert.Equal(0, count);
+        Assert.Equal(0, bounded.Position);
+        Assert.False(window.ContainsAnyExcept((byte)0xCD));
+        int position = writer.Position;
+        Assert.False(LuminPackCollectionAccess.TryWriteConcurrentStringKeys<LuminPackUtf8LengthOptions, long>(ref writer, map, out count));
+        Assert.Equal(0, count);
+        Assert.Equal(position, writer.Position);
+    }
+
+    /// <summary>Checks the backpatched count and each observed string-key pair while the table resizes.</summary>
+    [Fact]
+    public async Task StringKeyGrowthCountsOnlyWrittenPairs()
+    {
+        var map = new ConcurrentDictionary<string, int>(1, 1);
+        using var signal = new ManualResetEventSlim();
+        var mutator = Task.Run(() =>
+        {
+            signal.Wait();
+            for (int i = 0; i < 4096; i++)
+            {
+                map.TryAdd(Key(i), ~i);
+                if ((i & 3) == 3)
+                    map.TryRemove(Key(i - 2), out _);
+            }
+        });
+        signal.Set();
+        try
+        {
+            for (int pass = 0; pass < 12; pass++)
+                VerifyKeys(LuminPackSerializer.Serialize(map));
+        }
+        finally
+        {
+            await mutator;
+        }
+        Assert.Equal(3072, VerifyKeys(LuminPackSerializer.Serialize(map)));
+
+        static string Key(int index) => index.ToString("D8", System.Globalization.CultureInfo.InvariantCulture);
+
+        static int VerifyKeys(ReadOnlySpan<byte> wire)
+        {
+            var reader = new LuminPackReader(ref wire);
+            int count = reader.Read<int>();
+            for (int i = 0; i < count; i++)
+            {
+                string? key = reader.Read<LuminPackUtf16LengthOptions>((string?)null);
+                Assert.Equal(Key(~reader.Read<int>()), key);
+            }
+            Assert.Equal(wire.Length, reader.Position);
+            return count;
         }
     }
 
@@ -86,6 +169,15 @@ public sealed class ConcurrentRawPairWindowTest
             int value = WireBytes.Read<int>(wire[(offset + sizeof(int))..]);
             Assert.Equal(~key, value);
         }
+    }
+
+    private sealed class OneStringBucket : IEqualityComparer<string>
+    {
+        /// <inheritdoc/>
+        public bool Equals(string? x, string? y) => string.Equals(x, y, StringComparison.Ordinal);
+
+        /// <inheritdoc/>
+        public int GetHashCode(string obj) => 1;
     }
 
     private sealed class OneBucket : IEqualityComparer<int>

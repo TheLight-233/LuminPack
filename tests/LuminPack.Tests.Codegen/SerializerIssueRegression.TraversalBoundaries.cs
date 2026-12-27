@@ -227,6 +227,10 @@ internal static partial class SerializerIssueRegression
                     CheckConcurrentIntegerKeys<LuminPackUtf16LengthOptions>();
                     CheckConcurrentIntegerKeys<LuminPackUtf8LengthOptions>();
                     CheckConcurrentIntegerKeys<ConcurrentUserProfile>();
+                    CheckConcurrentStringKeys<LuminPackUtf16LengthOptions>();
+                    CheckConcurrentStringKeys<LuminPackUtf8LengthOptions>();
+                    CheckConcurrentStringKeys<ConcurrentUserProfile>();
+                    _ = LuminPackSerializer.Serialize(new ConcurrentDictionary<string, bool> { ["bool"] = false });
                     _ = LuminPackSerializer.Serialize(new ConcurrentDictionary<bool, string> { [false] = "bool" });
                     CheckJsonHashTraversal();
                     CheckDenseDictionary();
@@ -308,6 +312,31 @@ internal static partial class SerializerIssueRegression
                             throw new Exception("HashSet JSON differs from framework enumeration.");
                     }
                 }
+                private static void CheckConcurrentStringKeys<TProfile>() where TProfile : struct, ILuminPackOptions
+                {
+                    var source = new ConcurrentDictionary<string, int>();
+                    for (int i = 0; i < 128; i++)
+                        source[new string((i & 1) == 0 ? 'é' : '雪', i * 17)] = ~i;
+                    using var expected = new LuminBufferWriter(true);
+                    var writer = new LuminPackWriter(expected);
+                    int header = writer.BeginCollection();
+                    foreach (var pair in source)
+                    {
+                        writer.Write<TProfile>(pair.Key);
+                        writer.CheckBuffer();
+                        writer.EnsureAdditionalCapacity(sizeof(int));
+                        writer.Write(pair.Value);
+                    }
+                    writer.EndCollection(header, source.Count);
+                    using var actual = new LuminBufferWriter(true);
+                    ConcurrentUserProfile.EncodingReads = 0;
+                    LuminPackSerializer.Serialize<ConcurrentDictionary<string, int>, TProfile>(source, actual);
+                    if (!actual.GetSpan().SequenceEqual(writer.GetSpan()))
+                        throw new Exception("A concurrent string key changed the scalar pair across output windows.");
+                    if (typeof(TProfile) == typeof(ConcurrentUserProfile) && ConcurrentUserProfile.EncodingReads == 0)
+                        throw new Exception("A concurrent key bypassed its custom profile.");
+                }
+
                 private static void CheckConcurrentIntegerKeys<TProfile>() where TProfile : struct, ILuminPackOptions
                 {
                     var source = new ConcurrentDictionary<int, string>();
@@ -408,6 +437,14 @@ internal static partial class SerializerIssueRegression
                     !boundary.AttributeLists.ToString().Contains("NoInlining", StringComparison.Ordinal))
                     throw new InvalidOperationException("Unexpected dense value boundary for " + expected.Item1);
             }
+
+            string keys = Operation("ConcurrentDictionaryOfStringAndIntFormatter", "Write").ToString();
+            if (!keys.Contains("TryWriteConcurrentStringKeys<TLuminProfile, int>", StringComparison.Ordinal) ||
+                !keys.Contains("EnumerateConcurrentDictionary", StringComparison.Ordinal) ||
+                !keys.Contains("EndCollection(countPosition, count)", StringComparison.Ordinal) ||
+                Operation("ConcurrentDictionaryOfStringAndBoolFormatter", "Write").ToString()
+                    .Contains("TryWriteConcurrentStringKeys", StringComparison.Ordinal))
+                throw new InvalidOperationException("Unexpected scalar coverage or fallback for the concurrent string-key writer.");
 
             foreach (var expected in new[] { ("ConcurrentDictionaryOfIntAndStringFormatter", true),
                 ("ConcurrentDictionaryOfBoolAndStringFormatter", false) })
