@@ -188,17 +188,27 @@ internal static partial class BinaryEmitter
     /// <returns>The reserved definition stores.</returns>
     private static List<string> FixedReferenceWriteBody(PayloadRenderModel model, CodeWriter w, string room)
     {
-        string count = model.Members.Length.ToString(CultureInfo.InvariantCulture);
         var body = new List<string>
         {
             "writer.EnsureAdditionalCapacity(" + room + ");",
-            "ref byte cursor = ref writer.Cursor;",
-            "cursor = (byte)" + count + ";",
-            "cursor = ref " + w.A("LuminPackWriter") + ".StoreVarInt(ref " + w.A("Unsafe") + ".Add(ref cursor, 1), (uint)reference);",
+            "ref byte cursor = ref writer.Cursor;"
         };
-        WriteFixedObject(model, w, body, "input", "cursor", count);
+        WriteFixedDefinition(model, w, body, "input");
         body.Add("writer.Cursor = ref cursor;");
         return body;
+    }
+
+    /// <summary>Stores an assigned reference id and its fixed positional record at the reserved cursor.</summary>
+    /// <param name="model">The direct, nonrecursive tracked class.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="body">The statements to append to.</param>
+    /// <param name="value">The non-null instance already registered as reference.</param>
+    internal static void WriteFixedDefinition(PayloadRenderModel model, CodeWriter w, List<string> body, string value)
+    {
+        string count = model.Members.Length.ToString(CultureInfo.InvariantCulture);
+        body.Add("cursor = (byte)" + count + ";");
+        body.Add("cursor = ref " + w.A("LuminPackWriter") + ".StoreVarInt(ref " + w.A("Unsafe") + ".Add(ref cursor, 1), (uint)reference);");
+        WriteFixedObject(model, w, body, value, "cursor", count);
     }
 
     /// <summary>Loads a complete positional definition or calls the ordinary reader for partial or malformed input.</summary>

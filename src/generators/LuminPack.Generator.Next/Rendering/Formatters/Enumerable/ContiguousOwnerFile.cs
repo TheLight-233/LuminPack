@@ -93,7 +93,8 @@ internal static class ContiguousOwnerFile
             outlineBinaryRead: !raw && !rawSequence && layout == null && nullableBlock == null && element.Type != "string",
             binaryWriteEntries: measure ? MeasureRecord : null,
             jsonWriteRun: !scalarElements && JsonNumberRunWriter.Supports(set, model.Type, element.Type), optimizedRoots: true,
-            tierBinaryWrite: window == null && BinaryTraversalTiering.PreferPgo(element.Type, element));
+            // Let tiered compilation specialize the mix of new definitions and repeated identities.
+            tierBinaryWrite: window?.Record.TrackReferences ?? BinaryTraversalTiering.PreferPgo(element.Type, element));
 
         void MeasureRecord(CodeWriter w)
         {

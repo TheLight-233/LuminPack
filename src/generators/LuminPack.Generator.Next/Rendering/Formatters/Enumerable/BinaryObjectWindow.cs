@@ -133,6 +133,19 @@ internal sealed class BinaryObjectWindow
         out PayloadRenderModel? variable)
     {
         variable = null;
+        // A closed array or list can bound a tracked definition and every shorter form.
+        // Other containers keep the element writer and their own traversal checks.
+        if (container?.Supports("BinaryObjectWindow") == true &&
+            container.Definition is FormatterDefinitions.Array or "System.Collections.Generic.List" &&
+            set.Options is { Net8: true, Unity: false, PointerCursor: false, SpanCursor: false } &&
+            element is { Definition: FormatterDefinitions.PayloadReference,
+                Payload: RecordModel { Policy.TrackReferences: true, Versioned: false, Derived: false,
+                    FixedUnionCase: false, Recursive: false } tracked } &&
+            tracked.Members.All(member => member is ScalarMember { Compressed: false }) &&
+            RenderModelFactory.Create(tracked, set.Options) is { } payload &&
+            CircleBinaryEmitter.CompactRecord(payload) && payload.Members.All(member => member.IsFixed && member.Size > 0))
+            return new BinaryObjectWindow(payload, null);
+
         if (container?.Supports("BinaryObjectWindow") != true || set.Options is not { Net8: true, PointerCursor: false, SpanCursor: false } ||
             element is not { OrdinaryObject: true, Payload: RecordModel record } ||
             RenderModelFactory.Create(record, set.Options) is not { } rendered)
@@ -193,6 +206,11 @@ internal sealed class BinaryObjectWindow
     internal void Write(CodeWriter w, string state, string items, string length, string? success,
         bool header = false, string? afterItem = null, bool segment = false)
     {
+        if (Record.TrackReferences)
+        {
+            WriteTracked(w, state, items, length);
+            return;
+        }
         if (!header)
             w.Line("ref byte cursor = ref " + state + ".Cursor;");
         string room = header ? ".RecordRoom()" : ".RecordRoom(ref cursor)";
@@ -216,6 +234,64 @@ internal sealed class BinaryObjectWindow
             w.Line(state + ".CheckBuffer();");
         if (success != null)
             w.Line(success);
+        w.Close();
+    }
+
+    /// <summary>Writes a nonempty array or list of direct tracked records in one bounded window.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="state">The binary writer.</param>
+    /// <param name="items">The contiguous input span.</param>
+    /// <param name="length">The positive element count, consumed only on success.</param>
+    private void WriteTracked(CodeWriter w, string state, string items, string length)
+    {
+        string code = w.A("LuminPackCode");
+        string writer = w.A("LuminPackWriter");
+        // RecordRoom ends at the earlier of the physical end and the growth threshold.
+        // Each item needs at most one marker and five id bytes before its positional record.
+        w.Line("ref byte cursor = ref " + state + ".Cursor;");
+        w.Line("if ((uint)" + state + ".Position <= (uint)" + state + ".Buffer.Length && " +
+            state + ".RecordRoom(ref cursor) >= (long)" + length + " * checked(6 + " + Width + "))");
+        w.Open();
+        w.Line("global::LuminPack.Option.LuminPackWriterOptionalState? references = null;");
+        w.Line("ref var slot = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(" + items + ");");
+        w.Line("do");
+        w.Open();
+        w.Line("var item = slot;");
+        w.Line("if (item is null)");
+        w.Open();
+        w.Line("cursor = " + code + ".NullObject;");
+        w.Line("cursor = ref " + Memory + ".Add(ref cursor, 1);");
+        w.Close();
+        w.Line("else");
+        w.Open();
+        // Do not bind a state for all-null input. The same table also owns earlier records outside this span.
+        w.Line("int reference = (references ??= " + state + ".OptionState).TrackReference(item);");
+        w.Line("if (reference < 0)");
+        w.Open();
+        w.Line("uint id = (uint)~reference;");
+        w.Line("if (global::System.BitConverter.IsLittleEndian && id <= 127)");
+        w.Line("    cursor = ref " + writer + ".WriteReserved(ref cursor, (ushort)(" + code + ".ReferenceId | (id << 8)));");
+        w.Line("else");
+        w.Open();
+        w.Line("cursor = " + code + ".ReferenceId;");
+        w.Line("cursor = ref " + writer + ".StoreVarInt(ref " + Memory + ".Add(ref cursor, 1), id);");
+        w.Close();
+        w.Close();
+        w.Line("else");
+        w.Open();
+        var stores = new List<string>();
+        BinaryEmitter.WriteFixedDefinition(Record, w, stores, "item");
+        JsonEmitter.Lines(w, stores);
+        w.Close();
+        w.Close();
+        // Publish the completed prefix before the next identity lookup, which can allocate.
+        w.Line(state + ".Cursor = ref cursor;");
+        w.Line("if (--" + length + " == 0) break;");
+        w.Line("slot = ref " + Memory + ".Add(ref slot, 1);");
+        w.Close();
+        w.Line("while (true);");
+        w.Line(state + ".CheckBuffer();");
+        w.Line("return;");
         w.Close();
     }
 

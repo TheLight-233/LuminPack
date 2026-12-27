@@ -799,6 +799,15 @@ internal static partial class SerializerIssueRegression
             }
             [LuminPackable, LuminPackOption(TrackReferences = true)]
             public sealed class GuardedBranch { public GuardedBranch Next; }
+            [LuminPackable, LuminPackOption(TrackReferences = true)]
+            public sealed class TrackedPoint { public int X; public long Y; }
+
+            [LuminPackable, LuminPackOption(TrackReferences = true)]
+            public sealed class TrackedHook
+            {
+                public int Count;
+                [LuminPackOnSerializing] public void Visit() => Count++;
+            }
             [LuminPackable] public sealed class ObservedPoint
             {
                 public int Number;
@@ -808,6 +817,22 @@ internal static partial class SerializerIssueRegression
             {
                 public static void Check()
                 {
+                    var shared = new TrackedPoint { X = 19, Y = -111 };
+                    var points = Enumerable.Repeat(shared, 32).ToArray();
+                    points[6] = null;
+                    points[17] = new TrackedPoint { X = 19, Y = -111 };
+                    var bytes = LuminPackSerializer.Serialize(points);
+                    var copy = LuminPackSerializer.Deserialize<List<TrackedPoint>>(bytes);
+                    if (!bytes.SequenceEqual(LuminPackSerializer.Serialize(points.ToList())) ||
+                        copy.Count != 32 || copy[6] != null || copy[17].Y != -111 ||
+                        !ReferenceEquals(copy[0], copy[31]) || ReferenceEquals(copy[0], copy[17]))
+                        throw new Exception("A tracked sequence lost its reference headers.");
+                    var hook = new TrackedHook();
+                    var hooks = Enumerable.Repeat(hook, 32).ToList();
+                    LuminPackSerializer.Serialize(hooks);
+                    if (hook.Count != 1)
+                        throw new Exception("A tracked collection bypassed the element callback.");
+
                     var branch = new GuardedBranch();
                     branch.Next = branch;
                     var branchBytes = LuminPackSerializer.Serialize(branch);
@@ -881,6 +906,9 @@ internal static partial class SerializerIssueRegression
             Execute(input, source, "ObjectWindows" + available, result =>
             {
                 string generated = string.Join("\n", result.GeneratedTrees.Select(tree => tree.GetText().ToString()));
+                int trackedLoops = generated.Split(").TrackReference(item);", StringSplitOptions.None).Length - 1;
+                if (trackedLoops != (available ? 2 : 0))
+                    throw new InvalidOperationException("Only the direct tracked array and list may use the bounded writer.");
                 if (generated.Contains("writer.EnsureSufficientStack();", StringComparison.Ordinal) != available ||
                     generated.Contains("reader.EnsureSufficientStack();", StringComparison.Ordinal) != available ||
                     !available && !generated.Contains("LuminPackExceptionHelper.EnsureSufficientStack();", StringComparison.Ordinal))

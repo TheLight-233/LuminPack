@@ -377,6 +377,96 @@ public sealed class ReferenceTrackedCollectionTest
         }
     }
 
+    /// <summary>Compares a tracked span with its individual element writers, including the next collection in the same scope.</summary>
+    /// <param name="firstId">The next id before either collection starts.</param>
+    /// <param name="slack">The available space relative to the worst-case reservation.</param>
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(126, 0)]
+    [InlineData(126, -1)]
+    [InlineData(65534, 0)]
+    public void TrackedWindowsKeepTheOuterIdentityTable(int firstId, int slack)
+    {
+        using var actualState = new LuminPackWriterOptionalState();
+        using var expectedState = new LuminPackWriterOptionalState();
+        for (int i = 0; i < firstId; i++)
+        {
+            var prior = new object();
+            actualState.TrackReference(prior);
+            expectedState.TrackReference(prior);
+        }
+        var rows = Enumerable.Range(0, 37).Select(i => new FixedEntry
+        {
+            Kind = (byte)i, Stamp = -17L * i, Active = (i & 1) != 0
+        }).ToArray();
+        rows[3] = null!;
+        rows[4] = rows[2];
+        rows[5] = rows[0];
+        var list = rows.Reverse().ToList();
+        list[0] = new FixedEntry { Stamp = long.MaxValue };
+        // Two member markers, at most five id bytes, and ten bytes of direct fields.
+        int room = sizeof(int) + 17 * rows.Length + slack;
+        byte[] actual = new byte[room + 2];
+        byte[] expected = new byte[room + 2];
+        expected.AsSpan().Fill(0xcc);
+        actual.AsSpan().Fill(0xcc);
+        for (int pass = 0; pass != 2; pass++)
+        {
+            Span<byte> target = actual.AsSpan(1, room);
+            Span<byte> control = expected.AsSpan(1, room);
+            var writer = new LuminPackWriter(ref target, actualState);
+            var reference = new LuminPackWriter(ref control, expectedState);
+            reference.WriteCollectionHeader(rows.Length);
+            if (pass == 0)
+            {
+                foreach (var row in rows) reference.Write(row);
+                LuminPackSerializer.Serialize(ref writer, in rows);
+            }
+            else
+            {
+                foreach (var row in list) reference.Write(row);
+                LuminPackSerializer.Serialize(ref writer, in list);
+            }
+            Assert.Equal(reference.Position, writer.Position);
+            Assert.Equal(expected, actual);
+            Assert.Same(actualState, writer.Options);
+            Assert.Equal(~firstId, actualState.TrackReference(rows[0]));
+            Assert.Equal(~(firstId + 2), actualState.TrackReference(rows[2]));
+        }
+        Assert.Equal(~(firstId + rows.Length - 3), actualState.TrackReference(list[0]));
+    }
+
+    /// <summary>Null slots leave the context lazy and short output publishes only earlier items.</summary>
+    [Fact]
+    public void TrackedWindowPreservesLazyStateAndShortOutput()
+    {
+        Span<byte> data = stackalloc byte[1024];
+        var writer = new LuminPackWriter(ref data);
+        var empty = new FixedEntry?[32];
+        LuminPackSerializer.Serialize(ref writer, in empty);
+        Assert.Null(writer.Options);
+        Assert.Equal(36, writer.Position);
+        for (int i = sizeof(int); i < writer.Position; i++)
+            Assert.Equal(LuminPackCode.NullObject, data[i]);
+
+        using var state = new LuminPackWriterOptionalState();
+        var item = new FixedEntry { Kind = 17 };
+        var rows = new FixedEntry?[32];
+        rows[1] = item;
+        data.Fill(0xcc);
+        Span<byte> shortOutput = data[..(sizeof(int) + 1 + 16)];
+        writer = new LuminPackWriter(ref shortOutput, state);
+        Exception? failure = null;
+        try { LuminPackSerializer.Serialize(ref writer, in rows); }
+        catch (Exception error) { failure = error; }
+        Assert.NotNull(failure);
+        Assert.Equal(sizeof(int) + 1, writer.Position);
+        Assert.Equal(LuminPackCode.NullObject, data[sizeof(int)]);
+        Assert.Equal(~0, state.TrackReference(item));
+        foreach (byte value in data[writer.Position..])
+            Assert.Equal(0xcc, value);
+    }
+
     /// <summary>Checks both positional markers, each id width and the scalar fallback for nonadjacent fields.</summary>
     [Fact]
     public void FixedDefinitionsPreserveHeadersAndIdentityAcrossIdWidths()
