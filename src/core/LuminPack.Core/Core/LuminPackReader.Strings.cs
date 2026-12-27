@@ -1197,7 +1197,8 @@ namespace LuminPack.Core
             do
             {
                 bool compact = (header & 1) != 0;
-                int bytes = compact ? header >> 1 : header;
+                // Even headers already count bytes. Compact headers encode twice the byte count plus one.
+                int bytes = header >> (header & 1);
                 int width = sizeof(int) + bytes;
                 ref byte payload = ref Unsafe.Add(ref Current, sizeof(int));
                 AdvanceInStringWindow(width, remaining);
