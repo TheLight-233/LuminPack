@@ -627,6 +627,7 @@ internal static class JsonEmitter
         var runs = FindGeneratedInt32Runs(model);
         // Keep the integer cursor runs intact and bound the number of extra comparisons in large models.
         bool adjacent = model.FollowingJsonProperty && model.Utf8Literals && runs == null && members.Length <= 32;
+        bool closeObject = adjacent && model.JsonObjectEnd && members.Length != 0 && model.CollectionBase == null;
         var body = new List<string>();
         if (model.IsStruct)
         {
@@ -805,6 +806,12 @@ internal static class JsonEmitter
                 caseLines.Add("goto case " + (index + 1).ToString(CultureInfo.InvariantCulture) + ";");
                 caseLines.Add("}");
             }
+            else if (closeObject)
+            {
+                // Only the final declared field reaches this branch. A duplicate, unknown
+                // or reordered property leaves the separator for the ordinary lookup.
+                caseLines.Add("if (reader.TryReadObjectEnd<" + Profile + ">()) goto luminJsonObjectComplete;");
+            }
             caseLines.Add("break;");
             caseLines.Add("}");
             caseLines.Add("");
@@ -826,6 +833,8 @@ internal static class JsonEmitter
         body.AddRange(caseLines);
         body.Add("}");
         body.Add("}");
+        if (closeObject)
+            body.Add("luminJsonObjectComplete: ;");
         body.Add("");
         if (fresh)
         {

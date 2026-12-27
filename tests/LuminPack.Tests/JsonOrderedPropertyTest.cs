@@ -179,6 +179,104 @@ public class JsonOrderedPropertyTest
     }
 
 #if NET8_0_OR_GREATER && !LUMINPACK_TEST_NETSTANDARD_CORE
+    /// <summary>Checks that an immediate terminator finishes only the selected object, including unaligned input.</summary>
+    [Fact]
+    public void FinalFieldClosesOnlyTheCurrentObject()
+    {
+        Verify<TestStrictUtf8Length>(Encoding.UTF8);
+        Verify<TestStrictUtf16Length>(Encoding.Unicode);
+        Verify<LuminPackFixedOptions<TestStrictUtf8Token>>(Encoding.UTF8);
+        Verify<TestStrictUtf16Token>(Encoding.Unicode);
+        Verify<LuminPackUtf8LengthOptions>(Encoding.UTF8);
+        Verify<LuminPackUtf16LengthOptions>(Encoding.Unicode);
+
+        static void Verify<TOptions>(Encoding encoding) where TOptions : struct, ILuminPackOptions
+        {
+            byte[] bytes = [0xFF, .. encoding.GetBytes("[{\"A\":7},19]"), 0xFF];
+            ReadOnlySpan<byte> input = bytes.AsSpan(1, bytes.Length - 2);
+            var reader = new LuminPackJsonReader(ref input, null);
+            reader.TryConsumeArrayStart<TOptions>();
+            Assert.True(reader.Read<TOptions>());
+            Assert.False(reader.TryReadObjectEnd<TOptions>());
+            Assert.True(reader.TryReadPropertyName<TOptions>("A"u8, "A"));
+            Assert.Equal(7, reader.Read<int, TOptions>());
+            Assert.True(reader.TryReadObjectEnd<TOptions>());
+            Assert.Equal(1, reader.Depth);
+            Assert.Equal(encoding.GetByteCount("[{\"A\":7}"), reader.Position);
+            Assert.Equal(LuminPackJsonReader.JsonTokenType.ObjectEnd, reader.CurrentTokenType);
+            if (default(TOptions).TracksJsonGrammar())
+                Assert.Equal(LuminPackJsonReader.JsonStateAfterValue, reader.GrammarState);
+            Assert.False(reader.TryReadObjectEnd<TOptions>());
+            Assert.True(reader.Read<TOptions>());
+            Assert.Equal(19, reader.Read<int, TOptions>());
+            reader.ConsumeArrayEnd<TOptions>();
+            Assert.Equal(0, reader.Depth);
+        }
+    }
+
+    /// <summary>The probe cannot consume a truncated brace, a separator, or the wrong container or grammar state.</summary>
+    [Fact]
+    public void ClosingBraceMissPreservesTheEntireReaderState()
+    {
+        Verify<TestStrictUtf8Length>(Encoding.UTF8);
+        Verify<TestStrictUtf16Length>(Encoding.Unicode);
+
+        static void Verify<TOptions>(Encoding encoding) where TOptions : struct, ILuminPackOptions
+        {
+            foreach (string text in new[] { "}", "]", ",", " ", "\u017d", "\u007f" })
+            foreach (int depth in new[] { 0, 1, 64 })
+            foreach (ulong kinds in new[] { 0UL, ulong.MaxValue })
+            foreach (byte grammar in new[] { LuminPackJsonReader.JsonStateAfterValue, LuminPackJsonReader.JsonStateNameOrEnd,
+                LuminPackJsonReader.JsonStateColon, LuminPackJsonReader.JsonStateValue })
+            {
+                byte[] data = [0xFF, .. encoding.GetBytes(text), 0xFF];
+                for (int length = 0; length <= data.Length - 2; length++)
+                {
+                    ReadOnlySpan<byte> input = data.AsSpan(1, length);
+                    var reader = new LuminPackJsonReader(ref input, null);
+                    reader.Depth = depth;
+                    reader.GrammarState = grammar;
+                    reader.ObjectContainerBits = kinds;
+                    reader.CurrentTokenType = LuminPackJsonReader.JsonTokenType.Number;
+                    bool closes = text == "}" && length == data.Length - 2 && depth > 0 && kinds != 0 &&
+                        grammar == LuminPackJsonReader.JsonStateAfterValue;
+                    Assert.Equal(closes, reader.TryReadObjectEnd<TOptions>());
+                    Assert.Equal(closes ? length : 0, reader.Position);
+                    Assert.Equal(closes ? depth - 1 : depth, reader.Depth);
+                    Assert.Equal(grammar, reader.GrammarState);
+                    Assert.Equal(kinds, reader.ObjectContainerBits);
+                    Assert.Equal(closes ? LuminPackJsonReader.JsonTokenType.ObjectEnd : LuminPackJsonReader.JsonTokenType.Number,
+                        reader.CurrentTokenType);
+                }
+            }
+        }
+    }
+
+    /// <summary>Staged object readers still look up properties after the final declared field and reject invalid endings.</summary>
+    [Fact]
+    public void ObjectArrayFieldsRetainDuplicateAndMalformedSuffixBehavior()
+    {
+        const string first = "{\"Values\":[7],\"Unknown\":{\"Name\":\"}\"},\"Id\":5,\"Values\":[8,9]}";
+        const string second = "{\"Id\":1,\"Text\":\"}\",\"Values\":[2]}";
+        string document = "[" + first + "," + second + "]";
+        var values = LuminPackSerializer.DeserializeJson<JsonOrderedStagedModel[], TestStrictUtf8Length>(Encoding.UTF8.GetBytes(document));
+        Assert.Equal(2, values.Length);
+        Assert.Equal(5, values[0].Id);
+        Assert.Equal(new[] { 8, 9 }, values[0].Values);
+        Assert.Equal("}", values[1].Text);
+        Assert.Equal(new[] { 2 }, values[1].Values);
+        string row = "[[" + first + "," + second + "]]";
+        var matrix = LuminPackSerializer.DeserializeJson<JsonOrderedStagedModel[,], TestStrictUtf16Length>(Encoding.Unicode.GetBytes(row));
+        Assert.Equal(5, matrix[0, 0].Id);
+        Assert.Equal(new[] { 2 }, matrix[0, 1].Values);
+        foreach (string suffix in new[] { "", "]", ",}", ", \"Id\"", "\u017d", "}x" })
+        {
+            string broken = second[..^1] + suffix;
+            Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson<JsonOrderedStagedModel, TestStrictUtf8Length>(Encoding.UTF8.GetBytes(broken)));
+            Assert.Throws<FormatException>(() => LuminPackSerializer.DeserializeJson<JsonOrderedStagedModel, TestStrictUtf16Length>(Encoding.Unicode.GetBytes(broken)));
+        }
+    }
+
     /// <summary>Adjacent literals require a comma, the full head, a value and an object expecting another property.</summary>
     [Fact]
     public void FollowingPropertyMissLeavesTheSeparatorUntouched()

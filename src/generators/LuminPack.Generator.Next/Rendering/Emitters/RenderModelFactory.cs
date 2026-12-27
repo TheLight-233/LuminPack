@@ -88,6 +88,7 @@ internal static class RenderModelFactory
         var names = new System.Collections.Generic.HashSet<string>(members.Select(member => member.Name), StringComparer.Ordinal);
         bool viewElided = portableView != null && Enumerable.Range(0, members.Length)
             .All(index => names.Contains("F" + index.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        bool orderedJson = json && options.FollowingJsonProperty && !isStruct && !hasCallbacks && !model.Policy.TrackReferences;
         return new PayloadRenderModel(globalName, ReadableTypeName.Of(GeneratedNames.PayloadKey(globalName)), extension,
             GeneratedHelperNames.Resolve(globalName, GeneratedNames.JsonHelperName(globalName)),
             freshResult: isStruct || model is RecordModel { FreshResult: true },
@@ -116,7 +117,7 @@ internal static class RenderModelFactory
             limits: model.Policy.Input == InputPolicy.Untrusted ? model.Policy.Limits : null, recursive: record?.Recursive ?? false,
             generatedInt32Runs: json && options.GeneratedJsonInt32Reader && options.CSharpVersion >= 1100,
             generatedInt32Writes: json && options.GeneratedJsonInt32Writer && !model.Policy.TrackReferences,
-            followingJsonProperty: json && options.FollowingJsonProperty && !isStruct && !hasCallbacks && !model.Policy.TrackReferences,
+            followingJsonProperty: orderedJson, jsonObjectEnd: orderedJson && options.JsonObjectEnd,
             trackReferences: model.Policy.TrackReferences, referenceConstruction: record?.ReferenceConstruction!,
             generatedPropertyHeads: model.Policy.TrackReferences && options.GeneratedJsonPropertyWriter && options.CSharpVersion >= 1100,
             sequenceBase: record?.SequenceBase!, sequenceElement: record?.SequenceElement!, scalarHeader: record?.ScalarHeader ?? false,

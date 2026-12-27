@@ -100,6 +100,9 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <summary>Whether the referenced Core matches a comma and the next generated JSON property head.</summary>
     internal readonly bool FollowingJsonProperty;
 
+    /// <summary>Whether the final generated field can consume a checked closing brace.</summary>
+    internal readonly bool JsonObjectEnd;
+
     /// <summary>Whether the referenced Core can select fixed framework field heads in declaration order.</summary>
     internal readonly bool NamedJsonFields;
 
@@ -194,6 +197,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
     /// <param name="spanCursor">Whether to enable span cursor for this operation.</param>
     /// <param name="generatedJsonPropertyWriter">Whether the referenced Core exposes the generated property-head writer.</param>
     /// <param name="namedJsonFields">Whether the reader supports generated fixed framework field heads.</param>
+    /// <param name="jsonObjectEnd">Whether the runtime can consume the end of an ordered JSON object.</param>
     /// <param name="followingJsonProperty">Whether the referenced Core reads adjacent generated properties.</param>
     /// <param name="generatedJsonInt32Reader">Whether the referenced Core exposes the generated integer-run reader.</param>
     /// <param name="hashSetRefill">Whether the referenced Core exposes the reused hash-set refill preparation.</param>
@@ -232,7 +236,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         bool sequenceStagingCapacity = false, bool denseDictionaryView = false, bool followingJsonProperty = false,
         bool generatedJsonInt32Writer = false, bool nativeTimestamp = false, StringWindowSupport stringWindow = StringWindowSupport.None,
         bool rawListReader = false, bool binaryStackGuard = false, bool referenceHeader = false, bool rawArrayReader = false,
-        bool namedJsonFields = false)
+        bool namedJsonFields = false, bool jsonObjectEnd = false)
     {
         DenseDictionaryView = denseDictionaryView;
         ReadOnlyReferenceBridgeSymbols = readOnlyReferenceBridgeSymbols;
@@ -259,6 +263,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         HashSetRefill = hashSetRefill;
         GeneratedJsonPropertyWriter = generatedJsonPropertyWriter;
         FollowingJsonProperty = followingJsonProperty;
+        JsonObjectEnd = jsonObjectEnd;
         NamedJsonFields = namedJsonFields;
         GeneratedJsonInt32Reader = generatedJsonInt32Reader;
         GeneratedJsonInt32Writer = generatedJsonInt32Writer;
@@ -287,7 +292,7 @@ internal sealed class GeneratorOptions : IEquatable<GeneratorOptions>
         Interceptors == other.Interceptors && IlRewrite == other.IlRewrite && PointerCursor == other.PointerCursor && SpanCursor == other.SpanCursor && FormatterInterfaces == other.FormatterInterfaces &&
         NativeTimestamp == other.NativeTimestamp && KnownFormatters == other.KnownFormatters && QuotedScalarReader == other.QuotedScalarReader &&
         GeneratedJsonPropertyWriter == other.GeneratedJsonPropertyWriter && GeneratedJsonInt32Reader == other.GeneratedJsonInt32Reader &&
-        GeneratedJsonInt32Writer == other.GeneratedJsonInt32Writer && FollowingJsonProperty == other.FollowingJsonProperty &&
+        GeneratedJsonInt32Writer == other.GeneratedJsonInt32Writer && FollowingJsonProperty == other.FollowingJsonProperty && JsonObjectEnd == other.JsonObjectEnd &&
         NamedJsonFields == other.NamedJsonFields && StringWindow == other.StringWindow &&
         BinaryStackGuard == other.BinaryStackGuard &&
         ReferenceHeader == other.ReferenceHeader &&

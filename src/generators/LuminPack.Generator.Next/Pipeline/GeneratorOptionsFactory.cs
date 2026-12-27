@@ -93,6 +93,7 @@ internal static class GeneratorOptionsFactory
             cursor is INamedTypeSymbol { Name: "Span", Arity: 1 },
             generatedJsonPropertyWriter: net8 && !unity && GeneratedJsonProperty.Available(compilation),
             followingJsonProperty: net8 && !unity && language >= 1100 && FormatterRuntimeTraits.HasJsonPropertyHead(compilation, "TryReadFollowingProperty"),
+            jsonObjectEnd: net8 && !unity && language >= 1100 && FormatterRuntimeTraits.HasJsonTokenReader(compilation, "TryReadObjectEnd"),
             namedJsonFields: net8 && !unity && language >= 1100 && FormatterRuntimeTraits.HasJsonPropertyHead(compilation, "TryReadNamedField"),
             generatedJsonInt32Reader: net8 && !unity && GeneratedJsonInt32Runs.Available(compilation),
             generatedJsonInt32Writer: net8 && !unity && language >= 1100 && HasGeneratedInt32Writer(compilation),

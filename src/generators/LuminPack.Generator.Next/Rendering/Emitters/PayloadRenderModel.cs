@@ -510,6 +510,9 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
     internal readonly bool GeneratedInt32Writes;
     /// <summary>Whether the generated loop can select an adjacent property with a single literal.</summary>
     internal readonly bool FollowingJsonProperty;
+
+    /// <summary>Whether the final generated field can consume a checked closing brace.</summary>
+    internal readonly bool JsonObjectEnd;
     /// <summary>The Protobuf schema for binary message emission.</summary>
     internal readonly ProtobufField[] Protobuf;
     /// <summary>The member holding validated unknown Protobuf fields.</summary>
@@ -728,6 +731,7 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
     /// <param name="generatedPropertyHeads">Whether to write bounded static heads for reference-tracked JSON.</param>
     /// <param name="generatedInt32Writes">Whether Core supports checked Int32 property writes.</param>
     /// <param name="generatedInt32Runs">Whether the runtime supports bounded integer runs.</param>
+    /// <param name="jsonObjectEnd">Whether the runtime can consume the end of an ordered JSON object.</param>
     /// <param name="followingJsonProperty">Whether the runtime can select an adjacent property by its complete head.</param>
     /// <param name="sequenceBase">The list base whose contents are the payload's body.</param>
     /// <param name="sequenceElement">The list base's element spelling.</param>
@@ -759,7 +763,7 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
         string sequenceBase = null, string sequenceElement = null, bool scalarHeader = false, bool stringPairs = false,
         string referenceConstruction = null, string collectionBase = null, RequiredConstructionModel requiredConstruction = null,
         bool followingJsonProperty = false, bool generatedInt32Writes = false, ProtobufField[] protobuf = null, string protobufUnknown = null,
-        bool unity = false, StringWindowSupport stringWindow = StringWindowSupport.None, bool binaryStackGuard = false, bool referenceHeader = false)
+        bool unity = false, StringWindowSupport stringWindow = StringWindowSupport.None, bool binaryStackGuard = false, bool referenceHeader = false, bool jsonObjectEnd = false)
     {
         Unity = unity;
         BinaryStackGuard = binaryStackGuard;
@@ -776,6 +780,7 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
         GeneratedInt32Runs = generatedInt32Runs;
         GeneratedInt32Writes = generatedInt32Writes;
         FollowingJsonProperty = followingJsonProperty;
+        JsonObjectEnd = jsonObjectEnd;
         Registration = registration;
         Limits = limits;
         Recursive = recursive;
@@ -867,7 +872,7 @@ internal sealed class PayloadRenderModel : IEquatable<PayloadRenderModel>
         ReferenceHeader == other.ReferenceHeader &&
         StringPairs == other.StringPairs && Net8 == other.Net8 && Unity == other.Unity && Utf8Literals == other.Utf8Literals && GeneratedPropertyHeads == other.GeneratedPropertyHeads &&
         GeneratedInt32Runs == other.GeneratedInt32Runs && GeneratedInt32Writes == other.GeneratedInt32Writes &&
-        FollowingJsonProperty == other.FollowingJsonProperty &&
+        FollowingJsonProperty == other.FollowingJsonProperty && JsonObjectEnd == other.JsonObjectEnd &&
         Equals(Version, other.Version) &&
         ReferencePayload == other.ReferencePayload && LayoutAttribute == other.LayoutAttribute &&
         UnionRoot == other.UnionRoot && UnionInterface == other.UnionInterface && UnionSuffix == other.UnionSuffix &&

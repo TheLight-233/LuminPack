@@ -27,6 +27,7 @@ internal static class SerializerIntegerArrayReadRegression
         var noFloating = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentFloatingPointArray"));
         var noStrict = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.IsBuiltInStrictJson"));
         var noNamed = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadNamedField"));
+        var noObjectEnd = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadObjectEnd"));
         var noFollowing = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadFollowingProperty"));
         var noStringReader = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.ReadFreshStringRun"));
         var noExistingStrings = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.ReadExistingStringRun"));
@@ -39,7 +40,7 @@ internal static class SerializerIntegerArrayReadRegression
                 [CSharpSyntaxTree.ParseText(Source.Replace("MODE", mode, StringComparison.Ordinal), parse, "IntegerArrays.cs")],
                 references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
             GeneratorDriver driver = Create();
-            foreach (var metadata in new[] { original, reduced, noLocal, noCommit, noPrimitive, noFloating, noRows, noFreshNumbers, noFloatingWriter, noStrict, noFollowing, noNamed,
+            foreach (var metadata in new[] { original, reduced, noLocal, noCommit, noPrimitive, noFloating, noRows, noFreshNumbers, noFloatingWriter, noStrict, noFollowing, noObjectEnd, noNamed,
                 noStringReader, noExistingStrings, noPrefix, noStringWriter, noAppend, original })
             {
                 bool intact = metadata != reduced;
@@ -96,6 +97,10 @@ internal static class SerializerIntegerArrayReadRegression
                 int named = all.Split(".TryReadNamedField<", StringSplitOptions.None).Length - 1;
                 if (metadata == noNamed ? named != 0 : named < 10)
                     throw new InvalidOperationException("Incorrect fixed field selection in " + mode + " with " + named + " calls.");
+                bool objectEnd = metadata != noObjectEnd && metadata != noFollowing;
+                if (all.Contains(".TryReadObjectEnd<", StringComparison.Ordinal) != objectEnd ||
+                    all.Contains("goto luminJsonObjectComplete;", StringComparison.Ordinal) != objectEnd)
+                    throw new InvalidOperationException("Incorrect closing property selection in " + mode);
                 if (all.Contains(".TryReadFollowingProperty<", StringComparison.Ordinal) != (metadata != noFollowing) ||
                     all.Contains(".Utf8Head.StagedCount,", StringComparison.Ordinal) != (metadata != noFollowing) ||
                     all.Contains("propertyIndex == 0 ? reader.TryReadPropertyName<", StringComparison.Ordinal) != (metadata != noFollowing) ||

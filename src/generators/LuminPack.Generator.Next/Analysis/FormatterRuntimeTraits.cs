@@ -807,6 +807,21 @@ internal static class FormatterRuntimeTraits
     /// <returns>Whether the runtime exposes the profile-aware array capacity hint.</returns>
     internal static bool HasJsonArrayCapacityHint(Compilation compilation) => HasJsonCapacityHint(compilation, "GetArrayCapacityHint");
 
+    /// <summary>Checks a parameterless JSON reader operation with the compiled profile contract.</summary>
+    /// <param name="compilation">The consuming compilation.</param>
+    /// <param name="operation">The requested Core method.</param>
+    /// <returns>Whether the reader provides the exact Boolean operation.</returns>
+    internal static bool HasJsonTokenReader(Compilation compilation, string operation)
+    {
+        var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonReader");
+        var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        return options != null && reader?.GetMembers(operation).OfType<IMethodSymbol>().Any(method =>
+            method is { IsStatic: false, Arity: 1, DeclaredAccessibility: Accessibility.Public, RefKind: RefKind.None,
+                Parameters.Length: 0, ReturnType.SpecialType: SpecialType.System_Boolean } &&
+            method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
+            SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options)) == true;
+    }
+
     /// <summary>Checks the two complete generated property literals and the reader's profile contract.</summary>
     /// <param name="compilation">The consuming compilation and its referenced runtime.</param>
     /// <param name="operation">The generated field or adjacent property selector.</param>

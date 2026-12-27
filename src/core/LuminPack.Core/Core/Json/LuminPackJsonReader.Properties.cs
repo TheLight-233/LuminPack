@@ -11,6 +11,25 @@ namespace LuminPack.Core;
 
 public ref partial struct LuminPackJsonReader
 {
+    /// <summary>Consumes an immediate object terminator after the final generated field.</summary>
+    /// <typeparam name="TOptions">The document's compiled JSON profile.</typeparam>
+    /// <returns>True on a checked object end, or false with the reader unchanged.</returns>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryReadObjectEnd<TOptions>() where TOptions : struct, ILuminPackOptions
+    {
+        bool strict = IsBuiltInStrictJson<TOptions>();
+        if ((!strict && !CanStageCollection<TOptions>(includeTokens: true)) ||
+            (strict && GrammarState != JsonStateAfterValue) ||
+            !TryReadCurrentChar<TOptions>(out char head) || head != '}' || Depth <= 0 || !IsCurrentContainerObject())
+            return false;
+
+        Advance(default(TOptions).JsonByteCount(1));
+        CloseContainer(true);
+        CurrentTokenType = JsonTokenType.ObjectEnd;
+        return true;
+    }
+
     /// <summary>Matches a complete generated framework field head and selects its value without decoding the name.</summary>
     /// <typeparam name="TOptions">The fixed document profile.</typeparam>
     /// <param name="utf8Head">A quoted UTF-8 field name and colon, including the comma on later fields.</param>
