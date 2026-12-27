@@ -373,6 +373,19 @@ internal static class FormatterConcurrentTraits
             field is { IsStatic: false, IsReadOnly: false, DeclaredAccessibility: Accessibility.Public } && field.Type.SpecialType == type);
     }
 
+    /// <summary>Checks the dictionary link field and the runtime probe for removed entries.</summary>
+    /// <param name="compilation">The consumer's Core and framework references.</param>
+    /// <returns>Whether a sparse dictionary writer can test the link encoding before using it.</returns>
+    internal static bool HasActiveDictionaryEntries(Compilation compilation)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
+        return owner != null && HasWritableIntegerBuckets(compilation) &&
+            owner.GetMembers("CanScanSparseDictionary").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 0,
+                    ReturnsByRef: false, ReturnsByRefReadonly: false, Parameters.Length: 0,
+                    ReturnType.SpecialType: SpecialType.System_Boolean });
+    }
+
     /// <summary>Checks reservation operations shared by the fixed pair writers.</summary>
     /// <param name="compilation">The consuming compilation and its runtime references.</param>
     /// <returns>Whether a generated pair can validate and advance once.</returns>

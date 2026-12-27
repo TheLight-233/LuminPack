@@ -39,11 +39,38 @@ public sealed class SmallDenseDictionaryWriteTest
         Assert.Equal(0xA5, bytes[^1]);
     }
 
-    /// <summary>Retains the short-window error and leaves the original cursor and bytes intact.</summary>
+    /// <summary>Checks every alignment of a live slot after free runs and reuse of removed positions.</summary>
     [Fact]
-    public void ShortWindowPreservesCursorAndOutput()
+    public void SparseRawPairsKeepOnlyLiveSlotsInEnumerationOrder()
     {
-        var dictionary = CreateDictionary(4, sparse: false);
+        foreach (int gap in new[] { 1, 2, 3, 4, 5, 8, 16, 31 })
+        foreach (int end in new[] { 0, 1, 2, 3, 4, 8 })
+        {
+            int size = 2 * gap + end + 2;
+            var input = new Dictionary<int, int>(size);
+            int capacity = input.EnsureCapacity(size);
+            for (int i = 0; i < size; i++)
+                input.Add(i * capacity, ~i);
+            for (int i = 0; i < size; i++)
+                if (i != gap && i != 2 * gap + 1)
+                    Assert.True(input.Remove(i * capacity));
+
+            Assert.Equal(GetWireBytes(input), LuminPackSerializer.Serialize(input));
+            input.Add(-1, int.MinValue);
+            Assert.Equal(GetWireBytes(input), LuminPackSerializer.Serialize(input));
+            Assert.True(input.Remove(-1));
+            Assert.Equal(GetWireBytes(input), LuminPackSerializer.Serialize(input));
+        }
+    }
+
+    /// <summary>Retains the short-window error and leaves the original cursor and bytes intact.</summary>
+    /// <param name="sparse">Whether the entries include a removed slot.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShortWindowPreservesCursorAndOutput(bool sparse)
+    {
+        var dictionary = CreateDictionary(4, sparse);
         byte[] bytes = new byte[GetWireBytes(dictionary).Length];
         bytes.AsSpan().Fill(0xA5);
         Span<byte> window = bytes.AsSpan(0, bytes.Length - 1);

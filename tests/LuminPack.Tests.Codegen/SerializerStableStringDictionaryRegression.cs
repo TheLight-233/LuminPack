@@ -131,6 +131,13 @@ internal static class SerializerStableStringDictionaryRegression
                     if (result.Raw[7] != -1 || result.OtherRaw[int.MinValue] != 81 ||
                         result.Text[3] != "entry" || result.Keys["key"] != 8)
                         throw new Exception("A forwarded dictionary member changed.");
+                    input.Raw.Add(13, 14);
+                    input.Text.Add(11, "kept");
+                    input.Raw.Remove(7);
+                    input.Text.Remove(3);
+                    LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(input), ref result);
+                    if (!input.Raw.SequenceEqual(result.Raw) || !input.Text.SequenceEqual(result.Text))
+                        throw new Exception("A sparse raw or text entry changed.");
                     if (result.ShortText[-2] != "short" || result.LongText[long.MaxValue] != "long" ||
                         result.ShortKeys["short"] != -4 || result.LongKeys["long"] != long.MinValue)
                         throw new Exception("Shared text pair writers lost a closed key or value.");
@@ -234,7 +241,7 @@ internal static class SerializerStableStringDictionaryRegression
             [CSharpSyntaxTree.ParseText(source, parse, "MixedDictionary.cs")], references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-        foreach (var omitted in new[] { "", "TryGetDenseDictionaryView", "CommitRecords", "WriteReservedUtf16Record", "TryPopulateRawDictionary", "" })
+        foreach (var omitted in new[] { "", "TryGetDenseDictionaryView", "CommitRecords", "WriteReservedUtf16Record", "TryPopulateRawDictionary", "CanScanSparseDictionary", "" })
         {
             var input = omitted.Length == 0 ? compilation : compilation.ReplaceReference(original,
                 MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, omitted)));
@@ -247,7 +254,12 @@ internal static class SerializerStableStringDictionaryRegression
 
             string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()));
             bool dense = omitted != "TryGetDenseDictionaryView";
-            bool fullWindow = omitted is "" or "TryPopulateRawDictionary";
+            bool fullWindow = omitted is "" or "TryPopulateRawDictionary" or "CanScanSparseDictionary";
+            bool sparse = dense && omitted != "CanScanSparseDictionary";
+            if (generated.Contains(".CanScanSparseDictionary()", StringComparison.Ordinal) != sparse ||
+                generated.Contains("WriteSparseWindow<TLuminProfile>(", StringComparison.Ordinal) != sparse ||
+                !generated.Contains("WriteSparse<TLuminProfile>(", StringComparison.Ordinal))
+                throw new InvalidOperationException("A sparse dictionary lost its layout guard or fallback after hiding " + omitted + ".");
             if (generated.Contains(".TryPopulateRawDictionary(", StringComparison.Ordinal) != (omitted != "TryPopulateRawDictionary") ||
                 !generated.Contains(".TryExpandDenseRawPairs(", StringComparison.Ordinal))
                 throw new InvalidOperationException("A raw dictionary lost its optional bucket builder or its expansion fallback.");

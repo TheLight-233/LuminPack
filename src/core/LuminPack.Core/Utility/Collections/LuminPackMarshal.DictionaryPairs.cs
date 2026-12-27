@@ -122,6 +122,46 @@ public static partial class LuminPackMarshal
     }
 
 #if NET8_0_OR_GREATER
+    /// <summary>Checks whether a validated dictionary entry uses a next index below -1 for a free slot.</summary>
+    /// <returns>Whether sparse writers can distinguish occupied entries using the next field.</returns>
+    /// <remarks>The caller must also verify the closed key and value layout with <c>TryGetDenseDictionaryView</c>.</remarks>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool CanScanSparseDictionary() => DictionaryLinks.Recognized;
+
+    /// <summary>Verifies both occupied and removed links once, only when sparse traversal is requested.</summary>
+    private static class DictionaryLinks
+    {
+        /// <summary>Whether the runtime passed the free-link check.</summary>
+        internal static readonly bool Recognized = Probe();
+
+        /// <summary>Checks a collision chain, two removals and reuse of a free entry.</summary>
+        /// <returns>Whether occupied entries have a next link of at least -1 throughout.</returns>
+        private static bool Probe()
+        {
+            if (UsesLegacyHashTableFreeEntryEncoding || !CanPopulateDictionaryEntries<int, int>())
+                return false;
+            var map = new Dictionary<int, int>(3) { [0] = 1 };
+            var view = GetDictionaryView(map);
+            var buckets = view._buckets;
+            if (buckets is null || buckets.Length < 3 || buckets.Length > int.MaxValue / 2)
+                return false;
+            int width = buckets.Length;
+            map.Add(width, 2);
+            map.Add(2 * width, 3);
+            var entries = view._entries;
+            if (view._count != 3 || entries is null || entries.Length < 3 || entries[0].Next != -1 ||
+                entries[1].Next != 0 || entries[2].Next != 1)
+                return false;
+            if (!map.Remove(width) || !map.Remove(0) || view._freeCount != 2 ||
+                entries[0].Next >= -1 || entries[1].Next >= -1 || entries[2].Next != -1)
+                return false;
+            map.Add(0, 4);
+            return view._count == 3 && view._freeCount == 1 && entries[0].Next == 2 &&
+                entries[1].Next < -1 && entries[2].Next == -1;
+        }
+    }
+
     /// <summary>Reads fixed raw pairs and links the entries of a verified empty default dictionary in wire order.</summary>
     /// <typeparam name="TKey">The raw key type. Only built-in integers qualify.</typeparam>
     /// <typeparam name="TValue">The raw value type.</typeparam>

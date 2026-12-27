@@ -811,6 +811,11 @@ internal static class FormatterCapabilities
             modern && !unity && FormatterConcurrentTraits.HasBoundedDenseRawPairs(compilation))
             result.Add("BoundedDenseRawPairs");
         if (definition == "System.Collections.Generic.Dictionary" && modern && !unity &&
+            named.TypeArguments[0].IsUnmanagedType && named.TypeArguments[0].SpecialType != SpecialType.System_Boolean &&
+            (named.TypeArguments[1].IsUnmanagedType || named.TypeArguments[1].SpecialType == SpecialType.System_String) &&
+            FormatterConcurrentTraits.HasActiveDictionaryEntries(compilation))
+            result.Add("ActiveDictionaryEntries");
+        if (definition == "System.Collections.Generic.Dictionary" && modern && !unity &&
             named.TypeArguments.All(argument => argument.SpecialType == SpecialType.System_Int32) &&
             FormatterConcurrentTraits.HasSmallDenseInt32DictionaryWriter(compilation))
             result.Add("SmallDenseInt32Dictionary");

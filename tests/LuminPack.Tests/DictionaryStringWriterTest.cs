@@ -48,6 +48,53 @@ public class DictionaryStringWriterTest
         }
     }
 
+    /// <summary>Preserves the count, cursor and guard bytes when sparse text pairs end at a window boundary.</summary>
+    [Fact]
+    public void SparseValuesRespectExactAndShortWindows()
+    {
+        var values = new Dictionary<int, string>();
+        for (int i = 0; i < 87; i++)
+            values.Add(-i, "removed");
+        for (int i = 0; i < 87; i++)
+            if (i % 8 != 7)
+                Assert.True(values.Remove(-i));
+        string[] texts = [null!, "", "a", "abcd", "caf\u00e9", "a\u4e2d", new string('x', 17), new string('y', 129)];
+        int index = 0;
+        foreach (int key in values.Keys.ToArray())
+            values[key] = texts[index++ % texts.Length];
+        values.Add(int.MinValue, "restored");
+        byte[] expected = BitConverter.GetBytes(values.Count).Concat(values.SelectMany(pair =>
+            BitConverter.GetBytes(pair.Key).Concat(LuminPackSerializer.Serialize(pair.Value)))).ToArray();
+
+        foreach (int prefix in new[] { 0, 1, 3 })
+        foreach (int room in new[] { 3, 4, 12, expected.Length - 1, expected.Length, expected.Length + 16 })
+        {
+            var storage = new byte[prefix + room + 2];
+            storage.AsSpan().Fill(0xB5);
+            Span<byte> window = storage.AsSpan(1, prefix + room);
+            var writer = new LuminPackWriter(ref window);
+            writer.Advance(prefix);
+            bool rejected = false;
+            try
+            {
+                LuminPackSerializer.Serialize<Dictionary<int, string>, LuminPackUtf16LengthOptions>(ref writer, values);
+            }
+            catch (Exception error) when (error.Message.StartsWith("Span out of range", StringComparison.Ordinal))
+            {
+                rejected = true;
+            }
+
+            Assert.Equal(room < expected.Length, rejected);
+            Assert.Equal(prefix + (rejected ? 0 : expected.Length), writer.Position);
+            Assert.All(storage[..(prefix + 1)], value => Assert.Equal(0xB5, value));
+            Assert.Equal(0xB5, storage[^1]);
+            if (rejected)
+                Assert.All(window.Slice(prefix, Math.Min(sizeof(int), room)).ToArray(), value => Assert.Equal(0xB5, value));
+            else
+                Assert.Equal(expected, window.Slice(prefix, expected.Length).ToArray());
+        }
+    }
+
     /// <summary>A cursor in the backing array can still precede or exceed its active span.</summary>
     /// <param name="before">Whether the cursor precedes the active span.</param>
     [Theory]
