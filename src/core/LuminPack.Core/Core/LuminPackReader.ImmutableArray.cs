@@ -51,7 +51,7 @@ public ref partial struct LuminPackReader
         var existing = ImmutableCollectionsMarshal.AsArray(current);
         if (existing is not null && existing.Length == count)
         {
-            if (AdvSimd.Arm64.IsSupported && bytes is >= 8 and <= 512)
+            if (AdvSimd.Arm64.IsSupported && bytes is >= 8 and <= 1024)
             {
                 var storage = LuminPackMarshal.CopyBlockUnaligned(existing, MemoryMarshal.CreateReadOnlySpan(ref payload, bytes));
                 AdvanceValidated(recordBytes);

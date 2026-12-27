@@ -14,7 +14,9 @@ public sealed class ImmutableArrayStorageReuseTest
     [Fact]
     public void RawImmutableArrayComparesTheCompletePayload()
     {
-        foreach (int length in Enumerable.Range(1, 513))
+        // Cover both sides of every 128-byte step as well as the transition to the general reader.
+        var steps = Enumerable.Range(5, 4).SelectMany(i => new[] { i * 128 - 1, i * 128, i * 128 + 1 });
+        foreach (int length in Enumerable.Range(1, 513).Concat(steps))
         {
             var original = Enumerable.Range(0, length).Select(i => unchecked((byte)(i * 17))).ToImmutableArray();
             var backing = ImmutableCollectionsMarshal.AsArray(original);
@@ -47,7 +49,7 @@ public sealed class ImmutableArrayStorageReuseTest
     [Fact]
     public void RawImmutableArrayPreservesSignedZeroAndTheFollowingRecord()
     {
-        for (int count = 1; count <= 65; count++)
+        for (int count = 1; count <= 129; count++)
         {
             var original = ImmutableArray.CreateRange(new double[count]);
             var backing = ImmutableCollectionsMarshal.AsArray(original);
@@ -78,10 +80,13 @@ public sealed class ImmutableArrayStorageReuseTest
     }
 
     /// <summary>Rejects truncated raw records and forged widths without publishing storage or moving the cursor.</summary>
-    [Fact]
-    public void RawImmutableArrayRejectsInvalidWidthsBeforeReading()
+    /// <param name="size">A record in the short or extended comparison range.</param>
+    [Theory]
+    [InlineData(33)]
+    [InlineData(193)]
+    public void RawImmutableArrayRejectsInvalidWidthsBeforeReading(int size)
     {
-        var current = ImmutableArray.CreateRange(Enumerable.Range(0, 33));
+        var current = ImmutableArray.CreateRange(Enumerable.Range(0, size));
         var backing = ImmutableCollectionsMarshal.AsArray(current);
         byte[] data = LuminPackSerializer.Serialize(current);
         for (int length = 0; length < data.Length; length++)

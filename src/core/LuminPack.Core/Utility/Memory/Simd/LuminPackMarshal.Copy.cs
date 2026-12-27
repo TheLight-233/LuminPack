@@ -110,7 +110,7 @@ public static partial class LuminPackMarshal
     /// <summary>Reuses matching immutable storage or copies a complete short ARM64 payload into a private array.</summary>
     /// <typeparam name="T">The raw element type.</typeparam>
     /// <param name="current">The immutable array whose byte width equals the validated payload length.</param>
-    /// <param name="payload">The complete input, between 8 and 512 bytes inclusive.</param>
+    /// <param name="payload">The complete input, between 8 and 1024 bytes inclusive.</param>
     /// <returns>The original array if every byte matches, otherwise an independent copy.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static T[] CopyBlockUnaligned<T>(T[] current, scoped ReadOnlySpan<byte> payload) where T : unmanaged
@@ -193,13 +193,12 @@ public static partial class LuminPackMarshal
     /// <param name="current">The retained immutable storage.</param>
     /// <param name="source">The start of the checked input.</param>
     /// <param name="previous">The start of the retained array.</param>
-    /// <param name="length">The complete width of both ranges, between 97 and 512 bytes.</param>
+    /// <param name="length">The complete width of both ranges, between 97 and 1024 bytes.</param>
     /// <returns>The unchanged storage or a private copy.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static T[] CopyImmutableGroups<T>(T[] current, ref byte source, ref byte previous, nuint length) where T : unmanaged
     {
-        // The two end groups cover up to 128 bytes. Each extra group closes
-        // another 64-byte gap. Only a mismatch can skip the full comparison.
+        // A mismatch at any probe rules out reuse. A hit still needs every byte below.
         nuint last = length - 64;
         nuint end = length - sizeof(uint);
         nuint middle = length / 2;
@@ -209,16 +208,33 @@ public static partial class LuminPackMarshal
             Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref source, middle)) ==
                 Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref previous, middle)))
         {
-            var bits = Difference64(ref source, ref previous, 0) |
-                Difference64(ref Unsafe.Add(ref source, last), ref Unsafe.Add(ref previous, last), 0);
-            if (length > 128)
+            if (length > 512)
             {
-                bits |= Difference64(ref source, ref previous, 64);
-                for (nuint offset = 128; offset < last; offset += 64)
-                    bits |= Difference64(ref Unsafe.Add(ref source, offset), ref Unsafe.Add(ref previous, offset), 0);
+                // Stop at the first different block. Clamp the last load to the checked end,
+                // so an incomplete tail can overlap the preceding block without leaving the range.
+                nuint final = length - 128;
+                nuint offset = 0;
+                while (EqualBlock(ref Unsafe.Add(ref source, offset), ref Unsafe.Add(ref previous, offset), 0))
+                {
+                    if (offset == final)
+                        return current;
+                    offset = Math.Min(final, offset + 128);
+                }
             }
-            if (BothHalvesZero(bits))
-                return current;
+            else
+            {
+                // In the shorter range, reduce the complete 64-byte groups only once.
+                var bits = Difference64(ref source, ref previous, 0) |
+                    Difference64(ref Unsafe.Add(ref source, last), ref Unsafe.Add(ref previous, last), 0);
+                if (length > 128)
+                {
+                    bits |= Difference64(ref source, ref previous, 64);
+                    for (nuint offset = 128; offset < last; offset += 64)
+                        bits |= Difference64(ref Unsafe.Add(ref source, offset), ref Unsafe.Add(ref previous, offset), 0);
+                }
+                if (BothHalvesZero(bits))
+                    return current;
+            }
         }
 
         var array = new T[current.Length];
