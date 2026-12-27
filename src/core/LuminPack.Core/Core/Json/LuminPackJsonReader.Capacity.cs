@@ -43,7 +43,7 @@ namespace LuminPack.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public readonly int GetArrayCapacityHint<TOptions>(int minimum)
             where TOptions : struct, ILuminPackOptions
-            => HasArrayCapacityInput<TOptions>(minimum) ? Math.Max(0, GetArrayLengthHint<TOptions>()) : 0;
+            => HasArrayCapacityInput<TOptions>(minimum) ? Math.Max(0, GetArrayLengthHintCore<TOptions>(estimateRecords: true)) : 0;
 
         /// <summary>Checks for array capacity input.</summary>
         /// <typeparam name="TOptions">The compiled serialization options.</typeparam>
@@ -66,8 +66,17 @@ namespace LuminPack.Core
         /// <remarks>This is a read-only sizing hint, not syntax validation. Consumers must retain their ordinary
         /// parsing, bounds checks and growth fallback. The reader must be positioned immediately after ArrayStart.</remarks>
         [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public readonly int GetArrayLengthHint<TOptions>()
+            where TOptions : struct, ILuminPackOptions
+            => GetArrayLengthHintCore<TOptions>(estimateRecords: false);
+
+        /// <summary>Scans the current array for sizing, optionally admitting a compact record estimate.</summary>
+        /// <typeparam name="TOptions">The document profile.</typeparam>
+        /// <param name="estimateRecords">Whether a growing destination can accept an estimated count.</param>
+        /// <returns>The size hint, or minus one when no complete structural hint is available.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private readonly int GetArrayLengthHintCore<TOptions>(bool estimateRecords)
             where TOptions : struct, ILuminPackOptions
         {
             if (CurrentTokenType != JsonTokenType.ArrayStart)
@@ -80,6 +89,22 @@ namespace LuminPack.Core
             if (LuminPackBurst.TryJsonArrayHint(tail, default(TOptions).JsonByteCount(1) == 1, false, out int nativeCount))
                 return nativeCount;
 #endif
+#if NET8_0_OR_GREATER
+            if (estimateRecords && Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian &&
+                Depth == 1 && (CanStageCollection<TOptions>(includeTokens: true) || IsBuiltInStrictJson<TOptions>()))
+            {
+                int step = default(TOptions).JsonByteCount(1);
+                if (tail.Length >= 8 * step && tail.Length <= 131072 * step && tail[0] == '{' &&
+                    (step == 1 || (tail.Length & 1) == 0))
+                {
+                    int count = step == 1
+                        ? EstimateRecordCount(tail, (byte)'{', (byte)'}', (byte)']', (byte)',')
+                        : EstimateRecordCount<ushort>(MemoryMarshal.Cast<byte, ushort>(tail), '{', '}', ']', ',');
+                    if ((uint)count <= 4096)
+                        return count;
+                }
+            }
+#endif
             if (default(TOptions).JsonByteCount(1) == 1)
                 return ScanHintByte(tail);
             if ((tail.Length & 1) != 0)
@@ -88,6 +113,51 @@ namespace LuminPack.Core
         }
 
 #if NET8_0_OR_GREATER
+        /// <summary>Estimates a compact root array of objects with checked, adjacent closing and opening braces.</summary>
+        /// <typeparam name="T">An unsigned UTF-8 or UTF-16 code unit.</typeparam>
+        /// <param name="text">The complete tail after the opening bracket, at least eight units long.</param>
+        /// <param name="open">The opening brace.</param>
+        /// <param name="close">The closing brace.</param>
+        /// <param name="end">The closing bracket.</param>
+        /// <param name="comma">The element separator.</param>
+        /// <returns>An allocation hint, or minus one to use the general structural scan.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int EstimateRecordCount<T>(ReadOnlySpan<T> text, T open, T close, T end, T comma)
+            where T : unmanaged, IBinaryInteger<T>
+        {
+            if (text[0] != open || text[^1] != end || text[^2] != close || text[1] == open || text[^3] == close)
+                return -1;
+
+            // Except for the first and last braces, every '}' must pair with a '{'
+            // two units later. Quoted separators can overestimate capacity. This
+            // hint is never used for an array length, validation or reader movement.
+            ref T source = ref MemoryMarshal.GetReference(text);
+            int extent = text.Length - 3;
+            int index = 0;
+            int count = 1;
+            var errors = Vector128<T>.Zero;
+            while (index <= extent - Vector128<T>.Count)
+            {
+                var ends = Vector128.Equals(Vector128.LoadUnsafe(ref source, (nuint)(uint)index), Vector128.Create(close));
+                var starts = Vector128.Equals(Vector128.LoadUnsafe(ref source, (nuint)(uint)(index + 2)), Vector128.Create(open));
+                var separators = Vector128.Equals(Vector128.LoadUnsafe(ref source, (nuint)(uint)(index + 1)), Vector128.Create(comma));
+                errors |= (ends ^ starts) | Vector128.AndNot(ends, separators);
+                count += int.CreateTruncating(Vector128.Sum(Vector128<T>.Zero - ends));
+                index += Vector128<T>.Count;
+            }
+            if (errors != Vector128<T>.Zero)
+                return -1;
+            for (; index < extent; index++)
+            {
+                bool closing = text[index] == close;
+                if (closing != (text[index + 2] == open) || closing && text[index + 1] != comma)
+                    return -1;
+                if (closing)
+                    ++count;
+            }
+            return count;
+        }
+
         /// <summary>Estimates capacity for a fresh dictionary of flat JSON properties.</summary>
         /// <typeparam name="TOptions">The document's compiled profile.</typeparam>
         /// <param name="minimum">The minimum remaining input units before estimating.</param>

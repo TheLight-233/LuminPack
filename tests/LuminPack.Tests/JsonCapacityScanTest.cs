@@ -109,6 +109,65 @@ public sealed unsafe class JsonCapacityScanTest
         }
     }
 
+    /// <summary>Checks the record estimate across every vector lane and verifies the separate structural count.</summary>
+    [Fact]
+    public void RootObjectCapacityDoesNotAdvanceTheReader()
+    {
+        Verify<LuminPackUtf8LengthOptions>(Encoding.UTF8);
+        Verify<LuminPackUtf16TokenOptions>(Encoding.Unicode);
+        Verify<TestStrictUtf8Token>(Encoding.UTF8);
+        Verify<TestStrictUtf16Length>(Encoding.Unicode);
+
+        static void Verify<TOptions>(Encoding encoding) where TOptions : struct, ILuminPackOptions
+        {
+            for (int lane = 0; lane < 64; lane++)
+            {
+                string pad = new('a', lane);
+                string item = "{\"Name\":\"" + pad + "\",\"Values\":[1,2,3]}";
+                CheckRecordHint<TOptions>(encoding, "[" + string.Join(",", Enumerable.Repeat(item, 13)) + "]", 13);
+                foreach (string other in new[] { "null", "{\"nested\":{}}", "{\"value\":\"}x{\"}", "{\"value\":\"\\\"}\"}" })
+                    CheckRecordHint<TOptions>(encoding, "[" + item + "," + other + ",{}]", 3);
+            }
+            CheckRecordHint<TOptions>(encoding, "[{}, {}, {}]", 3);
+            CheckRecordHint<TOptions>(encoding, "[{\"text\":\"\u017d,\u017b\"},{}]", 2);
+            CheckRecordHint<TOptions>(encoding, "[{\"text\":\"},{\"},{}]", 2, maxCapacity: 3);
+            CheckRecordHint<TOptions>(encoding, "[{\"text\":\"" + string.Concat(Enumerable.Repeat("},{", 4096)) + "\"}]", 1);
+            CheckRecordHint<TOptions>(encoding, "[{\"text\":\"" + new string('a', 131072) + "},{\"},{}]", 2);
+            CheckRecordHint<TOptions>(encoding, "[" + string.Join(",", Enumerable.Repeat("{}", 4097)) + "]", 4097);
+        }
+    }
+
+    /// <summary>Checks an unaligned root and verifies that any quoted brace pairs influence only the sizing estimate.</summary>
+    /// <typeparam name="TOptions">The built-in JSON profile.</typeparam>
+    /// <param name="encoding">The document encoding.</param>
+    /// <param name="json">The complete root array.</param>
+    /// <param name="count">The structural element count.</param>
+    /// <param name="maxCapacity">The inclusive maximum estimate, defaulting to the actual count.</param>
+    private static void CheckRecordHint<TOptions>(Encoding encoding, string json, int count, int? maxCapacity = null)
+        where TOptions : struct, ILuminPackOptions
+    {
+        byte[] bytes = [0xFF, .. encoding.GetBytes(json), 0xFF];
+        fixed (byte* pin = bytes)
+        {
+            ReadOnlySpan<byte> input = bytes.AsSpan(1, bytes.Length - 2);
+            var reader = new LuminPackJsonReader(ref input, null);
+            Assert.True(reader.Read<TOptions>());
+            int position = reader.Position;
+            byte grammar = reader.GrammarState;
+            ulong containers = reader.ObjectContainerBits;
+            Assert.InRange(reader.GetArrayCapacityHint<TOptions>(0), count, maxCapacity ?? count);
+            Assert.Equal(0, reader.GetArrayCapacityHint<TOptions>(-1));
+            Assert.Equal(0, reader.GetArrayCapacityHint<TOptions>(int.MaxValue));
+            Assert.Equal(count, reader.GetArrayLengthHint<TOptions>());
+            Assert.Equal(count, reader.CountArrayElements<TOptions>());
+            Assert.Equal(position, reader.Position);
+            Assert.Equal(1, reader.Depth);
+            Assert.Equal(grammar, reader.GrammarState);
+            Assert.Equal(containers, reader.ObjectContainerBits);
+            Assert.Equal(LuminPackJsonReader.JsonTokenType.ArrayStart, reader.CurrentTokenType);
+        }
+    }
+
     /// <summary>Checks incomplete windows and demonstrates that a structural hint is not a JSON syntax check.</summary>
     /// <param name="utf16">Whether code units are UTF-16.</param>
     [Theory]
