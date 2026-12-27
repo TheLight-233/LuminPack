@@ -52,6 +52,31 @@ public sealed class StackRefillReuseTest
         }
     }
 
+    /// <summary>Checks fresh bottom-first reads, null slots and a failure after a complete prefix.</summary>
+    [Fact]
+    public void FreshObjectStackOnlyPublishesCompletedSlots()
+    {
+        var source = new Stack<StackListItem>();
+        source.Push(new StackListItem { Id = 1, Values = [2, 3] });
+        source.Push(null!);
+        source.Push(new StackListItem { Id = 4, Values = [5, 6, 7] });
+        byte[] wire = LuminPackSerializer.Serialize(source);
+        var result = LuminPackSerializer.Deserialize<Stack<StackListItem>>(wire)!;
+        Assert.Equal(wire, LuminPackSerializer.Serialize(result));
+        Assert.Equal(new[] { 5, 6, 7 }, result.Pop().Values);
+        Assert.Null(result.Pop());
+        Assert.Equal(1, result.Pop().Id);
+
+        Stack<StackListItem> target = null!;
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(wire.AsSpan(0, wire.Length - 1), ref target));
+        Assert.Empty(target);
+        var slots = LuminPack.Code.LuminPackCollectionAccess.PrepareStackRefill(target, source.Count);
+        foreach (var slot in slots)
+            Assert.Null(slot);
+        target.Push(new StackListItem { Id = 8 });
+        Assert.Equal(8, target.Single().Id);
+    }
+
     /// <summary>Reuses existing object elements and leaves a reused stack empty when the record is truncated.</summary>
     [Fact]
     public void ObjectElementsAreReusedAndTruncationLeavesAnEmptyStack()
@@ -77,5 +102,16 @@ public partial class StackRefillItem
 {
     /// <summary>The identifier.</summary>
     public int Id;
+}
+
+/// <summary>An ordinary variable-width record in a bottom-first stack.</summary>
+[LuminPackable]
+public partial class StackListItem
+{
+    /// <summary>The element identifier.</summary>
+    public int Id;
+
+    /// <summary>The variable-width payload.</summary>
+    public List<int> Values = new();
 }
 #endif

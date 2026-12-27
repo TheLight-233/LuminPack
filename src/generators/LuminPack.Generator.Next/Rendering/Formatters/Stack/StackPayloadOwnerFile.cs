@@ -87,7 +87,18 @@ internal static class StackPayloadOwnerFile
             w.Close();
         }
         w.Line("if (value is null)");
-        w.Indented(() => w.Line("value = new " + c.Sequence + "(length);"));
+        if (c.StackRefill && !c.Text && (c.ObjectWindow != null || c.ReservableListElement() != null))
+        {
+            w.Open();
+            w.Line("value = new " + c.Sequence + "(length);");
+            w.Line("if (length == 0 || TryFillFresh(ref operationState, value, length))");
+            w.Indented(() => w.Line("goto operationComplete_RootRead;"));
+            w.Blank();
+            Fresh(c);
+            w.Close();
+        }
+        else
+            w.Indented(() => w.Line("value = new " + c.Sequence + "(length);"));
         w.Line("else");
         w.Indented(() => w.Line("value.Clear();"));
         w.Blank();
@@ -111,6 +122,36 @@ internal static class StackPayloadOwnerFile
             w.Close();
             w.Line("while (++index < length);");
         }, outline: c.StackRefill);
+    }
+
+    /// <summary>Reads ordinary records into private slots and clears the unpublished prefix on failure.</summary>
+    /// <param name="c">The stack formatter with a checked bottom-first refill.</param>
+    private static void Fresh(EnumerableOwnerContext c)
+    {
+        var w = c.W;
+        w.Line("static bool TryFillFresh(scoped ref global::LuminPack.Core.LuminPackReader operationState, " + c.Sequence +
+            " stack, int count)");
+        w.Open();
+        w.Line("var slots = global::LuminPack.Code.LuminPackCollectionAccess.PrepareStackRefill(stack, count);");
+        w.Line("if (slots.Length != count)");
+        w.Indented(() => w.Line("return false;"));
+        w.Line("try");
+        w.Open();
+        w.Line("for (int index = 0; index < slots.Length; index++)");
+        w.Open();
+        w.Line(c.Scalar + " item = default!;");
+        c.ReadElement("item", fresh: true);
+        w.Line("slots[index] = item;");
+        w.Close();
+        w.Close();
+        w.Line("catch");
+        w.Open();
+        w.Line("slots.Clear();");
+        w.Line("throw;");
+        w.Close();
+        w.Line("global::LuminPack.Code.LuminPackCollectionAccess.CompleteStackRefill(stack, count);");
+        w.Line("return true;");
+        w.Close();
     }
 
     /// <summary>Handles before for <c>StackPayloadOwnerFile</c>.</summary>
