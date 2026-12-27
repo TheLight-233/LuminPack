@@ -268,6 +268,53 @@ public sealed class ImmutableArrayStorageReuseTest
         }
     }
 
+    /// <summary>Verifies that previous lengths guide dispatch only and each new payload is independently checked.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MixedStringWidthsUseTheIncomingRecords(bool compact)
+    {
+        var lengths = new[] { 8, 2, 65, 3, 33, 48, 63, 64, 127, 128, 17, 1, 0 };
+        char fill = compact ? '\u00f1' : '\u4e2d';
+        var previous = lengths.Select(length => new string(fill, length)).ToImmutableArray();
+        var backing = ImmutableCollectionsMarshal.AsArray(previous);
+        var incoming = previous.SetItem(0, "changed").SetItem(1, new string(fill, 65))
+            .SetItem(2, new string(fill, 2)).SetItem(5, new string(fill, 47) + "!")
+            .SetItem(7, new string('a', 64)).SetItem(8, new string(fill, 128));
+        byte[] record = LuminPackSerializer.Serialize(incoming);
+        var target = previous;
+        int offset = sizeof(int);
+        foreach (string item in incoming)
+        {
+            int size = LuminPackSerializer.Serialize(item).Length;
+            foreach (int cut in new[] { offset, offset + 3, offset + size - 1 })
+            {
+                Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(record.AsSpan(0, cut), ref target));
+                Assert.Same(backing, ImmutableCollectionsMarshal.AsArray(target));
+            }
+            byte[] invalid = (byte[])record.Clone();
+            foreach (int header in new[] { -2, int.MinValue, int.MaxValue, int.MaxValue - 1 })
+            {
+                BitConverter.GetBytes(header).CopyTo(invalid, offset);
+                Assert.ThrowsAny<Exception>(() => LuminPackSerializer.Deserialize(invalid, ref target));
+                Assert.Same(backing, ImmutableCollectionsMarshal.AsArray(target));
+            }
+            offset += size;
+        }
+        Assert.Equal(record.Length, offset);
+        byte[] shifted = new byte[record.Length + 6];
+        record.CopyTo(shifted, 3);
+        Assert.Equal(record.Length, LuminPackSerializer.Deserialize(shifted.AsSpan(3), ref target));
+        Assert.NotSame(backing, ImmutableCollectionsMarshal.AsArray(target));
+        for (int i = 0; i < incoming.Length; i++)
+        {
+            Assert.Equal(incoming[i], target[i]);
+            Assert.Equal(lengths[i], previous[i].Length);
+            if (previous[i] == incoming[i])
+                Assert.Same(previous[i], target[i]);
+        }
+    }
+
     /// <summary>A truncated final record cannot replace the caller's original immutable array.</summary>
     [Fact]
     public void IncompleteStringSuffixNeverPublishesTheChangedPrefix()

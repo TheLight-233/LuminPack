@@ -106,7 +106,9 @@ public ref partial struct LuminPackReader
                     cursor = ref Unsafe.Add(ref cursor, sizeof(int));
                     Cursor = ref cursor;
                     remaining -= sizeof(int);
-                    result[i++] = header == LuminPackCode.NullCollection ? null : string.Empty;
+                    if (header != LuminPackCode.NullCollection)
+                        result[i] = string.Empty;
+                    i++;
                     continue;
                 }
 
@@ -125,13 +127,41 @@ public ref partial struct LuminPackReader
             }
         }
 
-        // Seed the remaining slots for other widths, scalar decoding and truncated input.
         if (i < prior.Length)
         {
-            prior.Slice(i).CopyTo(result.AsSpan(i));
-            ReadStrings<LuminPackUtf16LengthOptions>(result.AsSpan(i));
+            if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian &&
+                prior.Length - i >= 3 && IsMixedSuffix(prior.Slice(i)))
+                ReadMixedStringTail(prior, result, i);
+            else
+            {
+                prior.Slice(i).CopyTo(result.AsSpan(i));
+                ReadStrings<LuminPackUtf16LengthOptions>(result.AsSpan(i));
+            }
         }
         return result;
+    }
+
+    /// <summary>Uses previous widths as a dispatch hint for the remaining UTF-16 length records.</summary>
+    /// <param name="items">At least three prior slots starting at the first other width.</param>
+    /// <returns>Whether to decode individually, leaving equal widths and consecutive longer records to the bulk reader.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsMixedSuffix(scoped ReadOnlySpan<string?> items)
+    {
+        int a = items[0]?.Length ?? 0;
+        int b = items[1]?.Length ?? 0;
+        int c = items[2]?.Length ?? 0;
+        return (a != b || b != c) && (a <= 16 || b <= 16 || c <= 16);
+    }
+
+    /// <summary>Checks each mixed-width record before writing its decoded value to independent storage.</summary>
+    /// <param name="prior">The unchanged source of reuse candidates.</param>
+    /// <param name="result">The private array with its completed prefix.</param>
+    /// <param name="index">The next unfilled slot.</param>
+    [MethodImpl(MethodImplOptions.NoInlining | LuminPackJit.Optimized)]
+    private void ReadMixedStringTail(scoped ReadOnlySpan<string?> prior, string?[] result, int index)
+    {
+        for (int i = index; i < prior.Length; i++)
+            result[i] = ReadUtf16LengthString(prior[i], mixedWidths: true);
     }
 
     /// <summary>Rejects changed words before comparing equally long immutable payloads.</summary>

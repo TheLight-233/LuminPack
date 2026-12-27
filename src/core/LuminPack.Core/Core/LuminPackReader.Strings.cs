@@ -1303,9 +1303,17 @@ namespace LuminPack.Core
         /// <param name="current">The immutable string available for reuse.</param>
         /// <returns>The decoded string, retaining an equal existing instance.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal string? ReadUtf16LengthString(string? current)
+        internal string? ReadUtf16LengthString(string? current) => ReadUtf16LengthString(current, mixedWidths: false);
+
+        /// <summary>Reads one length record, optionally using the bounded mixed-width kernels.</summary>
+        /// <param name="current">The previous string to retain on an exact match.</param>
+        /// <param name="mixedWidths">True only for a little-endian ARM64 run with varying string lengths.</param>
+        /// <returns>The checked value or the equal existing string.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private string? ReadUtf16LengthString(string? current, bool mixedWidths)
         {
 #if NET8_0_OR_GREATER
+            mixedWidths = mixedWidths && System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian;
             // Check both ends before the first load. Keep the measured window through the payload check.
             nint available = Unsafe.ByteOffset(ref Cursor, ref _boundary.End);
             if (available < sizeof(int) || available > _buffer.Length)
@@ -1318,10 +1326,18 @@ namespace LuminPack.Core
                 {
                     int length = header >> 1;
                     AdvanceInStringWindow(sizeof(int) + length, (uint)available);
+                    if (mixedWidths && length > 32)
+                        return current is not null && current.Length == length && StringSerializer.MatchesLongRunPayload(ref text, current, true)
+                            ? current : StringSerializer.CreateLongRunString(ref text, length, true);
+                    if (mixedWidths && length is 2 or 3)
+                        return StringSerializer.ReadTinyLatin1(ref text, length, current);
                     return StringSerializer.ReadLatin1Payload(ref text, length, current);
                 }
 
                 AdvanceInStringWindow(unchecked(sizeof(int) + header), (uint)available);
+                if (mixedWidths && header > 64)
+                    return current is not null && current.Length == (header >> 1) && StringSerializer.MatchesLongRunPayload(ref text, current, false)
+                        ? current : StringSerializer.CreateLongRunString(ref text, header >> 1, false);
                 return StringSerializer.ReadUtf16Payload(ref text, header, current);
             }
             if (header < LuminPackCode.NullCollection)
