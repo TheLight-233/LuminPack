@@ -26,7 +26,7 @@ internal static class JsonIntegerSequenceReader
         if (kind == CollectionKind.Wrapper)
             WrapperJsonIntegerReader.Emit(c, set.FindFormatter(type)?.Definition, localSlots);
         else if (sequenceInterface)
-            JsonIntegerRunReader.Lease(w, element, () => Interface(w, element), localSlots: localSlots);
+            JsonIntegerRunReader.Lease(w, element, () => Interface(w, element, c.Supports("JsonListCommit")), localSlots: localSlots);
         else if (setInterface || kind == CollectionKind.HashSet)
         {
             string guard = setInterface ? "" : "(value is null || (value.GetType() == typeof(" + type +
@@ -43,12 +43,18 @@ internal static class JsonIntegerSequenceReader
     /// <summary>Refills exact mutable storage and replaces other implementations with a list.</summary>
     /// <param name="w">The generated source writer.</param>
     /// <param name="element">The element type.</param>
-    private static void Interface(CodeWriter w, string element)
+    /// <param name="commitList">Whether the runtime can commit directly to the list backing.</param>
+    private static void Interface(CodeWriter w, string element, bool commitList)
     {
         string list = "global::System.Collections.Generic.List<" + element + ">";
         w.Line("if (value is " + element + "[] runArray && runArray.Length == runCount && runArray.GetType() == typeof(" + element + "[]))");
         w.Indented(() => w.Line("run.CopyTo(runArray);"));
         w.Line("else");
+        if (commitList)
+        {
+            w.Indented(() => w.Line("value = global::LuminPack.Code.LuminPackMarshal.CommitJsonList(value as " + list + ", run);"));
+            return;
+        }
         w.Open();
         w.Line("var runList = value as " + list + ";");
         w.Line("if (runList is null || runList.GetType() != typeof(" + list + "))");

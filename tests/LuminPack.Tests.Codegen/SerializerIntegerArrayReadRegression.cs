@@ -19,6 +19,7 @@ internal static class SerializerIntegerArrayReadRegression
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentIntegerArray"));
         var noLocal = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadLocalIntegerRun"));
+        var noCommit = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackMarshal.CommitJsonList"));
         var noPrimitive = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryRentPrimitiveArray"));
         var noRows = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.ReadFreshFloatingPointRows"));
         var noFreshNumbers = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "LuminPackJsonReader.TryReadFreshFloatingPointArray"));
@@ -38,7 +39,7 @@ internal static class SerializerIntegerArrayReadRegression
                 [CSharpSyntaxTree.ParseText(Source.Replace("MODE", mode, StringComparison.Ordinal), parse, "IntegerArrays.cs")],
                 references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
             GeneratorDriver driver = Create();
-            foreach (var metadata in new[] { original, reduced, noLocal, noPrimitive, noFloating, noRows, noFreshNumbers, noFloatingWriter, noStrict, noFollowing, noNamed,
+            foreach (var metadata in new[] { original, reduced, noLocal, noCommit, noPrimitive, noFloating, noRows, noFreshNumbers, noFloatingWriter, noStrict, noFollowing, noNamed,
                 noStringReader, noExistingStrings, noPrefix, noStringWriter, noAppend, original })
             {
                 bool intact = metadata != reduced;
@@ -64,6 +65,9 @@ internal static class SerializerIntegerArrayReadRegression
                     throw new InvalidOperationException("Incorrect integer wrapper checks in " + mode);
                 if (all.Contains(".AppendConcurrentQueueValues(", StringComparison.Ordinal) != (intact && metadata != noAppend))
                     throw new InvalidOperationException("Incorrect queue publication in " + mode);
+                if (all.Contains(".CommitJsonList(", StringComparison.Ordinal) != (metadata != noCommit) ||
+                    metadata == noCommit && !all.Contains(".GetListSpan(runList, runCount)", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Incorrect JSON list publication in " + mode);
                 int primitives = all.Split(".TryRentPrimitiveArray<", StringSplitOptions.None).Length - 1;
                 if (metadata == noPrimitive ? primitives != 0 : primitives < 9)
                     throw new InvalidOperationException("Incorrect Boolean or nullable run in " + mode + " with " + primitives + " calls.");

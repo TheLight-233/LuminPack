@@ -760,6 +760,27 @@ internal static class FormatterRuntimeTraits
             method.Parameters[1] is { RefKind: RefKind.Out, Type.SpecialType: SpecialType.System_Int32 }) == true;
     }
 
+    /// <summary>Requires an unconstrained list return and a read-only span of the same element type.</summary>
+    /// <param name="compilation">The consuming project and its Core references.</param>
+    /// <returns>Whether the runtime can commit a complete scalar list in one operation.</returns>
+    internal static bool HasJsonListCommit(Compilation compilation)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackMarshal");
+        var list = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1");
+        var span = compilation.GetTypeByMetadataName("System.ReadOnlySpan`1");
+        return owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && list != null && span != null &&
+            owner.GetMembers("CommitJsonList").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, RefKind: RefKind.None,
+                    Arity: 1, Parameters.Length: 2 } &&
+                method.TypeParameters[0] is { HasValueTypeConstraint: false, HasReferenceTypeConstraint: false,
+                    HasNotNullConstraint: false, HasConstructorConstraint: false, ConstraintTypes.Length: 0 } &&
+                SymbolEqualityComparer.Default.Equals(method.ReturnType, list.Construct(method.TypeParameters[0])) &&
+                method.Parameters[0].RefKind == RefKind.None &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, method.ReturnType) &&
+                method.Parameters[1].RefKind == RefKind.None &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, span.Construct(method.TypeParameters[0])));
+    }
+
     /// <summary>Checks the full reader contract for a leased or owned primitive array.</summary>
     /// <param name="compilation">The consumer metadata.</param>
     /// <param name="operation">The exact name of the requested reader.</param>

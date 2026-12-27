@@ -630,6 +630,10 @@ internal static class FormatterCapabilities
             "System.Collections.Concurrent.ConcurrentQueue" or "System.Collections.Concurrent.ConcurrentStack" or
             "System.Collections.Concurrent.BlockingCollection")
             CaptureIntegerRunReader(compilation, named.TypeArguments[0], result);
+        if (modern && !unity && (definition == "System.Collections.Generic.List" || SequenceInterface(definition)) &&
+            (result.Contains("ReadJsonIntegerRun") || result.Contains("ReadJsonPrimitiveRun") || result.Contains("ReadJsonFloatingPointRun")) &&
+            FormatterRuntimeTraits.HasJsonListCommit(compilation))
+            result.Add("JsonListCommit");
         if (SequenceInterface(definition))
         {
             if (FormatterRuntimeTraits.HasJsonArrayCapacityHint(compilation))

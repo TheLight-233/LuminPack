@@ -372,6 +372,57 @@ public static partial class LuminPackMarshal
         return true;
     }
 
+    /// <summary>Publishes a fully checked JSON scalar run to an exact list or a new replacement.</summary>
+    /// <typeparam name="T">The scalar element type.</typeparam>
+    /// <param name="list">A possible exact mutable destination.</param>
+    /// <param name="source">The complete validated run, possibly overlapping the old storage.</param>
+    /// <returns>The retained exact list or a new list with one count publication.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static List<T> CommitJsonList<T>(List<T>? list, scoped ReadOnlySpan<T> source)
+    {
+        if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && LuminCollectionLayouts.ListLayout.ConsecutiveFields)
+        {
+            int count = source.Length;
+            if (list is null || list.GetType() != typeof(List<T>))
+                return WrapDirectList(source.ToArray(), count);
+
+            var items = LuminFieldLayout.Field<T[]>(list, 0);
+            // Fill the replacement before publishing it. Capacity growth through the
+            // list API would also copy old elements that the run fully overwrites.
+            if (items.Length < count)
+            {
+                var replacement = GC.AllocateUninitializedArray<T>(count);
+                source.CopyTo(replacement);
+                LuminFieldLayout.Field<T[]>(list, 0) = replacement;
+            }
+            else
+                source.CopyTo(MemoryMarshal.CreateSpan(ref MemoryMarshal.GetArrayDataReference(items), count));
+            LuminFieldLayout.Field<int>(list, Unsafe.SizeOf<IntPtr>()) = count;
+            LuminFieldLayout.Field<int>(list, Unsafe.SizeOf<IntPtr>() + sizeof(int))++;
+            return list;
+        }
+        return CommitJsonListFallback(list, source);
+    }
+
+    /// <summary>Retains the platform resize and clearing behavior for references and unverified layouts.</summary>
+    /// <typeparam name="T">The element type.</typeparam>
+    /// <param name="list">The previous destination, if present.</param>
+    /// <param name="source">The complete validated run.</param>
+    /// <returns>An exact list containing the staged values.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static List<T> CommitJsonListFallback<T>(List<T>? list, scoped ReadOnlySpan<T> source)
+    {
+        if (list is null || list.GetType() != typeof(List<T>))
+            list = new List<T>(source.Length);
+        else if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && source.Length < list.Count &&
+            source.Overlaps(CollectionsMarshal.AsSpan(list)))
+            source = source.ToArray();
+        ResizeList(list, source.Length);
+        source.CopyTo(CollectionsMarshal.AsSpan(list));
+        return list;
+    }
+
     /// <summary>Publishes the requested count with the existing exact-capacity growth policy.</summary>
     /// <typeparam name="T">The element type.</typeparam>
     /// <param name="list">The list whose size is being published.</param>

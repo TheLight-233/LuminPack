@@ -60,8 +60,9 @@ internal static class JsonIntegerRunReader
     /// <param name="shape">The contiguous storage contract.</param>
     internal static void Emit(CodeWriter w, SharedFormatterSet set, string collection, string scalar, ContiguousShape shape)
     {
+        bool commitList = shape == ContiguousShape.List && set.FindFormatter(collection)?.Supports("JsonListCommit") == true;
         if (Supports(set, collection, scalar))
-            Lease(w, scalar, () => Publish(w, collection, scalar, shape), localSlots: LocalSlots(set, collection, scalar));
+            Lease(w, scalar, () => Publish(w, collection, scalar, shape, commitList), localSlots: LocalSlots(set, collection, scalar));
         else if (GenericFormatterReuse.Real(scalar) is "float" or "double" &&
             set.FindFormatter(collection)?.Supports("ReadJsonFloatingPointRun") == true &&
             set.FindFormatter(GenericFormatterReuse.Real(scalar)) is { Definition: FormatterDefinitions.Scalar, Underlying: null })
@@ -74,7 +75,7 @@ internal static class JsonIntegerRunReader
                 w.Line("return;");
                 w.Close();
             }
-            Lease(w, scalar, () => Publish(w, collection, scalar, shape), operation: "TryRentFloatingPointArray");
+            Lease(w, scalar, () => Publish(w, collection, scalar, shape, commitList), operation: "TryRentFloatingPointArray");
         }
         else if (set.FindFormatter(collection)?.Supports("ReadJsonPrimitiveRun") == true)
         {
@@ -82,7 +83,7 @@ internal static class JsonIntegerRunReader
             if (element is { Definition: GenericIdentity.Nullable, Arguments.Length: 1 })
                 element = set.FindFormatter(element.Arguments[0].Type);
             if (element is { Definition: FormatterDefinitions.Scalar, Underlying: null })
-                Lease(w, scalar, () => Publish(w, collection, scalar, shape), operation: "TryRentPrimitiveArray");
+                Lease(w, scalar, () => Publish(w, collection, scalar, shape, commitList), operation: "TryRentPrimitiveArray");
         }
     }
 
@@ -91,7 +92,8 @@ internal static class JsonIntegerRunReader
     /// <param name="collection">The closed collection type.</param>
     /// <param name="scalar">The element spelling.</param>
     /// <param name="shape">The destination storage contract.</param>
-    private static void Publish(CodeWriter w, string collection, string scalar, ContiguousShape shape)
+    /// <param name="commitList">Whether the runtime supports a complete list commit.</param>
+    private static void Publish(CodeWriter w, string collection, string scalar, ContiguousShape shape, bool commitList)
     {
         switch (shape)
         {
@@ -110,6 +112,11 @@ internal static class JsonIntegerRunReader
                 w.Indented(() => w.Line("value = global::System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray(run.ToArray());"));
                 break;
             case ContiguousShape.List:
+                if (commitList)
+                {
+                    w.Line("value = global::LuminPack.Code.LuminPackMarshal.CommitJsonList(value, run);");
+                    break;
+                }
                 w.Line("if (value is null || value.GetType() != typeof(" + collection + "))");
                 w.Indented(() => w.Line("value = new " + collection + "(runCount);"));
                 w.Line("run.CopyTo(global::LuminPack.Code.LuminPackMarshal.GetListSpan(value, runCount));");
