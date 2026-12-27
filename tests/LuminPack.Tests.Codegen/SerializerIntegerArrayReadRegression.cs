@@ -90,7 +90,8 @@ internal static class SerializerIntegerArrayReadRegression
                 int minimum = metadata == noAppend ? 27 : 28;
                 int matches = driver.GetRunResult().GeneratedTrees
                     .SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
-                    .Count(call => call.Expression is MemberAccessExpressionSyntax
+                    // Binary immutable readers pass an explicit fourth argument even without the JSON run operation.
+                    .Count(call => call.ArgumentList.Arguments.Count == 3 && call.Expression is MemberAccessExpressionSyntax
                         { Name: GenericNameSyntax { Identifier.ValueText: "TryMatch" } method } &&
                         output.GetSemanticModel(call.SyntaxTree).GetTypeInfo(method.TypeArgumentList.Arguments[0])
                             .Type?.ContainingNamespace?.ToDisplayString() == "System.Collections.Immutable");
