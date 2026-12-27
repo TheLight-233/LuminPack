@@ -95,6 +95,103 @@ public static partial class LuminPackMarshal
         return true;
     }
 
+    /// <summary>Checks names against the weak key index while filling an exclusive frozen dictionary builder.</summary>
+    /// <typeparam name="TValue">The ordinary generated object type.</typeparam>
+    /// <typeparam name="TReader">The stateless generated value reader.</typeparam>
+    /// <typeparam name="TOptions">The compiled JSON profile.</typeparam>
+    /// <param name="reader">The cursor at the opening object token.</param>
+    /// <param name="builder">An empty default dictionary, exclusively leased until the final freeze.</param>
+    /// <returns>True on completion, or false without consuming any property.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static bool TryReadPreparedJsonPayloadMap<TValue, TReader, TOptions>(scoped ref LuminPackJsonReader reader,
+        Dictionary<string, TValue> builder)
+        where TReader : struct, ILuminPackJsonReader<TValue> where TOptions : struct, ILuminPackOptions
+    {
+        if (reader.CurrentTokenType != LuminPackJsonReader.JsonTokenType.ObjectStart ||
+            (!LuminPackJsonReader.CanStageCollection<TOptions>(includeTokens: true) && !LuminPackJsonReader.IsBuiltInStrictJson<TOptions>()) ||
+            !CanPopulateDictionaryEntries<string, TValue>() || UsesLegacyHashTableFreeEntryEncoding ||
+            builder is null || builder.GetType() != typeof(Dictionary<string, TValue>) ||
+            !ReferenceEquals(builder.Comparer, EqualityComparer<string>.Default) || (int)StableStringKeyVersion<TValue>.Policy != 1)
+            return false;
+
+        var view = new DictionaryView<string, TValue>(builder);
+        if (view._count != 0 || view._freeCount != 0 || view._comparer is null)
+            return false;
+        if (view._buckets is not { Length: >= 8 })
+        {
+            int capacity = reader.GetObjectRecordCapacityHint<TOptions>();
+            if (capacity == 0)
+                return false;
+            builder.EnsureCapacity(capacity);
+        }
+
+        var entries = view._entries;
+        var buckets = view._buckets;
+        var comparer = view._comparer;
+        if (entries is null || buckets is not { Length: >= 8 and <= 8192 })
+            return false;
+
+        int version = view._version;
+        int count = 0;
+        var weak = Volatile.Read(ref _lastStringIndex);
+        var index = weak is not null && weak.TryGetTarget(out var candidate) && candidate.Buckets.Length == buckets.Length &&
+            candidate.Keys.Length <= entries.Length && ReferenceEquals(candidate.Comparer, comparer) ? candidate : null;
+        if (index is not null)
+        {
+            ulong multiplier = view._fastModMultiplier;
+            while (count < index.Keys.Length)
+            {
+                string prior = index.Keys[count].Key;
+                if (!ReadJsonMapKey<TOptions>(ref reader, prior, out var key))
+                    return true;
+                TValue item = default!;
+                default(TReader).Read<TOptions>(ref reader, ref item);
+                // An object reader can run arbitrary code. Check the entire prefix proof again before taking an entry reference.
+                if (!ReferenceEquals(prior, key) || view._count != count || view._freeCount != 0 ||
+                    view._version != unchecked(version + count) || !ReferenceEquals(entries, view._entries) ||
+                    !ReferenceEquals(buckets, view._buckets) || !ReferenceEquals(comparer, view._comparer))
+                {
+                    builder.Add(key, item);
+                    count++;
+                    break;
+                }
+                ref var saved = ref index.Keys[count];
+                ref var entry = ref entries[count];
+                entry.Key = key;
+                entry.Value = item;
+                entry.HashCode = saved.Hash;
+                entry.Next = saved.Next;
+                buckets[FastMod(saved.Hash, (uint)buckets.Length, multiplier)] = ++count;
+                view._count = count;
+                view._version = unchecked(version + count);
+            }
+        }
+
+        // The first changed key invalidates all later links. Independent names can still match.
+        int misses = 0;
+        while (true)
+        {
+            string? seed = index is not null && count < index.Keys.Length ? index.Keys[count].Key : null;
+            if (!ReadJsonMapKey<TOptions>(ref reader, seed, out var key))
+                break;
+            TValue item = default!;
+            default(TReader).Read<TOptions>(ref reader, ref item);
+            builder.Add(key, item);
+            count++;
+            if (index is not null)
+            {
+                misses = ReferenceEquals(key, seed) ? 0 : misses + 1;
+                if (misses == 4)
+                    index = null;
+            }
+        }
+        if (index is null && count is >= 8 and <= 4096 && view._count == count && view._freeCount == 0 &&
+            view._version == unchecked(version + count) && ReferenceEquals(entries, view._entries) &&
+            ReferenceEquals(buckets, view._buckets) && ReferenceEquals(comparer, view._comparer))
+            RememberStringMapIndex(view, count, published: true, allowPartialSample: true);
+        return true;
+    }
+
     /// <summary>Checks each complete key and decodes its value without looking up a previous value.</summary>
     /// <typeparam name="TValue">The admitted string or primitive type.</typeparam>
     /// <typeparam name="TOptions">The built-in JSON profile.</typeparam>

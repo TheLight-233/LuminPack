@@ -1161,9 +1161,13 @@ internal static class FormatterCapabilities
             if (definition == "System.Collections.Frozen.FrozenDictionary" && named.TypeArguments[0].SpecialType == SpecialType.System_String &&
                 named.TypeArguments[1] is INamedTypeSymbol { IsSealed: true, TypeKind: TypeKind.Class } frozenRecord &&
                 TypeModelFactory.IsPackable(frozenRecord) && !TypeModelFactory.TracksReferences(frozenRecord) &&
-                compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") is { } payloadBuilder &&
-                FormatterConcurrentTraits.HasPayloadMapReader(compilation, payloadBuilder, prepared: true))
-                result.Add("ReadPreparedFrozenPayload");
+                compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") is { } payloadBuilder)
+            {
+                if (FormatterConcurrentTraits.HasPayloadMapReader(compilation, payloadBuilder, prepared: true))
+                    result.Add("ReadPreparedFrozenPayload");
+                if (FormatterConcurrentTraits.HasPayloadMapReader(compilation, payloadBuilder, prepared: true, json: true))
+                    result.Add("ReadPreparedFrozenJsonPayload");
+            }
             if (definition == "System.Collections.Frozen.FrozenDictionary" &&
                 named.TypeArguments.All(t => CanCompareImmutableBytes(compilation, t)))
                 result.Add("FrozenScalarPayload");

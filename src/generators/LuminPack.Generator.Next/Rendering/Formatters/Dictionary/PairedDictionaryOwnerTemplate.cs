@@ -89,6 +89,9 @@ internal sealed partial class PairedDictionaryContext
     /// <summary>Whether the fresh JSON object dictionary may stream values with the generated reader.</summary>
     internal bool FreshJsonPayloadMap { get; }
 
+    /// <summary>Whether the JSON object reader can fill the exclusive frozen dictionary builder.</summary>
+    internal bool PreparedJsonPayloadMap { get; }
+
     /// <summary>The value that can run in a dense traversal without invoking user code.</summary>
     internal PayloadRenderModel? DenseCompoundValue =>
         FormatterElementEmitter.ReservableCollectionElement(_set, _contract?.Arguments[1] ?? _set.FindFormatter(Value));
@@ -157,6 +160,7 @@ internal sealed partial class PairedDictionaryContext
             _contract?.Arguments[0].Definition == FormatterRegistry.String;
         FreshPayloadMap = payloadMap && (_contract?.Supports("FreshPayloadMap") == true || _contract?.Supports("ReadPreparedFrozenPayload") == true);
         FreshJsonPayloadMap = payloadMap && _contract?.Supports("FreshJsonPayloadMap") == true;
+        PreparedJsonPayloadMap = payloadMap && _contract?.Supports("ReadPreparedFrozenJsonPayload") == true;
     }
 
     /// <summary>Writes one entry member to the isolated operation state.</summary>
@@ -1335,7 +1339,7 @@ internal static class PairedDictionaryOwnerTemplate
                     w.Blank();
                     break;
                 case FormatterSection.Roots:
-                    if (context.FreshJsonPayloadMap)
+                    if (context.FreshJsonPayloadMap || context.PreparedJsonPayloadMap)
                     {
                         w.Line("private readonly struct JsonMapValueReader : global::LuminPack.Code.ILuminPackJsonReader<" + value + ">");
                         w.Open();
@@ -1453,7 +1457,15 @@ internal static class PairedDictionaryOwnerTemplate
                         w.Line("if (reader.CurrentTokenType == " + jsonReader + ".JsonTokenType.ObjectStart)");
                         w.Open();
                         bool prepared = key == "string" && context.UsesRawOrStringEntries && context.Supports("PreparedJsonStringMap");
-                        if (prepared)
+                        if (context.PreparedJsonPayloadMap)
+                        {
+                            // A short document cannot amortize preparing the object reader and the private key index.
+                            w.Line("if (reader.Buffer.Length - reader.Position < 1024 ||");
+                            w.Line("    !global::LuminPack.Code.LuminPackMarshal.TryReadPreparedJsonPayloadMap<" + value +
+                                ", JsonMapValueReader, TLuminProfile>(ref reader, staged))");
+                            w.Open();
+                        }
+                        else if (prepared)
                         {
                             string call = "global::LuminPack.Code.LuminPackMarshal.TryReadPreparedJsonStringMap<" + value +
                                 ", TLuminProfile>(ref reader, staged, true)";
@@ -1475,7 +1487,7 @@ internal static class PairedDictionaryOwnerTemplate
                             priorText: value == "string" && context.UsesRawOrStringEntries && context.Supports("JsonTextProperty")
                                 ? ordered ? FrozenOrderEmitter.Seed("Values") : "null"
                                 : null);
-                        if (prepared)
+                        if (prepared || context.PreparedJsonPayloadMap)
                             w.Close();
                         w.Close();
                         w.Line("else");

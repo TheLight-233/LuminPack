@@ -44,6 +44,8 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "TryReadFreshPayloadMap")));
         var noJsonPayload = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "TryReadFreshJsonPayloadMap")));
+        var noFrozenJsonPayload = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
+            FrameworkRuntimeMetadata.WithoutMethods(path, "TryReadPreparedJsonPayloadMap")));
         var noFrozenPayload = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
             FrameworkRuntimeMetadata.WithoutMethods(path, "TryReadPreparedPayloadMap")));
         var noMapRecord = compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
@@ -52,7 +54,7 @@ internal static class SerializerStableStringDictionaryRegression
             FrameworkRuntimeMetadata.WithoutMethods(path, "WriteReservedUtf16Record")));
         string? transcript = null;
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-        foreach (var input in new[] { compilation, previous, noJsonBuilder, noJsonRefill, noCapacity, noProperty, noSeededName, noTextPair, noIntegerCommit, noIntegerName, noFreshMap, noPayloadMap, noJsonPayload, noFrozenPayload, noMapRecord, noPayloadWindow, compilation })
+        foreach (var input in new[] { compilation, previous, noJsonBuilder, noJsonRefill, noCapacity, noProperty, noSeededName, noTextPair, noIntegerCommit, noIntegerName, noFreshMap, noPayloadMap, noJsonPayload, noFrozenJsonPayload, noFrozenPayload, noMapRecord, noPayloadWindow, compilation })
         {
             driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics);
             using var stream = new MemoryStream();
@@ -66,6 +68,7 @@ internal static class SerializerStableStringDictionaryRegression
             if (generated.Contains(".TryAllocateStringMapRecord(value)", StringComparison.Ordinal) != (input != noMapRecord) ||
                 generated.Contains(".TryReadFreshPayloadMap<", StringComparison.Ordinal) != (input != noPayloadMap) ||
                 generated.Contains(".TryReadFreshJsonPayloadMap<global::PlainEntry, JsonMapValueReader, TLuminProfile>", StringComparison.Ordinal) != (input != noJsonPayload) ||
+                generated.Contains(".TryReadPreparedJsonPayloadMap<", StringComparison.Ordinal) != (input != noFrozenJsonPayload) ||
                 generated.Contains(".TryReadPreparedPayloadMap<", StringComparison.Ordinal) != (input != noFrozenPayload) ||
                 generated.Contains("TryWritePayloadEntries(ref operationState, map)", StringComparison.Ordinal) != (input != noPayloadWindow) ||
                 generated.Contains("WriteAtBoundary(scoped ref LuminPackWriter operationState, string? key, global::Entry ", StringComparison.Ordinal) ||
@@ -398,6 +401,9 @@ internal static class SerializerStableStringDictionaryRegression
                 string jsonPayloads = LuminPackSerializer.SerializeJson(payloads);
                 for (int i = 0; i < 4; ++i)
                 {
+                    var frozenPayload = LuminPackSerializer.DeserializeJson<FrozenDictionary<string, PlainEntry>>(jsonPayloads);
+                    if (frozenPayload.Count != payloads.Count || frozenPayload["item-7"].Number != 7 || frozenPayload["item-5"].Values[0] != 5)
+                        throw new System.Exception("Incorrect frozen JSON payload map.");
                     var decoded = LuminPackSerializer.DeserializeJson<Dictionary<string, PlainEntry>>(jsonPayloads);
                     if (decoded.Count != payloads.Count || decoded["item-7"].Number != 7 || decoded["item-15"].Values[0] != 15)
                         throw new System.Exception("A JSON object dictionary lost an entry or selected the wrong value reader.");

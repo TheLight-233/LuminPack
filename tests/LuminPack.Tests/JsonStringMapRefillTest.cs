@@ -1,4 +1,5 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
+using System.Collections.Frozen;
 using System.Collections.ObjectModel;
 using System.Text;
 using LuminPack;
@@ -12,6 +13,94 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class JsonStringMapRefillTest
 {
+    /// <summary>Checks independent object values and a reentrant read while a frozen builder owns the verified keys.</summary>
+    [Fact]
+    public void FreshFrozenObjectsDoNotReuseValuesOrPublishBeforeTheLastCallback()
+    {
+        var input = Enumerable.Range(0, 36).ToDictionary(i => "slot-" + i, i => new JsonMapRecord { Number = i });
+        string json = LuminPackSerializer.SerializeJson(input);
+        FrozenDictionary<string, JsonMapRecord> target = null!;
+        for (int i = 0; i < 6; i++)
+            LuminPackSerializer.DeserializeJson(json, ref target);
+        var before = target;
+        before["slot-22"].Number = -1;
+        int calls = 0;
+        bool nested = false;
+        JsonMapRecord.OnCreate = () =>
+        {
+            if (nested)
+                return;
+            Assert.Same(before, target);
+            if (++calls == 11)
+            {
+                nested = true;
+                try
+                {
+                    var other = LuminPackSerializer.DeserializeJson<FrozenDictionary<string, JsonMapRecord>>(json);
+                    Assert.Equal(22, other["slot-22"].Number);
+                    Assert.NotSame(before, other);
+                }
+                finally { nested = false; }
+            }
+        };
+        try
+        {
+            LuminPackSerializer.DeserializeJson(json, ref target);
+            Assert.Equal(input.Count, calls);
+            Assert.NotSame(before, target);
+            Assert.Equal(-1, before["slot-22"].Number);
+            foreach (var pair in input)
+            {
+                Assert.NotSame(before[pair.Key], target[pair.Key]);
+                Assert.Equal(pair.Value.Number, target[pair.Key].Number);
+            }
+        }
+        finally { JsonMapRecord.OnCreate = null; }
+    }
+
+    /// <summary>Rejects duplicates after reading their values and clears the private prefix on all exceptional exits.</summary>
+    [Fact]
+    public void FailedFrozenPayloadsLeaveTheOriginalResultAndTheNextLeaseIntact()
+    {
+        var input = Enumerable.Range(0, 73).ToDictionary(i => "field-" + i, i => new JsonMapRecord { Number = i });
+        string json = LuminPackSerializer.SerializeJson(input);
+        FrozenDictionary<string, JsonMapRecord> target = null!;
+        for (int i = 0; i < 5; i++)
+            LuminPackSerializer.DeserializeJson(json, ref target);
+        var before = target;
+        int calls = 0;
+        JsonMapRecord.OnCreate = () => calls++;
+        try
+        {
+            string duplicate = json[..^1] + ",\"field-4\":{\"Number\":300}}";
+            Assert.Throws<ArgumentException>(() => LuminPackSerializer.DeserializeJson(duplicate, ref target));
+            Assert.Equal(input.Count + 1, calls);
+            Assert.Same(before, target);
+            calls = 0;
+            JsonMapRecord.OnCreate = () =>
+            {
+                if (++calls == 13)
+                    throw new InvalidOperationException("Stop before inserting this object.");
+            };
+            Assert.Throws<InvalidOperationException>(() => LuminPackSerializer.DeserializeJson(json, ref target));
+            Assert.Equal(13, calls);
+            Assert.Same(before, target);
+        }
+        finally { JsonMapRecord.OnCreate = null; }
+
+        var changed = json.Replace("\"field-8\"", "\"replaced\"");
+        var invalid = Encoding.UTF8.GetBytes(changed[..^1]);
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.DeserializeJson<FrozenDictionary<string, JsonMapRecord>, TestStrictUtf8Length>(invalid, ref target));
+        Assert.Same(before, target);
+        LuminPackSerializer.DeserializeJson<FrozenDictionary<string, JsonMapRecord>, TestStrictUtf8Length>(Encoding.UTF8.GetBytes(changed), ref target);
+        Assert.Equal(input.Count, target.Count);
+        Assert.Equal(8, target["replaced"].Number);
+        Assert.False(target.ContainsKey("field-8"));
+        Assert.Equal(18, target["field-18"].Number);
+        LuminPackSerializer.DeserializeJson(json, ref target);
+        Assert.Equal(8, target["field-8"].Number);
+    }
+
     /// <summary>A fresh object map publishes each previous pair before invoking the next callback.</summary>
     /// <param name="replace">Whether a callback replaces the map or mutates its published storage.</param>
     [Theory]

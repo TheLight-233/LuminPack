@@ -132,7 +132,9 @@ internal static class FormatterConcurrentTraits
         var reader = compilation.GetTypeByMetadataName(json ? "LuminPack.Core.LuminPackJsonReader" : "LuminPack.Core.LuminPackReader");
         var profile = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
         var strategy = compilation.GetTypeByMetadataName(json ? "LuminPack.Code.ILuminPackJsonReader`1" : "LuminPack.Code.ILuminPackReader`1");
-        string name = json ? "TryReadFreshJsonPayloadMap" : prepared ? "TryReadPreparedPayloadMap" : "TryReadFreshPayloadMap";
+        string name = json
+            ? prepared ? "TryReadPreparedJsonPayloadMap" : "TryReadFreshJsonPayloadMap"
+            : prepared ? "TryReadPreparedPayloadMap" : "TryReadFreshPayloadMap";
         int destination = json ? 1 : 2;
         var key = compilation.GetSpecialType(SpecialType.System_String);
         return owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && reader != null && profile != null &&
