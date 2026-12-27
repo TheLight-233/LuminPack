@@ -107,6 +107,11 @@ internal static partial class SerializerFrameworkEntryRegression
                         !expected.SequenceEqual(LuminPackSerializer.Serialize(wrapper)) ||
                         !expected.SequenceEqual(LuminPackSerializer.Serialize<IEnumerable<string>>(wrapper)))
                         throw new InvalidOperationException("Inconsistent string sequence record.");
+                    var sorted = new SortedSet<string>(items, StringComparer.Ordinal);
+                    using var sortedBuffer = new LuminBufferWriter(true);
+                    LuminPackSerializer.Serialize(sorted, sortedBuffer);
+                    if (!sortedBuffer.GetSpan().SequenceEqual(LuminPackSerializer.Serialize(sorted)))
+                        throw new InvalidOperationException("Inconsistent sorted string record.");
                     var utf8 = LuminPackSerializer.Serialize<Collection<string>, LuminPackUtf8LengthOptions>(wrapper);
                     if (expected.SequenceEqual(utf8) ||
                         !utf8.AsSpan().SequenceEqual(LuminPackSerializer.Serialize<string[], LuminPackUtf8LengthOptions>(items)))
@@ -128,7 +133,7 @@ internal static partial class SerializerFrameworkEntryRegression
             driver = driver.RunGeneratorsAndUpdateCompilation(current, out var output, out var diagnostics);
             Require(!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics));
             int entries = Trees(driver).Sum(text => text.Split(operation + "(", StringSplitOptions.None).Length - 1);
-            Require(entries == (available ? 4 : 0), $"Unexpected string sequence entry count {entries} in {mode}.");
+            Require(entries == (available ? 5 : 0), $"Unexpected string sequence entry count {entries} in {mode}.");
             if (mode == "Minimal")
                 Require(Trees(driver).SequenceEqual(Trees(CreateNext().RunGenerators(current))), "Stale string sequence capability.");
             Execute(output);

@@ -87,6 +87,59 @@ public sealed class WrapperStringRefillTest
             LuminPackSerializer.Serialize<List<string?>, LuminPackUtf16TokenOptions>(items.ToList()));
     }
 
+    /// <summary>Checks short tree snapshots, oversized records and the writer fallback in actual set order.</summary>
+    [Fact]
+    public void SortedStringRecordsKeepOrderAndFallbacks()
+    {
+        var descending = Comparer<string?>.Create((left, right) => StringComparer.Ordinal.Compare(right, left));
+        foreach (int count in new[] { 0, 1, 7, 8, 9, 16, 63, 64, 65 })
+        {
+            var set = new SortedSet<string?>(descending);
+            for (int i = 0; i < count; i++)
+                set.Add(i switch
+                {
+                    0 => null,
+                    1 => "",
+                    2 => "é",
+                    3 => "界",
+                    _ => "key-" + i.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                });
+            Check(set, count <= 64);
+            if (count > 0)
+            {
+                set.Remove(null);
+                set.Add(new string('界', 70_000));
+                Check(set, count <= 64);
+            }
+        }
+
+        var derived = new DerivedStringSet { "a", "b", "c" };
+        Check(derived, false);
+        Check(derived.GetViewBetween("b", "c"), false);
+        SortedSet<string?>? missing = null;
+        Assert.Equal(LuminPackSerializer.Serialize((string?[]?)null), LuminPackSerializer.Serialize(missing));
+
+        static void Check(SortedSet<string?> source, bool direct)
+        {
+            var ordered = source.ToArray();
+            using var buffer = new LuminBufferWriter(true);
+            LuminPackSerializer.Serialize(ordered, buffer);
+            byte[] expected = buffer.GetSpan().ToArray();
+            Assert.Equal(expected, LuminPackSerializer.Serialize(source));
+            if (direct)
+                Assert.Equal(expected, LuminPackCollectionAccess.TryAllocateStringSequenceRecord(source));
+            else
+                Assert.Null(LuminPackCollectionAccess.TryAllocateStringSequenceRecord(source));
+            Assert.Equal(LuminPackSerializer.Serialize<string?[], LuminPackUtf8LengthOptions>(ordered),
+                LuminPackSerializer.Serialize<SortedSet<string?>, LuminPackUtf8LengthOptions>(source));
+            Assert.Equal(LuminPackSerializer.Serialize<string?[], LuminPackUtf16TokenOptions>(ordered),
+                LuminPackSerializer.Serialize<SortedSet<string?>, LuminPackUtf16TokenOptions>(source));
+        }
+    }
+
+    /// <summary>Exercises the ordinary writer on a subclass with the same visible elements.</summary>
+    private sealed class DerivedStringSet : SortedSet<string?> { }
+
     /// <summary>A derived list must retain its own enumeration contract.</summary>
     private sealed class DerivedList : List<string?> { }
 

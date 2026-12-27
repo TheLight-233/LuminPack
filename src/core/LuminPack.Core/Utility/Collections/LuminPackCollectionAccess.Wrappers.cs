@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using LuminPack.Core;
 using LuminPack.Option;
+using LuminPack.Utility;
 
 namespace LuminPack.Code;
 
@@ -77,6 +78,7 @@ public static partial class LuminPackCollectionAccess
 #if NET8_0_OR_GREATER
     // At 64 elements the 2 KiB local buffer has 32 bytes per record on average.
     private const int StringSequenceLimit = 64;
+    private const int SmallSortedSetLimit = 8;
 
     /// <summary>Attempts a counted root write of UTF-16 length strings in a known sequence.</summary>
     /// <param name="sequence">The original sequence selected by the generated entry.</param>
@@ -107,7 +109,64 @@ public static partial class LuminPackCollectionAccess
             return array.Length == 0 ? new byte[sizeof(int)] : LuminPackWriter.AllocateStringRun(array);
         }
 
-        return sequence is ReadOnlyCollectionBuilder<string?> builder ? TryAllocateBuilderStrings(builder) : null;
+        if (sequence is ReadOnlyCollectionBuilder<string?> builder)
+            return TryAllocateBuilderStrings(builder);
+        if (type != typeof(SortedSet<string?>))
+            return null;
+
+        var set = (SortedSet<string?>)sequence!;
+        int count = set.Count;
+        return (uint)count <= StringSequenceLimit ? AllocateShortSortedStrings(set, count) : null;
+    }
+
+    /// <summary>Holds a short sorted set in GC-tracked slots.</summary>
+    [InlineArray(StringSequenceLimit)]
+    private struct SortedStringSnapshot
+    {
+        private string? _first;
+    }
+
+    /// <summary>Uses a small snapshot for sets of at most eight strings.</summary>
+    [InlineArray(SmallSortedSetLimit)]
+    private struct SmallSortedStringSnapshot
+    {
+        private string? _first;
+    }
+
+    /// <summary>Captures only an exact sorted set within the short sequence limit.</summary>
+    /// <param name="set">The original root.</param>
+    /// <param name="count">The captured count within the short sequence limit.</param>
+    /// <returns>The complete root record.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static byte[] AllocateShortSortedStrings(SortedSet<string?> set, int count)
+    {
+        if (count > SmallSortedSetLimit)
+            return AllocateSortedStrings(set, count);
+
+        SmallSortedStringSnapshot buffer = default;
+        return EncodeSortedStrings(set, ((Span<string?>)buffer).Slice(0, count));
+    }
+
+    /// <summary>Keeps the larger snapshot out of the frame used for the smallest sets.</summary>
+    /// <param name="set">The exact framework set.</param>
+    /// <param name="count">The captured count within the short sequence limit.</param>
+    /// <returns>The complete record in the normal sorted set format.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static byte[] AllocateSortedStrings(SortedSet<string?> set, int count)
+    {
+        SortedStringSnapshot buffer = default;
+        return EncodeSortedStrings(set, ((Span<string?>)buffer).Slice(0, count));
+    }
+
+    /// <summary>Copies a set in enumeration order before encoding any strings.</summary>
+    /// <param name="set">The exact framework set.</param>
+    /// <param name="items">The bounded snapshot containing the captured number of elements.</param>
+    /// <returns>The complete root record.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static byte[] EncodeSortedStrings(SortedSet<string?> set, scoped Span<string?> items)
+    {
+        LuminTreeStorage.CopyTo(set, items);
+        return items.IsEmpty ? new byte[sizeof(int)] : LuminPackWriter.AllocateStringRun(items);
     }
 
     /// <summary>Captures the builder array under its enumeration version.</summary>

@@ -334,7 +334,7 @@ internal static partial class TypeModelFactory
         /// <summary>Recognizes built-in string sequences that use a count and unadorned string records.</summary>
         /// <param name="type">The closed call root.</param>
         /// <param name="member">The corresponding normalized formatter or collection shape.</param>
-        /// <returns>Whether this entry may write an exact array, list or verified wrapper.</returns>
+        /// <returns>Whether the entry may write an exact array, list, sorted set or verified wrapper.</returns>
         private bool IsStringSequence(ITypeSymbol type, MemberModel? member)
         {
             if (type is IArrayTypeSymbol { IsSZArray: true, ElementType.SpecialType: SpecialType.System_String })
@@ -345,6 +345,8 @@ internal static partial class TypeModelFactory
             if (member is not SpecialMember { Formatter: { } formatter })
                 return false;
             return formatter.Supports("WriteWrappedStrings") ||
+                formatter.Definition == "System.Collections.Generic.SortedSet" && formatter.Supports("WriteCheckedStringSpan") &&
+                IsFrameworkCollection(sequence, "System.Collections.Generic.SortedSet`1") ||
                 formatter.Definition == "System.Collections.Generic.List" && IsFrameworkCollection(sequence, "System.Collections.Generic.List`1");
         }
 
