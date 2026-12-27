@@ -686,6 +686,11 @@ internal static class FormatterCapabilities
             result.Add("BlockingScalarRecord");
         if (definition is "System.Collections.Concurrent.BlockingCollection" or "System.Collections.Concurrent.ConcurrentQueue" && modern && !unity)
         {
+            if (named.TypeArguments[0].SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 &&
+                FormatterConcurrentTraits.HasIntegerQueueJson(compilation, named))
+                result.Add("IntegerQueueJson");
+            else if (FormatterConcurrentTraits.Available(compilation, named.Name, 1, jsonQueue: true))
+                result.Add("JsonQueueTraversal");
             string factory = "Create" + named.Name;
             if (FormatterConcurrentTraits.HasCountedQueueFactory(compilation, named, factory))
                 result.Add(factory);

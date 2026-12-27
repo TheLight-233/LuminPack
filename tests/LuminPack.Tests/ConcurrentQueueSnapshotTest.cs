@@ -7,6 +7,7 @@ using LuminPack;
 using LuminPack.Attribute;
 using LuminPack.Code;
 using LuminPack.Core;
+using LuminPack.Option;
 using LuminPack.Utility;
 using Xunit;
 
@@ -151,6 +152,9 @@ public sealed class ConcurrentQueueSnapshotTest
             }
             Assert.Equal(expected, LuminPackSerializer.Serialize(queue));
             Assert.Equal(expected, LuminPackSerializer.Serialize(wrapper));
+            string json = LuminPackSerializer.SerializeJson(contents);
+            Assert.Equal(json, LuminPackSerializer.SerializeJson(queue));
+            Assert.Equal(json, LuminPackSerializer.SerializeJson(wrapper));
             Assert.Equal(contents, queue.ToArray());
             Assert.Equal(count, wrapper.Count);
         }
@@ -158,9 +162,11 @@ public sealed class ConcurrentQueueSnapshotTest
         using var other = new BlockingCollection<string?>(new ConcurrentStack<string?>(["first", null, "last"]));
         Assert.Null(LuminPackCollectionAccess.TryAllocateStringBlockingRecord(other));
         Assert.Equal(LuminPackSerializer.Serialize(other.ToArray()), LuminPackSerializer.Serialize(other));
+        Assert.Equal(LuminPackSerializer.SerializeJson(other.ToArray()), LuminPackSerializer.SerializeJson(other));
         var disposed = new BlockingCollection<string?>();
         disposed.Dispose();
         Assert.Throws<ObjectDisposedException>(() => LuminPackSerializer.Serialize(disposed));
+        Assert.Throws<ObjectDisposedException>(() => LuminPackSerializer.SerializeJson(disposed));
     }
 
     /// <summary>Checks a wrapped queue, bounded writes, completion and disposal of its blocking wrapper.</summary>
@@ -185,6 +191,9 @@ public sealed class ConcurrentQueueSnapshotTest
             if (LuminPackCollectionAccess.TryAllocateQueueRecord(queue) is not null)
                 Assert.Equal(expected, record);
             Assert.Equal(expected, LuminPackSerializer.Serialize(source));
+            string json = LuminPackSerializer.SerializeJson(items);
+            Assert.Equal(json, LuminPackSerializer.SerializeJson(queue));
+            Assert.Equal(json, LuminPackSerializer.SerializeJson(source));
             Assert.True(source.TryAdd(-1));
             Assert.False(source.TryAdd(-2));
             source.CompleteAdding();
@@ -196,6 +205,7 @@ public sealed class ConcurrentQueueSnapshotTest
         var disposed = new BlockingCollection<int>();
         disposed.Dispose();
         Assert.Throws<ObjectDisposedException>(() => LuminPackSerializer.Serialize(disposed));
+        Assert.Throws<ObjectDisposedException>(() => LuminPackSerializer.SerializeJson(disposed));
     }
 
     /// <summary>Checks that unsupported producers keep their enumeration order and do not start a fast write.</summary>
@@ -218,6 +228,7 @@ public sealed class ConcurrentQueueSnapshotTest
             Assert.Equal(0, writer.Position);
             Assert.False(storage.ContainsAnyExcept((byte)0xBB));
             Assert.Equal(LuminPackSerializer.Serialize(producer.ToArray()), LuminPackSerializer.Serialize(source));
+            Assert.Equal(LuminPackSerializer.SerializeJson(producer.ToArray()), LuminPackSerializer.SerializeJson(source));
         }
     }
 
@@ -238,6 +249,7 @@ public sealed class ConcurrentQueueSnapshotTest
         Assert.Equal(0, writer.Position);
         Assert.False(storage.ContainsAnyExcept((byte)0xA5));
         Assert.Equal(LuminPackSerializer.Serialize(new[] { 321 }), LuminPackSerializer.Serialize(queue));
+        Assert.Equal("[321]", LuminPackSerializer.SerializeJson(queue));
     }
 
     /// <summary>Stops a short fixed window before the first incomplete element without crossing either canary.</summary>
@@ -311,6 +323,14 @@ public sealed class ConcurrentQueueSnapshotTest
             Assert.True(started.Wait(TimeSpan.FromSeconds(10)));
             for (int i = 0; i < 2000; i++)
             {
+                if (i % 8 == 0)
+                {
+                    var json = LuminPackSerializer.DeserializeJson<long[]>(LuminPackSerializer.SerializeJson(queue));
+                    Assert.InRange(json.Length, 128, 129);
+                    int initial = (int)json[0];
+                    for (int j = 0; j < json.Length; j++)
+                        Assert.Equal(Encode(initial + j), json[j]);
+                }
                 byte[] wire = LuminPackSerializer.Serialize(queue);
                 int count = BitConverter.ToInt32(wire);
                 Assert.InRange(count, 128, 129);
@@ -352,8 +372,9 @@ public sealed class ConcurrentQueueSnapshotTest
             Assert.True(started.Wait(TimeSpan.FromSeconds(10)));
             for (int i = 0; i < 256; i++)
             {
-                var wire = LuminPackSerializer.Serialize(queue);
-                var snapshot = LuminPackSerializer.Deserialize<string[]>(wire)!;
+                var snapshot = (i & 1) == 0
+                    ? LuminPackSerializer.Deserialize<string[]>(LuminPackSerializer.Serialize(queue))!
+                    : LuminPackSerializer.DeserializeJson<string[]>(LuminPackSerializer.SerializeJson(queue))!;
                 Assert.InRange(snapshot.Length, 128, 129);
                 int first = Array.IndexOf(items, snapshot[0]);
                 Assert.InRange(first, 0, 255);
@@ -365,6 +386,86 @@ public sealed class ConcurrentQueueSnapshotTest
         {
             stop.Cancel();
             await producer;
+        }
+    }
+
+    /// <summary>Capturing precedes any consumer mutation and retains each object across segment changes.</summary>
+    [Fact]
+    public void JsonTraversalRetainsTheCapturedReferences()
+    {
+        var source = new ConcurrentQueue<QueueSnapshotRecord?>();
+        var expected = Enumerable.Range(0, 144).Select(i => i % 9 == 0 ? null : new QueueSnapshotRecord { After = i }).ToArray();
+        foreach (var item in expected)
+        {
+            if (source.Count is 20 or 37)
+                _ = source.ToArray();
+            source.Enqueue(item);
+        }
+        using var blocking = new BlockingCollection<QueueSnapshotRecord?>(source);
+        var direct = LuminPackCollectionAccess.EnumerateJsonConcurrentQueue(source);
+        var wrapped = LuminPackCollectionAccess.EnumerateJsonBlockingCollection(blocking);
+        while (blocking.TryTake(out _)) { }
+        blocking.Add(new QueueSnapshotRecord { After = -1 });
+        int index = 0;
+        foreach (var item in direct)
+            Assert.Same(expected[index++], item);
+        Assert.Equal(expected.Length, index);
+        index = 0;
+        foreach (var item in wrapped)
+            Assert.Same(expected[index++], item);
+        Assert.Equal(expected.Length, index);
+        Assert.Equal(-1, Assert.Single(source)!.After);
+    }
+
+    /// <summary>External output may replace the live queue while the preserved observation is being encoded.</summary>
+    /// <param name="utf8">Whether to emit UTF-8 instead of UTF-16 code units.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void JsonGrowthDoesNotRecaptureTheQueue(bool utf8)
+    {
+        int[] numbers = Enumerable.Range(0, 503).Select(i => i % 2 == 0 ? int.MaxValue - i : int.MinValue + i).ToArray();
+        var queue = new ConcurrentQueue<int>();
+        foreach (int item in numbers)
+            queue.Enqueue(item);
+        var sink = new ReplacingSink(queue);
+        using var state = new LuminPackWriterOptionalState();
+        var writer = new LuminPackJsonWriter(sink, state, 8);
+        try
+        {
+            if (utf8)
+                LuminPackSerializer.SerializeJson<ConcurrentQueue<int>, LuminPackUtf8LengthOptions>(ref writer, in queue);
+            else
+                LuminPackSerializer.SerializeJson<ConcurrentQueue<int>, LuminPackUtf16LengthOptions>(ref writer, in queue);
+            Assert.Equal(-17, Assert.Single(queue));
+            writer.FlushToBufferWriter();
+        }
+        finally
+        {
+            writer.Dispose();
+        }
+        var encoding = utf8 ? System.Text.Encoding.UTF8 : System.Text.Encoding.Unicode;
+        Assert.Equal(LuminPackSerializer.SerializeJson(numbers), encoding.GetString(sink.Output.WrittenSpan));
+    }
+
+    /// <summary>Replaces the live queue on the first committed output segment.</summary>
+    private sealed class ReplacingSink(ConcurrentQueue<int> queue) : IBufferWriter<byte>
+    {
+        internal readonly ArrayBufferWriter<byte> Output = new(8);
+        /// <inheritdoc/>
+        public Memory<byte> GetMemory(int sizeHint = 0) => Output.GetMemory(sizeHint);
+        /// <inheritdoc/>
+        public Span<byte> GetSpan(int sizeHint = 0) => Output.GetSpan(sizeHint);
+
+        /// <inheritdoc/>
+        public void Advance(int count)
+        {
+            if (Output.WrittenCount == 0)
+            {
+                queue.Clear();
+                queue.Enqueue(-17);
+            }
+            Output.Advance(count);
         }
     }
 

@@ -358,14 +358,19 @@ internal static class ConcurrentQueueOwnerFile
                     w.Close();
                     w.Blank();
                     w.Line("writer.WriteArrayStart<TLuminProfile>();");
-                    w.Line("if (value.IsEmpty)");
+                    var contract = set.FindFormatter(queue);
+                    w.Line(contract?.Supports("IntegerQueueJson") == true
+                        ? "if (value.IsEmpty || global::LuminPack.Code.LuminPackCollectionAccess.TryWriteIntegerConcurrentQueueJson<TLuminProfile, " + scalar + ">(ref writer, value))"
+                        : "if (value.IsEmpty)");
                     w.Open();
                     w.Line("writer.WriteArrayEnd<TLuminProfile>();");
                     w.Line("return;");
                     w.Close();
                     w.Blank();
                     w.Line("bool isFirst = true;");
-                    w.Line("foreach (var item in value)");
+                    w.Line(set.FindFormatter(queue)?.Supports("JsonQueueTraversal") == true
+                        ? "foreach (var item in global::LuminPack.Code.LuminPackCollectionAccess.EnumerateJsonConcurrentQueue(value))"
+                        : "foreach (var item in value)");
                     w.Open();
                     JsonSequenceElementWriter.Emit(w, set, queue, scalar, elementOwner);
                     w.Close();

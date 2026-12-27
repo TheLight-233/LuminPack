@@ -136,7 +136,7 @@ public static partial class LuminPackCollectionAccess
     private static partial class ConcurrentQueueSegments<T>
     {
         /// <summary>Separately verifies observation so a missing accessor never disables drain or refill.</summary>
-        internal static class Observation
+        internal static partial class Observation
         {
             /// <summary>Uses shorter groups for wide elements to limit register pressure.</summary>
             private static int GroupSize => Unsafe.SizeOf<T>() <= 8 ? 8 : 4;
@@ -191,11 +191,21 @@ public static partial class LuminPackCollectionAccess
                 T[]? references = null;
                 if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
                 {
-                    if (typeof(T) != typeof(string))
+                    if (typeof(T).IsValueType)
                         return false;
                     references = new T[60];
-                    for (int i = 0; i < references.Length; i++)
-                        references[i] = (T)(object)new string((char)(i + 1), 1);
+                    if (typeof(T) == typeof(string) || typeof(T) == typeof(object))
+                    {
+                        for (int i = 0; i < references.Length; i++)
+                            references[i] = (T)(object)new string((char)(i + 1), 1);
+                    }
+                    else if (!ConcurrentQueueSegments<object>.Observation.Available ||
+                        Next != ConcurrentQueueSegments<object>.Observation.Next)
+                    {
+                        // The segment probe already checked every other offset against the object layout.
+                        // Verify identity with object sentinels and exercise the closed accessor with nulls.
+                        return false;
+                    }
                 }
                 for (int i = 1; i <= 20; i++)
                     queue.Enqueue(Sample(i));

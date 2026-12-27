@@ -878,6 +878,27 @@ internal static class FormatterConcurrentTraits
                 method.Parameters[1].Type.SpecialType == SpecialType.System_Int32);
     }
 
+    /// <summary>Checks the complete profile, unmanaged element and writer contract of an observed integer loop.</summary>
+    /// <param name="compilation">The consumer's framework and Core metadata.</param>
+    /// <param name="collection">The concurrent queue or blocking collection.</param>
+    /// <returns>Whether the writer can consume a preserved ring directly.</returns>
+    internal static bool HasIntegerQueueJson(Compilation compilation, INamedTypeSymbol collection)
+    {
+        var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
+        var writer = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackJsonWriter");
+        var options = compilation.GetTypeByMetadataName("LuminPack.Option.ILuminPackOptions");
+        return owner is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && writer != null && options != null &&
+            owner.GetMembers("TryWriteInteger" + collection.Name + "Json").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 2, Parameters.Length: 2,
+                    ReturnsByRef: false, ReturnsByRefReadonly: false, ReturnType.SpecialType: SpecialType.System_Boolean } &&
+                method.TypeParameters[0] is { HasValueTypeConstraint: true, HasUnmanagedTypeConstraint: false, ConstraintTypes.Length: 1 } &&
+                SymbolEqualityComparer.Default.Equals(method.TypeParameters[0].ConstraintTypes[0], options) &&
+                method.TypeParameters[1] is { HasUnmanagedTypeConstraint: true, ConstraintTypes.IsEmpty: true } &&
+                method.Parameters[0].RefKind == RefKind.Ref && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, writer) &&
+                method.Parameters[1].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type,
+                    collection.OriginalDefinition.Construct(method.TypeParameters[1])));
+    }
+
     /// <summary>Checks the optional single-observation queue writer after the reserved count header.</summary>
     /// <param name="compilation">The consumer's Core and framework references.</param>
     /// <param name="queue">The closed framework queue or blocking collection.</param>
@@ -1181,12 +1202,13 @@ internal static class FormatterConcurrentTraits
     /// <param name = "compilation">The actual consumer metadata.</param>
     /// <param name = "family">The concrete concurrent collection name.</param>
     /// <param name = "arity">The number of element types.</param>
+    /// <param name="jsonQueue">Whether this is a JSON queue source sharing the preserved traversal type.</param>
     /// <returns>Whether the referenced helper has the complete expected signature.</returns>
-    internal static bool Available(Compilation compilation, string family, int arity)
+    internal static bool Available(Compilation compilation, string family, int arity, bool jsonQueue = false)
     {
         var owner = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
         var collection = compilation.GetTypeByMetadataName("System.Collections.Concurrent." + family + "`" + arity);
-        var traversal = owner?.GetTypeMembers(family + "Traversal", arity).SingleOrDefault();
+        var traversal = owner?.GetTypeMembers(jsonQueue ? "JsonQueueTraversal" : family + "Traversal", arity).SingleOrDefault();
         if (owner is null || owner.DeclaredAccessibility != Accessibility.Public || !owner.IsStatic || collection is null || traversal is null || !traversal.IsValueType || traversal.IsRefLikeType || traversal.DeclaredAccessibility != Accessibility.Public || !traversal.AllInterfaces.Any(contract => SymbolEqualityComparer.Default.Equals(contract, compilation.GetTypeByMetadataName("System.IDisposable"))))
             return false;
         var pair = compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2");
@@ -1195,6 +1217,6 @@ internal static class FormatterConcurrentTraits
         ITypeSymbol current = arity == 1 ? traversal.TypeParameters[0] : pair!.Construct(traversal.TypeParameters.Cast<ITypeSymbol>().ToArray());
         if (!traversal.GetMembers("MoveNext").OfType<IMethodSymbol>().Any(method => !method.IsStatic && method.Arity == 0 && !method.ReturnsByRef && !method.ReturnsByRefReadonly && method.DeclaredAccessibility == Accessibility.Public && method.Parameters.IsEmpty && method.ReturnType.SpecialType == SpecialType.System_Boolean) || !traversal.GetMembers("GetEnumerator").OfType<IMethodSymbol>().Any(method => !method.IsStatic && method.Arity == 0 && !method.ReturnsByRef && !method.ReturnsByRefReadonly && method.DeclaredAccessibility == Accessibility.Public && method.Parameters.IsEmpty && SymbolEqualityComparer.Default.Equals(method.ReturnType, traversal)) || !traversal.GetMembers("Current").OfType<IPropertySymbol>().Any(property => !property.IsStatic && !property.IsIndexer && !property.ReturnsByRef && !property.ReturnsByRefReadonly && property.GetMethod?.DeclaredAccessibility == Accessibility.Public && SymbolEqualityComparer.Default.Equals(property.Type, current)))
             return false;
-        return owner.GetMembers("Enumerate" + family).OfType<IMethodSymbol>().Any(method => method.IsStatic && method.DeclaredAccessibility == Accessibility.Public && method.Arity == arity && !method.ReturnsByRef && !method.ReturnsByRefReadonly && method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None && method.TypeParameters.All(parameter => parameter.ConstraintTypes.IsEmpty && !parameter.HasReferenceTypeConstraint && !parameter.HasValueTypeConstraint && !parameter.HasUnmanagedTypeConstraint && !parameter.HasConstructorConstraint && (!parameter.HasNotNullConstraint || arity == 2 && parameter.Ordinal == 0)) && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, collection.Construct(method.TypeParameters.Cast<ITypeSymbol>().ToArray())) && SymbolEqualityComparer.Default.Equals(method.ReturnType, traversal.Construct(method.TypeParameters.Cast<ITypeSymbol>().ToArray())));
+        return owner.GetMembers((jsonQueue ? "EnumerateJson" : "Enumerate") + family).OfType<IMethodSymbol>().Any(method => method.IsStatic && method.DeclaredAccessibility == Accessibility.Public && method.Arity == arity && !method.ReturnsByRef && !method.ReturnsByRefReadonly && method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None && method.TypeParameters.All(parameter => parameter.ConstraintTypes.IsEmpty && !parameter.HasReferenceTypeConstraint && !parameter.HasValueTypeConstraint && !parameter.HasUnmanagedTypeConstraint && !parameter.HasConstructorConstraint && (!parameter.HasNotNullConstraint || arity == 2 && parameter.Ordinal == 0)) && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, collection.Construct(method.TypeParameters.Cast<ITypeSymbol>().ToArray())) && SymbolEqualityComparer.Default.Equals(method.ReturnType, traversal.Construct(method.TypeParameters.Cast<ITypeSymbol>().ToArray())));
     }
 }

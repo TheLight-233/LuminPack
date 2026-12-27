@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using ModelBasedGenerator = ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator;
 
-/// <summary>Checks the optional binary queue writer for closed roots and nested members.</summary>
+/// <summary>Checks the optional binary and JSON queue writers for closed roots and nested members.</summary>
 internal static class SerializerQueueObservationRegression
 {
     /// <summary>Changes only the Core metadata and compares retained generation to a fresh driver in every tier.</summary>
@@ -18,7 +18,8 @@ internal static class SerializerQueueObservationRegression
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         string[] operations = ["TryWriteConcurrentQueueItems", "TryBeginPriorityStringRefill", "PriorityStringRefill`1.Enqueue",
             "PriorityStringRefill`1.Finish", "TryReadRawConcurrentQueue", "TryAllocateQueueRecord",
-            "TryWriteBlockingQueueItems", "TryAllocateBlockingRecord"];
+            "TryWriteBlockingQueueItems", "TryAllocateBlockingRecord", "EnumerateJsonConcurrentQueue", "EnumerateJsonBlockingCollection",
+            "TryWriteIntegerConcurrentQueueJson", "TryWriteIntegerBlockingCollectionJson", "JsonQueueTraversal`1.MoveNext"];
         var variants = operations.Select(name => MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, name))).ToArray();
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -41,6 +42,11 @@ internal static class SerializerQueueObservationRegression
                     throw new InvalidOperationException("Stale queue observation capability in " + mode);
                 string all = string.Join("\n", generated);
                 bool expected = missing != 0;
+                if (all.Contains(".EnumerateJsonConcurrentQueue(value)", StringComparison.Ordinal) != (missing is not (8 or 12)) ||
+                    all.Contains(".EnumerateJsonBlockingCollection(value)", StringComparison.Ordinal) != (missing is not (9 or 12)) ||
+                    all.Contains(".TryWriteIntegerConcurrentQueueJson<", StringComparison.Ordinal) != (missing != 10) ||
+                    all.Contains(".TryWriteIntegerBlockingCollectionJson<", StringComparison.Ordinal) != (missing != 11))
+                    throw new InvalidOperationException("Incorrect JSON queue observation in " + mode + " with omission " + missing);
                 if (all.Contains(".TryWriteBlockingQueueItems(ref writer,", StringComparison.Ordinal) != (missing != 6) ||
                     all.Contains(".TryAllocateBlockingRecord(value)", StringComparison.Ordinal) != (missing is not (6 or 7)))
                     throw new InvalidOperationException("Incorrect blocking queue writer in " + mode + " with omission " + missing);
@@ -84,6 +90,7 @@ internal static class SerializerQueueObservationRegression
             public ConcurrentQueue<int> Numbers;
             public BlockingCollection<int> Blocking;
             public ConcurrentQueue<string> Text;
+            public BlockingCollection<string> Words;
             public long Last;
         }
 
@@ -112,6 +119,9 @@ internal static class SerializerQueueObservationRegression
                 LuminPackSerializer.Serialize(value.Text);
                 LuminPackSerializer.Serialize(value);
                 LuminPackSerializer.SerializeJson(value.Numbers);
+                LuminPackSerializer.SerializeJson(value.Blocking);
+                LuminPackSerializer.SerializeJson(value.Text);
+                LuminPackSerializer.SerializeJson(value.Words);
             }
         }
         """;

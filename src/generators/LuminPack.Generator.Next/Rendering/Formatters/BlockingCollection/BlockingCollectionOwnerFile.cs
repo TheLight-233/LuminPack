@@ -171,10 +171,15 @@ internal static class BlockingCollectionOwnerFile
             w.Line("return;");
             w.Close();
             w.Line("writer.WriteArrayStart<TOptions>();");
-            w.Line("if (value.Count != 0)");
+            var contract = set.FindFormatter(type);
+            w.Line(contract?.Supports("IntegerQueueJson") == true
+                ? "if (value.Count != 0 && !global::LuminPack.Code.LuminPackCollectionAccess.TryWriteIntegerBlockingCollectionJson<TOptions, " + item + ">(ref writer, value))"
+                : "if (value.Count != 0)");
             w.Open();
             w.Line("bool first = true;");
-            w.Line("foreach (var item in value)");
+            w.Line(contract?.Supports("JsonQueueTraversal") == true
+                ? "foreach (var item in global::LuminPack.Code.LuminPackCollectionAccess.EnumerateJsonBlockingCollection(value))"
+                : "foreach (var item in value)");
             w.Open();
             w.Line("if (!first)");
             w.Line("    writer.WriteByteRaw<TOptions>((byte)',');");

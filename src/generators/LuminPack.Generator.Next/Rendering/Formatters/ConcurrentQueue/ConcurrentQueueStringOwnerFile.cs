@@ -387,7 +387,9 @@ internal static class ConcurrentQueueStringOwnerFile
                     w.Close();
                     w.Blank();
                     w.Line("bool isFirst = true;");
-                    w.Line("foreach (var item in " + (set.FindFormatter(queue)?.Supports("ConcurrentTraversal") == true ? "global::LuminPack.Code.LuminPackCollectionAccess.EnumerateConcurrentQueue(value)" : "value") + ")");
+                    w.Line(set.FindFormatter(queue)?.Supports("JsonQueueTraversal") == true
+                        ? "foreach (var item in global::LuminPack.Code.LuminPackCollectionAccess.EnumerateJsonConcurrentQueue(value))"
+                        : "foreach (var item in value)");
                     w.Open();
                     w.Line("if (!isFirst)");
                     w.Line("    writer.WriteByteRaw<TLuminProfile>((byte)',');");
