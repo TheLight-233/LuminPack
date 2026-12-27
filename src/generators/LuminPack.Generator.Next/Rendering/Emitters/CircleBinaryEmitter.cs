@@ -199,9 +199,19 @@ internal static class CircleBinaryEmitter
         if (!inlineId)
             ReadDefinitionHeader(model, w, body, allowReference: false);
 
+        bool fixedWindow = inlineId && model.Version == null && model.FreshResult && CompactRecord(model) &&
+            model.Members.All(m => m.IsFixed && (model.Trusted || !m.IsBoolean));
         if (model.Version == null)
         {
-            if (model.SequenceBase == null)
+            if (fixedWindow)
+            {
+                // A short payload can still contain a marker. Preserve its original failure
+                // position and shell registration by continuing with the component reader.
+                body.Add("reader.PeekInput(" + BinaryEmitter.FixedObjectWidth(model) + ", out bool fits);");
+                body.Add("if (!fits) reader.EnsureReadable(1);");
+                body.Add("if (reader.Cursor == " + w.A("LuminPackCode") + ".NullObject)");
+            }
+            else if (model.SequenceBase == null)
             {
                 body.Add("reader.EnsureReadable(1);");
                 body.Add("if (reader.PeekInput(1, out _) == " + w.A("LuminPackCode") + ".NullObject)");
@@ -250,7 +260,10 @@ internal static class CircleBinaryEmitter
         }
         foreach (string callback in model.ReadBefore)
             body.Add(BinaryEmitter.CallbackReceiver(callback, "instance"));
-        body.Add(record + "(ref reader, ref instance);");
+        if (fixedWindow)
+            BinaryEmitter.ReadFixedDefinition(model, w, body, record);
+        else
+            body.Add(record + "(ref reader, ref instance);");
         body.Add("if (!global::System.Object.ReferenceEquals(value, instance)) value = instance;");
         if (enterDepth)
         {

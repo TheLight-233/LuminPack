@@ -127,6 +127,12 @@ internal static partial class SerializerIssueRegression
             }
 
             [LuminPackable, LuminPackOption(TrackReferences = true)]
+            public sealed class InitializedPoint { public int Id = 3; }
+
+            [LuminPackable, LuminPackOption(TrackReferences = true)]
+            public sealed class FlaggedPoint { public int Id; public bool Enabled; }
+
+            [LuminPackable, LuminPackOption(TrackReferences = true)]
             public sealed class ChainLink
             {
                 public int Id;
@@ -683,6 +689,19 @@ internal static partial class SerializerIssueRegression
             }
             if (bodies.Length != 3)
                 throw new InvalidOperationException("Expected complete positional reference operations.");
+            string window = bodies.Single(method => method.Identifier.ValueText == "ReadReferenceRecord").Body!.ToString();
+            int bounds = window.IndexOf("reader.EnsureReadable(", StringComparison.Ordinal);
+            if (!window.Contains("PeekInput(checked(1 + 12)", StringComparison.Ordinal) ||
+                !window.Contains("CanBatchFields(", StringComparison.Ordinal) ||
+                !window.Contains("ReadRecord(ref reader, ref instance);", StringComparison.Ordinal) ||
+                bounds < 0 ||
+                window.IndexOf("ClaimReference(", StringComparison.Ordinal) <= bounds ||
+                window.IndexOf("fits && reader.Cursor == 2", StringComparison.Ordinal) <= window.IndexOf("AddObjectReference(", StringComparison.Ordinal) ||
+                window.IndexOf("reader.Cursor = ref", StringComparison.Ordinal) <= window.IndexOf("fits && reader.Cursor == 2", StringComparison.Ordinal) ||
+                files.Any(text => (text.Contains("struct InitializedPointFormatter", StringComparison.Ordinal) ||
+                    text.Contains("struct FlaggedPointFormatter", StringComparison.Ordinal)) &&
+                    text.Contains("if (!fits) reader.EnsureReadable(1);", StringComparison.Ordinal)))
+                throw new InvalidOperationException("Expected checked fixed definitions only for implicit construction without field validation.");
             var stores = bodies.Single(method => method.Identifier.ValueText == "WriteReferenceRecord").Body!.Statements;
             if (!stores[0].ToString().Contains("EnsureAdditionalCapacity", StringComparison.Ordinal) ||
                 !stores.Any(statement => statement.ToString().Contains("StoreVarInt(", StringComparison.Ordinal)) ||

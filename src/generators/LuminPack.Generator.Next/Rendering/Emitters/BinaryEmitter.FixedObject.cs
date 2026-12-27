@@ -201,6 +201,39 @@ internal static partial class BinaryEmitter
         return body;
     }
 
+    /// <summary>Loads a complete positional definition or calls the ordinary reader for partial or malformed input.</summary>
+    /// <param name="model">The compact tracked record without custom construction or field validation.</param>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="body">The definition statements after shell registration.</param>
+    /// <param name="record">The ordinary checked record reader.</param>
+    internal static void ReadFixedDefinition(PayloadRenderModel model, CodeWriter w, List<string> body, string record)
+    {
+        var members = model.Members;
+        int last = members.Length - 1;
+        string width = Width(members, 0, last);
+        string memory = w.A("Unsafe");
+        // Registration can initialize the type. Check the member count afterwards, just as
+        // the ordinary record reader does, before loading anything from the checked window.
+        body.Add("if (fits && reader.Cursor == " + members.Length.ToString(CultureInfo.InvariantCulture) + ")");
+        body.Add("{");
+        body.Add("ref byte cursor = ref " + memory + ".Add(ref reader.Cursor, 1);");
+        body.Add("reader.Cursor = ref " + memory + ".Add(ref cursor, " + width + ");");
+        if (last > 0)
+        {
+            body.Add("if (" + Proof(w, members, 0, last, "instance", readOnly: false, coreLayout: true) + ")");
+            body.Add("\t" + w.A("LuminPackMarshal") + ".CopyBlockUnaligned(ref " +
+                Bytes(w, members[0], "instance", readOnly: false) + ", ref cursor, (uint)(" + width + "));");
+            body.Add("else");
+            body.Add("{");
+        }
+        ReadFixedFields(model, w, body, 0, last, "instance", "cursor", plain: false);
+        if (last > 0)
+            body.Add("}");
+        body.Add("}");
+        body.Add("else");
+        body.Add("\t" + record + "(ref reader, ref instance);");
+    }
+
     /// <summary>Returns the complete non-null record width, including its member marker.</summary>
     /// <param name="model">The fixed class record.</param>
     /// <returns>The generated checked width.</returns>

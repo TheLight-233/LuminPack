@@ -235,6 +235,147 @@ public sealed class ReferenceTrackedCollectionTest
         }
     }
 
+    [ThreadStatic]
+    private static byte[]? s_initializationInput;
+
+    /// <summary>Checks the member count after a type initializer can observe and change the input.</summary>
+    [Fact]
+    public void FixedDefinitionRechecksTheMarkerAfterTypeInitialization()
+    {
+        var bytes = new byte[] { 1, 0, 1, 19, 0, 0, 0 };
+        ReadOnlySpan<byte> input = bytes;
+        var state = new LuminPackReaderOptionalState();
+        var reader = new LuminPackReader(ref input, state);
+        InitializingEntry? target = null;
+        Exception? failure = null;
+        s_initializationInput = bytes;
+        try { reader.Read(ref target); }
+        catch (Exception error) { failure = error; }
+        finally { s_initializationInput = null; }
+        Assert.Equal(2, bytes[2]);
+        Assert.IsType<InvalidDataException>(failure);
+        Assert.Equal(3, reader.Position);
+        Assert.Null(target);
+        Assert.Equal(0, Assert.IsType<InitializingEntry>(state.GetObjectReference(0)).Value);
+    }
+
+    /// <summary>A record with implicit instance construction and an observable first use.</summary>
+    [LuminPackable, LuminPackOption(TrackReferences = true)]
+    public sealed class InitializingEntry
+    {
+        /// <summary>Changes the member count during shell registration.</summary>
+        static InitializingEntry()
+        {
+            if (s_initializationInput is { } bytes)
+                bytes[2] = 2;
+        }
+
+        /// <summary>A fixed field after the marker.</summary>
+        public int Value;
+    }
+
+    /// <summary>Checks the published cursor, registration and receiver at each fixed definition boundary.</summary>
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(128u)]
+    [InlineData(65536u)]
+    public void FixedDefinitionReadsKeepTheCheckedPrefix(uint id)
+    {
+        Span<byte> bytes = new byte[32];
+        var writer = new LuminPackWriter(ref bytes);
+        writer.WriteObjectHeader(3);
+        writer.WriteVarInt(id);
+        int marker = writer.Position;
+        writer.WriteObjectHeader(3);
+        writer.Write((byte)7);
+        writer.Write(-4123456789000L);
+        writer.Write(57);
+        int end = writer.Position;
+        writer.WriteObjectReferenceId(id);
+        foreach (bool reuse in new[] { false, true })
+        {
+            for (int size = marker; size <= end; size++)
+            {
+                ReadOnlySpan<byte> input = bytes[..(size == end ? writer.Position : size)];
+                var state = new LuminPackReaderOptionalState();
+                var reader = new LuminPackReader(ref input, state);
+                var previous = reuse ? new SpacedEntry { Kind = 9, Stamp = 41, Count = 8 } : null;
+                SpacedEntry? target = previous;
+                Exception? error = null;
+                try { reader.Read(ref target); }
+                catch (Exception failure) { error = failure; }
+                if (size < end)
+                {
+                    Assert.NotNull(error);
+                    Assert.Equal(Math.Min(marker + 1, size), reader.Position);
+                    Assert.Same(previous, target);
+                    if (size == marker)
+                        Assert.ThrowsAny<Exception>(() => state.GetObjectReference(id));
+                    else
+                    {
+                        var shell = Assert.IsType<SpacedEntry>(state.GetObjectReference(id));
+                        if (reuse)
+                            Assert.Same(previous, shell);
+                        Assert.Equal(reuse ? 9 : 0, shell.Kind);
+                        Assert.Equal(reuse ? 41 : 0, shell.Stamp);
+                        Assert.Equal(reuse ? 8 : 0, shell.Count);
+                    }
+                    continue;
+                }
+
+                Assert.Null(error);
+                Assert.Equal(end, reader.Position);
+                if (reuse)
+                    Assert.Same(previous, target);
+                Assert.Same(target, state.GetObjectReference(id));
+                Assert.Equal(7, target!.Kind);
+                Assert.Equal(-4123456789000L, target.Stamp);
+                Assert.Equal(57, target.Count);
+                SpacedEntry? link = null;
+                reader.Read(ref link);
+                Assert.Same(target, link);
+                Assert.Equal(writer.Position, reader.Position);
+            }
+        }
+    }
+
+    /// <summary>Distinguishes inner null, mismatched count and duplicate registration on a full buffer.</summary>
+    [Fact]
+    public void FixedDefinitionErrorsKeepRegistrationOrder()
+    {
+        foreach (byte inner in new byte[] { 255, 2, 3 })
+        {
+            var bytes = new byte[16];
+            bytes[0] = 3;
+            bytes[2] = inner;
+            ReadOnlySpan<byte> input = bytes;
+            var state = new LuminPackReaderOptionalState();
+            var prior = new SpacedEntry();
+            if (inner == 3)
+                state.AddObjectReference(0, prior);
+            var reader = new LuminPackReader(ref input, state);
+            SpacedEntry? target = null;
+            Exception? error = null;
+            try { reader.Read(ref target); }
+            catch (Exception failure) { error = failure; }
+            Assert.NotNull(error);
+            Assert.Null(target);
+            Assert.Equal(inner == 2 ? 3 : 2, reader.Position);
+            if (inner == 255)
+            {
+                Assert.IsType<FormatException>(error);
+                Assert.ThrowsAny<Exception>(() => state.GetObjectReference(0));
+            }
+            else if (inner == 2)
+            {
+                Assert.IsType<InvalidDataException>(error);
+                Assert.IsType<SpacedEntry>(state.GetObjectReference(0));
+            }
+            else
+                Assert.Same(prior, state.GetObjectReference(0));
+        }
+    }
+
     /// <summary>Checks both positional markers, each id width and the scalar fallback for nonadjacent fields.</summary>
     [Fact]
     public void FixedDefinitionsPreserveHeadersAndIdentityAcrossIdWidths()
@@ -396,6 +537,20 @@ public sealed class ReferenceTrackedCollectionTest
                 Assert.Same(state, reader.Options);
             }
         }
+    }
+
+    /// <summary>A tracked definition whose wire offsets need not be the runtime offsets.</summary>
+    [LuminPackable, LuminPackOption(TrackReferences = true)]
+    public sealed class SpacedEntry
+    {
+        /// <summary>Identifies the category.</summary>
+        public byte Kind;
+
+        /// <summary>A wide field at an unaligned wire offset.</summary>
+        public long Stamp;
+
+        /// <summary>The trailing scalar.</summary>
+        public int Count;
     }
 
     /// <summary>Uses a field order that can differ from the runtime layout.</summary>
