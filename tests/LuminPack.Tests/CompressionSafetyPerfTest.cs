@@ -13,6 +13,7 @@ internal static class CompressionSafetyPerfTest
     {
         RunCase(results, nameof(TurboFrames), TurboFrames);
         RunCase(results, nameof(TurboEntropyTables), TurboEntropyTables);
+        RunCase(results, nameof(TurboHuffmanLaneBoundaries), TurboHuffmanLaneBoundaries);
         RunCase(results, nameof(TurboMixedCommandPlanes), TurboMixedCommandPlanes);
         RunCase(results, nameof(TurboTemplateFieldLimit), TurboTemplateFieldLimit);
         RunCase(results, nameof(RejectMalformedLum3), RejectMalformedLum3);
@@ -100,6 +101,47 @@ internal static class CompressionSafetyPerfTest
             frame.AsSpan(table, 128).Fill(pair);
             ExpectInvalidFrame(frame, "Invalid, oversubscribed or empty code lengths were accepted.");
         }
+    }
+
+    /// <summary>Checks all lane ends with an independent one-bit codebook and a longer last lane.</summary>
+    private static void TurboHuffmanLaneBoundaries()
+    {
+        const int lanes = 13, width = 1261, size = lanes * width + 2;
+        const int table = 21, sizes = table + 128, data = sizes + 4 * (lanes - 1);
+        const int bytes = (width + 7) / 8;
+        byte[] frame = new byte[data + lanes * bytes + 7];
+        "LUM3"u8.CopyTo(frame);
+        WireBytes.WriteInt32LittleEndian(frame.AsSpan(4), size);
+        frame[8] = 6;
+        WireBytes.WriteInt32LittleEndian(frame.AsSpan(9), size);
+        WireBytes.WriteInt32LittleEndian(frame.AsSpan(17), frame.Length - table);
+        frame[table] = 0x11;
+        byte[] expected = new byte[size];
+        for (int lane = 0; lane < lanes; lane++)
+        {
+            if (lane < lanes - 1)
+                WireBytes.WriteInt32LittleEndian(frame.AsSpan(sizes + lane * 4), bytes);
+            int count = lane == lanes - 1 ? width + 2 : width;
+            for (int i = 0; i < count; i++)
+            {
+                byte bit = (byte)((i + lane) & 1);
+                expected[lane * width + i] = bit;
+                frame[data + lane * bytes + (i >> 3)] |= (byte)(bit << (i & 7));
+            }
+        }
+        Assert(LuminCompressor.Decompress(frame).AsSpan().SequenceEqual(expected), "Huffman lane boundary changed.");
+        for (int lane = 0; lane < lanes; lane++)
+        {
+            int last = data + (lane + 1) * bytes - 1;
+            frame[last] |= 0x80;
+            ExpectInvalidFrame(frame, "Nonzero Huffman lane padding was accepted.");
+            frame[last] &= 0x7F;
+        }
+        // Shorten one lane or consume the entire implicit last lane.
+        WireBytes.WriteInt32LittleEndian(frame.AsSpan(sizes), bytes - 1);
+        ExpectInvalidFrame(frame, "A Huffman lane read past its end.");
+        WireBytes.WriteInt32LittleEndian(frame.AsSpan(sizes), 2 * bytes);
+        ExpectInvalidFrame(frame, "An empty final Huffman lane was accepted.");
     }
 
     /// <summary>Combines raw distance planes with escapes in both halves of a length vector and a scalar tail.</summary>

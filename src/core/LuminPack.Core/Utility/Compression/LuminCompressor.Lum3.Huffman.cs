@@ -200,22 +200,26 @@ public static partial class LuminCompressor
 #endif
             static int Emit(ref byte source, int n, ref byte dst, ref int table)
             {
-                int p = 0, index = 0;
+                int p = 0;
                 int bit = 0;
                 ulong pending = 0;
                 while (n >= 5)
                 {
-                    int a = At(ref table, At(ref source, index));
-                    int b = At(ref table, At(ref source, index + 1));
-                    int c = At(ref table, At(ref source, index + 2));
-                    int d = At(ref table, At(ref source, index + 3));
-                    int e = At(ref table, At(ref source, index + 4));
-                    ulong lo = (uint)(a >> 6) | ((ulong)(b >> 6) << a);
-                    ulong hi = (uint)(c >> 6) | ((ulong)(d >> 6) << c) | ((ulong)(e >> 6) << (c + d));
-                    ulong bits = lo | (hi << (a + b));
-                    int width = (a + b + c + d + e) & 63;
+                    int a = At(ref table, source);
+                    int b = At(ref table, At(ref source, 1));
+                    int c = At(ref table, At(ref source, 2));
+                    int d = At(ref table, At(ref source, 3));
+                    int e = At(ref table, At(ref source, 4));
+                    // Shift counts use the low five (uint) or six (ulong) bits.
+                    // Widths fit in five bits, pairs in 22 and the complete group
+                    // plus the pending suffix in 62. The code starts at bit six.
+                    uint lo = ((uint)a >> 6) | (((uint)b >> 6) << a);
+                    uint hi = ((uint)c >> 6) | (((uint)d >> 6) << c);
+                    int pair = a + b;
+                    int four = pair + c + d;
+                    ulong bits = lo | ((ulong)hi << pair) | ((ulong)((uint)e >> 6) << four);
                     pending |= bits << bit;
-                    bit += width;
+                    bit = (bit + four + e) & 63;
                     if (Unsafe.SizeOf<IntPtr>() == 8 && BitConverter.IsLittleEndian)
                         Unsafe.WriteUnaligned(ref At(ref dst, p), pending);
                     else
@@ -227,12 +231,13 @@ public static partial class LuminCompressor
                     pending >>= bit & ~7;
                     bit &= 7;
                     n -= 5;
-                    index += 5;
+                    source = ref At(ref source, 5);
                 }
                 while (n-- > 0)
                 {
-                    int code = At(ref table, At(ref source, index++));
-                    pending |= (ulong)(code >> 6) << bit;
+                    int code = At(ref table, source);
+                    source = ref At(ref source, 1);
+                    pending |= (ulong)((uint)code >> 6) << bit;
                     bit += code & 63;
                     while (bit >= 8)
                     {
@@ -346,7 +351,7 @@ public static partial class LuminCompressor
 
             /// <summary>Consumes a symbol using the validated lookup table and the zero trailer.</summary>
             /// <param name="s">The beginning of the input range.</param>
-            /// <param name="bit">The consumed bit count within this lane.</param>
+            /// <param name="bit">The bit position measured from the start of the encoded stream.</param>
             /// <param name="table">The symbol lookup table.</param>
             /// <returns>The decoded symbol.</returns>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -356,38 +361,39 @@ public static partial class LuminCompressor
                 bit += entry & 63;
                 return (byte)(entry >> 8);
             }
+
             /// <summary>Finishes one lane with per-symbol bounds and exact bit padding checks.</summary>
             /// <param name="s">The beginning of the input range.</param>
-            /// <param name="size">The encoded lane length in bytes.</param>
-            /// <param name="bit">The consumed bit count within this lane.</param>
+            /// <param name="end">The exclusive bit offset of the lane end, aligned to a whole byte.</param>
+            /// <param name="bit">The bit position measured from the start of the encoded stream.</param>
             /// <param name="dst">The first destination byte.</param>
             /// <param name="remaining">The number of symbols remaining in the lane.</param>
             /// <param name="table">The symbol lookup table.</param>
             [MethodImpl(MethodImplOptions.NoInlining)]
-            static void Tail(ref byte s, int size, int bit, ref byte dst, int remaining, ref ushort table)
+            static void Tail(ref byte s, int end, int bit, ref byte dst, int remaining, ref ushort table)
             {
                 int written = 0;
                 while (remaining-- > 0)
                 {
-                    if (bit >= size * 8)
+                    if (bit >= end)
                         ThrowInvalidData();
                     At(ref dst, written++) = Next(ref s, ref bit, ref table);
                 }
-                if ((bit + 7) >> 3 != size || bit > size * 8 || ((bit & 7) != 0 && At(ref s, bit >> 3) >> (bit & 7) != 0))
+                if (bit > end || end - bit >= 8 || ((bit & 7) != 0 && At(ref s, bit >> 3) >> (bit & 7) != 0))
                     ThrowInvalidData();
             }
 
 #if NET8_0_OR_GREATER
             /// <summary>Consumes at most 55 bits. The sentinel tracks consumption through the last shift.</summary>
             /// <param name="input">The input for this operation.</param>
-            /// <param name="bit">The consumed bit count within this lane.</param>
+            /// <param name="bit">The bit position measured from the start of the encoded stream.</param>
             /// <param name="dst">The first destination byte.</param>
             /// <param name="table">The symbol lookup table.</param>
             /// <returns>The updated bit cursor.</returns>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             private static int Five(ref byte input, int bit, ref byte dst, ref ushort table)
             {
-                ulong word = (U64(ref input, bit >> 3) | (1UL << 63)) >> (bit & 7);
+                ulong word = (U64(ref input, (int)((uint)bit >> 3)) | (1UL << 63)) >> (bit & 7);
                 int code0 = At(ref table, (int)word & (Entries - 1));
                 dst = (byte)(code0 >> 8);
                 word >>= code0;
@@ -426,127 +432,107 @@ public static partial class LuminCompressor
                 int p = front;
                 int end = input.Length - Padding;
                 int width = output.Length / Lanes;
-                int bytes0 = (int)U32(ref s, TableHeader + 0);
-                if (bytes0 <= 0 || bytes0 > end - p)
+
+                // Validate the twelve stored sizes and the nonempty implicit last
+                // lane. Absolute bit offsets fit in int under the 1 MiB input bound.
+                Span<int> boundaries = stackalloc int[Lanes + 1];
+                ref int starts = ref MemoryMarshal.GetReference(boundaries);
+                starts = front << 3;
+                for (int i = 1; i < Lanes; i++)
+                {
+                    int bytes = (int)U32(ref s, TableHeader + 4 * (i - 1));
+                    if (bytes <= 0 || bytes > end - p)
+                        ThrowInvalidData();
+                    p += bytes;
+                    At(ref starts, i) = p << 3;
+                }
+                if (p >= end)
                     ThrowInvalidData();
-                int lane0 = p;
-                p += bytes0;
-                int bytes1 = (int)U32(ref s, TableHeader + 4);
-                if (bytes1 <= 0 || bytes1 > end - p)
-                    ThrowInvalidData();
-                int lane1 = p;
-                p += bytes1;
-                int bytes2 = (int)U32(ref s, TableHeader + 8);
-                if (bytes2 <= 0 || bytes2 > end - p)
-                    ThrowInvalidData();
-                int lane2 = p;
-                p += bytes2;
-                int bytes3 = (int)U32(ref s, TableHeader + 12);
-                if (bytes3 <= 0 || bytes3 > end - p)
-                    ThrowInvalidData();
-                int lane3 = p;
-                p += bytes3;
-                int bytes4 = (int)U32(ref s, TableHeader + 16);
-                if (bytes4 <= 0 || bytes4 > end - p)
-                    ThrowInvalidData();
-                int lane4 = p;
-                p += bytes4;
-                int bytes5 = (int)U32(ref s, TableHeader + 20);
-                if (bytes5 <= 0 || bytes5 > end - p)
-                    ThrowInvalidData();
-                int lane5 = p;
-                p += bytes5;
-                int bytes6 = (int)U32(ref s, TableHeader + 24);
-                if (bytes6 <= 0 || bytes6 > end - p)
-                    ThrowInvalidData();
-                int lane6 = p;
-                p += bytes6;
-                int bytes7 = (int)U32(ref s, TableHeader + 28);
-                if (bytes7 <= 0 || bytes7 > end - p)
-                    ThrowInvalidData();
-                int lane7 = p;
-                p += bytes7;
-                int bytes8 = (int)U32(ref s, TableHeader + 32);
-                if (bytes8 <= 0 || bytes8 > end - p)
-                    ThrowInvalidData();
-                int lane8 = p;
-                p += bytes8;
-                int bytes9 = (int)U32(ref s, TableHeader + 36);
-                if (bytes9 <= 0 || bytes9 > end - p)
-                    ThrowInvalidData();
-                int lane9 = p;
-                p += bytes9;
-                int bytes10 = (int)U32(ref s, TableHeader + 40);
-                if (bytes10 <= 0 || bytes10 > end - p)
-                    ThrowInvalidData();
-                int lane10 = p;
-                p += bytes10;
-                int bytes11 = (int)U32(ref s, TableHeader + 44);
-                if (bytes11 <= 0 || bytes11 > end - p)
-                    ThrowInvalidData();
-                int lane11 = p;
-                p += bytes11;
-                int bytes12 = (int)(end - p);
-                if (bytes12 <= 0 || bytes12 > end - p)
-                    ThrowInvalidData();
-                int lane12 = p;
-                p += bytes12;
-                int bit0 = 0, bit1 = 0, bit2 = 0, bit3 = 0, bit4 = 0, bit5 = 0, bit6 = 0, bit7 = 0, bit8 = 0, bit9 = 0, bit10 = 0, bit11 = 0, bit12 = 0;
+                At(ref starts, Lanes) = end << 3;
+
+                // Independent cursors let the CPU overlap dependent symbol lookups.
+                int bit0 = starts;
+                int bit1 = At(ref starts, 1);
+                int bit2 = At(ref starts, 2);
+                int bit3 = At(ref starts, 3);
+                int bit4 = At(ref starts, 4);
+                int bit5 = At(ref starts, 5);
+                int bit6 = At(ref starts, 6);
+                int bit7 = At(ref starts, 7);
+                int bit8 = At(ref starts, 8);
+                int bit9 = At(ref starts, 9);
+                int bit10 = At(ref starts, 10);
+                int bit11 = At(ref starts, 11);
+                int bit12 = At(ref starts, 12);
                 int at = 0;
 #if NET8_0_OR_GREATER
                 while (at < width)
                 {
                     // Bound the batch using worst-case code lengths on the shortest
                     // remaining lane. Padding covers a complete word even on the last lane.
-                    int remaining = 8 * bytes0 - bit0;
-                    remaining = Math.Min(remaining, 8 * bytes1 - bit1);
-                    remaining = Math.Min(remaining, 8 * bytes2 - bit2);
-                    remaining = Math.Min(remaining, 8 * bytes3 - bit3);
-                    remaining = Math.Min(remaining, 8 * bytes4 - bit4);
-                    remaining = Math.Min(remaining, 8 * bytes5 - bit5);
-                    remaining = Math.Min(remaining, 8 * bytes6 - bit6);
-                    remaining = Math.Min(remaining, 8 * bytes7 - bit7);
-                    remaining = Math.Min(remaining, 8 * bytes8 - bit8);
-                    remaining = Math.Min(remaining, 8 * bytes9 - bit9);
-                    remaining = Math.Min(remaining, 8 * bytes10 - bit10);
-                    remaining = Math.Min(remaining, 8 * bytes11 - bit11);
-                    remaining = Math.Min(remaining, 8 * bytes12 - bit12);
+                    int remaining = At(ref starts, 1) - bit0;
+                    remaining = Math.Min(remaining, At(ref starts, 2) - bit1);
+                    remaining = Math.Min(remaining, At(ref starts, 3) - bit2);
+                    remaining = Math.Min(remaining, At(ref starts, 4) - bit3);
+                    remaining = Math.Min(remaining, At(ref starts, 5) - bit4);
+                    remaining = Math.Min(remaining, At(ref starts, 6) - bit5);
+                    remaining = Math.Min(remaining, At(ref starts, 7) - bit6);
+                    remaining = Math.Min(remaining, At(ref starts, 8) - bit7);
+                    remaining = Math.Min(remaining, At(ref starts, 9) - bit8);
+                    remaining = Math.Min(remaining, At(ref starts, 10) - bit9);
+                    remaining = Math.Min(remaining, At(ref starts, 11) - bit10);
+                    remaining = Math.Min(remaining, At(ref starts, 12) - bit11);
+                    remaining = Math.Min(remaining, At(ref starts, 13) - bit12);
                     int run = Math.Min(width - at, remaining / Log);
                     if (run < 5)
                         break;
                     int barrier = at + run;
                     do
                     {
-                        bit0 = Five(ref At(ref s, lane0), bit0, ref At(ref dst, 0 * width + at), ref table);
-                        bit1 = Five(ref At(ref s, lane1), bit1, ref At(ref dst, 1 * width + at), ref table);
-                        bit2 = Five(ref At(ref s, lane2), bit2, ref At(ref dst, 2 * width + at), ref table);
-                        bit3 = Five(ref At(ref s, lane3), bit3, ref At(ref dst, 3 * width + at), ref table);
-                        bit4 = Five(ref At(ref s, lane4), bit4, ref At(ref dst, 4 * width + at), ref table);
-                        bit5 = Five(ref At(ref s, lane5), bit5, ref At(ref dst, 5 * width + at), ref table);
-                        bit6 = Five(ref At(ref s, lane6), bit6, ref At(ref dst, 6 * width + at), ref table);
-                        bit7 = Five(ref At(ref s, lane7), bit7, ref At(ref dst, 7 * width + at), ref table);
-                        bit8 = Five(ref At(ref s, lane8), bit8, ref At(ref dst, 8 * width + at), ref table);
-                        bit9 = Five(ref At(ref s, lane9), bit9, ref At(ref dst, 9 * width + at), ref table);
-                        bit10 = Five(ref At(ref s, lane10), bit10, ref At(ref dst, 10 * width + at), ref table);
-                        bit11 = Five(ref At(ref s, lane11), bit11, ref At(ref dst, 11 * width + at), ref table);
-                        bit12 = Five(ref At(ref s, lane12), bit12, ref At(ref dst, 12 * width + at), ref table);
+                        // Walk the same output position across equal-width lanes.
+                        ref byte row = ref At(ref dst, at);
+                        bit0 = Five(ref s, bit0, ref row, ref table);
+                        row = ref At(ref row, width);
+                        bit1 = Five(ref s, bit1, ref row, ref table);
+                        row = ref At(ref row, width);
+                        bit2 = Five(ref s, bit2, ref row, ref table);
+                        row = ref At(ref row, width);
+                        bit3 = Five(ref s, bit3, ref row, ref table);
+                        row = ref At(ref row, width);
+                        bit4 = Five(ref s, bit4, ref row, ref table);
+                        row = ref At(ref row, width);
+                        bit5 = Five(ref s, bit5, ref row, ref table);
+                        row = ref At(ref row, width);
+                        bit6 = Five(ref s, bit6, ref row, ref table);
+                        row = ref At(ref row, width);
+                        bit7 = Five(ref s, bit7, ref row, ref table);
+                        row = ref At(ref row, width);
+                        bit8 = Five(ref s, bit8, ref row, ref table);
+                        row = ref At(ref row, width);
+                        bit9 = Five(ref s, bit9, ref row, ref table);
+                        row = ref At(ref row, width);
+                        bit10 = Five(ref s, bit10, ref row, ref table);
+                        row = ref At(ref row, width);
+                        bit11 = Five(ref s, bit11, ref row, ref table);
+                        row = ref At(ref row, width);
+                        bit12 = Five(ref s, bit12, ref row, ref table);
                         at += 5;
                     } while (at <= barrier - 5);
                 }
 #endif
-                Tail(ref At(ref s, lane0), bytes0, bit0, ref At(ref dst, 0 * width + at), width - at, ref table);
-                Tail(ref At(ref s, lane1), bytes1, bit1, ref At(ref dst, 1 * width + at), width - at, ref table);
-                Tail(ref At(ref s, lane2), bytes2, bit2, ref At(ref dst, 2 * width + at), width - at, ref table);
-                Tail(ref At(ref s, lane3), bytes3, bit3, ref At(ref dst, 3 * width + at), width - at, ref table);
-                Tail(ref At(ref s, lane4), bytes4, bit4, ref At(ref dst, 4 * width + at), width - at, ref table);
-                Tail(ref At(ref s, lane5), bytes5, bit5, ref At(ref dst, 5 * width + at), width - at, ref table);
-                Tail(ref At(ref s, lane6), bytes6, bit6, ref At(ref dst, 6 * width + at), width - at, ref table);
-                Tail(ref At(ref s, lane7), bytes7, bit7, ref At(ref dst, 7 * width + at), width - at, ref table);
-                Tail(ref At(ref s, lane8), bytes8, bit8, ref At(ref dst, 8 * width + at), width - at, ref table);
-                Tail(ref At(ref s, lane9), bytes9, bit9, ref At(ref dst, 9 * width + at), width - at, ref table);
-                Tail(ref At(ref s, lane10), bytes10, bit10, ref At(ref dst, 10 * width + at), width - at, ref table);
-                Tail(ref At(ref s, lane11), bytes11, bit11, ref At(ref dst, 11 * width + at), width - at, ref table);
-                Tail(ref At(ref s, lane12), bytes12, bit12, ref At(ref dst, 12 * width + at), output.Length - 12 * width - at, ref table);
+                Tail(ref s, At(ref starts, 1), bit0, ref At(ref dst, at), width - at, ref table);
+                Tail(ref s, At(ref starts, 2), bit1, ref At(ref dst, width + at), width - at, ref table);
+                Tail(ref s, At(ref starts, 3), bit2, ref At(ref dst, 2 * width + at), width - at, ref table);
+                Tail(ref s, At(ref starts, 4), bit3, ref At(ref dst, 3 * width + at), width - at, ref table);
+                Tail(ref s, At(ref starts, 5), bit4, ref At(ref dst, 4 * width + at), width - at, ref table);
+                Tail(ref s, At(ref starts, 6), bit5, ref At(ref dst, 5 * width + at), width - at, ref table);
+                Tail(ref s, At(ref starts, 7), bit6, ref At(ref dst, 6 * width + at), width - at, ref table);
+                Tail(ref s, At(ref starts, 8), bit7, ref At(ref dst, 7 * width + at), width - at, ref table);
+                Tail(ref s, At(ref starts, 9), bit8, ref At(ref dst, 8 * width + at), width - at, ref table);
+                Tail(ref s, At(ref starts, 10), bit9, ref At(ref dst, 9 * width + at), width - at, ref table);
+                Tail(ref s, At(ref starts, 11), bit10, ref At(ref dst, 10 * width + at), width - at, ref table);
+                Tail(ref s, At(ref starts, 12), bit11, ref At(ref dst, 11 * width + at), width - at, ref table);
+                Tail(ref s, At(ref starts, 13), bit12, ref At(ref dst, 12 * width + at), output.Length - 12 * width - at, ref table);
             }
         }
     }
