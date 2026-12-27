@@ -441,15 +441,16 @@ internal static class FormatterRuntimeTraits
 
     /// <summary>Checks the exact allocating writer for sequences of UTF-16 length strings.</summary>
     /// <param name="compilation">The referenced runtime and framework metadata.</param>
-    /// <param name="bag">Whether the writer captures the concrete bag in add order.</param>
+    /// <param name="type">The generic sequence definition the runtime helper accepts.</param>
+    /// <param name="name">The exact allocating helper to bind.</param>
     /// <returns>Whether the consumer can allocate a string sequence record directly.</returns>
-    internal static bool HasStringSequenceRecord(Compilation compilation, bool bag = false)
+    internal static bool HasStringSequenceRecord(Compilation compilation,
+        string type = "System.Collections.Generic.IEnumerable`1", string name = "TryAllocateStringSequenceRecord")
     {
         var access = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
-        var sequence = compilation.GetTypeByMetadataName(bag
-            ? "System.Collections.Concurrent.ConcurrentBag`1" : "System.Collections.Generic.IEnumerable`1");
+        var sequence = compilation.GetTypeByMetadataName(type);
         return access is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && sequence is not null &&
-            access.GetMembers(bag ? "TryAllocateStringBagRecord" : "TryAllocateStringSequenceRecord").OfType<IMethodSymbol>().Any(method =>
+            access.GetMembers(name).OfType<IMethodSymbol>().Any(method =>
                 method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 0, ReturnsByRef: false, ReturnsByRefReadonly: false } &&
                 method.ReturnType is IArrayTypeSymbol { IsSZArray: true, ElementType.SpecialType: SpecialType.System_Byte } &&
                 method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None &&

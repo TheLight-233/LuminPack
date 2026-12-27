@@ -138,9 +138,9 @@ public static partial class LuminPackCollectionAccess
         return array.Length == 0 ? new byte[sizeof(int)] : LuminPackWriter.AllocateStringRun(array);
     }
 
-    /// <summary>Holds a short sorted set in GC-tracked slots.</summary>
+    /// <summary>Holds a bounded string sequence in GC-tracked slots.</summary>
     [InlineArray(StringSequenceLimit)]
-    private struct SortedStringSnapshot
+    private struct StringSnapshot
     {
         private string? _first;
     }
@@ -173,7 +173,7 @@ public static partial class LuminPackCollectionAccess
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static byte[] AllocateSortedStrings(SortedSet<string?> set, int count)
     {
-        SortedStringSnapshot buffer = default;
+        StringSnapshot buffer = default;
         return EncodeSortedStrings(set, ((Span<string?>)buffer).Slice(0, count));
     }
 

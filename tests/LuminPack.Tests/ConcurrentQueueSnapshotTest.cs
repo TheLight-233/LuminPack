@@ -108,6 +108,61 @@ public sealed class ConcurrentQueueSnapshotTest
         Assert.Equal(items, queue);
     }
 
+    /// <summary>Checks both sides of a ring wrap, multiple frozen segments and the local string storage boundary.</summary>
+    [Fact]
+    public void StringQueueSnapshotsKeepCompleteReferences()
+    {
+        Assert.Null(LuminPackCollectionAccess.TryAllocateStringQueueRecord(null));
+        Assert.Null(LuminPackCollectionAccess.TryAllocateStringBlockingRecord(null));
+        foreach (int count in new[] { 0, 1, 7, 8, 9, 31, 32, 33, 63, 64, 65, 128, 4096 })
+        {
+            var queue = new ConcurrentQueue<string?>();
+            for (int i = 0; i < 29; i++)
+            {
+                queue.Enqueue("removed");
+                Assert.True(queue.TryDequeue(out _));
+            }
+            for (int i = 0; i < count; i++)
+            {
+                if (i == 17 || i == 52)
+                    _ = queue.ToArray();
+                queue.Enqueue((i % 7) switch
+                {
+                    0 => null,
+                    1 => "",
+                    2 => "\u00C5-" + i,
+                    3 => "\u754C-" + i,
+                    4 when i == 4 => new string('a', 4097),
+                    _ => "slot-" + i
+                });
+            }
+            var contents = queue.ToArray();
+            byte[] expected = LuminPackSerializer.Serialize(contents);
+            using var wrapper = new BlockingCollection<string?>(queue, count + 1);
+            wrapper.CompleteAdding();
+            byte[]? direct = LuminPackCollectionAccess.TryAllocateStringQueueRecord(queue);
+            if (RuntimeFeature.IsDynamicCodeCompiled && RuntimeInformation.ProcessArchitecture is (Architecture.X64 or Architecture.Arm64) &&
+                Environment.Version is { Major: 10 or 11, Minor: 0 } && Type.GetType("Mono.RuntimeStructs") is null)
+                Assert.NotNull(direct);
+            if (direct is not null)
+            {
+                Assert.Equal(expected, direct);
+                Assert.Equal(expected, LuminPackCollectionAccess.TryAllocateStringBlockingRecord(wrapper));
+            }
+            Assert.Equal(expected, LuminPackSerializer.Serialize(queue));
+            Assert.Equal(expected, LuminPackSerializer.Serialize(wrapper));
+            Assert.Equal(contents, queue.ToArray());
+            Assert.Equal(count, wrapper.Count);
+        }
+
+        using var other = new BlockingCollection<string?>(new ConcurrentStack<string?>(["first", null, "last"]));
+        Assert.Null(LuminPackCollectionAccess.TryAllocateStringBlockingRecord(other));
+        Assert.Equal(LuminPackSerializer.Serialize(other.ToArray()), LuminPackSerializer.Serialize(other));
+        var disposed = new BlockingCollection<string?>();
+        disposed.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => LuminPackSerializer.Serialize(disposed));
+    }
+
     /// <summary>Checks a wrapped queue, bounded writes, completion and disposal of its blocking wrapper.</summary>
     [Fact]
     public void BlockingSnapshotsObserveTheOriginalProducer()
@@ -272,6 +327,45 @@ public sealed class ConcurrentQueueSnapshotTest
         }
 
         static long Encode(int value) => ((long)~value << 32) | (uint)value;
+    }
+
+    /// <summary>Checks slot publication and the backpatched count as a string queue moves across segments.</summary>
+    [Fact]
+    public async Task ConcurrentStringSnapshotsPreserveFifoOrder()
+    {
+        var items = Enumerable.Range(0, 256).Select(i => i.ToString()).ToArray();
+        var queue = new ConcurrentQueue<string>(items.Take(128));
+        using var started = new ManualResetEventSlim();
+        using var stop = new CancellationTokenSource();
+        var producer = Task.Factory.StartNew(() =>
+        {
+            int next = 128;
+            while (!stop.IsCancellationRequested)
+            {
+                queue.Enqueue(items[next++ & 255]);
+                queue.TryDequeue(out _);
+                started.Set();
+            }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        try
+        {
+            Assert.True(started.Wait(TimeSpan.FromSeconds(10)));
+            for (int i = 0; i < 256; i++)
+            {
+                var wire = LuminPackSerializer.Serialize(queue);
+                var snapshot = LuminPackSerializer.Deserialize<string[]>(wire)!;
+                Assert.InRange(snapshot.Length, 128, 129);
+                int first = Array.IndexOf(items, snapshot[0]);
+                Assert.InRange(first, 0, 255);
+                for (int j = 1; j < snapshot.Length; j++)
+                    Assert.Equal(items[(first + j) & 255], snapshot[j]);
+            }
+        }
+        finally
+        {
+            stop.Cancel();
+            await producer;
+        }
     }
 
     private sealed class DerivedQueue : ConcurrentQueue<int> { }

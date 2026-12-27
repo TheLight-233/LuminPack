@@ -286,7 +286,8 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
         // Fixed UTF-16 length writers only apply to the matching profile. Reads still follow the formatter graph.
         if (api == SerializerApi.SerializeArray && profile != RootEntry.DefaultProfile &&
             bodyKey.Shape.Kind is EntryKind.CompoundDirect or EntryKind.StringSequenceRecord or EntryKind.ImmutableStringArrayRecord or
-                EntryKind.StringBagRecord or EntryKind.StringMapRecord)
+                EntryKind.StringBagRecord or EntryKind.StringQueueRecord or EntryKind.StringBlockingRecord or
+                EntryKind.StringMapRecord)
             bodyKey = (api, EntryShape.Pooled, false);
         if (api == SerializerApi.SerializeArray && bodyKey.Shape.AllocatesText && profile != RootEntry.DefaultProfile)
             bodyKey = (api, new EntryShape(bodyKey.Shape.Kind), measured);
@@ -643,7 +644,8 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
             return RawWrite;
         if (shape.Kind is EntryKind.RawBagRecord or EntryKind.RawQueueRecord or EntryKind.RawBlockingRecord or
             EntryKind.RawStackRecord or EntryKind.RawImmutableRecord or
-            EntryKind.StringSequenceRecord or EntryKind.ImmutableStringArrayRecord or EntryKind.StringBagRecord or EntryKind.StringMapRecord)
+            EntryKind.StringSequenceRecord or EntryKind.ImmutableStringArrayRecord or EntryKind.StringBagRecord or
+            EntryKind.StringQueueRecord or EntryKind.StringBlockingRecord or EntryKind.StringMapRecord)
         {
             string family = shape.Kind switch
             {
@@ -653,6 +655,8 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
                 EntryKind.RawStackRecord => "Stack",
                 EntryKind.StringSequenceRecord or EntryKind.ImmutableStringArrayRecord => "StringSequence",
                 EntryKind.StringBagRecord => "StringBag",
+                EntryKind.StringQueueRecord => "StringQueue",
+                EntryKind.StringBlockingRecord => "StringBlocking",
                 EntryKind.StringMapRecord => "StringMap",
                 _ => "Immutable",
             };

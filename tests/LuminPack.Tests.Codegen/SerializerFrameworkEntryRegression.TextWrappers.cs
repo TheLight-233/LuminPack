@@ -103,12 +103,16 @@ internal static partial class SerializerFrameworkEntryRegression
                     var stack = ImmutableStack.CreateRange(System.Linq.Enumerable.Reverse(items));
                     var wrapper = new Collection<string>(list);
                     var bag = new System.Collections.Concurrent.ConcurrentBag<string>(items);
+                    var queue = new System.Collections.Concurrent.ConcurrentQueue<string>(items);
+                    using var blocking = new System.Collections.Concurrent.BlockingCollection<string>(queue);
                     using var buffer = new LuminBufferWriter(true);
                     LuminPackSerializer.Serialize(items, buffer);
                     var expected = buffer.GetSpan();
                     if (!expected.SequenceEqual(LuminPackSerializer.Serialize(items)) ||
                         !expected.SequenceEqual(LuminPackSerializer.Serialize(list)) ||
                         !expected.SequenceEqual(LuminPackSerializer.Serialize(bag)) ||
+                        !expected.SequenceEqual(LuminPackSerializer.Serialize(queue)) ||
+                        !expected.SequenceEqual(LuminPackSerializer.Serialize(blocking)) ||
                         !expected.SequenceEqual(LuminPackSerializer.Serialize(immutable)) ||
                         !expected.SequenceEqual(LuminPackSerializer.Serialize(stack)) ||
                         !expected.SequenceEqual(LuminPackSerializer.Serialize<IImmutableStack<string>>(stack)) ||
@@ -123,6 +127,8 @@ internal static partial class SerializerFrameworkEntryRegression
                     var utf8 = LuminPackSerializer.Serialize<Collection<string>, LuminPackUtf8LengthOptions>(wrapper);
                     if (expected.SequenceEqual(utf8) ||
                         !utf8.AsSpan().SequenceEqual(LuminPackSerializer.Serialize<System.Collections.Concurrent.ConcurrentBag<string>, LuminPackUtf8LengthOptions>(bag)) ||
+                        !utf8.AsSpan().SequenceEqual(LuminPackSerializer.Serialize<System.Collections.Concurrent.ConcurrentQueue<string>, LuminPackUtf8LengthOptions>(queue)) ||
+                        !utf8.AsSpan().SequenceEqual(LuminPackSerializer.Serialize<System.Collections.Concurrent.BlockingCollection<string>, LuminPackUtf8LengthOptions>(blocking)) ||
                         !utf8.AsSpan().SequenceEqual(LuminPackSerializer.Serialize<ImmutableArray<string>, LuminPackUtf8LengthOptions>(immutable)) ||
                         !utf8.AsSpan().SequenceEqual(LuminPackSerializer.Serialize<ImmutableStack<string>, LuminPackUtf8LengthOptions>(stack)) ||
                         !utf8.AsSpan().SequenceEqual(LuminPackSerializer.Serialize<string[], LuminPackUtf8LengthOptions>(items)))
@@ -139,7 +145,10 @@ internal static partial class SerializerFrameworkEntryRegression
         const string operation = "TryAllocateStringSequenceRecord";
         const string stackWriter = "WriteImmutableStringStack";
         const string bagWriter = "TryAllocateStringBagRecord";
-        foreach (string? hidden in mode == "Minimal" ? new string?[] { null, operation, stackWriter, bagWriter, null } : [null])
+        const string queueWriter = "TryAllocateStringQueueRecord";
+        const string blockingWriter = "TryAllocateStringBlockingRecord";
+        foreach (string? hidden in mode == "Minimal" ? new string?[]
+            { null, operation, stackWriter, bagWriter, queueWriter, blockingWriter, null } : [null])
         {
             bool available = hidden != operation;
             var current = hidden is null ? compilation : compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
@@ -150,6 +159,10 @@ internal static partial class SerializerFrameworkEntryRegression
             int arrays = Trees(driver).Sum(text => text.Split("ImmutableCollectionsMarshal.AsArray(value)", StringSplitOptions.None).Length - 1);
             int stacks = Trees(driver).Sum(text => text.Split(stackWriter + "(", StringSplitOptions.None).Length - 1);
             int bags = Trees(driver).Sum(text => text.Split(bagWriter + "(", StringSplitOptions.None).Length - 1);
+            int queues = Trees(driver).Sum(text => text.Split(queueWriter + "(", StringSplitOptions.None).Length - 1);
+            int blocking = Trees(driver).Sum(text => text.Split(blockingWriter + "(", StringSplitOptions.None).Length - 1);
+            Require(queues == (hidden == queueWriter ? 0 : 1), $"Unexpected string queue writer count {queues} in {mode}.");
+            Require(blocking == (hidden == blockingWriter ? 0 : 1), $"Unexpected blocking string writer count {blocking} in {mode}.");
             Require(bags == (hidden == bagWriter ? 0 : 1), $"Unexpected concurrent string bag writer count {bags} in {mode}.");
             Require(stacks == (hidden == stackWriter ? 0 : 2), $"Unexpected immutable string stack writer count {stacks} in {mode}.");
             Require(arrays == (available ? 1 : 0), $"Unexpected immutable string array entry count {arrays} in {mode}.");

@@ -5,6 +5,8 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using LuminPack.Core;
+using LuminPack.Option;
+using LuminPack.Utility;
 
 namespace LuminPack.Code;
 
@@ -62,9 +64,29 @@ public static partial class LuminPackCollectionAccess
     public static byte[]? TryAllocateBlockingRecord<T>(BlockingCollection<T>? collection) where T : unmanaged =>
         BlockingQueue<T>.Get(collection) is { } queue ? TryAllocateQueueRecord(queue) : null;
 
+    /// <summary>Encodes a single observation of a string queue with the UTF-16 length profile.</summary>
+    /// <param name="queue">The source queue.</param>
+    /// <returns>The complete record or null before any observation for the ordinary writer.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static byte[]? TryAllocateStringQueueRecord(ConcurrentQueue<string?>? queue)
+    {
+        if (queue is null || queue.GetType() != typeof(ConcurrentQueue<string?>) ||
+            !ConcurrentQueueSegments<string?>.Observation.Available)
+            return null;
+
+        return ConcurrentQueueSegments<string?>.Observation.AllocateStrings(queue);
+    }
+
+    /// <summary>Encodes one preserved queue of strings inside a blocking collection.</summary>
+    /// <param name="collection">The source blocking collection.</param>
+    /// <returns>The record or null before observing a custom producer.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static byte[]? TryAllocateStringBlockingRecord(BlockingCollection<string?>? collection) =>
+        TryAllocateStringQueueRecord(BlockingQueue<string?>.Get(collection));
+
     /// <summary>Checks the producer field separately from the concurrent queue layout.</summary>
-    /// <typeparam name="T">The raw element selected by the generator.</typeparam>
-    private static class BlockingQueue<T> where T : unmanaged
+    /// <typeparam name="T">The element selected by the generator.</typeparam>
+    private static class BlockingQueue<T>
     {
         private static readonly int Producer = Probe();
 
@@ -156,7 +178,7 @@ public static partial class LuminPackCollectionAccess
                 out int start, [UnsafeAccessorType(SegmentRef)] out object tail, out int end);
 
             /// <summary>Checks a wrapped partial segment, a grown queue and preservation after removal and clear.</summary>
-            /// <returns>Whether the observations use the expected positions, item bytes and publication markers.</returns>
+            /// <returns>Whether the observations use the expected positions, item bytes or identities, and publication markers.</returns>
             private static bool Probe()
             {
                 var queue = new ConcurrentQueue<T>();
@@ -166,30 +188,31 @@ public static partial class LuminPackCollectionAccess
                     if (!queue.TryDequeue(out _))
                         return false;
                 }
-                T item = default!;
-                for (int i = 1; i <= 20; i++)
+                T[]? references = null;
+                if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
                 {
-                    Bytes(ref item).Fill((byte)i);
-                    queue.Enqueue(item);
+                    if (typeof(T) != typeof(string))
+                        return false;
+                    references = new T[60];
+                    for (int i = 0; i < references.Length; i++)
+                        references[i] = (T)(object)new string((char)(i + 1), 1);
                 }
+                for (int i = 1; i <= 20; i++)
+                    queue.Enqueue(Sample(i));
                 Capture(queue, out var first, out int position, out var last, out int limit);
                 if (first != last || position != 28 || limit != 48 + 64)
                     return false;
 
                 // The first snapshot freezes a partial ring. Additional items occupy two new rings.
                 for (int i = 21; i <= 60; i++)
-                {
-                    Bytes(ref item).Fill((byte)i);
-                    queue.Enqueue(item);
-                }
+                    queue.Enqueue(Sample(i));
                 Capture(queue, out var segment, out int start, out var tail, out int end);
                 if (segment != first || start != position || segment == tail)
                     return false;
                 queue.Enqueue(default!);
                 for (int i = 1; i <= 60; i++)
                 {
-                    Bytes(ref item).Fill((byte)i);
-                    if (!queue.TryDequeue(out var value) || !Bytes(ref value).SequenceEqual(Bytes(ref item)))
+                    if (!queue.TryDequeue(out var value) || !Matches(ref value, i))
                         return false;
                 }
                 queue.Clear();
@@ -205,9 +228,8 @@ public static partial class LuminPackCollectionAccess
                     {
                         int index = (start + i) & (slots.Length - 1);
                         ref byte slot = ref Slot(slots, index);
-                        Bytes(ref item).Fill((byte)++observed);
                         if (Volatile.Read(ref LuminFieldLayout.Field<int>(ref slot, Sequence)) != start + i + 1 ||
-                            !Bytes(ref LuminFieldLayout.Field<T>(ref slot, Item)).SequenceEqual(Bytes(ref item)))
+                            !Matches(ref LuminFieldLayout.Field<T>(ref slot, Item), ++observed))
                             return false;
                     }
                     if (segment == tail)
@@ -216,6 +238,23 @@ public static partial class LuminPackCollectionAccess
                     start = 0;
                 }
                 return false;
+
+                T Sample(int index)
+                {
+                    if (references is not null)
+                        return references[index - 1];
+                    T item = default!;
+                    Bytes(ref item).Fill((byte)index);
+                    return item;
+                }
+
+                bool Matches(ref T value, int index)
+                {
+                    if (references is not null)
+                        return ReferenceEquals(value, references[index - 1]);
+                    T expected = Sample(index);
+                    return Bytes(ref value).SequenceEqual(Bytes(ref expected));
+                }
             }
 
             /// <summary>Gets the observed length, including a possible wrap of the signed position counters.</summary>
@@ -265,6 +304,80 @@ public static partial class LuminPackCollectionAccess
                     count = checked(count + CheckedLength(segment, 0, tail, end, capacity));
                 } while (segment != tail);
                 return count;
+            }
+
+            /// <summary>Encodes one observation in bounded batches of acquired references.</summary>
+            /// <param name="queue">The exact queue of strings.</param>
+            /// <returns>The complete record or null before observing an unsupported element type.</returns>
+            internal static byte[]? AllocateStrings(ConcurrentQueue<T> queue)
+            {
+                if (typeof(T) != typeof(string))
+                    return null;
+
+                Capture(queue, out object segment, out int start, out object tail, out int end);
+                StringSnapshot local = default;
+                Span<string?> items = local;
+                int filled = 0, count = 0, header = 0;
+                int stride = Stride, sequenceOffset = Sequence, itemOffset = Item;
+                LuminBufferWriter? owner = null;
+                LuminPackWriter writer = default;
+                try
+                {
+                    while (true)
+                    {
+                        var slots = LuminFieldLayout.Field<Array>(segment, Slots);
+                        int length = CheckedLength(segment, start, tail, end, slots.Length);
+                        count = checked(count + length);
+                        int mask = slots.Length - 1;
+                        ref byte first = ref MemoryMarshal.GetArrayDataReference(slots);
+                        while (length != 0)
+                        {
+                            if (filled == items.Length)
+                            {
+                                if (owner == null)
+                                {
+                                    owner = LuminBufferWriterPool.Rent();
+                                    writer = new LuminPackWriter(owner);
+                                    header = writer.BeginCollection();
+                                }
+                                writer.WriteStrings<LuminPackUtf16LengthOptions>(items);
+                                filled = 0;
+                            }
+                            int run = Math.Min(length, items.Length - filled);
+                            var target = items.Slice(filled, run);
+                            for (int i = 0; i < run; i++)
+                            {
+                                int position = unchecked(start + i);
+                                ref byte slot = ref QueueSlot(ref first, position & mask, stride);
+                                ref int sequence = ref LuminFieldLayout.Field<int>(ref slot, sequenceOffset);
+                                if (Volatile.Read(ref sequence) != unchecked(position + 1))
+                                    WaitForPublication(ref sequence, position & mask, mask);
+                                target[i] = LuminFieldLayout.Field<string?>(ref slot, itemOffset);
+                            }
+                            start = unchecked(start + run);
+                            length -= run;
+                            filled += run;
+                        }
+                        if (segment == tail)
+                            break;
+                        segment = Volatile.Read(ref LuminFieldLayout.Field<object>(segment, Next));
+                        start = 0;
+                    }
+                    if (owner == null)
+                        return filled == 0 ? new byte[sizeof(int)] : LuminPackWriter.AllocateStringRun(items.Slice(0, filled));
+
+                    writer.WriteStrings<LuminPackUtf16LengthOptions>(items.Slice(0, filled));
+                    writer.EndCollection(header, count);
+                    writer.CheckBuffer();
+                    var result = LuminPackMarshal.AllocateUninitializedArray<byte>(writer.CurrentIndex);
+                    writer.GetSpan().CopyTo(result);
+                    return result;
+                }
+                finally
+                {
+                    if (owner != null)
+                        LuminBufferWriterPool.Return(owner);
+                }
             }
 
             /// <summary>Writes complete runs to a single exact array using the same acquired slots as the writer.</summary>

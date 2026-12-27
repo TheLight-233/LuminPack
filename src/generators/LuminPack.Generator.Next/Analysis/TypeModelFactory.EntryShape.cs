@@ -244,12 +244,24 @@ internal static partial class TypeModelFactory
                 FormatterRuntimeTraits.HasStringSequenceRecord(_compilation))
                 return new EntryShape(EntryKind.ImmutableStringArrayRecord);
             if (HasRetainedDirectWrite && !Options.Unity &&
-                member is SpecialMember { Formatter.Definition: "System.Collections.Concurrent.ConcurrentBag" } &&
-                type is INamedTypeSymbol { TypeArguments.Length: 1 } stringBag &&
-                stringBag.TypeArguments[0].SpecialType == SpecialType.System_String &&
-                IsFrameworkCollection(stringBag, "System.Collections.Concurrent.ConcurrentBag`1") &&
-                FormatterRuntimeTraits.HasStringSequenceRecord(_compilation, bag: true))
-                return new EntryShape(EntryKind.StringBagRecord);
+                member is SpecialMember { Formatter.Definition: var sequenceName } &&
+                type is INamedTypeSymbol { TypeArguments.Length: 1 } strings &&
+                strings.TypeArguments[0].SpecialType == SpecialType.System_String)
+            {
+                var (kind, method) = sequenceName switch
+                {
+                    "System.Collections.Concurrent.ConcurrentBag" =>
+                        (EntryKind.StringBagRecord, "TryAllocateStringBagRecord"),
+                    "System.Collections.Concurrent.ConcurrentQueue" =>
+                        (EntryKind.StringQueueRecord, "TryAllocateStringQueueRecord"),
+                    "System.Collections.Concurrent.BlockingCollection" =>
+                        (EntryKind.StringBlockingRecord, "TryAllocateStringBlockingRecord"),
+                    _ => (default, null),
+                };
+                if (method is not null && IsFrameworkCollection(strings, sequenceName + "`1") &&
+                    FormatterRuntimeTraits.HasStringSequenceRecord(_compilation, sequenceName + "`1", method))
+                    return new EntryShape(kind);
+            }
             if (HasRetainedDirectWrite && !Options.Unity && IsStringSequence(type, member) &&
                 FormatterRuntimeTraits.HasStringSequenceRecord(_compilation))
                 return new EntryShape(EntryKind.StringSequenceRecord);

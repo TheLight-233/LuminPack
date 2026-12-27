@@ -231,6 +231,12 @@ internal enum EntryKind
 
     /// <summary>A concurrent string bag captured in sequential add order.</summary>
     StringBagRecord,
+
+    /// <summary>A string queue captured before encoding its contents.</summary>
+    StringQueueRecord,
+
+    /// <summary>A blocking collection backed by a queue of strings.</summary>
+    StringBlockingRecord,
 }
 
 /// <summary>The write and read forms of a closed binary entry.</summary>
