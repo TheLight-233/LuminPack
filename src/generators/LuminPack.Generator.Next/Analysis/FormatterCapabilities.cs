@@ -458,6 +458,8 @@ internal static class FormatterCapabilities
             if (concrete is "ImmutableStack" or "ImmutableQueue" && modern && !unity &&
                 named.TypeArguments[0].SpecialType == SpecialType.System_String && FormatterImmutableTraits.HasStringStackWriter(compilation))
                 result.Add("ImmutableStringStackCursor");
+            if (concrete is "ImmutableStack" or "ImmutableQueue" && modern && !unity && FormatterImmutableTraits.HasStackItem(compilation))
+                result.Add("ImmutableJsonStackItem");
             if (concrete == "ImmutableQueue" && FormatterImmutableTraits.HasQueueTraversal(compilation))
             {
                 result.Add("ImmutableQueueTraversal");

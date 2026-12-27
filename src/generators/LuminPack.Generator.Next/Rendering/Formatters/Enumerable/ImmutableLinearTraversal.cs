@@ -119,7 +119,7 @@ internal static class ImmutableLinearTraversal
         w.Open();
         if (!queue)
             w.Line("bool firstElement = true;");
-        w.Line("foreach (var item in stack)");
+        WriteJsonStackLoop(w, c.Supports("ImmutableJsonStackItem"), "stack");
         w.Open();
         EmitElement();
         w.Close();
@@ -145,6 +145,15 @@ internal static class ImmutableLinearTraversal
         // Preserve the root's separator state and its original element formatter calls.
         void EmitElement() => JsonSequenceElementWriter.Emit(w, set, c.Sequence, c.Scalar, owner, "output", "firstElement", utf8Only: true);
     }
+
+    /// <summary>Captures one item from a concrete immutable stack while preserving the caller's formatter loop.</summary>
+    /// <param name="w">The generated source writer.</param>
+    /// <param name="hasCursor">Whether Core exposes a checked head and tail operation.</param>
+    /// <param name="stack">A mutable local holding the remaining immutable stack.</param>
+    internal static void WriteJsonStackLoop(CodeWriter w, bool hasCursor, string stack) =>
+        w.Line(hasCursor
+            ? "while (" + CoreAccess + ".TryTakeImmutableStackItem(ref " + stack + ", out var item))"
+            : "foreach (var item in " + stack + ")");
 
     /// <summary>Emits lease.</summary>
     /// <param name="c">The case or formatter context in scope.</param>

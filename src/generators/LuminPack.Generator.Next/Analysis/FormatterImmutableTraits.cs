@@ -168,6 +168,23 @@ internal static class FormatterImmutableTraits
             SymbolEqualityComparer.Default.Equals(method.Parameters[index].Type, type.Construct(method.TypeParameters[0]));
     }
 
+    /// <summary>Checks the operation that captures a complete item from a local immutable stack.</summary>
+    /// <param name="compilation">The consuming compilation and its Core reference.</param>
+    /// <returns>Whether the exact stack, element and passing conventions are available.</returns>
+    internal static bool HasStackItem(Compilation compilation)
+    {
+        var access = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
+        var stack = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableStack`1");
+        return access is { IsStatic: true, DeclaredAccessibility: Accessibility.Public } && stack is { IsSealed: true } &&
+            access.GetMembers("TryTakeImmutableStackItem").OfType<IMethodSymbol>().Any(method =>
+                method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, Parameters.Length: 2,
+                    ReturnsByRef: false, ReturnsByRefReadonly: false, ReturnType.SpecialType: SpecialType.System_Boolean } &&
+                Unconstrained(method.TypeParameters[0]) && !method.TypeParameters[0].HasNotNullConstraint &&
+                method.Parameters[0].RefKind == RefKind.Ref && method.Parameters[1].RefKind == RefKind.Out &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, stack.Construct(method.TypeParameters[0])) &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, method.TypeParameters[0]));
+    }
+
     /// <summary>Checks the wire-order comparison for an immutable set of raw elements.</summary>
     /// <param name="compilation">The consumer compilation.</param>
     /// <param name="set">The immutable set being formatted.</param>

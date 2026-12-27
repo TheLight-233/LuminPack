@@ -270,7 +270,7 @@ internal static class ImmutableQueueOwnerFile
                     w.Line(w.MethodImpl("NoInlining"));
                     w.Line("static void WriteStack(ref " + jsonWriter + " elementWriter, " + stack + " stack, ref bool isFirstElement)");
                     w.Open();
-                    w.Line("foreach (var item in stack)");
+                    ImmutableLinearTraversal.WriteJsonStackLoop(w, set.FindFormatter(queue)?.Supports("ImmutableJsonStackItem") == true, "stack");
                     w.Open();
                     JsonSequenceElementWriter.Emit(w, set, queue, scalar, elementOwner, "elementWriter", "isFirstElement");
                     w.Close();

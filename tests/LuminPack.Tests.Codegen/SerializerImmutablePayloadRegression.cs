@@ -36,6 +36,7 @@ internal static class SerializerImmutablePayloadRegression
         const string ChangedStrings = "ReadChangedUtf16LengthStrings";
         const string JsonArray = "CountAndMatchStringArray";
         const string JsonSpan = "ReadMatchingStringRun";
+        const string StackItem = "TryTakeImmutableStackItem";
         const string JsonChain = "ReadMatchingStackRun";
         const string TextQueue = "CreateImmutableTextQueue";
         const string JsonHash = "CreateJsonImmutableDictionary";
@@ -47,9 +48,9 @@ internal static class SerializerImmutablePayloadRegression
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
         string[][] omissions = [[], [StringMap], [StringSet], [IdentitySet], [List], [Dictionary], [Queue], [Stack], [Rewrap],
-            [Traversal], [Reversal], [StackWriter], [RecordWriter], [Borrow],
+            [Traversal], [Reversal], [StackWriter], [StackItem], [RecordWriter], [Borrow],
             [ChangedStrings], [JsonArray], [JsonSpan], [JsonChain], [TextQueue], [OrderedSet], [HashFactory], [OrderedJsonSet], [JsonHash], [JsonSeed], [JsonSorted], [StringMap, StringSet, IdentitySet, List, Dictionary, Queue, Stack, Rewrap, Traversal, Reversal,
-                StackWriter, RecordWriter, Borrow, ChangedStrings, OrderedSet, HashFactory, OrderedJsonSet, JsonHash, JsonSeed, JsonSorted, JsonArray, JsonSpan, JsonChain, TextQueue], []];
+                StackWriter, StackItem, RecordWriter, Borrow, ChangedStrings, OrderedSet, HashFactory, OrderedJsonSet, JsonHash, JsonSeed, JsonSorted, JsonArray, JsonSpan, JsonChain, TextQueue], []];
         bool checkCandidate = true;
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -72,10 +73,12 @@ internal static class SerializerImmutablePayloadRegression
                 if (!generated.SequenceEqual(Sources(Create().RunGenerators(input))))
                     throw new InvalidOperationException("Stale immutable capability in " + mode);
                 string all = string.Join("\n", generated);
-                foreach (string helper in new[] { IdentitySet, List, Dictionary, Queue, ChangedStrings, JsonHash, JsonSorted })
+                foreach (string helper in new[] { IdentitySet, List, Dictionary, Queue, ChangedStrings, JsonHash, JsonSorted, StackItem })
                     if (all.Contains("." + helper + "(", StringComparison.Ordinal) ==
                         missing.Contains(helper))
                         throw new InvalidOperationException("Incorrect selection of " + helper + " in " + mode);
+                if (all.Contains(".TryTakeImmutableStackItem(ref value, out var item)", StringComparison.Ordinal) == missing.Contains(StackItem))
+                    throw new InvalidOperationException("Stale concrete JSON stack selection in " + mode);
                 if (all.Contains("." + JsonSeed + "(", StringComparison.Ordinal) !=
                     (!missing.Contains(JsonSeed) && !missing.Contains(JsonHash)))
                     throw new InvalidOperationException("Stale seeded JSON dictionary selection in " + mode);
@@ -377,7 +380,10 @@ internal static class SerializerImmutablePayloadRegression
                 if (!queue.SequenceEqual(names))
                     throw new Exception("Incorrect JSON queue order.");
                 IImmutableList<string> textList = ImmutableList.CreateRange(names);
-                IImmutableStack<string> textStack = ImmutableStack.CreateRange(names.Reverse());
+                var concreteTextStack = ImmutableStack.CreateRange(names.Reverse());
+                IImmutableStack<string> textStack = concreteTextStack;
+                if (LuminPackSerializer.SerializeJson(concreteTextStack) != queueJson || LuminPackSerializer.SerializeJson(textStack) != queueJson)
+                    throw new Exception("Incorrect JSON stack order.");
                 var strings = LuminPackSerializer.Serialize(names);
                 LuminPackSerializer.Deserialize(strings, ref textList);
                 LuminPackSerializer.Deserialize(strings, ref textStack);

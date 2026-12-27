@@ -11,6 +11,49 @@ namespace LuminPackUnitTest;
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class ImmutableTextSequenceTest
 {
+#if NET10_0_OR_GREATER && !LUMINPACK_TEST_NETSTANDARD_CORE
+    /// <summary>Checks that a null element is distinct from the empty sentinel and the original root remains intact.</summary>
+    [Fact]
+    public void StackCursorOnlyConsumesItsLocal()
+    {
+        var expected = new object();
+        var root = ImmutableStack<object?>.Empty.Push(expected).Push(null);
+        var local = root;
+        Assert.True(global::LuminPack.Code.LuminPackCollectionAccess.TryTakeImmutableStackItem(ref local, out var item));
+        Assert.Null(item);
+        Assert.Same(root.Pop(), local);
+        Assert.True(global::LuminPack.Code.LuminPackCollectionAccess.TryTakeImmutableStackItem(ref local, out item));
+        Assert.Same(expected, item);
+        Assert.False(global::LuminPack.Code.LuminPackCollectionAccess.TryTakeImmutableStackItem(ref local, out item));
+        Assert.Null(item);
+        Assert.Same(ImmutableStack<object?>.Empty, local);
+        Assert.Null(root.Peek());
+        Assert.Same(expected, root.Pop().Peek());
+    }
+#endif
+
+    /// <summary>Checks captured stack order before and after the queue caches a reverse traversal.</summary>
+    [Fact]
+    public void JsonStackAndQueueSegmentsKeepTheirOwnOrder()
+    {
+        string[] values = ["front", null!, "", "a\nb", "\u4e2d", "tail", new string('x', 65)];
+        var stack = ImmutableStack.CreateRange(values.Reverse());
+        var queue = ImmutableQueue.CreateRange(values.Take(2));
+        foreach (string item in values.Skip(2))
+            queue = queue.Enqueue(item);
+
+        string expected = LuminPackSerializer.SerializeJson(values);
+        Assert.Equal(expected, LuminPackSerializer.SerializeJson(stack));
+        Assert.Equal(expected, LuminPackSerializer.SerializeJson<IImmutableStack<string>>(stack));
+        Assert.Equal(expected, LuminPackSerializer.SerializeJson(queue));
+        Assert.Equal(expected, LuminPackSerializer.SerializeJson<IImmutableQueue<string>>(queue));
+        Assert.Equal(values, queue.ToArray());
+        Assert.Equal(expected, LuminPackSerializer.SerializeJson(queue));
+        Assert.Equal(expected, LuminPackSerializer.SerializeJson<IImmutableQueue<string>>(queue));
+        Assert.Equal(values, stack.ToArray());
+        Assert.Equal("[]", LuminPackSerializer.SerializeJson(ImmutableStack<string>.Empty));
+    }
+
     /// <summary>Exercises the concrete and interface readers with every built-in string framing.</summary>
     [Fact]
     public void EqualBinarySequencesReuseOnlyVerifiedInstances()

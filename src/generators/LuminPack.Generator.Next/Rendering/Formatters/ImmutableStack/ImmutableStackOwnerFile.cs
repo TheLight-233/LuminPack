@@ -237,7 +237,7 @@ internal static class ImmutableStackOwnerFile
                     w.Blank();
                     w.Line("writer.WriteArrayStart<TLuminProfile>();");
                     w.Line("bool isFirst = true;");
-                    w.Line("foreach (var item in value)");
+                    ImmutableLinearTraversal.WriteJsonStackLoop(w, set.FindFormatter(sequence)?.Supports("ImmutableJsonStackItem") == true, "value");
                     w.Open();
                     JsonSequenceElementWriter.Emit(w, set, sequence, scalar, elementOwner);
                     w.Close();

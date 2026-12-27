@@ -968,7 +968,10 @@ internal static class EnumerableOwnerTemplate
                             w.Open();
                         w.Line("bool isFirst = true;");
                         string source = concurrentStack ? context.Source("value") : "value";
-                        w.Line("foreach (var item in " + source + ")");
+                        if (sequence.StartsWith("global::System.Collections.Immutable.ImmutableStack<", StringComparison.Ordinal))
+                            ImmutableLinearTraversal.WriteJsonStackLoop(w, context.Supports("ImmutableJsonStackItem"), source);
+                        else
+                            w.Line("foreach (var item in " + source + ")");
                         w.Open();
                         if (fact.Family.Kind == CollectionKind.HashSet || scalar == "string")
                             JsonSequenceElementWriter.Emit(w, set, sequence, scalar, elementOwner, utf8Only: true);
