@@ -18,7 +18,7 @@
 
 **English** · [简体中文](docs/README.cn.md)
 
-[Install](#installation) · [Example](#quick-start) · [Benchmarks](#benchmarks) · [Runtimes](#languages) · [Guides](#guides)
+[Install](#installation) · [Example](#quick-start) · [Compression](#compression) · [Benchmarks](#benchmarks) · [Runtimes](#languages) · [Guides](#guides)
 
 </div>
 
@@ -266,6 +266,51 @@ The program prints `True`. Following both exits returns to the same room instanc
 [Shared references and cycles →](docs/versioning.md#reference-tracking)
 
 </details>
+
+<a id="compression"></a>
+
+## 🗜️ Compression
+
+Use `LuminCompressor` on the serialized `bytes` from the [quick start](#quick-start), or mark an unmanaged array member with `[LuminPackCompress]` to compress just that array. The default writer uses **LUM3 Turbo**. The reader detects LUM3 and LUM2 automatically.
+
+```csharp
+using LuminPack.Utility;
+
+byte[] frame = LuminCompressor.Compress(bytes);
+byte[] unpacked = LuminCompressor.Decompress(frame);
+```
+
+Pass a second argument to choose a writer, for example `LuminCompressor.Compress(bytes, LuminCompression.Compact)`. All four LUM3 profiles share one decoder.
+
+**Local measurements (non-CI)** · Apple M5 Pro · ARM64 · .NET 11.0.1 Release · 12 Silesia files · `9e7ab721`
+
+| Writer | When to use it | Compress MB/s ↑ | Decompress MB/s ↑ | Size vs. input ↓ |
+| --- | --- | ---: | ---: | ---: |
+| LUM3 `Turbo` | Default for general use | 965 | 5,609 | 41.34% |
+| LUM3 `Fast` | Prioritize speed and skip block entropy coding | **1,008** | **5,800** | 45.84% |
+| LUM3 `Balanced` | Trade some speed for smaller frames | 814 | 4,332 | 38.30% |
+| LUM3 `Compact` | Prioritize size for storage or transfer | 710 | 3,048 | **34.14%** |
+| `Lum2` | Write for readers that only support LUM2 | 622 | 3,321 | 42.37% |
+
+<details>
+<summary>Measurement method and time relative to Turbo</summary>
+
+Three single-threaded processes ran five measured rounds each after warmup, shuffling writer order each round. Each file was compressed separately and checked on decode. Throughput uses the original 211,938,580 bytes divided by total time per round (decimal MB/s). Size includes frame headers. The table shows medians. All five writers and their readers allocated 0 managed bytes after warmup with reusable span buffers.
+
+Each ratio divides the profile's time by Turbo's time in the same round. Values below 1 are faster. Brackets show the 25th and 75th percentiles.
+
+| Writer | Compression time / Turbo | Decompression time / Turbo |
+| --- | ---: | ---: |
+| `Fast` | 0.946 [0.936, 0.959] | 0.964 [0.950, 0.999] |
+| `Balanced` | 1.169 [1.160, 1.174] | 1.306 [1.294, 1.323] |
+| `Compact` | 1.344 [1.333, 1.365] | 1.845 [1.837, 1.883] |
+| `Lum2` | 1.541 [1.522, 1.572] | 1.719 [1.681, 1.739] |
+
+[Per-round data (CSV)](docs/assets/benchmarks/compression-local.csv)
+
+</details>
+
+[Buffer sizing, frame formats and validation →](docs/compression.md)
 
 <a id="benchmarks"></a>
 
