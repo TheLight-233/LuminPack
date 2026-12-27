@@ -625,6 +625,21 @@ public sealed class StringRunWriteTest
         CheckStringPrefix(["abcd", "efghijk", "lmno", "pqrst", "uvwxyz", "abcdefg"]);
     }
 
+    /// <summary>Checks grouped markers and short strings at every group and buffer boundary.</summary>
+    [Fact]
+    public void NullAndEmptyRunsRespectEveryPrefixBoundary()
+    {
+        for (int length = 0; length <= 11; length++)
+        {
+            string?[] prefix = Enumerable.Range(0, length).Select(i => (i & 1) == 0 ? null : string.Empty).ToArray();
+            CheckStringPrefix([.. prefix, "abc", null, "", "a", "xy", "long text", null, "\u0100", "end"]);
+            CheckStringPrefix([.. Enumerable.Repeat<string?>(null, length), "", "abcd", "abcde", "abcdef", null]);
+            CheckStringPrefix([.. Enumerable.Repeat("", length), null, "a", "xy", "\u00FF\u0100z", new string('x', 17)]);
+        }
+        CheckStringPrefix(["abcd", null, "xy", "", null, "abcdefgh", null, "abcdefghi", null]);
+        CheckStringPrefix(["", null, "", null, null, "", null, "", null, "", null, "abc"]);
+    }
+
     /// <summary>Compares the committed cursor, record count and guard bytes at every capacity.</summary>
     /// <param name="values">The contiguous string records.</param>
     private static void CheckStringPrefix(string?[] values)

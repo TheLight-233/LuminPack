@@ -1783,9 +1783,12 @@ namespace LuminPack.Core
         private static int WriteUtf16Run(ref byte current, uint room, scoped ReadOnlySpan<string?> values, ref int index)
         {
 #if NET8_0_OR_GREATER
-            if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)index < (uint)values.Length &&
-                values[index] is { } first)
+            if (Vector128.IsHardwareAccelerated && Unsafe.SizeOf<IntPtr>() == 8 && (uint)index < (uint)values.Length)
             {
+                string? first = values[index];
+                if (first is null)
+                    return AdvSimd.Arm64.IsSupported ? WriteTinyUtf16Run(ref current, room, values, ref index) :
+                        WriteGeneralUtf16Run(ref current, room, values, ref index);
                 int length = first.Length;
                 if ((uint)length <= 3)
                     return WriteTinyUtf16Run(ref current, room, values, ref index);
@@ -1901,24 +1904,56 @@ namespace LuminPack.Core
             int i = index;
             ref string? first = ref MemoryMarshal.GetReference(values);
             uint remaining = room;
+            if (AdvSimd.Arm64.IsSupported && count - i >= 4 && remaining >= 4 * sizeof(int))
+            {
+                string? firstValue = values[i];
+                string? secondValue = values[i + 1];
+                if (string.IsNullOrEmpty(firstValue) && string.IsNullOrEmpty(secondValue))
+                {
+                    int end = i + Math.Min(count - i, (int)(remaining / sizeof(int)));
+                    var pair = Vector64.Create(firstValue is null ? LuminPackCode.NullCollection : 0,
+                        secondValue is null ? LuminPackCode.NullCollection : 0);
+                    var headers = Vector128.Create(pair, pair).AsByte();
+                    int begin = i;
+                    // Recheck all four references before repeating the two exact headers.
+                    while (i <= end - 4)
+                    {
+                        ref string? slot = ref Unsafe.Add(ref first, (nint)(uint)i);
+                        if (!ReferenceEquals(slot, firstValue) || !ReferenceEquals(Unsafe.Add(ref slot, 1), secondValue) ||
+                            !ReferenceEquals(Unsafe.Add(ref slot, 2), firstValue) || !ReferenceEquals(Unsafe.Add(ref slot, 3), secondValue))
+                            break;
+                        headers.StoreUnsafe(ref current);
+                        current = ref Unsafe.Add(ref current, 4 * sizeof(int));
+                        i += 4;
+                    }
+                    remaining -= (uint)(i - begin) * sizeof(int);
+                }
+            }
             while (i < count)
             {
                 string? value = Unsafe.Add(ref first, (nint)(uint)i);
-                int length = value?.Length ?? 0;
+                if (string.IsNullOrEmpty(value))
+                {
+                    if (remaining < sizeof(int))
+                        break;
+                    Write(ref current, value is null ? LuminPackCode.NullCollection : 0);
+                    remaining -= sizeof(int);
+                    current = ref Unsafe.Add(ref current, sizeof(int));
+                    i++;
+                    continue;
+                }
+                int length = value.Length;
                 if ((uint)length > 3)
                 {
                     index = i;
+                    if (AdvSimd.Arm64.IsSupported && length <= 16)
+                        return (int)(room - remaining) + WriteVariedUtf16Run(ref current, remaining, values, ref index);
                     return (int)(room - remaining) + WriteGeneralUtf16Run(ref current, remaining, values, ref index);
                 }
                 if (remaining < sizeof(int) + (uint)length * sizeof(char))
                     break;
                 int written;
-                if (length == 0)
-                {
-                    Write(ref current, value is null ? LuminPackCode.NullCollection : 0);
-                    written = sizeof(int);
-                }
-                else if (length <= 2 && BitConverter.IsLittleEndian)
+                if (length <= 2 && BitConverter.IsLittleEndian)
                 {
                     written = WriteTinyUtf16Record(ref current, value!, length);
                 }
@@ -1955,6 +1990,8 @@ namespace LuminPack.Core
                 if (value is not { Length: >= 4 and <= 16 })
                 {
                     index = i;
+                    if (AdvSimd.Arm64.IsSupported && (value is null || value.Length < 4))
+                        return (int)(room - remaining) + WriteVariedUtf16Run(ref current, remaining, values, ref index);
                     return (int)(room - remaining) + WriteGeneralUtf16Run(ref current, remaining, values, ref index);
                 }
                 int length = value.Length;
@@ -2082,8 +2119,15 @@ namespace LuminPack.Core
             do
             {
                 string? value = Unsafe.Add(ref first, (nint)(uint)i);
-                if (value is null)
-                    break;
+                if (string.IsNullOrEmpty(value))
+                {
+                    if (remaining < sizeof(int))
+                        break;
+                    Write(ref current, value is null ? LuminPackCode.NullCollection : 0);
+                    current = ref Unsafe.Add(ref current, sizeof(int));
+                    remaining -= sizeof(int);
+                    continue;
+                }
                 int length = value.Length;
                 if (sizeof(int) + (uint)length * sizeof(char) > remaining)
                 {
