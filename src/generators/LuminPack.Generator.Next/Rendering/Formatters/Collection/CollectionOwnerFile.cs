@@ -112,8 +112,14 @@ internal static class CollectionOwnerFile
             c.ReadBlockInPlace("slots");
             return;
         }
-        // An existing wrapper may hold any list; only an exact List matches the storage view.
-        w.Line("if (view.items is null || view.items.GetType() != " + exactList + ")");
+        // Emit the exact list first so its loop can inline the element reader before
+        // the separate Add loop consumes the JIT's inlining budget.
+        w.Line("if (view.items is not null && view.items.GetType() == " + exactList + ")");
+        w.Open();
+        w.Line("var span = global::LuminPack.Code.LuminPackMarshal.GetListSpan(view.items!, length);");
+        c.ReadBlockInPlace("span");
+        w.Close();
+        w.Line("else");
         w.Open();
         ReadFixedBacking(() => w.Line("value = ReadFixedBackingReplacement(ref operationState, length);"));
         w.Line("if (value.Count != 0)");
@@ -133,15 +139,7 @@ internal static class CollectionOwnerFile
             w.Close();
             w.Line("while (++index < length);");
         }
-        w.Line("goto operationComplete_RootRead;");
         w.Close();
-        w.Blank();
-        if (c.ContiguousLayout)
-            w.Open();
-        w.Line("var span = global::LuminPack.Code.LuminPackMarshal.GetListSpan(view.items!, length);");
-        c.ReadBlockInPlace("span");
-        if (c.ContiguousLayout)
-            w.Close();
 
         if (fixedBacking)
         {
