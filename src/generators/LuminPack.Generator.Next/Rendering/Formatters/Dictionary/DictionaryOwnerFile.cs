@@ -529,7 +529,9 @@ internal static class DictionaryOwnerFile
                     break;
                 case FormatterSection.Roots:
                     w.Line(preserve);
-                    w.Line(w.MethodImpl("NoInlining"));
+                    // Keep the reader state in the caller for raw integer pairs. Construction loops and
+                    // rejection handling stay in Core or in the outlined helpers below.
+                    w.Line(populatePairs ? inline : w.MethodImpl("NoInlining"));
                     w.Line("internal static void RootRead<TLuminProfile>(");
                     w.Line("    scoped ref " + reader + " reader,");
                     w.Line("    scoped ref " + dictionary + " value)");
@@ -570,14 +572,22 @@ internal static class DictionaryOwnerFile
                         PreserveRefillSource();
                         w.Line("int refillVersion = existingView._version;");
                         w.Line("var refillView = global::LuminPack.Code.LuminPackMarshal.PrepareDictionaryRefill(value, length);");
-                        w.Line("ref var refillRef = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(refillView._entries!);");
                         if (populatePairs)
-                            EmitRawPopulation("refillView", "refillSource", "refillBytes", "refillView._version = unchecked(refillVersion + length + 1);");
-                        FillRawEntries("refillView", "refillRef", "refillSource", "refillBytes", "refillEntry", "refillRemaining");
-                        w.Line("if (!global::LuminPack.Code.LuminPackMarshal.TryRebuildFreshDictionaryBuckets(refillView, length))");
-                        w.Indented(() => w.Line("ReplayRejectedRefill(value, ref refillRef, length);"));
-                        w.Line("else");
-                        w.Indented(() => w.Line("refillView._version = unchecked(refillVersion + length + 1);"));
+                        {
+                            w.Line("if (" + RawPopulation("refillView", "refillSource", "refillBytes") + ")");
+                            w.Indented(() => w.Line("refillView._version = unchecked(refillVersion + length + 1);"));
+                            w.Line("else");
+                            w.Indented(() => w.Line("BuildRawEntries(value, ref refillSource, refillBytes, length, true, refillVersion);"));
+                        }
+                        else
+                        {
+                            w.Line("ref var refillRef = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(refillView._entries!);");
+                            FillRawEntries("refillView", "refillRef", "refillSource", "refillBytes", "refillEntry", "refillRemaining");
+                            w.Line("if (!global::LuminPack.Code.LuminPackMarshal.TryRebuildFreshDictionaryBuckets(refillView, length))");
+                            w.Indented(() => w.Line("ReplayRejectedRefill(value, ref refillRef, length);"));
+                            w.Line("else");
+                            w.Indented(() => w.Line("refillView._version = unchecked(refillVersion + length + 1);"));
+                        }
                         w.Line("goto operationComplete_RootRead;");
                         w.Close();
                     }
@@ -613,18 +623,13 @@ internal static class DictionaryOwnerFile
                     }
                     w.Line("if (!global::LuminPack.Code.LuminPackMarshal.CanPopulateDictionaryEntries<" + key + ", " + value + ">())");
                     w.Open();
-                    w.Line("var fallback = new " + dictionary + "(length);");
-                    w.Line("int fallbackRemaining = length;");
-                    w.Line("do");
-                    w.Open();
-                    w.Line(key + " key = default !;");
-                    w.Line(value + " itemValue = default !;");
-                    ReadMember("operationState", key, "key", fresh: true);
-                    ReadMember("operationState", value, "itemValue", fresh: true);
-                    w.Line("fallback.Add(key, itemValue);");
-                    w.Close();
-                    w.Line("while (--fallbackRemaining != 0);");
-                    w.Line("value = fallback;");
+                    if (populatePairs)
+                        w.Line("value = ReadViaAdd<TLuminProfile>(ref operationState, length);");
+                    else
+                    {
+                        EmitPublicInsert();
+                        w.Line("value = fallback;");
+                    }
                     w.Line("goto operationComplete_RootRead;");
                     w.Close();
                     w.Blank();
@@ -632,77 +637,13 @@ internal static class DictionaryOwnerFile
                         ValidateRawPairs("source", "byteCount");
                     w.Line("var result = new " + dictionary + "(length);");
                     w.Line("var dictionaryView = global::LuminPack.Code.LuminPackMarshal.GetDictionaryView(result);");
-                    w.Line("ref var firstEntry = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(dictionaryView._entries!);");
                     if (populatePairs)
-                        EmitRawPopulation("dictionaryView", "source", "byteCount", "value = result;");
-                    if (pair)
-                        FillRawEntries("dictionaryView", "firstEntry", "source", "byteCount", "entry", "remaining");
-                    else
                     {
-                        w.Line("ref var entry = ref firstEntry;");
-                        w.Line("int remaining = length;");
-                        if (directBuckets)
-                        {
-                            w.Line("var buckets = dictionaryView._buckets;");
-                            w.Line("bool indexed = true;");
-                        }
-                        w.Line("do");
-                        w.Open();
-                        // A fresh entry starts with default values; read into locals, then store.
-                        w.Line(key + " key = default !;");
-                        w.Line(value + " itemValue = default !;");
-                        if (directBuckets)
-                            w.Line("operationState.Read(ref key);");
-                        else
-                            ReadMember("operationState", key, "key", fresh: true);
-                        ReadMember("operationState", value, "itemValue", fresh: true);
-                        w.Line("entry.Key = key;");
-                        w.Line("entry.Value = itemValue;");
-                        if (directBuckets)
-                        {
-                            // For a new default dictionary a low integer is its own hash and bucket index.
-                            // Keep reading on collisions to preserve malformed-value and duplicate-key precedence.
-                            w.Line("uint hash = unchecked((uint)key);");
-                            w.Line("if (hash < (uint)buckets.Length)");
-                            w.Open();
-                            w.Line("indexed &= buckets[hash] == 0;");
-                            w.Line("entry.HashCode = hash;");
-                            w.Line("entry.Next = -1;");
-                            w.Line("buckets[hash] = length - remaining + 1;");
-                            w.Close();
-                            w.Line("else");
-                            w.Indented(() => w.Line("indexed = false;"));
-                        }
-                        w.Line("entry = ref " + memory + ".Add(ref entry, 1);");
-                        w.Close();
-                        w.Line("while (--remaining != 0);");
-                        if (directBuckets)
-                        {
-                            w.Line("if (indexed)");
-                            w.Open();
-                            w.Line("dictionaryView._count = length;");
-                            w.Line("dictionaryView._version = length;");
-                            w.Line("value = result;");
-                            w.Line("goto operationComplete_RootRead;");
-                            w.Close();
-                            // Rebuild every link from the populated entries if a bucket was shared or out of range.
-                            w.Line("global::System.Array.Clear(buckets, 0, buckets.Length);");
-                        }
+                        w.Line("value = " + RawPopulation("dictionaryView", "source", "byteCount") + " ? result :");
+                        w.Indented(() => w.Line("BuildRawEntries(result, ref source, byteCount, length, false, 0);"));
                     }
-                    w.Blank();
-                    w.Line("if (!global::LuminPack.Code.LuminPackMarshal.TryRebuildFreshDictionaryBuckets(dictionaryView, length))");
-                    w.Open();
-                    w.Line("var rebuilt = new " + dictionary + "(length);");
-                    w.Line("int rebuildIndex = 0;");
-                    w.Line("do");
-                    w.Open();
-                    w.Line("ref var item = ref " + memory + ".Add(ref firstEntry, (nint)(uint)rebuildIndex);");
-                    w.Line("rebuilt.Add(item.Key, item.Value);");
-                    w.Close();
-                    w.Line("while (++rebuildIndex < length);");
-                    w.Line("result = rebuilt;");
-                    w.Close();
-                    w.Line("value = result;");
+                    else
+                        EmitFreshDictionary();
                     w.Blank();
                     w.Line("operationComplete_RootRead:");
                     w.Indented(() => w.Line(";"));
@@ -710,6 +651,8 @@ internal static class DictionaryOwnerFile
                     w.Close();
                     w.Blank();
 
+                    if (populatePairs)
+                        EmitRawFallbacks();
                     if (pair)
                         EmitRejectedRefill();
 
@@ -922,16 +865,139 @@ internal static class DictionaryOwnerFile
             w.Close();
         }
 
-        // A declined fused read leaves empty buckets and the original, fully checked source for FillRawEntries.
-        void EmitRawPopulation(string view, string input, string byteCount, string publish)
+        void EmitPublicInsert()
+        {
+            w.Line("var fallback = new " + dictionary + "(length);");
+            w.Line("int fallbackRemaining = length;");
+            w.Line("do");
+            w.Open();
+            w.Line(key + " key = default !;");
+            w.Line(value + " itemValue = default !;");
+            ReadMember("operationState", key, "key", fresh: true);
+            ReadMember("operationState", value, "itemValue", fresh: true);
+            w.Line("fallback.Add(key, itemValue);");
+            w.Close();
+            w.Line("while (--fallbackRemaining != 0);");
+        }
+
+        void EmitFreshDictionary()
+        {
+            w.Line("ref var firstEntry = ref global::LuminPack.Code.LuminPackMarshal.GetNotNullArrayReference(dictionaryView._entries!);");
+            if (pair)
+                FillRawEntries("dictionaryView", "firstEntry", "source", "byteCount", "entry", "remaining");
+            else
+            {
+                w.Line("ref var entry = ref firstEntry;");
+                w.Line("int remaining = length;");
+                if (directBuckets)
+                {
+                    w.Line("var buckets = dictionaryView._buckets;");
+                    w.Line("bool indexed = true;");
+                }
+                w.Line("do");
+                w.Open();
+                // A fresh entry starts with default values; read into locals, then store.
+                w.Line(key + " key = default !;");
+                w.Line(value + " itemValue = default !;");
+                if (directBuckets)
+                    w.Line("operationState.Read(ref key);");
+                else
+                    ReadMember("operationState", key, "key", fresh: true);
+                ReadMember("operationState", value, "itemValue", fresh: true);
+                w.Line("entry.Key = key;");
+                w.Line("entry.Value = itemValue;");
+                if (directBuckets)
+                {
+                    // For a new default dictionary a low integer is its own hash and bucket index.
+                    // Keep reading on collisions to preserve malformed-value and duplicate-key precedence.
+                    w.Line("uint hash = unchecked((uint)key);");
+                    w.Line("if (hash < (uint)buckets.Length)");
+                    w.Open();
+                    w.Line("indexed &= buckets[hash] == 0;");
+                    w.Line("entry.HashCode = hash;");
+                    w.Line("entry.Next = -1;");
+                    w.Line("buckets[hash] = length - remaining + 1;");
+                    w.Close();
+                    w.Line("else");
+                    w.Indented(() => w.Line("indexed = false;"));
+                }
+                w.Line("entry = ref " + memory + ".Add(ref entry, 1);");
+                w.Close();
+                w.Line("while (--remaining != 0);");
+                if (directBuckets)
+                {
+                    w.Line("if (indexed)");
+                    w.Open();
+                    w.Line("dictionaryView._count = length;");
+                    w.Line("dictionaryView._version = length;");
+                    w.Line("value = result;");
+                    w.Line("goto operationComplete_RootRead;");
+                    w.Close();
+                    // Rebuild every link from the populated entries if a bucket was shared or out of range.
+                    w.Line("global::System.Array.Clear(buckets, 0, buckets.Length);");
+                }
+            }
+            w.Blank();
+            w.Line("if (!global::LuminPack.Code.LuminPackMarshal.TryRebuildFreshDictionaryBuckets(dictionaryView, length))");
+            w.Open();
+            EmitRebuiltDictionary();
+            w.Close();
+            w.Line("value = result;");
+        }
+
+        void EmitRebuiltDictionary()
+        {
+            w.Line("var rebuilt = new " + dictionary + "(length);");
+            w.Line("int rebuildIndex = 0;");
+            w.Line("do");
+            w.Open();
+            w.Line("ref var item = ref " + memory + ".Add(ref firstEntry, (nint)(uint)rebuildIndex);");
+            w.Line("rebuilt.Add(item.Key, item.Value);");
+            w.Close();
+            w.Line("while (++rebuildIndex < length);");
+            w.Line("result = rebuilt;");
+        }
+
+        static string RawPopulation(string view, string input, string byteCount)
         {
             const string marshal = "global::LuminPack.Code.LuminPackMarshal";
-            w.Line("if (" + marshal + ".TryPopulateRawDictionary(" + marshal + ".CreateReadOnlySpan(ref " + input +
-                ", " + byteCount + "), " + view + ", length))");
+            return marshal + ".TryPopulateRawDictionary(" + marshal + ".CreateReadOnlySpan(ref " + input +
+                ", " + byteCount + "), " + view + ", length)";
+        }
+
+        // A declined read leaves empty buckets and the checked input intact. Share expansion and
+        // rebuild, keeping the original Add replay and version behavior for an existing destination.
+        void EmitRawFallbacks()
+        {
+            const string marshal = "global::LuminPack.Code.LuminPackMarshal";
+            w.Line(w.MethodImpl("NoInlining"));
+            w.Line("private static " + dictionary + " ReadViaAdd<TLuminProfile>(scoped ref " + reader + " operationState, int length)");
+            w.Line(generic + options);
             w.Open();
-            w.Line(publish);
-            w.Line("goto operationComplete_RootRead;");
+            EmitPublicInsert();
+            w.Line("return fallback;");
             w.Close();
+            w.Blank();
+            w.Line(w.MethodImpl("NoInlining"));
+            w.Line("private static " + dictionary + " BuildRawEntries(" + dictionary + " result, ref byte source, int byteCount,");
+            w.Line("    int length, bool refill, int version)");
+            w.Open();
+            w.Line("var dictionaryView = " + marshal + ".GetDictionaryView(result);");
+            w.Line("ref var firstEntry = ref " + marshal + ".GetNotNullArrayReference(dictionaryView._entries!);");
+            FillRawEntries("dictionaryView", "firstEntry", "source", "byteCount", "entry", "remaining");
+            w.Line("if (" + marshal + ".TryRebuildFreshDictionaryBuckets(dictionaryView, length))");
+            w.Open();
+            w.Line("if (refill) dictionaryView._version = unchecked(version + length + 1);");
+            w.Close();
+            w.Line("else if (refill)");
+            w.Indented(() => w.Line("ReplayRejectedRefill(result, ref firstEntry, length);"));
+            w.Line("else");
+            w.Open();
+            EmitRebuiltDictionary();
+            w.Close();
+            w.Line("return result;");
+            w.Close();
+            w.Blank();
         }
 
         // Both callers have established room for length entries and a complete source block.

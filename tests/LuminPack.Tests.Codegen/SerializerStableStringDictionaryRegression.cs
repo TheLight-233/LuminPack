@@ -2,6 +2,7 @@ extern alias ModelBasedAnalyzer;
 
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using ModelBasedGenerator = ModelBasedAnalyzer::LuminPack.SourceGenerator.LuminPackSourceGenerator;
 
 /// <summary>Checks the optional staged commit and the original publication path with a retained Next driver.</summary>
@@ -99,6 +100,8 @@ internal static class SerializerStableStringDictionaryRegression
             public sealed class Container
             {
                 public Dictionary<int, long> Raw = new();
+                // Shared owners with JSON operations also need the same key parser.
+                public Dictionary<int, short> OtherRaw = new();
                 public Dictionary<int, string> Text = new();
                 public Dictionary<string, int> Keys = new();
                 public Dictionary<short, string> ShortText = new();
@@ -115,6 +118,7 @@ internal static class SerializerStableStringDictionaryRegression
                     CheckTextPairs();
                     var input = new Container();
                     input.Raw.Add(7, -1);
+                    input.OtherRaw.Add(int.MinValue, 81);
                     input.Text.Add(3, "entry");
                     input.Keys.Add("key", 8);
                     input.ShortText.Add(-2, "short");
@@ -124,7 +128,8 @@ internal static class SerializerStableStringDictionaryRegression
                     var bytes = LuminPackSerializer.Serialize(input);
                     var result = new Container();
                     LuminPackSerializer.Deserialize(bytes, ref result);
-                    if (result.Raw[7] != -1 || result.Text[3] != "entry" || result.Keys["key"] != 8)
+                    if (result.Raw[7] != -1 || result.OtherRaw[int.MinValue] != 81 ||
+                        result.Text[3] != "entry" || result.Keys["key"] != 8)
                         throw new Exception("A forwarded dictionary member changed.");
                     if (result.ShortText[-2] != "short" || result.LongText[long.MaxValue] != "long" ||
                         result.ShortKeys["short"] != -4 || result.LongKeys["long"] != long.MinValue)
@@ -246,6 +251,22 @@ internal static class SerializerStableStringDictionaryRegression
             if (generated.Contains(".TryPopulateRawDictionary(", StringComparison.Ordinal) != (omitted != "TryPopulateRawDictionary") ||
                 !generated.Contains(".TryExpandDenseRawPairs(", StringComparison.Ordinal))
                 throw new InvalidOperationException("A raw dictionary lost its optional bucket builder or its expansion fallback.");
+            if (omitted.Length == 0)
+            {
+                var methods = driver.GetRunResult().GeneratedTrees.SelectMany(tree =>
+                    tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()).ToArray();
+                var readers = methods.Where(method => method.Body?.ToString().Contains(".TryPopulateRawDictionary(", StringComparison.Ordinal) == true).ToArray();
+                if (!readers.Any(method => method.Parent is TypeDeclarationSyntax { TypeParameterList: not null }) ||
+                    readers.Any(method => !method.AttributeLists.ToString().Contains("AggressiveInlining", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("A shared integer dictionary reader lost its inline entry.");
+                foreach (string helper in new[] { "ReadViaAdd", "BuildRawEntries" })
+                {
+                    var fallbacks = methods.Where(method => method.Identifier.ValueText == helper).ToArray();
+                    if (fallbacks.Length == 0 || fallbacks.Any(method =>
+                            !method.AttributeLists.ToString().Contains("NoInlining", StringComparison.Ordinal)))
+                        throw new InvalidOperationException("The dictionary fallback must stay out of line: " + helper);
+                }
+            }
             if (generated.Contains("slotView._comparer is null", StringComparison.Ordinal) != dense ||
                 generated.Contains("ReadOtherSlots(ref reader, destination, count, matched)", StringComparison.Ordinal) != dense ||
                 !generated.Contains("ReferenceEquals(value.Comparer", StringComparison.Ordinal))

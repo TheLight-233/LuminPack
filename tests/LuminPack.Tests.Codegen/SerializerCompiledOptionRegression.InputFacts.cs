@@ -143,6 +143,8 @@ internal static partial class SerializerCompiledOptionRegression
             public class BoundedArrays { public int[] Values; }
             [LuminPackable, LuminPackOption(UntrustedData = false, MaxCollectionLength = 2)]
             public class BoundedLists { public List<int> Values; }
+            [LuminPackable, LuminPackOption(UntrustedData = false, MaxCollectionLength = 2)]
+            public class BoundedMap { public Dictionary<int, long> Values; }
             [LuminPackable, LuminPackOption(UntrustedData = true, MaxCollectionLength = 2)]
             public class BoundedListView { public IList<int> Values; }
             [LuminPackable, LuminPackOption(UntrustedData = true, MaxCollectionLength = 2)]
@@ -275,6 +277,18 @@ internal static partial class SerializerCompiledOptionRegression
                     LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(new BoundedArrays { Values = new[] { 4, 5 } }), ref array);
                     if (array.Values.Length != 2 || array.Values[0] != 4)
                         throw new Exception("The array member was rejected at its collection limit.");
+
+                    var map = new BoundedMap { Values = new Dictionary<int, long>(3) };
+                    var original = map.Values;
+                    var incoming = new BoundedMap { Values = new Dictionary<int, long> { [1] = 7, [2] = 8, [3] = 9 } };
+                    byte[] mapBytes = LuminPackSerializer.Serialize(incoming);
+                    Reject(() => LuminPackSerializer.Deserialize(mapBytes, ref map), "Accepted an oversized raw dictionary.");
+                    if (!ReferenceEquals(map.Values, original) || original.Count != 0)
+                        throw new Exception("The dictionary quota was checked after filling reused storage.");
+                    incoming.Values.Remove(3);
+                    LuminPackSerializer.Deserialize(LuminPackSerializer.Serialize(incoming), ref map);
+                    if (!ReferenceEquals(map.Values, original) || !original.SequenceEqual(incoming.Values))
+                        throw new Exception("The dictionary was not refilled at its exact limit.");
 
                     var list = new BoundedLists { Values = new List<int> { 1 } };
                     var listStorage = list.Values;

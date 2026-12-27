@@ -600,10 +600,13 @@ internal static class GenericFormatterReuse
                     string constraint = "where " + strategy + " : struct, " + string.Join(", ", Interfaces(placeholder, required));
                     text = text.Replace(constraint, constraint + ", " + string.Join(", ", BlockInterfaces(placeholder, blocks)));
                 }
-            // These raw owners copy contiguous storage without an element loop.
+            // Keep the owner's binary attributes for contiguous copies and for raw dictionaries
+            // whose construction and replay loops live outside the reader entry point.
             bool inlineRawStorage = plan.Categories[0] == Category.Unmanaged &&
                 (family == ArrayFamily || family.Definition is "System.Collections.Generic.List" or
-                    "System.Collections.Immutable.ImmutableArray" or "System.Memory" or "System.ReadOnlyMemory" or "System.ArraySegment");
+                    "System.Collections.Immutable.ImmutableArray" or "System.Memory" or "System.ReadOnlyMemory" or "System.ArraySegment" ||
+                    family.Definition == "System.Collections.Generic.Dictionary" && plan.Categories[1] == Category.Unmanaged &&
+                    contract.Supports("PopulateRawDictionary"));
             bool inlineNumberJsonWrite = (family == ArrayFamily || family.Definition is "System.Collections.Generic.List" or
                 GenericIdentity.Memory or GenericIdentity.ReadOnlyMemory or GenericIdentity.ArraySegment or "System.Collections.Frozen.FrozenSet") &&
                 JsonNumberRunWriter.Supports(_set, plan.Closed.Type, plan.Closed.Arguments[0].Type);

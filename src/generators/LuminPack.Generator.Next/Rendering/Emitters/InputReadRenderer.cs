@@ -766,11 +766,13 @@ internal static class InputReadRenderer
                 result.Add(new Declaration(head.Substring(head.LastIndexOf(' ') + 1), true, null));
                 continue;
             }
-            string signature = text.Substring(0, open);
-            int generic = signature.IndexOf('<');
-            if (generic >= 0)
-                signature = signature.Substring(0, generic);
-            string name = signature.Substring(signature.LastIndexOf(' ') + 1);
+            // Only a method's type parameters touch its opening parenthesis. A generic
+            // return type can have its own arguments, including spaces and nested types.
+            int nameEnd = text[open - 1] == '>' ? text.LastIndexOf('<', open - 1) : open;
+            if (nameEnd <= 0)
+                continue;
+            int nameStart = text.LastIndexOf(' ', nameEnd - 1) + 1;
+            string name = text.Substring(nameStart, nameEnd - nameStart);
             string declaration = null;
             if (isPrivate)
             {
