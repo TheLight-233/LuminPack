@@ -102,11 +102,13 @@ internal static partial class SerializerFrameworkEntryRegression
                     var immutable = ImmutableArray.CreateRange(items);
                     var stack = ImmutableStack.CreateRange(System.Linq.Enumerable.Reverse(items));
                     var wrapper = new Collection<string>(list);
+                    var bag = new System.Collections.Concurrent.ConcurrentBag<string>(items);
                     using var buffer = new LuminBufferWriter(true);
                     LuminPackSerializer.Serialize(items, buffer);
                     var expected = buffer.GetSpan();
                     if (!expected.SequenceEqual(LuminPackSerializer.Serialize(items)) ||
                         !expected.SequenceEqual(LuminPackSerializer.Serialize(list)) ||
+                        !expected.SequenceEqual(LuminPackSerializer.Serialize(bag)) ||
                         !expected.SequenceEqual(LuminPackSerializer.Serialize(immutable)) ||
                         !expected.SequenceEqual(LuminPackSerializer.Serialize(stack)) ||
                         !expected.SequenceEqual(LuminPackSerializer.Serialize<IImmutableStack<string>>(stack)) ||
@@ -120,6 +122,7 @@ internal static partial class SerializerFrameworkEntryRegression
                         throw new InvalidOperationException("Inconsistent sorted string record.");
                     var utf8 = LuminPackSerializer.Serialize<Collection<string>, LuminPackUtf8LengthOptions>(wrapper);
                     if (expected.SequenceEqual(utf8) ||
+                        !utf8.AsSpan().SequenceEqual(LuminPackSerializer.Serialize<System.Collections.Concurrent.ConcurrentBag<string>, LuminPackUtf8LengthOptions>(bag)) ||
                         !utf8.AsSpan().SequenceEqual(LuminPackSerializer.Serialize<ImmutableArray<string>, LuminPackUtf8LengthOptions>(immutable)) ||
                         !utf8.AsSpan().SequenceEqual(LuminPackSerializer.Serialize<ImmutableStack<string>, LuminPackUtf8LengthOptions>(stack)) ||
                         !utf8.AsSpan().SequenceEqual(LuminPackSerializer.Serialize<string[], LuminPackUtf8LengthOptions>(items)))
@@ -135,7 +138,8 @@ internal static partial class SerializerFrameworkEntryRegression
         VerifyReadOnlyStringSlots(compilation, parse, mode, original);
         const string operation = "TryAllocateStringSequenceRecord";
         const string stackWriter = "WriteImmutableStringStack";
-        foreach (string? hidden in mode == "Minimal" ? new string?[] { null, operation, stackWriter, null } : [null])
+        const string bagWriter = "TryAllocateStringBagRecord";
+        foreach (string? hidden in mode == "Minimal" ? new string?[] { null, operation, stackWriter, bagWriter, null } : [null])
         {
             bool available = hidden != operation;
             var current = hidden is null ? compilation : compilation.ReplaceReference(original, MetadataReference.CreateFromImage(
@@ -145,6 +149,8 @@ internal static partial class SerializerFrameworkEntryRegression
             int entries = Trees(driver).Sum(text => text.Split(operation + "(", StringSplitOptions.None).Length - 1);
             int arrays = Trees(driver).Sum(text => text.Split("ImmutableCollectionsMarshal.AsArray(value)", StringSplitOptions.None).Length - 1);
             int stacks = Trees(driver).Sum(text => text.Split(stackWriter + "(", StringSplitOptions.None).Length - 1);
+            int bags = Trees(driver).Sum(text => text.Split(bagWriter + "(", StringSplitOptions.None).Length - 1);
+            Require(bags == (hidden == bagWriter ? 0 : 1), $"Unexpected concurrent string bag writer count {bags} in {mode}.");
             Require(stacks == (hidden == stackWriter ? 0 : 2), $"Unexpected immutable string stack writer count {stacks} in {mode}.");
             Require(arrays == (available ? 1 : 0), $"Unexpected immutable string array entry count {arrays} in {mode}.");
             Require(entries == (available ? 6 : 0), $"Unexpected string sequence entry count {entries} in {mode}.");

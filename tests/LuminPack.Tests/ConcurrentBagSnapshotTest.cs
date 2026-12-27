@@ -212,11 +212,51 @@ public sealed class ConcurrentBagSnapshotTest
     }
 #endif
 
+#if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
+    /// <summary>Checks empty, local and pooled string snapshots, including an oversized final record.</summary>
+    [Fact]
+    public void StringBagsPublishOneCompleteReversedSnapshot()
+    {
+        Assert.Null(LuminPackCollectionAccess.TryAllocateStringBagRecord(null));
+        foreach (int count in new[] { 0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 4096 })
+        {
+            var bag = new ConcurrentBag<string?>();
+            for (int i = 0; i < count; i++)
+                bag.Add((i % 5) switch { 0 => null, 1 => "", 2 => "é", 3 => "界", _ => i.ToString() });
+            CheckStringSnapshot(bag);
+            bag.Add(new string('界', 1030));
+            CheckStringSnapshot(bag);
+            Assert.True(bag.TryTake(out _));
+        }
+    }
+
+    /// <summary>Compares a concrete root with an independent enumeration and a retained writer.</summary>
+    /// <param name="bag">The quiescent bag to serialize.</param>
+    private static void CheckStringSnapshot(ConcurrentBag<string?> bag)
+    {
+        string?[] snapshot = bag.ToArray();
+        byte[] expected = global::LuminPack.LuminPackSerializer.Serialize(snapshot.Reverse().ToArray());
+        byte[]? direct = LuminPackCollectionAccess.TryAllocateStringBagRecord(bag);
+#if NET10_0_OR_GREATER
+        if (ExpectsSingleQueue)
+            Assert.NotNull(direct);
+#endif
+        if (direct is not null)
+            Assert.Equal(expected, direct);
+        Assert.Equal(expected, global::LuminPack.LuminPackSerializer.Serialize(bag));
+        using var output = new LuminBufferWriter(true);
+        global::LuminPack.LuminPackSerializer.Serialize(bag, output);
+        Assert.Equal(expected, output.GetSpan().ToArray());
+        Assert.Equal(snapshot, bag.ToArray());
+    }
+#endif
+
     /// <summary>Wraps several independent queues by stealing from each owner before its next push.</summary>
     [Fact]
     public void WrappedQueuesRebuildThePublicSnapshot()
     {
         var bag = new ConcurrentBag<int>();
+        var labels = new ConcurrentBag<string?>();
         // Keep owners alive to prevent thread ID reuse. Drain each prefix before the next
         // owner starts so a steal never depends on which nonempty queue the runtime visits first.
         using var pushed = new AutoResetEvent(false);
@@ -230,11 +270,17 @@ public sealed class ConcurrentBagSnapshotTest
                 var worker = new Thread(() =>
                 {
                     for (int i = 0; i < 17; i++)
+                    {
                         bag.Add(start + i);
+                        labels.Add((start + i).ToString());
+                    }
                     pushed.Set();
                     refill.Wait();
                     for (int i = 17; i < 41; i++)
+                    {
                         bag.Add(start + i);
+                        labels.Add((start + i).ToString());
+                    }
                 }) { IsBackground = true };
                 worker.Start();
                 workers.Add(worker);
@@ -243,6 +289,8 @@ public sealed class ConcurrentBagSnapshotTest
                 {
                     Assert.True(bag.TryTake(out int item));
                     Assert.Equal(start + i, item);
+                    Assert.True(labels.TryTake(out string? label));
+                    Assert.Equal(item.ToString(), label);
                 }
             }
         }
@@ -253,6 +301,9 @@ public sealed class ConcurrentBagSnapshotTest
                 Assert.True(worker.Join(TimeSpan.FromSeconds(10)));
         }
 
+#if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
+        CheckStringSnapshot(labels);
+#endif
         int[] snapshot = bag.ToArray();
         Assert.Equal(72, snapshot.Length);
         int[] lease = LuminPackCollectionAccess.RentConcurrentBagInAddOrder(bag, out int count, out bool pooled);

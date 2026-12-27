@@ -225,6 +225,9 @@ internal enum EntryKind
 
     /// <summary>A signed integer with fixed-width conversion for payloads up to sixteen bytes.</summary>
     BigIntegerWithInt128,
+
+    /// <summary>A concurrent string bag captured in sequential add order.</summary>
+    StringBagRecord,
 }
 
 /// <summary>The write and read forms of a closed binary entry.</summary>

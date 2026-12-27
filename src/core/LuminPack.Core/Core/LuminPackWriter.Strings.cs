@@ -1750,7 +1750,7 @@ namespace LuminPack.Core
         /// <param name="prefix">Only the initialized portion of the local buffer.</param>
         /// <returns>The complete counted record.</returns>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static byte[] ContinueStringRun(scoped ReadOnlySpan<string?> values, int count, scoped ReadOnlySpan<byte> prefix)
+        internal static byte[] ContinueStringRun(scoped ReadOnlySpan<string?> values, int count, scoped ReadOnlySpan<byte> prefix)
         {
             var owner = LuminBufferWriterPool.Rent();
             try

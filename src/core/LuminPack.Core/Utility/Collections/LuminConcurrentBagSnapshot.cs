@@ -63,36 +63,7 @@ public static partial class LuminPackCollectionAccess
         T[] result = ArrayPool<T>.Shared.Rent(count);
         try
         {
-            // Queue links run newest to oldest. Fill from the end to invert both the
-            // queue order and the order within each queue without reversing elements.
-            int written = 0;
-            for (object? queue = frozen.Head; queue is not null; queue = LuminFieldLayout.Field<object?>(queue, ConcurrentBagStorage<T>.Next))
-            {
-                T[] items = LuminFieldLayout.Field<T[]>(queue, ConcurrentBagStorage<T>.Array);
-                int size = QueueCount<T>(queue), mask = LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.Mask);
-                int head = LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.HeadIndex);
-                int index = addOrder ? count - written - size : written;
-                written += size;
-                if ((addOrder || size >= ConcurrentBagSegmentCopyMinimumCount) &&
-                    TryGetBagSegments(items, size, mask, head, out var first, out var second))
-                {
-                    Span<T> target = result.AsSpan(index, size);
-                    if (addOrder)
-                    {
-                        first.CopyTo(target);
-                        if (!second.IsEmpty)
-                            second.CopyTo(target.Slice(first.Length));
-                    }
-                    else
-                    {
-                        CopyBagSegmentReverse(second, target);
-                        CopyBagSegmentReverse(first, target.Slice(second.Length));
-                    }
-                    continue;
-                }
-                for (int offset = 0; offset < size; offset++)
-                    result[addOrder ? index + offset : index + size - 1 - offset] = items[unchecked(head + offset) & mask];
-            }
+            CopyBagSnapshot(in frozen, result.AsSpan(0, count), addOrder);
             pooled = true;
             return result;
         }
@@ -103,6 +74,90 @@ public static partial class LuminPackCollectionAccess
             return null!;
         }
     }
+
+    /// <summary>Copies exactly the active slots of all queues under the snapshot freeze.</summary>
+    /// <typeparam name="T">The stored element type.</typeparam>
+    /// <param name="frozen">The queues with their locks held.</param>
+    /// <param name="result">A destination sized to the complete frozen count.</param>
+    /// <param name="addOrder">Whether to reverse enumeration order for sequential Add calls.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void CopyBagSnapshot<T>(in FrozenBag<T> frozen, Span<T> result, bool addOrder)
+    {
+        int count = result.Length;
+        // Queue links run newest to oldest. Fill from the end to invert both the
+        // queue order and the order within each queue without reversing elements.
+        int written = 0;
+        for (object? queue = frozen.Head; queue is not null; queue = LuminFieldLayout.Field<object?>(queue, ConcurrentBagStorage<T>.Next))
+        {
+            T[] items = LuminFieldLayout.Field<T[]>(queue, ConcurrentBagStorage<T>.Array);
+            int size = QueueCount<T>(queue), mask = LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.Mask);
+            int head = LuminFieldLayout.Field<int>(queue, ConcurrentBagStorage<T>.HeadIndex);
+            int index = addOrder ? count - written - size : written;
+            written += size;
+            if ((addOrder || size >= ConcurrentBagSegmentCopyMinimumCount) &&
+                TryGetBagSegments(items, size, mask, head, out var first, out var second))
+            {
+                Span<T> target = result.Slice(index, size);
+                if (addOrder)
+                {
+                    first.CopyTo(target);
+                    if (!second.IsEmpty)
+                        second.CopyTo(target.Slice(first.Length));
+                }
+                else
+                {
+                    CopyBagSegmentReverse(second, target);
+                    CopyBagSegmentReverse(first, target.Slice(second.Length));
+                }
+                continue;
+            }
+            for (int offset = 0; offset < size; offset++)
+                result[addOrder ? index + offset : index + size - 1 - offset] = items[unchecked(head + offset) & mask];
+        }
+    }
+
+#if NET8_0_OR_GREATER
+    /// <summary>Holds up to 32 frozen string references without a pool lease.</summary>
+    [InlineArray(32)]
+    private struct BagStringSnapshot
+    {
+        private string? _first;
+    }
+
+    /// <summary>Captures a concrete bag in add order before writing a UTF-16 length record.</summary>
+    /// <param name="bag">The input bag.</param>
+    /// <returns>The complete record, or null for the ordinary writer.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static byte[]? TryAllocateStringBagRecord(ConcurrentBag<string?>? bag)
+    {
+        if (bag is null || bag.GetType() != typeof(ConcurrentBag<string?>) || !ConcurrentBagStorage<string?>.Available)
+            return null;
+
+        BagStringSnapshot local = default;
+        string?[]? rented = null;
+        try
+        {
+            Span<string?> items = local;
+            using (var frozen = new FrozenBag<string?>(bag))
+            {
+                int count = frozen.Count;
+                if (count > items.Length)
+                    items = rented = ArrayPool<string?>.Shared.Rent(count);
+                items = items.Slice(0, count);
+                CopyBagSnapshot(in frozen, items, addOrder: true);
+            }
+            // Encoding and any writer growth happen only after all queue locks have been released.
+            if (items.Length > StringSequenceLimit)
+                return LuminPackWriter.ContinueStringRun(items, 0, default);
+            return items.IsEmpty ? new byte[sizeof(int)] : LuminPackWriter.AllocateStringRun(items);
+        }
+        finally
+        {
+            if (rented is not null)
+                ArrayPool<string?>.Shared.Return(rented, clearArray: true);
+        }
+    }
+#endif
 
     /// <summary>Writes callback-free raw bag elements directly into reserved output while holding the original snapshot freeze.</summary>
     /// <typeparam name="T">The raw unmanaged storage contract selected by the generator.</typeparam>
