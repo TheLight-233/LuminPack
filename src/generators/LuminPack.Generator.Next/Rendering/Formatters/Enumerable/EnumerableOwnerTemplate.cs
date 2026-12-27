@@ -1152,9 +1152,11 @@ internal static class EnumerableOwnerTemplate
                         w.Blank();
                         break;
                     }
-                    if (fact.Family.Kind == CollectionKind.Stack && context.Supports("RestoreStackFromTop"))
+                    if (fact.Family.Kind == CollectionKind.Stack &&
+                        (context.Supports("RestoreStackFromTop") || context.Supports("CollectionStaging")))
                     {
-                        StackJsonStaging.Emit(w, sequence, scalar, elementOwner, jsonReader, clear: true, bulkRestore: true);
+                        StackJsonStaging.Emit(w, sequence, scalar, elementOwner, jsonReader, clear: true,
+                            bulkRestore: context.Supports("RestoreStackFromTop"), staging: context.Supports("CollectionStaging"));
                         w.Close();
                         w.Blank();
                         break;

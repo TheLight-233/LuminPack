@@ -1,14 +1,75 @@
 #if NET8_0_OR_GREATER && LUMINPACK_NEXT_GENERATOR
 using LuminPack;
 using LuminPack.Attribute;
+using LuminPack.Option;
+using LuminPack.Utility;
 using Xunit;
 
 namespace LuminPackUnitTest;
 
-/// <summary>Checks binary stack reuse that reads string and object elements in place over the previous items.</summary>
+/// <summary>Checks binary stack reuse and top-first JSON replacement.</summary>
 [Collection(nameof(RuntimeStateCollection))]
 public sealed class StackRefillReuseTest
 {
+    /// <summary>Checks order, replacement and the failure boundary on both sides of the initial JSON lease.</summary>
+    [Fact]
+    public void JsonStackPublishesOnlyAfterTheClosingToken()
+    {
+        foreach (int count in new[] { 0, 1, 15, 16, 17, 31, 32, 33, 65, 4097 })
+        {
+            var input = new Stack<string>(Enumerable.Range(0, count).Select(i => i % 7 == 0 ? null! : $"entry-{i}-\n\"中"));
+            var text = LuminPackSerializer.SerializeJson(input);
+            var target = new Stack<string>(["retained"]);
+            var prior = target;
+            Assert.ThrowsAny<Exception>(() => LuminPackSerializer.DeserializeJson(text[..^1], ref target));
+            Assert.Same(prior, target);
+            Assert.Equal("retained", target.Single());
+            LuminPackSerializer.DeserializeJson(text, ref target);
+            Assert.NotSame(prior, target);
+            Assert.Equal(input.ToArray(), target.ToArray());
+            var utf8 = System.Text.Encoding.UTF8.GetBytes(text);
+            var decoded = LuminPackSerializer.DeserializeJson<Stack<string>, LuminPackUtf8LengthOptions>(utf8);
+            Assert.Equal(input.ToArray(), decoded.ToArray());
+        }
+    }
+
+    /// <summary>Nested stacks restore their independent top-first ranges after a failed inner read.</summary>
+    [Fact]
+    public void JsonNestedStacksKeepIndependentLeases()
+    {
+        var stacks = new Stack<Stack<string>>(Enumerable.Range(0, 18).Select(index =>
+            new Stack<string>(Enumerable.Range(0, index + 1).Select(i => $"{index}-{i}"))));
+        string text = LuminPackSerializer.SerializeJson(stacks);
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.DeserializeJson<Stack<Stack<string>>>(text[..^3]));
+        var copy = LuminPackSerializer.DeserializeJson<Stack<Stack<string>>>(text);
+        Assert.Equal(text, LuminPackSerializer.SerializeJson(copy));
+    }
+
+    /// <summary>A failed element cannot expose the staged objects or leave them in the next lease.</summary>
+    [Fact]
+    public void JsonStackReturnsOnlyClearedReferencesAfterFailure()
+    {
+        var input = new Stack<StackListItem>(Enumerable.Range(0, 43).Select(i => new StackListItem { Id = i, Values = [i, -i] }));
+        string text = LuminPackSerializer.SerializeJson(input);
+        var target = new Stack<StackListItem>();
+        var prior = target;
+        Assert.ThrowsAny<Exception>(() => LuminPackSerializer.DeserializeJson(text[..^1] + ",{", ref target));
+        Assert.Same(prior, target);
+        Assert.Empty(target);
+        var lease = LuminStaging<StackListItem>.Rent(43);
+        try
+        {
+            for (int i = 0; i < 43; i++)
+                Assert.Null(lease[i]);
+            LuminPackSerializer.DeserializeJson(text, ref target);
+            Assert.Equal(text, LuminPackSerializer.SerializeJson(target));
+        }
+        finally
+        {
+            LuminStaging<StackListItem>.Return(lease, 43);
+        }
+    }
+
     /// <summary>Keeps the stack and string references and allocates nothing for repeated identical input.</summary>
     [Fact]
     public void RepeatedStringReuseKeepsIdentityWithoutAllocation()

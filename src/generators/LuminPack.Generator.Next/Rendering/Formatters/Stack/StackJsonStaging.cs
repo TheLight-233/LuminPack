@@ -13,10 +13,15 @@ internal static class StackJsonStaging
     /// <param name="reader">The JSON reader type name.</param>
     /// <param name="clear">Whether the returned pool array can contain references.</param>
     /// <param name="bulkRestore">Whether the runtime can restore the final stack storage.</param>
-    internal static void Emit(CodeWriter w, string sequence, string element, string owner, string reader, bool clear, bool bulkRestore)
+    /// <param name="staging">Whether Core supplies a private lease that clears the written prefix on return.</param>
+    internal static void Emit(CodeWriter w, string sequence, string element, string owner, string reader, bool clear,
+        bool bulkRestore, bool staging = false)
     {
-        string pool = "global::System.Buffers.ArrayPool<" + element + ">.Shared";
-        string release = pool + ".Return(buffer, clearArray: " + (clear ? "true" : "false") + ");";
+        string pool = staging ? "global::LuminPack.Utility.LuminStaging<" + element + ">" :
+            "global::System.Buffers.ArrayPool<" + element + ">.Shared";
+        // A failed element only touches the local. Every written reference belongs to the completed prefix.
+        string release = staging ? pool + ".Return(buffer, count);" :
+            pool + ".Return(buffer, clearArray: " + (clear ? "true" : "false") + ");";
         const string marshal = "global::LuminPack.Code.LuminPackMarshal";
         const string memory = "global::System.Runtime.CompilerServices.Unsafe";
         w.Line("var buffer = " + pool + ".Rent(16);");
@@ -48,11 +53,9 @@ internal static class StackJsonStaging
             w.Line("if (count != 0)");
             w.Open();
             w.Line("ref var first = ref " + marshal + ".GetNotNullArrayReference(buffer);");
-            w.Line("do");
-            w.Open();
-            w.Line("value.Push(" + memory + ".Add(ref first, (nint)(uint)--count));");
-            w.Close();
-            w.Line("while (count != 0);");
+            // Keep count intact for prefix clearing even on a Core without bulk restoration.
+            w.Line("for (int index = count; index != 0;)");
+            w.Indented(() => w.Line("value.Push(" + memory + ".Add(ref first, (nint)(uint)--index));"));
             w.Close();
         }
         w.Close();

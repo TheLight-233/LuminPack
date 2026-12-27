@@ -25,6 +25,8 @@ internal static class SerializerBagOrderRegression
         const string Traverse = "EnumerateConcurrentStack";
         const string Push = "PushConcurrentStackRange";
         const string Seed = "SeedConcurrentStack";
+        const string Restore = "RestoreStackFromTop";
+        const string Stage = "LuminStaging`1.Rent";
         var parse = new CSharpParseOptions(LanguageVersion.Preview,
             preprocessorSymbols: ["NET8_0_OR_GREATER", "NET9_0_OR_GREATER", "NET10_0_OR_GREATER", "NET11_0_OR_GREATER"])
             .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
@@ -34,8 +36,8 @@ internal static class SerializerBagOrderRegression
         string[] helpers = [Raw, Lease, Capture, Root, Append, Top, Traverse, Push, ReadRange, Seed, Publish, Record, Fresh, StackRecord];
         string[] scalar = ["TryBeginConcurrentDictionaryKeyRefill", "ReadScalarKey", "ReadJsonKey", "StageScalar", "RestorePrefix"];
         string[] queue = ["DrainConcurrentQueueStrings", "AppendConcurrentQueueStrings"];
-        string[][] omissions = [[], [Raw, Top, scalar[0], queue[0]], [Lease, Traverse, scalar[1], queue[1]], [Root, Push, scalar[2]],
-            [Append, Seed, ReadRange, scalar[3]], [Publish, scalar[4], Record], [Fresh, StackRecord, Capture], [.. helpers, .. scalar, .. queue], []];
+        string[][] omissions = [[], [Raw, Top, scalar[0], queue[0], Restore], [Lease, Traverse, scalar[1], queue[1], Stage], [Root, Push, scalar[2]],
+            [Append, Seed, ReadRange, scalar[3]], [Publish, scalar[4], Record], [Fresh, StackRecord, Capture], [.. helpers, .. scalar, .. queue, Restore, Stage], []];
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
             var current = CSharpCompilation.Create("BagOrder" + mode,
@@ -57,6 +59,9 @@ internal static class SerializerBagOrderRegression
                 if (!generated.SequenceEqual(Sources(Create().RunGenerators(input))))
                     throw new InvalidOperationException("Stale concurrent order capability in " + mode);
                 string all = string.Join("\n", generated);
+                if (all.Contains(".RestoreStackFromTop(", StringComparison.Ordinal) == missing.Contains(Restore) ||
+                    all.Contains("LuminStaging<string>.Return(buffer, count)", StringComparison.Ordinal) == missing.Contains(Stage))
+                    throw new InvalidOperationException("Incorrect stack staging or restoration in " + mode + " without " + string.Join(", ", missing));
                 foreach (string helper in helpers)
                     if (all.Contains("." + helper + (helper == Fresh ? "<int>(" : "("), StringComparison.Ordinal) ==
                         (missing.Contains(helper) || helper == Root && missing.Contains(Raw) ||
@@ -180,6 +185,11 @@ internal static class SerializerBagOrderRegression
             public static void Check()
             {
                 Stacks.Check();
+                var textStack = new System.Collections.Generic.Stack<string>(Enumerable.Range(0, 65).Select(i => "entry-" + i));
+                var restored = LuminPackSerializer.DeserializeJson<System.Collections.Generic.Stack<string>>(
+                    LuminPackSerializer.SerializeJson(textStack));
+                if (!textStack.SequenceEqual(restored))
+                    throw new Exception("Top-first JSON restoration changed stack order.");
                 var queueItems = Enumerable.Range(0, 129).Select(i => "item-" + i).ToArray();
                 var sourceQueue = new ConcurrentQueue<string>(queueItems);
                 var targetQueue = new ConcurrentQueue<string>(queueItems.Reverse());

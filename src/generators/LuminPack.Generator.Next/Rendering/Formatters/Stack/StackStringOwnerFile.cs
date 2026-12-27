@@ -377,8 +377,10 @@ internal static class StackStringOwnerFile
                     w.Blank();
                     w.Line("reader.TryConsumeArrayStart<TLuminProfile>();");
                     w.Blank();
+                    var contract = set.FindFormatter(sequence);
                     StackJsonStaging.Emit(w, sequence, itemType, element, jsonReader, clear: true,
-                        bulkRestore: set.FindFormatter(sequence)?.Supports("RestoreStackFromTop") == true);
+                        bulkRestore: contract?.Supports("RestoreStackFromTop") == true,
+                        staging: contract?.Supports("CollectionStaging") == true);
                     w.Close();
                     w.Blank();
                     break;
