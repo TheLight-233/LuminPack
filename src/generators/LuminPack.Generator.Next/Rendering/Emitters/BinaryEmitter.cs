@@ -3381,6 +3381,7 @@ internal static partial class BinaryEmitter
         }
         else
             AddReadInstance(body, model);
+        bool paired = freshPayload && BeginShortStringPair(body, model, w, freshInstance);
         int prefixEnd = union && freshPayload ? BeginMatchedStringWindow(body, model, w, payload: true) : -1;
         int cursors = 0, strings = 0;
         for (int index = 0; index < members.Length; index++)
@@ -3482,6 +3483,8 @@ internal static partial class BinaryEmitter
                 body.RemoveAt(index);
         while (body[body.Count - 1].Length == 0)
             body.RemoveAt(body.Count - 1);
+        if (paired)
+            body.Add("}");
         if (fixedSlot)
             body.Add("if (freshInstance && clearSlot) value = instance;");
         RenameCheckedReadInstance(body, model);

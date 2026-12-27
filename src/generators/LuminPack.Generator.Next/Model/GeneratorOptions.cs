@@ -34,6 +34,8 @@ internal enum StringWindowSupport : byte
     Match,
     /// <summary>Consume a complete short record and replace changed text.</summary>
     Read,
+    /// <summary>Also read two short fields with their intervening fixed values.</summary>
+    Pair,
 }
 
 /// <summary>The project-level facts a payload model and its renderer depend on.</summary>

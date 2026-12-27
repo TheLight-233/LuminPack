@@ -223,21 +223,38 @@ internal static class GeneratorOptionsFactory
     {
         var reader = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackReader");
         if (Supports("TryReadShortStringWindow", RefKind.Ref))
-            return StringWindowSupport.Read;
+            return Supports("TryReadShortStringPair", RefKind.Ref, pair: true)
+                ? StringWindowSupport.Pair : StringWindowSupport.Read;
         return Supports("TryReadMatchedStringWindow", RefKind.None) ? StringWindowSupport.Match : StringWindowSupport.None;
 
-        bool Supports(string name, RefKind text) =>
+        bool Supports(string name, RefKind text, bool pair = false) =>
             reader?.GetMembers(name).OfType<IMethodSymbol>().Any(method => !method.IsStatic && method.Arity == 1 &&
                 method.DeclaredAccessibility == Accessibility.Public && !method.ReturnsByRef && !method.ReturnsByRefReadonly &&
                 method.ReturnType.SpecialType == SpecialType.System_Boolean &&
                 method.TypeParameters[0].HasValueTypeConstraint && !method.TypeParameters[0].HasUnmanagedTypeConstraint &&
                 method.TypeParameters[0].ConstraintTypes.Length == 1 &&
                 method.TypeParameters[0].ConstraintTypes[0].ToDisplayString() == "LuminPack.Option.ILuminPackOptions" &&
-                method.Parameters.Length == 4 && method.Parameters[0].RefKind == text &&
-                method.Parameters[0].Type.SpecialType == SpecialType.System_String &&
-                method.Parameters[1].RefKind == RefKind.None && method.Parameters[1].Type.SpecialType == SpecialType.System_Byte &&
-                method.Parameters[2].RefKind == RefKind.None && method.Parameters[2].Type.SpecialType == SpecialType.System_Int32 &&
-                method.Parameters[3].RefKind == RefKind.None && method.Parameters[3].Type.SpecialType == SpecialType.System_Int32) == true;
+                Parameters(method, text, pair)) == true;
+
+        static bool Parameters(IMethodSymbol method, RefKind text, bool pair)
+        {
+            var parameters = method.Parameters;
+            if (parameters.Length != (pair ? 8 : 4) || parameters[0].RefKind != text ||
+                parameters[0].Type.SpecialType != SpecialType.System_String)
+                return false;
+            if (pair)
+            {
+                if (parameters[1].RefKind != RefKind.Ref || parameters[1].Type.SpecialType != SpecialType.System_String ||
+                    parameters[7].RefKind != RefKind.Out || parameters[7].Type.SpecialType != SpecialType.System_Int32)
+                    return false;
+            }
+            else if (parameters[1].RefKind != RefKind.None || parameters[1].Type.SpecialType != SpecialType.System_Byte)
+                return false;
+            for (int i = 2; i < (pair ? 7 : 4); i++)
+                if (parameters[i].RefKind != RefKind.None || parameters[i].Type.SpecialType != SpecialType.System_Int32)
+                    return false;
+            return true;
+        }
     }
 
     /// <summary>Checks for the exact binary reference header signature on the referenced Core.</summary>

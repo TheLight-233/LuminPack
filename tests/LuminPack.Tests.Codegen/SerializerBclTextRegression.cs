@@ -19,6 +19,7 @@ internal static class SerializerBclTextRegression
             .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
+        var single = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "TryReadShortStringPair"));
         var reduced = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, helper, "AllocateUtf16Field",
             "TryReadShortStringWindow"));
         var scalar = MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, "WriteReservedUtf16Record",
@@ -29,7 +30,7 @@ internal static class SerializerBclTextRegression
                 [CSharpSyntaxTree.ParseText(Source.Replace("MODE", mode, StringComparison.Ordinal), parse, "Text.cs")],
                 references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
             GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelBasedGenerator().AsSourceGenerator()], parseOptions: parse);
-            foreach (var runtime in new[] { original, reduced, scalar, original })
+            foreach (var runtime in new[] { original, single, reduced, scalar, original })
             {
                 bool present = runtime != reduced;
                 var input = runtime == original ? current : current.ReplaceReference(original, runtime);
@@ -40,7 +41,9 @@ internal static class SerializerBclTextRegression
                     throw new InvalidOperationException(string.Join("\n", emit.Diagnostics.Concat(diagnostics)
                         .Where(item => item.Severity == DiagnosticSeverity.Error)));
                 string generated = string.Join("\n", driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()));
-                if (generated.Contains(".TryReadShortStringWindow<", StringComparison.Ordinal) != (runtime == original) ||
+                bool decodesWindow = runtime == original || runtime == single;
+                if (generated.Contains(".TryReadShortStringPair<", StringComparison.Ordinal) != (runtime == original) ||
+                    generated.Contains(".TryReadShortStringWindow<", StringComparison.Ordinal) != decodesWindow ||
                     generated.Contains(".TryReadMatchedStringWindow<", StringComparison.Ordinal) != (runtime == reduced))
                     throw new InvalidOperationException("Incorrect positional string window capability in " + mode);
                 var rowReader = driver.GetRunResult().GeneratedTrees.SelectMany(tree => tree.GetRoot().DescendantNodes())
@@ -54,7 +57,7 @@ internal static class SerializerBclTextRegression
                 if (generated.Contains("." + helper + "(", StringComparison.Ordinal) != present ||
                     generated.Contains(".AllocateUtf16Field(", StringComparison.Ordinal) != present ||
                     generated.Contains(".AllocateCompound_", StringComparison.Ordinal) != present ||
-                    reservedWrite != (runtime == original))
+                    reservedWrite != decodesWindow)
                     throw new InvalidOperationException("Incorrect text allocation capability in " + mode);
                 Assembly.Load(image.ToArray()).GetType("TextCases")!.GetMethod("Check")!.Invoke(null, null);
             }
@@ -81,6 +84,16 @@ internal static class SerializerBclTextRegression
             public bool Ready;
         }
 
+        [LuminPackable]
+        public sealed class TextPair
+        {
+            public int Id;
+            public string First;
+            public int Level;
+            public string Second;
+            public bool Ready;
+        }
+
         public static class TextCases
         {
             public static void Check()
@@ -91,6 +104,15 @@ internal static class SerializerBclTextRegression
                 if (LuminPackSerializer.Deserialize(wire, ref copy) != wire.Length || copy.Id != 42 ||
                     copy.Weight != 1.5f || copy.Count != 8 || copy.Name != row.Name || !copy.Ready)
                     throw new Exception("A positional text window lost a field.");
+                var kept = new string('é', 9);
+                var rowPair = new TextPair { First = kept, Second = "old" };
+                var encoded = LuminPackSerializer.Serialize(new TextPair
+                {
+                    Id = 5, First = new string('é', 9), Level = 17, Second = "test\u4E2D", Ready = true
+                });
+                if (LuminPackSerializer.Deserialize(encoded, ref rowPair) != encoded.Length ||
+                    rowPair.Id != 5 || !ReferenceEquals(rowPair.First, kept) || rowPair.Level != 17 || rowPair.Second != "test\u4E2D" || !rowPair.Ready)
+                    throw new Exception("A paired text window lost a field.");
                 var uri = new Uri("relative/path", UriKind.Relative);
                 var culture = CultureInfo.GetCultureInfo("en-US");
                 var bare = LuminPackSerializer.Serialize("relative/path");

@@ -63,7 +63,7 @@ internal static partial class BinaryEmitter
         if (!payload)
             body.Add("var prior = value;");
         body.Add("ref byte textStart = ref reader.Cursor;");
-        bool decode = model.StringWindow == StringWindowSupport.Read;
+        bool decode = model.StringWindow is StringWindowSupport.Read or StringWindowSupport.Pair;
         string method = decode ? "TryReadShortStringWindow" : "TryReadMatchedStringWindow";
         body.Add("if (" + (payload ? "" : "prior is not null && ") + proof + "reader." + method + "<" + Profile +
             ">(" + (decode ? "ref " : "") + owner + "." + fields[text].Name + ", " + marker + ", " + bytes + ", " + tailBytes + "))");
@@ -87,6 +87,77 @@ internal static partial class BinaryEmitter
         body.Add("return;");
         body.Add("}");
         return -1;
+    }
+
+    /// <summary>Tries two short strings separated by fixed fields and opens the ordinary reader for misses.</summary>
+    /// <param name="body">The generated statements after selecting the instance.</param>
+    /// <param name="model">The positional record with direct fields.</param>
+    /// <param name="w">The source writer.</param>
+    /// <param name="fresh">Whether the fallback needs the original instance selection for its fixed runs.</param>
+    /// <returns>Whether the caller must close the outlined reader after the field loop.</returns>
+    private static bool BeginShortStringPair(List<string> body, PayloadRenderModel model, CodeWriter w, bool fresh)
+    {
+        var fields = model.Members;
+        // Use the existing limit of eight fixed fields across the prefix, middle and suffix.
+        if (model.StringWindow != StringWindowSupport.Pair || fields.Length > 10 ||
+            GetStringWindow(model, payload: true) is not { } window)
+            return false;
+
+        int first = window.Text;
+        int prefix = window.Width;
+        int second = first + 1;
+        while (second < fields.Length && fields[second].IsFixed)
+            second++;
+        if (second == first + 1 || second == fields.Length || fields[second].Kind != RenderMemberKind.Text ||
+            !Measure(first + 1, second, out int middle, out int middleFlag) ||
+            !Measure(second + 1, fields.Length, out int suffix, out int suffixFlag))
+            return false;
+
+        body.Add("ref byte pairStart = ref reader.Cursor;");
+        body.Add("if (reader.TryReadShortStringPair<" + Profile + ">(ref instance." + fields[first].Name +
+            ", ref instance." + fields[second].Name + ", " + Number(prefix) + ", " + Number(middle) + ", " +
+            Number(suffix) + ", " + Number(middleFlag) + ", " + Number(suffixFlag) + ", out int middleOffset))");
+        body.Add("{");
+        ReadFixedFields(model, w, body, 0, first - 1, "instance", "pairStart", plain: true);
+        body.Add("ref byte middleStart = ref " + w.A("Unsafe") + ".Add(ref pairStart, middleOffset);");
+        ReadFixedFields(model, w, body, first + 1, second - 1, "instance", "middleStart", plain: true);
+        if (suffix != 0)
+        {
+            body.Add("ref byte suffixStart = ref " + w.A("Unsafe") + ".Subtract(ref reader.Cursor, " + Number(suffix) + ");");
+            ReadFixedFields(model, w, body, second + 1, fields.Length - 1, "instance", "suffixStart", plain: true);
+        }
+        body.Add("return;");
+        body.Add("}");
+
+        // Inlining both decoders forces the JIT to spill the field addresses on ARM64.
+        body.Add("ReadRemaining(ref reader, instance" + (fresh ? ", freshInstance" : "") + ");");
+        body.Add(w.MethodImpl("NoInlining"));
+        body.Add("static void ReadRemaining(scoped ref " + w.A("LuminPackReader") + " reader, " + model.GlobalName +
+            " instance" + (fresh ? ", bool freshInstance" : "") + ")");
+        body.Add("{");
+        return true;
+
+        bool Measure(int start, int end, out int bytes, out int flag)
+        {
+            bytes = 0;
+            flag = -1;
+            for (int i = start; i < end; i++)
+            {
+                var member = fields[i];
+                if (!member.IsFixed || member.Raw || member.Size <= 0 || member.Size > 256 - bytes)
+                    return false;
+                if (member.IsBoolean && !model.Trusted)
+                {
+                    if (flag >= 0)
+                        return false;
+                    flag = bytes;
+                }
+                bytes += member.Size;
+            }
+            return true;
+        }
+
+        static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
     }
 
     /// <summary>Groups two consecutive wire string reads with direct field destinations and one compiled profile.</summary>

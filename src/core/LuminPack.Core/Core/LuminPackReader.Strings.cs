@@ -592,6 +592,110 @@ namespace LuminPack.Core
             return true;
         }
 
+        /// <summary>Consumes a complete positional payload with two short strings and checked fixed fields.</summary>
+        /// <typeparam name="TOptions">The compiled binary profile of both strings.</typeparam>
+        /// <param name="first">The first retained field, updated only for different text.</param>
+        /// <param name="second">The second retained field, updated only for different text.</param>
+        /// <param name="prefix">The fixed bytes before the first header.</param>
+        /// <param name="middle">The fixed bytes between the end of the first string and the second header.</param>
+        /// <param name="suffix">The fixed bytes after the second string.</param>
+        /// <param name="middleFlag">The Boolean offset in the middle fields, or -1 for none.</param>
+        /// <param name="suffixFlag">The Boolean offset in the suffix, or -1 for none.</param>
+        /// <param name="middleOffset">Receives the offset of the middle fields from the original cursor.</param>
+        /// <returns>True on success. A miss leaves both fields and the cursor untouched.</returns>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool TryReadShortStringPair<TOptions>(scoped ref string? first, scoped ref string? second,
+            int prefix, int middle, int suffix, int middleFlag, int suffixFlag, out int middleOffset)
+            where TOptions : struct, ILuminPackOptions
+        {
+            middleOffset = 0;
+            if (typeof(TOptions) != typeof(LuminPackUtf16LengthOptions) || Unsafe.SizeOf<IntPtr>() != 8 ||
+                !Vector128.IsHardwareAccelerated || unchecked((uint)prefix) > 256 || unchecked((uint)middle) > 256 ||
+                unchecked((uint)suffix) > 256 || middleFlag < -1 || middleFlag >= middle ||
+                suffixFlag < -1 || suffixFlag >= suffix)
+                return false;
+            int overhead = prefix + sizeof(int) * 2 + middle + suffix;
+            nint available = Unsafe.ByteOffset(ref Cursor, ref _boundary.End);
+            if (available < overhead || available > _buffer.Length)
+                return false;
+
+            ref byte head = ref Unsafe.Add(ref Current, prefix);
+            int header = Read<int>(ref head);
+            // Headers -1, 0 and 1 have no payload. Even values count UTF-16 bytes and
+            // odd values encode twice the Latin-1 length plus one. Cap each at 32 characters.
+            const int maximumHeader = 2 * 32 + 1;
+            int count = PayloadBytes(header);
+            if (unchecked((uint)(header + 1)) > maximumHeader + 1 || available < overhead + count)
+                return false;
+
+            ref byte data = ref Unsafe.Add(ref head, sizeof(int));
+            ref byte center = ref Unsafe.Add(ref data, count);
+            ref byte next = ref Unsafe.Add(ref center, middle);
+            int secondHeader = Read<int>(ref next);
+            if (unchecked((uint)(secondHeader + 1)) > maximumHeader + 1)
+                return false;
+            int secondCount = PayloadBytes(secondHeader);
+            int total = overhead + count + secondCount;
+            // Let the ordinary reader publish earlier fields and throw at the original
+            // Boolean if either fixed run is malformed. No field has been touched yet.
+            if (available < total || middleFlag >= 0 && Unsafe.Add(ref center, middleFlag) > 1 ||
+                suffixFlag >= 0 && Unsafe.Add(ref Current, total - suffix + suffixFlag) > 1)
+                return false;
+
+            middleOffset = prefix + sizeof(int) + count;
+            AdvanceValidated(total);
+            ReadShortPairField(ref data, count, header, ref first);
+            ReadShortPairField(ref Unsafe.Add(ref next, sizeof(int)), secondCount, secondHeader, ref second);
+            return true;
+
+            static int PayloadBytes(int bits) => bits <= 1 ? 0 : (bits & 1) == 0 ? bits : bits >> 1;
+        }
+
+        /// <summary>Reads one validated field in a short positional pair.</summary>
+        /// <param name="data">The payload after the checked header.</param>
+        /// <param name="count">The validated payload size in bytes.</param>
+        /// <param name="bits">The original length and encoding header.</param>
+        /// <param name="destination">The retained field to compare and update.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ReadShortPairField(ref byte data, int count, int bits, scoped ref string? destination)
+        {
+            string? old = destination;
+            if (bits <= 1)
+            {
+                string? value = bits == LuminPackCode.NullCollection ? null : string.Empty;
+                if (!ReferenceEquals(value, old))
+                    destination = value;
+                return;
+            }
+            if (bits < 9 || (bits & 1) == 0)
+            {
+                ReadRawOrTinyPairField(ref data, count, bits, ref destination, old);
+                return;
+            }
+            if (old is not null && old.Length == count &&
+                (count <= 16 ? StringSerializer.MatchesShortLatin1(ref data, old, count)
+                             : StringSerializer.MatchesMediumLatin1(ref data, old)))
+                return;
+            destination = StringSerializer.ReadLatin1Payload(ref data, count, null);
+        }
+
+        /// <summary>Decodes a positive raw UTF-16 field or a compact field shorter than four bytes.</summary>
+        /// <param name="data">The validated payload.</param>
+        /// <param name="count">The payload length in bytes.</param>
+        /// <param name="bits">The original encoding and length.</param>
+        /// <param name="destination">Receives a replacement when the text differs.</param>
+        /// <param name="old">The string available for reuse.</param>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ReadRawOrTinyPairField(ref byte data, int count, int bits, scoped ref string? destination, string? old)
+        {
+            string value = (bits & 1) == 0 ? StringSerializer.ReadUtf16Payload(ref data, count, old)
+                : BitConverter.IsLittleEndian && count is 2 or 3 ? StringSerializer.ReadTinyLatin1(ref data, count, old)
+                : StringSerializer.ReadLatin1Payload(ref data, count, old);
+            if (!ReferenceEquals(value, old))
+                destination = value;
+        }
+
         /// <summary>Reads a checked positional window containing a short UTF-16 length record.</summary>
         /// <typeparam name="TOptions">The compiled binary profile.</typeparam>
         /// <param name="text">The existing field. Receives the decoded string on success.</param>

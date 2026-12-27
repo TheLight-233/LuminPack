@@ -154,6 +154,94 @@ public sealed class MatchedStringWindowTest
         }
     }
 
+    /// <summary>Checks both encoded widths, nulls, zero lengths, replacements and every truncation point.</summary>
+    [Fact]
+    public void PairWindowConsumesOnlyACompleteRecord()
+    {
+        bool supported = IntPtr.Size == 8 && System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated;
+        foreach (char code in new[] { 'é', '\u4E2D' })
+        for (int length = -1; length <= 32; length++)
+        {
+            string? first = length < 0 ? null : new string(code, length);
+            string? second = length == 32 ? null : new string(code == 'é' ? '\u4E2D' : 'é', 31 - length);
+            var value = new WindowPair { First = first, Second = second, Flag = true, Ready = true };
+            byte[] wire = LuminPackSerializer.Serialize(value);
+            int middle = 8 + (first?.Length ?? 0) * (code == 'é' ? 1 : 2);
+            for (int cut = 1; cut <= wire.Length; cut++)
+            {
+                var span = wire.AsSpan(1, cut - 1);
+                var reader = new LuminPackReader(ref span);
+                string? retained = first == null ? null : new string(code, first.Length);
+                string? left = retained, right = "previous";
+                bool complete = supported && cut == wire.Length;
+                Assert.Equal(complete, reader.TryReadShortStringPair<LuminPackUtf16LengthOptions>(
+                    ref left, ref right, 4, 1, 1, 0, 0, out int offset));
+                Assert.Equal(complete ? middle : 0, offset);
+                Assert.Equal(complete ? span.Length : 0, reader.Position);
+                Assert.Same(retained, left);
+                Assert.Equal(complete ? second : "previous", right);
+            }
+        }
+    }
+
+    /// <summary>Rejects an invalid first or second header, profile and offset without consuming the prefix.</summary>
+    [Fact]
+    public void InvalidPairLeavesTheReaderAndBothFieldsUntouched()
+    {
+        var wire = LuminPackSerializer.Serialize(new WindowPair { First = "abcd", Second = "other" });
+        var span = wire.AsSpan(1);
+        var reader = new LuminPackReader(ref span);
+        string? left = "prior", right = "unchanged";
+        Assert.False(reader.TryReadShortStringPair<LuminPackUtf8LengthOptions>(ref left, ref right, 4, 1, 1, 0, 0, out _));
+        Assert.False(reader.TryReadShortStringPair<LuminPackUtf16LengthOptions>(ref left, ref right, 4, 1, 1, 1, 0, out _));
+        Assert.False(reader.TryReadShortStringPair<LuminPackUtf16LengthOptions>(ref left, ref right, 4, 1, 1, 0, -2, out _));
+        Assert.False(reader.TryReadShortStringPair<LuminPackUtf16LengthOptions>(ref left, ref right, 4, int.MaxValue, 1, 0, 0, out _));
+        foreach (int position in new[] { 4, 13 })
+        {
+            var header = span.Slice(position, sizeof(int));
+            int original = BitConverter.ToInt32(header);
+            foreach (int invalid in new[] { int.MinValue, -2, 66, 67, int.MaxValue })
+            {
+                BitConverter.TryWriteBytes(header, invalid);
+                Assert.False(reader.TryReadShortStringPair<LuminPackUtf16LengthOptions>(ref left, ref right, 4, 1, 1, 0, 0, out _));
+            }
+            BitConverter.TryWriteBytes(header, original);
+        }
+        Assert.Equal(0, reader.Position);
+        Assert.Equal(("prior", "unchanged"), (left, right));
+    }
+
+    /// <summary>Falls back before a rejected Boolean and publishes exactly the fields before it.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PairFailurePublishesOnlyEarlierFields(bool middle)
+    {
+        var wire = LuminPackSerializer.Serialize(new WindowPair { Id = 9, First = "text", Flag = true, Second = "other", Ready = true });
+        wire[middle ? 13 : wire.Length - 1] = 2;
+        var target = new WindowPair { Id = -1, First = "old", Second = "kept" };
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize(wire, ref target));
+        Assert.Equal(9, target.Id);
+        Assert.Equal("text", target.First);
+        Assert.Equal(!middle, target.Flag);
+        Assert.Equal(middle ? "kept" : "other", target.Second);
+        Assert.False(target.Ready);
+    }
+
+    /// <summary>Applies a parent's limit independently to each field even with an exact seed.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PairDoesNotBypassEnclosingQuota(bool first)
+    {
+        var target = new LimitedWindowPair
+        {
+            Value = new WindowPair { Id = 1, First = first ? "large" : "ok", Second = first ? "ok" : "large" }
+        };
+        var wire = LuminPackSerializer.Serialize(target);
+        Assert.Throws<InvalidDataException>(() => LuminPackSerializer.Deserialize(wire, ref target));
+    }
+
     /// <summary>Retains a Union's discriminator, its trailing text and its checked scalar suffix.</summary>
     [Fact]
     public void FramedPayloadRejoinsFollowingMembers()
@@ -184,6 +272,24 @@ public sealed partial class WindowStatus
     public int Weight;
     public string Name = "";
     public bool Available;
+}
+
+/// <summary>Places checked Boolean fields after each of two strings.</summary>
+[LuminPackable, LuminPackOption(UntrustedData = true)]
+public sealed partial class WindowPair
+{
+    public int Id;
+    public string? First;
+    public bool Flag;
+    public string? Second;
+    public bool Ready;
+}
+
+/// <summary>Applies an outer limit to an otherwise unbounded pair.</summary>
+[LuminPackable, LuminPackOption(UntrustedData = true, MaxStringLength = 4)]
+public sealed partial class LimitedWindowPair
+{
+    public WindowPair? Value;
 }
 
 /// <summary>Provides a positional payload prefix after a Union discriminator.</summary>
