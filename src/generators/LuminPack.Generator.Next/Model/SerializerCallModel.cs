@@ -208,6 +208,9 @@ internal enum EntryKind
     /// <summary>A raw concurrent queue with an exact allocating snapshot writer.</summary>
     RawQueueRecord,
 
+    /// <summary>A raw blocking collection whose producer can be observed as a queue.</summary>
+    RawBlockingRecord,
+
     /// <summary>A built-in string sequence with a bounded UTF-16 length writer.</summary>
     StringSequenceRecord,
 

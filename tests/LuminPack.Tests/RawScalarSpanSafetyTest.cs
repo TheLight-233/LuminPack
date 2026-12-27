@@ -18,13 +18,16 @@ using Xunit;
 public sealed class RawScalarSpanSafetyTest
 {
     /// <summary>Checks complete elements, producer order and growth of a counted blocking write.</summary>
-    [Fact]
-    public void BlockingScalarRecordsRespectTheWriterWindow()
+    /// <param name="fifo">Whether a framework queue or a stack supplies the elements.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BlockingScalarRecordsRespectTheWriterWindow(bool fifo)
     {
         long[] input = [long.MinValue, -7, 0, 1, long.MaxValue];
-        using var values = new BlockingCollection<long>(new ConcurrentStack<long>(input));
+        using var values = new BlockingCollection<long>(fifo ? new ConcurrentQueue<long>(input) : new ConcurrentStack<long>(input));
         values.CompleteAdding();
-        byte[] wire = LuminPackSerializer.Serialize(Enumerable.Reverse(input).ToArray());
+        byte[] wire = LuminPackSerializer.Serialize(fifo ? input : Enumerable.Reverse(input).ToArray());
         for (int length = 0; length <= wire.Length + 1; length++)
         {
             var buffer = Enumerable.Repeat((byte)0xBD, wire.Length + 11).ToArray();

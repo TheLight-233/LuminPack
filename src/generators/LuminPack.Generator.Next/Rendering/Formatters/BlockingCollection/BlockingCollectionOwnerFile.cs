@@ -46,8 +46,14 @@ internal static class BlockingCollectionOwnerFile
             w.Line("return;");
             w.Close();
             w.Line("int position = writer.BeginCollection();");
-            w.Line("int count = 0;");
             var container = set.FindFormatter(type);
+            bool observe = raw && container?.Supports("ObserveBlockingQueue") == true;
+            if (observe)
+            {
+                w.Line("if (!global::LuminPack.Code.LuminPackCollectionAccess.TryWriteBlockingQueueItems(ref writer, value, out int count))");
+                w.Open();
+            }
+            w.Line(observe ? "count = 0;" : "int count = 0;");
             var window = BinaryObjectWindow.Create(set, container, itemContract);
             BinaryObjectWindow.Enumerate(w, window, "writer", "value", () =>
             {
@@ -73,6 +79,8 @@ internal static class BlockingCollectionOwnerFile
                 else
                     w.Line(element + ".Write<TOptions>(ref writer, in current);");
             });
+            if (observe)
+                w.Close();
             w.Line("writer.EndCollection(position, count);");
             w.Line("writer.CheckBuffer();");
             w.Close();

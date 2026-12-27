@@ -40,6 +40,77 @@ public static partial class LuminPackCollectionAccess
                 ? ConcurrentQueueSegments<T>.Observation.Allocate(queue)
                 : null;
 
+    /// <summary>Writes one queue observation for a blocking collection with a known producer.</summary>
+    /// <typeparam name="T">The callback-free native element type.</typeparam>
+    /// <param name="writer">The caller's writer immediately after its count reservation.</param>
+    /// <param name="collection">The blocking collection selected for enumeration.</param>
+    /// <param name="count">The observed count to backpatch on success.</param>
+    /// <returns>False before observing the producer or writing any items if enumeration is required.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static bool TryWriteBlockingQueueItems<T>(ref LuminPackWriter writer, BlockingCollection<T> collection, out int count)
+        where T : unmanaged
+    {
+        count = 0;
+        return BlockingQueue<T>.Get(collection) is { } queue && TryWriteConcurrentQueueItems(ref writer, queue, out count);
+    }
+
+    /// <summary>Allocates a counted blocking collection record from a single queue observation.</summary>
+    /// <typeparam name="T">The callback-free native element type.</typeparam>
+    /// <param name="collection">The blocking collection selected for enumeration.</param>
+    /// <returns>The complete record or null for the ordinary writer.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static byte[]? TryAllocateBlockingRecord<T>(BlockingCollection<T>? collection) where T : unmanaged =>
+        BlockingQueue<T>.Get(collection) is { } queue ? TryAllocateQueueRecord(queue) : null;
+
+    /// <summary>Checks the producer field separately from the concurrent queue layout.</summary>
+    /// <typeparam name="T">The raw element selected by the generator.</typeparam>
+    private static class BlockingQueue<T> where T : unmanaged
+    {
+        private static readonly int Producer = Probe();
+
+        /// <summary>Checks the closed field type, its offset and a real wrapper's producer identity.</summary>
+        /// <returns>The verified field offset, or a negative value for public enumeration.</returns>
+        private static int Probe()
+        {
+            if (Unsafe.SizeOf<T>() > 32 || !ConcurrentQueueSegments<T>.Observation.Available)
+                return LuminFieldLayout.Unavailable;
+            try
+            {
+                var owner = typeof(BlockingCollection<T>);
+                if (LuminFieldLayout.FieldType(owner, "_collection") != typeof(IProducerConsumerCollection<T>))
+                    return LuminFieldLayout.Unavailable;
+
+                var producer = new ConcurrentQueue<T>();
+                int offset = LuminFieldLayout.ObjectField(owner, "_collection", producer);
+                if (offset >= 0)
+                {
+                    using var wrapper = new BlockingCollection<T>(producer);
+                    if (ReferenceEquals(producer, LuminFieldLayout.Field<IProducerConsumerCollection<T>>(wrapper, offset)))
+                        return offset;
+                }
+            }
+            catch
+            {
+                // Unknown runtimes keep the original enumerator.
+            }
+            return LuminFieldLayout.Unavailable;
+        }
+
+        /// <summary>Checks disposal and selects only the original framework producer.</summary>
+        /// <param name="collection">The source collection, or null for the null marker.</param>
+        /// <returns>The candidate queue for the exact-type observation guard.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static ConcurrentQueue<T>? Get(BlockingCollection<T>? collection)
+        {
+            if (collection is null || collection.GetType() != typeof(BlockingCollection<T>) || Producer < 0)
+                return null;
+
+            // The public enumerator checks disposal before it asks the producer for a snapshot.
+            _ = collection.BoundedCapacity;
+            return LuminFieldLayout.Field<IProducerConsumerCollection<T>>(collection, Producer) as ConcurrentQueue<T>;
+        }
+    }
+
     private static partial class ConcurrentQueueSegments<T>
     {
         /// <summary>Separately verifies observation so a missing accessor never disables drain or refill.</summary>

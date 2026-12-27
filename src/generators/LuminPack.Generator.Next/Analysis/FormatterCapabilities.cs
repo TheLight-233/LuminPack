@@ -692,12 +692,17 @@ internal static class FormatterCapabilities
         if (definition == "System.Collections.Concurrent.ConcurrentQueue" && modern && !unity &&
             FormatterConcurrentTraits.HasSizedConcurrentQueueClear(compilation, named))
             result.Add("ClearConcurrentQueue");
-        if (definition == "System.Collections.Concurrent.ConcurrentQueue" && modern && !unity &&
-            CallbackFree(named.TypeArguments[0]) && FormatterConcurrentTraits.HasQueueObservation(compilation, named))
+        if (definition is "System.Collections.Concurrent.BlockingCollection" or "System.Collections.Concurrent.ConcurrentQueue" &&
+            modern && !unity && CallbackFree(named.TypeArguments[0]))
         {
-            result.Add("ObserveQueue");
-            if (FormatterRuntimeTraits.HasRawRecordWriter(compilation, named, "TryAllocateQueueRecord"))
-                result.Add("QueueRecord");
+            bool blocking = named.Name == "BlockingCollection";
+            if (FormatterConcurrentTraits.HasQueueObservation(compilation, named, blocking))
+            {
+                result.Add(blocking ? "ObserveBlockingQueue" : "ObserveQueue");
+                if (FormatterRuntimeTraits.HasRawRecordWriter(compilation, named,
+                    blocking ? "TryAllocateBlockingRecord" : "TryAllocateQueueRecord"))
+                    result.Add(blocking ? "BlockingRecord" : "QueueRecord");
+            }
         }
         if (definition == "System.Collections.Concurrent.ConcurrentQueue" && modern && !unity &&
             named.TypeArguments[0].SpecialType == SpecialType.System_String && FormatterRuntimeTraits.HasStaging(compilation) &&

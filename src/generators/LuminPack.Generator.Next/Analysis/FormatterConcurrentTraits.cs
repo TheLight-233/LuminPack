@@ -880,14 +880,16 @@ internal static class FormatterConcurrentTraits
 
     /// <summary>Checks the optional single-observation queue writer after the reserved count header.</summary>
     /// <param name="compilation">The consumer's Core and framework references.</param>
-    /// <param name="queue">The closed framework queue.</param>
+    /// <param name="queue">The closed framework queue or blocking collection.</param>
+    /// <param name="blocking">Whether the runtime must also check the producer of a blocking collection.</param>
     /// <returns>Whether the referenced helper accepts the writer, queue and observed count.</returns>
-    internal static bool HasQueueObservation(Compilation compilation, INamedTypeSymbol queue)
+    internal static bool HasQueueObservation(Compilation compilation, INamedTypeSymbol queue, bool blocking)
     {
         var access = compilation.GetTypeByMetadataName("LuminPack.Code.LuminPackCollectionAccess");
         var writer = compilation.GetTypeByMetadataName("LuminPack.Core.LuminPackWriter");
+        string name = blocking ? "TryWriteBlockingQueueItems" : "TryWriteConcurrentQueueItems";
         return access is { DeclaredAccessibility: Accessibility.Public, IsStatic: true } && writer != null &&
-            access.GetMembers("TryWriteConcurrentQueueItems").OfType<IMethodSymbol>().Any(method =>
+            access.GetMembers(name).OfType<IMethodSymbol>().Any(method =>
                 method is { IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1,
                     ReturnsByRef: false, ReturnsByRefReadonly: false, Parameters.Length: 3 } &&
                 method.ReturnType.SpecialType == SpecialType.System_Boolean &&

@@ -641,13 +641,15 @@ using ILuminPackOptions = global::LuminPack.Option.ILuminPackOptions;
             return AllocatingTextWrite(shape.Kind);
         if (shape.Kind == EntryKind.RawScalar)
             return RawWrite;
-        if (shape.Kind is EntryKind.RawBagRecord or EntryKind.RawQueueRecord or EntryKind.RawStackRecord or EntryKind.RawImmutableRecord or
+        if (shape.Kind is EntryKind.RawBagRecord or EntryKind.RawQueueRecord or EntryKind.RawBlockingRecord or
+            EntryKind.RawStackRecord or EntryKind.RawImmutableRecord or
             EntryKind.StringSequenceRecord or EntryKind.ImmutableStringArrayRecord or EntryKind.StringBagRecord or EntryKind.StringMapRecord)
         {
             string family = shape.Kind switch
             {
                 EntryKind.RawBagRecord => "Bag",
                 EntryKind.RawQueueRecord => "Queue",
+                EntryKind.RawBlockingRecord => "Blocking",
                 EntryKind.RawStackRecord => "Stack",
                 EntryKind.StringSequenceRecord or EntryKind.ImmutableStringArrayRecord => "StringSequence",
                 EntryKind.StringBagRecord => "StringBag",

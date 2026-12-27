@@ -16,7 +16,9 @@ internal static class SerializerQueueObservationRegression
             .WithFeatures([new("InterceptorsNamespaces", "LuminPack")]);
         string path = typeof(LuminPack.Core.LuminPackReader).Assembly.Location;
         var original = references.Single(reference => string.Equals(reference.Display, path, StringComparison.OrdinalIgnoreCase));
-        string[] operations = ["TryWriteConcurrentQueueItems", "TryBeginPriorityStringRefill", "PriorityStringRefill`1.Enqueue", "PriorityStringRefill`1.Finish", "TryReadRawConcurrentQueue", "TryAllocateQueueRecord"];
+        string[] operations = ["TryWriteConcurrentQueueItems", "TryBeginPriorityStringRefill", "PriorityStringRefill`1.Enqueue",
+            "PriorityStringRefill`1.Finish", "TryReadRawConcurrentQueue", "TryAllocateQueueRecord",
+            "TryWriteBlockingQueueItems", "TryAllocateBlockingRecord"];
         var variants = operations.Select(name => MetadataReference.CreateFromImage(FrameworkRuntimeMetadata.WithoutMethods(path, name))).ToArray();
         foreach (string mode in new[] { "Full", "Medium", "Light", "Minimal" })
         {
@@ -39,6 +41,9 @@ internal static class SerializerQueueObservationRegression
                     throw new InvalidOperationException("Stale queue observation capability in " + mode);
                 string all = string.Join("\n", generated);
                 bool expected = missing != 0;
+                if (all.Contains(".TryWriteBlockingQueueItems(ref writer,", StringComparison.Ordinal) != (missing != 6) ||
+                    all.Contains(".TryAllocateBlockingRecord(value)", StringComparison.Ordinal) != (missing is not (6 or 7)))
+                    throw new InvalidOperationException("Incorrect blocking queue writer in " + mode + " with omission " + missing);
                 if (all.Contains(".TryAllocateQueueRecord(value)", StringComparison.Ordinal) != (missing is not (0 or 5)))
                     throw new InvalidOperationException("Incorrect allocating queue writer in " + mode + " with omission " + missing);
                 if (all.Contains(".TryBeginPriorityStringRefill(", StringComparison.Ordinal) != (missing is not (1 or 2 or 3)))
@@ -77,6 +82,7 @@ internal static class SerializerQueueObservationRegression
         {
             public int First;
             public ConcurrentQueue<int> Numbers;
+            public BlockingCollection<int> Blocking;
             public ConcurrentQueue<string> Text;
             public long Last;
         }
@@ -102,6 +108,7 @@ internal static class SerializerQueueObservationRegression
             public static void Check(Queues value)
             {
                 LuminPackSerializer.Serialize(value.Numbers);
+                LuminPackSerializer.Serialize(value.Blocking);
                 LuminPackSerializer.Serialize(value.Text);
                 LuminPackSerializer.Serialize(value);
                 LuminPackSerializer.SerializeJson(value.Numbers);

@@ -108,6 +108,64 @@ public sealed class ConcurrentQueueSnapshotTest
         Assert.Equal(items, queue);
     }
 
+    /// <summary>Checks a wrapped queue, bounded writes, completion and disposal of its blocking wrapper.</summary>
+    [Fact]
+    public void BlockingSnapshotsObserveTheOriginalProducer()
+    {
+        Assert.Null(LuminPackCollectionAccess.TryAllocateBlockingRecord<int>(null));
+        foreach (int count in new[] { 0, 1, 7, 8, 31, 32, 33, 4097 })
+        {
+            var queue = new ConcurrentQueue<int>();
+            using var source = new BlockingCollection<int>(queue, count + 1);
+            for (int i = 0; i < 23; ++i)
+            {
+                source.Add(-1);
+                Assert.Equal(-1, source.Take());
+            }
+            int[] items = Enumerable.Range(0, count).ToArray();
+            foreach (int item in items)
+                source.Add(item);
+            byte[] expected = LuminPackSerializer.Serialize(items);
+            byte[]? record = LuminPackCollectionAccess.TryAllocateBlockingRecord(source);
+            if (LuminPackCollectionAccess.TryAllocateQueueRecord(queue) is not null)
+                Assert.Equal(expected, record);
+            Assert.Equal(expected, LuminPackSerializer.Serialize(source));
+            Assert.True(source.TryAdd(-1));
+            Assert.False(source.TryAdd(-2));
+            source.CompleteAdding();
+            Assert.Equal(LuminPackSerializer.Serialize(items.Append(-1).ToArray()), LuminPackSerializer.Serialize(source));
+            Assert.Equal(count + 1, source.Count);
+            Assert.Equal(count == 0 ? -1 : 0, source.Take());
+        }
+
+        var disposed = new BlockingCollection<int>();
+        disposed.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => LuminPackSerializer.Serialize(disposed));
+    }
+
+    /// <summary>Checks that unsupported producers keep their enumeration order and do not start a fast write.</summary>
+    [Fact]
+    public void BlockingSnapshotsKeepCustomProducerEnumeration()
+    {
+        IProducerConsumerCollection<int>[] producers = [new DerivedQueue(), new ConcurrentStack<int>()];
+        foreach (var producer in producers)
+        {
+            using var source = new BlockingCollection<int>(producer);
+            source.Add(35);
+            source.Add(76);
+            source.Add(-1);
+            Assert.Null(LuminPackCollectionAccess.TryAllocateBlockingRecord(source));
+            Span<byte> storage = new byte[16];
+            storage.Fill(0xBB);
+            var writer = new LuminPackWriter(ref storage);
+            Assert.False(LuminPackCollectionAccess.TryWriteBlockingQueueItems(ref writer, source, out int count));
+            Assert.Equal(0, count);
+            Assert.Equal(0, writer.Position);
+            Assert.False(storage.ContainsAnyExcept((byte)0xBB));
+            Assert.Equal(LuminPackSerializer.Serialize(producer.ToArray()), LuminPackSerializer.Serialize(source));
+        }
+    }
+
     /// <summary>Requires a fallback before writing a prefix or publishing a count for a derived type.</summary>
     [Fact]
     public void DerivedQueuesKeepPublicEnumeration()
